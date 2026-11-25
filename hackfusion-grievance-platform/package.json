@@ -1,0 +1,12 @@
+{
+  "name": "hackfusion-workspace-tools",
+  "private": true,
+  "description": "Root developer tooling for HackFusion (Supabase CLI)",
+  "packageManager": "pnpm@10.33.0",
+  "scripts": {
+    "supabase": "supabase"
+  },
+  "devDependencies": {
+    "supabase": "3.4.0"
+  }
+}
