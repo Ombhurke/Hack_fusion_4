@@ -2,9 +2,9 @@
 
 **Project:** HackFusion 4 — Agentic Grievance Redressal Ecosystem  
 **Document type:** Planning baseline / source analysis  
-**Status:** Draft for review  
+**Status:** Approved 25 November 2026  
 **Prepared:** 22 November 2026  
-**Scope:** Current official problem statement, participant guide, three published CSV assets, cross-file consistency, data limitations, and planning decisions that must be resolved before requirements are frozen.
+**Scope:** Current official problem statement, participant guide, three published CSV assets, cross-file consistency, data limitations and planning decisions carried into later approved stages.
 
 ---
 
@@ -22,7 +22,7 @@ The following source order should be used when requirements conflict:
 2. The current participant dataset guide linked from that page: <https://www.hackfusion.in/assets/dataset_Guide-iAK6N8XS.pdf>
 3. The three current CSV files linked from the same page.
 4. The participant-provided text capture dated 19 November 2026, used as a corroborating snapshot rather than as a replacement for the live source.
-5. Older event documents are excluded from the current-year scope unless the organisers explicitly reissue or identify them as applicable.
+5. Older or separately indexed event documents, unless the organisers explicitly confirm that they remain applicable.
 
 ### 2.1 Current official source
 
@@ -30,11 +30,11 @@ The live problem-statement page describes the challenge as transforming a tradit
 
 Official page: <https://www.hackfusion.in/problem-statement>
 
-### 2.2 Previous-year document clarification
+### 2.2 Important source discrepancy
 
-The participant has clarified that the pharmacy/healthcare problem document previously found on the event website belongs to the previous year. It is not part of the current-year HackFusion problem statement and is excluded from this project scope. The current-year source of truth is the live grievance-redressal problem statement and its linked participant dataset guide.
+An older document still publicly indexed at <https://www.hackfusion.in/Hackfusionps.pdf> describes a different pharmacy-automation problem. The project owner clarified that it belongs to the previous year. It is therefore out of scope; the current `/problem-statement` page and current grievance dataset guide control this project.
 
-This clarification resolves the earlier apparent conflict. The previous-year pharmacy document is retained only as historical context and must not be used to derive current requirements.
+**Disposition:** Resolved for project scope on 25 November 2026 from the project owner’s clarification that the pharmacy PDF belongs to the previous year. Revisit only if HackFusion publishes a newer authoritative correction.
 
 ### 2.3 Guide extraction limitation
 
@@ -250,7 +250,7 @@ Inspection findings:
 - Citizen feedback counts: 101 Satisfied, 146 Partially satisfied, 124 Not satisfied, 125 No feedback received, and 304 Not yet provided.
 - All history rows are tagged `SYNTHETIC_DEMO`.
 
-For the 496 records with resolution dates, simple calendar-date subtraction gives a resolution duration of 1–18 days, with a mean of approximately 6.93 days and median of 7 days. Under a provisional calendar-day comparison against each row's `sla_days`, 324 of 496 resolved records (65.3%) took longer than the configured SLA. This is only an exploratory calculation: the official guide does not define calendar-day versus working-day rules, holidays, start-time handling, or pause conditions. Do not report this figure as an authoritative SLA-breach rate until those rules are clarified.
+For the 496 records with resolution dates, simple calendar-date subtraction gives a resolution duration of 1–18 days, with a mean of approximately 6.93 days and median of 7 days. Under a provisional calendar-day comparison against each row's `sla_days`, 324 of 496 resolved records (65.3%) took longer than the configured SLA. This is only an exploratory calculation: the official guide does not define calendar-day versus working-day rules, holidays, start-time handling, or pause conditions. Do not report this figure as an authoritative SLA-breach rate. The project later approved a department-specific working-day convention for the prototype; the original exploratory calculation remains a calendar-day statistic and must not be reused as a validated breach label.
 
 All 800 history rows' `priority` values match the corresponding category master's `default_priority`. This means the sample does not provide an independent priority label reflecting complaint-specific severity or affected population; it largely reproduces the category default.
 
@@ -342,13 +342,14 @@ These points are not fully settled by the current problem statement and guide. T
 
 | ID | Question | Why it matters | Proposed safe interim interpretation |
 |---|---|---|---|
-| OQ-01 | Does `auto_resolution_allowed = True` permit automatic case closure, or only automated routing/work-order creation pending human/customer confirmation? | The live brief refers to auto-resolution, while category policy notes say closure must follow configured policy and human/customer confirmation. | Treat the flag as eligibility for permitted automation, not unconditional permission to close. Preserve the citizen dispute/confirmation step and do not auto-close sensitive cases. |
-| OQ-02 | What exactly is meant by "auto-resolved" in mandatory demo scenario 1? | We need to show the required routine-case scenario without violating the policy notes. | Demonstrate the exact permitted automated action and obtain organiser confirmation about the terminal status transition. |
-| OQ-03 | Are SLAs measured in calendar days or working days, and what is the deadline start/pause rule? | Breach calculation and prediction labels depend on this. | Use calendar-day arithmetic only for prototype analysis, clearly label it provisional, and keep the SLA calculation policy configurable. |
+| OQ-01 | Does `auto_resolution_allowed = True` permit automatic case closure, or only automated routing/work-order creation pending human/customer confirmation? | The live brief refers to auto-resolution, while category policy notes say closure must follow configured policy and human/customer confirmation. | **Resolved for this prototype by DEC-024:** the flag permits only a deterministic transition to `RESOLVED` for eligible non-sensitive cases after verified policy/completion/audit gates; `CLOSED` remains separate. Sensitive cases are never auto-resolved or auto-closed. Exact organiser interpretation may still be clarified if official guidance changes. |
+| OQ-02 | What exactly is meant by "auto-resolved" in mandatory demo scenario 1? | The organiser wording may not fully define a terminal status transition. | **Prototype interpretation follows DEC-024:** demonstrate the permitted deterministic `RESOLVED` transition for an eligible non-sensitive case, and keep `CLOSED` separate. Do not claim organiser confirmation beyond the published brief. |
+| OQ-03 | Are SLAs measured in calendar days or working days, and what is the deadline start/pause rule? | Breach calculation and prediction labels depend on this. | **Resolved for the prototype by DEC-027:** department-specific working-day calendars; ordinary Maharashtra administrative default Monday–Friday excluding weekends and configured state public holidays; exceptions by department/service; separate 24×7 critical-response timer; no implicit pause/reset. This is not a universal statutory rule and category/organiser-specific authoritative policy overrides it. |
 | OQ-04 | What confidence threshold or per-category threshold should be used? | The brief requires confidence gating but supplies no numeric threshold. | Make thresholds configurable, route uncertainty to human review, and calibrate against a labelled validation set rather than inventing a universal value. |
-| OQ-05 | What identity-hiding behaviour is expected for each role and channel? | A flag is provided but precise visibility/redaction rules are not defined. | Hide identifiers from public dashboards and restrict sensitive identity data by role; specify field-level access during security design. |
+| OQ-05 | What identity-hiding behaviour is expected for each role and channel? | A flag is provided but precise visibility/redaction rules are not defined by the source data. | Stage 4 selects Supabase Auth/server-managed roles/RLS; Stage 5 defines the verification matrix for identity, field, assignment and location access. Exact implementation results are tested rather than assumed. |
 | OQ-06 | Will live judging scenarios provide coordinates, incident groups, affected population, or only broad text locations? | These fields are absent from the sample files but are relevant to geographic duplicate detection and holistic priority. | Support graceful operation with locality-level matching; do not fabricate coordinates or population estimates. |
-| OQ-08 | Is the officer expected to approve all routine closures, or may some non-sensitive cases be closed automatically? | Defines the state machine and human-in-the-loop boundary. | Keep policy evaluation deterministic and record approval/confirmation requirements per category until clarified. |
+| OQ-07 | Is the current grievance page and dataset guide the controlling problem statement, with the older pharmacy PDF belonging to the previous year? | An older indexed PDF still describes a different problem. | **Resolved by project-owner clarification on 25 November 2026:** the pharmacy PDF belongs to the previous year; use the current grievance page and linked dataset guide. |
+| OQ-08 | Is the officer expected to approve all routine closures, or may some non-sensitive cases be closed automatically? | Defines the state machine and human-in-the-loop boundary. | **Resolved for the prototype by DEC-024:** eligible non-sensitive cases may become `RESOLVED` only after deterministic checks and confirmed actions; `CLOSED` remains a separate citizen-confirmation or authorised human step. Sensitive cases always require human review. |
 
 ## 11. Preliminary design constraints derived from this analysis
 
@@ -375,7 +376,7 @@ These are planning implications, not final architecture decisions.
 - Retrieved and text-extracted the current participant dataset guide.
 - Inspected the full contents of all three current CSVs.
 - Counted rows and columns and checked key uniqueness, joins, flag consistency, status/date consistency, and selected statistical properties.
-- Recorded the participant clarification that the pharmacy/healthcare document belongs to the previous year and is outside the current project scope.
+- Identified an older conflicting pharmacy PDF and recorded the organiser confirmation needed.
 - Recorded data limitations and open policy questions that must inform the SRS.
 
 **Not completed in this part:**
@@ -387,7 +388,7 @@ These are planning implications, not final architecture decisions.
 - Database, API, agent, UI, and event architecture.
 - Security threat model and evaluation-system design.
 
-**Exit condition:** This part can be accepted as the factual source baseline once the team reviews the findings and either accepts the open questions as tracked assumptions or obtains organiser answers. Do not freeze ambiguous closure semantics or SLA-calendar rules in implementation before they are clarified.
+**Exit condition:** Approved as the factual source baseline on 25 November 2026. Subsequent project-owner decisions DEC-024 and DEC-027 resolved the prototype interpretations for auto-resolution and SLA calendars. These are project decisions, not claims of additional organiser/legal confirmation.
 
 ## 13. Sources and direct asset links
 
@@ -396,9 +397,9 @@ These are planning implications, not final architecture decisions.
 3. **Grievance Category Master CSV:** <https://www.hackfusion.in/assets/grievance_category_master-BBrN-qEO.csv>
 4. **Mock Grievance History CSV:** <https://www.hackfusion.in/assets/mock_grievance_history-DQoWAPK0.csv>
 5. **Department Directory CSV:** <https://www.hackfusion.in/assets/department_directory-CyhHxWN9.csv>
-6. **Previous-year pharmacy/healthcare problem document:** excluded from the current-year project scope based on participant clarification.
+6. **Older, conflicting pharmacy problem PDF (do not treat as current without organiser confirmation):** <https://www.hackfusion.in/Hackfusionps.pdf>
 7. **Participant-provided problem-statement text capture:** `Pasted text(20261119-173056).txt`, supplied in this conversation.
 
 ---
 
-**Document status:** Draft for review. No implementation decisions are frozen by this document except where the official problem statement explicitly marks a rule as mandatory.
+**Document status:** Approved 25 November 2026 as the Stage 0 factual research baseline. Subsequent project-owner decisions are recorded in the decision log; this document remains a source analysis, not an implementation specification.
