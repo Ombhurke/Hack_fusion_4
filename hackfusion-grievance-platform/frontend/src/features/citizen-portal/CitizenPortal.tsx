@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { AccessibilityProvider } from '../../accessibility/AccessibilityContext'
 import { CitizenAuthPanel } from '../../components/CitizenAuthPanel'
 import { LocaleProvider } from '../../i18n/LocaleContext'
 import { useLocale } from '../../i18n/localeContextState'
@@ -69,6 +70,8 @@ const CitizenPortalContent: React.FC<PortalBridgeCallbacks> = ({
   const [authCallbackError, setAuthCallbackError] = useState<AuthActionError | null>(null)
 
   const [route, setRoute] = useState<PortalRoute>('dashboard')
+  const [routeChangeCount, setRouteChangeCount] = useState(0)
+  const [routeAnnouncement, setRouteAnnouncement] = useState('')
   const [profile, setProfile] = useState<CitizenProfile | null>(null)
   const [profileLoading, setProfileLoading] = useState(false)
   const [profileError, setProfileError] = useState<string | null>(null)
@@ -88,6 +91,35 @@ const CitizenPortalContent: React.FC<PortalBridgeCallbacks> = ({
   const [detailLoading, setDetailLoading] = useState(false)
   const [detailError, setDetailError] = useState<string | null>(null)
   const [justSubmittedRef, setJustSubmittedRef] = useState<string | null>(null)
+
+  const routeTitleForAnnouncement = useCallback((nextRoute: PortalRoute): string => {
+    const tr = tRef.current
+    switch (nextRoute) {
+      case 'dashboard':
+        return tr('nav.dashboard')
+      case 'new_grievance':
+        return tr('nav.newGrievance')
+      case 'my_grievances':
+        return tr('nav.myGrievances')
+      case 'profile':
+        return tr('nav.profile')
+      case 'grievance_detail':
+        return tr('grievanceDetail.statusHistoryHeading')
+    }
+  }, [])
+
+  const navigateTo = useCallback(
+    (nextRoute: PortalRoute) => {
+      setRoute(nextRoute)
+      setRouteChangeCount((prev) => prev + 1)
+      setRouteAnnouncement(
+        tRef.current('accessibility.announcements.routeChanged', {
+          page: routeTitleForAnnouncement(nextRoute),
+        }),
+      )
+    },
+    [routeTitleForAnnouncement],
+  )
 
   useEffect(() => {
     onAuthSessionChange(Boolean(authSession?.isAuthenticated))
@@ -121,6 +153,8 @@ const CitizenPortalContent: React.FC<PortalBridgeCallbacks> = ({
     setDetailError(null)
     setJustSubmittedRef(null)
     setRoute('dashboard')
+    setRouteChangeCount(0)
+    setRouteAnnouncement('')
   }, [])
 
   const handleApiFailure = useCallback(
@@ -284,7 +318,7 @@ const CitizenPortalContent: React.FC<PortalBridgeCallbacks> = ({
   const handleOpenDetail = (refOrId: string, submittedNow = false) => {
     setSelectedRef(refOrId)
     setJustSubmittedRef(submittedNow ? refOrId : null)
-    setRoute('grievance_detail')
+    navigateTo('grievance_detail')
     void loadDetail(refOrId)
   }
 
@@ -305,10 +339,14 @@ const CitizenPortalContent: React.FC<PortalBridgeCallbacks> = ({
         key={`portal-loading-${domResetEpoch}`}
         activeRoute={route}
         showNavigation={false}
-        onNavigate={setRoute}
+        onNavigate={navigateTo}
         onSignOut={() => void handleSignOut()}
       >
-        <div className="rounded-xl border border-slate-200 bg-white p-8 text-sm text-slate-600 shadow-xs">
+        <div
+          role="status"
+          aria-live="polite"
+          className="rounded-xl border border-slate-200 bg-white p-8 text-sm text-slate-600 shadow-xs"
+        >
           {t('portal.loadingAccount')}
         </div>
       </PortalLayout>
@@ -321,7 +359,7 @@ const CitizenPortalContent: React.FC<PortalBridgeCallbacks> = ({
         key={`portal-error-${domResetEpoch}`}
         activeRoute={route}
         showNavigation={false}
-        onNavigate={setRoute}
+        onNavigate={navigateTo}
         onSignOut={() => void handleSignOut()}
       >
         <div
@@ -351,8 +389,10 @@ const CitizenPortalContent: React.FC<PortalBridgeCallbacks> = ({
         key={`portal-setup-${domResetEpoch}`}
         activeRoute="profile"
         showNavigation={false}
-        onNavigate={setRoute}
+        onNavigate={navigateTo}
         onSignOut={() => void handleSignOut()}
+        routeAnnouncement={routeAnnouncement}
+        routeChangeCount={routeChangeCount}
       >
         <ProfileScreen
           profile={profile}
@@ -360,7 +400,7 @@ const CitizenPortalContent: React.FC<PortalBridgeCallbacks> = ({
           onSaved={(updated) => {
             setProfile(updated)
             applyProfilePreference(updated.preferred_language)
-            setRoute('dashboard')
+            navigateTo('dashboard')
           }}
         />
       </PortalLayout>
@@ -379,11 +419,11 @@ const CitizenPortalContent: React.FC<PortalBridgeCallbacks> = ({
             onRetry={() => void loadGrievances('all')}
             onRaiseGrievance={() => {
               setJustSubmittedRef(null)
-              setRoute('new_grievance')
+              navigateTo('new_grievance')
             }}
             onViewAll={() => {
               setGrievanceFilter('all')
-              setRoute('my_grievances')
+              navigateTo('my_grievances')
             }}
             onOpenDetail={(refOrId) => handleOpenDetail(refOrId, false)}
           />
@@ -400,9 +440,9 @@ const CitizenPortalContent: React.FC<PortalBridgeCallbacks> = ({
               setDetail(created)
               setSelectedRef(created.tracking_ref)
               setJustSubmittedRef(created.tracking_ref)
-              setRoute('grievance_detail')
+              navigateTo('grievance_detail')
             }}
-            onCancel={() => setRoute('dashboard')}
+            onCancel={() => navigateTo('dashboard')}
           />
         )
       case 'my_grievances':
@@ -417,7 +457,7 @@ const CitizenPortalContent: React.FC<PortalBridgeCallbacks> = ({
             onOpenDetail={(refOrId) => handleOpenDetail(refOrId, false)}
             onRaiseNew={() => {
               setJustSubmittedRef(null)
-              setRoute('new_grievance')
+              navigateTo('new_grievance')
             }}
           />
         )
@@ -430,7 +470,7 @@ const CitizenPortalContent: React.FC<PortalBridgeCallbacks> = ({
             justSubmitted={Boolean(justSubmittedRef && detail?.tracking_ref === justSubmittedRef)}
             onBack={() => {
               setJustSubmittedRef(null)
-              setRoute('my_grievances')
+              navigateTo('my_grievances')
             }}
             onRetry={() => {
               if (selectedRef) void loadDetail(selectedRef)
@@ -456,9 +496,11 @@ const CitizenPortalContent: React.FC<PortalBridgeCallbacks> = ({
       key={`portal-${domResetEpoch}`}
       activeRoute={route}
       showNavigation={true}
+      routeAnnouncement={routeAnnouncement}
+      routeChangeCount={routeChangeCount}
       onNavigate={(nextRoute) => {
         setJustSubmittedRef(null)
-        setRoute(nextRoute)
+        navigateTo(nextRoute)
       }}
       onSignOut={() => void handleSignOut()}
     >
@@ -478,14 +520,16 @@ export function CitizenPortal() {
   }, [])
 
   return (
-    <LocaleProvider
-      isAuthenticated={isAuthenticated}
-      onPersistNativeLanguage={handlePersistNativeLanguage}
-    >
-      <CitizenPortalContent
-        onAuthSessionChange={setIsAuthenticated}
-        persistRef={persistRef}
-      />
-    </LocaleProvider>
+    <AccessibilityProvider>
+      <LocaleProvider
+        isAuthenticated={isAuthenticated}
+        onPersistNativeLanguage={handlePersistNativeLanguage}
+      >
+        <CitizenPortalContent
+          onAuthSessionChange={setIsAuthenticated}
+          persistRef={persistRef}
+        />
+      </LocaleProvider>
+    </AccessibilityProvider>
   )
 }

@@ -13,10 +13,45 @@
   "common": {
     "retry": "पुन्हा प्रयत्न करा",
     "cancel": "रद्द करा",
+    "close": "बंद करा",
+    "required": "आवश्यक",
     "requiredMark": "*",
     "sessionExpired": "तुमचे सत्र कालबाह्य झाले आहे. कृपया पुन्हा साइन इन करा.",
     "serverUnreachable": "LokSuno सर्व्हरशी संपर्क होऊ शकला नाही. कृपया API सेवा सुरू असल्याची खात्री करा.",
     "requestFailed": "विनंती अयशस्वी झाली. कृपया तुमची माहिती तपासा आणि पुन्हा प्रयत्न करा."
+  },
+  "accessibility": {
+    "triggerLabel": "सुलभता",
+    "triggerAriaLabel": "सुलभता व प्रदर्शन सेटिंग्ज उघडा",
+    "dialogTitle": "सुलभता प्राधान्ये",
+    "dialogDescription": "फक्त या ब्राउझरमध्ये जतन केले जातात. बदल सर्व LokSuno स्क्रीनवर लगेच लागू होतात.",
+    "profileSectionTitle": "सुलभता प्राधान्ये",
+    "profileSectionSubtitle": "तुमचे खाते प्रोफाइल न बदलता या ब्राउझरसाठी अक्षर आकार, कॉन्ट्रास्ट आणि गती समायोजित करा.",
+    "textSizeLegend": "अक्षरांचा आकार",
+    "textSizeOptions": {
+      "small": "लहान",
+      "normal": "सामान्य",
+      "large": "मोठा"
+    },
+    "highContrastLabel": "उच्च कॉन्ट्रास्ट मोड",
+    "highContrastHint": "बटणे, फॉर्म आणि स्थिती बॅजवर स्पष्ट रंग फरक, जाड कडा आणि ठळक फोकस आउटलाइन दाखवतो.",
+    "reducedMotionLegend": "गती आणि अ‍ॅनिमेशन",
+    "reducedMotionOptions": {
+      "system": "डिव्हाइस सेटिंगनुसार",
+      "reduce": "नेहमी कमी गती ठेवा",
+      "allow": "सामान्य गती सुरू ठेवा"
+    },
+    "systemReducedStatusOn": "डिव्हाइस सेटिंग: कमी गती सक्रिय",
+    "systemReducedStatusOff": "डिव्हाइस सेटिंग: सामान्य गती",
+    "resetButton": "डीफॉल्टवर रीसेट करा",
+    "announcements": {
+      "textSizeChanged": "अक्षरांचा आकार {size} निवडला आहे.",
+      "highContrastOn": "उच्च कॉन्ट्रास्ट मोड सुरू केला आहे.",
+      "highContrastOff": "उच्च कॉन्ट्रास्ट मोड बंद केला आहे.",
+      "reducedMotionChanged": "गती प्राधान्य {mode} वर सेट केले आहे.",
+      "reset": "सुलभता प्राधान्ये डीफॉल्टवर रीसेट केली आहेत.",
+      "routeChanged": "{page} उघडले आहे."
+    }
   },
   "languageSelector": {
     "label": "भाषा",
@@ -124,6 +159,7 @@
     "defaultPriority": "प्राधान्य पातळी",
     "targetSla": "निवारण कालमर्यादा (SLA)",
     "workingDays": "{days} कामकाजाचे दिवस",
+    "derivedPolicyAriaLabel": "आपोआप ठरवलेला विभाग आणि SLA नियम",
     "sensitiveNotice": "या वर्गवारीसाठी गोपनीय प्रक्रिया आपोआप लागू होते. तक्रारदाराची ओळख संरक्षण आणि मानवी पुनरावलोकन नियम बंद करता येत नाहीत.",
     "descriptionLabel": "तक्रारीचे सविस्तर वर्णन",
     "descriptionPlaceholder": "काय घडले, समस्या कधी सुरू झाली आणि जवळची ठळक ठिकाणे लिहा...",
@@ -154,7 +190,8 @@
     "emptyFilteredDescription": "इतर तक्रारी पाहण्यासाठी वेगळा स्थिती फिल्टर निवडा.",
     "submittedOn": "नोंदवली: {date}",
     "updatedOn": "अद्ययावत: {date}",
-    "openDetails": "तपशील उघडा"
+    "openDetails": "तपशील उघडा",
+    "resultsCount": "{count} तक्रारी दाखवल्या जात आहेत."
   },
   "grievanceDetail": {
     "loading": "तक्रारीचा तपशील लोड होत आहे...",
@@ -171,6 +208,7 @@
     "targetSla": "निवारण कालमर्यादा (SLA)",
     "dueOn": "अपेक्षित तारीख {date}",
     "statusHistoryHeading": "स्थिती इतिहास",
+    "historyAriaLabel": "तक्रार स्थिती कालक्रम",
     "citizenSubmittedNote": "LokSuno नागरिक पोर्टलद्वारे तक्रार नोंदवली."
   },
   "status": {

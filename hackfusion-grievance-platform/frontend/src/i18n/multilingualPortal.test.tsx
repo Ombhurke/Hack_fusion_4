@@ -73,7 +73,7 @@ describe('LokSuno LS-201 Multilingual Citizen Experience', () => {
     expect(screen.getByRole('button', { name: 'लॉगिन लिंक भेजें' })).toBeInTheDocument()
 
     // Send Magic Link & verify Hindi confirmation message
-    fireEvent.change(screen.getByLabelText('ईमेल पता'), {
+    fireEvent.change(screen.getByLabelText(/ईमेल पता/), {
       target: { value: 'citizen@example.com' },
     })
     fireEvent.click(screen.getByRole('button', { name: 'लॉगिन लिंक भेजें' }))

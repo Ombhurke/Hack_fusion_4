@@ -26,7 +26,11 @@ export const GrievanceDetailScreen: React.FC<GrievanceDetailScreenProps> = ({
 
   if (isLoading) {
     return (
-      <div className="rounded-xl border border-slate-200 bg-white p-8 text-sm text-slate-600 shadow-xs">
+      <div
+        role="status"
+        aria-live="polite"
+        className="rounded-xl border border-slate-200 bg-white p-8 text-sm text-slate-600 shadow-xs"
+      >
         {t('grievanceDetail.loading')}
       </div>
     )
@@ -187,7 +191,10 @@ export const GrievanceDetailScreen: React.FC<GrievanceDetailScreenProps> = ({
         <h2 className="text-sm font-semibold text-slate-900">
           {t('grievanceDetail.statusHistoryHeading')}
         </h2>
-        <ol className="mt-4 space-y-4 border-l border-slate-200 pl-4">
+        <ol
+          aria-label={t('grievanceDetail.historyAriaLabel')}
+          className="mt-4 space-y-4 border-l border-slate-200 pl-4"
+        >
           {detail.status_history.map((entry) => {
             const isSystemSubmitted = entry.reason_code === 'CITIZEN_SUBMITTED'
             const noteText = isSystemSubmitted

@@ -1,4 +1,4 @@
-import React from 'react'
+import React, { useId, useRef } from 'react'
 import { StatusPill } from '../../components/StatusPill'
 import { resolveCategoryLabel } from '../../i18n/controlledCatalog'
 import { translateCanonicalStatus } from '../../i18n/i18n'
@@ -36,6 +36,27 @@ export const MyGrievancesScreen: React.FC<MyGrievancesScreenProps> = ({
 }) => {
   const { t, tDynamic, nativeLanguage, formatDate } = useLocale()
   const items = data?.items ?? []
+  const tabRefs = useRef<(HTMLButtonElement | null)[]>([])
+  const panelId = useId()
+
+  const handleTabKeyDown = (event: React.KeyboardEvent, index: number) => {
+    let nextIndex = -1
+    if (event.key === 'ArrowRight') {
+      nextIndex = (index + 1) % FILTER_IDS.length
+    } else if (event.key === 'ArrowLeft') {
+      nextIndex = (index - 1 + FILTER_IDS.length) % FILTER_IDS.length
+    } else if (event.key === 'Home') {
+      nextIndex = 0
+    } else if (event.key === 'End') {
+      nextIndex = FILTER_IDS.length - 1
+    }
+
+    if (nextIndex >= 0) {
+      event.preventDefault()
+      onChangeFilter(FILTER_IDS[nextIndex])
+      tabRefs.current[nextIndex]?.focus()
+    }
+  }
 
   return (
     <div className="space-y-5">
@@ -58,15 +79,21 @@ export const MyGrievancesScreen: React.FC<MyGrievancesScreenProps> = ({
         aria-label={t('myGrievances.filterAriaLabel')}
         className="flex flex-wrap gap-2"
       >
-        {FILTER_IDS.map((filterId) => {
+        {FILTER_IDS.map((filterId, idx) => {
           const active = activeFilter === filterId
           return (
             <button
               key={filterId}
+              ref={(el) => {
+                tabRefs.current[idx] = el
+              }}
               type="button"
               role="tab"
               aria-selected={active}
+              aria-controls={panelId}
+              tabIndex={active ? 0 : -1}
               onClick={() => onChangeFilter(filterId)}
+              onKeyDown={(e) => handleTabKeyDown(e, idx)}
               className={`rounded-md border px-3 py-1.5 text-xs font-medium transition-colors ${
                 active
                   ? 'border-blue-700 bg-blue-700 text-white'
@@ -78,6 +105,12 @@ export const MyGrievancesScreen: React.FC<MyGrievancesScreenProps> = ({
           )
         })}
       </div>
+
+      {!isLoading && !errorMessage ? (
+        <p role="status" aria-live="polite" className="sr-only">
+          {t('myGrievances.resultsCount', { count: items.length })}
+        </p>
+      ) : null}
 
       {errorMessage ? (
         <div
@@ -95,9 +128,11 @@ export const MyGrievancesScreen: React.FC<MyGrievancesScreenProps> = ({
         </div>
       ) : null}
 
-      <div className="rounded-xl border border-slate-200 bg-white shadow-xs">
+      <div id={panelId} role="tabpanel" className="rounded-xl border border-slate-200 bg-white shadow-xs">
         {isLoading ? (
-          <p className="px-5 py-8 text-sm text-slate-600">{t('myGrievances.loading')}</p>
+          <p role="status" aria-live="polite" className="px-5 py-8 text-sm text-slate-600">
+            {t('myGrievances.loading')}
+          </p>
         ) : items.length === 0 ? (
           <div className="px-5 py-10 text-center">
             <p className="text-sm font-medium text-slate-900">

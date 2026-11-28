@@ -13,10 +13,45 @@
   "common": {
     "retry": "Retry",
     "cancel": "Cancel",
+    "close": "Close",
+    "required": "required",
     "requiredMark": "*",
     "sessionExpired": "Your session has expired. Please sign in again.",
     "serverUnreachable": "Unable to reach the LokSuno server. Please verify the API service is running.",
     "requestFailed": "Request failed. Please review your input and try again."
+  },
+  "accessibility": {
+    "triggerLabel": "Accessibility",
+    "triggerAriaLabel": "Open accessibility display settings",
+    "dialogTitle": "Accessibility preferences",
+    "dialogDescription": "Saved on this browser only. Changes apply across all LokSuno screens immediately.",
+    "profileSectionTitle": "Accessibility preferences",
+    "profileSectionSubtitle": "Adjust text size, contrast, and motion for this browser without changing your account profile.",
+    "textSizeLegend": "Text size",
+    "textSizeOptions": {
+      "small": "Small",
+      "normal": "Normal",
+      "large": "Large"
+    },
+    "highContrastLabel": "High contrast mode",
+    "highContrastHint": "Uses high-contrast colors, thicker borders, and prominent focus outlines across buttons, forms, and status badges.",
+    "reducedMotionLegend": "Motion and animations",
+    "reducedMotionOptions": {
+      "system": "Follow system setting",
+      "reduce": "Always reduce motion",
+      "allow": "Allow standard motion"
+    },
+    "systemReducedStatusOn": "Device setting: reduced motion active",
+    "systemReducedStatusOff": "Device setting: standard motion",
+    "resetButton": "Reset to defaults",
+    "announcements": {
+      "textSizeChanged": "Text size set to {size}.",
+      "highContrastOn": "High contrast mode enabled.",
+      "highContrastOff": "High contrast mode disabled.",
+      "reducedMotionChanged": "Motion preference set to {mode}.",
+      "reset": "Accessibility preferences reset to defaults.",
+      "routeChanged": "Opened {page}."
+    }
   },
   "languageSelector": {
     "label": "Language",
@@ -124,6 +159,7 @@
     "defaultPriority": "Default priority",
     "targetSla": "Target SLA",
     "workingDays": "{days} working days",
+    "derivedPolicyAriaLabel": "Automatically derived routing and SLA policy",
     "sensitiveNotice": "Confidential handling applies automatically to this category. Reporter identity protection and human review rules cannot be disabled.",
     "descriptionLabel": "Complaint description",
     "descriptionPlaceholder": "Describe what happened, when it started, and nearby landmarks...",
@@ -154,7 +190,8 @@
     "emptyFilteredDescription": "Select another status filter to view your other records.",
     "submittedOn": "Submitted {date}",
     "updatedOn": "Updated {date}",
-    "openDetails": "Open details"
+    "openDetails": "Open details",
+    "resultsCount": "Showing {count} grievances."
   },
   "grievanceDetail": {
     "loading": "Loading grievance details...",
@@ -171,6 +208,7 @@
     "targetSla": "Target SLA",
     "dueOn": "Due {date}",
     "statusHistoryHeading": "Status history",
+    "historyAriaLabel": "Grievance status timeline",
     "citizenSubmittedNote": "Grievance submitted via LokSuno citizen portal."
   },
   "status": {

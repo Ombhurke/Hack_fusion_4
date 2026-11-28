@@ -1,4 +1,5 @@
-import React from 'react'
+import React, { useEffect, useRef } from 'react'
+import { AccessibilityDialog } from '../components/AccessibilityDialog'
 import { LanguageSelector } from '../components/LanguageSelector'
 import { useLocale } from '../i18n/localeContextState'
 import type { PortalRoute } from '../types/citizen'
@@ -8,6 +9,8 @@ interface PortalLayoutProps {
   showNavigation: boolean
   onNavigate: (route: PortalRoute) => void
   onSignOut: () => void
+  routeAnnouncement?: string
+  routeChangeCount?: number
   children: React.ReactNode
 }
 
@@ -16,6 +19,8 @@ export const PortalLayout: React.FC<PortalLayoutProps> = ({
   showNavigation,
   onNavigate,
   onSignOut,
+  routeAnnouncement = '',
+  routeChangeCount = 0,
   children,
 }) => {
   const {
@@ -25,6 +30,13 @@ export const PortalLayout: React.FC<PortalLayoutProps> = ({
     isGoogleTranslated,
     googleTranslateUnavailable,
   } = useLocale()
+  const mainRef = useRef<HTMLElement | null>(null)
+
+  useEffect(() => {
+    if (routeChangeCount > 0) {
+      mainRef.current?.focus()
+    }
+  }, [routeChangeCount])
 
   const navItems: { id: Exclude<PortalRoute, 'grievance_detail'>; label: string }[] = [
     { id: 'dashboard', label: t('nav.dashboard') },
@@ -42,6 +54,10 @@ export const PortalLayout: React.FC<PortalLayoutProps> = ({
         {t('nav.skipToContent')}
       </a>
 
+      <p role="status" aria-live="polite" className="sr-only">
+        {routeAnnouncement}
+      </p>
+
       <header className="border-b border-slate-200 bg-white">
         <div className="mx-auto flex max-w-5xl flex-wrap items-center justify-between gap-3 px-4 py-3.5 sm:px-6">
           <div>
@@ -56,6 +72,7 @@ export const PortalLayout: React.FC<PortalLayoutProps> = ({
 
           <div className="flex flex-wrap items-center gap-2 sm:gap-3">
             <LanguageSelector compact />
+            <AccessibilityDialog />
 
             {showNavigation ? (
               <nav
@@ -70,8 +87,9 @@ export const PortalLayout: React.FC<PortalLayoutProps> = ({
                     <button
                       key={item.id}
                       type="button"
+                      aria-current={isActive ? 'page' : undefined}
                       onClick={() => onNavigate(item.id)}
-                      className={`whitespace-nowrap rounded-md px-3 py-1.5 text-sm font-medium transition-colors ${
+                      className={`rounded-md px-3 py-1.5 text-sm font-medium transition-colors ${
                         isActive
                           ? 'bg-slate-900 text-white'
                           : 'text-slate-700 hover:bg-slate-100 hover:text-slate-900'
@@ -84,7 +102,7 @@ export const PortalLayout: React.FC<PortalLayoutProps> = ({
                 <button
                   type="button"
                   onClick={onSignOut}
-                  className="whitespace-nowrap rounded-md border border-slate-200 bg-white px-3 py-1.5 text-sm font-medium text-slate-700 hover:bg-slate-100 hover:text-slate-900"
+                  className="rounded-md border border-slate-200 bg-white px-3 py-1.5 text-sm font-medium text-slate-700 hover:bg-slate-100 hover:text-slate-900"
                 >
                   {t('nav.signOut')}
                 </button>
@@ -93,7 +111,7 @@ export const PortalLayout: React.FC<PortalLayoutProps> = ({
               <button
                 type="button"
                 onClick={onSignOut}
-                className="whitespace-nowrap rounded-md border border-slate-200 bg-white px-3 py-1.5 text-sm font-medium text-slate-700 hover:bg-slate-100 hover:text-slate-900"
+                className="rounded-md border border-slate-200 bg-white px-3 py-1.5 text-sm font-medium text-slate-700 hover:bg-slate-100 hover:text-slate-900"
               >
                 {t('nav.signOut')}
               </button>
@@ -102,7 +120,12 @@ export const PortalLayout: React.FC<PortalLayoutProps> = ({
         </div>
       </header>
 
-      <main id="main-content" className="mx-auto max-w-5xl px-4 py-6 sm:px-6 sm:py-8">
+      <main
+        ref={mainRef}
+        id="main-content"
+        tabIndex={-1}
+        className="mx-auto max-w-5xl px-4 py-6 focus:outline-none sm:px-6 sm:py-8"
+      >
         {preferenceError ? (
           <div
             role="alert"
@@ -122,6 +145,7 @@ export const PortalLayout: React.FC<PortalLayoutProps> = ({
         {isGoogleTranslated ? (
           <p
             role="status"
+            aria-live="polite"
             className="mb-4 rounded-md border border-slate-200 bg-white px-3.5 py-2 text-xs text-slate-600"
           >
             {googleTranslateUnavailable

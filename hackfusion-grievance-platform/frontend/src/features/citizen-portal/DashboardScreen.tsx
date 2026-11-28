@@ -131,7 +131,9 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
         </div>
 
         {isLoading ? (
-          <p className="px-5 py-8 text-sm text-slate-600">{t('dashboard.loadingGrievances')}</p>
+          <p role="status" aria-live="polite" className="px-5 py-8 text-sm text-slate-600">
+            {t('dashboard.loadingGrievances')}
+          </p>
         ) : recent.length === 0 ? (
           <div className="px-5 py-10 text-center">
             <p className="text-sm font-medium text-slate-900">{t('dashboard.emptyTitle')}</p>

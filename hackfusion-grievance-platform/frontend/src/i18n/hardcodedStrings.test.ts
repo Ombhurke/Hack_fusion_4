@@ -7,9 +7,10 @@ import { describe, expect, it } from 'vitest'
 
 const RAW_CITIZEN_SOURCES = import.meta.glob(
   [
-    '../components/CitizenAuthPanel.tsx',
-    '../components/LanguageSelector.tsx',
-    '../layouts/PortalLayout.tsx',
+    '../components/*.tsx',
+    '../accessibility/*.tsx',
+    '!../accessibility/*.test.tsx',
+    '../layouts/*.tsx',
     '../features/citizen-portal/*.tsx',
     '!../features/citizen-portal/*.test.tsx',
   ],
@@ -53,8 +54,8 @@ function scanHardcodedStrings(sourcePath: string, content: string): string[] {
 describe('LokSuno citizen UI has no hardcoded visible English strings', () => {
   const entries = Object.entries(RAW_CITIZEN_SOURCES).sort(([a], [b]) => a.localeCompare(b))
 
-  it('covers all 9 citizen UI modules', () => {
-    expect(entries.length).toBe(9)
+  it('covers all 14 citizen UI modules', () => {
+    expect(entries.length).toBe(14)
   })
 
   it.each(entries)('%s routes visible strings through t()', (sourcePath, content) => {

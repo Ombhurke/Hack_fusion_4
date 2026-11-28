@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react'
+import React, { useId, useMemo, useRef, useState } from 'react'
 import {
   resolveCategoryLabel,
   resolveDepartmentLabel,
@@ -24,6 +24,16 @@ interface NewGrievanceScreenProps {
   onCancel: () => void
 }
 
+type ValidationField =
+  | 'title'
+  | 'category'
+  | 'subcategory'
+  | 'description'
+  | 'taluka'
+  | 'locality'
+  | 'confirm'
+  | null
+
 export const NewGrievanceScreen: React.FC<NewGrievanceScreenProps> = ({
   categories,
   jurisdictions,
@@ -43,6 +53,24 @@ export const NewGrievanceScreen: React.FC<NewGrievanceScreenProps> = ({
   const [confirmedRouting, setConfirmedRouting] = useState(false)
   const [isSubmitting, setIsSubmitting] = useState(false)
   const [errorMessage, setErrorMessage] = useState<string | null>(null)
+  const [invalidField, setInvalidField] = useState<ValidationField>(null)
+
+  const titleRef = useRef<HTMLInputElement | null>(null)
+  const categoryRef = useRef<HTMLSelectElement | null>(null)
+  const subcategoryRef = useRef<HTMLSelectElement | null>(null)
+  const descriptionRef = useRef<HTMLTextAreaElement | null>(null)
+  const talukaRef = useRef<HTMLSelectElement | null>(null)
+  const localityRef = useRef<HTMLInputElement | null>(null)
+  const confirmRef = useRef<HTMLInputElement | null>(null)
+
+  const titleId = useId()
+  const categoryId = useId()
+  const subcategoryId = useId()
+  const descriptionId = useId()
+  const talukaId = useId()
+  const localityId = useId()
+  const confirmId = useId()
+  const errorAlertId = useId()
 
   const distinctCategoryEntries = useMemo(() => {
     const seen = new Set<string>()
@@ -73,17 +101,24 @@ export const NewGrievanceScreen: React.FC<NewGrievanceScreenProps> = ({
     setSelectedCategoryName(categoryName)
     setSelectedCategoryId('')
     setConfirmedRouting(false)
+    if (invalidField === 'category' || invalidField === 'subcategory') {
+      setInvalidField(null)
+    }
   }
 
-  const handleSubcategoryChange = (categoryId: string) => {
-    setSelectedCategoryId(categoryId)
+  const handleSubcategoryChange = (nextCategoryId: string) => {
+    setSelectedCategoryId(nextCategoryId)
     setConfirmedRouting(false)
+    if (invalidField === 'subcategory') {
+      setInvalidField(null)
+    }
   }
 
   const handleSubmit = async (event: React.FormEvent) => {
     event.preventDefault()
     if (isSubmitting) return
     setErrorMessage(null)
+    setInvalidField(null)
 
     const cleanTitle = title.trim()
     const cleanDesc = description.trim()
@@ -91,26 +126,44 @@ export const NewGrievanceScreen: React.FC<NewGrievanceScreenProps> = ({
 
     if (cleanTitle.length < 5) {
       setErrorMessage(t('newGrievance.validationTitleLength'))
+      setInvalidField('title')
+      titleRef.current?.focus()
+      return
+    }
+    if (!selectedCategoryName) {
+      setErrorMessage(t('newGrievance.validationCategory'))
+      setInvalidField('category')
+      categoryRef.current?.focus()
       return
     }
     if (!selectedEntry) {
       setErrorMessage(t('newGrievance.validationCategory'))
+      setInvalidField('subcategory')
+      subcategoryRef.current?.focus()
       return
     }
     if (cleanDesc.length < 15) {
       setErrorMessage(t('newGrievance.validationDescriptionLength'))
+      setInvalidField('description')
+      descriptionRef.current?.focus()
       return
     }
     if (!jurisdictionId) {
       setErrorMessage(t('newGrievance.validationTaluka'))
+      setInvalidField('taluka')
+      talukaRef.current?.focus()
       return
     }
     if (cleanLocality.length < 2) {
       setErrorMessage(t('newGrievance.validationLocality'))
+      setInvalidField('locality')
+      localityRef.current?.focus()
       return
     }
     if (!confirmedRouting) {
       setErrorMessage(t('newGrievance.validationConfirm'))
+      setInvalidField('confirm')
+      confirmRef.current?.focus()
       return
     }
 
@@ -185,7 +238,9 @@ export const NewGrievanceScreen: React.FC<NewGrievanceScreenProps> = ({
       </div>
 
       {catalogLoading ? (
-        <p className="py-8 text-sm text-slate-600">{t('newGrievance.loadingCatalog')}</p>
+        <p role="status" aria-live="polite" className="py-8 text-sm text-slate-600">
+          {t('newGrievance.loadingCatalog')}
+        </p>
       ) : catalogError ? (
         <div
           role="alert"
@@ -204,6 +259,7 @@ export const NewGrievanceScreen: React.FC<NewGrievanceScreenProps> = ({
         <form onSubmit={(e) => void handleSubmit(e)} className="mt-5 space-y-4" noValidate>
           {errorMessage ? (
             <p
+              id={errorAlertId}
               role="alert"
               className="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-900"
             >
@@ -211,31 +267,52 @@ export const NewGrievanceScreen: React.FC<NewGrievanceScreenProps> = ({
             </p>
           ) : null}
 
-          <label className="block">
-            <span className="text-sm font-medium text-slate-900">
+          <div>
+            <label htmlFor={titleId} className="block text-sm font-medium text-slate-900">
               {t('newGrievance.complaintTitleLabel')}{' '}
-              <span className="text-red-700">{t('common.requiredMark')}</span>
-            </span>
+              <span aria-hidden="true" className="text-red-700">
+                {t('common.requiredMark')}
+              </span>
+              <span className="sr-only"> ({t('common.required')})</span>
+            </label>
             <input
+              ref={titleRef}
+              id={titleId}
               type="text"
               translate="no"
               required
+              aria-required="true"
+              aria-invalid={invalidField === 'title'}
+              aria-describedby={invalidField === 'title' && errorMessage ? errorAlertId : undefined}
               maxLength={200}
               value={title}
-              onChange={(e) => setTitle(e.target.value)}
+              onChange={(e) => {
+                setTitle(e.target.value)
+                if (invalidField === 'title') setInvalidField(null)
+              }}
               placeholder={t('newGrievance.complaintTitlePlaceholder')}
               className="notranslate mt-1.5 w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none focus:ring-2 focus:ring-blue-600/20"
             />
-          </label>
+          </div>
 
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-            <label className="block">
-              <span className="text-sm font-medium text-slate-900">
+            <div>
+              <label htmlFor={categoryId} className="block text-sm font-medium text-slate-900">
                 {t('newGrievance.categoryLabel')}{' '}
-                <span className="text-red-700">{t('common.requiredMark')}</span>
-              </span>
+                <span aria-hidden="true" className="text-red-700">
+                  {t('common.requiredMark')}
+                </span>
+                <span className="sr-only"> ({t('common.required')})</span>
+              </label>
               <select
+                ref={categoryRef}
+                id={categoryId}
                 required
+                aria-required="true"
+                aria-invalid={invalidField === 'category'}
+                aria-describedby={
+                  invalidField === 'category' && errorMessage ? errorAlertId : undefined
+                }
                 value={selectedCategoryName}
                 onChange={(e) => handleCategoryChange(e.target.value)}
                 className="mt-1.5 w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none focus:ring-2 focus:ring-blue-600/20"
@@ -252,15 +329,28 @@ export const NewGrievanceScreen: React.FC<NewGrievanceScreenProps> = ({
                   </option>
                 ))}
               </select>
-            </label>
+            </div>
 
-            <label className="block">
-              <span className="text-sm font-medium text-slate-900">
+            <div>
+              <label
+                htmlFor={subcategoryId}
+                className="block text-sm font-medium text-slate-900"
+              >
                 {t('newGrievance.subcategoryLabel')}{' '}
-                <span className="text-red-700">{t('common.requiredMark')}</span>
-              </span>
+                <span aria-hidden="true" className="text-red-700">
+                  {t('common.requiredMark')}
+                </span>
+                <span className="sr-only"> ({t('common.required')})</span>
+              </label>
               <select
+                ref={subcategoryRef}
+                id={subcategoryId}
                 required
+                aria-required="true"
+                aria-invalid={invalidField === 'subcategory'}
+                aria-describedby={
+                  invalidField === 'subcategory' && errorMessage ? errorAlertId : undefined
+                }
                 disabled={!selectedCategoryName}
                 value={selectedCategoryId}
                 onChange={(e) => handleSubcategoryChange(e.target.value)}
@@ -282,11 +372,16 @@ export const NewGrievanceScreen: React.FC<NewGrievanceScreenProps> = ({
                   </option>
                 ))}
               </select>
-            </label>
+            </div>
           </div>
 
           {selectedEntry ? (
-            <div className="rounded-lg border border-slate-200 bg-slate-50 p-4 text-xs">
+            <div
+              role="region"
+              aria-live="polite"
+              aria-label={t('newGrievance.derivedPolicyAriaLabel')}
+              className="rounded-lg border border-slate-200 bg-slate-50 p-4 text-xs"
+            >
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
                 <div>
                   <span className="block text-slate-500">
@@ -326,33 +421,59 @@ export const NewGrievanceScreen: React.FC<NewGrievanceScreenProps> = ({
             </div>
           ) : null}
 
-          <label className="block">
-            <span className="text-sm font-medium text-slate-900">
+          <div>
+            <label htmlFor={descriptionId} className="block text-sm font-medium text-slate-900">
               {t('newGrievance.descriptionLabel')}{' '}
-              <span className="text-red-700">{t('common.requiredMark')}</span>
-            </span>
+              <span aria-hidden="true" className="text-red-700">
+                {t('common.requiredMark')}
+              </span>
+              <span className="sr-only"> ({t('common.required')})</span>
+            </label>
             <textarea
+              ref={descriptionRef}
+              id={descriptionId}
               translate="no"
               required
+              aria-required="true"
+              aria-invalid={invalidField === 'description'}
+              aria-describedby={
+                invalidField === 'description' && errorMessage ? errorAlertId : undefined
+              }
               rows={4}
               maxLength={5000}
               value={description}
-              onChange={(e) => setDescription(e.target.value)}
+              onChange={(e) => {
+                setDescription(e.target.value)
+                if (invalidField === 'description') setInvalidField(null)
+              }}
               placeholder={t('newGrievance.descriptionPlaceholder')}
               className="notranslate mt-1.5 w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none focus:ring-2 focus:ring-blue-600/20"
             />
-          </label>
+          </div>
 
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-            <label className="block">
-              <span className="text-sm font-medium text-slate-900">
+            <div>
+              <label htmlFor={talukaId} className="block text-sm font-medium text-slate-900">
                 {t('newGrievance.talukaLabel')}{' '}
-                <span className="text-red-700">{t('common.requiredMark')}</span>
-              </span>
+                <span aria-hidden="true" className="text-red-700">
+                  {t('common.requiredMark')}
+                </span>
+                <span className="sr-only"> ({t('common.required')})</span>
+              </label>
               <select
+                ref={talukaRef}
+                id={talukaId}
                 required
+                aria-required="true"
+                aria-invalid={invalidField === 'taluka'}
+                aria-describedby={
+                  invalidField === 'taluka' && errorMessage ? errorAlertId : undefined
+                }
                 value={jurisdictionId}
-                onChange={(e) => setJurisdictionId(e.target.value)}
+                onChange={(e) => {
+                  setJurisdictionId(e.target.value)
+                  if (invalidField === 'taluka') setInvalidField(null)
+                }}
                 className="mt-1.5 w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none focus:ring-2 focus:ring-blue-600/20"
               >
                 <option value="">{t('newGrievance.selectTaluka')}</option>
@@ -367,36 +488,62 @@ export const NewGrievanceScreen: React.FC<NewGrievanceScreenProps> = ({
                   </option>
                 ))}
               </select>
-            </label>
+            </div>
 
-            <label className="block">
-              <span className="text-sm font-medium text-slate-900">
+            <div>
+              <label htmlFor={localityId} className="block text-sm font-medium text-slate-900">
                 {t('newGrievance.localityLabel')}{' '}
-                <span className="text-red-700">{t('common.requiredMark')}</span>
-              </span>
+                <span aria-hidden="true" className="text-red-700">
+                  {t('common.requiredMark')}
+                </span>
+                <span className="sr-only"> ({t('common.required')})</span>
+              </label>
               <input
+                ref={localityRef}
+                id={localityId}
                 type="text"
                 translate="no"
                 required
+                aria-required="true"
+                aria-invalid={invalidField === 'locality'}
+                aria-describedby={
+                  invalidField === 'locality' && errorMessage ? errorAlertId : undefined
+                }
                 maxLength={200}
                 value={locality}
-                onChange={(e) => setLocality(e.target.value)}
+                onChange={(e) => {
+                  setLocality(e.target.value)
+                  if (invalidField === 'locality') setInvalidField(null)
+                }}
                 placeholder={t('newGrievance.localityPlaceholder')}
                 className="notranslate mt-1.5 w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none focus:ring-2 focus:ring-blue-600/20"
               />
-            </label>
+            </div>
           </div>
 
           {selectedEntry ? (
-            <label className="flex items-start gap-2.5 rounded-lg border border-slate-200 bg-slate-50 p-3.5 text-xs text-slate-800">
+            <div className="flex items-start gap-2.5 rounded-lg border border-slate-200 bg-slate-50 p-3.5 text-xs text-slate-800">
               <input
+                ref={confirmRef}
+                id={confirmId}
                 type="checkbox"
+                required
+                aria-required="true"
+                aria-invalid={invalidField === 'confirm'}
+                aria-describedby={
+                  invalidField === 'confirm' && errorMessage ? errorAlertId : undefined
+                }
                 checked={confirmedRouting}
-                onChange={(e) => setConfirmedRouting(e.target.checked)}
+                onChange={(e) => {
+                  setConfirmedRouting(e.target.checked)
+                  if (invalidField === 'confirm') setInvalidField(null)
+                }}
                 className="mt-0.5 h-4 w-4 shrink-0 accent-blue-700"
               />
-              <span>{renderConfirmRoutingLabel(selectedEntry)}</span>
-            </label>
+              <label htmlFor={confirmId} className="cursor-pointer">
+                {renderConfirmRoutingLabel(selectedEntry)}
+              </label>
+            </div>
           ) : null}
 
           <div className="flex flex-wrap items-center justify-end gap-3 pt-2">
@@ -410,6 +557,7 @@ export const NewGrievanceScreen: React.FC<NewGrievanceScreenProps> = ({
             <button
               type="submit"
               disabled={isSubmitting}
+              aria-busy={isSubmitting}
               className="rounded-md bg-blue-700 px-5 py-2 text-sm font-medium text-white hover:bg-blue-800 disabled:opacity-50"
             >
               {isSubmitting ? t('newGrievance.submitting') : t('newGrievance.submit')}

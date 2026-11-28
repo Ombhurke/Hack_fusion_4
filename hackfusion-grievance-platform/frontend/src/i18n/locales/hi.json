@@ -13,10 +13,45 @@
   "common": {
     "retry": "पुनः प्रयास करें",
     "cancel": "रद्द करें",
+    "close": "बंद करें",
+    "required": "आवश्यक",
     "requiredMark": "*",
     "sessionExpired": "आपका सत्र समाप्त हो गया है। कृपया पुनः साइन इन करें।",
     "serverUnreachable": "LokSuno सर्वर से संपर्क नहीं हो सका। कृपया जांचें कि API सेवा चल रही है।",
     "requestFailed": "अनुरोध विफल रहा। कृपया अपना विवरण जांचें और पुनः प्रयास करें।"
+  },
+  "accessibility": {
+    "triggerLabel": "सुगम्यता",
+    "triggerAriaLabel": "सुगम्यता और प्रदर्शन सेटिंग्स खोलें",
+    "dialogTitle": "सुगम्यता प्राथमिकताएँ",
+    "dialogDescription": "केवल इस ब्राउज़र में सहेजी जाती हैं। बदलाव सभी LokSuno स्क्रीन पर तुरंत लागू होते हैं।",
+    "profileSectionTitle": "सुगम्यता प्राथमिकताएँ",
+    "profileSectionSubtitle": "अपने खाते की प्रोफ़ाइल बदले बिना इस ब्राउज़र के लिए अक्षर आकार, कंट्रास्ट और गति समायोजित करें।",
+    "textSizeLegend": "अक्षर का आकार",
+    "textSizeOptions": {
+      "small": "छोटा",
+      "normal": "सामान्य",
+      "large": "बड़ा"
+    },
+    "highContrastLabel": "उच्च कंट्रास्ट मोड",
+    "highContrastHint": "बटन, फ़ॉर्म और स्थिति बैज पर स्पष्ट रंग अंतर, गहरी बॉर्डर और स्पष्ट फ़ोकस आउटलाइन दिखाता है।",
+    "reducedMotionLegend": "गति और एनीमेशन",
+    "reducedMotionOptions": {
+      "system": "सिस्टम सेटिंग का पालन करें",
+      "reduce": "हमेशा कम गति रखें",
+      "allow": "सामान्य गति की अनुमति दें"
+    },
+    "systemReducedStatusOn": "डिवाइस सेटिंग: कम गति सक्रिय है",
+    "systemReducedStatusOff": "डिवाइस सेटिंग: सामान्य गति",
+    "resetButton": "डिफ़ॉल्ट पर रीसेट करें",
+    "announcements": {
+      "textSizeChanged": "अक्षर का आकार {size} सेट किया गया।",
+      "highContrastOn": "उच्च कंट्रास्ट मोड चालू किया गया।",
+      "highContrastOff": "उच्च कंट्रास्ट मोड बंद किया गया।",
+      "reducedMotionChanged": "गति प्राथमिकता {mode} पर सेट की गई।",
+      "reset": "सुगम्यता प्राथमिकताएँ डिफ़ॉल्ट पर रीसेट हो गईं।",
+      "routeChanged": "{page} खोला गया।"
+    }
   },
   "languageSelector": {
     "label": "भाषा",
@@ -124,6 +159,7 @@
     "defaultPriority": "प्राथमिकता स्तर",
     "targetSla": "लक्ष्य समय-सीमा (SLA)",
     "workingDays": "{days} कार्य दिवस",
+    "derivedPolicyAriaLabel": "स्वतः निर्धारित विभाग और SLA नीति",
     "sensitiveNotice": "इस श्रेणी पर गोपनीय प्रक्रिया स्वतः लागू होती है। शिकायतकर्ता की पहचान सुरक्षा और मानवीय समीक्षा नियम बंद नहीं किए जा सकते।",
     "descriptionLabel": "शिकायत का पूरा विवरण",
     "descriptionPlaceholder": "क्या हुआ, समस्या कब शुरू हुई, और पास के प्रमुख स्थान लिखें...",
@@ -154,7 +190,8 @@
     "emptyFilteredDescription": "अपने अन्य रिकॉर्ड देखने के लिए कोई दूसरा स्थिति फ़िल्टर चुनें।",
     "submittedOn": "दर्ज तिथि {date}",
     "updatedOn": "अद्यतन {date}",
-    "openDetails": "विवरण खोलें"
+    "openDetails": "विवरण खोलें",
+    "resultsCount": "{count} शिकायतें दिखाई जा रही हैं।"
   },
   "grievanceDetail": {
     "loading": "शिकायत का विवरण लोड हो रहा है...",
@@ -171,6 +208,7 @@
     "targetSla": "लक्ष्य समय-सीमा (SLA)",
     "dueOn": "अंतिम तिथि {date}",
     "statusHistoryHeading": "स्थिति इतिहास",
+    "historyAriaLabel": "शिकायत स्थिति समयरेखा",
     "citizenSubmittedNote": "LokSuno नागरिक पोर्टल के माध्यम से शिकायत दर्ज की गई।"
   },
   "status": {
