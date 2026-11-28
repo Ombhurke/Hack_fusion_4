@@ -1,0 +1,238 @@
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { App } from '../App'
+import { setAuthClientForTests, type MinimalAuthClient } from './authService'
+
+function createMockAuthClient(overrides: Partial<MinimalAuthClient> = {}): MinimalAuthClient {
+  return {
+    signInWithOtp: vi.fn().mockResolvedValue({ data: { user: null, session: null }, error: null }),
+    getSession: vi.fn().mockResolvedValue({ data: { session: null }, error: null }),
+    signOut: vi.fn().mockResolvedValue({ error: null }),
+    onAuthStateChange: vi.fn().mockReturnValue({
+      data: {
+        subscription: {
+          unsubscribe: vi.fn(),
+        },
+      },
+    }),
+    exchangeCodeForSession: vi.fn().mockResolvedValue({ data: { session: null }, error: null }),
+    verifyOtp: vi.fn().mockResolvedValue({ data: { session: null }, error: null }),
+    ...overrides,
+  }
+}
+
+describe('LokSuno Supabase Magic Link Auth (mocked client, no real emails sent)', () => {
+  beforeEach(() => {
+    window.history.replaceState({}, '', '/')
+  })
+
+  afterEach(() => {
+    cleanup()
+    vi.restoreAllMocks()
+    setAuthClientForTests(null)
+    window.history.replaceState({}, '', '/')
+  })
+
+  it('sends passwordless Magic Link via signInWithOtp without privilege metadata and shows check-your-email screen', async () => {
+    const signInWithOtp = vi
+      .fn()
+      .mockResolvedValue({ data: { user: null, session: null }, error: null })
+
+    setAuthClientForTests(createMockAuthClient({ signInWithOtp }))
+    render(<App />)
+
+    fireEvent.change(screen.getByLabelText(/Email address/i), {
+      target: { value: '  Citizen.One@Example.com ' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: /Send Login Link/i }))
+
+    await waitFor(() => {
+      expect(screen.getByRole('heading', { name: /Check your email/i })).toBeInTheDocument()
+    })
+
+    expect(signInWithOtp).toHaveBeenCalledTimes(1)
+    const callArg = signInWithOtp.mock.calls[0][0]
+    expect(callArg).toEqual({
+      email: 'citizen.one@example.com',
+      options: {
+        emailRedirectTo: `${window.location.origin}/auth/callback`,
+        shouldCreateUser: true,
+      },
+    })
+    expect(callArg.options).not.toHaveProperty('data')
+    expect(screen.getByText('citizen.one@example.com')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /Resend link in 60s/i })).toBeDisabled()
+  })
+
+  it('surfaces friendly rate-limit message on HTTP 429 response', async () => {
+    const signInWithOtp = vi.fn().mockResolvedValue({
+      data: { user: null, session: null },
+      error: {
+        message: 'For security purposes, you can only request this after 45 seconds.',
+        status: 429,
+        code: 'over_email_send_rate_limit',
+      },
+    })
+
+    setAuthClientForTests(createMockAuthClient({ signInWithOtp }))
+    render(<App />)
+
+    fireEvent.change(screen.getByLabelText(/Email address/i), {
+      target: { value: 'citizen@example.com' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: /Send Login Link/i }))
+
+    await waitFor(() => {
+      expect(screen.getByRole('alert')).toHaveTextContent(/wait about 45 seconds/i)
+    })
+  })
+
+  it('completes /auth/callback PKCE exchange, scrubs URL, loads profile, and enters dashboard', async () => {
+    window.history.replaceState({}, '', '/auth/callback?code=pkce-demo-code-123')
+    const exchangeCodeForSession = vi.fn().mockResolvedValue({
+      data: {
+        session: {
+          access_token: 'secret-jwt-must-never-render',
+          user: {
+            id: '00000000-0000-4000-8000-000000000101',
+            email: 'asha.patil@example.com',
+          },
+        },
+      },
+      error: null,
+    })
+    const getSession = vi.fn().mockResolvedValue({
+      data: {
+        session: {
+          access_token: 'secret-jwt-must-never-render',
+          user: {
+            id: '00000000-0000-4000-8000-000000000101',
+            email: 'asha.patil@example.com',
+          },
+        },
+      },
+      error: null,
+    })
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation((input) => {
+      const url = typeof input === 'string' ? input : input.toString()
+      if (url.endsWith('/api/v1/me/profile')) {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              id: '00000000-0000-4000-8000-000000000101',
+              email: 'asha.patil@example.com',
+              display_name: 'Asha Patil',
+              preferred_language: 'en',
+              profile_complete: true,
+              account_role: 'citizen',
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } },
+          ),
+        )
+      }
+      return Promise.resolve(
+        new Response(
+          JSON.stringify({
+            counts: { total: 0, under_review: 0, in_progress: 0, resolved: 0, closed: 0 },
+            items: [],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        ),
+      )
+    })
+
+    // Simulate pre-session callback exchange by returning null on initial getSession until exchange completes
+    getSession.mockResolvedValueOnce({ data: { session: null }, error: null })
+    setAuthClientForTests(createMockAuthClient({ exchangeCodeForSession, getSession }))
+    render(<App />)
+
+    await waitFor(() => {
+      expect(screen.getByRole('heading', { name: /Welcome, Asha Patil/i })).toBeInTheDocument()
+    })
+
+    expect(exchangeCodeForSession).toHaveBeenCalledWith('pkce-demo-code-123')
+    expect(window.location.pathname).toBe('/')
+    expect(window.location.search).toBe('')
+    expect(document.body.textContent).not.toContain('secret-jwt-must-never-render')
+  })
+
+  it('restores active session on refresh and blocks protected pages after sign-out', async () => {
+    const signOut = vi.fn().mockResolvedValue({ error: null })
+    setAuthClientForTests(
+      createMockAuthClient({
+        getSession: vi.fn().mockResolvedValue({
+          data: {
+            session: {
+              access_token: 'secret-jwt-token',
+              user: {
+                id: '00000000-0000-4000-8000-000000000102',
+                email: 'restored.citizen@example.com',
+              },
+            },
+          },
+          error: null,
+        }),
+        signOut,
+      }),
+    )
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation((input) => {
+      const url = typeof input === 'string' ? input : input.toString()
+      if (url.endsWith('/api/v1/me/profile')) {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              id: '00000000-0000-4000-8000-000000000102',
+              email: 'restored.citizen@example.com',
+              display_name: 'Restored Citizen',
+              preferred_language: 'en',
+              profile_complete: true,
+              account_role: 'citizen',
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } },
+          ),
+        )
+      }
+      return Promise.resolve(
+        new Response(
+          JSON.stringify({
+            counts: { total: 0, under_review: 0, in_progress: 0, resolved: 0, closed: 0 },
+            items: [],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        ),
+      )
+    })
+
+    render(<App />)
+
+    await waitFor(() => {
+      expect(screen.getByRole('heading', { name: /Welcome, Restored Citizen/i })).toBeInTheDocument()
+    })
+
+    fireEvent.click(screen.getByRole('button', { name: 'Sign Out' }))
+    await waitFor(() => {
+      expect(signOut).toHaveBeenCalledTimes(1)
+      expect(screen.getByRole('button', { name: 'Send Login Link' })).toBeInTheDocument()
+      expect(screen.queryByRole('navigation', { name: 'Citizen navigation' })).not.toBeInTheDocument()
+    })
+  })
+
+  it('shows friendly expired/invalid link notice on failed callback and cleans URL', async () => {
+    window.history.replaceState(
+      {},
+      '',
+      '/auth/callback?error=access_denied&error_code=otp_expired&error_description=Email+link+is+invalid+or+has+expired',
+    )
+    setAuthClientForTests(createMockAuthClient())
+    render(<App />)
+
+    await waitFor(() => {
+      expect(screen.getByRole('alert')).toHaveTextContent(/expired or has already been used/i)
+    })
+
+    expect(window.location.pathname).toBe('/')
+    expect(window.location.search).toBe('')
+  })
+})
