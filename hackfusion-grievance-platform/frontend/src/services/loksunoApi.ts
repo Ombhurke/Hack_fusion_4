@@ -1,5 +1,6 @@
 import type {
   CategoryMasterItem,
+  CitizenMapLayersResponse,
   CitizenProfile,
   CreateGrievancePayload,
   GrievanceDetail,
@@ -140,4 +141,8 @@ export async function downloadGrievanceReceipt(
   const blob = await response.blob()
   const filename = parseReceiptFilename(response.headers.get('Content-Disposition'), refOrId)
   return { blob, filename }
+}
+
+export async function fetchCitizenMapLayers(): Promise<CitizenMapLayersResponse> {
+  return apiRequest<CitizenMapLayersResponse>('/api/v1/map/layers')
 }

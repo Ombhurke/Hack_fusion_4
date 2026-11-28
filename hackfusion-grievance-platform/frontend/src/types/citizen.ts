@@ -135,3 +135,41 @@ export interface GrievanceDetail {
   status_history: GrievanceStatusHistoryItem[]
   location?: GrievanceLocationDetail | null
 }
+
+export interface MapGrievanceMarkerItem {
+  id: string
+  tracking_ref: string
+  title: string
+  category_id: string
+  category_name: string
+  canonical_status: string
+  status_label: string
+  latitude: number
+  longitude: number
+  accuracy_metres: number | null
+  created_at: string
+}
+
+export interface MapBoundaryFeatureItem {
+  id: string
+  code: string
+  name: string
+  geometry: {
+    type: string
+    coordinates: unknown
+  }
+}
+
+export interface MapLayerAvailabilityItem {
+  id: 'my_submitted_grievances' | 'taluka_boundaries' | 'department_service_areas'
+  available: boolean
+  unavailable_reason: string | null
+  feature_count: number
+}
+
+export interface CitizenMapLayersResponse {
+  layers: MapLayerAvailabilityItem[]
+  my_grievances: MapGrievanceMarkerItem[]
+  taluka_boundaries: MapBoundaryFeatureItem[]
+  department_service_areas: MapBoundaryFeatureItem[]
+}

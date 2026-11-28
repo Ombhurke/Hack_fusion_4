@@ -8,6 +8,7 @@ from app.core.auth import AuthenticatedCitizen, get_current_citizen
 from app.core.config import Settings, get_settings
 from app.schemas.citizen import (
     CategoryMasterItem,
+    CitizenMapLayersResponse,
     CitizenProfileResponse,
     CreateGrievanceRequest,
     GrievanceDetailResponse,
@@ -122,3 +123,12 @@ def download_my_grievance_receipt(
             "Cache-Control": "no-store",
         },
     )
+
+
+@router.get("/map/layers", response_model=CitizenMapLayersResponse)
+def read_citizen_map_layers(
+    citizen: AuthenticatedCitizen = Depends(get_current_citizen),
+    settings: Settings = Depends(get_settings),
+) -> CitizenMapLayersResponse:
+    """Return privacy-scoped grievance markers and verified administrative layers."""
+    return citizen_service.get_citizen_map_layers(citizen, settings)

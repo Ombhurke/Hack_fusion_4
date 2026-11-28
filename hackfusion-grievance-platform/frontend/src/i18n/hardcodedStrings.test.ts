@@ -54,8 +54,8 @@ function scanHardcodedStrings(sourcePath: string, content: string): string[] {
 describe('LokSuno citizen UI has no hardcoded visible English strings', () => {
   const entries = Object.entries(RAW_CITIZEN_SOURCES).sort(([a], [b]) => a.localeCompare(b))
 
-  it('covers all 17 citizen UI modules', () => {
-    expect(entries.length).toBe(17)
+  it('covers all 18 citizen UI modules', () => {
+    expect(entries.length).toBe(18)
   })
 
   it.each(entries)('%s routes visible strings through t()', (sourcePath, content) => {

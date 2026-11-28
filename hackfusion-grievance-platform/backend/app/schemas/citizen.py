@@ -5,7 +5,7 @@ from __future__ import annotations
 import math
 import uuid
 from datetime import datetime
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
@@ -268,3 +268,50 @@ class GrievanceDetailResponse(BaseModel):
     updated_at: datetime
     status_history: list[GrievanceStatusHistoryItem]
     location: GrievanceLocationDetail | None = None
+
+
+class MapGrievanceMarkerItem(BaseModel):
+    """Citizen-owned non-sensitive confirmed GPS marker for map overlay."""
+
+    id: uuid.UUID
+    tracking_ref: str
+    title: str
+    category_id: str
+    category_name: str
+    canonical_status: str
+    status_label: str
+    latitude: float
+    longitude: float
+    accuracy_metres: float | None = None
+    created_at: datetime
+
+
+class MapBoundaryFeatureItem(BaseModel):
+    """Verified administrative boundary GeoJSON polygon from PostgreSQL/PostGIS."""
+
+    id: uuid.UUID
+    code: str
+    name: str
+    geometry: dict[str, Any]
+
+
+class MapLayerMetadata(BaseModel):
+    """Server-reported availability metadata for configurable GIS layers."""
+
+    id: Literal[
+        "my_submitted_grievances",
+        "taluka_boundaries",
+        "department_service_areas",
+    ]
+    available: bool
+    unavailable_reason: str | None = None
+    feature_count: int = 0
+
+
+class CitizenMapLayersResponse(BaseModel):
+    """Privacy-scoped overlay layers payload for the authenticated citizen."""
+
+    layers: list[MapLayerMetadata]
+    my_grievances: list[MapGrievanceMarkerItem]
+    taluka_boundaries: list[MapBoundaryFeatureItem]
+    department_service_areas: list[MapBoundaryFeatureItem]

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import secrets
 import uuid
 from datetime import UTC, datetime, timedelta
@@ -15,6 +16,7 @@ from app.core.config import Settings
 from app.core.database import open_rls_transaction
 from app.schemas.citizen import (
     CategoryMasterItem,
+    CitizenMapLayersResponse,
     CitizenProfileResponse,
     CreateGrievanceRequest,
     GrievanceDetailResponse,
@@ -25,6 +27,9 @@ from app.schemas.citizen import (
     GrievanceStatusHistoryItem,
     GrievanceSummaryCounts,
     JurisdictionItem,
+    MapBoundaryFeatureItem,
+    MapGrievanceMarkerItem,
+    MapLayerMetadata,
     UpdateCitizenProfileRequest,
     status_to_filter_group,
     status_to_label,
@@ -715,4 +720,128 @@ def get_citizen_grievance_detail(
             for h in hist_rows
         ],
         location=location_detail,
+    )
+
+
+def get_citizen_map_layers(
+    citizen: AuthenticatedCitizen,
+    settings: Settings,
+) -> CitizenMapLayersResponse:
+    """Return privacy-scoped overlay markers and verified administrative boundaries.
+
+    Sensitive or identity-hiding grievances are explicitly excluded so protected
+    coordinates are never emitted through map overlay APIs. Administrative boundary
+    layers remain unavailable unless verified database polygons are non-NULL.
+    """
+    with open_rls_transaction(citizen.user_id, settings=settings) as conn:
+        marker_rows = conn.execute(
+            """
+            SELECT
+                g.id,
+                g.tracking_ref,
+                g.title,
+                g.category_id,
+                cm.category_name,
+                g.status,
+                extensions.ST_Y(gl.exact_point::extensions.geometry) AS latitude,
+                extensions.ST_X(gl.exact_point::extensions.geometry) AS longitude,
+                gl.accuracy_metres,
+                g.created_at
+            FROM app.grievances g
+            JOIN app.category_master cm ON cm.category_id = g.category_id
+            JOIN app.grievance_locations gl ON gl.grievance_id = g.id
+            WHERE g.citizen_user_id = %s
+              AND g.is_sensitive = false
+              AND g.identity_hiding = false
+              AND gl.location_source = 'BROWSER_GPS_CONFIRMED'
+              AND gl.exact_point IS NOT NULL
+              AND gl.confirmed_by_citizen_at IS NOT NULL
+            ORDER BY g.created_at DESC
+            LIMIT 100;
+            """,
+            (citizen.user_id,),
+        ).fetchall()
+
+        taluka_rows = conn.execute(
+            """
+            SELECT
+                id,
+                jurisdiction_code,
+                name,
+                extensions.ST_AsGeoJSON(boundary)::text AS boundary_geojson
+            FROM app.jurisdictions
+            WHERE jurisdiction_level = 'TALUKA'
+              AND boundary IS NOT NULL
+            ORDER BY name ASC;
+            """
+        ).fetchall()
+
+    my_grievances = [
+        MapGrievanceMarkerItem(
+            id=row[0],
+            tracking_ref=row[1],
+            title=row[2],
+            category_id=row[3],
+            category_name=row[4],
+            canonical_status=row[5],
+            status_label=status_to_label(row[5]),
+            latitude=round(float(row[6]), 6),
+            longitude=round(float(row[7]), 6),
+            accuracy_metres=row[8],
+            created_at=row[9],
+        )
+        for row in marker_rows
+        if row[6] is not None and row[7] is not None
+    ]
+
+    taluka_boundaries: list[MapBoundaryFeatureItem] = []
+    for row in taluka_rows:
+        raw_geojson = row[3]
+        if not raw_geojson:
+            continue
+        parsed_geom = json.loads(raw_geojson) if isinstance(raw_geojson, str) else raw_geojson
+        if isinstance(parsed_geom, dict):
+            taluka_boundaries.append(
+                MapBoundaryFeatureItem(
+                    id=row[0],
+                    code=row[1],
+                    name=row[2],
+                    geometry=parsed_geom,
+                )
+            )
+
+    department_service_areas: list[MapBoundaryFeatureItem] = []
+
+    layers = [
+        MapLayerMetadata(
+            id="my_submitted_grievances",
+            available=True,
+            unavailable_reason=None,
+            feature_count=len(my_grievances),
+        ),
+        MapLayerMetadata(
+            id="taluka_boundaries",
+            available=len(taluka_boundaries) > 0,
+            unavailable_reason=(
+                None if len(taluka_boundaries) > 0 else "NO_VERIFIED_BOUNDARY_GEOMETRY"
+            ),
+            feature_count=len(taluka_boundaries),
+        ),
+        MapLayerMetadata(
+            id="department_service_areas",
+            available=len(department_service_areas) > 0,
+            unavailable_reason=(
+                None
+                if len(department_service_areas) > 0
+                else "NO_VERIFIED_SERVICE_AREA_GEOMETRY"
+            ),
+            feature_count=len(department_service_areas),
+        ),
+    ]
+
+    return CitizenMapLayersResponse(
+        layers=layers,
+        my_grievances=my_grievances,
+        taluka_boundaries=taluka_boundaries,
+        department_service_areas=department_service_areas,
     )

@@ -47,6 +47,7 @@ def test_unauthenticated_requests_rejected_401() -> None:
         ("GET", "/api/v1/grievances"),
         ("GET", "/api/v1/grievances/LS-2026-ABCDEF12"),
         ("GET", "/api/v1/grievances/LS-2026-ABCDEF12/receipt.pdf"),
+        ("GET", "/api/v1/map/layers"),
     ]:
         res = client.request(method, path)
         assert res.status_code == 401, f"{method} {path} returned {res.status_code}"

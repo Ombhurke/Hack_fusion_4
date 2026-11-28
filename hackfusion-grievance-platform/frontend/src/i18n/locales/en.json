@@ -203,6 +203,63 @@
       "INSECURE_CONTEXT": "Browser location access requires a secure HTTPS connection (or localhost). Please continue with manual area selection.",
       "PERMISSIONS_POLICY": "Location access is restricted by the site permissions policy. Please continue with manual area selection.",
       "UNKNOWN": "Unable to read your location right now. Please continue with manual area selection."
+    },
+    "mapLayers": {
+      "toggleButton": "Map layers",
+      "activeCount": "{count} active",
+      "resetViewButton": "Reset map view",
+      "panelAriaLabel": "Configure geographic map layers",
+      "loading": "Checking layer availability...",
+      "loadError": "Could not load additional map overlays right now. Base map and your location pin still work normally.",
+      "categories": {
+        "base": "Base map",
+        "citizen_overlay": "Citizen grievance layers",
+        "administrative_overlay": "Administrative boundaries"
+      },
+      "badges": {
+        "active": "Active",
+        "unavailable": "Unavailable"
+      },
+      "featureCount": "{count} saved pins",
+      "sources": {
+        "osm": "Source: OpenStreetMap contributors",
+        "browserGps": "Source: Your current browser GPS selection",
+        "citizenRecords": "Source: Your submitted non-sensitive grievances",
+        "jurisdictionsDb": "Source: Jurisdictions catalog",
+        "departmentsDb": "Source: Departments catalog"
+      },
+      "privacy": {
+        "noPiiTiles": "No citizen personal data sent to tile servers",
+        "localUntilSubmit": "Stored only after you confirm and submit",
+        "ownNonSensitiveOnly": "Restricted to your own non-sensitive cases",
+        "publicBoundaryOnly": "Verified administrative geometry only"
+      },
+      "unavailable": {
+        "noVerifiedBoundaryGeometry": "Currently unavailable — verified taluka boundary polygons have not been seeded in the database.",
+        "noVerifiedServiceAreaGeometry": "Currently unavailable — verified department service-area polygons have not been seeded in the database."
+      },
+      "items": {
+        "osm_standard": {
+          "name": "OpenStreetMap Standard",
+          "description": "Street and landmark reference basemap."
+        },
+        "current_grievance_pin": {
+          "name": "Selected grievance location",
+          "description": "Your movable pin and approximate GPS accuracy circle."
+        },
+        "my_submitted_grievances": {
+          "name": "My submitted grievances",
+          "description": "Locations of your previously confirmed non-sensitive grievances."
+        },
+        "taluka_boundaries": {
+          "name": "Taluka boundaries",
+          "description": "Official Nanded taluka administrative borders."
+        },
+        "department_service_areas": {
+          "name": "Department service areas",
+          "description": "Official department jurisdiction polygons."
+        }
+      }
     }
   },
   "myGrievances": {

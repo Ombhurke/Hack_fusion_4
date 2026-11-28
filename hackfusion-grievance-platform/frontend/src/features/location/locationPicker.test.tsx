@@ -44,6 +44,15 @@ vi.mock('react-leaflet', () => ({
   Circle: ({ center, radius }: { center: [number, number]; radius: number }) => (
     <div data-testid="leaflet-accuracy-circle" data-center={`${center[0]},${center[1]}`} data-radius={radius} />
   ),
+  CircleMarker: ({ center, children }: { center: [number, number]; children?: React.ReactNode }) => (
+    <div data-testid="leaflet-overlay-marker" data-center={`${center[0]},${center[1]}`}>
+      {children}
+    </div>
+  ),
+  GeoJSON: ({ data }: { data: unknown }) => (
+    <div data-testid="leaflet-geojson" data-geom={JSON.stringify(data)} />
+  ),
+  Popup: ({ children }: { children?: React.ReactNode }) => <div data-testid="leaflet-popup">{children}</div>,
   Marker: ({
     position,
     draggable,
@@ -316,7 +325,7 @@ describe('LokSuno G1 Location Service, Reducer & Map Picker', () => {
     expect(screen.getByTestId('leaflet-tile-layer').getAttribute('data-url')).toBe(
       'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
     )
-    expect(screen.getByText(/OpenStreetMap/i)).toBeTruthy()
+    expect(screen.getByRole('link', { name: /OpenStreetMap/i })).toBeTruthy()
     expect(screen.getByText(/± 28 m/i)).toBeTruthy()
 
     // Drag marker updates coords
