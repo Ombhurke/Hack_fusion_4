@@ -1,0 +1,40 @@
+"""FastAPI application entrypoint for HackFusion."""
+
+from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
+
+from app.api.v1.citizen import router as citizen_router
+from app.api.v1.health import router as health_router
+from app.core.config import Settings, get_settings
+
+
+def create_app(settings: Settings | None = None) -> FastAPI:
+    """Construct and configure the FastAPI application instance."""
+    app_settings = settings or get_settings()
+
+    application = FastAPI(
+        title="LokSuno API",
+        version=app_settings.app_version,
+        docs_url="/docs" if app_settings.app_env != "production" else None,
+        redoc_url="/redoc" if app_settings.app_env != "production" else None,
+    )
+
+    if settings is not None:
+        application.dependency_overrides[get_settings] = lambda: app_settings
+
+    application.add_middleware(
+        CORSMiddleware,
+        allow_origins=app_settings.cors_origins,
+        allow_credentials=True,
+        allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+        allow_headers=["Authorization", "Content-Type", "X-Request-ID"],
+    )
+
+    application.include_router(health_router, prefix="/api/v1")
+    application.include_router(health_router)
+    application.include_router(citizen_router, prefix="/api/v1")
+
+    return application
+
+
+app = create_app()

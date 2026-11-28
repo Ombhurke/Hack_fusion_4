@@ -1,0 +1,622 @@
+"""Transactional PostgreSQL data-access services for LokSuno citizen API."""
+
+from __future__ import annotations
+
+import secrets
+import uuid
+from datetime import datetime, timedelta
+from zoneinfo import ZoneInfo
+
+import psycopg
+from fastapi import HTTPException, status
+
+from app.core.auth import AuthenticatedCitizen
+from app.core.config import Settings
+from app.core.database import open_rls_transaction
+from app.schemas.citizen import (
+    CategoryMasterItem,
+    CitizenProfileResponse,
+    CreateGrievanceRequest,
+    GrievanceDetailResponse,
+    GrievanceFilterGroup,
+    GrievanceListItem,
+    GrievanceListResponse,
+    GrievanceStatusHistoryItem,
+    GrievanceSummaryCounts,
+    JurisdictionItem,
+    UpdateCitizenProfileRequest,
+    status_to_filter_group,
+    status_to_label,
+)
+
+_IST = ZoneInfo("Asia/Kolkata")
+
+
+def _compute_working_day_sla(created_at: datetime, sla_days: int, is_exempt_24x7: bool) -> datetime:
+    """Compute SLA deadline using calendar days (24x7) or Mon-Fri working days (Asia/Kolkata)."""
+    local_dt = created_at.astimezone(_IST)
+    if is_exempt_24x7:
+        return local_dt + timedelta(days=sla_days)
+
+    cursor = local_dt
+    remaining = sla_days
+    while remaining > 0:
+        cursor = cursor + timedelta(days=1)
+        if cursor.isoweekday() <= 5:
+            remaining -= 1
+    return cursor
+
+
+def get_citizen_profile(
+    citizen: AuthenticatedCitizen,
+    settings: Settings,
+) -> CitizenProfileResponse:
+    """Return current authenticated citizen profile strictly via RLS."""
+    with open_rls_transaction(citizen.user_id, settings=settings) as conn:
+        row = conn.execute(
+            """
+            SELECT id, display_name, preferred_language, created_at, updated_at
+            FROM app.user_profiles
+            WHERE id = %s;
+            """,
+            (citizen.user_id,),
+        ).fetchone()
+
+    if row is None:
+        return CitizenProfileResponse(
+            id=citizen.user_id,
+            email=citizen.email,
+            display_name=None,
+            preferred_language="en",
+            profile_complete=False,
+        )
+
+    display_name = row[1]
+    return CitizenProfileResponse(
+        id=row[0],
+        email=citizen.email,
+        display_name=display_name,
+        preferred_language=row[2],
+        profile_complete=bool(display_name and str(display_name).strip()),
+        created_at=row[3],
+        updated_at=row[4],
+    )
+
+
+def upsert_citizen_profile(
+    citizen: AuthenticatedCitizen,
+    payload: UpdateCitizenProfileRequest,
+    settings: Settings,
+) -> CitizenProfileResponse:
+    """Create or update permitted profile fields for the authenticated citizen only."""
+    with open_rls_transaction(citizen.user_id, settings=settings) as conn:
+        row = conn.execute(
+            """
+            INSERT INTO app.user_profiles (id, display_name, preferred_language)
+            VALUES (%s, %s, %s)
+            ON CONFLICT (id) DO UPDATE
+            SET display_name = EXCLUDED.display_name,
+                preferred_language = EXCLUDED.preferred_language,
+                updated_at = now()
+            RETURNING id, display_name, preferred_language, created_at, updated_at;
+            """,
+            (citizen.user_id, payload.display_name, payload.preferred_language),
+        ).fetchone()
+
+    assert row is not None
+    return CitizenProfileResponse(
+        id=row[0],
+        email=citizen.email,
+        display_name=row[1],
+        preferred_language=row[2],
+        profile_complete=True,
+        created_at=row[3],
+        updated_at=row[4],
+    )
+
+
+def list_categories(
+    citizen: AuthenticatedCitizen,
+    settings: Settings,
+) -> list[CategoryMasterItem]:
+    """Load approved categories and read-only department mappings from PostgreSQL."""
+    with open_rls_transaction(citizen.user_id, settings=settings) as conn:
+        rows = conn.execute(
+            """
+            SELECT
+                cm.category_id,
+                cm.category_name,
+                cm.subcategory,
+                d.id,
+                d.source_department_id,
+                d.department_name,
+                cm.sla_days,
+                cm.default_priority,
+                cm.sensitive,
+                cm.identity_hiding
+            FROM app.category_master cm
+            JOIN app.departments d ON d.id = cm.responsible_department_id
+            ORDER BY cm.category_id ASC;
+            """
+        ).fetchall()
+
+    return [
+        CategoryMasterItem(
+            category_id=r[0],
+            category_name=r[1],
+            subcategory=r[2],
+            responsible_department_id=r[3],
+            responsible_department_code=r[4],
+            responsible_department_name=r[5],
+            sla_days=r[6],
+            default_priority=r[7],
+            sensitive=r[8],
+            identity_hiding=r[9],
+        )
+        for r in rows
+    ]
+
+
+def list_taluka_jurisdictions(
+    citizen: AuthenticatedCitizen,
+    settings: Settings,
+) -> list[JurisdictionItem]:
+    """Load approved TALUKA-level jurisdictions from PostgreSQL."""
+    with open_rls_transaction(citizen.user_id, settings=settings) as conn:
+        rows = conn.execute(
+            """
+            SELECT id, jurisdiction_code, name, jurisdiction_level
+            FROM app.jurisdictions
+            WHERE jurisdiction_level = 'TALUKA'
+            ORDER BY name ASC;
+            """
+        ).fetchall()
+
+    return [
+        JurisdictionItem(
+            id=r[0],
+            jurisdiction_code=r[1],
+            name=r[2],
+            jurisdiction_level=r[3],
+        )
+        for r in rows
+    ]
+
+
+def create_manual_grievance(
+    citizen: AuthenticatedCitizen,
+    payload: CreateGrievanceRequest,
+    settings: Settings,
+) -> GrievanceDetailResponse:
+    """Create grievance, private details, locality record, and initial status atomically."""
+    with open_rls_transaction(citizen.user_id, settings=settings) as conn:
+        profile = conn.execute(
+            """
+            SELECT display_name, preferred_language
+            FROM app.user_profiles
+            WHERE id = %s;
+            """,
+            (citizen.user_id,),
+        ).fetchone()
+        if profile is None or not (profile[0] and str(profile[0]).strip()):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Please complete your citizen profile before raising a grievance.",
+            )
+
+        cat_row = conn.execute(
+            """
+            SELECT
+                cm.category_id,
+                cm.category_name,
+                cm.subcategory,
+                cm.responsible_department_id,
+                d.department_name,
+                d.is_exempt_24x7,
+                cm.sla_days,
+                cm.sensitive,
+                cm.identity_hiding,
+                cm.default_priority,
+                cm.auto_resolution_allowed
+            FROM app.category_master cm
+            JOIN app.departments d ON d.id = cm.responsible_department_id
+            WHERE cm.category_id = %s;
+            """,
+            (payload.category_id.strip(),),
+        ).fetchone()
+        if cat_row is None or cat_row[2] != payload.subcategory:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail="Selected category and subcategory combination is invalid.",
+            )
+
+        juris_row = conn.execute(
+            """
+            SELECT id, name
+            FROM app.jurisdictions
+            WHERE id = %s AND jurisdiction_level = 'TALUKA';
+            """,
+            (payload.jurisdiction_id,),
+        ).fetchone()
+        if juris_row is None:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail="Selected taluka is invalid.",
+            )
+
+        (
+            category_id,
+            category_name,
+            subcategory,
+            department_id,
+            department_name,
+            is_exempt_24x7,
+            sla_days,
+            is_sensitive,
+            identity_hiding,
+            default_priority,
+            auto_resolution_allowed,
+        ) = cat_row
+        jurisdiction_id, taluka_name = juris_row
+        preferred_language = profile[1] or "en"
+        reporter_name = str(profile[0]).strip()
+
+        now_utc = datetime.now(_IST)
+        sla_due_at = _compute_working_day_sla(now_utc, sla_days, bool(is_exempt_24x7))
+
+        if is_sensitive:
+            public_summary = f"Protected sensitive grievance in {taluka_name} ({category_name})."
+        else:
+            compact = " ".join(payload.description.split())
+            public_summary = compact[:240]
+
+        g_row = None
+        for _ in range(5):
+            tracking_ref = f"LS-{now_utc.year}-{secrets.token_hex(4).upper()}"
+            try:
+                g_row = conn.execute(
+                    """
+                    INSERT INTO app.grievances (
+                        tracking_ref,
+                        citizen_user_id,
+                        category_id,
+                        department_id,
+                        jurisdiction_id,
+                        assigned_officer_id,
+                        status,
+                        priority,
+                        is_sensitive,
+                        identity_hiding,
+                        auto_resolution_allowed,
+                        title,
+                        public_summary,
+                        broad_taluka,
+                        broad_locality,
+                        preferred_language,
+                        sla_due_at,
+                        sla_calendar_version
+                    )
+                    VALUES (
+                        %s, %s, %s, %s, %s, NULL,
+                        'SUBMITTED', %s, %s, %s, %s,
+                        %s, %s, %s, %s, %s, %s, 'MAHARASHTRA-DEFAULT-V1'
+                    )
+                    RETURNING id, tracking_ref, created_at, updated_at;
+                    """,
+                    (
+                        tracking_ref,
+                        citizen.user_id,
+                        category_id,
+                        department_id,
+                        jurisdiction_id,
+                        default_priority,
+                        is_sensitive,
+                        identity_hiding,
+                        auto_resolution_allowed,
+                        payload.title,
+                        public_summary,
+                        taluka_name,
+                        payload.locality,
+                        preferred_language,
+                        sla_due_at,
+                    ),
+                ).fetchone()
+                break
+            except psycopg.errors.UniqueViolation:
+                continue
+
+        if g_row is None:
+            raise HTTPException(
+                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                detail="Unable to allocate a unique grievance reference. Please try again.",
+            )
+
+        grievance_id, tracking_ref, created_at, updated_at = g_row
+
+        conn.execute(
+            """
+            INSERT INTO app.grievance_private_details (
+                grievance_id,
+                raw_complaint_text,
+                reporter_display_name
+            )
+            VALUES (%s, %s, %s);
+            """,
+            (
+                grievance_id,
+                payload.description,
+                None if identity_hiding else reporter_name,
+            ),
+        )
+
+        conn.execute(
+            """
+            INSERT INTO app.grievance_locations (
+                grievance_id,
+                exact_point,
+                location_source
+            )
+            VALUES (%s, NULL, 'LOCALITY_FALLBACK');
+            """,
+            (grievance_id,),
+        )
+
+        hist_row = conn.execute(
+            """
+            INSERT INTO app.grievance_status_history (
+                grievance_id,
+                from_status,
+                to_status,
+                changed_by_user_id,
+                actor_kind,
+                reason_code,
+                safe_note
+            )
+            VALUES (
+                %s, NULL, 'SUBMITTED', %s, 'citizen', 'CITIZEN_SUBMITTED',
+                'Grievance submitted via LokSuno citizen portal.'
+            )
+            RETURNING id, created_at;
+            """,
+            (grievance_id, citizen.user_id),
+        ).fetchone()
+        assert hist_row is not None
+
+    return GrievanceDetailResponse(
+        id=grievance_id,
+        tracking_ref=tracking_ref,
+        title=payload.title,
+        description=payload.description,
+        category_id=category_id,
+        category_name=category_name,
+        subcategory=subcategory,
+        department_name=department_name,
+        taluka_name=taluka_name,
+        locality=payload.locality,
+        canonical_status="SUBMITTED",
+        status_label=status_to_label("SUBMITTED"),
+        priority=default_priority,
+        is_sensitive=is_sensitive,
+        identity_hiding=identity_hiding,
+        sla_days=sla_days,
+        sla_due_at=sla_due_at,
+        created_at=created_at,
+        updated_at=updated_at,
+        status_history=[
+            GrievanceStatusHistoryItem(
+                id=hist_row[0],
+                from_status=None,
+                to_status="SUBMITTED",
+                to_status_label=status_to_label("SUBMITTED"),
+                actor_kind="citizen",
+                reason_code="CITIZEN_SUBMITTED",
+                safe_note="Grievance submitted via LokSuno citizen portal.",
+                created_at=hist_row[1],
+            )
+        ],
+    )
+
+
+def list_citizen_grievances(
+    citizen: AuthenticatedCitizen,
+    status_filter: GrievanceFilterGroup,
+    settings: Settings,
+) -> GrievanceListResponse:
+    """List grievances belonging only to the signed-in citizen with live database counts."""
+    with open_rls_transaction(citizen.user_id, settings=settings) as conn:
+        rows = conn.execute(
+            """
+            SELECT
+                g.id,
+                g.tracking_ref,
+                g.title,
+                g.category_id,
+                cm.category_name,
+                cm.subcategory,
+                d.department_name,
+                COALESCE(g.broad_taluka, j.name, '') AS taluka_name,
+                COALESCE(g.broad_locality, '') AS locality,
+                g.status,
+                g.is_sensitive,
+                cm.sla_days,
+                g.sla_due_at,
+                g.created_at,
+                g.updated_at
+            FROM app.grievances g
+            JOIN app.category_master cm ON cm.category_id = g.category_id
+            JOIN app.departments d ON d.id = g.department_id
+            LEFT JOIN app.jurisdictions j ON j.id = g.jurisdiction_id
+            WHERE g.citizen_user_id = %s
+            ORDER BY g.created_at DESC;
+            """,
+            (citizen.user_id,),
+        ).fetchall()
+
+    counts_map = {"under_review": 0, "in_progress": 0, "resolved": 0, "closed": 0}
+    all_items: list[GrievanceListItem] = []
+
+    for r in rows:
+        canonical = str(r[9])
+        group = status_to_filter_group(canonical)
+        counts_map[group] += 1
+        item = GrievanceListItem(
+            id=r[0],
+            tracking_ref=r[1],
+            title=r[2],
+            category_id=r[3],
+            category_name=r[4],
+            subcategory=r[5],
+            department_name=r[6],
+            taluka_name=r[7],
+            locality=r[8],
+            canonical_status=canonical,
+            status_label=status_to_label(canonical),
+            status_group=group,
+            is_sensitive=r[10],
+            sla_days=r[11],
+            sla_due_at=r[12],
+            created_at=r[13],
+            updated_at=r[14],
+        )
+        if status_filter == "all" or item.status_group == status_filter:
+            all_items.append(item)
+
+    return GrievanceListResponse(
+        counts=GrievanceSummaryCounts(
+            total=len(rows),
+            under_review=counts_map["under_review"],
+            in_progress=counts_map["in_progress"],
+            resolved=counts_map["resolved"],
+            closed=counts_map["closed"],
+        ),
+        items=all_items,
+    )
+
+
+def get_citizen_grievance_detail(
+    citizen: AuthenticatedCitizen,
+    ref_or_id: str,
+    settings: Settings,
+) -> GrievanceDetailResponse:
+    """Fetch a single citizen-owned grievance by UUID or tracking_ref with status history."""
+    lookup = ref_or_id.strip()
+    try:
+        parsed_uuid: uuid.UUID | None = uuid.UUID(lookup)
+    except ValueError:
+        parsed_uuid = None
+
+    with open_rls_transaction(citizen.user_id, settings=settings) as conn:
+        if parsed_uuid is not None:
+            row = conn.execute(
+                """
+                SELECT
+                    g.id,
+                    g.tracking_ref,
+                    g.title,
+                    COALESCE(pd.raw_complaint_text, g.public_summary) AS full_description,
+                    g.category_id,
+                    cm.category_name,
+                    cm.subcategory,
+                    d.department_name,
+                    COALESCE(g.broad_taluka, j.name, '') AS taluka_name,
+                    COALESCE(g.broad_locality, '') AS locality,
+                    g.status,
+                    g.priority,
+                    g.is_sensitive,
+                    g.identity_hiding,
+                    cm.sla_days,
+                    g.sla_due_at,
+                    g.created_at,
+                    g.updated_at
+                FROM app.grievances g
+                JOIN app.category_master cm ON cm.category_id = g.category_id
+                JOIN app.departments d ON d.id = g.department_id
+                LEFT JOIN app.jurisdictions j ON j.id = g.jurisdiction_id
+                LEFT JOIN app.grievance_private_details pd ON pd.grievance_id = g.id
+                WHERE g.id = %s AND g.citizen_user_id = %s;
+                """,
+                (parsed_uuid, citizen.user_id),
+            ).fetchone()
+        else:
+            row = conn.execute(
+                """
+                SELECT
+                    g.id,
+                    g.tracking_ref,
+                    g.title,
+                    COALESCE(pd.raw_complaint_text, g.public_summary) AS full_description,
+                    g.category_id,
+                    cm.category_name,
+                    cm.subcategory,
+                    d.department_name,
+                    COALESCE(g.broad_taluka, j.name, '') AS taluka_name,
+                    COALESCE(g.broad_locality, '') AS locality,
+                    g.status,
+                    g.priority,
+                    g.is_sensitive,
+                    g.identity_hiding,
+                    cm.sla_days,
+                    g.sla_due_at,
+                    g.created_at,
+                    g.updated_at
+                FROM app.grievances g
+                JOIN app.category_master cm ON cm.category_id = g.category_id
+                JOIN app.departments d ON d.id = g.department_id
+                LEFT JOIN app.jurisdictions j ON j.id = g.jurisdiction_id
+                LEFT JOIN app.grievance_private_details pd ON pd.grievance_id = g.id
+                WHERE g.tracking_ref = %s AND g.citizen_user_id = %s;
+                """,
+                (lookup, citizen.user_id),
+            ).fetchone()
+
+        if row is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Grievance not found.",
+            )
+
+        grievance_id = row[0]
+        hist_rows = conn.execute(
+            """
+            SELECT id, from_status, to_status, actor_kind, reason_code, safe_note, created_at
+            FROM app.grievance_status_history
+            WHERE grievance_id = %s
+            ORDER BY created_at ASC;
+            """,
+            (grievance_id,),
+        ).fetchall()
+
+    return GrievanceDetailResponse(
+        id=row[0],
+        tracking_ref=row[1],
+        title=row[2],
+        description=row[3],
+        category_id=row[4],
+        category_name=row[5],
+        subcategory=row[6],
+        department_name=row[7],
+        taluka_name=row[8],
+        locality=row[9],
+        canonical_status=row[10],
+        status_label=status_to_label(row[10]),
+        priority=row[11],
+        is_sensitive=row[12],
+        identity_hiding=row[13],
+        sla_days=row[14],
+        sla_due_at=row[15],
+        created_at=row[16],
+        updated_at=row[17],
+        status_history=[
+            GrievanceStatusHistoryItem(
+                id=h[0],
+                from_status=h[1],
+                to_status=h[2],
+                to_status_label=status_to_label(h[2]),
+                actor_kind=h[3],
+                reason_code=h[4],
+                safe_note=h[5],
+                created_at=h[6],
+            )
+            for h in hist_rows
+        ],
+    )

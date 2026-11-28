@@ -1,0 +1,111 @@
+import type {
+  CategoryMasterItem,
+  CitizenProfile,
+  CreateGrievancePayload,
+  GrievanceDetail,
+  GrievanceFilterGroup,
+  GrievanceListResponse,
+  JurisdictionItem,
+  LanguageCode,
+} from '../types/citizen'
+import { getCurrentAccessToken } from './authService'
+
+const API_BASE_URL = (
+  (import.meta.env.VITE_API_BASE_URL as string | undefined)?.trim() || 'http://127.0.0.1:8000'
+).replace(/\/+$/, '')
+
+export class LokSunoApiError extends Error {
+  status: number
+
+  constructor(status: number, message: string) {
+    super(message)
+    this.name = 'LokSunoApiError'
+    this.status = status
+  }
+}
+
+async function apiRequest<T>(path: string, init: RequestInit = {}): Promise<T> {
+  const token = await getCurrentAccessToken()
+  if (!token) {
+    throw new LokSunoApiError(401, 'Your session has expired. Please sign in again.')
+  }
+
+  const headers = new Headers(init.headers)
+  headers.set('Authorization', `Bearer ${token}`)
+  if (init.body && !headers.has('Content-Type')) {
+    headers.set('Content-Type', 'application/json')
+  }
+
+  let response: Response
+  try {
+    response = await fetch(`${API_BASE_URL}${path}`, {
+      ...init,
+      headers,
+    })
+  } catch {
+    throw new LokSunoApiError(
+      0,
+      'Unable to reach the LokSuno server. Please verify the API service is running.',
+    )
+  }
+
+  if (!response.ok) {
+    let message = 'Request failed. Please review your input and try again.'
+    try {
+      const errBody = (await response.json()) as { detail?: unknown }
+      if (typeof errBody.detail === 'string' && errBody.detail.trim()) {
+        message = errBody.detail
+      } else if (Array.isArray(errBody.detail) && errBody.detail.length > 0) {
+        const first = errBody.detail[0] as { msg?: unknown }
+        if (typeof first?.msg === 'string') {
+          message = first.msg
+        }
+      }
+    } catch {
+      // Ignore non-JSON error bodies
+    }
+    throw new LokSunoApiError(response.status, message)
+  }
+
+  return (await response.json()) as T
+}
+
+export async function fetchMyProfile(): Promise<CitizenProfile> {
+  return apiRequest<CitizenProfile>('/api/v1/me/profile')
+}
+
+export async function updateMyProfile(payload: {
+  display_name: string
+  preferred_language: LanguageCode
+}): Promise<CitizenProfile> {
+  return apiRequest<CitizenProfile>('/api/v1/me/profile', {
+    method: 'PUT',
+    body: JSON.stringify(payload),
+  })
+}
+
+export async function fetchCategoryCatalog(): Promise<CategoryMasterItem[]> {
+  return apiRequest<CategoryMasterItem[]>('/api/v1/catalog/categories')
+}
+
+export async function fetchJurisdictionCatalog(): Promise<JurisdictionItem[]> {
+  return apiRequest<JurisdictionItem[]>('/api/v1/catalog/jurisdictions')
+}
+
+export async function createGrievance(payload: CreateGrievancePayload): Promise<GrievanceDetail> {
+  return apiRequest<GrievanceDetail>('/api/v1/grievances', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  })
+}
+
+export async function fetchMyGrievances(
+  statusFilter: GrievanceFilterGroup = 'all',
+): Promise<GrievanceListResponse> {
+  const qs = new URLSearchParams({ status_filter: statusFilter })
+  return apiRequest<GrievanceListResponse>(`/api/v1/grievances?${qs.toString()}`)
+}
+
+export async function fetchGrievanceDetail(refOrId: string): Promise<GrievanceDetail> {
+  return apiRequest<GrievanceDetail>(`/api/v1/grievances/${encodeURIComponent(refOrId)}`)
+}
