@@ -539,6 +539,7 @@ export const NewGrievanceScreen: React.FC<NewGrievanceScreenProps> = ({
           <LocationPicker
             ref={locationConfirmRef}
             geolocation={geolocation}
+            categories={categories}
             validationError={invalidField === 'locationPin' ? errorMessage : null}
             onClearValidation={() => {
               if (invalidField === 'locationPin') {

@@ -300,6 +300,9 @@ class MapLayerMetadata(BaseModel):
 
     id: Literal[
         "my_submitted_grievances",
+        "grievance_clusters",
+        "grievance_heatmap",
+        "shared_grievance_heatmap",
         "taluka_boundaries",
         "department_service_areas",
     ]
@@ -315,3 +318,28 @@ class CitizenMapLayersResponse(BaseModel):
     my_grievances: list[MapGrievanceMarkerItem]
     taluka_boundaries: list[MapBoundaryFeatureItem]
     department_service_areas: list[MapBoundaryFeatureItem]
+
+
+class HeatmapCellItem(BaseModel):
+    """Server-aggregated EPSG:4326 spatial grid cell count (no raw grievance IDs)."""
+
+    cell_lat: float
+    cell_lng: float
+    count: int
+    intensity: float
+
+
+class CitizenHeatmapResponse(BaseModel):
+    """Privacy-preserving server-aggregated grievance density heatmap response."""
+
+    available: bool
+    unavailable_reason: str | None = None
+    scope: Literal["citizen_own", "cross_citizen_restricted"] = "citizen_own"
+    grid_size_deg: float
+    min_cell_threshold: int
+    total_eligible_records: int
+    suppressed_records: int
+    max_cell_count: int
+    cells: list[HeatmapCellItem]
+    shared_heatmap_available: bool = False
+    shared_heatmap_unavailable_reason: str = "CROSS_CITIZEN_AGGREGATION_NOT_AUTHORISED"

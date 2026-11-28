@@ -161,7 +161,13 @@ export interface MapBoundaryFeatureItem {
 }
 
 export interface MapLayerAvailabilityItem {
-  id: 'my_submitted_grievances' | 'taluka_boundaries' | 'department_service_areas'
+  id:
+    | 'my_submitted_grievances'
+    | 'grievance_clusters'
+    | 'grievance_heatmap'
+    | 'shared_grievance_heatmap'
+    | 'taluka_boundaries'
+    | 'department_service_areas'
   available: boolean
   unavailable_reason: string | null
   feature_count: number
@@ -172,4 +178,25 @@ export interface CitizenMapLayersResponse {
   my_grievances: MapGrievanceMarkerItem[]
   taluka_boundaries: MapBoundaryFeatureItem[]
   department_service_areas: MapBoundaryFeatureItem[]
+}
+
+export interface HeatmapCellItem {
+  cell_lat: number
+  cell_lng: number
+  count: number
+  intensity: number
+}
+
+export interface CitizenHeatmapResponse {
+  available: boolean
+  unavailable_reason: string | null
+  scope: 'citizen_own' | 'cross_citizen_restricted'
+  grid_size_deg: number
+  min_cell_threshold: number
+  total_eligible_records: number
+  suppressed_records: number
+  max_cell_count: number
+  cells: HeatmapCellItem[]
+  shared_heatmap_available: boolean
+  shared_heatmap_unavailable_reason: string
 }

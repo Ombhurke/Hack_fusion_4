@@ -1,16 +1,18 @@
 import { forwardRef } from 'react'
 import type { UseBrowserGeolocationResult } from '../features/location/useBrowserGeolocation'
 import { useLocale } from '../i18n/localeContextState'
+import type { CategoryMasterItem } from '../types/citizen'
 import { LocationMapPicker } from './LocationMapPicker'
 
 interface LocationPickerProps {
   geolocation: UseBrowserGeolocationResult
+  categories?: CategoryMasterItem[]
   validationError?: string | null
   onClearValidation?: () => void
 }
 
 export const LocationPicker = forwardRef<HTMLButtonElement, LocationPickerProps>(
-  ({ geolocation, validationError, onClearValidation }, confirmButtonRef) => {
+  ({ geolocation, categories, validationError, onClearValidation }, confirmButtonRef) => {
     const { t } = useLocale()
     const {
       state,
@@ -181,6 +183,7 @@ export const LocationPicker = forwardRef<HTMLButtonElement, LocationPickerProps>
               pinCoords={state.pinCoords}
               gpsOrigin={state.gpsOrigin}
               accuracyMetres={state.accuracyMetres}
+              categories={categories}
               onMovePin={(coords) => {
                 onClearValidation?.()
                 movePin(coords)

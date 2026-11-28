@@ -39,6 +39,11 @@ class Settings(BaseSettings):
     # Restricted runtime connection role (NOSUPERUSER, NOBYPASSRLS)
     database_url: str | None = None
 
+    # G6 Geographical Heatmap privacy & spatial aggregation configuration
+    heatmap_min_cell_threshold: int = 2
+    heatmap_grid_size_deg: float = 0.005
+    cross_citizen_heatmap_enabled: bool = False
+
     @field_validator("cors_origins", mode="before")
     @classmethod
     def _parse_cors_origins(cls, value: Any) -> list[str]:

@@ -265,9 +265,9 @@ describe('LokSuno LS-201 Multilingual Citizen Experience', () => {
     fireEvent.click(screen.getByRole('button', { name: 'नवीन तक्रार' }))
     await waitFor(() => {
       expect(screen.getByRole('heading', { name: 'नवीन तक्रार नोंदवा' })).toBeInTheDocument()
+      expect(screen.getByText('Street Lighting')).toBeInTheDocument()
+      expect(screen.getByText('Nanded')).toBeInTheDocument()
     })
-    expect(screen.getByText('Street Lighting')).toBeInTheDocument()
-    expect(screen.getByText('Nanded')).toBeInTheDocument()
 
     // Navigate to My Grievances in Marathi
     fireEvent.click(screen.getByRole('button', { name: 'माझ्या तक्रारी' }))

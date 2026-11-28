@@ -167,4 +167,4 @@ def test_map_layers_endpoint_returns_authenticated_payload() -> None:
     assert body["my_grievances"] == []
     assert body["taluka_boundaries"] == []
     assert body["department_service_areas"] == []
-    assert len(body["layers"]) == 3
+    assert len(body["layers"]) == 6

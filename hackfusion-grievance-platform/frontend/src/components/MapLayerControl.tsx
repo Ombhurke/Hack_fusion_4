@@ -1,12 +1,20 @@
 import { useId } from 'react'
 import type { MapLayerCategory, MapLayerDefinition, MapLayerId } from '../features/location/map-layers'
+import { resolveCategoryLabel } from '../i18n/controlledCatalog'
 import { useLocale } from '../i18n/localeContextState'
+import type { CitizenHeatmapResponse } from '../types/citizen'
 
 interface MapLayerControlProps {
   layers: MapLayerDefinition[]
   isOpen: boolean
   isLoadingData: boolean
   loadError: string | null
+  heatmapVisible: boolean
+  heatmapData: CitizenHeatmapResponse | null
+  heatmapLoading: boolean
+  heatmapCategoryFilter: string
+  categoryOptions: { categoryId: string; rawName: string }[]
+  onChangeHeatmapCategory: (categoryId: string) => void
   onTogglePanel: () => void
   onClosePanel: () => void
   onToggleLayer: (layerId: MapLayerId) => void
@@ -24,13 +32,20 @@ export const MapLayerControl: React.FC<MapLayerControlProps> = ({
   isOpen,
   isLoadingData,
   loadError,
+  heatmapVisible,
+  heatmapData,
+  heatmapLoading,
+  heatmapCategoryFilter,
+  categoryOptions,
+  onChangeHeatmapCategory,
   onTogglePanel,
   onClosePanel,
   onToggleLayer,
   onResetView,
 }) => {
-  const { t } = useLocale()
+  const { t, nativeLanguage } = useLocale()
   const panelId = useId()
+  const filterId = useId()
   const activeCount = layers.filter((layer) => layer.available && layer.visible).length
 
   return (
@@ -142,7 +157,9 @@ export const MapLayerControl: React.FC<MapLayerControlProps> = ({
                           </label>
 
                           <div className="flex flex-wrap items-center gap-1.5">
-                            {layer.id === 'my_submitted_grievances' &&
+                            {(layer.id === 'my_submitted_grievances' ||
+                              layer.id === 'grievance_clusters' ||
+                              layer.id === 'grievance_heatmap') &&
                             layer.available &&
                             typeof layer.featureCount === 'number' ? (
                               <span className="rounded border border-slate-200 bg-white px-2 py-0.5 text-[11px] text-slate-700">
@@ -184,6 +201,97 @@ export const MapLayerControl: React.FC<MapLayerControlProps> = ({
               </div>
             )
           })}
+        </div>
+      ) : null}
+
+      {heatmapVisible ? (
+        <div
+          role="region"
+          aria-label={t('newGrievance.mapLayers.heatmap.legendTitle')}
+          className="space-y-2 rounded-lg border border-slate-200 bg-white px-3 py-2.5 text-xs"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-3">
+              <span className="font-semibold text-slate-900">
+                {t('newGrievance.mapLayers.heatmap.legendTitle')}
+              </span>
+              <span className="inline-flex items-center gap-1.5 text-slate-700">
+                <span
+                  aria-hidden="true"
+                  className="inline-block h-3 w-3 rounded-full border border-blue-600 bg-blue-300"
+                />
+                {t('newGrievance.mapLayers.heatmap.legendLow')}
+              </span>
+              <span className="inline-flex items-center gap-1.5 text-slate-700">
+                <span
+                  aria-hidden="true"
+                  className="inline-block h-3 w-3 rounded-full border border-blue-700 bg-blue-500"
+                />
+                {t('newGrievance.mapLayers.heatmap.legendMedium')}
+              </span>
+              <span className="inline-flex items-center gap-1.5 text-slate-700">
+                <span
+                  aria-hidden="true"
+                  className="inline-block h-3 w-3 rounded-full border border-slate-900 bg-blue-900"
+                />
+                {t('newGrievance.mapLayers.heatmap.legendHigh')}
+              </span>
+            </div>
+
+            {categoryOptions.length > 0 ? (
+              <div className="flex items-center gap-2">
+                <label htmlFor={filterId} className="text-[11px] font-medium text-slate-700">
+                  {t('newGrievance.mapLayers.heatmap.filterCategoryLabel')}
+                </label>
+                <select
+                  id={filterId}
+                  value={heatmapCategoryFilter}
+                  onChange={(e) => onChangeHeatmapCategory(e.target.value)}
+                  className="rounded border border-slate-300 bg-white px-2 py-1 text-xs text-slate-900"
+                >
+                  <option value="">{t('newGrievance.mapLayers.heatmap.allCategories')}</option>
+                  {categoryOptions.map((cat) => (
+                    <option
+                      key={cat.categoryId}
+                      value={cat.categoryId}
+                      translate="no"
+                      className="notranslate"
+                    >
+                      {resolveCategoryLabel(cat.categoryId, cat.rawName, nativeLanguage)}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            ) : null}
+          </div>
+
+          {heatmapLoading ? (
+            <p role="status" aria-live="polite" className="text-[11px] text-slate-600">
+              {t('newGrievance.mapLayers.heatmap.loading')}
+            </p>
+          ) : heatmapData ? (
+            <div className="space-y-1 text-[11px] text-slate-600">
+              <p>
+                {t('newGrievance.mapLayers.heatmap.thresholdNote', {
+                  threshold: heatmapData.min_cell_threshold,
+                })}
+              </p>
+              {heatmapData.cells.length === 0 ? (
+                <p role="status" className="text-slate-800">
+                  {t('newGrievance.mapLayers.heatmap.emptyState', {
+                    threshold: heatmapData.min_cell_threshold,
+                  })}
+                </p>
+              ) : null}
+              {heatmapData.suppressed_records > 0 ? (
+                <p>
+                  {t('newGrievance.mapLayers.heatmap.suppressedNote', {
+                    suppressed: heatmapData.suppressed_records,
+                  })}
+                </p>
+              ) : null}
+            </div>
+          ) : null}
         </div>
       ) : null}
     </div>

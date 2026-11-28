@@ -80,11 +80,25 @@ vi.mock('react-leaflet', () => ({
   ),
   useMap: () => ({
     getZoom: () => 16,
+    getBounds: () => ({
+      getNorth: () => 19.3,
+      getSouth: () => 19.0,
+      getEast: () => 77.5,
+      getWest: () => 77.1,
+    }),
     setView: vi.fn(),
   }),
   useMapEvents: (handlers: { click?: (e: { latlng: { lat: number; lng: number } }) => void }) => {
     latestMapClickHandler = handlers.click
-    return null
+    return {
+      getZoom: () => 16,
+      getBounds: () => ({
+        getNorth: () => 19.3,
+        getSouth: () => 19.0,
+        getEast: () => 77.5,
+        getWest: () => 77.1,
+      }),
+    }
   },
 }))
 

@@ -8,6 +8,7 @@ from app.core.auth import AuthenticatedCitizen, get_current_citizen
 from app.core.config import Settings, get_settings
 from app.schemas.citizen import (
     CategoryMasterItem,
+    CitizenHeatmapResponse,
     CitizenMapLayersResponse,
     CitizenProfileResponse,
     CreateGrievanceRequest,
@@ -132,3 +133,19 @@ def read_citizen_map_layers(
 ) -> CitizenMapLayersResponse:
     """Return privacy-scoped grievance markers and verified administrative layers."""
     return citizen_service.get_citizen_map_layers(citizen, settings)
+
+
+@router.get("/map/heatmap", response_model=CitizenHeatmapResponse)
+def read_citizen_heatmap(
+    category_id: str | None = Query(default=None, max_length=32),
+    zoom: int | None = Query(default=None, ge=1, le=20),
+    citizen: AuthenticatedCitizen = Depends(get_current_citizen),
+    settings: Settings = Depends(get_settings),
+) -> CitizenHeatmapResponse:
+    """Return server-aggregated density cells for citizen-owned non-sensitive cases."""
+    return citizen_service.get_citizen_heatmap(
+        citizen,
+        settings,
+        category_id=category_id,
+        zoom=zoom,
+    )

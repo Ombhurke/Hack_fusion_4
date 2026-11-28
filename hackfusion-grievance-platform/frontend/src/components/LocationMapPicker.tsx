@@ -1,4 +1,4 @@
-import React, { type ComponentProps, useEffect, useState } from 'react'
+import React, { type ComponentProps, useCallback, useEffect, useMemo, useState } from 'react'
 import L from 'leaflet'
 import markerIcon2x from 'leaflet/dist/images/marker-icon-2x.png'
 import markerIcon from 'leaflet/dist/images/marker-icon.png'
@@ -14,6 +14,7 @@ import {
   useMap,
   useMapEvents,
 } from 'react-leaflet'
+import { getHeatmapCellStyle, gridSizeDegreesToRadiusMetres } from '../features/location/heatmap-utils'
 import type { Coordinates } from '../features/location/location-types'
 import { ACTIVE_TILE_PROVIDER, DEFAULT_MAP_VIEWPORT } from '../features/location/map-config'
 import {
@@ -24,9 +25,19 @@ import {
   resetMapLayersToDefault,
   toggleMapLayerVisibility,
 } from '../features/location/map-layers'
+import {
+  clusterGrievanceMarkers,
+  type GrievanceMarkerCluster,
+  type ViewportBounds,
+} from '../features/location/marker-clustering'
 import { useLocale } from '../i18n/localeContextState'
-import { fetchCitizenMapLayers } from '../services/loksunoApi'
-import type { CitizenMapLayersResponse } from '../types/citizen'
+import { fetchCitizenHeatmap, fetchCitizenMapLayers } from '../services/loksunoApi'
+import type {
+  CategoryMasterItem,
+  CitizenHeatmapResponse,
+  CitizenMapLayersResponse,
+  MapGrievanceMarkerItem,
+} from '../types/citizen'
 import { MapLayerControl } from './MapLayerControl'
 
 const DEFAULT_PIN_ICON = L.icon({
@@ -38,21 +49,61 @@ const DEFAULT_PIN_ICON = L.icon({
   shadowSize: [41, 41],
 })
 
+function buildClusterBadgeIcon(count: number): L.DivIcon {
+  return L.divIcon({
+    className: 'loksuno-cluster-badge',
+    html: `<span style="display:flex;align-items:center;justify-content:center;width:32px;height:32px;border-radius:9999px;background:#0f2942;color:#ffffff;border:2px solid #ffffff;box-shadow:0 1px 4px rgba(15,23,42,0.35);font-size:12px;font-weight:700;">${count}</span>`,
+    iconSize: [32, 32],
+    iconAnchor: [16, 16],
+  })
+}
+
 interface LocationMapPickerProps {
   pinCoords: Coordinates
   gpsOrigin: Coordinates | null
   accuracyMetres: number | null
+  categories?: CategoryMasterItem[]
   onMovePin: (coords: Coordinates) => void
 }
 
-const MapClickRepositioner: React.FC<{ onSelect: (coords: Coordinates) => void }> = ({
-  onSelect,
-}) => {
-  useMapEvents({
+const MapInteractionWatcher: React.FC<{
+  onSelectPin: (coords: Coordinates) => void
+  onViewportChange: (zoom: number, bounds: ViewportBounds | null) => void
+}> = ({ onSelectPin, onViewportChange }) => {
+  const map = useMapEvents({
     click(event) {
-      onSelect({ lat: event.latlng.lat, lng: event.latlng.lng })
+      onSelectPin({ lat: event.latlng.lat, lng: event.latlng.lng })
+    },
+    zoomend() {
+      const b = map.getBounds()
+      onViewportChange(map.getZoom(), {
+        north: b.getNorth(),
+        south: b.getSouth(),
+        east: b.getEast(),
+        west: b.getWest(),
+      })
+    },
+    moveend() {
+      const b = map.getBounds()
+      onViewportChange(map.getZoom(), {
+        north: b.getNorth(),
+        south: b.getSouth(),
+        east: b.getEast(),
+        west: b.getWest(),
+      })
     },
   })
+
+  useEffect(() => {
+    const b = map.getBounds()
+    onViewportChange(map.getZoom(), {
+      north: b.getNorth(),
+      south: b.getSouth(),
+      east: b.getEast(),
+      west: b.getWest(),
+    })
+  }, [map, onViewportChange])
+
   return null
 }
 
@@ -71,15 +122,70 @@ const MapViewportSync: React.FC<{
   return null
 }
 
+const ClusterMarkerItem: React.FC<{
+  cluster: GrievanceMarkerCluster
+  ariaLabel: string
+}> = ({ cluster, ariaLabel }) => {
+  const map = useMap()
+  const icon = useMemo(() => buildClusterBadgeIcon(cluster.count), [cluster.count])
+
+  return (
+    <Marker
+      position={[cluster.lat, cluster.lng]}
+      icon={icon}
+      title={ariaLabel}
+      eventHandlers={{
+        click() {
+          map.fitBounds(cluster.bounds, {
+            padding: [32, 32],
+            maxZoom: Math.min(18, map.getZoom() + 2),
+          })
+        },
+      }}
+    />
+  )
+}
+
+const CitizenPinMarker: React.FC<{ item: MapGrievanceMarkerItem; prefix: string }> = ({
+  item,
+  prefix,
+}) => (
+  <CircleMarker
+    key={`${prefix}-${item.id}`}
+    center={[item.latitude, item.longitude]}
+    radius={7}
+    pathOptions={{
+      color: '#0f2942',
+      fillColor: '#475569',
+      fillOpacity: 0.85,
+      weight: 2,
+    }}
+  >
+    <Popup>
+      <div className="space-y-0.5 text-xs">
+        <div translate="no" className="notranslate font-mono font-semibold text-slate-900">
+          {item.tracking_ref}
+        </div>
+        <div translate="no" className="notranslate font-medium text-slate-800">
+          {item.title}
+        </div>
+        <div className="text-slate-600">
+          {item.category_name} · {item.status_label}
+        </div>
+      </div>
+    </Popup>
+  </CircleMarker>
+)
+
 /**
- * Interactive Leaflet + OpenStreetMap pin picker with configurable GIS overlays.
- * Marker drag/click behavior adapted from FixMyStreet web/js/map-OpenLayers.js;
- * multi-layer registry & visibility toggling adapted from Sahana Eden s3.gis.js.
+ * Interactive Leaflet + OpenStreetMap pin picker with G5 configurable overlays
+ * and G6 dynamic marker clustering + server-aggregated density heatmap.
  */
 export const LocationMapPicker: React.FC<LocationMapPickerProps> = ({
   pinCoords,
   gpsOrigin,
   accuracyMetres,
+  categories = [],
   onMovePin,
 }) => {
   const { t } = useLocale()
@@ -89,7 +195,46 @@ export const LocationMapPicker: React.FC<LocationMapPickerProps> = ({
   const [hasLoadedLayers, setHasLoadedLayers] = useState(false)
   const [layersLoading, setLayersLoading] = useState(false)
   const [layersError, setLayersError] = useState<string | null>(null)
+
+  const [heatmapData, setHeatmapData] = useState<CitizenHeatmapResponse | null>(null)
+  const [heatmapLoading, setHeatmapLoading] = useState(false)
+  const [heatmapCategoryFilter, setHeatmapCategoryFilter] = useState('')
+
+  const [viewportState, setViewportState] = useState<{
+    zoom: number
+    bounds: ViewportBounds | null
+  }>({
+    zoom: DEFAULT_MAP_VIEWPORT.gpsCaptureZoom,
+    bounds: null,
+  })
   const [resetViewportNonce, setResetViewportNonce] = useState(0)
+
+  const handleViewportChange = useCallback((zoom: number, bounds: ViewportBounds | null) => {
+    setViewportState((prev) => {
+      if (
+        prev.zoom === zoom &&
+        prev.bounds?.north === bounds?.north &&
+        prev.bounds?.south === bounds?.south &&
+        prev.bounds?.east === bounds?.east &&
+        prev.bounds?.west === bounds?.west
+      ) {
+        return prev
+      }
+      return { zoom, bounds }
+    })
+  }, [])
+
+  const categoryOptions = useMemo(() => {
+    const seen = new Set<string>()
+    const opts: { categoryId: string; rawName: string }[] = []
+    for (const c of categories) {
+      if (!seen.has(c.category_id)) {
+        seen.add(c.category_id)
+        opts.push({ categoryId: c.category_id, rawName: `${c.category_name} — ${c.subcategory}` })
+      }
+    }
+    return opts
+  }, [categories])
 
   const ensureLayersLoaded = async () => {
     if (hasLoadedLayers || layersLoading) return
@@ -107,6 +252,55 @@ export const LocationMapPicker: React.FC<LocationMapPickerProps> = ({
     }
   }
 
+  const getLayer = (id: MapLayerId) => layers.find((layer) => layer.id === id)
+  const baseVisible = getLayer('osm_standard')?.visible ?? true
+  const currentPinVisible = getLayer('current_grievance_pin')?.visible ?? true
+  const myGrievancesVisible =
+    Boolean(getLayer('my_submitted_grievances')?.available) &&
+    Boolean(getLayer('my_submitted_grievances')?.visible)
+  const clustersVisible =
+    Boolean(getLayer('grievance_clusters')?.available) &&
+    Boolean(getLayer('grievance_clusters')?.visible)
+  const heatmapVisible =
+    Boolean(getLayer('grievance_heatmap')?.available) &&
+    Boolean(getLayer('grievance_heatmap')?.visible)
+  const talukaBoundariesVisible =
+    Boolean(getLayer('taluka_boundaries')?.available) &&
+    Boolean(getLayer('taluka_boundaries')?.visible)
+  const deptAreasVisible =
+    Boolean(getLayer('department_service_areas')?.available) &&
+    Boolean(getLayer('department_service_areas')?.visible)
+
+  useEffect(() => {
+    if (!heatmapVisible) {
+      return
+    }
+    let cancelled = false
+    const run = async () => {
+      try {
+        const response = await fetchCitizenHeatmap({
+          categoryId: heatmapCategoryFilter || null,
+          zoom: viewportState.zoom,
+        })
+        if (!cancelled) {
+          setHeatmapData(response)
+        }
+      } catch {
+        if (!cancelled) {
+          setLayersError(t('newGrievance.mapLayers.loadError'))
+        }
+      } finally {
+        if (!cancelled) {
+          setHeatmapLoading(false)
+        }
+      }
+    }
+    void run()
+    return () => {
+      cancelled = true
+    }
+  }, [heatmapVisible, heatmapCategoryFilter, viewportState.zoom, t])
+
   const handleTogglePanel = () => {
     const nextOpen = !isLayerPanelOpen
     setIsLayerPanelOpen(nextOpen)
@@ -116,29 +310,40 @@ export const LocationMapPicker: React.FC<LocationMapPickerProps> = ({
   }
 
   const handleToggleLayer = (layerId: MapLayerId) => {
+    if (layerId === 'grievance_heatmap' && !heatmapVisible) {
+      setHeatmapLoading(true)
+    }
     setLayers((prev) => toggleMapLayerVisibility(prev, layerId))
-    if (layerId === 'my_submitted_grievances' && !hasLoadedLayers) {
+    if (
+      (layerId === 'my_submitted_grievances' ||
+        layerId === 'grievance_clusters' ||
+        layerId === 'grievance_heatmap') &&
+      !hasLoadedLayers
+    ) {
       void ensureLayersLoaded()
+    }
+  }
+
+  const handleHeatmapCategoryChange = (categoryId: string) => {
+    setHeatmapCategoryFilter(categoryId)
+    if (heatmapVisible) {
+      setHeatmapLoading(true)
     }
   }
 
   const handleResetView = () => {
     setLayers((prev) => resetMapLayersToDefault(prev))
+    setHeatmapCategoryFilter('')
     setResetViewportNonce((prev) => prev + 1)
   }
 
-  const getLayer = (id: MapLayerId) => layers.find((layer) => layer.id === id)
-  const baseVisible = getLayer('osm_standard')?.visible ?? true
-  const currentPinVisible = getLayer('current_grievance_pin')?.visible ?? true
-  const myGrievancesVisible =
-    Boolean(getLayer('my_submitted_grievances')?.available) &&
-    Boolean(getLayer('my_submitted_grievances')?.visible)
-  const talukaBoundariesVisible =
-    Boolean(getLayer('taluka_boundaries')?.available) &&
-    Boolean(getLayer('taluka_boundaries')?.visible)
-  const deptAreasVisible =
-    Boolean(getLayer('department_service_areas')?.available) &&
-    Boolean(getLayer('department_service_areas')?.visible)
+  const clusteredFeatures = useMemo(() => {
+    if (!clustersVisible) return []
+    return clusterGrievanceMarkers(layerData?.my_grievances ?? [], {
+      zoom: viewportState.zoom,
+      bounds: viewportState.bounds,
+    })
+  }, [clustersVisible, layerData?.my_grievances, viewportState.zoom, viewportState.bounds])
 
   const syncCenter = resetViewportNonce > 0 ? pinCoords : gpsOrigin ?? pinCoords
 
@@ -149,6 +354,12 @@ export const LocationMapPicker: React.FC<LocationMapPickerProps> = ({
         isOpen={isLayerPanelOpen}
         isLoadingData={layersLoading}
         loadError={layersError}
+        heatmapVisible={heatmapVisible}
+        heatmapData={heatmapData}
+        heatmapLoading={heatmapLoading}
+        heatmapCategoryFilter={heatmapCategoryFilter}
+        categoryOptions={categoryOptions}
+        onChangeHeatmapCategory={handleHeatmapCategoryChange}
         onTogglePanel={handleTogglePanel}
         onClosePanel={() => setIsLayerPanelOpen(false)}
         onToggleLayer={handleToggleLayer}
@@ -176,7 +387,10 @@ export const LocationMapPicker: React.FC<LocationMapPickerProps> = ({
           ) : null}
 
           <MapViewportSync center={syncCenter} resetNonce={resetViewportNonce} />
-          <MapClickRepositioner onSelect={onMovePin} />
+          <MapInteractionWatcher
+            onSelectPin={onMovePin}
+            onViewportChange={handleViewportChange}
+          />
 
           {talukaBoundariesVisible &&
           layerData?.taluka_boundaries.map((boundary) => (
@@ -196,34 +410,55 @@ export const LocationMapPicker: React.FC<LocationMapPickerProps> = ({
             />
           ))}
 
+          {heatmapVisible &&
+          heatmapData?.cells.map((cell) => {
+            const style = getHeatmapCellStyle(cell.intensity)
+            const radiusMetres = gridSizeDegreesToRadiusMetres(heatmapData.grid_size_deg)
+            return (
+              <Circle
+                key={`heat-${cell.cell_lat}-${cell.cell_lng}`}
+                center={[cell.cell_lat, cell.cell_lng]}
+                radius={radiusMetres}
+                pathOptions={{
+                  color: style.color,
+                  fillColor: style.fillColor,
+                  fillOpacity: style.fillOpacity,
+                  weight: 1.5,
+                }}
+              >
+                <Popup>
+                  <div className="text-xs font-medium text-slate-900">
+                    {t('newGrievance.mapLayers.heatmap.cellPopupCount', { count: cell.count })}
+                  </div>
+                </Popup>
+              </Circle>
+            )
+          })}
+
           {myGrievancesVisible &&
+          !clustersVisible &&
           layerData?.my_grievances.map((item) => (
-            <CircleMarker
-              key={`my-grievance-${item.id}`}
-              center={[item.latitude, item.longitude]}
-              radius={7}
-              pathOptions={{
-                color: '#0f2942',
-                fillColor: '#475569',
-                fillOpacity: 0.85,
-                weight: 2,
-              }}
-            >
-              <Popup>
-                <div className="space-y-0.5 text-xs">
-                  <div translate="no" className="notranslate font-mono font-semibold text-slate-900">
-                    {item.tracking_ref}
-                  </div>
-                  <div translate="no" className="notranslate font-medium text-slate-800">
-                    {item.title}
-                  </div>
-                  <div className="text-slate-600">
-                    {item.category_name} · {item.status_label}
-                  </div>
-                </div>
-              </Popup>
-            </CircleMarker>
+            <CitizenPinMarker key={`raw-${item.id}`} item={item} prefix="my-grievance" />
           ))}
+
+          {clustersVisible &&
+          clusteredFeatures.map((cluster) =>
+            cluster.count >= 2 ? (
+              <ClusterMarkerItem
+                key={cluster.id}
+                cluster={cluster}
+                ariaLabel={t('newGrievance.mapLayers.clusterAriaLabel', {
+                  count: cluster.count,
+                })}
+              />
+            ) : (
+              <CitizenPinMarker
+                key={cluster.id}
+                item={cluster.items[0]}
+                prefix="cluster-single"
+              />
+            ),
+          )}
 
           {currentPinVisible && gpsOrigin && accuracyMetres !== null && accuracyMetres > 0 ? (
             <Circle

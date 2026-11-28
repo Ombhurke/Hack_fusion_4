@@ -16,6 +16,7 @@ from app.core.config import Settings
 from app.core.database import open_rls_transaction
 from app.schemas.citizen import (
     CategoryMasterItem,
+    CitizenHeatmapResponse,
     CitizenMapLayersResponse,
     CitizenProfileResponse,
     CreateGrievanceRequest,
@@ -26,6 +27,7 @@ from app.schemas.citizen import (
     GrievanceLocationDetail,
     GrievanceStatusHistoryItem,
     GrievanceSummaryCounts,
+    HeatmapCellItem,
     JurisdictionItem,
     MapBoundaryFeatureItem,
     MapGrievanceMarkerItem,
@@ -820,6 +822,24 @@ def get_citizen_map_layers(
             feature_count=len(my_grievances),
         ),
         MapLayerMetadata(
+            id="grievance_clusters",
+            available=True,
+            unavailable_reason=None,
+            feature_count=len(my_grievances),
+        ),
+        MapLayerMetadata(
+            id="grievance_heatmap",
+            available=True,
+            unavailable_reason=None,
+            feature_count=len(my_grievances),
+        ),
+        MapLayerMetadata(
+            id="shared_grievance_heatmap",
+            available=False,
+            unavailable_reason="CROSS_CITIZEN_AGGREGATION_NOT_AUTHORISED",
+            feature_count=0,
+        ),
+        MapLayerMetadata(
             id="taluka_boundaries",
             available=len(taluka_boundaries) > 0,
             unavailable_reason=(
@@ -844,4 +864,116 @@ def get_citizen_map_layers(
         my_grievances=my_grievances,
         taluka_boundaries=taluka_boundaries,
         department_service_areas=department_service_areas,
+    )
+
+
+def _grid_size_for_zoom(zoom: int | None, default_grid_deg: float) -> float:
+    """Resolve an EPSG:4326 snap-to-grid cell size constrained to privacy bounds."""
+    if zoom is None:
+        return min(max(default_grid_deg, 0.0025), 0.05)
+    if zoom <= 11:
+        return 0.02
+    if zoom <= 13:
+        return 0.01
+    if zoom <= 15:
+        return 0.005
+    return 0.0025
+
+
+def get_citizen_heatmap(
+    citizen: AuthenticatedCitizen,
+    settings: Settings,
+    category_id: str | None = None,
+    zoom: int | None = None,
+) -> CitizenHeatmapResponse:
+    """Aggregate citizen-owned non-sensitive confirmed GPS records into spatial grid cells.
+
+    - Strictly scoped to the authenticated citizen under RLS.
+    - Excludes sensitive, identity-hiding, unconfirmed, or locality-fallback records.
+    - Suppresses cells below `settings.heatmap_min_cell_threshold`.
+    - Keeps shared/cross-citizen aggregation explicitly unavailable without policy approval.
+    """
+    grid_size = _grid_size_for_zoom(zoom, settings.heatmap_grid_size_deg)
+    min_threshold = max(1, settings.heatmap_min_cell_threshold)
+    clean_category = category_id.strip() if category_id and category_id.strip() else None
+
+    with open_rls_transaction(citizen.user_id, settings=settings) as conn:
+        if clean_category is not None:
+            rows = conn.execute(
+                """
+                SELECT
+                    extensions.ST_Y(
+                        extensions.ST_SnapToGrid(gl.exact_point::extensions.geometry, %s)
+                    ) AS cell_lat,
+                    extensions.ST_X(
+                        extensions.ST_SnapToGrid(gl.exact_point::extensions.geometry, %s)
+                    ) AS cell_lng,
+                    COUNT(*)::int AS cell_count
+                FROM app.grievances g
+                JOIN app.grievance_locations gl ON gl.grievance_id = g.id
+                WHERE g.citizen_user_id = %s
+                  AND g.is_sensitive = false
+                  AND g.identity_hiding = false
+                  AND gl.location_source = 'BROWSER_GPS_CONFIRMED'
+                  AND gl.exact_point IS NOT NULL
+                  AND gl.confirmed_by_citizen_at IS NOT NULL
+                  AND g.category_id = %s
+                GROUP BY 1, 2
+                ORDER BY cell_count DESC;
+                """,
+                (grid_size, grid_size, citizen.user_id, clean_category),
+            ).fetchall()
+        else:
+            rows = conn.execute(
+                """
+                SELECT
+                    extensions.ST_Y(
+                        extensions.ST_SnapToGrid(gl.exact_point::extensions.geometry, %s)
+                    ) AS cell_lat,
+                    extensions.ST_X(
+                        extensions.ST_SnapToGrid(gl.exact_point::extensions.geometry, %s)
+                    ) AS cell_lng,
+                    COUNT(*)::int AS cell_count
+                FROM app.grievances g
+                JOIN app.grievance_locations gl ON gl.grievance_id = g.id
+                WHERE g.citizen_user_id = %s
+                  AND g.is_sensitive = false
+                  AND g.identity_hiding = false
+                  AND gl.location_source = 'BROWSER_GPS_CONFIRMED'
+                  AND gl.exact_point IS NOT NULL
+                  AND gl.confirmed_by_citizen_at IS NOT NULL
+                GROUP BY 1, 2
+                ORDER BY cell_count DESC;
+                """,
+                (grid_size, grid_size, citizen.user_id),
+            ).fetchall()
+
+    total_eligible = sum(int(r[2]) for r in rows)
+    kept_rows = [r for r in rows if int(r[2]) >= min_threshold]
+    suppressed_records = sum(int(r[2]) for r in rows if int(r[2]) < min_threshold)
+    max_cell_count = max((int(r[2]) for r in kept_rows), default=0)
+
+    cells = [
+        HeatmapCellItem(
+            cell_lat=round(float(r[0]), 6),
+            cell_lng=round(float(r[1]), 6),
+            count=int(r[2]),
+            intensity=round(int(r[2]) / max_cell_count, 3) if max_cell_count > 0 else 0.0,
+        )
+        for r in kept_rows
+        if r[0] is not None and r[1] is not None
+    ]
+
+    return CitizenHeatmapResponse(
+        available=True,
+        unavailable_reason=None,
+        scope="citizen_own",
+        grid_size_deg=grid_size,
+        min_cell_threshold=min_threshold,
+        total_eligible_records=total_eligible,
+        suppressed_records=suppressed_records,
+        max_cell_count=max_cell_count,
+        cells=cells,
+        shared_heatmap_available=False,
+        shared_heatmap_unavailable_reason="CROSS_CITIZEN_AGGREGATION_NOT_AUTHORISED",
     )

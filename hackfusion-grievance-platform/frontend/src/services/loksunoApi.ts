@@ -1,5 +1,6 @@
 import type {
   CategoryMasterItem,
+  CitizenHeatmapResponse,
   CitizenMapLayersResponse,
   CitizenProfile,
   CreateGrievancePayload,
@@ -145,4 +146,19 @@ export async function downloadGrievanceReceipt(
 
 export async function fetchCitizenMapLayers(): Promise<CitizenMapLayersResponse> {
   return apiRequest<CitizenMapLayersResponse>('/api/v1/map/layers')
+}
+
+export async function fetchCitizenHeatmap(options?: {
+  categoryId?: string | null
+  zoom?: number
+}): Promise<CitizenHeatmapResponse> {
+  const params = new URLSearchParams()
+  if (options?.categoryId) {
+    params.set('category_id', options.categoryId)
+  }
+  if (typeof options?.zoom === 'number' && Number.isFinite(options.zoom)) {
+    params.set('zoom', String(Math.round(options.zoom)))
+  }
+  const qs = params.toString()
+  return apiRequest<CitizenHeatmapResponse>(`/api/v1/map/heatmap${qs ? `?${qs}` : ''}`)
 }

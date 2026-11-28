@@ -225,6 +225,8 @@
         "osm": "Source: OpenStreetMap contributors",
         "browserGps": "Source: Your current browser GPS selection",
         "citizenRecords": "Source: Your submitted non-sensitive grievances",
+        "serverGridAggregation": "Source: Server-aggregated PostGIS spatial grid",
+        "sharedPolicyPending": "Source: Cross-citizen aggregation (policy pending)",
         "jurisdictionsDb": "Source: Jurisdictions catalog",
         "departmentsDb": "Source: Departments catalog"
       },
@@ -232,11 +234,28 @@
         "noPiiTiles": "No citizen personal data sent to tile servers",
         "localUntilSubmit": "Stored only after you confirm and submit",
         "ownNonSensitiveOnly": "Restricted to your own non-sensitive cases",
+        "aggregatedOwnThreshold": "Server grid counts only; sensitive and low-density cells suppressed",
+        "crossCitizenRestricted": "Cross-citizen density blocked without public-disclosure policy",
         "publicBoundaryOnly": "Verified administrative geometry only"
       },
       "unavailable": {
         "noVerifiedBoundaryGeometry": "Currently unavailable — verified taluka boundary polygons have not been seeded in the database.",
-        "noVerifiedServiceAreaGeometry": "Currently unavailable — verified department service-area polygons have not been seeded in the database."
+        "noVerifiedServiceAreaGeometry": "Currently unavailable — verified department service-area polygons have not been seeded in the database.",
+        "crossCitizenNotAuthorised": "Unavailable — cross-citizen grievance density requires an approved public-disclosure policy and migration."
+      },
+      "clusterAriaLabel": "{count} clustered grievances — click to zoom in",
+      "heatmap": {
+        "legendTitle": "Density legend",
+        "legendLow": "Low",
+        "legendMedium": "Medium",
+        "legendHigh": "High",
+        "filterCategoryLabel": "Filter heatmap category",
+        "allCategories": "All categories",
+        "thresholdNote": "Minimum cell threshold: {threshold} confirmed pins",
+        "emptyState": "No density cells meet the minimum privacy threshold ({threshold} pins) for your selected filter.",
+        "suppressedNote": "{suppressed} low-density pin(s) suppressed from density cells.",
+        "cellPopupCount": "{count} confirmed grievances in this grid cell",
+        "loading": "Aggregating density cells..."
       },
       "items": {
         "osm_standard": {
@@ -250,6 +269,18 @@
         "my_submitted_grievances": {
           "name": "My submitted grievances",
           "description": "Locations of your previously confirmed non-sensitive grievances."
+        },
+        "grievance_clusters": {
+          "name": "Grievance marker clusters",
+          "description": "Groups nearby confirmed pins when zoomed out; click a cluster to zoom in."
+        },
+        "grievance_heatmap": {
+          "name": "Grievance density heatmap",
+          "description": "Server-aggregated spatial density of your eligible confirmed grievances."
+        },
+        "shared_grievance_heatmap": {
+          "name": "Shared public heatmap",
+          "description": "Aggregated cross-citizen density map (requires policy & role approval)."
         },
         "taluka_boundaries": {
           "name": "Taluka boundaries",
