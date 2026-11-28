@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 
 from app.core.auth import AuthenticatedCitizen, get_current_citizen
 from app.core.config import Settings, get_settings
@@ -16,7 +16,7 @@ from app.schemas.citizen import (
     JurisdictionItem,
     UpdateCitizenProfileRequest,
 )
-from app.services import citizen_service
+from app.services import citizen_service, receipt_service
 
 router = APIRouter(tags=["citizen"])
 
@@ -90,3 +90,35 @@ def read_my_grievance_detail(
 ) -> GrievanceDetailResponse:
     """Return full details and status history for a citizen-owned grievance."""
     return citizen_service.get_citizen_grievance_detail(citizen, ref_or_id, settings)
+
+
+@router.get("/grievances/{ref_or_id}/receipt.pdf")
+def download_my_grievance_receipt(
+    ref_or_id: str,
+    citizen: AuthenticatedCitizen = Depends(get_current_citizen),
+    settings: Settings = Depends(get_settings),
+) -> Response:
+    """Generate and stream an acknowledgement PDF receipt for a citizen-owned grievance."""
+    detail = citizen_service.get_citizen_grievance_detail(citizen, ref_or_id, settings)
+    profile = citizen_service.get_citizen_profile(citizen, settings)
+    try:
+        pdf_bytes = receipt_service.build_grievance_receipt_pdf(
+            detail=detail,
+            profile=profile,
+            language=profile.preferred_language,
+        )
+    except Exception as exc:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Unable to generate grievance submission receipt right now.",
+        ) from exc
+
+    safe_name = receipt_service.safe_receipt_filename(detail.tracking_ref)
+    return Response(
+        content=pdf_bytes,
+        media_type="application/pdf",
+        headers={
+            "Content-Disposition": f'attachment; filename="{safe_name}"',
+            "Cache-Control": "no-store",
+        },
+    )

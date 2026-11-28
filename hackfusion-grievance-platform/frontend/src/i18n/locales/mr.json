@@ -209,7 +209,10 @@
     "dueOn": "अपेक्षित तारीख {date}",
     "statusHistoryHeading": "स्थिती इतिहास",
     "historyAriaLabel": "तक्रार स्थिती कालक्रम",
-    "citizenSubmittedNote": "LokSuno नागरिक पोर्टलद्वारे तक्रार नोंदवली."
+    "citizenSubmittedNote": "LokSuno नागरिक पोर्टलद्वारे तक्रार नोंदवली.",
+    "downloadReceipt": "PDF पावती डाउनलोड करा",
+    "downloadingReceipt": "पावती तयार होत आहे...",
+    "downloadReceiptError": "PDF पावती डाउनलोड होऊ शकली नाही. कृपया पुन्हा प्रयत्न करा."
   },
   "status": {
     "DRAFT": "मसुदा",

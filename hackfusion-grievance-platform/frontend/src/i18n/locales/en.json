@@ -209,7 +209,10 @@
     "dueOn": "Due {date}",
     "statusHistoryHeading": "Status history",
     "historyAriaLabel": "Grievance status timeline",
-    "citizenSubmittedNote": "Grievance submitted via LokSuno citizen portal."
+    "citizenSubmittedNote": "Grievance submitted via LokSuno citizen portal.",
+    "downloadReceipt": "Download PDF Receipt",
+    "downloadingReceipt": "Preparing receipt...",
+    "downloadReceiptError": "Could not download the PDF receipt. Please try again."
   },
   "status": {
     "DRAFT": "Draft",

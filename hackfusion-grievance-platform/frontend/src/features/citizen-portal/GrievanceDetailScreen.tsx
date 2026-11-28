@@ -1,4 +1,5 @@
-import React from 'react'
+import React, { useState } from 'react'
+import { ReceiptDownloadButton } from '../../components/ReceiptDownloadButton'
 import { StatusPill } from '../../components/StatusPill'
 import { resolveCategoryLabel, resolveSubcategoryLabel } from '../../i18n/controlledCatalog'
 import { translateCanonicalStatus } from '../../i18n/i18n'
@@ -23,6 +24,19 @@ export const GrievanceDetailScreen: React.FC<GrievanceDetailScreenProps> = ({
   onRetry,
 }) => {
   const { t, tDynamic, nativeLanguage, formatDate, formatDateTime } = useLocale()
+  const [receiptErrorState, setReceiptErrorState] = useState<{
+    trackingRef: string
+    message: string
+  } | null>(null)
+
+  const receiptError =
+    receiptErrorState && detail && receiptErrorState.trackingRef === detail.tracking_ref
+      ? receiptErrorState.message
+      : null
+
+  const handleReceiptError = (trackingRef: string, message: string | null) => {
+    setReceiptErrorState(message ? { trackingRef, message } : null)
+  }
 
   if (isLoading) {
     return (
@@ -102,15 +116,36 @@ export const GrievanceDetailScreen: React.FC<GrievanceDetailScreenProps> = ({
         >
           {t('grievanceDetail.backToListWithArrow')}
         </button>
+        {!justSubmitted ? (
+          <ReceiptDownloadButton
+            trackingRef={detail.tracking_ref}
+            variant="toolbar"
+            onError={(msg) => handleReceiptError(detail.tracking_ref, msg)}
+          />
+        ) : null}
       </div>
 
       {justSubmitted ? (
         <div
           role="status"
-          className="rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-950"
+          className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-950"
         >
-          {renderSubmittedBanner(detail.tracking_ref)}
+          <p>{renderSubmittedBanner(detail.tracking_ref)}</p>
+          <ReceiptDownloadButton
+            trackingRef={detail.tracking_ref}
+            variant="banner"
+            onError={(msg) => handleReceiptError(detail.tracking_ref, msg)}
+          />
         </div>
+      ) : null}
+
+      {receiptError ? (
+        <p
+          role="alert"
+          className="rounded-lg border border-red-200 bg-red-50 px-4 py-2.5 text-sm text-red-900"
+        >
+          {receiptError}
+        </p>
       ) : null}
 
       <section className="rounded-xl border border-slate-200 bg-white p-6 shadow-xs">

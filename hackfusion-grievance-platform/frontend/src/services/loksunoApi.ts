@@ -24,7 +24,7 @@ export class LokSunoApiError extends Error {
   }
 }
 
-async function apiRequest<T>(path: string, init: RequestInit = {}): Promise<T> {
+async function authorizedFetch(path: string, init: RequestInit = {}): Promise<Response> {
   const token = await getCurrentAccessToken()
   if (!token) {
     throw new LokSunoApiError(401, 'Your session has expired. Please sign in again.')
@@ -67,6 +67,11 @@ async function apiRequest<T>(path: string, init: RequestInit = {}): Promise<T> {
     throw new LokSunoApiError(response.status, message)
   }
 
+  return response
+}
+
+async function apiRequest<T>(path: string, init: RequestInit = {}): Promise<T> {
+  const response = await authorizedFetch(path, init)
   return (await response.json()) as T
 }
 
@@ -108,4 +113,31 @@ export async function fetchMyGrievances(
 
 export async function fetchGrievanceDetail(refOrId: string): Promise<GrievanceDetail> {
   return apiRequest<GrievanceDetail>(`/api/v1/grievances/${encodeURIComponent(refOrId)}`)
+}
+
+function parseReceiptFilename(contentDisposition: string | null, fallbackRef: string): string {
+  if (contentDisposition) {
+    const match = /filename="([^"]+)"/i.exec(contentDisposition)
+    if (match?.[1]?.trim()) {
+      return match[1].trim()
+    }
+  }
+  const safeRef = fallbackRef.replace(/[^A-Za-z0-9_-]/g, '-') || 'grievance'
+  return `LokSuno-Receipt-${safeRef}.pdf`
+}
+
+export async function downloadGrievanceReceipt(
+  refOrId: string,
+): Promise<{ blob: Blob; filename: string }> {
+  const response = await authorizedFetch(
+    `/api/v1/grievances/${encodeURIComponent(refOrId)}/receipt.pdf`,
+    {
+      headers: {
+        Accept: 'application/pdf',
+      },
+    },
+  )
+  const blob = await response.blob()
+  const filename = parseReceiptFilename(response.headers.get('Content-Disposition'), refOrId)
+  return { blob, filename }
 }

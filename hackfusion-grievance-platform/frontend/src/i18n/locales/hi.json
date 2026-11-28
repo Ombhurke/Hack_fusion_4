@@ -209,7 +209,10 @@
     "dueOn": "अंतिम तिथि {date}",
     "statusHistoryHeading": "स्थिति इतिहास",
     "historyAriaLabel": "शिकायत स्थिति समयरेखा",
-    "citizenSubmittedNote": "LokSuno नागरिक पोर्टल के माध्यम से शिकायत दर्ज की गई।"
+    "citizenSubmittedNote": "LokSuno नागरिक पोर्टल के माध्यम से शिकायत दर्ज की गई।",
+    "downloadReceipt": "PDF रसीद डाउनलोड करें",
+    "downloadingReceipt": "रसीद तैयार की जा रही है...",
+    "downloadReceiptError": "PDF रसीद डाउनलोड नहीं हो सकी। कृपया पुनः प्रयास करें।"
   },
   "status": {
     "DRAFT": "प्रारूप",

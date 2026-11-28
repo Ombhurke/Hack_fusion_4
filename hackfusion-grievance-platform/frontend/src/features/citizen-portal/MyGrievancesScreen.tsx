@@ -1,4 +1,5 @@
-import React, { useId, useRef } from 'react'
+import React, { useId, useRef, useState } from 'react'
+import { ReceiptDownloadButton } from '../../components/ReceiptDownloadButton'
 import { StatusPill } from '../../components/StatusPill'
 import { resolveCategoryLabel } from '../../i18n/controlledCatalog'
 import { translateCanonicalStatus } from '../../i18n/i18n'
@@ -35,6 +36,7 @@ export const MyGrievancesScreen: React.FC<MyGrievancesScreenProps> = ({
   onRaiseNew,
 }) => {
   const { t, tDynamic, nativeLanguage, formatDate } = useLocale()
+  const [receiptError, setReceiptError] = useState<string | null>(null)
   const items = data?.items ?? []
   const tabRefs = useRef<(HTMLButtonElement | null)[]>([])
   const panelId = useId()
@@ -129,6 +131,14 @@ export const MyGrievancesScreen: React.FC<MyGrievancesScreenProps> = ({
       ) : null}
 
       <div id={panelId} role="tabpanel" className="rounded-xl border border-slate-200 bg-white shadow-xs">
+        {receiptError ? (
+          <p
+            role="alert"
+            className="border-b border-red-200 bg-red-50 px-5 py-2.5 text-sm text-red-900"
+          >
+            {receiptError}
+          </p>
+        ) : null}
         {isLoading ? (
           <p role="status" aria-live="polite" className="px-5 py-8 text-sm text-slate-600">
             {t('myGrievances.loading')}
@@ -193,13 +203,20 @@ export const MyGrievancesScreen: React.FC<MyGrievancesScreenProps> = ({
                     </p>
                   </div>
 
-                  <button
-                    type="button"
-                    onClick={() => onOpenDetail(item.tracking_ref)}
-                    className="rounded-md border border-slate-200 bg-white px-3.5 py-1.5 text-xs font-medium text-slate-800 hover:bg-slate-50"
-                  >
-                    {t('myGrievances.openDetails')}
-                  </button>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <ReceiptDownloadButton
+                      trackingRef={item.tracking_ref}
+                      variant="compact"
+                      onError={setReceiptError}
+                    />
+                    <button
+                      type="button"
+                      onClick={() => onOpenDetail(item.tracking_ref)}
+                      className="rounded-md border border-slate-200 bg-white px-3.5 py-1.5 text-xs font-medium text-slate-800 hover:bg-slate-50"
+                    >
+                      {t('myGrievances.openDetails')}
+                    </button>
+                  </div>
                 </li>
               )
             })}

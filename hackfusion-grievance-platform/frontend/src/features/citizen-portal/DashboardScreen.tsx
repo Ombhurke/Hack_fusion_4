@@ -1,4 +1,5 @@
-import React from 'react'
+import React, { useState } from 'react'
+import { ReceiptDownloadButton } from '../../components/ReceiptDownloadButton'
 import { StatusPill } from '../../components/StatusPill'
 import { resolveCategoryLabel } from '../../i18n/controlledCatalog'
 import { translateCanonicalStatus } from '../../i18n/i18n'
@@ -27,6 +28,7 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
   onOpenDetail,
 }) => {
   const { t, tDynamic, nativeLanguage, formatDate } = useLocale()
+  const [receiptError, setReceiptError] = useState<string | null>(null)
   const counts = grievanceData?.counts ?? {
     total: 0,
     under_review: 0,
@@ -130,6 +132,15 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
           ) : null}
         </div>
 
+        {receiptError ? (
+          <p
+            role="alert"
+            className="border-b border-red-200 bg-red-50 px-5 py-2.5 text-sm text-red-900"
+          >
+            {receiptError}
+          </p>
+        ) : null}
+
         {isLoading ? (
           <p role="status" aria-live="polite" className="px-5 py-8 text-sm text-slate-600">
             {t('dashboard.loadingGrievances')}
@@ -193,13 +204,20 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
                       · {t('dashboard.submittedOn', { date: formatDate(item.created_at) })}
                     </p>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => onOpenDetail(item.tracking_ref)}
-                    className="rounded-md border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-800 hover:bg-slate-50"
-                  >
-                    {t('dashboard.viewDetails')}
-                  </button>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <ReceiptDownloadButton
+                      trackingRef={item.tracking_ref}
+                      variant="compact"
+                      onError={setReceiptError}
+                    />
+                    <button
+                      type="button"
+                      onClick={() => onOpenDetail(item.tracking_ref)}
+                      className="rounded-md border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-800 hover:bg-slate-50"
+                    >
+                      {t('dashboard.viewDetails')}
+                    </button>
+                  </div>
                 </li>
               )
             })}
