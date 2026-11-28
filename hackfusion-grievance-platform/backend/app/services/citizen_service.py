@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import secrets
 import uuid
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from zoneinfo import ZoneInfo
 
 import psycopg
@@ -21,6 +21,7 @@ from app.schemas.citizen import (
     GrievanceFilterGroup,
     GrievanceListItem,
     GrievanceListResponse,
+    GrievanceLocationDetail,
     GrievanceStatusHistoryItem,
     GrievanceSummaryCounts,
     JurisdictionItem,
@@ -349,17 +350,74 @@ def create_manual_grievance(
             ),
         )
 
-        conn.execute(
-            """
-            INSERT INTO app.grievance_locations (
-                grievance_id,
-                exact_point,
-                location_source
+        if payload.location is None:
+            conn.execute(
+                """
+                INSERT INTO app.grievance_locations (
+                    grievance_id,
+                    exact_point,
+                    location_source
+                )
+                VALUES (%s, NULL, 'LOCALITY_FALLBACK');
+                """,
+                (grievance_id,),
             )
-            VALUES (%s, NULL, 'LOCALITY_FALLBACK');
-            """,
-            (grievance_id,),
-        )
+            location_detail = GrievanceLocationDetail(location_source="LOCALITY_FALLBACK")
+        else:
+            server_now_utc = datetime.now(UTC)
+            raw_captured = payload.location.captured_at
+            if raw_captured is None:
+                captured_ts = server_now_utc
+            else:
+                aware_captured = (
+                    raw_captured.replace(tzinfo=UTC)
+                    if raw_captured.tzinfo is None
+                    else raw_captured.astimezone(UTC)
+                )
+                captured_ts = min(aware_captured, server_now_utc)
+
+            # PostGIS geography Point expects (longitude, latitude) in EPSG:4326 (WGS84).
+            conn.execute(
+                """
+                INSERT INTO app.grievance_locations (
+                    grievance_id,
+                    exact_point,
+                    location_source,
+                    accuracy_metres,
+                    consent_granted_at,
+                    captured_at,
+                    confirmed_by_citizen_at
+                )
+                VALUES (
+                    %s,
+                    extensions.ST_SetSRID(
+                        extensions.ST_MakePoint(%s, %s), 4326
+                    )::extensions.geography,
+                    'BROWSER_GPS_CONFIRMED',
+                    %s,
+                    %s,
+                    %s,
+                    %s
+                );
+                """,
+                (
+                    grievance_id,
+                    payload.location.longitude,
+                    payload.location.latitude,
+                    payload.location.accuracy_metres,
+                    server_now_utc,
+                    captured_ts,
+                    server_now_utc,
+                ),
+            )
+            location_detail = GrievanceLocationDetail(
+                location_source="BROWSER_GPS_CONFIRMED",
+                latitude=payload.location.latitude,
+                longitude=payload.location.longitude,
+                accuracy_metres=payload.location.accuracy_metres,
+                captured_at=captured_ts,
+                confirmed_by_citizen_at=server_now_utc,
+            )
 
         hist_row = conn.execute(
             """
@@ -414,6 +472,7 @@ def create_manual_grievance(
                 created_at=hist_row[1],
             )
         ],
+        location=location_detail,
     )
 
 
@@ -586,6 +645,42 @@ def get_citizen_grievance_detail(
             (grievance_id,),
         ).fetchall()
 
+        loc_row = conn.execute(
+            """
+            SELECT
+                location_source,
+                CASE
+                    WHEN exact_point IS NOT NULL
+                        THEN extensions.ST_Y(exact_point::extensions.geometry)
+                    ELSE NULL
+                END AS latitude,
+                CASE
+                    WHEN exact_point IS NOT NULL
+                        THEN extensions.ST_X(exact_point::extensions.geometry)
+                    ELSE NULL
+                END AS longitude,
+                accuracy_metres,
+                captured_at,
+                confirmed_by_citizen_at
+            FROM app.grievance_locations
+            WHERE grievance_id = %s;
+            """,
+            (grievance_id,),
+        ).fetchone()
+
+    location_detail = (
+        GrievanceLocationDetail(
+            location_source=loc_row[0],
+            latitude=round(float(loc_row[1]), 6) if loc_row[1] is not None else None,
+            longitude=round(float(loc_row[2]), 6) if loc_row[2] is not None else None,
+            accuracy_metres=loc_row[3],
+            captured_at=loc_row[4],
+            confirmed_by_citizen_at=loc_row[5],
+        )
+        if loc_row is not None
+        else None
+    )
+
     return GrievanceDetailResponse(
         id=row[0],
         tracking_ref=row[1],
@@ -619,4 +714,5 @@ def get_citizen_grievance_detail(
             )
             for h in hist_rows
         ],
+        location=location_detail,
     )

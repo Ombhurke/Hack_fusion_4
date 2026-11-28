@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
+import math
 import uuid
 from datetime import datetime
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 LanguageCode = Literal["en", "hi", "mr"]
 GrievanceFilterGroup = Literal["all", "under_review", "in_progress", "resolved", "closed"]
@@ -106,6 +107,50 @@ class JurisdictionItem(BaseModel):
     jurisdiction_level: str
 
 
+class GrievanceLocationInput(BaseModel):
+    """Citizen-confirmed browser GPS point payload (EPSG:4326 WGS84)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    latitude: float
+    longitude: float
+    accuracy_metres: float | None = Field(default=None, ge=0.0, le=100_000.0)
+    location_source: Literal["BROWSER_GPS_CONFIRMED"] = "BROWSER_GPS_CONFIRMED"
+    consent_granted: bool
+    confirmed_by_citizen: bool
+    captured_at: datetime | None = None
+
+    @field_validator("latitude")
+    @classmethod
+    def _validate_latitude(cls, value: float) -> float:
+        if not math.isfinite(value) or value < -90.0 or value > 90.0:
+            raise ValueError("Latitude must be a finite number between -90 and 90.")
+        # Adapted from FixMyStreet Utils::truncate_coordinate (6 decimals < 1m precision)
+        return round(float(value), 6)
+
+    @field_validator("longitude")
+    @classmethod
+    def _validate_longitude(cls, value: float) -> float:
+        if not math.isfinite(value) or value < -180.0 or value > 180.0:
+            raise ValueError("Longitude must be a finite number between -180 and 180.")
+        return round(float(value), 6)
+
+    @field_validator("accuracy_metres")
+    @classmethod
+    def _validate_accuracy(cls, value: float | None) -> float | None:
+        if value is not None and (not math.isfinite(value) or value < 0.0):
+            raise ValueError("Accuracy must be a finite non-negative number in metres.")
+        return round(float(value), 2) if value is not None else None
+
+    @model_validator(mode="after")
+    def _require_explicit_consent_and_confirmation(self) -> GrievanceLocationInput:
+        if not self.consent_granted:
+            raise ValueError("Explicit citizen GPS consent is required before saving coordinates.")
+        if not self.confirmed_by_citizen:
+            raise ValueError("Citizen confirmation of the selected map pin is required.")
+        return self
+
+
 class CreateGrievanceRequest(BaseModel):
     """Strict manual grievance intake payload (policy, department & user_id forbidden)."""
 
@@ -117,6 +162,7 @@ class CreateGrievanceRequest(BaseModel):
     description: str = Field(..., min_length=15, max_length=5000)
     jurisdiction_id: uuid.UUID
     locality: str = Field(..., min_length=2, max_length=200)
+    location: GrievanceLocationInput | None = None
 
     @field_validator("title", "subcategory", "locality")
     @classmethod
@@ -187,6 +233,17 @@ class GrievanceStatusHistoryItem(BaseModel):
     created_at: datetime
 
 
+class GrievanceLocationDetail(BaseModel):
+    """Owner/assigned-officer restricted location metadata for a grievance."""
+
+    location_source: Literal["BROWSER_GPS_CONFIRMED", "LOCALITY_FALLBACK", "UNKNOWN"]
+    latitude: float | None = None
+    longitude: float | None = None
+    accuracy_metres: float | None = None
+    captured_at: datetime | None = None
+    confirmed_by_citizen_at: datetime | None = None
+
+
 class GrievanceDetailResponse(BaseModel):
     """Full citizen-owned grievance projection with status timeline."""
 
@@ -210,3 +267,4 @@ class GrievanceDetailResponse(BaseModel):
     created_at: datetime
     updated_at: datetime
     status_history: list[GrievanceStatusHistoryItem]
+    location: GrievanceLocationDetail | None = None

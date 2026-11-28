@@ -1,3 +1,5 @@
+import type { GrievanceLocationSubmission } from '../features/location/location-types'
+
 export type LanguageCode = 'en' | 'hi' | 'mr'
 
 export type PortalRoute =
@@ -54,6 +56,16 @@ export interface CreateGrievancePayload {
   description: string
   jurisdiction_id: string
   locality: string
+  location?: GrievanceLocationSubmission | null
+}
+
+export interface GrievanceLocationDetail {
+  location_source: 'BROWSER_GPS_CONFIRMED' | 'LOCALITY_FALLBACK' | 'UNKNOWN'
+  latitude?: number | null
+  longitude?: number | null
+  accuracy_metres?: number | null
+  captured_at?: string | null
+  confirmed_by_citizen_at?: string | null
 }
 
 export interface GrievanceSummaryCounts {
@@ -121,4 +133,5 @@ export interface GrievanceDetail {
   created_at: string
   updated_at: string
   status_history: GrievanceStatusHistoryItem[]
+  location?: GrievanceLocationDetail | null
 }
