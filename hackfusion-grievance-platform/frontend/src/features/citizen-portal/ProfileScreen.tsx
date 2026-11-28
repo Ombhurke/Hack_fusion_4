@@ -1,4 +1,6 @@
 import React, { useState } from 'react'
+import { useLocale } from '../../i18n/localeContextState'
+import { NATIVE_LANGUAGES } from '../../i18n/locales'
 import { LokSunoApiError, updateMyProfile } from '../../services/loksunoApi'
 import type { CitizenProfile, LanguageCode } from '../../types/citizen'
 
@@ -13,10 +15,17 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
   isFirstTimeSetup,
   onSaved,
 }) => {
+  const { t, nativeLanguage, applyProfilePreference } = useLocale()
   const [displayName, setDisplayName] = useState(profile.display_name ?? '')
-  const [preferredLanguage, setPreferredLanguage] = useState<LanguageCode>(
-    profile.preferred_language,
-  )
+  const externalLanguage: LanguageCode = isFirstTimeSetup
+    ? nativeLanguage
+    : profile.preferred_language
+  const [draftLanguage, setDraftLanguage] = useState<{
+    base: LanguageCode
+    value: LanguageCode
+  } | null>(null)
+  const preferredLanguage =
+    draftLanguage?.base === externalLanguage ? draftLanguage.value : externalLanguage
   const [isSaving, setIsSaving] = useState(false)
   const [errorMessage, setErrorMessage] = useState<string | null>(null)
   const [successMessage, setSuccessMessage] = useState<string | null>(null)
@@ -28,7 +37,7 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
 
     const trimmed = displayName.trim()
     if (trimmed.length < 2) {
-      setErrorMessage('Please enter your full name (at least 2 characters).')
+      setErrorMessage(t('profile.validationNameLength'))
       return
     }
 
@@ -38,13 +47,15 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
         display_name: trimmed,
         preferred_language: preferredLanguage,
       })
-      setSuccessMessage('Profile saved successfully.')
+      setDraftLanguage(null)
+      applyProfilePreference(updated.preferred_language)
+      setSuccessMessage(t('profile.saveSuccess'))
       onSaved(updated)
     } catch (err) {
       setErrorMessage(
         err instanceof LokSunoApiError
           ? err.message
-          : 'Unable to save your profile right now. Please try again.',
+          : t('profile.saveError'),
       )
     } finally {
       setIsSaving(false)
@@ -55,12 +66,10 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
     <section className="mx-auto max-w-xl rounded-xl border border-slate-200 bg-white p-6 shadow-xs sm:p-8">
       <div className="border-b border-slate-100 pb-4">
         <h1 className="text-xl font-semibold text-slate-900">
-          {isFirstTimeSetup ? 'Complete your citizen profile' : 'Citizen profile'}
+          {isFirstTimeSetup ? t('profile.firstTimeTitle') : t('profile.title')}
         </h1>
         <p className="mt-1 text-sm text-slate-600">
-          {isFirstTimeSetup
-            ? 'Please enter your name and preferred language before raising a grievance.'
-            : 'Update your display name and preferred language.'}
+          {isFirstTimeSetup ? t('profile.firstTimeSubtitle') : t('profile.subtitle')}
         </p>
       </div>
 
@@ -84,50 +93,59 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
 
       <form onSubmit={(e) => void handleSubmit(e)} className="mt-5 space-y-4" noValidate>
         <label className="block">
-          <span className="text-sm font-medium text-slate-900">Email address</span>
+          <span className="text-sm font-medium text-slate-900">{t('profile.emailLabel')}</span>
           <input
             type="email"
+            translate="no"
             readOnly
             value={profile.email ?? ''}
-            className="mt-1.5 w-full rounded-md border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-600"
+            className="notranslate mt-1.5 w-full rounded-md border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-600"
           />
           <span className="mt-1 block text-xs text-slate-500">
-            Verified from your Supabase sign-in session (read-only).
+            {t('profile.emailReadonlyHint')}
           </span>
         </label>
 
         <label className="block">
           <span className="text-sm font-medium text-slate-900">
-            Full name <span className="text-red-700">*</span>
+            {t('profile.fullNameLabel')} <span className="text-red-700">{t('common.requiredMark')}</span>
           </span>
           <input
             type="text"
+            translate="no"
             required
             value={displayName}
             onChange={(e) => setDisplayName(e.target.value)}
-            placeholder="Enter your full name"
-            className="mt-1.5 w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none focus:ring-2 focus:ring-blue-600/20"
+            placeholder={t('profile.fullNamePlaceholder')}
+            className="notranslate mt-1.5 w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none focus:ring-2 focus:ring-blue-600/20"
           />
         </label>
 
         <label className="block">
           <span className="text-sm font-medium text-slate-900">
-            Preferred language <span className="text-red-700">*</span>
+            {t('profile.preferredLanguageLabel')}{' '}
+            <span className="text-red-700">{t('common.requiredMark')}</span>
           </span>
           <select
             value={preferredLanguage}
-            onChange={(e) => setPreferredLanguage(e.target.value as LanguageCode)}
+            onChange={(e) =>
+              setDraftLanguage({
+                base: externalLanguage,
+                value: e.target.value as LanguageCode,
+              })
+            }
             className="mt-1.5 w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none focus:ring-2 focus:ring-blue-600/20"
           >
-            <option value="en">English</option>
-            <option value="hi">Hindi (हिन्दी)</option>
-            <option value="mr">Marathi (मराठी)</option>
+            {NATIVE_LANGUAGES.map((lang) => (
+              <option key={lang.code} value={lang.code}>
+                {lang.nativeName}
+              </option>
+            ))}
           </select>
         </label>
 
         <p className="rounded-md border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-600">
-          Account role: Citizen. Officer and supervisor access are granted separately through
-          administrative assignment.
+          {t('profile.roleNotice')}
         </p>
 
         <div className="pt-2">
@@ -137,10 +155,10 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
             className="rounded-md bg-blue-700 px-5 py-2.5 text-sm font-medium text-white hover:bg-blue-800 disabled:opacity-50"
           >
             {isSaving
-              ? 'Saving profile...'
+              ? t('profile.saving')
               : isFirstTimeSetup
-                ? 'Save & Continue to Dashboard'
-                : 'Save Changes'}
+                ? t('profile.saveAndContinue')
+                : t('profile.saveChanges')}
           </button>
         </div>
       </form>

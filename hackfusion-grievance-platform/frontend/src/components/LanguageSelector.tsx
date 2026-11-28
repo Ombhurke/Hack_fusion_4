@@ -1,0 +1,57 @@
+import React, { useId } from 'react'
+import { GOOGLE_INDIAN_LANGUAGES, NATIVE_LANGUAGES } from '../i18n/locales'
+import { useLocale } from '../i18n/localeContextState'
+
+interface LanguageSelectorProps {
+  className?: string
+  compact?: boolean
+}
+
+export const LanguageSelector: React.FC<LanguageSelectorProps> = ({
+  className = '',
+  compact = false,
+}) => {
+  const selectId = useId()
+  const {
+    language,
+    isUpdatingPreference,
+    selectLanguage,
+    t,
+  } = useLocale()
+
+  return (
+    <div className={`inline-flex items-center gap-2 ${className}`}>
+      <label
+        htmlFor={selectId}
+        className={compact ? 'sr-only' : 'text-xs font-medium text-slate-600'}
+      >
+        {t('languageSelector.label')}
+      </label>
+      <select
+        id={selectId}
+        aria-label={t('languageSelector.ariaLabel')}
+        disabled={isUpdatingPreference}
+        value={language}
+        onChange={(e) => {
+          void selectLanguage(e.target.value)
+        }}
+        className="notranslate max-w-[11rem] rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-800 shadow-2xs transition-colors hover:border-slate-300 focus:border-blue-600 focus:outline-none focus:ring-2 focus:ring-blue-600/20 disabled:opacity-60 sm:max-w-[13rem]"
+      >
+        <optgroup label={t('languageSelector.primaryGroup')}>
+          {NATIVE_LANGUAGES.map((lang) => (
+            <option key={lang.code} value={lang.code}>
+              {lang.nativeName}
+            </option>
+          ))}
+        </optgroup>
+        <optgroup label={t('languageSelector.otherIndianGroup')}>
+          {GOOGLE_INDIAN_LANGUAGES.map((lang) => (
+            <option key={lang.code} value={lang.code}>
+              {lang.nativeName} ({lang.englishName})
+            </option>
+          ))}
+        </optgroup>
+      </select>
+    </div>
+  )
+}

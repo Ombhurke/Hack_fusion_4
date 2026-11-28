@@ -1,4 +1,12 @@
 import React, { useMemo, useState } from 'react'
+import {
+  resolveCategoryLabel,
+  resolveDepartmentLabel,
+  resolveJurisdictionLabel,
+  resolveSubcategoryLabel,
+} from '../../i18n/controlledCatalog'
+import { translatePriorityLevel } from '../../i18n/i18n'
+import { useLocale } from '../../i18n/localeContextState'
 import { createGrievance, LokSunoApiError } from '../../services/loksunoApi'
 import type {
   CategoryMasterItem,
@@ -25,6 +33,7 @@ export const NewGrievanceScreen: React.FC<NewGrievanceScreenProps> = ({
   onCreated,
   onCancel,
 }) => {
+  const { t, tDynamic, nativeLanguage } = useLocale()
   const [title, setTitle] = useState('')
   const [selectedCategoryName, setSelectedCategoryName] = useState('')
   const [selectedCategoryId, setSelectedCategoryId] = useState('')
@@ -35,17 +44,20 @@ export const NewGrievanceScreen: React.FC<NewGrievanceScreenProps> = ({
   const [isSubmitting, setIsSubmitting] = useState(false)
   const [errorMessage, setErrorMessage] = useState<string | null>(null)
 
-  const distinctCategoryNames = useMemo(() => {
+  const distinctCategoryEntries = useMemo(() => {
     const seen = new Set<string>()
-    const list: string[] = []
+    const list: { rawName: string; displayName: string }[] = []
     for (const item of categories) {
       if (!seen.has(item.category_name)) {
         seen.add(item.category_name)
-        list.push(item.category_name)
+        list.push({
+          rawName: item.category_name,
+          displayName: resolveCategoryLabel(item.category_id, item.category_name, nativeLanguage),
+        })
       }
     }
     return list
-  }, [categories])
+  }, [categories, nativeLanguage])
 
   const filteredSubcategories = useMemo(() => {
     if (!selectedCategoryName) return []
@@ -78,29 +90,27 @@ export const NewGrievanceScreen: React.FC<NewGrievanceScreenProps> = ({
     const cleanLocality = locality.trim()
 
     if (cleanTitle.length < 5) {
-      setErrorMessage('Complaint title must be at least 5 characters.')
+      setErrorMessage(t('newGrievance.validationTitleLength'))
       return
     }
     if (!selectedEntry) {
-      setErrorMessage('Please select a category and valid subcategory.')
+      setErrorMessage(t('newGrievance.validationCategory'))
       return
     }
     if (cleanDesc.length < 15) {
-      setErrorMessage('Complaint description must be at least 15 characters.')
+      setErrorMessage(t('newGrievance.validationDescriptionLength'))
       return
     }
     if (!jurisdictionId) {
-      setErrorMessage('Please select your taluka.')
+      setErrorMessage(t('newGrievance.validationTaluka'))
       return
     }
     if (cleanLocality.length < 2) {
-      setErrorMessage('Please enter your locality or area.')
+      setErrorMessage(t('newGrievance.validationLocality'))
       return
     }
     if (!confirmedRouting) {
-      setErrorMessage(
-        'Please confirm the selected category and derived responsible department before submitting.',
-      )
+      setErrorMessage(t('newGrievance.validationConfirm'))
       return
     }
 
@@ -119,27 +129,63 @@ export const NewGrievanceScreen: React.FC<NewGrievanceScreenProps> = ({
       setErrorMessage(
         err instanceof LokSunoApiError
           ? err.message
-          : 'Unable to submit grievance right now. Please try again.',
+          : t('newGrievance.submitError'),
       )
     } finally {
       setIsSubmitting(false)
     }
   }
 
+  const renderConfirmRoutingLabel = (entry: CategoryMasterItem) => {
+    const categoryDisplay = resolveCategoryLabel(
+      entry.category_id,
+      entry.category_name,
+      nativeLanguage,
+    )
+    const subcategoryDisplay = resolveSubcategoryLabel(
+      entry.category_id,
+      entry.subcategory,
+      nativeLanguage,
+    )
+    const departmentDisplay = resolveDepartmentLabel(
+      entry.responsible_department_code,
+      entry.responsible_department_name,
+      nativeLanguage,
+    )
+
+    const template = t('newGrievance.confirmRoutingPrompt', {
+      category: '__CATEGORY__',
+      department: '__DEPARTMENT__',
+    })
+    const segments = template.split(/(__CATEGORY__|__DEPARTMENT__)/)
+    return segments.map((part, idx) => {
+      if (part === '__CATEGORY__') {
+        return (
+          <strong key={`cat-${idx}`} translate="no" className="notranslate">
+            {categoryDisplay} — {subcategoryDisplay}
+          </strong>
+        )
+      }
+      if (part === '__DEPARTMENT__') {
+        return (
+          <strong key={`dept-${idx}`} translate="no" className="notranslate">
+            {departmentDisplay}
+          </strong>
+        )
+      }
+      return <React.Fragment key={`txt-${idx}`}>{part}</React.Fragment>
+    })
+  }
+
   return (
     <section className="mx-auto max-w-2xl rounded-xl border border-slate-200 bg-white p-6 shadow-xs sm:p-8">
       <div className="border-b border-slate-100 pb-4">
-        <h1 className="text-xl font-semibold text-slate-900">Raise a new grievance</h1>
-        <p className="mt-1 text-sm text-slate-600">
-          Fill in the details below. Responsible department and SLA policy are derived
-          automatically from the approved Category Master.
-        </p>
+        <h1 className="text-xl font-semibold text-slate-900">{t('newGrievance.title')}</h1>
+        <p className="mt-1 text-sm text-slate-600">{t('newGrievance.subtitle')}</p>
       </div>
 
       {catalogLoading ? (
-        <p className="py-8 text-sm text-slate-600">
-          Loading approved categories and taluka list...
-        </p>
+        <p className="py-8 text-sm text-slate-600">{t('newGrievance.loadingCatalog')}</p>
       ) : catalogError ? (
         <div
           role="alert"
@@ -151,7 +197,7 @@ export const NewGrievanceScreen: React.FC<NewGrievanceScreenProps> = ({
             onClick={onRetryCatalog}
             className="rounded border border-red-300 bg-white px-3 py-1 text-xs font-medium text-red-900"
           >
-            Retry
+            {t('common.retry')}
           </button>
         </div>
       ) : (
@@ -167,23 +213,26 @@ export const NewGrievanceScreen: React.FC<NewGrievanceScreenProps> = ({
 
           <label className="block">
             <span className="text-sm font-medium text-slate-900">
-              Complaint title <span className="text-red-700">*</span>
+              {t('newGrievance.complaintTitleLabel')}{' '}
+              <span className="text-red-700">{t('common.requiredMark')}</span>
             </span>
             <input
               type="text"
+              translate="no"
               required
               maxLength={200}
               value={title}
               onChange={(e) => setTitle(e.target.value)}
-              placeholder="Brief summary of the civic issue"
-              className="mt-1.5 w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none focus:ring-2 focus:ring-blue-600/20"
+              placeholder={t('newGrievance.complaintTitlePlaceholder')}
+              className="notranslate mt-1.5 w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none focus:ring-2 focus:ring-blue-600/20"
             />
           </label>
 
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <label className="block">
               <span className="text-sm font-medium text-slate-900">
-                Category <span className="text-red-700">*</span>
+                {t('newGrievance.categoryLabel')}{' '}
+                <span className="text-red-700">{t('common.requiredMark')}</span>
               </span>
               <select
                 required
@@ -191,10 +240,15 @@ export const NewGrievanceScreen: React.FC<NewGrievanceScreenProps> = ({
                 onChange={(e) => handleCategoryChange(e.target.value)}
                 className="mt-1.5 w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none focus:ring-2 focus:ring-blue-600/20"
               >
-                <option value="">Select category...</option>
-                {distinctCategoryNames.map((name) => (
-                  <option key={name} value={name}>
-                    {name}
+                <option value="">{t('newGrievance.selectCategory')}</option>
+                {distinctCategoryEntries.map((entry) => (
+                  <option
+                    key={entry.rawName}
+                    value={entry.rawName}
+                    translate="no"
+                    className="notranslate"
+                  >
+                    {entry.displayName}
                   </option>
                 ))}
               </select>
@@ -202,7 +256,8 @@ export const NewGrievanceScreen: React.FC<NewGrievanceScreenProps> = ({
 
             <label className="block">
               <span className="text-sm font-medium text-slate-900">
-                Subcategory <span className="text-red-700">*</span>
+                {t('newGrievance.subcategoryLabel')}{' '}
+                <span className="text-red-700">{t('common.requiredMark')}</span>
               </span>
               <select
                 required
@@ -211,10 +266,19 @@ export const NewGrievanceScreen: React.FC<NewGrievanceScreenProps> = ({
                 onChange={(e) => handleSubcategoryChange(e.target.value)}
                 className="mt-1.5 w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 disabled:bg-slate-50 disabled:text-slate-500 focus:border-blue-600 focus:outline-none focus:ring-2 focus:ring-blue-600/20"
               >
-                <option value="">Select subcategory...</option>
+                <option value="">{t('newGrievance.selectSubcategory')}</option>
                 {filteredSubcategories.map((item) => (
-                  <option key={item.category_id} value={item.category_id}>
-                    {item.subcategory}
+                  <option
+                    key={item.category_id}
+                    value={item.category_id}
+                    translate="no"
+                    className="notranslate"
+                  >
+                    {resolveSubcategoryLabel(
+                      item.category_id,
+                      item.subcategory,
+                      nativeLanguage,
+                    )}
                   </option>
                 ))}
               </select>
@@ -225,28 +289,38 @@ export const NewGrievanceScreen: React.FC<NewGrievanceScreenProps> = ({
             <div className="rounded-lg border border-slate-200 bg-slate-50 p-4 text-xs">
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
                 <div>
-                  <span className="block text-slate-500">Responsible department (read-only)</span>
-                  <span className="mt-0.5 block font-medium text-slate-900">
-                    {selectedEntry.responsible_department_name}
+                  <span className="block text-slate-500">
+                    {t('newGrievance.responsibleDepartment')}
+                  </span>
+                  <span
+                    translate="no"
+                    className="notranslate mt-0.5 block font-medium text-slate-900"
+                  >
+                    {resolveDepartmentLabel(
+                      selectedEntry.responsible_department_code,
+                      selectedEntry.responsible_department_name,
+                      nativeLanguage,
+                    )}
                   </span>
                 </div>
                 <div>
-                  <span className="block text-slate-500">Default priority</span>
+                  <span className="block text-slate-500">
+                    {t('newGrievance.defaultPriority')}
+                  </span>
                   <span className="mt-0.5 block font-medium text-slate-900">
-                    {selectedEntry.default_priority}
+                    {translatePriorityLevel(tDynamic, selectedEntry.default_priority)}
                   </span>
                 </div>
                 <div>
-                  <span className="block text-slate-500">Target SLA</span>
+                  <span className="block text-slate-500">{t('newGrievance.targetSla')}</span>
                   <span className="mt-0.5 block font-medium text-slate-900">
-                    {selectedEntry.sla_days} working days
+                    {t('newGrievance.workingDays', { days: selectedEntry.sla_days })}
                   </span>
                 </div>
               </div>
               {selectedEntry.sensitive ? (
                 <p className="mt-3 rounded border border-amber-200 bg-amber-50 px-2.5 py-1.5 text-amber-950">
-                  Confidential handling applies automatically to this category. Reporter identity
-                  protection and human review rules cannot be disabled.
+                  {t('newGrievance.sensitiveNotice')}
                 </p>
               ) : null}
             </div>
@@ -254,23 +328,26 @@ export const NewGrievanceScreen: React.FC<NewGrievanceScreenProps> = ({
 
           <label className="block">
             <span className="text-sm font-medium text-slate-900">
-              Complaint description <span className="text-red-700">*</span>
+              {t('newGrievance.descriptionLabel')}{' '}
+              <span className="text-red-700">{t('common.requiredMark')}</span>
             </span>
             <textarea
+              translate="no"
               required
               rows={4}
               maxLength={5000}
               value={description}
               onChange={(e) => setDescription(e.target.value)}
-              placeholder="Describe what happened, when it started, and nearby landmarks..."
-              className="mt-1.5 w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none focus:ring-2 focus:ring-blue-600/20"
+              placeholder={t('newGrievance.descriptionPlaceholder')}
+              className="notranslate mt-1.5 w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none focus:ring-2 focus:ring-blue-600/20"
             />
           </label>
 
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <label className="block">
               <span className="text-sm font-medium text-slate-900">
-                Taluka <span className="text-red-700">*</span>
+                {t('newGrievance.talukaLabel')}{' '}
+                <span className="text-red-700">{t('common.requiredMark')}</span>
               </span>
               <select
                 required
@@ -278,10 +355,15 @@ export const NewGrievanceScreen: React.FC<NewGrievanceScreenProps> = ({
                 onChange={(e) => setJurisdictionId(e.target.value)}
                 className="mt-1.5 w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none focus:ring-2 focus:ring-blue-600/20"
               >
-                <option value="">Select taluka...</option>
+                <option value="">{t('newGrievance.selectTaluka')}</option>
                 {jurisdictions.map((j) => (
-                  <option key={j.id} value={j.id}>
-                    {j.name}
+                  <option
+                    key={j.id}
+                    value={j.id}
+                    translate="no"
+                    className="notranslate"
+                  >
+                    {resolveJurisdictionLabel(j, nativeLanguage)}
                   </option>
                 ))}
               </select>
@@ -289,16 +371,18 @@ export const NewGrievanceScreen: React.FC<NewGrievanceScreenProps> = ({
 
             <label className="block">
               <span className="text-sm font-medium text-slate-900">
-                Locality / Area <span className="text-red-700">*</span>
+                {t('newGrievance.localityLabel')}{' '}
+                <span className="text-red-700">{t('common.requiredMark')}</span>
               </span>
               <input
                 type="text"
+                translate="no"
                 required
                 maxLength={200}
                 value={locality}
                 onChange={(e) => setLocality(e.target.value)}
-                placeholder="Ward, colony, village, or area"
-                className="mt-1.5 w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none focus:ring-2 focus:ring-blue-600/20"
+                placeholder={t('newGrievance.localityPlaceholder')}
+                className="notranslate mt-1.5 w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none focus:ring-2 focus:ring-blue-600/20"
               />
             </label>
           </div>
@@ -311,13 +395,7 @@ export const NewGrievanceScreen: React.FC<NewGrievanceScreenProps> = ({
                 onChange={(e) => setConfirmedRouting(e.target.checked)}
                 className="mt-0.5 h-4 w-4 shrink-0 accent-blue-700"
               />
-              <span>
-                I confirm submitting this grievance under{' '}
-                <strong>
-                  {selectedEntry.category_name} — {selectedEntry.subcategory}
-                </strong>{' '}
-                for routing to <strong>{selectedEntry.responsible_department_name}</strong>.
-              </span>
+              <span>{renderConfirmRoutingLabel(selectedEntry)}</span>
             </label>
           ) : null}
 
@@ -327,14 +405,14 @@ export const NewGrievanceScreen: React.FC<NewGrievanceScreenProps> = ({
               onClick={onCancel}
               className="rounded-md border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
             >
-              Cancel
+              {t('common.cancel')}
             </button>
             <button
               type="submit"
               disabled={isSubmitting}
               className="rounded-md bg-blue-700 px-5 py-2 text-sm font-medium text-white hover:bg-blue-800 disabled:opacity-50"
             >
-              {isSubmitting ? 'Submitting grievance...' : 'Submit Grievance'}
+              {isSubmitting ? t('newGrievance.submitting') : t('newGrievance.submit')}
             </button>
           </div>
         </form>

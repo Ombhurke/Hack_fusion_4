@@ -1,5 +1,8 @@
 import React from 'react'
 import { StatusPill } from '../../components/StatusPill'
+import { resolveCategoryLabel } from '../../i18n/controlledCatalog'
+import { translateCanonicalStatus } from '../../i18n/i18n'
+import { useLocale } from '../../i18n/localeContextState'
 import type { GrievanceFilterGroup, GrievanceListResponse } from '../../types/citizen'
 
 interface MyGrievancesScreenProps {
@@ -13,12 +16,12 @@ interface MyGrievancesScreenProps {
   onRaiseNew: () => void
 }
 
-const FILTER_TABS: { id: GrievanceFilterGroup; label: string }[] = [
-  { id: 'all', label: 'All' },
-  { id: 'under_review', label: 'Submitted / Under Review' },
-  { id: 'in_progress', label: 'In Progress' },
-  { id: 'resolved', label: 'Resolved' },
-  { id: 'closed', label: 'Closed' },
+const FILTER_IDS: GrievanceFilterGroup[] = [
+  'all',
+  'under_review',
+  'in_progress',
+  'resolved',
+  'closed',
 ]
 
 export const MyGrievancesScreen: React.FC<MyGrievancesScreenProps> = ({
@@ -31,47 +34,46 @@ export const MyGrievancesScreen: React.FC<MyGrievancesScreenProps> = ({
   onOpenDetail,
   onRaiseNew,
 }) => {
+  const { t, tDynamic, nativeLanguage, formatDate } = useLocale()
   const items = data?.items ?? []
 
   return (
     <div className="space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
-          <h1 className="text-xl font-semibold text-slate-900">My grievances</h1>
-          <p className="mt-1 text-sm text-slate-600">
-            All grievances submitted from your verified citizen account.
-          </p>
+          <h1 className="text-xl font-semibold text-slate-900">{t('myGrievances.title')}</h1>
+          <p className="mt-1 text-sm text-slate-600">{t('myGrievances.subtitle')}</p>
         </div>
         <button
           type="button"
           onClick={onRaiseNew}
           className="rounded-md bg-blue-700 px-4 py-2 text-sm font-medium text-white hover:bg-blue-800"
         >
-          New Grievance
+          {t('myGrievances.newGrievance')}
         </button>
       </div>
 
       <div
         role="tablist"
-        aria-label="Filter grievances by status"
+        aria-label={t('myGrievances.filterAriaLabel')}
         className="flex flex-wrap gap-2"
       >
-        {FILTER_TABS.map((tab) => {
-          const active = activeFilter === tab.id
+        {FILTER_IDS.map((filterId) => {
+          const active = activeFilter === filterId
           return (
             <button
-              key={tab.id}
+              key={filterId}
               type="button"
               role="tab"
               aria-selected={active}
-              onClick={() => onChangeFilter(tab.id)}
+              onClick={() => onChangeFilter(filterId)}
               className={`rounded-md border px-3 py-1.5 text-xs font-medium transition-colors ${
                 active
                   ? 'border-blue-700 bg-blue-700 text-white'
                   : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
               }`}
             >
-              {tab.label}
+              {t(`myGrievances.filters.${filterId}`)}
             </button>
           )
         })}
@@ -88,63 +90,84 @@ export const MyGrievancesScreen: React.FC<MyGrievancesScreenProps> = ({
             onClick={onRetry}
             className="rounded border border-red-300 bg-white px-3 py-1 text-xs font-medium text-red-900"
           >
-            Retry
+            {t('common.retry')}
           </button>
         </div>
       ) : null}
 
       <div className="rounded-xl border border-slate-200 bg-white shadow-xs">
         {isLoading ? (
-          <p className="px-5 py-8 text-sm text-slate-600">Loading your grievances...</p>
+          <p className="px-5 py-8 text-sm text-slate-600">{t('myGrievances.loading')}</p>
         ) : items.length === 0 ? (
           <div className="px-5 py-10 text-center">
             <p className="text-sm font-medium text-slate-900">
               {activeFilter === 'all'
-                ? 'No grievances registered yet'
-                : 'No grievances match the selected filter'}
+                ? t('myGrievances.emptyAllTitle')
+                : t('myGrievances.emptyFilteredTitle')}
             </p>
             <p className="mt-1 text-sm text-slate-600">
               {activeFilter === 'all'
-                ? 'Create your first grievance to begin tracking its redressal.'
-                : 'Select another status filter to view your other records.'}
+                ? t('myGrievances.emptyAllDescription')
+                : t('myGrievances.emptyFilteredDescription')}
             </p>
           </div>
         ) : (
           <ul className="divide-y divide-slate-100">
-            {items.map((item) => (
-              <li
-                key={item.id}
-                className="flex flex-wrap items-center justify-between gap-4 px-5 py-4"
-              >
-                <div className="min-w-0">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="font-mono text-xs font-medium text-slate-600">
-                      {item.tracking_ref}
-                    </span>
-                    <StatusPill
-                      canonicalStatus={item.canonical_status}
-                      label={item.status_label}
-                    />
-                  </div>
-                  <p className="mt-1 text-sm font-medium text-slate-900">{item.title}</p>
-                  <p className="mt-0.5 text-xs text-slate-600">
-                    {item.category_name} · Submitted{' '}
-                    {new Date(item.created_at).toLocaleDateString()}
-                    {item.updated_at !== item.created_at
-                      ? ` · Updated ${new Date(item.updated_at).toLocaleDateString()}`
-                      : ''}
-                  </p>
-                </div>
-
-                <button
-                  type="button"
-                  onClick={() => onOpenDetail(item.tracking_ref)}
-                  className="rounded-md border border-slate-200 bg-white px-3.5 py-1.5 text-xs font-medium text-slate-800 hover:bg-slate-50"
+            {items.map((item) => {
+              const categoryLabel = resolveCategoryLabel(
+                item.category_id,
+                item.category_name,
+                nativeLanguage,
+              )
+              return (
+                <li
+                  key={item.id}
+                  className="flex flex-wrap items-center justify-between gap-4 px-5 py-4"
                 >
-                  Open details
-                </button>
-              </li>
-            ))}
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span
+                        translate="no"
+                        className="notranslate font-mono text-xs font-medium text-slate-600"
+                      >
+                        {item.tracking_ref}
+                      </span>
+                      <StatusPill
+                        canonicalStatus={item.canonical_status}
+                        label={translateCanonicalStatus(
+                          tDynamic,
+                          item.canonical_status,
+                          item.status_label,
+                        )}
+                      />
+                    </div>
+                    <p
+                      translate="no"
+                      className="notranslate mt-1 text-sm font-medium text-slate-900"
+                    >
+                      {item.title}
+                    </p>
+                    <p className="mt-0.5 text-xs text-slate-600">
+                      <span translate="no" className="notranslate">
+                        {categoryLabel}
+                      </span>{' '}
+                      · {t('myGrievances.submittedOn', { date: formatDate(item.created_at) })}
+                      {item.updated_at !== item.created_at
+                        ? ` · ${t('myGrievances.updatedOn', { date: formatDate(item.updated_at) })}`
+                        : ''}
+                    </p>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => onOpenDetail(item.tracking_ref)}
+                    className="rounded-md border border-slate-200 bg-white px-3.5 py-1.5 text-xs font-medium text-slate-800 hover:bg-slate-50"
+                  >
+                    {t('myGrievances.openDetails')}
+                  </button>
+                </li>
+              )
+            })}
           </ul>
         )}
       </div>

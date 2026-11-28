@@ -13,4 +13,11 @@ body {
   min-height: 100vh;
   background-color: #f8fafc;
   color: #0f172a;
+  top: 0 !important;
+}
+
+.goog-te-banner-frame.skiptranslate,
+.VIpgJd-ZVi9od-ORHb-OEVmcd,
+.goog-te-gadget-icon {
+  display: none !important;
 }

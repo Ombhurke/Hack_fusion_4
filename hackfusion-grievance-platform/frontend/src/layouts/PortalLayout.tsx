@@ -1,4 +1,6 @@
 import React from 'react'
+import { LanguageSelector } from '../components/LanguageSelector'
+import { useLocale } from '../i18n/localeContextState'
 import type { PortalRoute } from '../types/citizen'
 
 interface PortalLayoutProps {
@@ -16,11 +18,19 @@ export const PortalLayout: React.FC<PortalLayoutProps> = ({
   onSignOut,
   children,
 }) => {
+  const {
+    t,
+    preferenceError,
+    clearPreferenceError,
+    isGoogleTranslated,
+    googleTranslateUnavailable,
+  } = useLocale()
+
   const navItems: { id: Exclude<PortalRoute, 'grievance_detail'>; label: string }[] = [
-    { id: 'dashboard', label: 'Dashboard' },
-    { id: 'new_grievance', label: 'New Grievance' },
-    { id: 'my_grievances', label: 'My Grievances' },
-    { id: 'profile', label: 'Profile' },
+    { id: 'dashboard', label: t('nav.dashboard') },
+    { id: 'new_grievance', label: t('nav.newGrievance') },
+    { id: 'my_grievances', label: t('nav.myGrievances') },
+    { id: 'profile', label: t('nav.profile') },
   ]
 
   return (
@@ -29,60 +39,97 @@ export const PortalLayout: React.FC<PortalLayoutProps> = ({
         href="#main-content"
         className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-50 focus:rounded focus:bg-blue-700 focus:px-3 focus:py-2 focus:text-xs focus:font-medium focus:text-white"
       >
-        Skip to main content
+        {t('nav.skipToContent')}
       </a>
 
       <header className="border-b border-slate-200 bg-white">
-        <div className="mx-auto flex max-w-5xl flex-wrap items-center justify-between gap-4 px-4 py-3.5 sm:px-6">
+        <div className="mx-auto flex max-w-5xl flex-wrap items-center justify-between gap-3 px-4 py-3.5 sm:px-6">
           <div>
-            <span className="block text-base font-semibold tracking-tight text-slate-900">
-              LokSuno
+            <span
+              translate="no"
+              className="notranslate block text-base font-semibold tracking-tight text-slate-900"
+            >
+              {t('brand.name')}
             </span>
-            <span className="block text-xs text-slate-600">Citizen Grievance Portal</span>
+            <span className="block text-xs text-slate-600">{t('brand.subtitle')}</span>
           </div>
 
-          {showNavigation ? (
-            <nav aria-label="Citizen navigation" className="flex flex-wrap items-center gap-1.5">
-              {navItems.map((item) => {
-                const isActive =
-                  activeRoute === item.id ||
-                  (item.id === 'my_grievances' && activeRoute === 'grievance_detail')
-                return (
-                  <button
-                    key={item.id}
-                    type="button"
-                    onClick={() => onNavigate(item.id)}
-                    className={`rounded-md px-3 py-1.5 text-sm font-medium transition-colors ${
-                      isActive
-                        ? 'bg-slate-900 text-white'
-                        : 'text-slate-700 hover:bg-slate-100 hover:text-slate-900'
-                    }`}
-                  >
-                    {item.label}
-                  </button>
-                )
-              })}
+          <div className="flex flex-wrap items-center gap-2 sm:gap-3">
+            <LanguageSelector compact />
+
+            {showNavigation ? (
+              <nav
+                aria-label={t('nav.ariaLabel')}
+                className="flex flex-wrap items-center gap-1.5"
+              >
+                {navItems.map((item) => {
+                  const isActive =
+                    activeRoute === item.id ||
+                    (item.id === 'my_grievances' && activeRoute === 'grievance_detail')
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => onNavigate(item.id)}
+                      className={`whitespace-nowrap rounded-md px-3 py-1.5 text-sm font-medium transition-colors ${
+                        isActive
+                          ? 'bg-slate-900 text-white'
+                          : 'text-slate-700 hover:bg-slate-100 hover:text-slate-900'
+                      }`}
+                    >
+                      {item.label}
+                    </button>
+                  )
+                })}
+                <button
+                  type="button"
+                  onClick={onSignOut}
+                  className="whitespace-nowrap rounded-md border border-slate-200 bg-white px-3 py-1.5 text-sm font-medium text-slate-700 hover:bg-slate-100 hover:text-slate-900"
+                >
+                  {t('nav.signOut')}
+                </button>
+              </nav>
+            ) : (
               <button
                 type="button"
                 onClick={onSignOut}
-                className="rounded-md border border-slate-200 bg-white px-3 py-1.5 text-sm font-medium text-slate-700 hover:bg-slate-100 hover:text-slate-900"
+                className="whitespace-nowrap rounded-md border border-slate-200 bg-white px-3 py-1.5 text-sm font-medium text-slate-700 hover:bg-slate-100 hover:text-slate-900"
               >
-                Sign Out
+                {t('nav.signOut')}
               </button>
-            </nav>
-          ) : (
-            <button
-              type="button"
-              onClick={onSignOut}
-              className="rounded-md border border-slate-200 bg-white px-3 py-1.5 text-sm font-medium text-slate-700 hover:bg-slate-100 hover:text-slate-900"
-            >
-              Sign Out
-            </button>
-          )}
+            )}
+          </div>
         </div>
       </header>
 
       <main id="main-content" className="mx-auto max-w-5xl px-4 py-6 sm:px-6 sm:py-8">
+        {preferenceError ? (
+          <div
+            role="alert"
+            className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-red-200 bg-red-50 px-4 py-2.5 text-xs text-red-900"
+          >
+            <span>{preferenceError}</span>
+            <button
+              type="button"
+              onClick={clearPreferenceError}
+              className="rounded border border-red-300 bg-white px-2.5 py-1 text-xs font-medium text-red-900 hover:bg-red-100"
+            >
+              {t('common.cancel')}
+            </button>
+          </div>
+        ) : null}
+
+        {isGoogleTranslated ? (
+          <p
+            role="status"
+            className="mb-4 rounded-md border border-slate-200 bg-white px-3.5 py-2 text-xs text-slate-600"
+          >
+            {googleTranslateUnavailable
+              ? t('languageSelector.googleTranslateUnavailable')
+              : t('languageSelector.googleTranslateActive')}
+          </p>
+        ) : null}
+
         {children}
       </main>
     </div>

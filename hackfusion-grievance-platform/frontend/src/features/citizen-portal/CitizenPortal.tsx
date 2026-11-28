@@ -1,5 +1,7 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { CitizenAuthPanel } from '../../components/CitizenAuthPanel'
+import { LocaleProvider } from '../../i18n/LocaleContext'
+import { useLocale } from '../../i18n/localeContextState'
 import { PortalLayout } from '../../layouts/PortalLayout'
 import {
   processAuthCallbackAndRestoreSession,
@@ -15,6 +17,7 @@ import {
   fetchMyGrievances,
   fetchMyProfile,
   LokSunoApiError,
+  updateMyProfile,
 } from '../../services/loksunoApi'
 import type {
   CategoryMasterItem,
@@ -23,6 +26,7 @@ import type {
   GrievanceFilterGroup,
   GrievanceListResponse,
   JurisdictionItem,
+  LanguageCode,
   PortalRoute,
 } from '../../types/citizen'
 import { DashboardScreen } from './DashboardScreen'
@@ -43,7 +47,21 @@ function detectAuthCallbackInWindow(): boolean {
   )
 }
 
-export function CitizenPortal() {
+interface PortalBridgeCallbacks {
+  onAuthSessionChange: (authenticated: boolean) => void
+  persistRef: React.MutableRefObject<((lang: LanguageCode) => Promise<void>) | null>
+}
+
+const CitizenPortalContent: React.FC<PortalBridgeCallbacks> = ({
+  onAuthSessionChange,
+  persistRef,
+}) => {
+  const { t, domResetEpoch, applyProfilePreference, resetOnSignOut } = useLocale()
+  const tRef = useRef(t)
+  useEffect(() => {
+    tRef.current = t
+  }, [t])
+
   const [authSession, setAuthSession] = useState<CitizenAuthSession | null>(null)
   const [isVerifyingCallback, setIsVerifyingCallback] = useState(() =>
     detectAuthCallbackInWindow(),
@@ -71,6 +89,25 @@ export function CitizenPortal() {
   const [detailError, setDetailError] = useState<string | null>(null)
   const [justSubmittedRef, setJustSubmittedRef] = useState<string | null>(null)
 
+  useEffect(() => {
+    onAuthSessionChange(Boolean(authSession?.isAuthenticated))
+  }, [authSession?.isAuthenticated, onAuthSessionChange])
+
+  useEffect(() => {
+    if (authSession?.isAuthenticated && profile?.profile_complete && profile.display_name) {
+      const displayName = profile.display_name
+      persistRef.current = async (nextLang: LanguageCode) => {
+        const updated = await updateMyProfile({
+          display_name: displayName,
+          preferred_language: nextLang,
+        })
+        setProfile(updated)
+      }
+    } else {
+      persistRef.current = null
+    }
+  }, [authSession?.isAuthenticated, profile, persistRef])
+
   const resetAuthenticatedData = useCallback(() => {
     setProfile(null)
     setProfileError(null)
@@ -93,13 +130,18 @@ export function CitizenPortal() {
           void signOutCitizenSession().finally(() => {
             setAuthSession(null)
             resetAuthenticatedData()
+            resetOnSignOut()
           })
+          return tRef.current('common.sessionExpired')
+        }
+        if (err.status === 0) {
+          return tRef.current('common.serverUnreachable')
         }
         return err.message
       }
       return fallbackMessage
     },
-    [resetAuthenticatedData],
+    [resetAuthenticatedData, resetOnSignOut],
   )
 
   const loadProfile = useCallback(async () => {
@@ -108,15 +150,13 @@ export function CitizenPortal() {
     try {
       const loaded = await fetchMyProfile()
       setProfile(loaded)
-      document.documentElement.lang = loaded.preferred_language
+      applyProfilePreference(loaded.preferred_language)
     } catch (err) {
-      setProfileError(
-        handleApiFailure(err, 'Unable to load your citizen profile. Please retry.'),
-      )
+      setProfileError(handleApiFailure(err, tRef.current('portal.loadProfileError')))
     } finally {
       setProfileLoading(false)
     }
-  }, [handleApiFailure])
+  }, [applyProfilePreference, handleApiFailure])
 
   const loadGrievances = useCallback(
     async (filterValue: GrievanceFilterGroup) => {
@@ -126,9 +166,7 @@ export function CitizenPortal() {
         const res = await fetchMyGrievances(filterValue)
         setGrievanceList(res)
       } catch (err) {
-        setListError(
-          handleApiFailure(err, 'Unable to load your grievances right now. Please retry.'),
-        )
+        setListError(handleApiFailure(err, tRef.current('portal.loadGrievancesError')))
       } finally {
         setListLoading(false)
       }
@@ -147,9 +185,7 @@ export function CitizenPortal() {
       setCategories(cats)
       setJurisdictions(juris)
     } catch (err) {
-      setCatalogError(
-        handleApiFailure(err, 'Unable to load category and taluka catalog. Please retry.'),
-      )
+      setCatalogError(handleApiFailure(err, tRef.current('portal.loadCatalogError')))
     } finally {
       setCatalogLoading(false)
     }
@@ -163,9 +199,7 @@ export function CitizenPortal() {
         const loaded = await fetchGrievanceDetail(refOrId)
         setDetail(loaded)
       } catch (err) {
-        setDetailError(
-          handleApiFailure(err, 'Unable to load grievance details. Please retry.'),
-        )
+        setDetailError(handleApiFailure(err, tRef.current('portal.loadDetailError')))
       } finally {
         setDetailLoading(false)
       }
@@ -198,6 +232,7 @@ export function CitizenPortal() {
       setAuthSession(nextSession)
       if (!nextSession) {
         resetAuthenticatedData()
+        resetOnSignOut()
       }
     })
 
@@ -205,7 +240,7 @@ export function CitizenPortal() {
       active = false
       unsubscribe()
     }
-  }, [resetAuthenticatedData])
+  }, [resetAuthenticatedData, resetOnSignOut])
 
   useEffect(() => {
     if (!authSession?.isAuthenticated) return
@@ -243,6 +278,7 @@ export function CitizenPortal() {
     setAuthSession(null)
     setAuthCallbackError(null)
     resetAuthenticatedData()
+    resetOnSignOut()
   }
 
   const handleOpenDetail = (refOrId: string, submittedNow = false) => {
@@ -255,6 +291,7 @@ export function CitizenPortal() {
   if (!authSession?.isAuthenticated) {
     return (
       <CitizenAuthPanel
+        key={`auth-${domResetEpoch}`}
         isVerifyingCallback={isVerifyingCallback}
         callbackError={authCallbackError}
         onClearAuthFeedback={() => setAuthCallbackError(null)}
@@ -265,13 +302,14 @@ export function CitizenPortal() {
   if (profileLoading && !profile) {
     return (
       <PortalLayout
+        key={`portal-loading-${domResetEpoch}`}
         activeRoute={route}
         showNavigation={false}
         onNavigate={setRoute}
         onSignOut={() => void handleSignOut()}
       >
         <div className="rounded-xl border border-slate-200 bg-white p-8 text-sm text-slate-600 shadow-xs">
-          Loading your LokSuno citizen account...
+          {t('portal.loadingAccount')}
         </div>
       </PortalLayout>
     )
@@ -280,6 +318,7 @@ export function CitizenPortal() {
   if (profileError && !profile) {
     return (
       <PortalLayout
+        key={`portal-error-${domResetEpoch}`}
         activeRoute={route}
         showNavigation={false}
         onNavigate={setRoute}
@@ -295,7 +334,7 @@ export function CitizenPortal() {
             onClick={() => void loadProfile()}
             className="rounded-md border border-red-300 bg-white px-3.5 py-1.5 text-xs font-medium text-red-900"
           >
-            Retry
+            {t('common.retry')}
           </button>
         </div>
       </PortalLayout>
@@ -309,6 +348,7 @@ export function CitizenPortal() {
   if (!profile.profile_complete) {
     return (
       <PortalLayout
+        key={`portal-setup-${domResetEpoch}`}
         activeRoute="profile"
         showNavigation={false}
         onNavigate={setRoute}
@@ -319,7 +359,7 @@ export function CitizenPortal() {
           isFirstTimeSetup={true}
           onSaved={(updated) => {
             setProfile(updated)
-            document.documentElement.lang = updated.preferred_language
+            applyProfilePreference(updated.preferred_language)
             setRoute('dashboard')
           }}
         />
@@ -404,7 +444,7 @@ export function CitizenPortal() {
             isFirstTimeSetup={false}
             onSaved={(updated) => {
               setProfile(updated)
-              document.documentElement.lang = updated.preferred_language
+              applyProfilePreference(updated.preferred_language)
             }}
           />
         )
@@ -413,6 +453,7 @@ export function CitizenPortal() {
 
   return (
     <PortalLayout
+      key={`portal-${domResetEpoch}`}
       activeRoute={route}
       showNavigation={true}
       onNavigate={(nextRoute) => {
@@ -423,5 +464,28 @@ export function CitizenPortal() {
     >
       {renderMain()}
     </PortalLayout>
+  )
+}
+
+export function CitizenPortal() {
+  const [isAuthenticated, setIsAuthenticated] = useState(false)
+  const persistRef = useRef<((lang: LanguageCode) => Promise<void>) | null>(null)
+
+  const handlePersistNativeLanguage = useCallback(async (nextLang: LanguageCode) => {
+    if (persistRef.current) {
+      await persistRef.current(nextLang)
+    }
+  }, [])
+
+  return (
+    <LocaleProvider
+      isAuthenticated={isAuthenticated}
+      onPersistNativeLanguage={handlePersistNativeLanguage}
+    >
+      <CitizenPortalContent
+        onAuthSessionChange={setIsAuthenticated}
+        persistRef={persistRef}
+      />
+    </LocaleProvider>
   )
 }

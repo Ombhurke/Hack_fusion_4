@@ -1,5 +1,8 @@
 import React from 'react'
 import { StatusPill } from '../../components/StatusPill'
+import { resolveCategoryLabel, resolveSubcategoryLabel } from '../../i18n/controlledCatalog'
+import { translateCanonicalStatus } from '../../i18n/i18n'
+import { useLocale } from '../../i18n/localeContextState'
 import type { GrievanceDetail } from '../../types/citizen'
 
 interface GrievanceDetailScreenProps {
@@ -19,10 +22,12 @@ export const GrievanceDetailScreen: React.FC<GrievanceDetailScreenProps> = ({
   onBack,
   onRetry,
 }) => {
+  const { t, tDynamic, nativeLanguage, formatDate, formatDateTime } = useLocale()
+
   if (isLoading) {
     return (
       <div className="rounded-xl border border-slate-200 bg-white p-8 text-sm text-slate-600 shadow-xs">
-        Loading grievance details...
+        {t('grievanceDetail.loading')}
       </div>
     )
   }
@@ -31,7 +36,7 @@ export const GrievanceDetailScreen: React.FC<GrievanceDetailScreenProps> = ({
     return (
       <div className="space-y-4 rounded-xl border border-slate-200 bg-white p-6 shadow-xs">
         <p role="alert" className="text-sm text-red-900">
-          {errorMessage || 'Grievance record could not be loaded.'}
+          {errorMessage || t('grievanceDetail.notLoaded')}
         </p>
         <div className="flex gap-3">
           <button
@@ -39,17 +44,47 @@ export const GrievanceDetailScreen: React.FC<GrievanceDetailScreenProps> = ({
             onClick={onBack}
             className="rounded-md border border-slate-300 bg-white px-3.5 py-2 text-xs font-medium text-slate-800"
           >
-            Back to My Grievances
+            {t('grievanceDetail.backToList')}
           </button>
           <button
             type="button"
             onClick={onRetry}
             className="rounded-md bg-blue-700 px-3.5 py-2 text-xs font-medium text-white"
           >
-            Retry
+            {t('common.retry')}
           </button>
         </div>
       </div>
+    )
+  }
+
+  const localizedStatus = translateCanonicalStatus(
+    tDynamic,
+    detail.canonical_status,
+    detail.status_label,
+  )
+  const categoryDisplay = resolveCategoryLabel(
+    detail.category_id,
+    detail.category_name,
+    nativeLanguage,
+  )
+  const subcategoryDisplay = resolveSubcategoryLabel(
+    detail.category_id,
+    detail.subcategory,
+    nativeLanguage,
+  )
+
+  const renderSubmittedBanner = (refCode: string) => {
+    const template = t('grievanceDetail.submittedBanner', { ref: '__REF__' })
+    const [before, after = ''] = template.split('__REF__')
+    return (
+      <>
+        {before}
+        <span translate="no" className="notranslate font-mono font-semibold">
+          {refCode}
+        </span>
+        {after}
+      </>
     )
   }
 
@@ -61,7 +96,7 @@ export const GrievanceDetailScreen: React.FC<GrievanceDetailScreenProps> = ({
           onClick={onBack}
           className="text-sm font-medium text-blue-700 hover:underline"
         >
-          ← Back to My Grievances
+          {t('grievanceDetail.backToListWithArrow')}
         </button>
       </div>
 
@@ -70,65 +105,78 @@ export const GrievanceDetailScreen: React.FC<GrievanceDetailScreenProps> = ({
           role="status"
           className="rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-950"
         >
-          Your grievance has been submitted. Save tracking reference{' '}
-          <span className="font-mono font-semibold">{detail.tracking_ref}</span> for future
-          follow-up.
+          {renderSubmittedBanner(detail.tracking_ref)}
         </div>
       ) : null}
 
       <section className="rounded-xl border border-slate-200 bg-white p-6 shadow-xs">
         <div className="flex flex-wrap items-start justify-between gap-4 border-b border-slate-100 pb-4">
           <div>
-            <span className="font-mono text-xs font-medium text-slate-500">
+            <span
+              translate="no"
+              className="notranslate font-mono text-xs font-medium text-slate-500"
+            >
               {detail.tracking_ref}
             </span>
-            <h1 className="mt-1 text-xl font-semibold text-slate-900">{detail.title}</h1>
+            <h1
+              translate="no"
+              className="notranslate mt-1 text-xl font-semibold text-slate-900"
+            >
+              {detail.title}
+            </h1>
           </div>
-          <StatusPill canonicalStatus={detail.canonical_status} label={detail.status_label} />
+          <StatusPill canonicalStatus={detail.canonical_status} label={localizedStatus} />
         </div>
 
         <div className="mt-5">
           <h2 className="text-xs font-semibold uppercase tracking-wide text-slate-500">
-            Description
+            {t('grievanceDetail.descriptionHeading')}
           </h2>
-          <p className="mt-1.5 whitespace-pre-wrap text-sm leading-relaxed text-slate-800">
+          <p
+            translate="no"
+            className="notranslate mt-1.5 whitespace-pre-wrap text-sm leading-relaxed text-slate-800"
+          >
             {detail.description}
           </p>
         </div>
 
         <dl className="mt-6 grid grid-cols-1 gap-4 border-t border-slate-100 pt-5 text-sm sm:grid-cols-2 lg:grid-cols-3">
           <div>
-            <dt className="text-xs text-slate-500">Category &amp; subcategory</dt>
-            <dd className="mt-0.5 font-medium text-slate-900">
-              {detail.category_name} — {detail.subcategory}
+            <dt className="text-xs text-slate-500">{t('grievanceDetail.categorySubcategory')}</dt>
+            <dd translate="no" className="notranslate mt-0.5 font-medium text-slate-900">
+              {categoryDisplay} — {subcategoryDisplay}
             </dd>
           </div>
           <div>
-            <dt className="text-xs text-slate-500">Responsible department</dt>
-            <dd className="mt-0.5 font-medium text-slate-900">{detail.department_name}</dd>
+            <dt className="text-xs text-slate-500">
+              {t('grievanceDetail.responsibleDepartment')}
+            </dt>
+            <dd translate="no" className="notranslate mt-0.5 font-medium text-slate-900">
+              {detail.department_name}
+            </dd>
           </div>
           <div>
-            <dt className="text-xs text-slate-500">Taluka &amp; locality</dt>
-            <dd className="mt-0.5 font-medium text-slate-900">
+            <dt className="text-xs text-slate-500">{t('grievanceDetail.talukaLocality')}</dt>
+            <dd translate="no" className="notranslate mt-0.5 font-medium text-slate-900">
               {[detail.taluka_name, detail.locality].filter(Boolean).join(', ')}
             </dd>
           </div>
           <div>
-            <dt className="text-xs text-slate-500">Submitted at</dt>
+            <dt className="text-xs text-slate-500">{t('grievanceDetail.submittedAt')}</dt>
             <dd className="mt-0.5 font-mono text-xs text-slate-900">
-              {new Date(detail.created_at).toLocaleString()}
+              {formatDateTime(detail.created_at)}
             </dd>
           </div>
           <div>
-            <dt className="text-xs text-slate-500">Current status</dt>
-            <dd className="mt-0.5 font-medium text-slate-900">{detail.status_label}</dd>
+            <dt className="text-xs text-slate-500">{t('grievanceDetail.currentStatus')}</dt>
+            <dd className="mt-0.5 font-medium text-slate-900">{localizedStatus}</dd>
           </div>
           <div>
-            <dt className="text-xs text-slate-500">Target SLA</dt>
+            <dt className="text-xs text-slate-500">{t('grievanceDetail.targetSla')}</dt>
             <dd className="mt-0.5 text-slate-900">
-              {detail.sla_days} working days
+              {t('newGrievance.workingDays', { days: detail.sla_days })}
               {detail.sla_due_at
-                ? ` · Due ${new Date(detail.sla_due_at).toLocaleDateString()}`
+                ? ` · ${t('grievanceDetail.dueOn', { date: formatDate(detail.sla_due_at) })}`
                 : ''}
             </dd>
           </div>
@@ -136,25 +184,40 @@ export const GrievanceDetailScreen: React.FC<GrievanceDetailScreenProps> = ({
       </section>
 
       <section className="rounded-xl border border-slate-200 bg-white p-6 shadow-xs">
-        <h2 className="text-sm font-semibold text-slate-900">Status history</h2>
+        <h2 className="text-sm font-semibold text-slate-900">
+          {t('grievanceDetail.statusHistoryHeading')}
+        </h2>
         <ol className="mt-4 space-y-4 border-l border-slate-200 pl-4">
-          {detail.status_history.map((entry) => (
-            <li key={entry.id} className="relative">
-              <span
-                aria-hidden="true"
-                className="absolute -left-[21px] top-1.5 h-2 w-2 rounded-full bg-blue-700"
-              />
-              <p className="font-mono text-xs text-slate-500">
-                {new Date(entry.created_at).toLocaleString()}
-              </p>
-              <p className="mt-0.5 text-sm font-medium text-slate-900">
-                {entry.to_status_label}
-              </p>
-              {entry.safe_note ? (
-                <p className="mt-0.5 text-xs text-slate-600">{entry.safe_note}</p>
-              ) : null}
-            </li>
-          ))}
+          {detail.status_history.map((entry) => {
+            const isSystemSubmitted = entry.reason_code === 'CITIZEN_SUBMITTED'
+            const noteText = isSystemSubmitted
+              ? t('grievanceDetail.citizenSubmittedNote')
+              : entry.safe_note
+            return (
+              <li key={entry.id} className="relative">
+                <span
+                  aria-hidden="true"
+                  className="absolute -left-[21px] top-1.5 h-2 w-2 rounded-full bg-blue-700"
+                />
+                <p className="font-mono text-xs text-slate-500">
+                  {formatDateTime(entry.created_at)}
+                </p>
+                <p className="mt-0.5 text-sm font-medium text-slate-900">
+                  {translateCanonicalStatus(tDynamic, entry.to_status, entry.to_status_label)}
+                </p>
+                {noteText ? (
+                  <p
+                    translate={isSystemSubmitted ? undefined : 'no'}
+                    className={`mt-0.5 text-xs text-slate-600 ${
+                      isSystemSubmitted ? '' : 'notranslate'
+                    }`}
+                  >
+                    {noteText}
+                  </p>
+                ) : null}
+              </li>
+            )
+          })}
         </ol>
       </section>
     </div>
