@@ -18,6 +18,7 @@ export type AuthErrorCode =
   | 'not_configured'
   | 'invalid_email'
   | 'rate_limited'
+  | 'pkce_verifier_missing'
   | 'expired_or_invalid'
   | 'network_or_unknown'
 
@@ -33,12 +34,25 @@ export interface CallbackProcessResult {
   error?: AuthActionError
 }
 
-export type MinimalAuthClient = Pick<SupabaseClient['auth'], 'signInWithOtp' | 'getSession' | 'signOut' | 'onAuthStateChange' | 'exchangeCodeForSession' | 'verifyOtp'>
+export type MinimalAuthClient = Pick<
+  SupabaseClient['auth'],
+  | 'signInWithOtp'
+  | 'getSession'
+  | 'signOut'
+  | 'onAuthStateChange'
+  | 'exchangeCodeForSession'
+  | 'verifyOtp'
+> &
+  Partial<Pick<SupabaseClient['auth'], 'setSession'>>
 
 let testOverrideClient: MinimalAuthClient | null = null
+let inFlightCallbackKey: string | null = null
+let inFlightCallbackPromise: Promise<CallbackProcessResult> | null = null
 
 export function setAuthClientForTests(client: MinimalAuthClient | null): void {
   testOverrideClient = client
+  inFlightCallbackKey = null
+  inFlightCallbackPromise = null
 }
 
 function resolveAuthClient(): MinimalAuthClient | null {
@@ -64,9 +78,11 @@ export function sessionToCitizenAuth(
   }
 }
 
-export function mapFriendlyAuthError(err: Partial<AuthError> | Error | null | undefined): AuthActionError {
+export function mapFriendlyAuthError(
+  err: Partial<AuthError> | Error | null | undefined,
+): AuthActionError {
   const rawMessage = (err?.message ?? '').toLowerCase()
-  const code = (err && 'code' in err ? String(err.code ?? '').toLowerCase() : '')
+  const code = err && 'code' in err ? String(err.code ?? '').toLowerCase() : ''
   const status = err && 'status' in err ? Number(err.status ?? 0) : 0
 
   if (
@@ -82,6 +98,17 @@ export function mapFriendlyAuthError(err: Partial<AuthError> | Error | null | un
       code: 'rate_limited',
       cooldownSeconds,
       message: `Please wait about ${cooldownSeconds} seconds before requesting another Magic Link.`,
+    }
+  }
+
+  if (
+    code.includes('pkce_code_verifier_not_found') ||
+    rawMessage.includes('code verifier')
+  ) {
+    return {
+      code: 'pkce_verifier_missing',
+      message:
+        'Could not verify the sign-in link in this browser session. Please open the link in the same browser and exact address (for example http://127.0.0.1:5173 vs http://localhost:5173) where you requested it.',
     }
   }
 
@@ -119,6 +146,8 @@ export async function sendCitizenMagicLink(
   emailInput: string,
   redirectUrl = getMagicLinkRedirectUrl(),
 ): Promise<{ ok: boolean; normalizedEmail: string; error?: AuthActionError }> {
+  inFlightCallbackKey = null
+  inFlightCallbackPromise = null
   const normalizedEmail = emailInput.trim().toLowerCase()
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedEmail)) {
     return {
@@ -169,7 +198,7 @@ export async function sendCitizenMagicLink(
   }
 }
 
-export async function processAuthCallbackAndRestoreSession(): Promise<CallbackProcessResult> {
+async function runAuthCallbackAndRestoreSession(): Promise<CallbackProcessResult> {
   const auth = resolveAuthClient()
   if (!auth) {
     return { session: null, callbackOutcome: 'none' }
@@ -177,7 +206,8 @@ export async function processAuthCallbackAndRestoreSession(): Promise<CallbackPr
 
   const hasWindow = typeof window !== 'undefined'
   const searchParams = hasWindow ? new URLSearchParams(window.location.search) : new URLSearchParams()
-  const hashRaw = hasWindow && window.location.hash.startsWith('#') ? window.location.hash.slice(1) : ''
+  const hashRaw =
+    hasWindow && window.location.hash.startsWith('#') ? window.location.hash.slice(1) : ''
   const hashParams = new URLSearchParams(hashRaw)
 
   const urlError = searchParams.get('error') ?? hashParams.get('error')
@@ -186,14 +216,11 @@ export async function processAuthCallbackAndRestoreSession(): Promise<CallbackPr
   const authCode = searchParams.get('code')
   const tokenHash = searchParams.get('token_hash')
   const otpType = searchParams.get('type')
+  const hashAccessToken = hashParams.get('access_token')
+  const hashRefreshToken = hashParams.get('refresh_token')
   const isCallbackRoute = hasWindow && window.location.pathname.endsWith('/auth/callback')
   const hasCallbackSignal = Boolean(
-    isCallbackRoute ||
-      urlError ||
-      urlErrorCode ||
-      authCode ||
-      tokenHash ||
-      hashParams.get('access_token'),
+    isCallbackRoute || urlError || urlErrorCode || authCode || tokenHash || hashAccessToken,
   )
 
   const scrubCallbackUrl = () => {
@@ -242,25 +269,6 @@ export async function processAuthCallbackAndRestoreSession(): Promise<CallbackPr
       }
     }
 
-    // Check existing or auto-exchanged session (detectSessionInUrl may already handle ?code=)
-    const { data: initialData, error: initialErr } = await auth.getSession()
-    if (initialErr) {
-      if (hasCallbackSignal) scrubCallbackUrl()
-      return {
-        session: null,
-        callbackOutcome: hasCallbackSignal ? 'error' : 'none',
-        error: hasCallbackSignal ? mapFriendlyAuthError(initialErr) : undefined,
-      }
-    }
-
-    if (initialData.session) {
-      if (hasCallbackSignal) scrubCallbackUrl()
-      return {
-        session: sessionToCitizenAuth(initialData.session, !hasCallbackSignal),
-        callbackOutcome: hasCallbackSignal ? 'signed_in' : 'none',
-      }
-    }
-
     if (authCode) {
       const { data: exData, error: exErr } = await auth.exchangeCodeForSession(authCode)
       scrubCallbackUrl()
@@ -281,6 +289,50 @@ export async function processAuthCallbackAndRestoreSession(): Promise<CallbackPr
               code: 'expired_or_invalid',
               message: 'Could not verify the Magic Link callback. Please request a new link.',
             },
+      }
+    }
+
+    if (hashAccessToken && hashRefreshToken && auth.setSession) {
+      const { data: setData, error: setErr } = await auth.setSession({
+        access_token: hashAccessToken,
+        refresh_token: hashRefreshToken,
+      })
+      scrubCallbackUrl()
+      if (setErr) {
+        return {
+          session: null,
+          callbackOutcome: 'error',
+          error: mapFriendlyAuthError(setErr),
+        }
+      }
+      const mapped = sessionToCitizenAuth(setData.session, false)
+      return {
+        session: mapped,
+        callbackOutcome: mapped ? 'signed_in' : 'error',
+        error: mapped
+          ? undefined
+          : {
+              code: 'expired_or_invalid',
+              message: 'Could not establish session from sign-in link. Please request a new link.',
+            },
+      }
+    }
+
+    const { data: initialData, error: initialErr } = await auth.getSession()
+    if (initialErr) {
+      if (hasCallbackSignal) scrubCallbackUrl()
+      return {
+        session: null,
+        callbackOutcome: hasCallbackSignal ? 'error' : 'none',
+        error: hasCallbackSignal ? mapFriendlyAuthError(initialErr) : undefined,
+      }
+    }
+
+    if (initialData.session) {
+      if (hasCallbackSignal) scrubCallbackUrl()
+      return {
+        session: sessionToCitizenAuth(initialData.session, !hasCallbackSignal),
+        callbackOutcome: hasCallbackSignal ? 'signed_in' : 'none',
       }
     }
 
@@ -308,6 +360,36 @@ export async function processAuthCallbackAndRestoreSession(): Promise<CallbackPr
         : undefined,
     }
   }
+}
+
+export async function processAuthCallbackAndRestoreSession(): Promise<CallbackProcessResult> {
+  const hasWindow = typeof window !== 'undefined'
+  const currentUrlKey = hasWindow
+    ? `${window.location.pathname}${window.location.search}${window.location.hash}`
+    : 'ssr'
+
+  const isCallbackUrl =
+    hasWindow &&
+    (window.location.pathname.endsWith('/auth/callback') ||
+      window.location.search.includes('code=') ||
+      window.location.search.includes('token_hash=') ||
+      window.location.search.includes('error=') ||
+      window.location.hash.includes('access_token=') ||
+      window.location.hash.includes('error='))
+
+  // Deduplicate callback processing across React StrictMode double-mounts so a single
+  // PKCE code is never exchanged twice or lost after URL scrubbing.
+  if (inFlightCallbackPromise && (inFlightCallbackKey === currentUrlKey || currentUrlKey === '/')) {
+    return inFlightCallbackPromise
+  }
+
+  if (isCallbackUrl) {
+    inFlightCallbackKey = currentUrlKey
+    inFlightCallbackPromise = runAuthCallbackAndRestoreSession()
+    return inFlightCallbackPromise
+  }
+
+  return runAuthCallbackAndRestoreSession()
 }
 
 export function subscribeCitizenAuthState(
@@ -339,6 +421,8 @@ export async function getCurrentAccessToken(): Promise<string | null> {
 
 export async function signOutCitizenSession(): Promise<{ ok: boolean; error?: AuthActionError }> {
   const auth = resolveAuthClient()
+  inFlightCallbackKey = null
+  inFlightCallbackPromise = null
   if (!auth) return { ok: true }
   try {
     const { error } = await auth.signOut()

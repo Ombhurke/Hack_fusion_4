@@ -1,3 +1,5 @@
+import { createClient } from '@supabase/supabase-js'
+import { StrictMode } from 'react'
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { App } from '../App'
@@ -89,30 +91,20 @@ describe('LokSuno Supabase Magic Link Auth (mocked client, no real emails sent)'
 
   it('completes /auth/callback PKCE exchange, scrubs URL, loads profile, and enters dashboard', async () => {
     window.history.replaceState({}, '', '/auth/callback?code=pkce-demo-code-123')
-    const exchangeCodeForSession = vi.fn().mockResolvedValue({
-      data: {
-        session: {
-          access_token: 'secret-jwt-must-never-render',
-          user: {
-            id: '00000000-0000-4000-8000-000000000101',
-            email: 'asha.patil@example.com',
-          },
+    let activeSession: { access_token: string; user: { id: string; email: string } } | null = null
+    const exchangeCodeForSession = vi.fn().mockImplementation(() => {
+      activeSession = {
+        access_token: 'secret-jwt-must-never-render',
+        user: {
+          id: '00000000-0000-4000-8000-000000000101',
+          email: 'asha.patil@example.com',
         },
-      },
-      error: null,
+      }
+      return Promise.resolve({ data: { session: activeSession }, error: null })
     })
-    const getSession = vi.fn().mockResolvedValue({
-      data: {
-        session: {
-          access_token: 'secret-jwt-must-never-render',
-          user: {
-            id: '00000000-0000-4000-8000-000000000101',
-            email: 'asha.patil@example.com',
-          },
-        },
-      },
-      error: null,
-    })
+    const getSession = vi.fn().mockImplementation(() =>
+      Promise.resolve({ data: { session: activeSession }, error: null }),
+    )
 
     vi.spyOn(globalThis, 'fetch').mockImplementation((input) => {
       const url = typeof input === 'string' ? input : input.toString()
@@ -142,8 +134,6 @@ describe('LokSuno Supabase Magic Link Auth (mocked client, no real emails sent)'
       )
     })
 
-    // Simulate pre-session callback exchange by returning null on initial getSession until exchange completes
-    getSession.mockResolvedValueOnce({ data: { session: null }, error: null })
     setAuthClientForTests(createMockAuthClient({ exchangeCodeForSession, getSession }))
     render(<App />)
 
@@ -232,6 +222,181 @@ describe('LokSuno Supabase Magic Link Auth (mocked client, no real emails sent)'
       expect(screen.getByRole('alert')).toHaveTextContent(/expired or has already been used/i)
     })
 
+    expect(window.location.pathname).toBe('/')
+    expect(window.location.search).toBe('')
+  })
+
+  it('deduplicates PKCE ?code= exchange under React StrictMode double-mount', async () => {
+    window.history.replaceState({}, '', '/auth/callback?code=strict-mode-code-999')
+    let activeSession: { access_token: string; user: { id: string; email: string } } | null = null
+    const exchangeCodeForSession = vi.fn().mockImplementation(() => {
+      activeSession = {
+        access_token: 'secret-jwt-strict',
+        user: {
+          id: '00000000-0000-4000-8000-000000000103',
+          email: 'strict.citizen@example.com',
+        },
+      }
+      return Promise.resolve({ data: { session: activeSession }, error: null })
+    })
+    const getSession = vi.fn().mockImplementation(() =>
+      Promise.resolve({ data: { session: activeSession }, error: null }),
+    )
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation((input) => {
+      const url = typeof input === 'string' ? input : input.toString()
+      if (url.endsWith('/api/v1/me/profile')) {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              id: '00000000-0000-4000-8000-000000000103',
+              email: 'strict.citizen@example.com',
+              display_name: 'Strict Mode Citizen',
+              preferred_language: 'en',
+              profile_complete: true,
+              account_role: 'citizen',
+            }),
+            { status: 200 },
+          ),
+        )
+      }
+      return Promise.resolve(
+        new Response(
+          JSON.stringify({
+            counts: { total: 0, under_review: 0, in_progress: 0, resolved: 0, closed: 0 },
+            items: [],
+          }),
+          { status: 200 },
+        ),
+      )
+    })
+
+    setAuthClientForTests(createMockAuthClient({ exchangeCodeForSession, getSession }))
+    render(
+      <StrictMode>
+        <App />
+      </StrictMode>,
+    )
+
+    await waitFor(() => {
+      expect(screen.getByRole('heading', { name: /Welcome, Strict Mode Citizen/i })).toBeInTheDocument()
+    })
+    expect(exchangeCodeForSession).toHaveBeenCalledTimes(1)
+  })
+
+  it('explains browser/origin mismatch cleanly when PKCE code_verifier is missing', async () => {
+    window.history.replaceState({}, '', '/auth/callback?code=mismatch-origin-code')
+    const exchangeCodeForSession = vi.fn().mockResolvedValue({
+      data: { session: null },
+      error: {
+        message: 'PKCE code verifier not found in storage.',
+        code: 'pkce_code_verifier_not_found',
+      },
+    })
+
+    setAuthClientForTests(createMockAuthClient({ exchangeCodeForSession }))
+    render(<App />)
+
+    await waitFor(() => {
+      expect(screen.getByRole('alert')).toHaveTextContent(/same browser and exact address/i)
+    })
+  })
+
+  it('completes real @supabase/supabase-js PKCE verifier + token exchange once under React StrictMode', async () => {
+    window.localStorage.clear()
+    let tokenPostCount = 0
+
+    const mockFetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input.toString()
+      if (url.includes('/auth/v1/otp')) {
+        return new Response(JSON.stringify({}), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        })
+      }
+      if (url.includes('/auth/v1/token?grant_type=pkce')) {
+        tokenPostCount += 1
+        const body = JSON.parse(String(init?.body ?? '{}')) as {
+          auth_code?: string
+          code_verifier?: string
+        }
+        expect(body.auth_code).toBe('real-pkce-code-777')
+        expect(typeof body.code_verifier).toBe('string')
+        expect((body.code_verifier ?? '').length).toBeGreaterThan(20)
+        return new Response(
+          JSON.stringify({
+            access_token: 'real-supabase-access-jwt',
+            token_type: 'bearer',
+            expires_in: 3600,
+            refresh_token: 'real-refresh-token',
+            user: {
+              id: '00000000-0000-4000-8000-000000000777',
+              aud: 'authenticated',
+              role: 'authenticated',
+              email: 'real.pkce@example.com',
+            },
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        )
+      }
+      if (url.endsWith('/api/v1/me/profile')) {
+        return new Response(
+          JSON.stringify({
+            id: '00000000-0000-4000-8000-000000000777',
+            email: 'real.pkce@example.com',
+            display_name: 'PKCE Citizen',
+            preferred_language: 'en',
+            profile_complete: true,
+            account_role: 'citizen',
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        )
+      }
+      if (url.includes('/api/v1/grievances')) {
+        return new Response(
+          JSON.stringify({
+            counts: { total: 0, under_review: 0, in_progress: 0, resolved: 0, closed: 0 },
+            items: [],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        )
+      }
+      return new Response(JSON.stringify({}), { status: 200 })
+    })
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation(mockFetch as typeof fetch)
+
+    const realClient = createClient('https://mock-project.supabase.co', 'sb_publishable_mock', {
+      auth: {
+        flowType: 'pkce',
+        autoRefreshToken: false,
+        persistSession: true,
+        detectSessionInUrl: false,
+      },
+      global: {
+        fetch: mockFetch as typeof fetch,
+      },
+    })
+
+    setAuthClientForTests(realClient.auth)
+    const { error: otpError } = await realClient.auth.signInWithOtp({
+      email: 'real.pkce@example.com',
+      options: { emailRedirectTo: `${window.location.origin}/auth/callback` },
+    })
+    expect(otpError).toBeNull()
+
+    window.history.replaceState({}, '', '/auth/callback?code=real-pkce-code-777')
+
+    render(
+      <StrictMode>
+        <App />
+      </StrictMode>,
+    )
+
+    await waitFor(() => {
+      expect(screen.getByRole('heading', { name: /Welcome, PKCE Citizen/i })).toBeInTheDocument()
+    })
+    expect(tokenPostCount).toBe(1)
     expect(window.location.pathname).toBe('/')
     expect(window.location.search).toBe('')
   })

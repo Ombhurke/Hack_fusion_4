@@ -27,7 +27,9 @@ export function getSupabaseClient(): SupabaseClient | null {
         flowType: 'pkce',
         autoRefreshToken: true,
         persistSession: true,
-        detectSessionInUrl: true,
+        // Auth callback exchange is handled once deterministically by authService
+        // to avoid React StrictMode / double-exchange PKCE code_verifier races.
+        detectSessionInUrl: false,
       },
     })
   }
