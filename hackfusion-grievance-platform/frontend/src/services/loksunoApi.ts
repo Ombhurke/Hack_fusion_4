@@ -8,6 +8,10 @@ import type {
   JurisdictionItem,
   LanguageCode,
 } from '../types/citizen'
+import type {
+  OfficerQueueFilters,
+  OfficerWorkQueueResponse,
+} from '../types/officer'
 import { getCurrentAccessToken } from './authService'
 
 const API_BASE_URL = (
@@ -140,4 +144,29 @@ export async function downloadGrievanceReceipt(
   const blob = await response.blob()
   const filename = parseReceiptFilename(response.headers.get('Content-Disposition'), refOrId)
   return { blob, filename }
+}
+
+export async function fetchOfficerWorkQueue(
+  filters: OfficerQueueFilters = {},
+): Promise<OfficerWorkQueueResponse> {
+  const qs = new URLSearchParams()
+  if (filters.department_id) qs.set('department_id', filters.department_id)
+  if (filters.status) qs.set('status', filters.status)
+  if (filters.category) qs.set('category', filters.category)
+  if (filters.subcategory) qs.set('subcategory', filters.subcategory)
+  if (filters.jurisdiction_id) qs.set('jurisdiction_id', filters.jurisdiction_id)
+  if (filters.assigned_officer_id) qs.set('assigned_officer_id', filters.assigned_officer_id)
+  if (filters.unassigned) qs.set('unassigned', 'true')
+  if (filters.assigned_scope && filters.assigned_scope !== 'all') {
+    qs.set('assigned_scope', filters.assigned_scope)
+  }
+  if (filters.priority) qs.set('priority', filters.priority)
+  if (filters.date_from) qs.set('date_from', filters.date_from)
+  if (filters.date_to) qs.set('date_to', filters.date_to)
+  if (filters.search?.trim()) qs.set('search', filters.search.trim())
+  if (filters.sort) qs.set('sort', filters.sort)
+  qs.set('limit', String(filters.limit ?? 20))
+  qs.set('offset', String(filters.offset ?? 0))
+
+  return apiRequest<OfficerWorkQueueResponse>(`/api/v1/officer/grievances?${qs.toString()}`)
 }
