@@ -240,6 +240,16 @@
         "unavailable": "उपलब्ध नाही"
       },
       "featureCount": "{count} जतन केलेले पिन",
+      "talukaBoundaryCount": "{count} तालुका सीमा",
+      "talukaPanel": {
+        "heading": "वैयक्तिक तालुका सीमा",
+        "showAll": "सर्व दाखवा",
+        "hideAll": "सर्व लपवा",
+        "zoomToSelected": "दृश्यमान सीमांवर झूम करा",
+        "attributionNote": "डेटाबेसमधील सत्यापित PostGIS सीमाच दाखवल्या जातात (आयात केल्यास OpenStreetMap ODbL 1.0 संदर्भ डेटा).",
+        "popupTitle": "तालुका सीमा",
+        "codeLabel": "कोड"
+      },
       "sources": {
         "osm": "स्रोत: OpenStreetMap योगदानकर्ते",
         "browserGps": "स्रोत: तुमची सध्याची ब्राउझर GPS निवड",
@@ -303,7 +313,7 @@
         },
         "taluka_boundaries": {
           "name": "तालुका सीमा",
-          "description": "अधिकृत नांदेड तालुका प्रशासकीय सीमा."
+          "description": "अधिकारक्षेत्र डेटाबेसमधील सत्यापित नांदेड तालुका सीमा."
         },
         "department_service_areas": {
           "name": "विभाग सेवा क्षेत्रे",

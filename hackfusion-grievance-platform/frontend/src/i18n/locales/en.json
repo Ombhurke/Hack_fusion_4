@@ -240,6 +240,16 @@
         "unavailable": "Unavailable"
       },
       "featureCount": "{count} saved pins",
+      "talukaBoundaryCount": "{count} taluka boundaries",
+      "talukaPanel": {
+        "heading": "Individual taluka boundaries",
+        "showAll": "Show all",
+        "hideAll": "Hide all",
+        "zoomToSelected": "Zoom to visible boundaries",
+        "attributionNote": "Boundaries shown only from verified PostGIS geometry rows (secondary OpenStreetMap ODbL 1.0 reference when imported).",
+        "popupTitle": "Taluka boundary",
+        "codeLabel": "Code"
+      },
       "sources": {
         "osm": "Source: OpenStreetMap contributors",
         "browserGps": "Source: Your current browser GPS selection",
@@ -303,7 +313,7 @@
         },
         "taluka_boundaries": {
           "name": "Taluka boundaries",
-          "description": "Official Nanded taluka administrative borders."
+          "description": "Verified Nanded taluka administrative boundary polygons from the jurisdictions database."
         },
         "department_service_areas": {
           "name": "Department service areas",

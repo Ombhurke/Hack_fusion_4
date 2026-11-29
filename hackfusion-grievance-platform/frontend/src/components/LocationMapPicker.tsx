@@ -33,6 +33,7 @@ import {
 import { AreaDrawController, type AreaDrawTool } from '../features/location/AreaDrawController'
 import type { AreaValidationErrorCode } from '../features/location/area-selection-utils'
 import { formatDistanceValue, formatRadiusPresetLabel } from '../features/location/radius-search-utils'
+import { resolveJurisdictionLabel } from '../i18n/controlledCatalog'
 import { useLocale } from '../i18n/localeContextState'
 import { fetchCitizenHeatmap, fetchCitizenMapLayers } from '../services/loksunoApi'
 import type {
@@ -42,6 +43,7 @@ import type {
   CitizenHeatmapResponse,
   CitizenMapLayersResponse,
   GeoJsonPolygonGeometry,
+  MapBoundaryFeatureItem,
   MapGrievanceMarkerItem,
   RadiusPresetMetres,
   RadiusSearchGrievanceItem,
@@ -157,6 +159,55 @@ const MapViewportSync: React.FC<{
   return null
 }
 
+function collectCoordsBounds(coords: unknown, acc: { minLat: number; maxLat: number; minLng: number; maxLng: number }) {
+  if (!Array.isArray(coords) || coords.length === 0) return
+  if (typeof coords[0] === 'number' && typeof coords[1] === 'number') {
+    const lng = coords[0]
+    const lat = coords[1]
+    if (Number.isFinite(lat) && Number.isFinite(lng)) {
+      acc.minLat = Math.min(acc.minLat, lat)
+      acc.maxLat = Math.max(acc.maxLat, lat)
+      acc.minLng = Math.min(acc.minLng, lng)
+      acc.maxLng = Math.max(acc.maxLng, lng)
+    }
+    return
+  }
+  for (const child of coords) {
+    collectCoordsBounds(child, acc)
+  }
+}
+
+function computeBoundariesBounds(
+  boundaries: MapBoundaryFeatureItem[],
+): [[number, number], [number, number]] | null {
+  const acc = { minLat: Infinity, maxLat: -Infinity, minLng: Infinity, maxLng: -Infinity }
+  for (const b of boundaries) {
+    collectCoordsBounds(b.geometry?.coordinates, acc)
+  }
+  if (!Number.isFinite(acc.minLat) || !Number.isFinite(acc.maxLat)) {
+    return null
+  }
+  return [
+    [acc.minLat, acc.minLng],
+    [acc.maxLat, acc.maxLng],
+  ]
+}
+
+const TalukaBoundsFitter: React.FC<{
+  boundaries: MapBoundaryFeatureItem[]
+  fitNonce: number
+}> = ({ boundaries, fitNonce }) => {
+  const map = useMap()
+  useEffect(() => {
+    if (fitNonce <= 0 || boundaries.length === 0) return
+    const bounds = computeBoundariesBounds(boundaries)
+    if (bounds && typeof map.fitBounds === 'function') {
+      map.fitBounds(bounds, { padding: [24, 24] })
+    }
+  }, [map, boundaries, fitNonce])
+  return null
+}
+
 const ClusterMarkerItem: React.FC<{
   cluster: GrievanceMarkerCluster
   ariaLabel: string
@@ -235,7 +286,7 @@ export const LocationMapPicker: React.FC<LocationMapPickerProps> = ({
   onOpenGrievanceDetail,
   onMovePin,
 }) => {
-  const { t } = useLocale()
+  const { t, nativeLanguage } = useLocale()
   const [layers, setLayers] = useState<MapLayerDefinition[]>(() => createInitialMapLayers())
   const [isLayerPanelOpen, setIsLayerPanelOpen] = useState(false)
   const [layerData, setLayerData] = useState<CitizenMapLayersResponse | null>(null)
@@ -246,6 +297,8 @@ export const LocationMapPicker: React.FC<LocationMapPickerProps> = ({
   const [heatmapData, setHeatmapData] = useState<CitizenHeatmapResponse | null>(null)
   const [heatmapLoading, setHeatmapLoading] = useState(false)
   const [heatmapCategoryFilter, setHeatmapCategoryFilter] = useState('')
+  const [selectedTalukaCodes, setSelectedTalukaCodes] = useState<string[] | null>(null)
+  const [talukaFitNonce, setTalukaFitNonce] = useState(0)
 
   const [viewportState, setViewportState] = useState<{
     zoom: number
@@ -364,11 +417,53 @@ export const LocationMapPicker: React.FC<LocationMapPickerProps> = ({
     if (
       (layerId === 'my_submitted_grievances' ||
         layerId === 'grievance_clusters' ||
-        layerId === 'grievance_heatmap') &&
+        layerId === 'grievance_heatmap' ||
+        layerId === 'taluka_boundaries') &&
       !hasLoadedLayers
     ) {
       void ensureLayersLoaded()
     }
+  }
+
+  const allTalukaBoundaries = useMemo(
+    () => layerData?.taluka_boundaries ?? [],
+    [layerData?.taluka_boundaries],
+  )
+
+  const activeTalukaCodeSet = useMemo(() => {
+    if (selectedTalukaCodes === null) {
+      return new Set(allTalukaBoundaries.map((b) => b.code))
+    }
+    return new Set(selectedTalukaCodes)
+  }, [allTalukaBoundaries, selectedTalukaCodes])
+
+  const visibleTalukaBoundaries = useMemo(
+    () => allTalukaBoundaries.filter((b) => activeTalukaCodeSet.has(b.code)),
+    [allTalukaBoundaries, activeTalukaCodeSet],
+  )
+
+  const handleToggleSingleTaluka = (code: string) => {
+    setSelectedTalukaCodes((prev) => {
+      const current = new Set(prev ?? allTalukaBoundaries.map((b) => b.code))
+      if (current.has(code)) {
+        current.delete(code)
+      } else {
+        current.add(code)
+      }
+      return Array.from(current)
+    })
+  }
+
+  const handleSelectAllTalukas = () => {
+    setSelectedTalukaCodes(allTalukaBoundaries.map((b) => b.code))
+  }
+
+  const handleClearAllTalukas = () => {
+    setSelectedTalukaCodes([])
+  }
+
+  const handleZoomToVisibleTalukas = () => {
+    setTalukaFitNonce((prev) => prev + 1)
   }
 
   const handleHeatmapCategoryChange = (categoryId: string) => {
@@ -381,6 +476,8 @@ export const LocationMapPicker: React.FC<LocationMapPickerProps> = ({
   const handleResetView = () => {
     setLayers((prev) => resetMapLayersToDefault(prev))
     setHeatmapCategoryFilter('')
+    setSelectedTalukaCodes(null)
+    setTalukaFitNonce(0)
     setResetViewportNonce((prev) => prev + 1)
   }
 
@@ -406,6 +503,13 @@ export const LocationMapPicker: React.FC<LocationMapPickerProps> = ({
         heatmapLoading={heatmapLoading}
         heatmapCategoryFilter={heatmapCategoryFilter}
         categoryOptions={categoryOptions}
+        talukaBoundariesVisible={talukaBoundariesVisible}
+        talukaBoundaries={allTalukaBoundaries}
+        visibleTalukaCodes={activeTalukaCodeSet}
+        onToggleSingleTaluka={handleToggleSingleTaluka}
+        onSelectAllTalukas={handleSelectAllTalukas}
+        onClearAllTalukas={handleClearAllTalukas}
+        onZoomToVisibleTalukas={handleZoomToVisibleTalukas}
         onChangeHeatmapCategory={handleHeatmapCategoryChange}
         onTogglePanel={handleTogglePanel}
         onClosePanel={() => setIsLayerPanelOpen(false)}
@@ -438,6 +542,10 @@ export const LocationMapPicker: React.FC<LocationMapPickerProps> = ({
             resetNonce={resetViewportNonce}
             searchRadiusMode={Boolean(searchRadiusMetres) || areaSelectionEnabled}
           />
+          <TalukaBoundsFitter
+            boundaries={visibleTalukaBoundaries}
+            fitNonce={talukaFitNonce}
+          />
           <MapInteractionWatcher
             disablePinClick={areaSelectionEnabled}
             onSelectPin={onMovePin}
@@ -461,13 +569,31 @@ export const LocationMapPicker: React.FC<LocationMapPickerProps> = ({
           ) : null}
 
           {talukaBoundariesVisible &&
-          layerData?.taluka_boundaries.map((boundary) => (
-            <GeoJSON
-              key={`taluka-${boundary.id}`}
-              data={boundary.geometry as unknown as ComponentProps<typeof GeoJSON>['data']}
-              pathOptions={{ color: '#0f2942', weight: 2, fillOpacity: 0.08 }}
-            />
-          ))}
+          visibleTalukaBoundaries.map((boundary) => {
+            const localizedName = resolveJurisdictionLabel(
+              { jurisdiction_code: boundary.code, name: boundary.name },
+              nativeLanguage,
+            )
+            return (
+              <GeoJSON
+                key={`taluka-${boundary.id}-${boundary.code}`}
+                data={boundary.geometry as unknown as ComponentProps<typeof GeoJSON>['data']}
+                pathOptions={{ color: '#0f2942', weight: 2, fillOpacity: 0.08 }}
+              >
+                <Popup>
+                  <div className="space-y-0.5 text-xs text-slate-900">
+                    <div className="font-semibold" translate="no">
+                      {localizedName}
+                    </div>
+                    <div className="text-[11px] text-slate-600">
+                      {t('newGrievance.mapLayers.talukaPanel.codeLabel')}:{' '}
+                      <span translate="no">{boundary.code}</span>
+                    </div>
+                  </div>
+                </Popup>
+              </GeoJSON>
+            )
+          })}
 
           {deptAreasVisible &&
           layerData?.department_service_areas.map((area) => (

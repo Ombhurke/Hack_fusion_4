@@ -1,8 +1,8 @@
 import { useId } from 'react'
 import type { MapLayerCategory, MapLayerDefinition, MapLayerId } from '../features/location/map-layers'
-import { resolveCategoryLabel } from '../i18n/controlledCatalog'
+import { resolveCategoryLabel, resolveJurisdictionLabel } from '../i18n/controlledCatalog'
 import { useLocale } from '../i18n/localeContextState'
-import type { CitizenHeatmapResponse } from '../types/citizen'
+import type { CitizenHeatmapResponse, MapBoundaryFeatureItem } from '../types/citizen'
 
 interface MapLayerControlProps {
   layers: MapLayerDefinition[]
@@ -14,6 +14,13 @@ interface MapLayerControlProps {
   heatmapLoading: boolean
   heatmapCategoryFilter: string
   categoryOptions: { categoryId: string; rawName: string }[]
+  talukaBoundariesVisible: boolean
+  talukaBoundaries: MapBoundaryFeatureItem[]
+  visibleTalukaCodes: Set<string>
+  onToggleSingleTaluka: (code: string) => void
+  onSelectAllTalukas: () => void
+  onClearAllTalukas: () => void
+  onZoomToVisibleTalukas: () => void
   onChangeHeatmapCategory: (categoryId: string) => void
   onTogglePanel: () => void
   onClosePanel: () => void
@@ -37,6 +44,13 @@ export const MapLayerControl: React.FC<MapLayerControlProps> = ({
   heatmapLoading,
   heatmapCategoryFilter,
   categoryOptions,
+  talukaBoundariesVisible,
+  talukaBoundaries,
+  visibleTalukaCodes,
+  onToggleSingleTaluka,
+  onSelectAllTalukas,
+  onClearAllTalukas,
+  onZoomToVisibleTalukas,
   onChangeHeatmapCategory,
   onTogglePanel,
   onClosePanel,
@@ -168,6 +182,15 @@ export const MapLayerControl: React.FC<MapLayerControlProps> = ({
                                 })}
                               </span>
                             ) : null}
+                            {layer.id === 'taluka_boundaries' &&
+                            layer.available &&
+                            typeof layer.featureCount === 'number' ? (
+                              <span className="rounded border border-slate-200 bg-white px-2 py-0.5 text-[11px] text-slate-700">
+                                {t('newGrievance.mapLayers.talukaBoundaryCount', {
+                                  count: layer.featureCount,
+                                })}
+                              </span>
+                            ) : null}
                             {!layer.available || layer.visible ? (
                               <span
                                 className={
@@ -201,6 +224,78 @@ export const MapLayerControl: React.FC<MapLayerControlProps> = ({
               </div>
             )
           })}
+        </div>
+      ) : null}
+
+      {talukaBoundariesVisible && talukaBoundaries.length > 0 ? (
+        <div
+          role="region"
+          aria-label={t('newGrievance.mapLayers.talukaPanel.heading')}
+          className="space-y-2 rounded-lg border border-slate-200 bg-white px-3 py-2.5 text-xs"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="font-semibold text-slate-900">
+              {t('newGrievance.mapLayers.talukaPanel.heading')}
+            </span>
+            <div className="flex flex-wrap items-center gap-1.5">
+              <button
+                type="button"
+                onClick={onSelectAllTalukas}
+                className="rounded border border-slate-300 bg-white px-2 py-0.5 text-[11px] font-medium text-slate-700 hover:bg-slate-50"
+              >
+                {t('newGrievance.mapLayers.talukaPanel.showAll')}
+              </button>
+              <button
+                type="button"
+                onClick={onClearAllTalukas}
+                className="rounded border border-slate-300 bg-white px-2 py-0.5 text-[11px] font-medium text-slate-700 hover:bg-slate-50"
+              >
+                {t('newGrievance.mapLayers.talukaPanel.hideAll')}
+              </button>
+              <button
+                type="button"
+                onClick={onZoomToVisibleTalukas}
+                disabled={visibleTalukaCodes.size === 0}
+                className="rounded border border-blue-700 bg-white px-2 py-0.5 text-[11px] font-medium text-blue-800 hover:bg-blue-50 disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                {t('newGrievance.mapLayers.talukaPanel.zoomToSelected')}
+              </button>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap gap-1.5">
+            {talukaBoundaries.map((boundary) => {
+              const checked = visibleTalukaCodes.has(boundary.code)
+              const displayName = resolveJurisdictionLabel(
+                { jurisdiction_code: boundary.code, name: boundary.name },
+                nativeLanguage,
+              )
+              return (
+                <label
+                  key={boundary.code}
+                  className={
+                    checked
+                      ? 'inline-flex cursor-pointer items-center gap-1.5 rounded border border-blue-300 bg-blue-50/70 px-2 py-1 text-[11px] font-medium text-slate-900'
+                      : 'inline-flex cursor-pointer items-center gap-1.5 rounded border border-slate-200 bg-slate-50 px-2 py-1 text-[11px] text-slate-700'
+                  }
+                >
+                  <input
+                    type="checkbox"
+                    checked={checked}
+                    onChange={() => onToggleSingleTaluka(boundary.code)}
+                    className="h-3.5 w-3.5 accent-blue-700"
+                  />
+                  <span translate="no" className="notranslate">
+                    {displayName}
+                  </span>
+                </label>
+              )
+            })}
+          </div>
+
+          <p className="text-[11px] text-slate-600">
+            {t('newGrievance.mapLayers.talukaPanel.attributionNote')}
+          </p>
         </div>
       ) : null}
 
