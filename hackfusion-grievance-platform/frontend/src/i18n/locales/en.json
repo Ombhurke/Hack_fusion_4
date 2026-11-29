@@ -339,6 +339,40 @@
       "previousPage": "Previous",
       "nextPage": "Next",
       "pageStatus": "Page {page} of {totalPages}"
+    },
+    "areaSearch": {
+      "modeTabsLabel": "Spatial search mode",
+      "modeRadius": "Radius search",
+      "modeArea": "Draw area (Polygon / Rectangle)",
+      "heading": "Draw area grievance search",
+      "subtitle": "Draw a temporary polygon or rectangle to find your own GPS-confirmed grievances inside that area. Drawn shapes never modify official jurisdiction boundaries.",
+      "drawPolygon": "Draw polygon",
+      "drawRectangle": "Draw rectangle",
+      "editSelection": "Edit selection",
+      "finishEditing": "Finish editing",
+      "clearSelection": "Clear selection",
+      "searchThisArea": "Search this area",
+      "searchingArea": "Searching area...",
+      "hintIdle": "Choose Draw polygon or Draw rectangle to mark a temporary search area on the map.",
+      "hintPolygon": "Click points on the map to draw your polygon, then click the starting point or double-click to finish.",
+      "hintRectangle": "Click and drag on the map to draw a rectangular search area.",
+      "hintEdit": "Drag vertex handles on the map to adjust the selection, then click Finish editing.",
+      "shapeSummary": "Temporary {shape}: {vertices} vertices (~{area} sq km)",
+      "shapeKindPolygon": "polygon",
+      "shapeKindRectangle": "rectangle",
+      "loading": "Searching your confirmed grievances inside the drawn area...",
+      "resultsSummary": "{count} of your grievances found in the selected area.",
+      "emptyTitle": "No matching grievances in this area",
+      "emptyDescription": "Only your own non-sensitive grievances with confirmed GPS coordinates appear here. Try adjusting or expanding your drawn area.",
+      "errorMessage": "Unable to complete area search right now. Please try again.",
+      "validation": {
+        "INCOMPLETE_POLYGON": "Please complete a closed polygon or rectangle on the map before searching.",
+        "INVALID_COORDINATES": "Drawn shape contains invalid map coordinates.",
+        "SELF_INTERSECTING": "Polygon edges cannot cross each other. Please draw a non-intersecting shape.",
+        "ZERO_AREA": "Drawn shape encloses no area. Please draw a larger polygon or rectangle.",
+        "TOO_MANY_VERTICES": "Drawn polygon has too many vertices. Please draw a simpler shape.",
+        "AREA_TOO_LARGE": "Drawn selection is too large. Please select a smaller local area."
+      }
     }
   },
   "grievanceDetail": {

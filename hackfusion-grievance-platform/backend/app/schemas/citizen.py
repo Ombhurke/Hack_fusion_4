@@ -376,3 +376,83 @@ class RadiusSearchResponse(BaseModel):
     page_size: int
     has_more: bool
     items: list[RadiusSearchGrievanceItem]
+
+
+class GeoJsonPolygonGeometry(BaseModel):
+    """Strict WGS84 GeoJSON Polygon geometry submitted for temporary area search."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    type: Literal["Polygon"]
+    coordinates: list[list[list[float]]]
+
+    @field_validator("coordinates")
+    @classmethod
+    def _validate_ring_structure(cls, value: list[list[list[float]]]) -> list[list[list[float]]]:
+        if len(value) != 1:
+            raise ValueError("Polygon geometry must contain exactly one outer linear ring.")
+        ring = value[0]
+        if len(ring) < 4:
+            raise ValueError("Polygon outer ring must have at least 4 coordinate pairs.")
+        if len(ring) > 500:
+            raise ValueError("Polygon outer ring exceeds maximum structural vertex ceiling.")
+
+        cleaned_ring: list[list[float]] = []
+        for coord in ring:
+            if len(coord) != 2:
+                raise ValueError("Each GeoJSON vertex must be a [longitude, latitude] pair.")
+            lng, lat = coord[0], coord[1]
+            if not (math.isfinite(lng) and math.isfinite(lat)):
+                raise ValueError("Polygon coordinates must contain only finite numbers.")
+            if lng < -180.0 or lng > 180.0:
+                raise ValueError("Polygon longitude must be between -180 and 180.")
+            if lat < -90.0 or lat > 90.0:
+                raise ValueError("Polygon latitude must be between -90 and 90.")
+            cleaned_ring.append([round(float(lng), 6), round(float(lat), 6)])
+
+        first_lng, first_lat = cleaned_ring[0]
+        last_lng, last_lat = cleaned_ring[-1]
+        if abs(first_lng - last_lng) > 1e-6 or abs(first_lat - last_lat) > 1e-6:
+            raise ValueError("Polygon outer ring must be closed (first and last vertices match).")
+        cleaned_ring[-1] = [first_lng, first_lat]
+        return [cleaned_ring]
+
+
+class AreaSearchRequest(BaseModel):
+    """Temporary citizen-drawn polygon or rectangle area search payload."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    geometry: GeoJsonPolygonGeometry
+    shape_kind: Literal["polygon", "rectangle"] = "polygon"
+    page: int = Field(default=1, ge=1, le=100)
+    page_size: int = Field(default=20, ge=1, le=50)
+
+
+class AreaSearchGrievanceItem(BaseModel):
+    """Distance-independent citizen-owned grievance inside a selected area."""
+
+    id: uuid.UUID
+    tracking_ref: str
+    title: str
+    category_id: str
+    category_name: str
+    subcategory: str
+    canonical_status: str
+    status_label: str
+    created_at: datetime
+    latitude: float
+    longitude: float
+
+
+class AreaSearchResponse(BaseModel):
+    """Paginated citizen-scoped PostGIS ST_Covers area search payload."""
+
+    shape_kind: Literal["polygon", "rectangle"]
+    vertex_count: int
+    area_sq_km: float
+    total_count: int
+    page: int
+    page_size: int
+    has_more: bool
+    items: list[AreaSearchGrievanceItem]

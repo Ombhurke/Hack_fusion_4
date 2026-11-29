@@ -229,3 +229,35 @@ export interface RadiusSearchResponse {
   has_more: boolean
   items: RadiusSearchGrievanceItem[]
 }
+
+export type AreaShapeKind = 'polygon' | 'rectangle'
+
+export interface GeoJsonPolygonGeometry {
+  type: 'Polygon'
+  coordinates: [number, number][][]
+}
+
+export interface AreaSearchGrievanceItem {
+  id: string
+  tracking_ref: string
+  title: string
+  category_id: string
+  category_name: string
+  subcategory: string
+  canonical_status: string
+  status_label: string
+  created_at: string
+  latitude: number
+  longitude: number
+}
+
+export interface AreaSearchResponse {
+  shape_kind: AreaShapeKind
+  vertex_count: number
+  area_sq_km: number
+  total_count: number
+  page: number
+  page_size: number
+  has_more: boolean
+  items: AreaSearchGrievanceItem[]
+}

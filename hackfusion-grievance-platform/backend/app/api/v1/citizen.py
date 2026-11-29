@@ -8,6 +8,8 @@ from app.core.auth import AuthenticatedCitizen, get_current_citizen
 from app.core.config import Settings, get_settings
 from app.schemas.citizen import (
     ALLOWED_RADIUS_SEARCH_PRESETS,
+    AreaSearchRequest,
+    AreaSearchResponse,
     CategoryMasterItem,
     CitizenHeatmapResponse,
     CitizenMapLayersResponse,
@@ -180,4 +182,18 @@ def search_citizen_grievances_by_radius(
         radius_metres=radius_metres,
         page=page,
         page_size=page_size,
+    )
+
+
+@router.post("/map/area-search", response_model=AreaSearchResponse)
+def search_citizen_grievances_by_area(
+    payload: AreaSearchRequest,
+    citizen: AuthenticatedCitizen = Depends(get_current_citizen),
+    settings: Settings = Depends(get_settings),
+) -> AreaSearchResponse:
+    """Search only the authenticated citizen's own GPS-confirmed grievances inside a drawn area."""
+    return citizen_service.search_citizen_grievances_within_area(
+        citizen,
+        payload,
+        settings,
     )

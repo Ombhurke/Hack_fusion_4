@@ -30,13 +30,18 @@ import {
   type GrievanceMarkerCluster,
   type ViewportBounds,
 } from '../features/location/marker-clustering'
+import { AreaDrawController, type AreaDrawTool } from '../features/location/AreaDrawController'
+import type { AreaValidationErrorCode } from '../features/location/area-selection-utils'
 import { formatDistanceValue, formatRadiusPresetLabel } from '../features/location/radius-search-utils'
 import { useLocale } from '../i18n/localeContextState'
 import { fetchCitizenHeatmap, fetchCitizenMapLayers } from '../services/loksunoApi'
 import type {
+  AreaSearchGrievanceItem,
+  AreaShapeKind,
   CategoryMasterItem,
   CitizenHeatmapResponse,
   CitizenMapLayersResponse,
+  GeoJsonPolygonGeometry,
   MapGrievanceMarkerItem,
   RadiusPresetMetres,
   RadiusSearchGrievanceItem,
@@ -68,16 +73,36 @@ interface LocationMapPickerProps {
   categories?: CategoryMasterItem[]
   searchRadiusMetres?: RadiusPresetMetres | null
   radiusResultItems?: RadiusSearchGrievanceItem[]
+  areaSelectionEnabled?: boolean
+  areaDrawTool?: AreaDrawTool
+  drawnAreaGeometry?: GeoJsonPolygonGeometry | null
+  areaShapeKind?: AreaShapeKind
+  areaResultItems?: AreaSearchGrievanceItem[]
+  onAreaCommitted?: (
+    geometry: GeoJsonPolygonGeometry,
+    shapeKind: AreaShapeKind,
+    vertexCount: number,
+    areaSqKm: number,
+  ) => void
+  onAreaEdited?: (
+    geometry: GeoJsonPolygonGeometry,
+    vertexCount: number,
+    areaSqKm: number,
+  ) => void
+  onAreaValidationError?: (reason: AreaValidationErrorCode) => void
+  onAreaDrawToolChange?: (tool: AreaDrawTool) => void
   onOpenGrievanceDetail?: (refOrId: string) => void
   onMovePin: (coords: Coordinates) => void
 }
 
 const MapInteractionWatcher: React.FC<{
+  disablePinClick?: boolean
   onSelectPin: (coords: Coordinates) => void
   onViewportChange: (zoom: number, bounds: ViewportBounds | null) => void
-}> = ({ onSelectPin, onViewportChange }) => {
+}> = ({ disablePinClick = false, onSelectPin, onViewportChange }) => {
   const map = useMapEvents({
     click(event) {
+      if (disablePinClick) return
       onSelectPin({ lat: event.latlng.lat, lng: event.latlng.lng })
     },
     zoomend() {
@@ -198,6 +223,15 @@ export const LocationMapPicker: React.FC<LocationMapPickerProps> = ({
   categories = [],
   searchRadiusMetres = null,
   radiusResultItems = [],
+  areaSelectionEnabled = false,
+  areaDrawTool = 'idle',
+  drawnAreaGeometry = null,
+  areaShapeKind = 'polygon',
+  areaResultItems = [],
+  onAreaCommitted,
+  onAreaEdited,
+  onAreaValidationError,
+  onAreaDrawToolChange,
   onOpenGrievanceDetail,
   onMovePin,
 }) => {
@@ -386,7 +420,7 @@ export const LocationMapPicker: React.FC<LocationMapPickerProps> = ({
       >
         <MapContainer
           center={[pinCoords.lat, pinCoords.lng]}
-          zoom={searchRadiusMetres ? 14 : DEFAULT_MAP_VIEWPORT.gpsCaptureZoom}
+          zoom={searchRadiusMetres || areaSelectionEnabled ? 14 : DEFAULT_MAP_VIEWPORT.gpsCaptureZoom}
           scrollWheelZoom={true}
           className="h-64 w-full sm:h-72"
         >
@@ -402,12 +436,29 @@ export const LocationMapPicker: React.FC<LocationMapPickerProps> = ({
           <MapViewportSync
             center={syncCenter}
             resetNonce={resetViewportNonce}
-            searchRadiusMode={Boolean(searchRadiusMetres)}
+            searchRadiusMode={Boolean(searchRadiusMetres) || areaSelectionEnabled}
           />
           <MapInteractionWatcher
+            disablePinClick={areaSelectionEnabled}
             onSelectPin={onMovePin}
             onViewportChange={handleViewportChange}
           />
+
+          {areaSelectionEnabled &&
+          onAreaCommitted &&
+          onAreaEdited &&
+          onAreaValidationError &&
+          onAreaDrawToolChange ? (
+            <AreaDrawController
+              activeTool={areaDrawTool}
+              selectedGeometry={drawnAreaGeometry}
+              shapeKind={areaShapeKind}
+              onGeometryCommitted={onAreaCommitted}
+              onGeometryEdited={onAreaEdited}
+              onValidationError={onAreaValidationError}
+              onToolChange={onAreaDrawToolChange}
+            />
+          ) : null}
 
           {talukaBoundariesVisible &&
           layerData?.taluka_boundaries.map((boundary) => (
@@ -548,7 +599,48 @@ export const LocationMapPicker: React.FC<LocationMapPickerProps> = ({
             )
           })}
 
-          {currentPinVisible && gpsOrigin && accuracyMetres !== null && accuracyMetres > 0 ? (
+          {areaResultItems.map((item) => (
+            <CircleMarker
+              key={`area-hit-${item.id}`}
+              center={[item.latitude, item.longitude]}
+              radius={8}
+              pathOptions={{
+                color: '#0f2942',
+                fillColor: '#1d4ed8',
+                fillOpacity: 0.9,
+                weight: 2,
+              }}
+            >
+              <Popup>
+                <div className="space-y-1 text-xs">
+                  <div translate="no" className="notranslate font-mono font-semibold text-slate-900">
+                    {item.tracking_ref}
+                  </div>
+                  <div translate="no" className="notranslate font-medium text-slate-800">
+                    {item.title}
+                  </div>
+                  <div className="text-slate-600">
+                    {item.category_name} · {item.status_label}
+                  </div>
+                  {onOpenGrievanceDetail ? (
+                    <button
+                      type="button"
+                      onClick={() => onOpenGrievanceDetail(item.tracking_ref)}
+                      className="mt-1 rounded border border-slate-300 bg-white px-2 py-0.5 text-[11px] font-medium text-slate-800 hover:bg-slate-50"
+                    >
+                      {t('myGrievances.openDetails')}
+                    </button>
+                  ) : null}
+                </div>
+              </Popup>
+            </CircleMarker>
+          ))}
+
+          {!areaSelectionEnabled &&
+          currentPinVisible &&
+          gpsOrigin &&
+          accuracyMetres !== null &&
+          accuracyMetres > 0 ? (
             <Circle
               center={[gpsOrigin.lat, gpsOrigin.lng]}
               radius={accuracyMetres}
@@ -561,7 +653,7 @@ export const LocationMapPicker: React.FC<LocationMapPickerProps> = ({
             />
           ) : null}
 
-          {currentPinVisible ? (
+          {!areaSelectionEnabled && currentPinVisible ? (
             <Marker
               position={[pinCoords.lat, pinCoords.lng]}
               draggable={true}

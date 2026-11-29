@@ -39,10 +39,12 @@ class Settings(BaseSettings):
     # Restricted runtime connection role (NOSUPERUSER, NOBYPASSRLS)
     database_url: str | None = None
 
-    # G6 Geographical Heatmap privacy & spatial aggregation configuration
+    # G6/G7 Geographical Heatmap & Area Drawing configuration
     heatmap_min_cell_threshold: int = 2
     heatmap_grid_size_deg: float = 0.005
     cross_citizen_heatmap_enabled: bool = False
+    area_search_max_vertices: int = 100
+    area_search_max_area_sq_km: float = 250.0
 
     @field_validator("cors_origins", mode="before")
     @classmethod

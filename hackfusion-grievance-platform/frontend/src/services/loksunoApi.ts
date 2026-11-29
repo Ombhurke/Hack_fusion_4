@@ -11,6 +11,9 @@ import type {
   LanguageCode,
   RadiusPresetMetres,
   RadiusSearchResponse,
+  AreaSearchResponse,
+  AreaShapeKind,
+  GeoJsonPolygonGeometry,
 } from '../types/citizen'
 import { getCurrentAccessToken } from './authService'
 
@@ -180,4 +183,21 @@ export async function fetchCitizenGrievancesByRadius(options: {
     page_size: String(options.pageSize ?? 10),
   })
   return apiRequest<RadiusSearchResponse>(`/api/v1/map/radius-search?${params.toString()}`)
+}
+
+export async function fetchCitizenGrievancesByArea(options: {
+  geometry: GeoJsonPolygonGeometry
+  shapeKind: AreaShapeKind
+  page?: number
+  pageSize?: number
+}): Promise<AreaSearchResponse> {
+  return apiRequest<AreaSearchResponse>('/api/v1/map/area-search', {
+    method: 'POST',
+    body: JSON.stringify({
+      geometry: options.geometry,
+      shape_kind: options.shapeKind,
+      page: options.page ?? 1,
+      page_size: options.pageSize ?? 10,
+    }),
+  })
 }
