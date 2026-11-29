@@ -62,7 +62,7 @@ class Settings(BaseSettings):
     database_url: str | None = None
 
     # C1 Evidence Storage settings (private Supabase Storage bucket)
-    evidence_storage_bucket: str = "grievance-evidence"
+    evidence_storage_bucket: str = "Greviance_uploads"
     evidence_max_file_size_mb: int = 10
     evidence_allowed_mime_types: Annotated[list[str], NoDecode] = _DEFAULT_EVIDENCE_MIME_TYPES
     evidence_signed_url_ttl_seconds: int = 60

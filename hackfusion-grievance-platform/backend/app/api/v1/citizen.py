@@ -165,12 +165,10 @@ async def upload_my_grievance_evidence(
     raw_bytes = await file.read(max_bytes + 1)
     await file.close()
     if len(raw_bytes) > max_bytes:
+        max_mb = settings.evidence_max_file_size_mb
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-            detail=(
-                f"File exceeds the maximum allowed size of "
-                f"{settings.evidence_max_file_size_mb} MB."
-            ),
+            detail=f"File exceeds the maximum allowed size of {max_mb} MB.",
         )
 
     return evidence_service.upload_grievance_evidence(

@@ -43,8 +43,9 @@ FastAPI Backend (Trusted Server Validation Path — NO service-role key)
 
 ## 2. Authorized Viewing, Download & Deletion
 
-- **No Public URLs:** `grievance-evidence` is a **private** bucket (`public = false`). Unauthenticated HTTP access and `getPublicUrl()` are never used.
+- **No Public URLs:** `Greviance_uploads` is a **private** bucket (`public = false`). Unauthenticated HTTP access and `getPublicUrl()` are never used.
 - **Short-Lived Signed URLs:** `POST /api/v1/grievances/{grievance_id}/evidence/{attachment_id}/signed-url` verifies grievance ownership via `open_rls_transaction(citizen.user_id)` and calls `POST /storage/v1/object/sign/{bucket}/{object_key}` (`expiresIn = 60` seconds) using the citizen's Bearer JWT.
+- **Storage RLS Bridge:** Supabase Storage sets `request.jwt.claims` JSON rather than `request.jwt.claim.sub`. Migration `20261129000100_c1_evidence_attachments.sql` provides a minimal, non-spoofable `SECURITY DEFINER` predicate `app.storage_citizen_owns_grievance(text)` reading `auth.uid()` directly so `storage.objects` policies verify grievance ownership without modifying existing `app.grievances` RLS policies. Assigned-officer Storage access is deferred to the Officer Triage milestone.
 - **Safe Deletion:** `DELETE /api/v1/grievances/{grievance_id}/evidence/{attachment_id}` verifies ownership, removes the Storage object (`DELETE /storage/v1/object/{bucket}/{object_key}` with the citizen's JWT; tolerates `404`), and soft-deletes the row (`deleted_at = now()`) via the `UPDATE (deleted_at)` grant + RLS policy in migration `20261129000100_c1_evidence_attachments.sql`.
 
 ---

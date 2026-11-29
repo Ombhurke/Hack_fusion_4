@@ -217,8 +217,25 @@ def get_storage_gateway(settings: Settings) -> StorageGateway:
     return SupabaseStorageGateway(settings)
 
 
+def _has_exif_stripped_column(conn: psycopg.Connection) -> bool:
+    """Detect whether DB migration 20261129000100 (exif_stripped column) is applied."""
+    row = conn.execute(
+        """
+        SELECT EXISTS (
+            SELECT 1
+            FROM information_schema.columns
+            WHERE table_schema = 'app'
+              AND table_name = 'grievance_attachments'
+              AND column_name = 'exif_stripped'
+        );
+        """
+    ).fetchone()
+    return bool(row and row[0])
+
+
 def _row_to_attachment_item(row: tuple) -> GrievanceAttachmentItem:
     verified_mime = str(row[3] or row[8])
+    exif_stripped = bool(row[10]) if len(row) > 10 else verified_mime.startswith("image/")
     return GrievanceAttachmentItem(
         id=row[0],
         grievance_id=row[1],
@@ -228,7 +245,7 @@ def _row_to_attachment_item(row: tuple) -> GrievanceAttachmentItem:
         sha256=row[5],
         scan_status=row[6],
         visibility=row[7],
-        exif_stripped=verified_mime.startswith("image/"),
+        exif_stripped=exif_stripped,
         created_at=row[9],
     )
 
@@ -357,49 +374,98 @@ def upload_grievance_evidence(
 
     try:
         with open_rls_transaction(citizen.user_id, settings=settings) as conn:
-            inserted = conn.execute(
-                """
-                INSERT INTO app.grievance_attachments (
-                    grievance_id,
-                    uploaded_by,
-                    storage_bucket,
-                    storage_object_key,
-                    original_filename,
-                    declared_mime_type,
-                    verified_mime_type,
-                    file_size_bytes,
-                    sha256,
-                    scan_status,
-                    visibility
-                )
-                VALUES (
-                    %s, %s, %s, %s, %s, %s, %s, %s, %s,
-                    'SCAN_UNAVAILABLE', 'CASE_RESTRICTED'
-                )
-                RETURNING
-                    id,
-                    grievance_id,
-                    original_filename,
-                    verified_mime_type,
-                    file_size_bytes,
-                    sha256,
-                    scan_status,
-                    visibility,
-                    declared_mime_type,
-                    created_at;
-                """,
-                (
-                    grievance_id,
-                    citizen.user_id,
-                    settings.evidence_storage_bucket,
-                    validated.storage_object_key,
-                    validated.original_filename,
-                    validated.declared_mime_type,
-                    validated.verified_mime_type,
-                    validated.file_size_bytes,
-                    validated.sha256,
-                ),
-            ).fetchone()
+            has_exif_col = _has_exif_stripped_column(conn)
+            if has_exif_col:
+                inserted = conn.execute(
+                    """
+                    INSERT INTO app.grievance_attachments (
+                        grievance_id,
+                        uploaded_by,
+                        storage_bucket,
+                        storage_object_key,
+                        original_filename,
+                        declared_mime_type,
+                        verified_mime_type,
+                        file_size_bytes,
+                        sha256,
+                        scan_status,
+                        visibility,
+                        exif_stripped
+                    )
+                    VALUES (
+                        %s, %s, %s, %s, %s, %s, %s, %s, %s,
+                        'SCAN_UNAVAILABLE', 'CASE_RESTRICTED', %s
+                    )
+                    RETURNING
+                        id,
+                        grievance_id,
+                        original_filename,
+                        verified_mime_type,
+                        file_size_bytes,
+                        sha256,
+                        scan_status,
+                        visibility,
+                        declared_mime_type,
+                        created_at,
+                        exif_stripped;
+                    """,
+                    (
+                        grievance_id,
+                        citizen.user_id,
+                        settings.evidence_storage_bucket,
+                        validated.storage_object_key,
+                        validated.original_filename,
+                        validated.declared_mime_type,
+                        validated.verified_mime_type,
+                        validated.file_size_bytes,
+                        validated.sha256,
+                        validated.exif_stripped,
+                    ),
+                ).fetchone()
+            else:
+                inserted = conn.execute(
+                    """
+                    INSERT INTO app.grievance_attachments (
+                        grievance_id,
+                        uploaded_by,
+                        storage_bucket,
+                        storage_object_key,
+                        original_filename,
+                        declared_mime_type,
+                        verified_mime_type,
+                        file_size_bytes,
+                        sha256,
+                        scan_status,
+                        visibility
+                    )
+                    VALUES (
+                        %s, %s, %s, %s, %s, %s, %s, %s, %s,
+                        'SCAN_UNAVAILABLE', 'CASE_RESTRICTED'
+                    )
+                    RETURNING
+                        id,
+                        grievance_id,
+                        original_filename,
+                        verified_mime_type,
+                        file_size_bytes,
+                        sha256,
+                        scan_status,
+                        visibility,
+                        declared_mime_type,
+                        created_at;
+                    """,
+                    (
+                        grievance_id,
+                        citizen.user_id,
+                        settings.evidence_storage_bucket,
+                        validated.storage_object_key,
+                        validated.original_filename,
+                        validated.declared_mime_type,
+                        validated.verified_mime_type,
+                        validated.file_size_bytes,
+                        validated.sha256,
+                    ),
+                ).fetchone()
     except Exception as exc:
         # Compensate so orphaned private objects never remain without metadata.
         try:

@@ -166,6 +166,9 @@ class _FakeDbStore:
 
             def execute(self, sql: str, params: tuple[Any, ...] = ()) -> _CursorResult:
                 norm = " ".join(sql.split()).upper()
+                if "INFORMATION_SCHEMA.COLUMNS" in norm and "EXIF_STRIPPED" in norm:
+                    return _CursorResult([(True,)])
+
                 if norm.startswith(
                     "SELECT ID FROM APP.GRIEVANCES WHERE ID = %S AND CITIZEN_USER_ID"
                 ):
@@ -218,6 +221,7 @@ class _FakeDbStore:
                         "verified_mime_type": params[6],
                         "file_size_bytes": params[7],
                         "sha256": params[8],
+                        "exif_stripped": params[9] if len(params) > 9 else False,
                         "scan_status": "SCAN_UNAVAILABLE",
                         "visibility": "CASE_RESTRICTED",
                         "deleted_at": None,
@@ -237,6 +241,7 @@ class _FakeDbStore:
                                 row["visibility"],
                                 row["declared_mime_type"],
                                 row["created_at"],
+                                row["exif_stripped"],
                             )
                         ]
                     )
@@ -481,7 +486,7 @@ def test_evidence_endpoints_auth_ownership_compensation_and_signed_urls() -> Non
         )
         assert sign_res.status_code == 200
         sign_body = sign_res.json()
-        assert "/object/sign/grievance-evidence/" in sign_body["signed_url"]
+        assert "/object/sign/Greviance_uploads/" in sign_body["signed_url"]
         assert "/object/public/" not in sign_body["signed_url"]
         assert sign_body["expires_in_seconds"] == 60
 
@@ -542,7 +547,7 @@ def test_supabase_storage_gateway_uses_citizen_jwt_never_service_role() -> None:
     with patch("app.services.evidence_service.httpx.post", side_effect=_fake_post):
         with pytest.raises(evidence_service.HTTPException) as exc_info:
             gw.upload_object(
-                bucket="grievance-evidence",
+                bucket="Greviance_uploads",
                 object_key="u/g/file.jpg",
                 data=b"abc",
                 content_type="image/jpeg",
@@ -554,12 +559,15 @@ def test_supabase_storage_gateway_uses_citizen_jwt_never_service_role() -> None:
 
 def test_storage_rls_and_migration_sql_enforce_dual_ownership() -> None:
     """Prepared SQL migration & Storage RLS policies verify user folder + grievance ownership."""
+    assert Settings().evidence_storage_bucket == "Greviance_uploads"
+
     storage_sql = STORAGE_RLS_SQL.read_text(encoding="utf-8")
-    assert "bucket_id = 'grievance-evidence'" in storage_sql
+    assert "bucket_id = 'Greviance_uploads'" in storage_sql
     assert "(storage.foldername(name))[1] = auth.uid()::text" in storage_sql
-    assert "FROM app.grievances g" in storage_sql
-    assert "g.id::text = (storage.foldername(name))[2]" in storage_sql
-    assert "g.citizen_user_id = auth.uid()" in storage_sql
+    assert "app.storage_citizen_owns_grievance((storage.foldername(name))[2])" in storage_sql
+    assert "c1_evidence_owner_select" in storage_sql
+    assert "assigned_officer_id" not in storage_sql
+    assert r"^[0-9a-f-]+/[0-9a-f-]+/[0-9a-f-]+\.(jpg|png|webp|pdf)$" in storage_sql
     assert re.search(r"FOR INSERT\s+TO authenticated", storage_sql)
     assert re.search(r"FOR SELECT\s+TO authenticated", storage_sql)
     assert re.search(r"FOR DELETE\s+TO authenticated", storage_sql)
@@ -567,12 +575,26 @@ def test_storage_rls_and_migration_sql_enforce_dual_ownership() -> None:
     mig_sql = MIGRATION_SQL.read_text(encoding="utf-8")
     assert "GRANT UPDATE (deleted_at) ON app.grievance_attachments TO authenticated" in mig_sql
     assert "grievance_attachments_citizen_soft_delete" in mig_sql
+    assert "CREATE OR REPLACE FUNCTION app.storage_citizen_owns_grievance" in mig_sql
+    assert "SECURITY DEFINER" in mig_sql
+    assert "g.citizen_user_id = auth.uid()" in mig_sql
+    assert "DROP FUNCTION IF EXISTS app.storage_citizen_owns_grievance(text);" in mig_sql
+
+
+def test_c1_dependencies_present_in_pyproject_and_lockfile() -> None:
+    """Ensure C1 runtime packages (`pillow`, `python-multipart`) exist in manifest & lockfile."""
+    pyproject = (REPO_ROOT / "backend" / "pyproject.toml").read_text(encoding="utf-8")
+    lockfile = (REPO_ROOT / "backend" / "requirements.lock").read_text(encoding="utf-8")
+    assert '"pillow' in pyproject
+    assert '"python-multipart' in pyproject
+    assert "pillow==" in lockfile
+    assert "python-multipart==" in lockfile
 
 
 @pytest.mark.skipif(
     os.environ.get("LOKSUNO_RUN_LIVE_EVIDENCE_TEST") != "1",
     reason=(
-        "Hosted live Supabase upload test skipped: manual bucket `grievance-evidence`, "
+        "Hosted live Supabase upload test skipped: manual bucket `Greviance_uploads`, "
         "Storage RLS SQL, and DB migration require owner setup before live verification."
     ),
 )
