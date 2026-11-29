@@ -16,7 +16,14 @@ from app.schemas.citizen import (
     JurisdictionItem,
     UpdateCitizenProfileRequest,
 )
-from app.services import citizen_service, receipt_service
+from app.schemas.feedback_dispute import (
+    GrievanceDisputeItem,
+    ResolutionFeedbackItem,
+    ResolutionFeedbackOverviewResponse,
+    SubmitDisputeRequest,
+    SubmitResolutionFeedbackRequest,
+)
+from app.services import citizen_service, feedback_dispute_service, receipt_service
 
 router = APIRouter(tags=["citizen"])
 
@@ -121,4 +128,53 @@ def download_my_grievance_receipt(
             "Content-Disposition": f'attachment; filename="{safe_name}"',
             "Cache-Control": "no-store",
         },
+    )
+
+
+@router.get(
+    "/grievances/{ref_or_id}/resolution-feedback",
+    response_model=ResolutionFeedbackOverviewResponse,
+)
+def read_my_grievance_resolution_feedback(
+    ref_or_id: str,
+    citizen: AuthenticatedCitizen = Depends(get_current_citizen),
+    settings: Settings = Depends(get_settings),
+) -> ResolutionFeedbackOverviewResponse:
+    """Return feedback eligibility, submitted satisfaction rating, and disputes."""
+    return feedback_dispute_service.get_resolution_feedback_overview(
+        citizen, ref_or_id, settings=settings
+    )
+
+
+@router.post(
+    "/grievances/{ref_or_id}/resolution-feedback",
+    response_model=ResolutionFeedbackItem,
+    status_code=status.HTTP_201_CREATED,
+)
+def submit_my_grievance_resolution_feedback(
+    ref_or_id: str,
+    payload: SubmitResolutionFeedbackRequest,
+    citizen: AuthenticatedCitizen = Depends(get_current_citizen),
+    settings: Settings = Depends(get_settings),
+) -> ResolutionFeedbackItem:
+    """Submit immutable 1-5 citizen rating and resolution confirmation."""
+    return feedback_dispute_service.submit_resolution_feedback(
+        citizen, ref_or_id, payload, settings=settings
+    )
+
+
+@router.post(
+    "/grievances/{ref_or_id}/disputes",
+    response_model=GrievanceDisputeItem,
+    status_code=status.HTTP_201_CREATED,
+)
+def submit_my_grievance_dispute(
+    ref_or_id: str,
+    payload: SubmitDisputeRequest,
+    citizen: AuthenticatedCitizen = Depends(get_current_citizen),
+    settings: Settings = Depends(get_settings),
+) -> GrievanceDisputeItem:
+    """Submit a resolution dispute review request (does not directly change status)."""
+    return feedback_dispute_service.submit_resolution_dispute(
+        citizen, ref_or_id, payload, settings=settings
     )

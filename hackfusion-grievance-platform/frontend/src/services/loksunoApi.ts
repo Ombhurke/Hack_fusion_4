@@ -3,10 +3,13 @@ import type {
   CitizenProfile,
   CreateGrievancePayload,
   GrievanceDetail,
+  GrievanceDisputeItem,
   GrievanceFilterGroup,
   GrievanceListResponse,
   JurisdictionItem,
   LanguageCode,
+  ResolutionFeedbackItem,
+  ResolutionFeedbackOverviewResponse,
 } from '../types/citizen'
 import { getCurrentAccessToken } from './authService'
 
@@ -140,4 +143,45 @@ export async function downloadGrievanceReceipt(
   const blob = await response.blob()
   const filename = parseReceiptFilename(response.headers.get('Content-Disposition'), refOrId)
   return { blob, filename }
+}
+
+export async function fetchResolutionFeedbackOverview(
+  refOrId: string,
+): Promise<ResolutionFeedbackOverviewResponse> {
+  return apiRequest<ResolutionFeedbackOverviewResponse>(
+    `/api/v1/grievances/${encodeURIComponent(refOrId)}/resolution-feedback`,
+  )
+}
+
+export async function submitResolutionFeedback(
+  refOrId: string,
+  payload: {
+    rating: number
+    resolution_confirmed: boolean
+    feedback_comment: string
+  },
+): Promise<ResolutionFeedbackItem> {
+  return apiRequest<ResolutionFeedbackItem>(
+    `/api/v1/grievances/${encodeURIComponent(refOrId)}/resolution-feedback`,
+    {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    },
+  )
+}
+
+export async function submitResolutionDispute(
+  refOrId: string,
+  payload: {
+    dispute_reason: string
+    supporting_explanation?: string | null
+  },
+): Promise<GrievanceDisputeItem> {
+  return apiRequest<GrievanceDisputeItem>(
+    `/api/v1/grievances/${encodeURIComponent(refOrId)}/disputes`,
+    {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    },
+  )
 }

@@ -1,16 +1,19 @@
 import React, { useState } from 'react'
 import { ReceiptDownloadButton } from '../../components/ReceiptDownloadButton'
+import { ResolutionFeedbackDisputePanel } from '../../components/ResolutionFeedbackDisputePanel'
 import { StatusPill } from '../../components/StatusPill'
 import { resolveCategoryLabel, resolveSubcategoryLabel } from '../../i18n/controlledCatalog'
 import { translateCanonicalStatus } from '../../i18n/i18n'
 import { useLocale } from '../../i18n/localeContextState'
-import type { GrievanceDetail } from '../../types/citizen'
+import type { GrievanceDetail, ResolutionFeedbackOverviewResponse } from '../../types/citizen'
 
 interface GrievanceDetailScreenProps {
   detail: GrievanceDetail | null
   isLoading: boolean
   errorMessage: string | null
   justSubmitted: boolean
+  showResolutionFeedback?: boolean
+  initialResolutionOverview?: ResolutionFeedbackOverviewResponse | null
   onBack: () => void
   onRetry: () => void
 }
@@ -20,6 +23,8 @@ export const GrievanceDetailScreen: React.FC<GrievanceDetailScreenProps> = ({
   isLoading,
   errorMessage,
   justSubmitted,
+  showResolutionFeedback = false,
+  initialResolutionOverview = null,
   onBack,
   onRetry,
 }) => {
@@ -262,6 +267,14 @@ export const GrievanceDetailScreen: React.FC<GrievanceDetailScreenProps> = ({
           })}
         </ol>
       </section>
+
+      {showResolutionFeedback ? (
+        <ResolutionFeedbackDisputePanel
+          key={detail.tracking_ref}
+          grievanceRefOrId={detail.tracking_ref}
+          initialOverview={initialResolutionOverview}
+        />
+      ) : null}
     </div>
   )
 }
