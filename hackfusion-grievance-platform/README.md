@@ -36,3 +36,4 @@ The supplied category master, grievance history and department directory are syn
 ## Development status
 
 The project is in the requirements and architecture planning phase. Technology choices in the eventual architecture baseline must be checked against current official documentation and recorded with their versions and rationale. Do not assume that a directory's existence means its implementation has been approved.
+...
