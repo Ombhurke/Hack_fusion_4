@@ -187,6 +187,31 @@ class GrievanceStatusHistoryItem(BaseModel):
     created_at: datetime
 
 
+class GrievanceAttachmentItem(BaseModel):
+    """Verified evidence attachment metadata stored alongside private Storage objects."""
+
+    id: uuid.UUID
+    grievance_id: uuid.UUID
+    original_filename: str
+    verified_mime_type: str
+    file_size_bytes: int
+    sha256: str
+    scan_status: Literal["QUARANTINED", "CLEAN", "REJECTED", "SCAN_UNAVAILABLE"]
+    visibility: Literal["OWNER_ONLY", "CASE_RESTRICTED"]
+    exif_stripped: bool = False
+    created_at: datetime
+
+
+class EvidenceSignedUrlResponse(BaseModel):
+    """Short-lived authorized download/preview URL response (no public bucket URLs)."""
+
+    attachment_id: uuid.UUID
+    signed_url: str
+    expires_in_seconds: int
+    filename: str
+    verified_mime_type: str
+
+
 class GrievanceDetailResponse(BaseModel):
     """Full citizen-owned grievance projection with status timeline."""
 
@@ -210,3 +235,4 @@ class GrievanceDetailResponse(BaseModel):
     created_at: datetime
     updated_at: datetime
     status_history: list[GrievanceStatusHistoryItem]
+    attachments: list[GrievanceAttachmentItem] = Field(default_factory=list)

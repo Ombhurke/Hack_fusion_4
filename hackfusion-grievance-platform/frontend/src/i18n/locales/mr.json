@@ -231,5 +231,42 @@
     "HIGH": "उच्च",
     "MEDIUM": "मध्यम",
     "LOW": "कमी"
+  },
+  "evidence": {
+    "heading": "पूरक फोटो आणि कागदपत्रे (ऐच्छिक)",
+    "detailHeading": "जोडलेले पुरावे",
+    "helperText": "कमाल {maxFiles} फायली अपलोड करा (JPEG, PNG, WebP किंवा PDF, प्रत्येक कमाल {maxSizeMb} MB). फोटोमधील EXIF स्थान माहिती सर्व्हरवर आपोआप काढली जाते.",
+    "selectFilesButton": "फायली निवडा",
+    "addFilesButton": "पुरावा फायली जोडा",
+    "uploadSelectedButton": "निवडलेल्या फायली अपलोड करा",
+    "uploadingLabel": "पुरावे अपलोड होत आहेत...",
+    "removeBeforeUpload": "काढा",
+    "retryUpload": "पुन्हा प्रयत्न करा",
+    "viewDownloadButton": "पहा / डाउनलोड करा",
+    "openingLink": "लिंक पडताळत आहे...",
+    "deleteButton": "काढा",
+    "deletingButton": "काढत आहे...",
+    "emptyState": "अद्याप कोणतेही पूरक फोटो किंवा कागदपत्रे जोडलेली नाहीत.",
+    "queuedTitle": "अपलोडसाठी तयार फायली",
+    "progressAriaLabel": "{name} ची अपलोड प्रगती",
+    "exifStrippedBadge": "EXIF मेटाडेटा काढला",
+    "scanStatusLabel": "सुरक्षा तपासणी: फाइल प्रकार सत्यापित (अँटीव्हायरस स्कॅनर निष्क्रिय)",
+    "status": {
+      "queued": "तयार",
+      "uploading": "अपलोड सुरू ({percent}%)",
+      "uploaded": "अपलोड पूर्ण",
+      "failed": "अपलोड अयशस्वी"
+    },
+    "errors": {
+      "empty_file": "{name}: फाइल रिकामी आहे.",
+      "too_large": "{name}: कमाल {maxSizeMb} MB मर्यादेपेक्षा मोठी आहे.",
+      "invalid_type": "{name}: फक्त JPEG, PNG, WebP आणि PDF फायली स्वीकारल्या जातात.",
+      "invalid_name": "{name}: अवैध फाइल नाव.",
+      "maxFilesExceeded": "प्रत्येक तक्रारीसाठी कमाल {maxFiles} पुरावा फायली जोडता येतात.",
+      "partialUploadWarning": "तुमची तक्रार नोंदवली गेली आहे, पण {count} फाइल(फायली) अपलोड होऊ शकल्या नाहीत. आपण खाली पुन्हा प्रयत्न करू शकता.",
+      "uploadGeneric": "सध्या फाइल अपलोड होऊ शकली नाही. कृपया पुन्हा प्रयत्न करा.",
+      "signedUrlError": "अधिकृत डाउनलोड लिंक तयार होऊ शकली नाही. कृपया पुन्हा प्रयत्न करा.",
+      "deleteError": "सध्या संलग्नक काढता आले नाही. कृपया पुन्हा प्रयत्न करा."
+    }
   }
 }

@@ -17,6 +17,7 @@ from app.schemas.citizen import (
     CategoryMasterItem,
     CitizenProfileResponse,
     CreateGrievanceRequest,
+    GrievanceAttachmentItem,
     GrievanceDetailResponse,
     GrievanceFilterGroup,
     GrievanceListItem,
@@ -586,6 +587,25 @@ def get_citizen_grievance_detail(
             (grievance_id,),
         ).fetchall()
 
+        attachment_rows = conn.execute(
+            """
+            SELECT
+                id,
+                grievance_id,
+                original_filename,
+                COALESCE(verified_mime_type, declared_mime_type),
+                file_size_bytes,
+                sha256,
+                scan_status,
+                visibility,
+                created_at
+            FROM app.grievance_attachments
+            WHERE grievance_id = %s AND deleted_at IS NULL
+            ORDER BY created_at ASC;
+            """,
+            (grievance_id,),
+        ).fetchall()
+
     return GrievanceDetailResponse(
         id=row[0],
         tracking_ref=row[1],
@@ -618,5 +638,20 @@ def get_citizen_grievance_detail(
                 created_at=h[6],
             )
             for h in hist_rows
+        ],
+        attachments=[
+            GrievanceAttachmentItem(
+                id=a[0],
+                grievance_id=a[1],
+                original_filename=a[2],
+                verified_mime_type=str(a[3]),
+                file_size_bytes=int(a[4]),
+                sha256=a[5],
+                scan_status=a[6],
+                visibility=a[7],
+                exif_stripped=str(a[3]).startswith("image/"),
+                created_at=a[8],
+            )
+            for a in attachment_rows
         ],
     )

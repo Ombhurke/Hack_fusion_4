@@ -9,6 +9,28 @@ from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 _REPO_ROOT = Path(__file__).resolve().parents[3]
 _DEFAULT_CORS_ORIGINS = ["http://localhost:5173", "http://127.0.0.1:5173"]
+_DEFAULT_EVIDENCE_MIME_TYPES = [
+    "image/jpeg",
+    "image/png",
+    "image/webp",
+    "application/pdf",
+]
+
+
+def _parse_string_list(value: Any, default: list[str], field_label: str) -> list[str]:
+    if value is None or value == "":
+        return list(default)
+    if isinstance(value, str):
+        stripped = value.strip()
+        if stripped.startswith("["):
+            import json
+
+            parsed = json.loads(stripped)
+            return [str(item).strip() for item in parsed if str(item).strip()]
+        return [item.strip() for item in stripped.split(",") if item.strip()]
+    if isinstance(value, list):
+        return [str(item).strip() for item in value if str(item).strip()]
+    raise ValueError(f"{field_label} must be a list or comma-separated string")
 
 
 class Settings(BaseSettings):
@@ -39,22 +61,27 @@ class Settings(BaseSettings):
     # Restricted runtime connection role (NOSUPERUSER, NOBYPASSRLS)
     database_url: str | None = None
 
+    # C1 Evidence Storage settings (private Supabase Storage bucket)
+    evidence_storage_bucket: str = "grievance-evidence"
+    evidence_max_file_size_mb: int = 10
+    evidence_allowed_mime_types: Annotated[list[str], NoDecode] = _DEFAULT_EVIDENCE_MIME_TYPES
+    evidence_signed_url_ttl_seconds: int = 60
+    evidence_max_files_per_grievance: int = 5
+
     @field_validator("cors_origins", mode="before")
     @classmethod
     def _parse_cors_origins(cls, value: Any) -> list[str]:
-        if value is None or value == "":
-            return list(_DEFAULT_CORS_ORIGINS)
-        if isinstance(value, str):
-            stripped = value.strip()
-            if stripped.startswith("["):
-                import json
+        return _parse_string_list(value, _DEFAULT_CORS_ORIGINS, "cors_origins")
 
-                parsed = json.loads(stripped)
-                return [str(item).strip() for item in parsed if str(item).strip()]
-            return [origin.strip() for origin in stripped.split(",") if origin.strip()]
-        if isinstance(value, list):
-            return [str(item).strip() for item in value if str(item).strip()]
-        raise ValueError("cors_origins must be a list of origins or comma-separated string")
+    @field_validator("evidence_allowed_mime_types", mode="before")
+    @classmethod
+    def _parse_evidence_mimes(cls, value: Any) -> list[str]:
+        return [
+            item.lower()
+            for item in _parse_string_list(
+                value, _DEFAULT_EVIDENCE_MIME_TYPES, "evidence_allowed_mime_types"
+            )
+        ]
 
 
 @lru_cache

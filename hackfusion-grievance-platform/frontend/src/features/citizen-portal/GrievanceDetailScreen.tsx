@@ -1,10 +1,11 @@
 import React, { useState } from 'react'
+import { EvidenceAttachmentSection } from '../../components/EvidenceAttachmentSection'
 import { ReceiptDownloadButton } from '../../components/ReceiptDownloadButton'
 import { StatusPill } from '../../components/StatusPill'
 import { resolveCategoryLabel, resolveSubcategoryLabel } from '../../i18n/controlledCatalog'
 import { translateCanonicalStatus } from '../../i18n/i18n'
 import { useLocale } from '../../i18n/localeContextState'
-import type { GrievanceDetail } from '../../types/citizen'
+import type { GrievanceAttachmentItem, GrievanceDetail } from '../../types/citizen'
 
 interface GrievanceDetailScreenProps {
   detail: GrievanceDetail | null
@@ -28,6 +29,15 @@ export const GrievanceDetailScreen: React.FC<GrievanceDetailScreenProps> = ({
     trackingRef: string
     message: string
   } | null>(null)
+  const [attachmentOverrides, setAttachmentOverrides] = useState<{
+    grievanceId: string
+    items: GrievanceAttachmentItem[]
+  } | null>(null)
+
+  const currentAttachments =
+    detail && attachmentOverrides && attachmentOverrides.grievanceId === detail.id
+      ? attachmentOverrides.items
+      : (detail?.attachments ?? [])
 
   const receiptError =
     receiptErrorState && detail && receiptErrorState.trackingRef === detail.tracking_ref
@@ -221,6 +231,15 @@ export const GrievanceDetailScreen: React.FC<GrievanceDetailScreenProps> = ({
           </div>
         </dl>
       </section>
+
+      <EvidenceAttachmentSection
+        mode="detail"
+        grievanceId={detail.id}
+        attachments={currentAttachments}
+        onAttachmentsChanged={(items) =>
+          setAttachmentOverrides({ grievanceId: detail.id, items })
+        }
+      />
 
       <section className="rounded-xl border border-slate-200 bg-white p-6 shadow-xs">
         <h2 className="text-sm font-semibold text-slate-900">
