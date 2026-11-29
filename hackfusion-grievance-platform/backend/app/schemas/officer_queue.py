@@ -26,8 +26,27 @@ CanonicalStatus = Literal[
     "CLOSED",
 ]
 PriorityLevel = Literal["CRITICAL", "HIGH", "MEDIUM", "LOW"]
-QueueSortOption = Literal["newest", "oldest", "recently_updated"]
+QueueSortOption = Literal[
+    "newest",
+    "oldest",
+    "recently_updated",
+    "priority_oldest",
+    "priority_newest",
+    "priority_recently_updated",
+    "priority_sla_due",
+]
 AssignmentFilterScope = Literal["all", "assigned_to_me", "unassigned"]
+
+
+class PriorityCountsSummary(BaseModel):
+    """Exact priority tier counts computed under identical queue RLS and filters."""
+
+    critical: int = 0
+    high: int = 0
+    medium: int = 0
+    low: int = 0
+    unspecified: int = 0
+    total: int = 0
 
 
 class StaffScopeDepartment(BaseModel):
@@ -86,7 +105,7 @@ class OfficerQueueCaseCard(BaseModel):
     locality: str
     canonical_status: CanonicalStatus
     status_label: str
-    priority: PriorityLevel
+    priority: PriorityLevel | None = None
     sla_due_at: datetime | None = None
     assigned_officer_id: uuid.UUID | None = None
     is_assigned_to_me: bool
@@ -102,6 +121,7 @@ class OfficerWorkQueueResponse(BaseModel):
     staff_roles: list[str]
     permitted_departments: list[StaffScopeDepartment]
     total_count: int
+    priority_counts: PriorityCountsSummary = PriorityCountsSummary()
     limit: int
     offset: int
     has_more: bool

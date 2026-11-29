@@ -25,15 +25,33 @@ from app.schemas.officer_queue import (
     OfficerQueueCaseCard,
     OfficerQueueFilterOptions,
     OfficerWorkQueueResponse,
+    PriorityCountsSummary,
     PriorityLevel,
     QueueSortOption,
     StaffScopeDepartment,
 )
 
+PRIORITY_RANK_CASE_SQL = (
+    "CASE g.priority "
+    "WHEN 'CRITICAL' THEN 1 "
+    "WHEN 'HIGH' THEN 2 "
+    "WHEN 'MEDIUM' THEN 3 "
+    "WHEN 'LOW' THEN 4 "
+    "ELSE 5 END ASC"
+)
+
+VALID_PRIORITIES: frozenset[str] = frozenset({"CRITICAL", "HIGH", "MEDIUM", "LOW"})
+
 SORT_ORDER_SQL: dict[QueueSortOption, str] = {
     "newest": "g.created_at DESC, g.id DESC",
     "oldest": "g.created_at ASC, g.id ASC",
     "recently_updated": "g.updated_at DESC, g.id DESC",
+    "priority_oldest": f"{PRIORITY_RANK_CASE_SQL}, g.created_at ASC, g.id ASC",
+    "priority_newest": f"{PRIORITY_RANK_CASE_SQL}, g.created_at DESC, g.id DESC",
+    "priority_recently_updated": f"{PRIORITY_RANK_CASE_SQL}, g.updated_at DESC, g.id DESC",
+    "priority_sla_due": (
+        f"{PRIORITY_RANK_CASE_SQL}, g.sla_due_at ASC NULLS LAST, g.created_at ASC, g.id ASC"
+    ),
 }
 
 ALLOWED_QUEUE_ROLES = ("officer", "supervisor")
@@ -272,7 +290,16 @@ def list_department_work_queue(
 
         count_row = conn.execute(
             f"""
-            SELECT COUNT(*)::int
+            SELECT
+                COUNT(*)::int,
+                COUNT(*) FILTER (WHERE g.priority = 'CRITICAL')::int,
+                COUNT(*) FILTER (WHERE g.priority = 'HIGH')::int,
+                COUNT(*) FILTER (WHERE g.priority = 'MEDIUM')::int,
+                COUNT(*) FILTER (WHERE g.priority = 'LOW')::int,
+                COUNT(*) FILTER (
+                    WHERE g.priority IS NULL
+                       OR g.priority NOT IN ('CRITICAL', 'HIGH', 'MEDIUM', 'LOW')
+                )::int
             FROM app.grievances g
             JOIN app.category_master cm ON cm.category_id = g.category_id
             WHERE {combined_where};
@@ -280,6 +307,14 @@ def list_department_work_queue(
             tuple(where_params),
         ).fetchone()
         total_count = int(count_row[0]) if count_row else 0
+        priority_counts = PriorityCountsSummary(
+            critical=int(count_row[1]) if count_row and len(count_row) > 1 else 0,
+            high=int(count_row[2]) if count_row and len(count_row) > 2 else 0,
+            medium=int(count_row[3]) if count_row and len(count_row) > 3 else 0,
+            low=int(count_row[4]) if count_row and len(count_row) > 4 else 0,
+            unspecified=int(count_row[5]) if count_row and len(count_row) > 5 else 0,
+            total=total_count,
+        )
 
         list_rows = conn.execute(
             f"""
@@ -361,7 +396,7 @@ def list_department_work_queue(
             locality=row[11],
             canonical_status=row[12],
             status_label=status_to_label(row[12]),
-            priority=row[13],
+            priority=row[13] if row[13] in VALID_PRIORITIES else None,
             sla_due_at=row[14],
             assigned_officer_id=row[15],
             is_assigned_to_me=(row[15] == actor.user_id),
@@ -405,6 +440,7 @@ def list_department_work_queue(
         staff_roles=staff_roles,
         permitted_departments=permitted_depts,
         total_count=total_count,
+        priority_counts=priority_counts,
         limit=query.limit,
         offset=query.offset,
         has_more=(query.offset + len(items) < total_count),

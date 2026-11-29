@@ -265,7 +265,24 @@
     "nextPage": "अगला",
     "casePreviewHeading": "अधिकृत कतार मामला सारांश",
     "casePreviewO2Notice": "पूर्ण अधिकारी निरीक्षण, आवंटन और स्थिति बदलाव O2/O3 कार्यप्रवाह पर निर्भर हैं।",
-    "closePreview": "बंद करें"
+    "closePreview": "बंद करें",
+    "priorityMissing": "प्राथमिकता निर्धारित नहीं",
+    "slaMissing": "SLA अंतिम तिथि नहीं"
+  },
+  "officerPriority": {
+    "workQueueTab": "कार्य कतार",
+    "priorityQueueTab": "प्राथमिकता कतार",
+    "heading": "प्राथमिकता कार्य कतार",
+    "subheading": "अधिकृत विभागीय मामलों के लिए निश्चित प्राथमिकता क्रम (अति गंभीर → उच्च → मध्यम → निम्न)।",
+    "slaSeparationNote": "प्राथमिकता और SLA समय-सीमा अलग हैं; SLA क्रम प्रत्येक प्राथमिकता वर्ग के भीतर लागू होता है।",
+    "summaryAll": "सभी प्राथमिकता स्तर",
+    "summaryTierLabel": "{tier} ({count})",
+    "tierGroupEmpty": "वर्तमान फ़िल्टर में इस प्राथमिकता स्तर का कोई मामला नहीं है।",
+    "sortPriorityOldest": "प्राथमिकता (अति गंभीर पहले) · सबसे पुराना",
+    "sortPriorityNewest": "प्राथमिकता (अति गंभीर पहले) · नवीनतम",
+    "sortPriorityRecent": "प्राथमिकता (अति गंभीर पहले) · हाल ही में अद्यतन",
+    "sortPrioritySla": "प्राथमिकता (अति गंभीर पहले) · शीघ्रतम SLA तिथि",
+    "unspecifiedTier": "अनिर्दिष्ट प्राथमिकता"
   },
   "status": {
     "DRAFT": "प्रारूप",

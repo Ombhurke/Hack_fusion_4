@@ -4,8 +4,24 @@ import type {
   PriorityLevel,
 } from './citizen'
 
-export type QueueSortOption = 'newest' | 'oldest' | 'recently_updated'
+export type QueueSortOption =
+  | 'newest'
+  | 'oldest'
+  | 'recently_updated'
+  | 'priority_oldest'
+  | 'priority_newest'
+  | 'priority_recently_updated'
+  | 'priority_sla_due'
 export type AssignmentFilterScope = 'all' | 'assigned_to_me' | 'unassigned'
+
+export interface PriorityCountsSummary {
+  critical: number
+  high: number
+  medium: number
+  low: number
+  unspecified: number
+  total: number
+}
 
 export interface StaffScopeDepartment {
   department_id: string
@@ -31,7 +47,7 @@ export interface OfficerQueueCaseCardItem {
   locality: string
   canonical_status: string
   status_label: string
-  priority: PriorityLevel
+  priority: PriorityLevel | null
   sla_due_at: string | null
   assigned_officer_id: string | null
   is_assigned_to_me: boolean
@@ -71,6 +87,7 @@ export interface OfficerWorkQueueResponse {
   staff_roles: string[]
   permitted_departments: StaffScopeDepartment[]
   total_count: number
+  priority_counts?: PriorityCountsSummary
   limit: number
   offset: number
   has_more: boolean

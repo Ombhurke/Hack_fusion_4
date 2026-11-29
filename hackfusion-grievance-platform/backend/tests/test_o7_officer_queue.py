@@ -373,9 +373,24 @@ class _InMemoryO7Store:
                     ]
                     return _FakeResult(rows)
 
-                if "SELECT COUNT(*)::int FROM app.grievances g" in norm:
+                if "SELECT COUNT(*)::int" in norm and "FROM app.grievances g" in norm:
                     matched, _ = self._filter_grievances(norm, params)
-                    return _FakeResult([(len(matched),)])
+                    return _FakeResult(
+                        [
+                            (
+                                len(matched),
+                                sum(1 for g in matched if g["priority"] == "CRITICAL"),
+                                sum(1 for g in matched if g["priority"] == "HIGH"),
+                                sum(1 for g in matched if g["priority"] == "MEDIUM"),
+                                sum(1 for g in matched if g["priority"] == "LOW"),
+                                sum(
+                                    1
+                                    for g in matched
+                                    if g["priority"] not in ("CRITICAL", "HIGH", "MEDIUM", "LOW")
+                                ),
+                            )
+                        ]
+                    )
 
                 if "FROM app.grievances g JOIN app.category_master cm" in norm:
                     matched, p_idx = self._filter_grievances(norm, params)

@@ -265,7 +265,24 @@
     "nextPage": "Next",
     "casePreviewHeading": "Authorized queue case summary",
     "casePreviewO2Notice": "Full officer inspection, assignment, and transition actions depend on O2/O3 workflows.",
-    "closePreview": "Close"
+    "closePreview": "Close",
+    "priorityMissing": "Priority not set",
+    "slaMissing": "No SLA due date"
+  },
+  "officerPriority": {
+    "workQueueTab": "Work Queue",
+    "priorityQueueTab": "Priority Queue",
+    "heading": "Priority work queue",
+    "subheading": "Deterministic priority ordering (Critical → High → Medium → Low) for authorized department cases.",
+    "slaSeparationNote": "Canonical priority and SLA due dates are tracked separately; SLA sorting applies within each priority tier.",
+    "summaryAll": "All priority tiers",
+    "summaryTierLabel": "{tier} ({count})",
+    "tierGroupEmpty": "No cases in this priority tier under current filters.",
+    "sortPriorityOldest": "Priority (Critical first) · Oldest",
+    "sortPriorityNewest": "Priority (Critical first) · Newest",
+    "sortPriorityRecent": "Priority (Critical first) · Recently updated",
+    "sortPrioritySla": "Priority (Critical first) · Earliest SLA due",
+    "unspecifiedTier": "Unspecified priority"
   },
   "status": {
     "DRAFT": "Draft",

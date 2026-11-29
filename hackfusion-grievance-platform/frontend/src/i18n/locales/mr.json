@@ -265,7 +265,24 @@
     "nextPage": "पुढील",
     "casePreviewHeading": "अधिकृत रांग तक्रार सारांश",
     "casePreviewO2Notice": "पूर्ण अधिकारी तपासणी व स्थिती बदल कार्यप्रवाह O2/O3 वर अवलंबून आहेत.",
-    "closePreview": "बंद करा"
+    "closePreview": "बंद करा",
+    "priorityMissing": "प्राधान्य निश्चित नाही",
+    "slaMissing": "SLA मुदत नाही"
+  },
+  "officerPriority": {
+    "workQueueTab": "कार्य रांग",
+    "priorityQueueTab": "प्राधान्य रांग",
+    "heading": "प्राधान्य कार्य रांग",
+    "subheading": "अधिकृत विभागीय तक्रारींसाठी निश्चित प्राधान्य क्रम (अत्यंत तातडीची → उच्च → मध्यम → कमी).",
+    "slaSeparationNote": "प्राधान्य आणि SLA कालमर्यादा स्वतंत्र आहेत; SLA क्रमवारी प्रत्येक प्राधान्य पातळीत लागू होते.",
+    "summaryAll": "सर्व प्राधान्य पातळ्या",
+    "summaryTierLabel": "{tier} ({count})",
+    "tierGroupEmpty": "सध्याच्या फिल्टरमध्ये या प्राधान्य पातळीत कोणतीही तक्रार नाही.",
+    "sortPriorityOldest": "प्राधान्य (अत्यंत तातडीची प्रथम) · जुनी प्रथम",
+    "sortPriorityNewest": "प्राधान्य (अत्यंत तातडीची प्रथम) · नवीन प्रथम",
+    "sortPriorityRecent": "प्राधान्य (अत्यंत तातडीची प्रथम) · अलीकडे अद्यतनित",
+    "sortPrioritySla": "प्राधान्य (अत्यंत तातडीची प्रथम) · सर्वात जवळची SLA मुदत",
+    "unspecifiedTier": "अनिर्दिष्ट प्राधान्य"
   },
   "status": {
     "DRAFT": "मसुदा",

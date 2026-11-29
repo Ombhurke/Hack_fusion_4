@@ -9,9 +9,10 @@ import type { OfficerQueueCaseCardItem } from '../../types/officer'
 export interface OfficerQueueCardProps {
   item: OfficerQueueCaseCardItem
   onOpenCase: (item: OfficerQueueCaseCardItem) => void
+  headingLevel?: 2 | 3
 }
 
-function priorityClasses(priority: PriorityLevel): string {
+function priorityClasses(priority: PriorityLevel | null): string {
   if (priority === 'CRITICAL') {
     return 'border-red-200 bg-red-50 text-red-900'
   }
@@ -21,10 +22,17 @@ function priorityClasses(priority: PriorityLevel): string {
   if (priority === 'MEDIUM') {
     return 'border-blue-200 bg-blue-50 text-blue-900'
   }
-  return 'border-slate-200 bg-slate-100 text-slate-800'
+  if (priority === 'LOW') {
+    return 'border-slate-200 bg-slate-100 text-slate-800'
+  }
+  return 'border-slate-200 bg-white text-slate-600'
 }
 
-export const OfficerQueueCard: React.FC<OfficerQueueCardProps> = ({ item, onOpenCase }) => {
+export const OfficerQueueCard: React.FC<OfficerQueueCardProps> = ({
+  item,
+  onOpenCase,
+  headingLevel = 2,
+}) => {
   const { t, tDynamic, nativeLanguage, formatDate } = useLocale()
   const statusLabel = translateCanonicalStatus(
     tDynamic,
@@ -53,7 +61,9 @@ export const OfficerQueueCard: React.FC<OfficerQueueCardProps> = ({ item, onOpen
             <span
               className={`inline-flex items-center rounded border px-2 py-0.5 text-xs font-semibold ${priorityClasses(item.priority)}`}
             >
-              {translatePriorityLevel(tDynamic, item.priority)}
+              {item.priority
+                ? translatePriorityLevel(tDynamic, item.priority)
+                : t('officerQueue.priorityMissing')}
             </span>
             {item.is_sensitive ? (
               <span className="inline-flex items-center rounded border border-rose-200 bg-rose-50 px-2 py-0.5 text-xs font-medium text-rose-900">
@@ -62,9 +72,15 @@ export const OfficerQueueCard: React.FC<OfficerQueueCardProps> = ({ item, onOpen
             ) : null}
           </div>
 
-          <h2 translate="no" className="notranslate mt-2 text-sm font-semibold text-slate-900">
-            {item.title}
-          </h2>
+          {headingLevel === 3 ? (
+            <h3 translate="no" className="notranslate mt-2 text-sm font-semibold text-slate-900">
+              {item.title}
+            </h3>
+          ) : (
+            <h2 translate="no" className="notranslate mt-2 text-sm font-semibold text-slate-900">
+              {item.title}
+            </h2>
+          )}
           <p
             translate="no"
             className="notranslate mt-1 line-clamp-2 text-xs leading-relaxed text-slate-600"
@@ -119,9 +135,11 @@ export const OfficerQueueCard: React.FC<OfficerQueueCardProps> = ({ item, onOpen
       <div className="mt-3 flex flex-wrap items-center gap-4 border-t border-slate-100 pt-3 font-mono text-[11px] text-slate-500">
         <span>{t('officerQueue.submittedOn', { date: formatDate(item.created_at) })}</span>
         <span>{t('officerQueue.updatedOn', { date: formatDate(item.updated_at) })}</span>
-        {item.sla_due_at ? (
-          <span>{t('officerQueue.slaDueOn', { date: formatDate(item.sla_due_at) })}</span>
-        ) : null}
+        <span>
+          {item.sla_due_at
+            ? t('officerQueue.slaDueOn', { date: formatDate(item.sla_due_at) })
+            : t('officerQueue.slaMissing')}
+        </span>
       </div>
     </li>
   )

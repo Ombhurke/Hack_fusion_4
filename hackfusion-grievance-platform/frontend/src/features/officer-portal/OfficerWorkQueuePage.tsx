@@ -26,37 +26,48 @@ import { OfficerQueueCard } from './OfficerQueueCard'
 
 const PAGE_LIMIT = 20
 
-const INITIAL_FILTERS: OfficerQueueFilters = {
-  department_id: '',
-  status: '',
-  category: '',
-  subcategory: '',
-  jurisdiction_id: '',
-  assigned_scope: 'all',
-  priority: '',
-  date_from: '',
-  date_to: '',
-  search: '',
-  sort: 'newest',
-  limit: PAGE_LIMIT,
-  offset: 0,
+const PRIORITY_TIERS: PriorityLevel[] = ['CRITICAL', 'HIGH', 'MEDIUM', 'LOW']
+
+export type OfficerQueueViewMode = 'work_queue' | 'priority_queue'
+
+function buildInitialFilters(viewMode: OfficerQueueViewMode): OfficerQueueFilters {
+  return {
+    department_id: '',
+    status: '',
+    category: '',
+    subcategory: '',
+    jurisdiction_id: '',
+    assigned_scope: 'all',
+    priority: '',
+    date_from: '',
+    date_to: '',
+    search: '',
+    sort: viewMode === 'priority_queue' ? 'priority_oldest' : 'newest',
+    limit: PAGE_LIMIT,
+    offset: 0,
+  }
 }
 
 export interface OfficerWorkQueueContentProps {
   onOpenCase?: (item: OfficerQueueCaseCardItem) => void
+  initialViewMode?: OfficerQueueViewMode
 }
 
 export const OfficerWorkQueueContent: React.FC<OfficerWorkQueueContentProps> = ({
   onOpenCase,
+  initialViewMode = 'work_queue',
 }) => {
   const { t, tDynamic, formatDateTime } = useLocale()
   const baseId = useId()
 
+  const [viewMode, setViewMode] = useState<OfficerQueueViewMode>(initialViewMode)
   const [authSession, setAuthSession] = useState<CitizenAuthSession | null>(null)
   const [authChecking, setAuthChecking] = useState<boolean>(true)
   const [authCallbackError, setAuthCallbackError] = useState<AuthActionError | null>(null)
 
-  const [filters, setFilters] = useState<OfficerQueueFilters>(INITIAL_FILTERS)
+  const [filters, setFilters] = useState<OfficerQueueFilters>(() =>
+    buildInitialFilters(initialViewMode),
+  )
   const [searchDraft, setSearchDraft] = useState<string>('')
   const [queueData, setQueueData] = useState<OfficerWorkQueueResponse | null>(null)
   const [isLoading, setIsLoading] = useState<boolean>(false)
@@ -158,7 +169,16 @@ export const OfficerWorkQueueContent: React.FC<OfficerWorkQueueContentProps> = (
 
   const handleResetFilters = () => {
     setSearchDraft('')
-    setFilters(INITIAL_FILTERS)
+    setFilters(buildInitialFilters(viewMode))
+  }
+
+  const handleSwitchViewMode = (nextMode: OfficerQueueViewMode) => {
+    setViewMode(nextMode)
+    setFilters((prev) => ({
+      ...prev,
+      sort: nextMode === 'priority_queue' ? 'priority_oldest' : 'newest',
+      offset: 0,
+    }))
   }
 
   const handleOpenCase = (item: OfficerQueueCaseCardItem) => {
@@ -212,6 +232,32 @@ export const OfficerWorkQueueContent: React.FC<OfficerWorkQueueContentProps> = (
           </div>
 
           <div className="flex flex-wrap items-center gap-2 sm:gap-3">
+            <div className="inline-flex rounded-md border border-slate-200 bg-slate-50 p-0.5">
+              <button
+                type="button"
+                aria-pressed={viewMode === 'work_queue'}
+                onClick={() => handleSwitchViewMode('work_queue')}
+                className={`rounded px-2.5 py-1 text-xs font-medium ${
+                  viewMode === 'work_queue'
+                    ? 'bg-white text-slate-900 shadow-2xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                {t('officerPriority.workQueueTab')}
+              </button>
+              <button
+                type="button"
+                aria-pressed={viewMode === 'priority_queue'}
+                onClick={() => handleSwitchViewMode('priority_queue')}
+                className={`rounded px-2.5 py-1 text-xs font-medium ${
+                  viewMode === 'priority_queue'
+                    ? 'bg-white text-slate-900 shadow-2xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                {t('officerPriority.priorityQueueTab')}
+              </button>
+            </div>
             <LanguageSelector compact />
             <AccessibilityDialog />
             <button
@@ -242,8 +288,13 @@ export const OfficerWorkQueueContent: React.FC<OfficerWorkQueueContentProps> = (
               <div className="flex flex-wrap items-start justify-between gap-3">
                 <div>
                   <h1 className="text-lg font-semibold text-slate-900">
-                    {t('officerQueue.heading')}
+                    {viewMode === 'priority_queue'
+                      ? t('officerPriority.heading')
+                      : t('officerQueue.heading')}
                   </h1>
+                  {viewMode === 'priority_queue' ? (
+                    <p className="mt-1 text-xs text-slate-600">{t('officerPriority.subheading')}</p>
+                  ) : null}
                   {queueData ? (
                     <p className="mt-1 text-xs text-slate-600">
                       {t('officerQueue.scopeSummary', {
@@ -493,10 +544,26 @@ export const OfficerWorkQueueContent: React.FC<OfficerWorkQueueContentProps> = (
                   </label>
                   <select
                     id={`${baseId}-sort`}
-                    value={filters.sort ?? 'newest'}
+                    value={filters.sort ?? (viewMode === 'priority_queue' ? 'priority_oldest' : 'newest')}
                     onChange={(e) => updateFilter('sort', e.target.value as QueueSortOption)}
                     className="mt-1 w-full rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900"
                   >
+                    {viewMode === 'priority_queue' ? (
+                      <>
+                        <option value="priority_oldest">
+                          {t('officerPriority.sortPriorityOldest')}
+                        </option>
+                        <option value="priority_newest">
+                          {t('officerPriority.sortPriorityNewest')}
+                        </option>
+                        <option value="priority_recently_updated">
+                          {t('officerPriority.sortPriorityRecent')}
+                        </option>
+                        <option value="priority_sla_due">
+                          {t('officerPriority.sortPrioritySla')}
+                        </option>
+                      </>
+                    ) : null}
                     <option value="newest">{t('officerQueue.sortNewest')}</option>
                     <option value="oldest">{t('officerQueue.sortOldest')}</option>
                     <option value="recently_updated">
@@ -506,6 +573,45 @@ export const OfficerWorkQueueContent: React.FC<OfficerWorkQueueContentProps> = (
                 </div>
               </form>
             </section>
+
+            {viewMode === 'priority_queue' && queueData ? (
+              <section aria-label={t('officerPriority.heading')} className="space-y-3">
+                <div className="grid grid-cols-2 gap-3 sm:grid-cols-5">
+                  {(
+                    [
+                      { key: '' as const, count: queueData.priority_counts?.total ?? queueData.total_count, label: t('officerPriority.summaryAll') },
+                      { key: 'CRITICAL' as const, count: queueData.priority_counts?.critical ?? queueData.items.filter((i) => i.priority === 'CRITICAL').length, label: translatePriorityLevel(tDynamic, 'CRITICAL') },
+                      { key: 'HIGH' as const, count: queueData.priority_counts?.high ?? queueData.items.filter((i) => i.priority === 'HIGH').length, label: translatePriorityLevel(tDynamic, 'HIGH') },
+                      { key: 'MEDIUM' as const, count: queueData.priority_counts?.medium ?? queueData.items.filter((i) => i.priority === 'MEDIUM').length, label: translatePriorityLevel(tDynamic, 'MEDIUM') },
+                      { key: 'LOW' as const, count: queueData.priority_counts?.low ?? queueData.items.filter((i) => i.priority === 'LOW').length, label: translatePriorityLevel(tDynamic, 'LOW') },
+                    ] as const
+                  ).map((summary) => {
+                    const active = (filters.priority ?? '') === summary.key
+                    return (
+                      <button
+                        key={summary.key || 'ALL'}
+                        type="button"
+                        aria-pressed={active}
+                        onClick={() => updateFilter('priority', summary.key)}
+                        className={`rounded-xl border p-3.5 text-left transition-colors ${
+                          active
+                            ? 'border-blue-700 bg-blue-50 text-blue-950'
+                            : 'border-slate-200 bg-white text-slate-900 hover:bg-slate-50'
+                        }`}
+                      >
+                        <span className="block text-xs font-medium text-slate-600">
+                          {summary.label}
+                        </span>
+                        <span className="mt-1 block font-mono text-lg font-semibold text-slate-900">
+                          {summary.count}
+                        </span>
+                      </button>
+                    )
+                  })}
+                </div>
+                <p className="text-xs text-slate-600">{t('officerPriority.slaSeparationNote')}</p>
+              </section>
+            ) : null}
 
             {loadError ? (
               <div
@@ -544,11 +650,65 @@ export const OfficerWorkQueueContent: React.FC<OfficerWorkQueueContentProps> = (
 
             {!isLoading && queueData && queueData.items.length > 0 ? (
               <section className="space-y-4">
-                <ul className="space-y-3">
-                  {queueData.items.map((item) => (
-                    <OfficerQueueCard key={item.id} item={item} onOpenCase={handleOpenCase} />
-                  ))}
-                </ul>
+                {viewMode === 'priority_queue' ? (
+                  <div className="space-y-5">
+                    {(filters.priority
+                      ? [filters.priority]
+                      : [
+                          ...PRIORITY_TIERS,
+                          ...(queueData.items.some((i) => !i.priority) ? (['UNSPECIFIED'] as const) : []),
+                        ]
+                    ).map((tier) => {
+                      const tierItems =
+                        tier === 'UNSPECIFIED'
+                          ? queueData.items.filter((i) => !i.priority)
+                          : queueData.items.filter((i) => i.priority === tier)
+                      const tierLabel =
+                        tier === 'UNSPECIFIED'
+                          ? t('officerPriority.unspecifiedTier')
+                          : translatePriorityLevel(tDynamic, tier)
+                      return (
+                        <section
+                          key={tier}
+                          aria-labelledby={`${baseId}-tier-${tier}`}
+                          className="space-y-3"
+                        >
+                          <h2
+                            id={`${baseId}-tier-${tier}`}
+                            className="text-sm font-semibold text-slate-900"
+                          >
+                            {t('officerPriority.summaryTierLabel', {
+                              tier: tierLabel,
+                              count: tierItems.length,
+                            })}
+                          </h2>
+                          {tierItems.length === 0 ? (
+                            <p className="rounded-xl border border-dashed border-slate-200 bg-white p-4 text-xs text-slate-600">
+                              {t('officerPriority.tierGroupEmpty')}
+                            </p>
+                          ) : (
+                            <ul className="space-y-3">
+                              {tierItems.map((item) => (
+                                <OfficerQueueCard
+                                  key={item.id}
+                                  item={item}
+                                  onOpenCase={handleOpenCase}
+                                  headingLevel={3}
+                                />
+                              ))}
+                            </ul>
+                          )}
+                        </section>
+                      )
+                    })}
+                  </div>
+                ) : (
+                  <ul className="space-y-3">
+                    {queueData.items.map((item) => (
+                      <OfficerQueueCard key={item.id} item={item} onOpenCase={handleOpenCase} />
+                    ))}
+                  </ul>
+                )}
 
                 <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white px-4 py-3 text-xs text-slate-700 shadow-xs">
                   <span>
@@ -633,11 +793,14 @@ export const OfficerWorkQueueContent: React.FC<OfficerWorkQueueContentProps> = (
   )
 }
 
-export function OfficerWorkQueuePage({ onOpenCase }: OfficerWorkQueueContentProps) {
+export function OfficerWorkQueuePage({
+  onOpenCase,
+  initialViewMode = 'work_queue',
+}: OfficerWorkQueueContentProps) {
   return (
     <AccessibilityProvider>
       <LocaleProvider>
-        <OfficerWorkQueueContent onOpenCase={onOpenCase} />
+        <OfficerWorkQueueContent onOpenCase={onOpenCase} initialViewMode={initialViewMode} />
       </LocaleProvider>
     </AccessibilityProvider>
   )
