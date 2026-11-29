@@ -11,6 +11,8 @@ import type {
 import type {
   OfficerQueueFilters,
   OfficerWorkQueueResponse,
+  OfficerWorkloadFilters,
+  OfficerWorkloadResponse,
 } from '../types/officer'
 import { getCurrentAccessToken } from './authService'
 
@@ -169,4 +171,23 @@ export async function fetchOfficerWorkQueue(
   qs.set('offset', String(filters.offset ?? 0))
 
   return apiRequest<OfficerWorkQueueResponse>(`/api/v1/officer/grievances?${qs.toString()}`)
+}
+
+export async function fetchOfficerWorkload(
+  filters: OfficerWorkloadFilters = {},
+): Promise<OfficerWorkloadResponse> {
+  const qs = new URLSearchParams()
+  if (filters.department_id) qs.set('department_id', filters.department_id)
+  if (filters.officer_key) qs.set('officer_key', filters.officer_key)
+  if (filters.priority) qs.set('priority', filters.priority)
+  if (filters.status) qs.set('status', filters.status)
+  if (filters.jurisdiction_id) qs.set('jurisdiction_id', filters.jurisdiction_id)
+  if (filters.sla_state && filters.sla_state !== 'all') {
+    qs.set('sla_state', filters.sla_state)
+  }
+  if (filters.date_from) qs.set('date_from', filters.date_from)
+  if (filters.date_to) qs.set('date_to', filters.date_to)
+  if (filters.sort) qs.set('sort', filters.sort)
+
+  return apiRequest<OfficerWorkloadResponse>(`/api/v1/officer/workload?${qs.toString()}`)
 }

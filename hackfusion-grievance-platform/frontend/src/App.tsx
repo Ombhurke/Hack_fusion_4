@@ -1,9 +1,13 @@
 import { CitizenPortal } from './features/citizen-portal/CitizenPortal'
 import { OfficerPriorityQueuePage } from './features/officer-portal/OfficerPriorityQueuePage'
 import { OfficerWorkQueuePage } from './features/officer-portal/OfficerWorkQueuePage'
+import { OfficerWorkloadDashboard } from './features/officer-portal/OfficerWorkloadDashboard'
 
 export function App() {
   const pathname = typeof window !== 'undefined' ? window.location.pathname : '/'
+  if (pathname.startsWith('/officer/workload')) {
+    return <OfficerWorkloadDashboard />
+  }
   if (pathname.startsWith('/officer/priority')) {
     return <OfficerPriorityQueuePage />
   }

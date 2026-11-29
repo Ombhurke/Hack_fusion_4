@@ -109,3 +109,108 @@ export interface OfficerWorkQueueResponse {
   filter_options: OfficerQueueFilterOptions
   items: OfficerQueueCaseCardItem[]
 }
+
+export type WorkloadSortOption =
+  | 'highest_workload'
+  | 'lowest_workload'
+  | 'most_critical'
+  | 'most_overdue'
+  | 'officer_label'
+
+export type SlaStateFilter = 'all' | 'overdue' | 'on_track' | 'no_sla'
+
+export interface DepartmentWorkloadSummary {
+  total_grievances: number
+  assigned_grievances: number
+  unassigned_grievances: number
+  active_grievances: number
+  resolved_grievances: number
+  overdue_grievances: number
+  on_track_grievances: number
+  missing_sla_grievances: number
+}
+
+export interface OfficerWorkloadBucket {
+  officer_key: string
+  display_label: string
+  is_current_actor: boolean
+  directory_available: boolean
+  assigned_total: number
+  active_assigned: number
+  resolved_assigned: number
+  critical_count: number
+  high_count: number
+  medium_count: number
+  low_count: number
+  unspecified_priority_count: number
+  overdue_count: number
+  share_of_total_percent: number
+}
+
+export interface UnassignedWorkloadSummary {
+  total_unassigned: number
+  active_unassigned: number
+  resolved_unassigned: number
+  priority_breakdown: PriorityCountsSummary
+  status_breakdown: Record<string, number>
+}
+
+export interface SlaBreakdownSummary {
+  overdue_active: number
+  on_track_active: number
+  missing_sla_active: number
+  resolved_or_closed: number
+}
+
+export interface OfficerFilterOption {
+  officer_key: string
+  display_label: string
+  is_current_actor: boolean
+}
+
+export interface WorkloadDataAvailability {
+  has_active_staff_assignments: boolean
+  staff_directory_available: boolean
+  sla_data_present: boolean
+  note: string
+}
+
+export interface OfficerWorkloadFilters {
+  department_id?: string
+  officer_key?: string
+  priority?: PriorityLevel | ''
+  status?: string
+  jurisdiction_id?: string
+  sla_state?: SlaStateFilter
+  date_from?: string
+  date_to?: string
+  sort?: WorkloadSortOption
+}
+
+export interface OfficerWorkloadResponse {
+  actor_user_id: string
+  staff_roles: string[]
+  permitted_departments: StaffScopeDepartment[]
+  department_summary: DepartmentWorkloadSummary
+  officer_workloads: OfficerWorkloadBucket[]
+  unassigned_workload: UnassignedWorkloadSummary
+  priority_breakdown: PriorityCountsSummary
+  status_breakdown: Record<string, number>
+  sla_breakdown: SlaBreakdownSummary
+  applied_filters: {
+    department_id: string | null
+    officer_id: string | null
+    officer_key: string | null
+    priority: PriorityLevel | null
+    status: string | null
+    jurisdiction_id: string | null
+    sla_state: SlaStateFilter
+    date_from: string | null
+    date_to: string | null
+    sort: WorkloadSortOption
+  }
+  filter_options: OfficerQueueFilterOptions
+  officer_filter_options: OfficerFilterOption[]
+  metric_definitions: Record<string, string>
+  data_availability: WorkloadDataAvailability
+}

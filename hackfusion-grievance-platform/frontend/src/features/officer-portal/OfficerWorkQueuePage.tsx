@@ -257,6 +257,12 @@ export const OfficerWorkQueueContent: React.FC<OfficerWorkQueueContentProps> = (
               >
                 {t('officerPriority.priorityQueueTab')}
               </button>
+              <a
+                href="/officer/workload"
+                className="rounded px-2.5 py-1 text-xs font-medium text-slate-600 hover:text-slate-900"
+              >
+                {t('officerWorkload.navTab')}
+              </a>
             </div>
             <LanguageSelector compact />
             <AccessibilityDialog />
