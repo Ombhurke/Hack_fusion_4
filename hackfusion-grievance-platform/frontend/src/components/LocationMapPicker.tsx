@@ -30,6 +30,7 @@ import {
   type GrievanceMarkerCluster,
   type ViewportBounds,
 } from '../features/location/marker-clustering'
+import { formatDistanceValue, formatRadiusPresetLabel } from '../features/location/radius-search-utils'
 import { useLocale } from '../i18n/localeContextState'
 import { fetchCitizenHeatmap, fetchCitizenMapLayers } from '../services/loksunoApi'
 import type {
@@ -37,6 +38,8 @@ import type {
   CitizenHeatmapResponse,
   CitizenMapLayersResponse,
   MapGrievanceMarkerItem,
+  RadiusPresetMetres,
+  RadiusSearchGrievanceItem,
 } from '../types/citizen'
 import { MapLayerControl } from './MapLayerControl'
 
@@ -63,6 +66,9 @@ interface LocationMapPickerProps {
   gpsOrigin: Coordinates | null
   accuracyMetres: number | null
   categories?: CategoryMasterItem[]
+  searchRadiusMetres?: RadiusPresetMetres | null
+  radiusResultItems?: RadiusSearchGrievanceItem[]
+  onOpenGrievanceDetail?: (refOrId: string) => void
   onMovePin: (coords: Coordinates) => void
 }
 
@@ -110,15 +116,19 @@ const MapInteractionWatcher: React.FC<{
 const MapViewportSync: React.FC<{
   center: Coordinates
   resetNonce: number
-}> = ({ center, resetNonce }) => {
+  searchRadiusMode?: boolean
+}> = ({ center, resetNonce, searchRadiusMode = false }) => {
   const map = useMap()
   useEffect(() => {
+    const defaultZoom = searchRadiusMode ? 14 : DEFAULT_MAP_VIEWPORT.gpsCaptureZoom
     const targetZoom =
       resetNonce > 0
-        ? DEFAULT_MAP_VIEWPORT.gpsCaptureZoom
-        : Math.max(map.getZoom(), DEFAULT_MAP_VIEWPORT.gpsCaptureZoom)
+        ? defaultZoom
+        : searchRadiusMode
+          ? map.getZoom() || defaultZoom
+          : Math.max(map.getZoom(), DEFAULT_MAP_VIEWPORT.gpsCaptureZoom)
     map.setView([center.lat, center.lng], targetZoom)
-  }, [map, center.lat, center.lng, resetNonce])
+  }, [map, center.lat, center.lng, resetNonce, searchRadiusMode])
   return null
 }
 
@@ -186,6 +196,9 @@ export const LocationMapPicker: React.FC<LocationMapPickerProps> = ({
   gpsOrigin,
   accuracyMetres,
   categories = [],
+  searchRadiusMetres = null,
+  radiusResultItems = [],
+  onOpenGrievanceDetail,
   onMovePin,
 }) => {
   const { t } = useLocale()
@@ -373,7 +386,7 @@ export const LocationMapPicker: React.FC<LocationMapPickerProps> = ({
       >
         <MapContainer
           center={[pinCoords.lat, pinCoords.lng]}
-          zoom={DEFAULT_MAP_VIEWPORT.gpsCaptureZoom}
+          zoom={searchRadiusMetres ? 14 : DEFAULT_MAP_VIEWPORT.gpsCaptureZoom}
           scrollWheelZoom={true}
           className="h-64 w-full sm:h-72"
         >
@@ -386,7 +399,11 @@ export const LocationMapPicker: React.FC<LocationMapPickerProps> = ({
             />
           ) : null}
 
-          <MapViewportSync center={syncCenter} resetNonce={resetViewportNonce} />
+          <MapViewportSync
+            center={syncCenter}
+            resetNonce={resetViewportNonce}
+            searchRadiusMode={Boolean(searchRadiusMetres)}
+          />
           <MapInteractionWatcher
             onSelectPin={onMovePin}
             onViewportChange={handleViewportChange}
@@ -459,6 +476,77 @@ export const LocationMapPicker: React.FC<LocationMapPickerProps> = ({
               />
             ),
           )}
+
+          {searchRadiusMetres && searchRadiusMetres > 0 ? (
+            <Circle
+              center={[pinCoords.lat, pinCoords.lng]}
+              radius={searchRadiusMetres}
+              pathOptions={{
+                color: '#1d4ed8',
+                fillColor: '#3b82f6',
+                fillOpacity: 0.09,
+                weight: 2,
+                dashArray: '6 4',
+              }}
+            >
+              <Popup>
+                <div className="text-xs font-medium text-slate-900">
+                  {t('myGrievances.radiusSearch.circlePopup', {
+                    radius: formatRadiusPresetLabel(searchRadiusMetres, {
+                      metresUnit: t('myGrievances.radiusSearch.metresUnit'),
+                      kmUnit: t('myGrievances.radiusSearch.kmUnit'),
+                    }),
+                  })}
+                </div>
+              </Popup>
+            </Circle>
+          ) : null}
+
+          {radiusResultItems.map((item) => {
+            const distanceText = formatDistanceValue(item.distance_metres, {
+              metresUnit: t('myGrievances.radiusSearch.metresUnit'),
+              kmUnit: t('myGrievances.radiusSearch.kmUnit'),
+            })
+            return (
+              <CircleMarker
+                key={`radius-hit-${item.id}`}
+                center={[item.latitude, item.longitude]}
+                radius={8}
+                pathOptions={{
+                  color: '#0f2942',
+                  fillColor: '#1d4ed8',
+                  fillOpacity: 0.9,
+                  weight: 2,
+                }}
+              >
+                <Popup>
+                  <div className="space-y-1 text-xs">
+                    <div translate="no" className="notranslate font-mono font-semibold text-slate-900">
+                      {item.tracking_ref}
+                    </div>
+                    <div translate="no" className="notranslate font-medium text-slate-800">
+                      {item.title}
+                    </div>
+                    <div className="text-slate-600">
+                      {item.category_name} · {item.status_label}
+                    </div>
+                    <div className="font-medium text-blue-900">
+                      {t('myGrievances.radiusSearch.distanceAway', { distance: distanceText })}
+                    </div>
+                    {onOpenGrievanceDetail ? (
+                      <button
+                        type="button"
+                        onClick={() => onOpenGrievanceDetail(item.tracking_ref)}
+                        className="mt-1 rounded border border-slate-300 bg-white px-2 py-0.5 text-[11px] font-medium text-slate-800 hover:bg-slate-50"
+                      >
+                        {t('myGrievances.openDetails')}
+                      </button>
+                    ) : null}
+                  </div>
+                </Popup>
+              </CircleMarker>
+            )
+          })}
 
           {currentPinVisible && gpsOrigin && accuracyMetres !== null && accuracyMetres > 0 ? (
             <Circle

@@ -9,6 +9,8 @@ import type {
   GrievanceListResponse,
   JurisdictionItem,
   LanguageCode,
+  RadiusPresetMetres,
+  RadiusSearchResponse,
 } from '../types/citizen'
 import { getCurrentAccessToken } from './authService'
 
@@ -161,4 +163,21 @@ export async function fetchCitizenHeatmap(options?: {
   }
   const qs = params.toString()
   return apiRequest<CitizenHeatmapResponse>(`/api/v1/map/heatmap${qs ? `?${qs}` : ''}`)
+}
+
+export async function fetchCitizenGrievancesByRadius(options: {
+  latitude: number
+  longitude: number
+  radiusMetres: RadiusPresetMetres
+  page?: number
+  pageSize?: number
+}): Promise<RadiusSearchResponse> {
+  const params = new URLSearchParams({
+    latitude: options.latitude.toFixed(6),
+    longitude: options.longitude.toFixed(6),
+    radius_metres: String(options.radiusMetres),
+    page: String(options.page ?? 1),
+    page_size: String(options.pageSize ?? 10),
+  })
+  return apiRequest<RadiusSearchResponse>(`/api/v1/map/radius-search?${params.toString()}`)
 }

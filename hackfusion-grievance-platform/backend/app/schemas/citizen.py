@@ -343,3 +343,36 @@ class CitizenHeatmapResponse(BaseModel):
     cells: list[HeatmapCellItem]
     shared_heatmap_available: bool = False
     shared_heatmap_unavailable_reason: str = "CROSS_CITIZEN_AGGREGATION_NOT_AUTHORISED"
+
+
+ALLOWED_RADIUS_SEARCH_PRESETS: tuple[int, ...] = (250, 500, 1000, 2000, 5000)
+
+
+class RadiusSearchGrievanceItem(BaseModel):
+    """Citizen-owned confirmed GPS grievance returned within a radius query."""
+
+    id: uuid.UUID
+    tracking_ref: str
+    title: str
+    category_id: str
+    category_name: str
+    subcategory: str
+    canonical_status: str
+    status_label: str
+    created_at: datetime
+    distance_metres: float
+    latitude: float
+    longitude: float
+
+
+class RadiusSearchResponse(BaseModel):
+    """Paginated citizen-scoped PostGIS ST_DWithin radius search payload."""
+
+    center_lat: float
+    center_lng: float
+    radius_metres: int
+    total_count: int
+    page: int
+    page_size: int
+    has_more: bool
+    items: list[RadiusSearchGrievanceItem]

@@ -7,6 +7,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from app.core.auth import AuthenticatedCitizen, get_current_citizen
 from app.core.config import Settings, get_settings
 from app.schemas.citizen import (
+    ALLOWED_RADIUS_SEARCH_PRESETS,
     CategoryMasterItem,
     CitizenHeatmapResponse,
     CitizenMapLayersResponse,
@@ -16,6 +17,7 @@ from app.schemas.citizen import (
     GrievanceFilterGroup,
     GrievanceListResponse,
     JurisdictionItem,
+    RadiusSearchResponse,
     UpdateCitizenProfileRequest,
 )
 from app.services import citizen_service, receipt_service
@@ -148,4 +150,34 @@ def read_citizen_heatmap(
         settings,
         category_id=category_id,
         zoom=zoom,
+    )
+
+
+@router.get("/map/radius-search", response_model=RadiusSearchResponse)
+def search_citizen_grievances_by_radius(
+    latitude: float = Query(..., ge=-90.0, le=90.0, allow_inf_nan=False),
+    longitude: float = Query(..., ge=-180.0, le=180.0, allow_inf_nan=False),
+    radius_metres: int = Query(default=1000, ge=250, le=5000),
+    page: int = Query(default=1, ge=1, le=100),
+    page_size: int = Query(default=20, ge=1, le=50),
+    citizen: AuthenticatedCitizen = Depends(get_current_citizen),
+    settings: Settings = Depends(get_settings),
+) -> RadiusSearchResponse:
+    """Search only the authenticated citizen's own GPS-confirmed grievances within radius."""
+    if radius_metres not in ALLOWED_RADIUS_SEARCH_PRESETS:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail=(
+                "Search radius must be one of the approved presets: "
+                "250, 500, 1000, 2000, or 5000 metres."
+            ),
+        )
+    return citizen_service.search_citizen_grievances_within_radius(
+        citizen,
+        settings,
+        latitude=latitude,
+        longitude=longitude,
+        radius_metres=radius_metres,
+        page=page,
+        page_size=page_size,
     )

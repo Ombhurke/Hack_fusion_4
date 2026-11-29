@@ -449,6 +449,7 @@ const CitizenPortalContent: React.FC<PortalBridgeCallbacks> = ({
         return (
           <MyGrievancesScreen
             data={grievanceList}
+            categories={categories}
             activeFilter={grievanceFilter}
             isLoading={listLoading}
             errorMessage={listError}

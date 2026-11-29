@@ -200,3 +200,32 @@ export interface CitizenHeatmapResponse {
   shared_heatmap_available: boolean
   shared_heatmap_unavailable_reason: string
 }
+
+export const RADIUS_SEARCH_PRESETS = [250, 500, 1000, 2000, 5000] as const
+export type RadiusPresetMetres = (typeof RADIUS_SEARCH_PRESETS)[number]
+
+export interface RadiusSearchGrievanceItem {
+  id: string
+  tracking_ref: string
+  title: string
+  category_id: string
+  category_name: string
+  subcategory: string
+  canonical_status: string
+  status_label: string
+  created_at: string
+  distance_metres: number
+  latitude: number
+  longitude: number
+}
+
+export interface RadiusSearchResponse {
+  center_lat: number
+  center_lng: number
+  radius_metres: number
+  total_count: number
+  page: number
+  page_size: number
+  has_more: boolean
+  items: RadiusSearchGrievanceItem[]
+}

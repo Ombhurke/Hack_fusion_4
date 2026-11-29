@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 import secrets
 import uuid
 from datetime import UTC, datetime, timedelta
@@ -15,6 +16,7 @@ from app.core.auth import AuthenticatedCitizen
 from app.core.config import Settings
 from app.core.database import open_rls_transaction
 from app.schemas.citizen import (
+    ALLOWED_RADIUS_SEARCH_PRESETS,
     CategoryMasterItem,
     CitizenHeatmapResponse,
     CitizenMapLayersResponse,
@@ -32,6 +34,8 @@ from app.schemas.citizen import (
     MapBoundaryFeatureItem,
     MapGrievanceMarkerItem,
     MapLayerMetadata,
+    RadiusSearchGrievanceItem,
+    RadiusSearchResponse,
     UpdateCitizenProfileRequest,
     status_to_filter_group,
     status_to_label,
@@ -976,4 +980,158 @@ def get_citizen_heatmap(
         cells=cells,
         shared_heatmap_available=False,
         shared_heatmap_unavailable_reason="CROSS_CITIZEN_AGGREGATION_NOT_AUTHORISED",
+    )
+
+
+def _validate_radius_search_params(
+    *,
+    latitude: float,
+    longitude: float,
+    radius_metres: int,
+    page: int,
+    page_size: int,
+) -> tuple[float, float, int, int, int]:
+    """Validate WGS84 coordinates, allowed preset radii, and pagination limits."""
+    if not math.isfinite(latitude) or latitude < -90.0 or latitude > 90.0:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="Latitude must be a finite WGS84 number between -90 and 90.",
+        )
+    if not math.isfinite(longitude) or longitude < -180.0 or longitude > 180.0:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="Longitude must be a finite WGS84 number between -180 and 180.",
+        )
+    if radius_metres not in ALLOWED_RADIUS_SEARCH_PRESETS:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail=(
+                "Search radius must be one of the approved presets: "
+                "250, 500, 1000, 2000, or 5000 metres."
+            ),
+        )
+    if page < 1 or page > 100:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="Page must be between 1 and 100.",
+        )
+    if page_size < 1 or page_size > 50:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="Page size must be between 1 and 50.",
+        )
+    return round(float(latitude), 6), round(float(longitude), 6), radius_metres, page, page_size
+
+
+def search_citizen_grievances_within_radius(
+    citizen: AuthenticatedCitizen,
+    settings: Settings,
+    *,
+    latitude: float,
+    longitude: float,
+    radius_metres: int = 1000,
+    page: int = 1,
+    page_size: int = 20,
+) -> RadiusSearchResponse:
+    """Search authenticated citizen's own non-sensitive confirmed GPS grievances within radius.
+
+    Adapted from FixMyStreet `ST_DWithin` geography point queries and Sahana Eden's
+    `get_features_in_radius` PostGIS filter pattern:
+    - Uses GiST-indexed `ST_DWithin(exact_point, search_center::geography, radius_metres)`
+      before computing `ST_Distance` (avoids full-table distance scans).
+    - Preserves PostGIS (longitude, latitude) axis order in `ST_MakePoint`.
+    - Strictly scoped to `citizen.user_id` under RLS; excludes NULL/unconfirmed coordinates,
+      sensitive cases, and identity-hidden cases.
+    """
+    center_lat, center_lng, valid_radius, valid_page, valid_page_size = (
+        _validate_radius_search_params(
+            latitude=latitude,
+            longitude=longitude,
+            radius_metres=radius_metres,
+            page=page,
+            page_size=page_size,
+        )
+    )
+    offset = (valid_page - 1) * valid_page_size
+
+    with open_rls_transaction(citizen.user_id, settings=settings) as conn:
+        rows = conn.execute(
+            """
+            SELECT
+                g.id,
+                g.tracking_ref,
+                g.title,
+                g.category_id,
+                cm.category_name,
+                cm.subcategory,
+                g.status,
+                g.created_at,
+                extensions.ST_Distance(
+                    gl.exact_point,
+                    extensions.ST_SetSRID(
+                        extensions.ST_MakePoint(%s, %s), 4326
+                    )::extensions.geography
+                ) AS distance_metres,
+                extensions.ST_Y(gl.exact_point::extensions.geometry) AS latitude,
+                extensions.ST_X(gl.exact_point::extensions.geometry) AS longitude,
+                COUNT(*) OVER()::int AS total_count
+            FROM app.grievances g
+            JOIN app.category_master cm ON cm.category_id = g.category_id
+            JOIN app.grievance_locations gl ON gl.grievance_id = g.id
+            WHERE g.citizen_user_id = %s
+              AND g.is_sensitive = false
+              AND g.identity_hiding = false
+              AND gl.location_source = 'BROWSER_GPS_CONFIRMED'
+              AND gl.exact_point IS NOT NULL
+              AND gl.confirmed_by_citizen_at IS NOT NULL
+              AND extensions.ST_DWithin(
+                  gl.exact_point,
+                  extensions.ST_SetSRID(
+                      extensions.ST_MakePoint(%s, %s), 4326
+                  )::extensions.geography,
+                  %s
+              )
+            ORDER BY distance_metres ASC, g.created_at DESC, g.id ASC
+            LIMIT %s OFFSET %s;
+            """,
+            (
+                center_lng,
+                center_lat,
+                citizen.user_id,
+                center_lng,
+                center_lat,
+                float(valid_radius),
+                valid_page_size,
+                offset,
+            ),
+        ).fetchall()
+
+    total_count = int(rows[0][11]) if rows else 0
+    items = [
+        RadiusSearchGrievanceItem(
+            id=row[0],
+            tracking_ref=row[1],
+            title=row[2],
+            category_id=row[3],
+            category_name=row[4],
+            subcategory=row[5],
+            canonical_status=row[6],
+            status_label=status_to_label(row[6]),
+            created_at=row[7],
+            distance_metres=round(float(row[8]), 1),
+            latitude=round(float(row[9]), 6),
+            longitude=round(float(row[10]), 6),
+        )
+        for row in rows
+    ]
+
+    return RadiusSearchResponse(
+        center_lat=center_lat,
+        center_lng=center_lng,
+        radius_metres=valid_radius,
+        total_count=total_count,
+        page=valid_page,
+        page_size=valid_page_size,
+        has_more=(offset + len(items)) < total_count,
+        items=items,
     )
