@@ -1,12 +1,16 @@
 import type {
   CategoryMasterItem,
+  CitizenMessageKind,
   CitizenProfile,
+  ConversationPageResponse,
   CreateGrievancePayload,
   GrievanceDetail,
   GrievanceFilterGroup,
   GrievanceListResponse,
+  GrievanceMessageItem,
   JurisdictionItem,
   LanguageCode,
+  MarkMessageReadResponse,
 } from '../types/citizen'
 import { getCurrentAccessToken } from './authService'
 
@@ -140,4 +144,45 @@ export async function downloadGrievanceReceipt(
   const blob = await response.blob()
   const filename = parseReceiptFilename(response.headers.get('Content-Disposition'), refOrId)
   return { blob, filename }
+}
+
+export async function fetchGrievanceMessages(
+  refOrId: string,
+  options: { limit?: number; offset?: number } = {},
+): Promise<ConversationPageResponse> {
+  const qs = new URLSearchParams({
+    limit: String(options.limit ?? 20),
+    offset: String(options.offset ?? 0),
+  })
+  return apiRequest<ConversationPageResponse>(
+    `/api/v1/grievances/${encodeURIComponent(refOrId)}/messages?${qs.toString()}`,
+  )
+}
+
+export async function postCitizenGrievanceMessage(
+  refOrId: string,
+  payload: { message_body: string; message_kind?: CitizenMessageKind },
+): Promise<GrievanceMessageItem> {
+  return apiRequest<GrievanceMessageItem>(
+    `/api/v1/grievances/${encodeURIComponent(refOrId)}/messages`,
+    {
+      method: 'POST',
+      body: JSON.stringify({
+        message_body: payload.message_body,
+        message_kind: payload.message_kind ?? 'REPLY',
+      }),
+    },
+  )
+}
+
+export async function markCitizenMessageRead(
+  refOrId: string,
+  messageId: string,
+): Promise<MarkMessageReadResponse> {
+  return apiRequest<MarkMessageReadResponse>(
+    `/api/v1/grievances/${encodeURIComponent(refOrId)}/messages/${encodeURIComponent(messageId)}/read`,
+    {
+      method: 'POST',
+    },
+  )
 }
