@@ -456,3 +456,37 @@ class AreaSearchResponse(BaseModel):
     page_size: int
     has_more: bool
     items: list[AreaSearchGrievanceItem]
+
+
+class GeocodingResultItem(BaseModel):
+    """Provider-neutral normalized geocoding match (WGS84 / EPSG:4326)."""
+
+    provider: str
+    display_address: str
+    locality_hint: str | None = None
+    latitude: float
+    longitude: float
+    bounding_box: list[float] | None = None
+    place_type: str | None = None
+    importance: float | None = None
+
+
+class ForwardGeocodeResponse(BaseModel):
+    """Normalized forward geocoding response for explicit citizen queries."""
+
+    provider: str
+    query: str
+    cached: bool = False
+    results: list[GeocodingResultItem]
+
+
+class ReverseGeocodeResponse(BaseModel):
+    """Normalized reverse geocoding suggestion for a selected map coordinate."""
+
+    provider: str
+    latitude: float
+    longitude: float
+    cached: bool = False
+    found: bool = False
+    result: GeocodingResultItem | None = None
+    disclaimer: str

@@ -261,3 +261,31 @@ export interface AreaSearchResponse {
   has_more: boolean
   items: AreaSearchGrievanceItem[]
 }
+
+export interface GeocodingResultItem {
+  provider: string
+  display_address: string
+  locality_hint: string | null
+  latitude: number
+  longitude: number
+  bounding_box: number[] | null
+  place_type: string | null
+  importance: number | null
+}
+
+export interface ForwardGeocodeResponse {
+  provider: string
+  query: string
+  cached: boolean
+  results: GeocodingResultItem[]
+}
+
+export interface ReverseGeocodeResponse {
+  provider: string
+  latitude: number
+  longitude: number
+  cached: boolean
+  found: boolean
+  result: GeocodingResultItem | null
+  disclaimer: string
+}

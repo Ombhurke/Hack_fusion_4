@@ -102,7 +102,12 @@ export function mapGeolocationError(
 export function buildGrievanceLocationSubmission(
   state: LocationState,
 ): GrievanceLocationSubmission | null {
-  if (state.status !== 'pin_confirmed' || !state.consentGranted || !state.pinCoords) {
+  if (
+    state.status !== 'pin_confirmed' ||
+    state.selectionOrigin !== 'browser_gps' ||
+    !state.consentGranted ||
+    !state.pinCoords
+  ) {
     return null
   }
   const normalized = normalizeCoordinates(state.pinCoords)

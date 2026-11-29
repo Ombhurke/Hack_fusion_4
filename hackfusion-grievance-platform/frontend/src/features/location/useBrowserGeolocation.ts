@@ -15,6 +15,7 @@ export interface UseBrowserGeolocationResult {
   openConsentPrompt: () => void
   cancelConsent: () => void
   confirmConsentAndLocate: () => void
+  selectGeocodedLocation: (coords: Coordinates, displayAddress: string) => void
   movePin: (coords: Coordinates) => void
   resetPinToGps: () => void
   confirmPin: () => void
@@ -88,6 +89,12 @@ export function useBrowserGeolocation(): UseBrowserGeolocationResult {
     )
   }, [])
 
+  const selectGeocodedLocation = useCallback((coords: Coordinates, displayAddress: string) => {
+    const normalized = normalizeCoordinates(coords)
+    if (!normalized) return
+    dispatch({ type: 'SELECT_GEOCODED_LOCATION', coords: normalized, displayAddress })
+  }, [])
+
   const movePin = useCallback((coords: Coordinates) => {
     const normalized = normalizeCoordinates(coords)
     if (!normalized) return
@@ -115,6 +122,7 @@ export function useBrowserGeolocation(): UseBrowserGeolocationResult {
     openConsentPrompt,
     cancelConsent,
     confirmConsentAndLocate,
+    selectGeocodedLocation,
     movePin,
     resetPinToGps,
     confirmPin,

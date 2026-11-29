@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import Literal
+
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 
 from app.core.auth import AuthenticatedCitizen, get_current_citizen
@@ -15,14 +17,16 @@ from app.schemas.citizen import (
     CitizenMapLayersResponse,
     CitizenProfileResponse,
     CreateGrievanceRequest,
+    ForwardGeocodeResponse,
     GrievanceDetailResponse,
     GrievanceFilterGroup,
     GrievanceListResponse,
     JurisdictionItem,
     RadiusSearchResponse,
+    ReverseGeocodeResponse,
     UpdateCitizenProfileRequest,
 )
-from app.services import citizen_service, receipt_service
+from app.services import citizen_service, geocoding_service, receipt_service
 
 router = APIRouter(tags=["citizen"])
 
@@ -196,4 +200,38 @@ def search_citizen_grievances_by_area(
         citizen,
         payload,
         settings,
+    )
+
+
+@router.get("/geocoding/search", response_model=ForwardGeocodeResponse)
+def forward_geocode_location(
+    q: str = Query(..., min_length=3, max_length=160),
+    limit: int = Query(default=5, ge=1, le=8),
+    language: Literal["en", "hi", "mr"] = Query(default="en"),
+    _citizen: AuthenticatedCitizen = Depends(get_current_citizen),
+    settings: Settings = Depends(get_settings),
+) -> ForwardGeocodeResponse:
+    """Resolve an explicitly submitted street, locality, or landmark query to normalized coords."""
+    return geocoding_service.forward_geocode_address(
+        q,
+        settings,
+        limit=limit,
+        language=language,
+    )
+
+
+@router.get("/geocoding/reverse", response_model=ReverseGeocodeResponse)
+def reverse_geocode_location(
+    latitude: float = Query(..., ge=-90.0, le=90.0, allow_inf_nan=False),
+    longitude: float = Query(..., ge=-180.0, le=180.0, allow_inf_nan=False),
+    language: Literal["en", "hi", "mr"] = Query(default="en"),
+    _citizen: AuthenticatedCitizen = Depends(get_current_citizen),
+    settings: Settings = Depends(get_settings),
+) -> ReverseGeocodeResponse:
+    """Resolve a confirmed coordinate pair to an approximate readable address suggestion."""
+    return geocoding_service.reverse_geocode_coordinates(
+        latitude,
+        longitude,
+        settings,
+        language=language,
     )

@@ -547,6 +547,11 @@ export const NewGrievanceScreen: React.FC<NewGrievanceScreenProps> = ({
                 setErrorMessage(null)
               }
             }}
+            onSuggestLocality={(suggested) => {
+              if (!suggested.trim()) return
+              setLocality(suggested.trim().slice(0, 200))
+              if (invalidField === 'locality') setInvalidField(null)
+            }}
           />
 
           {selectedEntry ? (

@@ -7,9 +7,11 @@ import type { LocationAction, LocationState } from './location-types'
  */
 export const INITIAL_LOCATION_STATE: LocationState = {
   status: 'idle',
+  selectionOrigin: null,
   consentGranted: false,
   gpsOrigin: null,
   pinCoords: null,
+  selectedAddressLabel: null,
   accuracyMetres: null,
   lowAccuracy: false,
   capturedAt: null,
@@ -45,9 +47,11 @@ export function locationReducer(state: LocationState, action: LocationAction): L
       }
       return {
         status: 'pin_unconfirmed',
+        selectionOrigin: 'browser_gps',
         consentGranted: true,
         gpsOrigin: action.coords,
         pinCoords: action.coords,
+        selectedAddressLabel: null,
         accuracyMetres: action.accuracyMetres,
         lowAccuracy: action.lowAccuracy,
         capturedAt: action.capturedAt,
@@ -63,17 +67,38 @@ export function locationReducer(state: LocationState, action: LocationAction): L
         errorCode: action.errorCode,
       }
 
-    case 'MOVE_PIN': {
-      if (!state.consentGranted || !state.gpsOrigin) {
-        return state
-      }
+    case 'SELECT_GEOCODED_LOCATION':
       return {
-        ...state,
+        ...INITIAL_LOCATION_STATE,
         status: 'pin_unconfirmed',
+        selectionOrigin: 'geocoded_search',
+        consentGranted: false,
         pinCoords: action.coords,
-        pinAdjusted:
-          action.coords.lat !== state.gpsOrigin.lat || action.coords.lng !== state.gpsOrigin.lng,
+        selectedAddressLabel: action.displayAddress,
       }
+
+    case 'MOVE_PIN': {
+      if (state.consentGranted && state.gpsOrigin) {
+        return {
+          ...state,
+          status: 'pin_unconfirmed',
+          selectionOrigin: 'browser_gps',
+          pinCoords: action.coords,
+          pinAdjusted:
+            action.coords.lat !== state.gpsOrigin.lat || action.coords.lng !== state.gpsOrigin.lng,
+        }
+      }
+      if (state.selectionOrigin === 'geocoded_search' || state.selectionOrigin === 'manual_map_pin') {
+        return {
+          ...state,
+          status: 'pin_unconfirmed',
+          selectionOrigin: 'manual_map_pin',
+          consentGranted: false,
+          pinCoords: action.coords,
+          pinAdjusted: true,
+        }
+      }
+      return state
     }
 
     case 'RESET_PIN_TO_GPS': {
@@ -83,13 +108,17 @@ export function locationReducer(state: LocationState, action: LocationAction): L
       return {
         ...state,
         status: 'pin_unconfirmed',
+        selectionOrigin: 'browser_gps',
         pinCoords: state.gpsOrigin,
         pinAdjusted: false,
       }
     }
 
     case 'CONFIRM_PIN': {
-      if (!state.consentGranted || !state.pinCoords) {
+      if (!state.pinCoords) {
+        return state
+      }
+      if (state.selectionOrigin === 'browser_gps' && !state.consentGranted) {
         return state
       }
       return {

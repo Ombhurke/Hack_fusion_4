@@ -21,11 +21,15 @@ export type LocationCaptureStatus =
   | 'manual_fallback'
   | 'error'
 
+export type LocationSelectionOrigin = 'browser_gps' | 'geocoded_search' | 'manual_map_pin'
+
 export interface LocationState {
   status: LocationCaptureStatus
+  selectionOrigin: LocationSelectionOrigin | null
   consentGranted: boolean
   gpsOrigin: Coordinates | null
   pinCoords: Coordinates | null
+  selectedAddressLabel: string | null
   accuracyMetres: number | null
   lowAccuracy: boolean
   capturedAt: string | null
@@ -45,6 +49,7 @@ export type LocationAction =
       capturedAt: string
     }
   | { type: 'GPS_ERROR'; errorCode: GpsErrorCode }
+  | { type: 'SELECT_GEOCODED_LOCATION'; coords: Coordinates; displayAddress: string }
   | { type: 'MOVE_PIN'; coords: Coordinates }
   | { type: 'RESET_PIN_TO_GPS' }
   | { type: 'CONFIRM_PIN' }

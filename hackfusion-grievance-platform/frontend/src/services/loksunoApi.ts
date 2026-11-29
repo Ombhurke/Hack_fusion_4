@@ -13,7 +13,9 @@ import type {
   RadiusSearchResponse,
   AreaSearchResponse,
   AreaShapeKind,
+  ForwardGeocodeResponse,
   GeoJsonPolygonGeometry,
+  ReverseGeocodeResponse,
 } from '../types/citizen'
 import { getCurrentAccessToken } from './authService'
 
@@ -200,4 +202,30 @@ export async function fetchCitizenGrievancesByArea(options: {
       page_size: options.pageSize ?? 10,
     }),
   })
+}
+
+export async function forwardGeocodeAddress(options: {
+  query: string
+  language: LanguageCode
+  limit?: number
+}): Promise<ForwardGeocodeResponse> {
+  const params = new URLSearchParams({
+    q: options.query,
+    language: options.language,
+    limit: String(options.limit ?? 5),
+  })
+  return apiRequest<ForwardGeocodeResponse>(`/api/v1/geocoding/search?${params.toString()}`)
+}
+
+export async function reverseGeocodeCoordinates(options: {
+  latitude: number
+  longitude: number
+  language: LanguageCode
+}): Promise<ReverseGeocodeResponse> {
+  const params = new URLSearchParams({
+    latitude: options.latitude.toFixed(6),
+    longitude: options.longitude.toFixed(6),
+    language: options.language,
+  })
+  return apiRequest<ReverseGeocodeResponse>(`/api/v1/geocoding/reverse?${params.toString()}`)
 }
