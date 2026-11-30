@@ -1365,5 +1365,27 @@
     "unassignedLabel": "Unassigned",
     "currentBadge": "Current",
     "emptyHistory": "No prior assignments recorded."
+  },
+  "internalNotes": {
+    "heading": "Internal officer notes",
+    "staffOnlyBadge": "Hidden from citizen",
+    "migrationNotice": "O12 internal notes table is awaiting migration approval.",
+    "loadError": "Unable to load internal notes.",
+    "submitError": "Unable to save internal note.",
+    "savedMessage": "Internal staff note saved.",
+    "noteTypeLabel": "Note category",
+    "noteBodyLabel": "Internal note",
+    "noteBodyPlaceholder": "Record field findings or supervisor coordination notes (staff-only)...",
+    "submitting": "Saving...",
+    "submitAction": "Add internal note",
+    "loading": "Loading internal notes...",
+    "listLabel": "Staff-only internal notes",
+    "empty": "No internal staff notes recorded yet.",
+    "types": {
+      "INVESTIGATION": "Field investigation",
+      "SUPERVISOR_GUIDANCE": "Supervisor guidance",
+      "ESCALATION": "Escalation context",
+      "HANDOFF": "Shift handoff"
+    }
   }
 }
