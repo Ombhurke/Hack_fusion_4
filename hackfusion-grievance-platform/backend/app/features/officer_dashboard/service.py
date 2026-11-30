@@ -38,8 +38,8 @@ def resolve_staff_scopes(conn: Connection[Any], user_id: uuid.UUID) -> list[Staf
                 sa.id,
                 sa.role,
                 sa.department_id,
-                d.code,
-                d.name,
+                d.source_department_id,
+                d.department_name,
                 sa.jurisdiction_id,
                 j.name,
                 sa.is_active
@@ -155,7 +155,10 @@ def list_assigned_cases(
 
         if search_query and search_query.strip():
             like_value = f"%{search_query.strip()}%"
-            clauses.append("(g.tracking_ref ILIKE %s OR g.title ILIKE %s OR g.locality ILIKE %s)")
+            clauses.append(
+                "(g.tracking_ref ILIKE %s OR g.title ILIKE %s "
+                "OR COALESCE(g.broad_locality, '') ILIKE %s)"
+            )
             params.extend([like_value, like_value, like_value])
 
         where_sql = " AND ".join(clauses)
@@ -175,19 +178,19 @@ def list_assigned_cases(
                     g.title,
                     g.status,
                     g.priority,
-                    c.name,
+                    c.category_name,
                     g.department_id,
-                    d.name,
+                    d.department_name,
                     g.jurisdiction_id,
-                    j.name,
-                    g.locality,
+                    COALESCE(j.name, g.broad_taluka),
+                    COALESCE(g.broad_locality, ''),
                     g.is_sensitive,
                     g.identity_hiding,
                     g.sla_due_at,
                     g.critical_ack_due_at,
                     g.updated_at
                 FROM app.grievances g
-                JOIN app.categories c ON c.id = g.category_id
+                JOIN app.category_master c ON c.category_id = g.category_id
                 LEFT JOIN app.departments d ON d.id = g.department_id
                 LEFT JOIN app.jurisdictions j ON j.id = g.jurisdiction_id
                 WHERE {where_sql}
@@ -247,18 +250,18 @@ def get_officer_grievance_detail(
                     g.id,
                     g.tracking_ref,
                     g.title,
-                    g.description,
+                    g.public_summary,
                     g.status,
                     g.priority,
                     g.version,
                     g.category_id,
-                    c.name,
+                    c.category_name,
                     c.subcategory,
                     g.department_id,
-                    d.name,
+                    d.department_name,
                     g.jurisdiction_id,
-                    j.name,
-                    g.locality,
+                    COALESCE(j.name, g.broad_taluka),
+                    COALESCE(g.broad_locality, ''),
                     g.assigned_officer_id,
                     g.is_sensitive,
                     g.identity_hiding,
@@ -269,7 +272,7 @@ def get_officer_grievance_detail(
                     g.resolved_at,
                     g.closed_at
                 FROM app.grievances g
-                JOIN app.categories c ON c.id = g.category_id
+                JOIN app.category_master c ON c.category_id = g.category_id
                 LEFT JOIN app.departments d ON d.id = g.department_id
                 LEFT JOIN app.jurisdictions j ON j.id = g.jurisdiction_id
                 WHERE {where_clause}
@@ -291,7 +294,7 @@ def get_officer_grievance_detail(
             with conn.cursor() as cur:
                 cur.execute(
                     """
-                    SELECT exact_address, landmark, contact_phone
+                    SELECT raw_complaint_text, reporter_display_name, reporter_contact_hint
                     FROM app.grievance_private_details
                     WHERE grievance_id = %s
                     """,
@@ -300,9 +303,9 @@ def get_officer_grievance_detail(
                 priv_row = cur.fetchone()
             if priv_row is not None:
                 private_details = OfficerPrivateDetailsProjection(
-                    exact_address=priv_row[0],
-                    landmark=priv_row[1],
-                    contact_phone=priv_row[2],
+                    raw_complaint_text=priv_row[0],
+                    reporter_display_name=priv_row[1],
+                    reporter_contact_hint=priv_row[2],
                 )
 
     return OfficerGrievanceDetailResponse(

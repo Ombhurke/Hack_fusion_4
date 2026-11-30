@@ -184,7 +184,7 @@ def test_o1_sensitive_identity_hiding_redacts_private_details() -> None:
     """When identity_hiding=True, private details remain withheld even if assigned."""
     actor_id = uuid.uuid4()
     grievance_id = uuid.uuid4()
-    cat_id = uuid.uuid4()
+    cat_id = "CAT-SOC-01"
     dept_id = uuid.uuid4()
     taluka_id = uuid.uuid4()
     now = datetime.now(UTC)

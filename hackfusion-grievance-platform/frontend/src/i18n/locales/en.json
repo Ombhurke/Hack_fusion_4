@@ -232,30 +232,30 @@
     "MEDIUM": "Medium",
     "LOW": "Low"
   },
-  "officerDashboard": {
-    "workspaceEyebrow": "Staff Operations",
-    "title": "Officer Workspace",
-    "metricsLabel": "Assigned workload metrics",
-    "openAssignedCount": "Open assigned",
-    "overdueAssignedCount": "SLA overdue",
-    "scopeListLabel": "Authorized department and taluka scopes",
-    "allDepartments": "All departments",
-    "searchLabel": "Search assigned cases",
-    "searchPlaceholder": "Tracking ref, title, or locality",
-    "statusFilterLabel": "Filter by status",
-    "allStatuses": "All statuses",
-    "loadingCases": "Loading assigned cases...",
-    "emptyCases": "No assigned grievances match the selected filters.",
-    "casesListLabel": "Assigned grievances",
-    "dueAtPrefix": "SLA due",
-    "openCaseAction": "Open case",
-    "forbiddenTitle": "Staff access required",
-    "forbiddenMessage": "This workspace is restricted to active officers and supervisors.",
-    "loadError": "Unable to load the officer workspace.",
-    "role": {
-      "officer": "Department Officer",
-      "supervisor": "Supervisor",
-      "admin": "Administrator"
+  "supervisorReview": {
+    "eyebrow": "Supervisor Governance",
+    "heading": "Supervisor review & approval queue",
+    "filterLabel": "Queue view",
+    "forbiddenMessage": "Supervisor or administrator role assignment is required.",
+    "loadError": "Unable to load supervisor review queue.",
+    "noteRequiredError": "Enter a decision rationale of at least 5 characters.",
+    "decisionError": "Unable to record supervisor decision.",
+    "decisionSuccess": "Decision recorded for {ref}: status is now {status}.",
+    "loading": "Loading review queue...",
+    "empty": "No non-sensitive cases currently require supervisor review.",
+    "queueListLabel": "Supervisor review queue cases",
+    "reviewCaseAction": "Review case",
+    "decisionPanelTitle": "Review decision for {ref}",
+    "decisionNoteLabel": "Decision rationale",
+    "decisionNotePlaceholder": "Summarize inspection evidence or rework instructions...",
+    "approveAction": "Approve resolution",
+    "returnAction": "Return to officer",
+    "closeAction": "Close case",
+    "filters": {
+      "pending_review": "Pending resolution sign-off",
+      "reopened": "Reopened disputes",
+      "escalated": "Overdue SLA escalations",
+      "all": "All supervisor review items"
     }
   }
 }

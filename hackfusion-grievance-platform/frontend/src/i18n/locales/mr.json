@@ -232,30 +232,30 @@
     "MEDIUM": "मध्यम",
     "LOW": "कमी"
   },
-  "officerDashboard": {
-    "workspaceEyebrow": "अधिकारी कार्यक्षेत्र",
-    "title": "अधिकारी डॅशबोर्ड",
-    "metricsLabel": "नेमलेल्या कामाची आकडेवारी",
-    "openAssignedCount": "प्रलंबित नेमलेल्या",
-    "overdueAssignedCount": "SLA मुदत संपलेल्या",
-    "scopeListLabel": "अधिकृत विभाग आणि तालुका कार्यक्षेत्र",
-    "allDepartments": "सर्व विभाग",
-    "searchLabel": "नेमलेल्या तक्रारी शोधा",
-    "searchPlaceholder": "ट्रॅकिंग क्रमांक, शीर्षक किंवा परिसर",
-    "statusFilterLabel": "स्थितीनुसार फिल्टर करा",
-    "allStatuses": "सर्व स्थिती",
-    "loadingCases": "नेमलेल्या तक्रारी लोड होत आहेत...",
-    "emptyCases": "निवडलेल्या फिल्टरनुसार कोणतीही तक्रार आढळली नाही.",
-    "casesListLabel": "नेमलेल्या तक्रारी",
-    "dueAtPrefix": "SLA मुदत",
-    "openCaseAction": "प्रकरण उघडा",
-    "forbiddenTitle": "अधिकारी प्रवेश आवश्यक",
-    "forbiddenMessage": "हे कार्यक्षेत्र केवळ सक्रिय अधिकारी आणि पर्यवेक्षकांसाठी आहे.",
-    "loadError": "अधिकारी कार्यक्षेत्र लोड करता आले नाही.",
-    "role": {
-      "officer": "विभाग अधिकारी",
-      "supervisor": "पर्यवेक्षक",
-      "admin": "प्रशासक"
+  "supervisorReview": {
+    "eyebrow": "पर्यवेक्षक नियंत्रण",
+    "heading": "पर्यवेक्षक पुनरावलोकन आणि मंजुरी रांग",
+    "filterLabel": "रांग प्रकार",
+    "forbiddenMessage": "पर्यवेक्षक किंवा प्रशासक भूमिका आवश्यक आहे.",
+    "loadError": "पर्यवेक्षक पुनरावलोकन रांग लोड करता आली नाही.",
+    "noteRequiredError": "कृपया किमान 5 अक्षरांचे निर्णयाचे कारण नमूद करा.",
+    "decisionError": "पर्यवेक्षक निर्णय नोंदवता आला नाही.",
+    "decisionSuccess": "{ref} साठी निर्णय नोंदवला: नवीन स्थिती {status}.",
+    "loading": "पुनरावलोकन रांग लोड होत आहे...",
+    "empty": "सध्या कोणत्याही तक्रारीस पर्यवेक्षक पुनरावलोकन आवश्यक नाही.",
+    "queueListLabel": "पर्यवेक्षक पुनरावलोकन तक्रारी",
+    "reviewCaseAction": "पुनरावलोकन करा",
+    "decisionPanelTitle": "{ref} साठी निर्णय",
+    "decisionNoteLabel": "निर्णयाचे कारण",
+    "decisionNotePlaceholder": "तपासणी पुरावा किंवा पुनर्कामाच्या सूचना लिहा...",
+    "approveAction": "निवारण मंजूर करा",
+    "returnAction": "अधिकाऱ्याकडे परत पाठवा",
+    "closeAction": "तक्रार बंद करा",
+    "filters": {
+      "pending_review": "निवारण मंजुरी प्रलंबित",
+      "reopened": "पुन्हा उघडलेल्या तक्रारी",
+      "escalated": "SLA मुदत संपलेल्या तक्रारी",
+      "all": "सर्व पुनरावलोकन तक्रारी"
     }
   }
 }
