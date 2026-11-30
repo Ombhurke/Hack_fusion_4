@@ -9,6 +9,8 @@ import type {
   LanguageCode,
 } from '../types/citizen'
 import type {
+  DepartmentPerformanceFilters,
+  DepartmentPerformanceResponse,
   OfficerQueueFilters,
   OfficerWorkQueueResponse,
   OfficerWorkloadFilters,
@@ -190,4 +192,31 @@ export async function fetchOfficerWorkload(
   if (filters.sort) qs.set('sort', filters.sort)
 
   return apiRequest<OfficerWorkloadResponse>(`/api/v1/officer/workload?${qs.toString()}`)
+}
+
+export async function fetchDepartmentPerformance(
+  filters: DepartmentPerformanceFilters = {},
+): Promise<DepartmentPerformanceResponse> {
+  const qs = new URLSearchParams()
+  if (filters.date_from) qs.set('date_from', filters.date_from)
+  if (filters.date_to) qs.set('date_to', filters.date_to)
+  if (filters.department_ids) {
+    for (const deptId of filters.department_ids) {
+      if (deptId) qs.append('department_ids', deptId)
+    }
+  }
+  if (filters.metrics) {
+    for (const metric of filters.metrics) {
+      if (metric) qs.append('metrics', metric)
+    }
+  }
+  if (filters.category) qs.set('category', filters.category)
+  if (filters.jurisdiction_id) qs.set('jurisdiction_id', filters.jurisdiction_id)
+
+  const query = qs.toString()
+  return apiRequest<DepartmentPerformanceResponse>(
+    query
+      ? `/api/v1/officer/analytics/department-performance?${query}`
+      : '/api/v1/officer/analytics/department-performance',
+  )
 }

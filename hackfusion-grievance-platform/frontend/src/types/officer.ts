@@ -214,3 +214,144 @@ export interface OfficerWorkloadResponse {
   metric_definitions: Record<string, string>
   data_availability: WorkloadDataAvailability
 }
+
+export type PerformanceMetricId =
+  | 'total_intake'
+  | 'active_backlog'
+  | 'unassigned_backlog'
+  | 'resolved_or_closed_count'
+  | 'resolution_rate_pct'
+  | 'median_resolution_hours'
+  | 'avg_resolution_hours'
+  | 'p90_resolution_hours'
+  | 'sla_compliance_rate_pct'
+
+export type PerformanceSortOption =
+  | 'department_name'
+  | 'total_intake'
+  | 'active_backlog'
+  | 'resolution_rate_pct'
+  | 'median_resolution_hours'
+
+export interface SuppressedCountBucket {
+  key: string
+  label: string
+  count: number | null
+  suppressed: boolean
+}
+
+export interface SlaMetricSlot {
+  metric_id: string
+  label: string
+  status: 'unavailable' | 'available'
+  value: number | null
+  reason: string
+  dependency: string
+}
+
+export interface DataQualitySummary {
+  missing_resolved_timestamp_count: number
+  invalid_timestamp_count: number
+  missing_jurisdiction_count: number
+  reopened_count: number
+  p90_sample_size: number
+  warnings: string[]
+}
+
+export interface DepartmentPerformanceMetrics {
+  department_id: string
+  department_code: string
+  department_name: string
+  data_provenance: 'LIVE_OPERATIONAL'
+  total_intake: number
+  active_backlog: number
+  assigned_active_count: number
+  unassigned_backlog: number
+  resolved_only_count: number
+  closed_count: number
+  resolved_or_closed_count: number
+  reopened_count: number
+  resolution_rate_pct: number | null
+  avg_resolution_hours: number | null
+  median_resolution_hours: number | null
+  p90_resolution_hours: number | null
+  overdue_timestamp_count: number
+  priority_backlog: PriorityCountsSummary
+  category_distribution: SuppressedCountBucket[]
+  jurisdiction_backlog: SuppressedCountBucket[]
+  sla_compliance: SlaMetricSlot
+  sla_breach_count: SlaMetricSlot
+  data_quality: DataQualitySummary
+}
+
+export interface DepartmentPerformanceSummary {
+  data_provenance: 'LIVE_OPERATIONAL'
+  total_intake: number
+  active_backlog: number
+  assigned_active_count: number
+  unassigned_backlog: number
+  resolved_only_count: number
+  closed_count: number
+  resolved_or_closed_count: number
+  reopened_count: number
+  resolution_rate_pct: number | null
+  median_resolution_hours: number | null
+  overdue_timestamp_count: number
+  department_count: number
+}
+
+export interface SyntheticHistoricalDepartmentSummary {
+  department_id: string
+  department_code: string
+  department_name: string
+  data_provenance: 'SYNTHETIC_DEMO'
+  total_records: number
+  resolved_or_closed_count: number
+  active_count: number
+  avg_resolution_days: number | null
+}
+
+export interface MetricDefinitionInfo {
+  metric_id: string
+  label: string
+  definition: string
+  numerator: string
+  denominator: string
+  availability: 'live' | 'unavailable'
+  attribution_rule: string
+}
+
+export interface DepartmentPerformanceFilters {
+  date_from?: string
+  date_to?: string
+  department_ids?: string[]
+  metrics?: PerformanceMetricId[]
+  category?: string
+  jurisdiction_id?: string
+}
+
+export interface DepartmentPerformanceResponse {
+  generated_at: string
+  actor_user_id: string
+  actor_roles: string[]
+  can_compare_departments: boolean
+  department_attribution: 'current_department_assignment'
+  suppression_threshold: number
+  data_provenance: 'LIVE_OPERATIONAL'
+  summary: DepartmentPerformanceSummary
+  departments: DepartmentPerformanceMetrics[]
+  synthetic_historical: SyntheticHistoricalDepartmentSummary[]
+  metric_definitions: MetricDefinitionInfo[]
+  unavailable_metrics: SlaMetricSlot[]
+  data_quality_warnings: string[]
+  filter_options: OfficerQueueFilterOptions
+  applied_filters: {
+    date_from: string | null
+    date_to: string | null
+    department_ids: string[]
+    metrics: PerformanceMetricId[]
+    category: string | null
+    jurisdiction_id: string | null
+  }
+  is_empty: boolean
+}

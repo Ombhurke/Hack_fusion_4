@@ -5,6 +5,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from app.api.v1.citizen import router as citizen_router
 from app.api.v1.health import router as health_router
+from app.api.v1.officer_performance import router as officer_performance_router
 from app.api.v1.officer_queue import router as officer_queue_router
 from app.api.v1.officer_workload import router as officer_workload_router
 from app.core.config import Settings, get_settings
@@ -38,6 +39,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     application.include_router(citizen_router, prefix="/api/v1")
     application.include_router(officer_queue_router, prefix="/api/v1")
     application.include_router(officer_workload_router, prefix="/api/v1")
+    application.include_router(officer_performance_router, prefix="/api/v1")
 
     return application
 

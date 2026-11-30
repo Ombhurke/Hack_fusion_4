@@ -179,6 +179,12 @@ export const OfficerWorkloadDashboardContent: React.FC = () => {
               >
                 {t('officerWorkload.navTab')}
               </span>
+              <a
+                href="/officer/performance"
+                className="rounded px-2.5 py-1 text-xs font-medium text-slate-600 hover:text-slate-900"
+              >
+                {t('officerPerformance.navTab')}
+              </a>
             </div>
             <LanguageSelector compact />
             <AccessibilityDialog />

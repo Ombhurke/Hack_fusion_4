@@ -31,16 +31,30 @@ const PRIORITY_TIERS: PriorityLevel[] = ['CRITICAL', 'HIGH', 'MEDIUM', 'LOW']
 export type OfficerQueueViewMode = 'work_queue' | 'priority_queue'
 
 function buildInitialFilters(viewMode: OfficerQueueViewMode): OfficerQueueFilters {
+  const params =
+    typeof window !== 'undefined' ? new URLSearchParams(window.location.search) : null
+  const assignedParam = params?.get('assigned_scope')
+  const assignedScope: AssignmentFilterScope =
+    assignedParam === 'assigned_to_me' || assignedParam === 'unassigned' ? assignedParam : 'all'
+  const priorityParam = params?.get('priority')
+  const priority: PriorityLevel | '' =
+    priorityParam === 'CRITICAL' ||
+    priorityParam === 'HIGH' ||
+    priorityParam === 'MEDIUM' ||
+    priorityParam === 'LOW'
+      ? priorityParam
+      : ''
+
   return {
-    department_id: '',
-    status: '',
-    category: '',
-    subcategory: '',
-    jurisdiction_id: '',
-    assigned_scope: 'all',
-    priority: '',
-    date_from: '',
-    date_to: '',
+    department_id: params?.get('department_id') ?? '',
+    status: params?.get('status') ?? '',
+    category: params?.get('category') ?? '',
+    subcategory: params?.get('subcategory') ?? '',
+    jurisdiction_id: params?.get('jurisdiction_id') ?? '',
+    assigned_scope: assignedScope,
+    priority,
+    date_from: params?.get('date_from') ?? '',
+    date_to: params?.get('date_to') ?? '',
     search: '',
     sort: viewMode === 'priority_queue' ? 'priority_oldest' : 'newest',
     limit: PAGE_LIMIT,
@@ -262,6 +276,12 @@ export const OfficerWorkQueueContent: React.FC<OfficerWorkQueueContentProps> = (
                 className="rounded px-2.5 py-1 text-xs font-medium text-slate-600 hover:text-slate-900"
               >
                 {t('officerWorkload.navTab')}
+              </a>
+              <a
+                href="/officer/performance"
+                className="rounded px-2.5 py-1 text-xs font-medium text-slate-600 hover:text-slate-900"
+              >
+                {t('officerPerformance.navTab')}
               </a>
             </div>
             <LanguageSelector compact />
