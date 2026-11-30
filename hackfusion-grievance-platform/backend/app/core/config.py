@@ -68,6 +68,23 @@ class Settings(BaseSettings):
     evidence_signed_url_ttl_seconds: int = 60
     evidence_max_files_per_grievance: int = 5
 
+    # G6/G7 Geographical Heatmap & Area Drawing configuration
+    heatmap_min_cell_threshold: int = 2
+    heatmap_grid_size_deg: float = 0.005
+    cross_citizen_heatmap_enabled: bool = False
+    area_search_max_vertices: int = 100
+    area_search_max_area_sq_km: float = 250.0
+
+    # I2 Geocoding provider abstraction & Nominatim usage-policy controls
+    geocoding_provider: str = "nominatim"
+    geocoding_nominatim_base_url: str = "https://nominatim.openstreetmap.org"
+    geocoding_user_agent: str = "LokSuno-Citizen-Portal/1.0 (+https://github.com/Ombhurke/Hack_fusion_4)"
+    geocoding_contact_email: str = "grievance-ops@loksuno.example"
+    geocoding_timeout_seconds: float = 8.0
+    geocoding_min_interval_seconds: float = 1.0
+    geocoding_cache_ttl_seconds: int = 86400
+    geocoding_cache_max_entries: int = 512
+
     @field_validator("cors_origins", mode="before")
     @classmethod
     def _parse_cors_origins(cls, value: Any) -> list[str]:

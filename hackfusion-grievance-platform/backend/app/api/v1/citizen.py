@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import uuid
+from typing import Literal
 
 from fastapi import APIRouter, Depends, File, HTTPException, Query, Response, UploadFile, status
 
@@ -11,15 +12,23 @@ from app.core.config import Settings, get_settings
 from app.features.audit.schemas import AuditEventInput
 from app.features.audit.service import record_citizen_audit_event
 from app.schemas.citizen import (
+    ALLOWED_RADIUS_SEARCH_PRESETS,
+    AreaSearchRequest,
+    AreaSearchResponse,
     CategoryMasterItem,
+    CitizenHeatmapResponse,
+    CitizenMapLayersResponse,
     CitizenProfileResponse,
     CreateGrievanceRequest,
     EvidenceSignedUrlResponse,
+    ForwardGeocodeResponse,
     GrievanceAttachmentItem,
     GrievanceDetailResponse,
     GrievanceFilterGroup,
     GrievanceListResponse,
     JurisdictionItem,
+    RadiusSearchResponse,
+    ReverseGeocodeResponse,
     UpdateCitizenProfileRequest,
 )
 from app.schemas.communication import (
@@ -40,6 +49,7 @@ from app.services import (
     communication_service,
     evidence_service,
     feedback_dispute_service,
+    geocoding_service,
     receipt_service,
 )
 from app.services.evidence_service import StorageGateway, get_storage_gateway
@@ -174,7 +184,6 @@ def download_my_grievance_receipt(
     )
 
 
-<<<<<<< HEAD
 @router.get("/grievances/{grievance_id}/evidence", response_model=list[GrievanceAttachmentItem])
 def list_my_grievance_evidence(
     grievance_id: uuid.UUID,
@@ -272,7 +281,6 @@ def submit_my_grievance_resolution_feedback(
 
 
 @router.post(
-<<<<<<< HEAD
     "/grievances/{grievance_id}/evidence/{attachment_id}/signed-url",
     response_model=EvidenceSignedUrlResponse,
 )
@@ -364,4 +372,107 @@ def submit_my_grievance_dispute(
     """Submit a resolution dispute review request (does not directly change status)."""
     return feedback_dispute_service.submit_resolution_dispute(
         citizen, ref_or_id, payload, settings=settings
+    )
+
+
+@router.get("/map/layers", response_model=CitizenMapLayersResponse)
+def read_citizen_map_layers(
+    citizen: AuthenticatedCitizen = Depends(get_current_citizen),
+    settings: Settings = Depends(get_settings),
+) -> CitizenMapLayersResponse:
+    """Return privacy-scoped grievance markers and verified administrative layers."""
+    return citizen_service.get_citizen_map_layers(citizen, settings)
+
+
+@router.get("/map/heatmap", response_model=CitizenHeatmapResponse)
+def read_citizen_heatmap(
+    category_id: str | None = Query(default=None, max_length=32),
+    zoom: int | None = Query(default=None, ge=1, le=20),
+    citizen: AuthenticatedCitizen = Depends(get_current_citizen),
+    settings: Settings = Depends(get_settings),
+) -> CitizenHeatmapResponse:
+    """Return server-aggregated density cells for citizen-owned non-sensitive cases."""
+    return citizen_service.get_citizen_heatmap(
+        citizen,
+        settings,
+        category_id=category_id,
+        zoom=zoom,
+    )
+
+
+@router.get("/map/radius-search", response_model=RadiusSearchResponse)
+def search_citizen_grievances_by_radius(
+    latitude: float = Query(..., ge=-90.0, le=90.0, allow_inf_nan=False),
+    longitude: float = Query(..., ge=-180.0, le=180.0, allow_inf_nan=False),
+    radius_metres: int = Query(default=1000, ge=250, le=5000),
+    page: int = Query(default=1, ge=1, le=100),
+    page_size: int = Query(default=20, ge=1, le=50),
+    citizen: AuthenticatedCitizen = Depends(get_current_citizen),
+    settings: Settings = Depends(get_settings),
+) -> RadiusSearchResponse:
+    """Search only the authenticated citizen's own GPS-confirmed grievances within radius."""
+    if radius_metres not in ALLOWED_RADIUS_SEARCH_PRESETS:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail=(
+                "Search radius must be one of the approved presets: "
+                "250, 500, 1000, 2000, or 5000 metres."
+            ),
+        )
+    return citizen_service.search_citizen_grievances_within_radius(
+        citizen,
+        settings,
+        latitude=latitude,
+        longitude=longitude,
+        radius_metres=radius_metres,
+        page=page,
+        page_size=page_size,
+    )
+
+
+@router.post("/map/area-search", response_model=AreaSearchResponse)
+def search_citizen_grievances_by_area(
+    payload: AreaSearchRequest,
+    citizen: AuthenticatedCitizen = Depends(get_current_citizen),
+    settings: Settings = Depends(get_settings),
+) -> AreaSearchResponse:
+    """Search only the authenticated citizen's own GPS-confirmed grievances inside a drawn area."""
+    return citizen_service.search_citizen_grievances_within_area(
+        citizen,
+        payload,
+        settings,
+    )
+
+
+@router.get("/geocoding/search", response_model=ForwardGeocodeResponse)
+def forward_geocode_location(
+    q: str = Query(..., min_length=3, max_length=160),
+    limit: int = Query(default=5, ge=1, le=8),
+    language: Literal["en", "hi", "mr"] = Query(default="en"),
+    _citizen: AuthenticatedCitizen = Depends(get_current_citizen),
+    settings: Settings = Depends(get_settings),
+) -> ForwardGeocodeResponse:
+    """Resolve an explicitly submitted street, locality, or landmark query to normalized coords."""
+    return geocoding_service.forward_geocode_address(
+        q,
+        settings,
+        limit=limit,
+        language=language,
+    )
+
+
+@router.get("/geocoding/reverse", response_model=ReverseGeocodeResponse)
+def reverse_geocode_location(
+    latitude: float = Query(..., ge=-90.0, le=90.0, allow_inf_nan=False),
+    longitude: float = Query(..., ge=-180.0, le=180.0, allow_inf_nan=False),
+    language: Literal["en", "hi", "mr"] = Query(default="en"),
+    _citizen: AuthenticatedCitizen = Depends(get_current_citizen),
+    settings: Settings = Depends(get_settings),
+) -> ReverseGeocodeResponse:
+    """Resolve a confirmed coordinate pair to an approximate readable address suggestion."""
+    return geocoding_service.reverse_geocode_coordinates(
+        latitude,
+        longitude,
+        settings,
+        language=language,
     )

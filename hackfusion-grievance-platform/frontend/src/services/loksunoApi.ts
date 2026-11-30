@@ -1,5 +1,7 @@
 import type {
   CategoryMasterItem,
+  CitizenHeatmapResponse,
+  CitizenMapLayersResponse,
   CitizenMessageKind,
   CitizenProfile,
   ConversationPageResponse,
@@ -16,9 +18,16 @@ import type {
   GrievanceMessageItem,
   JurisdictionItem,
   LanguageCode,
+  AreaSearchResponse,
+  AreaShapeKind,
+  ForwardGeocodeResponse,
+  GeoJsonPolygonGeometry,
   MarkMessageReadResponse,
+  RadiusPresetMetres,
+  RadiusSearchResponse,
   ResolutionFeedbackItem,
   ResolutionFeedbackOverviewResponse,
+  ReverseGeocodeResponse,
 } from '../types/citizen'
 import { getCurrentAccessToken } from './authService'
 
@@ -351,3 +360,83 @@ export async function syncFieldCaptureItem(
     body: JSON.stringify(payload),
   })
 }
+
+export async function fetchCitizenMapLayers(): Promise<CitizenMapLayersResponse> {
+  return apiRequest<CitizenMapLayersResponse>('/api/v1/map/layers')
+}
+
+export async function fetchCitizenHeatmap(options?: {
+  categoryId?: string | null
+  zoom?: number
+}): Promise<CitizenHeatmapResponse> {
+  const params = new URLSearchParams()
+  if (options?.categoryId) {
+    params.set('category_id', options.categoryId)
+  }
+  if (typeof options?.zoom === 'number' && Number.isFinite(options.zoom)) {
+    params.set('zoom', String(Math.round(options.zoom)))
+  }
+  const qs = params.toString()
+  return apiRequest<CitizenHeatmapResponse>(`/api/v1/map/heatmap${qs ? `?${qs}` : ''}`)
+}
+
+export async function fetchCitizenGrievancesByRadius(options: {
+  latitude: number
+  longitude: number
+  radiusMetres: RadiusPresetMetres
+  page?: number
+  pageSize?: number
+}): Promise<RadiusSearchResponse> {
+  const params = new URLSearchParams({
+    latitude: options.latitude.toFixed(6),
+    longitude: options.longitude.toFixed(6),
+    radius_metres: String(options.radiusMetres),
+    page: String(options.page ?? 1),
+    page_size: String(options.pageSize ?? 10),
+  })
+  return apiRequest<RadiusSearchResponse>(`/api/v1/map/radius-search?${params.toString()}`)
+}
+
+export async function fetchCitizenGrievancesByArea(options: {
+  geometry: GeoJsonPolygonGeometry
+  shapeKind: AreaShapeKind
+  page?: number
+  pageSize?: number
+}): Promise<AreaSearchResponse> {
+  return apiRequest<AreaSearchResponse>('/api/v1/map/area-search', {
+    method: 'POST',
+    body: JSON.stringify({
+      geometry: options.geometry,
+      shape_kind: options.shapeKind,
+      page: options.page ?? 1,
+      page_size: options.pageSize ?? 10,
+    }),
+  })
+}
+
+export async function forwardGeocodeAddress(options: {
+  query: string
+  language: LanguageCode
+  limit?: number
+}): Promise<ForwardGeocodeResponse> {
+  const params = new URLSearchParams({
+    q: options.query,
+    language: options.language,
+    limit: String(options.limit ?? 5),
+  })
+  return apiRequest<ForwardGeocodeResponse>(`/api/v1/geocoding/search?${params.toString()}`)
+}
+
+export async function reverseGeocodeCoordinates(options: {
+  latitude: number
+  longitude: number
+  language: LanguageCode
+}): Promise<ReverseGeocodeResponse> {
+  const params = new URLSearchParams({
+    latitude: options.latitude.toFixed(6),
+    longitude: options.longitude.toFixed(6),
+    language: options.language,
+  })
+  return apiRequest<ReverseGeocodeResponse>(`/api/v1/geocoding/reverse?${params.toString()}`)
+}
+>>>>>>> origin/feat/I8-verified-map-data

@@ -3,6 +3,7 @@ import {
   EvidenceAttachmentSection,
   type StagedEvidenceItem,
 } from '../../components/EvidenceAttachmentSection'
+import { LocationPicker } from '../../components/LocationPicker'
 import {
   MAX_EVIDENCE_FILES_PER_GRIEVANCE,
   validateClientEvidenceFile,
@@ -26,6 +27,8 @@ import type {
   GrievanceDetail,
   JurisdictionItem,
 } from '../../types/citizen'
+import { buildGrievanceLocationSubmission } from '../location/location-service'
+import { useBrowserGeolocation } from '../location/useBrowserGeolocation'
 import {
   OfflineDraftBanner,
   useOfflineDraft,
@@ -54,6 +57,7 @@ type ValidationField =
   | 'description'
   | 'taluka'
   | 'locality'
+  | 'locationPin'
   | 'confirm'
   | null
 
@@ -80,6 +84,7 @@ export const NewGrievanceScreen: React.FC<NewGrievanceScreenProps> = ({
   const [isSubmitting, setIsSubmitting] = useState(false)
   const [errorMessage, setErrorMessage] = useState<string | null>(null)
   const [invalidField, setInvalidField] = useState<ValidationField>(null)
+<<<<<<< HEAD
   const [stagedEvidence, setStagedEvidence] = useState<StagedEvidenceItem[]>([])
   const [evidenceValidationMsg, setEvidenceValidationMsg] = useState<string | null>(null)
   const [draftAnnouncement, setDraftAnnouncement] = useState('')
@@ -185,12 +190,15 @@ export const NewGrievanceScreen: React.FC<NewGrievanceScreenProps> = ({
     setDraftAnnouncement(t('offlineDraft.discardedAnnouncement'))
   }
 
+  const geolocation = useBrowserGeolocation()
+
   const titleRef = useRef<HTMLInputElement | null>(null)
   const categoryRef = useRef<HTMLSelectElement | null>(null)
   const subcategoryRef = useRef<HTMLSelectElement | null>(null)
   const descriptionRef = useRef<HTMLTextAreaElement | null>(null)
   const talukaRef = useRef<HTMLSelectElement | null>(null)
   const localityRef = useRef<HTMLInputElement | null>(null)
+  const locationConfirmRef = useRef<HTMLButtonElement | null>(null)
   const confirmRef = useRef<HTMLInputElement | null>(null)
 
   const titleId = useId()
@@ -299,12 +307,20 @@ export const NewGrievanceScreen: React.FC<NewGrievanceScreenProps> = ({
       localityRef.current?.focus()
       return
     }
+    if (geolocation.state.status === 'pin_unconfirmed') {
+      setErrorMessage(t('newGrievance.validationConfirmPin'))
+      setInvalidField('locationPin')
+      locationConfirmRef.current?.focus()
+      return
+    }
     if (!confirmedRouting) {
       setErrorMessage(t('newGrievance.validationConfirm'))
       setInvalidField('confirm')
       confirmRef.current?.focus()
       return
     }
+
+    const locationPayload = buildGrievanceLocationSubmission(geolocation.state)
 
     setIsSubmitting(true)
     try {
@@ -315,6 +331,7 @@ export const NewGrievanceScreen: React.FC<NewGrievanceScreenProps> = ({
         description: cleanDesc,
         jurisdiction_id: jurisdictionId,
         locality: cleanLocality,
+        ...(locationPayload ? { location: locationPayload } : {}),
       })
       submittedRef.current = true
       await clearDraft()
@@ -773,6 +790,24 @@ export const NewGrievanceScreen: React.FC<NewGrievanceScreenProps> = ({
               />
             </div>
           </div>
+
+          <LocationPicker
+            ref={locationConfirmRef}
+            geolocation={geolocation}
+            categories={categories}
+            validationError={invalidField === 'locationPin' ? errorMessage : null}
+            onClearValidation={() => {
+              if (invalidField === 'locationPin') {
+                setInvalidField(null)
+                setErrorMessage(null)
+              }
+            }}
+            onSuggestLocality={(suggested) => {
+              if (!suggested.trim()) return
+              setLocality(suggested.trim().slice(0, 200))
+              if (invalidField === 'locality') setInvalidField(null)
+            }}
+          />
 
           <EvidenceAttachmentSection
             mode="staging"

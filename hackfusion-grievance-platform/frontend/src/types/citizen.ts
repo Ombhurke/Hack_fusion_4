@@ -1,3 +1,5 @@
+import type { GrievanceLocationSubmission } from '../features/location/location-types'
+
 export type LanguageCode = 'en' | 'hi' | 'mr'
 
 export type PortalRoute =
@@ -54,6 +56,16 @@ export interface CreateGrievancePayload {
   description: string
   jurisdiction_id: string
   locality: string
+  location?: GrievanceLocationSubmission | null
+}
+
+export interface GrievanceLocationDetail {
+  location_source: 'BROWSER_GPS_CONFIRMED' | 'LOCALITY_FALLBACK' | 'UNKNOWN'
+  latitude?: number | null
+  longitude?: number | null
+  accuracy_metres?: number | null
+  captured_at?: string | null
+  confirmed_by_citizen_at?: string | null
 }
 
 export interface GrievanceSummaryCounts {
@@ -143,6 +155,7 @@ export interface GrievanceDetail {
   updated_at: string
   status_history: GrievanceStatusHistoryItem[]
   attachments?: GrievanceAttachmentItem[]
+  location?: GrievanceLocationDetail | null
 }
 
 export type MessageSenderType = 'CITIZEN' | 'DEPARTMENT_OFFICER' | 'SYSTEM'
@@ -277,4 +290,158 @@ export interface FieldCaptureSyncResponse {
     reason: string
   } | null
   message: string
+}
+
+export interface MapGrievanceMarkerItem {
+  id: string
+  tracking_ref: string
+  title: string
+  category_id: string
+  category_name: string
+  canonical_status: string
+  status_label: string
+  latitude: number
+  longitude: number
+  accuracy_metres: number | null
+  created_at: string
+}
+
+export interface MapBoundaryFeatureItem {
+  id: string
+  code: string
+  name: string
+  geometry: {
+    type: string
+    coordinates: unknown
+  }
+}
+
+export interface MapLayerAvailabilityItem {
+  id:
+    | 'my_submitted_grievances'
+    | 'grievance_clusters'
+    | 'grievance_heatmap'
+    | 'shared_grievance_heatmap'
+    | 'taluka_boundaries'
+    | 'department_service_areas'
+  available: boolean
+  unavailable_reason: string | null
+  feature_count: number
+}
+
+export interface CitizenMapLayersResponse {
+  layers: MapLayerAvailabilityItem[]
+  my_grievances: MapGrievanceMarkerItem[]
+  taluka_boundaries: MapBoundaryFeatureItem[]
+  department_service_areas: MapBoundaryFeatureItem[]
+}
+
+export interface HeatmapCellItem {
+  cell_lat: number
+  cell_lng: number
+  count: number
+  intensity: number
+}
+
+export interface CitizenHeatmapResponse {
+  available: boolean
+  unavailable_reason: string | null
+  scope: 'citizen_own' | 'cross_citizen_restricted'
+  grid_size_deg: number
+  min_cell_threshold: number
+  total_eligible_records: number
+  suppressed_records: number
+  max_cell_count: number
+  cells: HeatmapCellItem[]
+  shared_heatmap_available: boolean
+  shared_heatmap_unavailable_reason: string
+}
+
+export const RADIUS_SEARCH_PRESETS = [250, 500, 1000, 2000, 5000] as const
+export type RadiusPresetMetres = (typeof RADIUS_SEARCH_PRESETS)[number]
+
+export interface RadiusSearchGrievanceItem {
+  id: string
+  tracking_ref: string
+  title: string
+  category_id: string
+  category_name: string
+  subcategory: string
+  canonical_status: string
+  status_label: string
+  created_at: string
+  distance_metres: number
+  latitude: number
+  longitude: number
+}
+
+export interface RadiusSearchResponse {
+  center_lat: number
+  center_lng: number
+  radius_metres: number
+  total_count: number
+  page: number
+  page_size: number
+  has_more: boolean
+  items: RadiusSearchGrievanceItem[]
+}
+
+export type AreaShapeKind = 'polygon' | 'rectangle'
+
+export interface GeoJsonPolygonGeometry {
+  type: 'Polygon'
+  coordinates: [number, number][][]
+}
+
+export interface AreaSearchGrievanceItem {
+  id: string
+  tracking_ref: string
+  title: string
+  category_id: string
+  category_name: string
+  subcategory: string
+  canonical_status: string
+  status_label: string
+  created_at: string
+  latitude: number
+  longitude: number
+}
+
+export interface AreaSearchResponse {
+  shape_kind: AreaShapeKind
+  vertex_count: number
+  area_sq_km: number
+  total_count: number
+  page: number
+  page_size: number
+  has_more: boolean
+  items: AreaSearchGrievanceItem[]
+}
+
+export interface GeocodingResultItem {
+  provider: string
+  display_address: string
+  locality_hint: string | null
+  latitude: number
+  longitude: number
+  bounding_box: number[] | null
+  place_type: string | null
+  importance: number | null
+}
+
+export interface ForwardGeocodeResponse {
+  provider: string
+  query: string
+  cached: boolean
+  results: GeocodingResultItem[]
+}
+
+export interface ReverseGeocodeResponse {
+  provider: string
+  latitude: number
+  longitude: number
+  cached: boolean
+  found: boolean
+  result: GeocodingResultItem | null
+  disclaimer: string
 }

@@ -17,6 +17,7 @@ dependencies = [
     "pydantic>=2.10.0,<3.0.0",
     "pydantic-settings>=2.6.0,<3.0.0",
     "python-multipart>=0.0.12,<1.0.0",
+    "shapely>=2.2.0,<3.0.0",
     "sqlalchemy>=2.0.36,<3.0.0",
     "uharfbuzz>=0.57.0,<1.0.0",
     "uvicorn[standard]>=0.32.0,<1.0.0",

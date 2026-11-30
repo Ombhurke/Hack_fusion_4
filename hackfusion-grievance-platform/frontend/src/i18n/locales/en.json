@@ -169,7 +169,158 @@
     "localityPlaceholder": "Ward, colony, village, or area",
     "confirmRoutingPrompt": "I confirm submitting this grievance under {category} for routing to {department}.",
     "submitting": "Submitting grievance...",
-    "submit": "Submit Grievance"
+    "submit": "Submit Grievance",
+    "locationSectionHeading": "Incident Location Pin (Optional GPS)",
+    "locationSectionIntro": "Sharing the GPS point helps field staff find the exact spot faster. If GPS is unavailable or declined, your selected taluka and locality above are sufficient.",
+    "useCurrentLocation": "Use my current location",
+    "continueManualArea": "Continue with manual area selection",
+    "consentHeading": "Location Permission & Consent",
+    "consentBody": "With your permission, LokSuno will read your device location once for this grievance incident only (no background tracking) and let you adjust the pin on the map before submitting.",
+    "allowDetectLocation": "Allow & detect location",
+    "cancelUseManual": "Cancel — use manual area instead",
+    "locating": "Detecting your current location...",
+    "mapRegionAriaLabel": "Interactive grievance location map",
+    "mapHelper": "Drag the pin or click anywhere on the map to adjust the grievance location, then confirm below.",
+    "pinUnconfirmedBadge": "Pin awaiting confirmation",
+    "pinConfirmedBadge": "Location confirmed",
+    "coordinatesLabel": "Selected coordinates (WGS84)",
+    "accuracyLabel": "Detected GPS accuracy: about ± {metres} m (approximate)",
+    "accuracyUnavailable": "GPS accuracy radius was not reported by your browser.",
+    "lowAccuracyWarning": "Your device reported low GPS accuracy (more than 100 m). Please zoom in and drag or click the map to place the pin at the actual incident spot.",
+    "pinAdjustedNote": "Pin adjusted on map from the original GPS reading.",
+    "confirmLocationButton": "Confirm grievance location",
+    "resetToGpsButton": "Reset pin to GPS reading",
+    "redetectGpsButton": "Re-detect GPS",
+    "removePinUseManualButton": "Remove pin & use manual area",
+    "manualFallbackNote": "Continuing with manual taluka and locality selection only. Precise GPS coordinates are optional and will not be attached.",
+    "validationConfirmPin": "Please confirm your map location pin or choose manual area selection before submitting.",
+    "tryAgain": "Try GPS again",
+    "geocoding": {
+      "searchHeading": "Or find a place by address / landmark",
+      "searchLabel": "Address, street, or landmark",
+      "searchPlaceholder": "e.g. Vazirabad Road, Nanded",
+      "searchButton": "Search address",
+      "searching": "Searching OpenStreetMap addresses...",
+      "resultsCount": "{count} matching place(s) found",
+      "selectOnMap": "Select on map",
+      "useLocalityButton": "Use in Locality / Area",
+      "noResults": "No matching locations found. Please refine the landmark name or use manual taluka and locality.",
+      "queryTooShort": "Enter at least 3 characters (without email or phone numbers) to search.",
+      "reverseButton": "Find nearby address",
+      "reversing": "Looking up nearby address...",
+      "reverseHeading": "Suggested nearby address (approximate)",
+      "reverseNotFound": "No readable street address found near this pin. Please review or type your locality manually.",
+      "reverseDisclaimer": "Reverse-geocoded suggestions come from OpenStreetMap and are approximate. Review or edit your Locality / Area field before submitting.",
+      "sourceSearchBadge": "Address search pin (approximate)",
+      "searchOriginNotice": "Searched coordinates preview your location on the map without false GPS claims. Coordinates saved to the database currently require explicit browser GPS consent unless a searched-address source migration is approved."
+    },
+    "errors": {
+      "PERMISSION_DENIED": "Location permission was denied. You can enable permission in your browser settings to try again, or continue with manual taluka and locality selection.",
+      "POSITION_UNAVAILABLE": "Your device could not determine a GPS position right now. Precise coordinates are optional — please continue with manual area selection.",
+      "TIMEOUT": "Location detection timed out. Precise coordinates are optional — you can try again or continue with manual area selection.",
+      "UNSUPPORTED": "This browser does not support GPS geolocation. Please use your selected taluka and locality above.",
+      "INSECURE_CONTEXT": "Browser location access requires a secure HTTPS connection (or localhost). Please continue with manual area selection.",
+      "PERMISSIONS_POLICY": "Location access is restricted by the site permissions policy. Please continue with manual area selection.",
+      "UNKNOWN": "Unable to read your location right now. Please continue with manual area selection."
+    },
+    "mapLayers": {
+      "toggleButton": "Map layers",
+      "activeCount": "{count} active",
+      "resetViewButton": "Reset map view",
+      "panelAriaLabel": "Configure geographic map layers",
+      "loading": "Checking layer availability...",
+      "loadError": "Could not load additional map overlays right now. Base map and your location pin still work normally.",
+      "categories": {
+        "base": "Base map",
+        "citizen_overlay": "Citizen grievance layers",
+        "administrative_overlay": "Administrative boundaries"
+      },
+      "badges": {
+        "active": "Active",
+        "unavailable": "Unavailable"
+      },
+      "featureCount": "{count} saved pins",
+      "talukaBoundaryCount": "{count} taluka boundaries",
+      "talukaPanel": {
+        "heading": "Individual taluka boundaries",
+        "showAll": "Show all",
+        "hideAll": "Hide all",
+        "zoomToSelected": "Zoom to visible boundaries",
+        "attributionNote": "Boundaries shown only from verified PostGIS geometry rows (secondary OpenStreetMap ODbL 1.0 reference when imported).",
+        "popupTitle": "Taluka boundary",
+        "codeLabel": "Code"
+      },
+      "sources": {
+        "osm": "Source: OpenStreetMap contributors",
+        "browserGps": "Source: Your current browser GPS selection",
+        "citizenRecords": "Source: Your submitted non-sensitive grievances",
+        "serverGridAggregation": "Source: Server-aggregated PostGIS spatial grid",
+        "sharedPolicyPending": "Source: Cross-citizen aggregation (policy pending)",
+        "jurisdictionsDb": "Source: Jurisdictions catalog",
+        "departmentsDb": "Source: Departments catalog"
+      },
+      "privacy": {
+        "noPiiTiles": "No citizen personal data sent to tile servers",
+        "localUntilSubmit": "Stored only after you confirm and submit",
+        "ownNonSensitiveOnly": "Restricted to your own non-sensitive cases",
+        "aggregatedOwnThreshold": "Server grid counts only; sensitive and low-density cells suppressed",
+        "crossCitizenRestricted": "Cross-citizen density blocked without public-disclosure policy",
+        "publicBoundaryOnly": "Verified administrative geometry only"
+      },
+      "unavailable": {
+        "noVerifiedBoundaryGeometry": "Currently unavailable — verified taluka boundary polygons have not been seeded in the database.",
+        "noVerifiedServiceAreaGeometry": "Currently unavailable — verified department service-area polygons have not been seeded in the database.",
+        "crossCitizenNotAuthorised": "Unavailable — cross-citizen grievance density requires an approved public-disclosure policy and migration."
+      },
+      "clusterAriaLabel": "{count} clustered grievances — click to zoom in",
+      "heatmap": {
+        "legendTitle": "Density legend",
+        "legendLow": "Low",
+        "legendMedium": "Medium",
+        "legendHigh": "High",
+        "filterCategoryLabel": "Filter heatmap category",
+        "allCategories": "All categories",
+        "thresholdNote": "Minimum cell threshold: {threshold} confirmed pins",
+        "emptyState": "No density cells meet the minimum privacy threshold ({threshold} pins) for your selected filter.",
+        "suppressedNote": "{suppressed} low-density pin(s) suppressed from density cells.",
+        "cellPopupCount": "{count} confirmed grievances in this grid cell",
+        "loading": "Aggregating density cells..."
+      },
+      "items": {
+        "osm_standard": {
+          "name": "OpenStreetMap Standard",
+          "description": "Street and landmark reference basemap."
+        },
+        "current_grievance_pin": {
+          "name": "Selected grievance location",
+          "description": "Your movable pin and approximate GPS accuracy circle."
+        },
+        "my_submitted_grievances": {
+          "name": "My submitted grievances",
+          "description": "Locations of your previously confirmed non-sensitive grievances."
+        },
+        "grievance_clusters": {
+          "name": "Grievance marker clusters",
+          "description": "Groups nearby confirmed pins when zoomed out; click a cluster to zoom in."
+        },
+        "grievance_heatmap": {
+          "name": "Grievance density heatmap",
+          "description": "Server-aggregated spatial density of your eligible confirmed grievances."
+        },
+        "shared_grievance_heatmap": {
+          "name": "Shared public heatmap",
+          "description": "Aggregated cross-citizen density map (requires policy & role approval)."
+        },
+        "taluka_boundaries": {
+          "name": "Taluka boundaries",
+          "description": "Verified Nanded taluka administrative boundary polygons from the jurisdictions database."
+        },
+        "department_service_areas": {
+          "name": "Department service areas",
+          "description": "Official department jurisdiction polygons."
+        }
+      }
+    }
   },
   "myGrievances": {
     "title": "My grievances",
@@ -191,7 +342,67 @@
     "submittedOn": "Submitted {date}",
     "updatedOn": "Updated {date}",
     "openDetails": "Open details",
-    "resultsCount": "Showing {count} grievances."
+    "resultsCount": "Showing {count} grievances.",
+    "radiusSearch": {
+      "toggleOpen": "Search nearby on map",
+      "toggleClose": "Hide radius search",
+      "heading": "Radius-based grievance search",
+      "subtitle": "Search your own GPS-confirmed grievances around any selected point on the map. Coordinates from other citizens and sensitive cases are never shown.",
+      "centerLabel": "Search centre (WGS84): {lat}, {lng}",
+      "centerHint": "Click anywhere on the map or drag the pin to reposition the search centre.",
+      "useMyLocation": "Use my current location",
+      "radiusGroupLabel": "Search radius",
+      "metresUnit": "m",
+      "kmUnit": "km",
+      "searchButton": "Search within radius",
+      "searchingButton": "Searching...",
+      "clearResetButton": "Clear / Reset",
+      "loading": "Searching your confirmed grievances within {radius}...",
+      "resultsSummary": "{count} of your grievances found within {radius}.",
+      "distanceAway": "{distance} away",
+      "emptyTitle": "No matching grievances within {radius}",
+      "emptyDescription": "Only your own non-sensitive grievances with confirmed GPS coordinates appear here. Try increasing the radius or moving the search centre.",
+      "errorMessage": "Unable to complete radius search right now. Please try again.",
+      "invalidCenterError": "Please select a valid location on the map before searching.",
+      "circlePopup": "Search radius: {radius}",
+      "previousPage": "Previous",
+      "nextPage": "Next",
+      "pageStatus": "Page {page} of {totalPages}"
+    },
+    "areaSearch": {
+      "modeTabsLabel": "Spatial search mode",
+      "modeRadius": "Radius search",
+      "modeArea": "Draw area (Polygon / Rectangle)",
+      "heading": "Draw area grievance search",
+      "subtitle": "Draw a temporary polygon or rectangle to find your own GPS-confirmed grievances inside that area. Drawn shapes never modify official jurisdiction boundaries.",
+      "drawPolygon": "Draw polygon",
+      "drawRectangle": "Draw rectangle",
+      "editSelection": "Edit selection",
+      "finishEditing": "Finish editing",
+      "clearSelection": "Clear selection",
+      "searchThisArea": "Search this area",
+      "searchingArea": "Searching area...",
+      "hintIdle": "Choose Draw polygon or Draw rectangle to mark a temporary search area on the map.",
+      "hintPolygon": "Click points on the map to draw your polygon, then click the starting point or double-click to finish.",
+      "hintRectangle": "Click and drag on the map to draw a rectangular search area.",
+      "hintEdit": "Drag vertex handles on the map to adjust the selection, then click Finish editing.",
+      "shapeSummary": "Temporary {shape}: {vertices} vertices (~{area} sq km)",
+      "shapeKindPolygon": "polygon",
+      "shapeKindRectangle": "rectangle",
+      "loading": "Searching your confirmed grievances inside the drawn area...",
+      "resultsSummary": "{count} of your grievances found in the selected area.",
+      "emptyTitle": "No matching grievances in this area",
+      "emptyDescription": "Only your own non-sensitive grievances with confirmed GPS coordinates appear here. Try adjusting or expanding your drawn area.",
+      "errorMessage": "Unable to complete area search right now. Please try again.",
+      "validation": {
+        "INCOMPLETE_POLYGON": "Please complete a closed polygon or rectangle on the map before searching.",
+        "INVALID_COORDINATES": "Drawn shape contains invalid map coordinates.",
+        "SELF_INTERSECTING": "Polygon edges cannot cross each other. Please draw a non-intersecting shape.",
+        "ZERO_AREA": "Drawn shape encloses no area. Please draw a larger polygon or rectangle.",
+        "TOO_MANY_VERTICES": "Drawn polygon has too many vertices. Please draw a simpler shape.",
+        "AREA_TOO_LARGE": "Drawn selection is too large. Please select a smaller local area."
+      }
+    }
   },
   "grievanceDetail": {
     "loading": "Loading grievance details...",
