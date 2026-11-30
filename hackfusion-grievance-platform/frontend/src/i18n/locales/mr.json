@@ -340,5 +340,36 @@
       "RESOLVED_ON_TIME": "SLA मध्ये निवारण",
       "RESOLVED_LATE": "SLA नंतर निवारण"
     }
+  },
+  "activityTimeline": {
+    "filterAriaLabel": "हालचालींचा कालक्रम फिल्टर करा",
+    "emptyFiltered": "निवडलेल्या फिल्टरनुसार कोणतीही नोंद आढळली नाही.",
+    "filters": {
+      "all": "सर्व",
+      "status": "स्थिती अद्यतने",
+      "milestones": "महत्त्वाचे टप्पे"
+    },
+    "actors": {
+      "citizen": "नागरिक",
+      "officer": "विभागीय अधिकारी",
+      "supervisor": "पर्यवेक्षक",
+      "agent": "प्रणाली सहाय्यक",
+      "system": "प्रणाली"
+    },
+    "actions": {
+      "CITIZEN_SUBMITTED": "तक्रार नोंदवली",
+      "GRIEVANCE_SUBMITTED": "तक्रार जतन केली",
+      "RECEIPT_DOWNLOADED": "पावती डाउनलोड केली",
+      "ASSIGNMENT_UPDATED": "विभाग नेमणूक अद्ययावत",
+      "STATUS_UPDATED": "स्थिती अद्ययावत",
+      "CLARIFICATION_REQUESTED": "स्पष्टीकरण मागवले",
+      "CITIZEN_CLARIFICATION_ADDED": "स्पष्टीकरण सादर केले",
+      "RESOLUTION_RECORDED": "निवारण नोंदवले",
+      "CASE_REOPENED": "तक्रार पुन्हा उघडली",
+      "CASE_CLOSED": "तक्रार बंद केली"
+    },
+    "notes": {
+      "receiptDownloaded": "नागरिकाने PDF पावती डाउनलोड केली."
+    }
   }
 }

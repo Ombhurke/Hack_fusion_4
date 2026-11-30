@@ -340,5 +340,36 @@
       "RESOLVED_ON_TIME": "Resolved within SLA",
       "RESOLVED_LATE": "Resolved after SLA"
     }
+  },
+  "activityTimeline": {
+    "filterAriaLabel": "Filter timeline activity",
+    "emptyFiltered": "No activity entries match the selected filter.",
+    "filters": {
+      "all": "All",
+      "status": "Status updates",
+      "milestones": "Milestones"
+    },
+    "actors": {
+      "citizen": "Citizen",
+      "officer": "Department Officer",
+      "supervisor": "Supervisor",
+      "agent": "System Assistant",
+      "system": "System"
+    },
+    "actions": {
+      "CITIZEN_SUBMITTED": "Grievance submitted",
+      "GRIEVANCE_SUBMITTED": "Grievance recorded",
+      "RECEIPT_DOWNLOADED": "Acknowledgement receipt downloaded",
+      "ASSIGNMENT_UPDATED": "Department assignment updated",
+      "STATUS_UPDATED": "Status updated",
+      "CLARIFICATION_REQUESTED": "Clarification requested",
+      "CITIZEN_CLARIFICATION_ADDED": "Clarification submitted",
+      "RESOLUTION_RECORDED": "Resolution recorded",
+      "CASE_REOPENED": "Grievance reopened",
+      "CASE_CLOSED": "Grievance closed"
+    },
+    "notes": {
+      "receiptDownloaded": "Citizen downloaded the PDF acknowledgement receipt."
+    }
   }
 }

@@ -6,6 +6,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from app.api.v1.citizen import router as citizen_router
 from app.api.v1.health import router as health_router
 from app.core.config import Settings, get_settings
+from app.features.activity_timeline.router import router as activity_timeline_router
 from app.features.assignments.router import router as assignments_router
 from app.features.audit.router import router as audit_router
 from app.features.consent.router import router as consent_router
@@ -46,6 +47,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     application.include_router(assignments_router, prefix="/api/v1")
     application.include_router(status_transitions_router, prefix="/api/v1")
     application.include_router(sla_router, prefix="/api/v1")
+    application.include_router(activity_timeline_router, prefix="/api/v1")
 
     return application
 
