@@ -1257,5 +1257,18 @@
       "escalated": "SLA मुदत संपलेल्या तक्रारी",
       "all": "सर्व पुनरावलोकन तक्रारी"
     }
+  },
+  "anonymisation": {
+    "inspectorTitle": "ओळख निनावीकरण निरीक्षक",
+    "inspectorSubtitle": "गोपनीयता-संरक्षित सार्वजनिक अंदाज आणि DPDP अनुपालनाची पडताळणी करा",
+    "noProjection": "कोणताही तक्रार अंदाज लोड केलेला नाही.",
+    "categoryLabel": "प्रवर्ग",
+    "localityLabel": "विस्तृत परिसर",
+    "reporterPseudonym": "टोपणनाव तक्रारदार",
+    "contactMask": "संपर्क सूचना",
+    "withheld": "राखून ठेवले",
+    "gpsWithheld": "अचूक GPS निर्देशांक रोखले",
+    "sensitiveProtected": "संवेदनशील प्रकरणाची ओळख अस्पष्ट केली",
+    "redactedFieldsTitle": "संपादित फील्ड्स"
   }
 }

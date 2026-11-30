@@ -1257,5 +1257,18 @@
       "escalated": "SLA समय-सीमा पार प्रकरण",
       "all": "सभी समीक्षा प्रकरण"
     }
+  },
+  "anonymisation": {
+    "inspectorTitle": "पहचान अनामीकरण निरीक्षक",
+    "inspectorSubtitle": "गोपनीयता-संरक्षित सार्वजनिक अनुमानों और DPDP अनुपालन की पुष्टि करें",
+    "noProjection": "कोई शिकायत अनुमान लोड नहीं हुआ।",
+    "categoryLabel": "श्रेणी",
+    "localityLabel": "विस्तृत इलाका",
+    "reporterPseudonym": "छद्मनाम रिपोर्टर",
+    "contactMask": "संपर्क संकेत",
+    "withheld": "रोका गया",
+    "gpsWithheld": "सटीक जीपीएस निर्देशांक रोके गए",
+    "sensitiveProtected": "संवेदनशील मामले की पहचान अस्पष्ट की गई",
+    "redactedFieldsTitle": "संपादित फ़ील्ड"
   }
 }

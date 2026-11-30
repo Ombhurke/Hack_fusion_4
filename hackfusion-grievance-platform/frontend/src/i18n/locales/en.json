@@ -1257,5 +1257,18 @@
       "escalated": "Overdue SLA escalations",
       "all": "All supervisor review items"
     }
+  },
+  "anonymisation": {
+    "inspectorTitle": "Identity Anonymisation Inspector",
+    "inspectorSubtitle": "Verify privacy-preserved public projections and DPDP compliance",
+    "noProjection": "No grievance projection loaded.",
+    "categoryLabel": "Category",
+    "localityLabel": "Broad Locality",
+    "reporterPseudonym": "Pseudonym Reporter",
+    "contactMask": "Contact Hint",
+    "withheld": "Withheld",
+    "gpsWithheld": "Exact GPS Coordinates Withheld",
+    "sensitiveProtected": "Sensitive Case Identity Obfuscated",
+    "redactedFieldsTitle": "Redacted Fields"
   }
 }
