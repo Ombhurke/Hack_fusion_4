@@ -231,5 +231,13 @@
     "HIGH": "High",
     "MEDIUM": "Medium",
     "LOW": "Low"
+  },
+  "replay": {
+    "studioTitle": "Operational Replay Studio",
+    "studioSubtitle": "Scrub through chronological grievance redressal events and reconstruct historical state",
+    "noEvents": "No operational events recorded for this grievance.",
+    "reconstructedStateTitle": "Reconstructed Historical State",
+    "scrubberLabel": "Timeline Scrubber",
+    "eventHistoryTitle": "Event Execution Trace"
   }
 }
