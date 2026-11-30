@@ -231,5 +231,14 @@
     "HIGH": "High",
     "MEDIUM": "Medium",
     "LOW": "Low"
+  },
+  "access": {
+    "matrixTitle": "Role-Based Access Hierarchy",
+    "matrixSubtitle": "Configurable permissions and privilege boundaries across Citizen to Admin",
+    "noMatrix": "No permission matrix data loaded.",
+    "permissionsCountLabel": "permissions",
+    "grantedPermissionsTitle": "Granted Capabilities",
+    "evaluatorTitle": "Live Access Token Evaluator",
+    "checkButton": "Check Access"
   }
 }
