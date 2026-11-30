@@ -70,9 +70,9 @@ class OfficerAssignedCasesResponse(BaseModel):
 class OfficerPrivateDetailsProjection(BaseModel):
     """Restricted fields returned only to the assigned officer when permitted."""
 
-    exact_address: str | None
-    landmark: str | None
-    contact_phone: str | None
+    raw_complaint_text: str | None
+    reporter_display_name: str | None
+    reporter_contact_hint: str | None
 
 
 class OfficerGrievanceDetailResponse(BaseModel):
@@ -86,7 +86,7 @@ class OfficerGrievanceDetailResponse(BaseModel):
     status_label: str
     priority: str
     version: int
-    category_id: uuid.UUID
+    category_id: str
     category_name: str
     subcategory: str | None
     department_id: uuid.UUID | None
