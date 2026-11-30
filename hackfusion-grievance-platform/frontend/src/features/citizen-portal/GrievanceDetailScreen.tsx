@@ -5,6 +5,7 @@ import { resolveCategoryLabel, resolveSubcategoryLabel } from '../../i18n/contro
 import { translateCanonicalStatus } from '../../i18n/i18n'
 import { useLocale } from '../../i18n/localeContextState'
 import type { GrievanceDetail } from '../../types/citizen'
+import { CitizenCorrectionSection } from './CitizenCorrectionSection'
 
 interface GrievanceDetailScreenProps {
   detail: GrievanceDetail | null
@@ -262,6 +263,13 @@ export const GrievanceDetailScreen: React.FC<GrievanceDetailScreenProps> = ({
           })}
         </ol>
       </section>
+
+      {!justSubmitted ? (
+        <CitizenCorrectionSection
+          trackingRef={detail.tracking_ref}
+          canonicalStatus={detail.canonical_status}
+        />
+      ) : null}
     </div>
   )
 }

@@ -122,3 +122,58 @@ export interface GrievanceDetail {
   updated_at: string
   status_history: GrievanceStatusHistoryItem[]
 }
+
+export type CorrectionRequestStatus = 'PENDING' | 'APPROVED' | 'REJECTED' | 'CANCELLED'
+
+export interface CorrectionFieldChange {
+  field_name: string
+  field_label: string
+  previous_value: string | null
+  requested_value: string | null
+}
+
+export interface OriginalSubmissionSnapshot {
+  grievance_id: string
+  original_title: string
+  original_public_summary: string
+  original_category_id: string
+  original_jurisdiction_id: string | null
+  original_broad_taluka: string | null
+  original_broad_locality: string | null
+  original_submitted_at: string
+}
+
+export interface CorrectionRequestItem {
+  id: string
+  grievance_id: string
+  tracking_ref: string
+  status: CorrectionRequestStatus
+  correction_reason: string
+  changes: CorrectionFieldChange[]
+  grievance_version_at_request: number
+  reviewer_label: string | null
+  reviewed_at: string | null
+  decision_reason: string | null
+  applied_at: string | null
+  p1_audit_event_id: string | null
+  created_at: string
+  updated_at: string
+}
+
+export interface CitizenCorrectionHistoryResponse {
+  grievance_id: string
+  tracking_ref: string
+  current_version: number
+  original_submission: OriginalSubmissionSnapshot
+  current_values: Record<string, string | null>
+  requests: CorrectionRequestItem[]
+  p1_audit_writer_available: boolean
+  p1_unavailable_reason: string | null
+}
+
+export interface OfficerCorrectionQueueResponse {
+  requests: CorrectionRequestItem[]
+  total: number
+  p1_audit_writer_available: boolean
+  p1_unavailable_reason: string | null
+}

@@ -221,6 +221,12 @@ export const AuditComparisonPanelContent: React.FC<AuditComparisonPanelProps> = 
               >
                 {t('officerAudit.navTab')}
               </span>
+              <a
+                href="/officer/corrections"
+                className="rounded px-2.5 py-1 text-xs font-medium text-slate-600 hover:text-slate-900"
+              >
+                {t('corrections.navTab')}
+              </a>
             </div>
             <LanguageSelector compact />
             <AccessibilityDialog />

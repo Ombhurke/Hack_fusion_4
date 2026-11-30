@@ -1,12 +1,15 @@
 import type {
   CategoryMasterItem,
+  CitizenCorrectionHistoryResponse,
   CitizenProfile,
+  CorrectionRequestItem,
   CreateGrievancePayload,
   GrievanceDetail,
   GrievanceFilterGroup,
   GrievanceListResponse,
   JurisdictionItem,
   LanguageCode,
+  OfficerCorrectionQueueResponse,
 } from '../types/citizen'
 import type {
   AuditComparisonFilters,
@@ -266,5 +269,66 @@ export async function fetchGrievanceAuditComparison(
     query
       ? `/api/v1/officer/grievances/${encodedRef}/audit-comparison?${query}`
       : `/api/v1/officer/grievances/${encodedRef}/audit-comparison`,
+  )
+}
+
+export async function fetchCitizenCorrectionHistory(
+  refOrId: string,
+): Promise<CitizenCorrectionHistoryResponse> {
+  return apiRequest<CitizenCorrectionHistoryResponse>(
+    `/api/v1/grievances/${encodeURIComponent(refOrId.trim())}/correction-history`,
+  )
+}
+
+export async function submitCitizenCorrectionRequest(
+  refOrId: string,
+  payload: {
+    requested_changes: Record<string, string | null>
+    correction_reason: string
+    expected_version?: number
+  },
+): Promise<CorrectionRequestItem> {
+  return apiRequest<CorrectionRequestItem>(
+    `/api/v1/grievances/${encodeURIComponent(refOrId.trim())}/correction-requests`,
+    {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    },
+  )
+}
+
+export async function cancelCitizenCorrectionRequest(
+  refOrId: string,
+  requestId: string,
+): Promise<CorrectionRequestItem> {
+  return apiRequest<CorrectionRequestItem>(
+    `/api/v1/grievances/${encodeURIComponent(refOrId.trim())}/correction-requests/${encodeURIComponent(requestId)}/cancel`,
+    { method: 'POST' },
+  )
+}
+
+export async function fetchOfficerCorrectionRequests(
+  statusFilter = '',
+): Promise<OfficerCorrectionQueueResponse> {
+  const qs = new URLSearchParams()
+  if (statusFilter) qs.set('status', statusFilter)
+  const query = qs.toString()
+  return apiRequest<OfficerCorrectionQueueResponse>(
+    query ? `/api/v1/officer/correction-requests?${query}` : '/api/v1/officer/correction-requests',
+  )
+}
+
+export async function decideOfficerCorrectionRequest(
+  requestId: string,
+  approve: boolean,
+  decisionReason: string,
+): Promise<CorrectionRequestItem> {
+  const action = approve ? 'approve' : 'reject'
+  return apiRequest<CorrectionRequestItem>(
+    `/api/v1/officer/correction-requests/${encodeURIComponent(requestId)}/${action}`,
+    {
+      method: 'POST',
+      body: JSON.stringify({ decision_reason: decisionReason }),
+    },
   )
 }

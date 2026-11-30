@@ -1,6 +1,7 @@
 import { CitizenPortal } from './features/citizen-portal/CitizenPortal'
 import { AuditComparisonPanel } from './features/officer-portal/AuditComparisonPanel'
 import { DepartmentPerformanceDashboard } from './features/officer-portal/DepartmentPerformanceDashboard'
+import { OfficerCorrectionQueuePage } from './features/officer-portal/OfficerCorrectionQueuePage'
 import { OfficerPriorityQueuePage } from './features/officer-portal/OfficerPriorityQueuePage'
 import { OfficerWorkQueuePage } from './features/officer-portal/OfficerWorkQueuePage'
 import { OfficerWorkloadCalendar } from './features/officer-portal/OfficerWorkloadCalendar'
@@ -8,6 +9,9 @@ import { OfficerWorkloadDashboard } from './features/officer-portal/OfficerWorkl
 
 export function App() {
   const pathname = typeof window !== 'undefined' ? window.location.pathname : '/'
+  if (pathname.startsWith('/officer/corrections')) {
+    return <OfficerCorrectionQueuePage />
+  }
   if (pathname.startsWith('/officer/audit')) {
     return <AuditComparisonPanel />
   }

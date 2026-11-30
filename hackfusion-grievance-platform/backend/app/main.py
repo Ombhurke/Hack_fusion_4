@@ -4,6 +4,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.api.v1.citizen import router as citizen_router
+from app.api.v1.corrections import router as corrections_router
 from app.api.v1.health import router as health_router
 from app.api.v1.officer_audit import router as officer_audit_router
 from app.api.v1.officer_performance import router as officer_performance_router
@@ -43,6 +44,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     application.include_router(officer_workload_router, prefix="/api/v1")
     application.include_router(officer_workload_calendar_router, prefix="/api/v1")
     application.include_router(officer_audit_router, prefix="/api/v1")
+    application.include_router(corrections_router, prefix="/api/v1")
     application.include_router(officer_performance_router, prefix="/api/v1")
 
     return application

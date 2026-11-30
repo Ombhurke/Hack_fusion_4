@@ -525,5 +525,52 @@
       "removed": "Removed",
       "modified": "Modified"
     }
+  },
+  "corrections": {
+    "navTab": "Corrections",
+    "sectionHeading": "Complaint correction history",
+    "sectionSubheading": "Original citizen submission is always preserved separately from approved updates",
+    "requestCorrectionButton": "Request correction",
+    "closeForm": "Close form",
+    "p1PendingNotice": "Immutable P1 audit writer is pending integration; pending requests are saved, and approval will apply changes once P1 is active.",
+    "fieldLabel": "Field to correct",
+    "proposedValueLabel": "Proposed new value",
+    "reasonLabel": "Reason for correction",
+    "submitButton": "Submit correction request",
+    "submitting": "Submitting...",
+    "valueRequired": "Please enter a valid proposed value.",
+    "reasonRequired": "Please enter a correction reason of at least 5 characters.",
+    "submitSuccess": "Correction request submitted for review.",
+    "submitError": "Unable to submit correction request.",
+    "cancelButton": "Cancel pending request",
+    "cancelSuccess": "Pending correction request cancelled.",
+    "loading": "Loading correction history...",
+    "loadError": "Unable to load correction history.",
+    "originalTitle": "Original submitted information",
+    "currentTitle": "Current accepted information",
+    "emptyHistory": "No correction requests have been submitted for this grievance.",
+    "decisionLabel": "Decision reason",
+    "decisionRequired": "Please enter a decision reason of at least 5 characters.",
+    "officerSubtitle": "Officer Portal · Correction Requests",
+    "officerHeading": "Citizen Correction Requests",
+    "officerSubheading": "Review original vs proposed changes within your authorized department scope",
+    "officerLoadError": "Unable to load correction requests.",
+    "emptyQueue": "No correction requests in your authorized scope.",
+    "approveButton": "Approve & apply",
+    "rejectButton": "Reject",
+    "approveSuccess": "Correction approved and applied.",
+    "rejectSuccess": "Correction request rejected.",
+    "fields": {
+      "title": "Title",
+      "public_summary": "Complaint summary",
+      "broad_taluka": "Taluka",
+      "broad_locality": "Locality"
+    },
+    "statuses": {
+      "PENDING": "Pending review",
+      "APPROVED": "Approved",
+      "REJECTED": "Rejected",
+      "CANCELLED": "Cancelled"
+    }
   }
 }
