@@ -572,5 +572,63 @@
       "REJECTED": "अस्वीकृत",
       "CANCELLED": "रद्द"
     }
+  },
+  "officerPivot": {
+    "navTab": "पिवट रिपोर्ट",
+    "portalSubtitle": "अधिकारी पोर्टल · इंटरैक्टिव पिवट रिपोर्ट",
+    "heading": "इंटरैक्टिव पिवट रिपोर्ट और ड्रिल-डाउन",
+    "subheading": "सत्यापित आयामों, मापदंडों और गोपनीयता-सुरक्षित ड्रिल-डाउन के साथ पिवट तालिका बनाएं",
+    "loading": "पिवट रिपोर्ट लोड हो रही है...",
+    "loadError": "पिवट रिपोर्ट लोड करने में असमर्थ।",
+    "builderHeading": "पिवट विन्यास",
+    "rowDimensionLabel": "पंक्तियां",
+    "colDimensionLabel": "स्तंभ",
+    "noColumnDimension": "कोई नहीं (सारांश)",
+    "measureLabel": "मापदंड",
+    "aggregationLabel": "एकत्रीकरण",
+    "dataSourceLabel": "डेटा स्रोत",
+    "matrixHeading": "पिवट रिपोर्ट तालिका",
+    "rowTotal": "कुल",
+    "drilldownAction": "संबंधित मामले देखें",
+    "drilldownHeading": "ड्रिल-डाउन मामले",
+    "drilldownPrivacyNote": "चयनित सेल और फ़िल्टर से मेल खाने वाले अधिकृत गैर-PII मामले।",
+    "loadingDrilldown": "ड्रिल-डाउन मामले लोड हो रहे हैं...",
+    "drilldownError": "ड्रिल-डाउन मामले लोड करने में असमर्थ।",
+    "emptyDrilldown": "कोई संबंधित मामला नहीं मिला।",
+    "emptyHeading": "इस पिवट के लिए कोई रिकॉर्ड नहीं",
+    "emptyBody": "परिणाम देखने के लिए आयाम, डेटा स्रोत या फ़िल्टर बदलें।",
+    "dimensions": {
+      "department": "विभाग",
+      "category": "श्रेणी",
+      "jurisdiction": "क्षेत्राधिकार",
+      "priority": "प्राथमिकता",
+      "status": "स्थिति"
+    },
+    "measures": {
+      "total_intake": "कुल आवक",
+      "active_backlog": "सक्रिय लंबित",
+      "unassigned_backlog": "अनावंटित लंबित",
+      "resolved_only_count": "केवल निराकृत",
+      "closed_count": "केवल बंद",
+      "resolved_or_closed_count": "निराकृत व बंद",
+      "resolution_rate_pct": "निराकरण दर (%)",
+      "resolution_hours": "निराकरण अवधि (घंटे)",
+      "sla_compliance_rate_pct": "SLA अनुपालन (O5 लंबित)"
+    },
+    "aggregations": {
+      "count": "गिनती",
+      "avg": "औसत",
+      "median": "माध्यिका",
+      "rate": "दर (%)"
+    },
+    "sources": {
+      "LIVE_OPERATIONAL": "लाइव परिचालन डेटा",
+      "SYNTHETIC_DEMO": "सिंथेटिक ऐतिहासिक आधार"
+    },
+    "columns": {
+      "ref": "संदर्भ",
+      "title": "शीर्षक",
+      "createdAt": "जमा तिथि"
+    }
   }
 }

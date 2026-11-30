@@ -572,5 +572,63 @@
       "REJECTED": "Rejected",
       "CANCELLED": "Cancelled"
     }
+  },
+  "officerPivot": {
+    "navTab": "Pivot",
+    "portalSubtitle": "Officer Portal · Interactive Pivot Reports",
+    "heading": "Interactive Pivot Reports & Drill-down",
+    "subheading": "Construct configurable pivot tables using verified dimensions, measures, and privacy-safe drill-down",
+    "loading": "Loading pivot report...",
+    "loadError": "Unable to load pivot report.",
+    "builderHeading": "Pivot configuration",
+    "rowDimensionLabel": "Rows",
+    "colDimensionLabel": "Columns",
+    "noColumnDimension": "None (flat summary)",
+    "measureLabel": "Measure",
+    "aggregationLabel": "Aggregation",
+    "dataSourceLabel": "Data source",
+    "matrixHeading": "Pivot report matrix",
+    "rowTotal": "Total",
+    "drilldownAction": "View contributing cases",
+    "drilldownHeading": "Drill-down records",
+    "drilldownPrivacyNote": "Showing authorized non-PII case summaries matching the selected cell and parent filters.",
+    "loadingDrilldown": "Loading drill-down cases...",
+    "drilldownError": "Unable to load drill-down cases.",
+    "emptyDrilldown": "No contributing cases found.",
+    "emptyHeading": "No matching records for this pivot",
+    "emptyBody": "Adjust the dimensions, data source, or filters to view results.",
+    "dimensions": {
+      "department": "Department",
+      "category": "Category",
+      "jurisdiction": "Jurisdiction",
+      "priority": "Priority",
+      "status": "Status"
+    },
+    "measures": {
+      "total_intake": "Total intake",
+      "active_backlog": "Active backlog",
+      "unassigned_backlog": "Unassigned backlog",
+      "resolved_only_count": "Resolved only",
+      "closed_count": "Closed only",
+      "resolved_or_closed_count": "Resolved & closed",
+      "resolution_rate_pct": "Resolution rate (%)",
+      "resolution_hours": "Resolution duration (h)",
+      "sla_compliance_rate_pct": "SLA compliance (O5 pending)"
+    },
+    "aggregations": {
+      "count": "Count",
+      "avg": "Average",
+      "median": "Median",
+      "rate": "Rate (%)"
+    },
+    "sources": {
+      "LIVE_OPERATIONAL": "Live operational data",
+      "SYNTHETIC_DEMO": "Synthetic historical baseline"
+    },
+    "columns": {
+      "ref": "Reference",
+      "title": "Title",
+      "createdAt": "Submitted"
+    }
   }
 }

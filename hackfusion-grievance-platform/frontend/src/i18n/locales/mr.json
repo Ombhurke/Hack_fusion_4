@@ -572,5 +572,63 @@
       "REJECTED": "नाकारले",
       "CANCELLED": "रद्द"
     }
+  },
+  "officerPivot": {
+    "navTab": "पिव्हट अहवाल",
+    "portalSubtitle": "अधिकारी पोर्टल · परस्परसंवादी पिव्हट अहवाल",
+    "heading": "परस्परसंवादी पिव्हट अहवाल आणि ड्रिल-डाउन",
+    "subheading": "प्रमाणित परिमाणे, मापदंड आणि गोपनीयता-सुरक्षित ड्रिल-डाउनसह पिव्हट तक्ता तयार करा",
+    "loading": "पिव्हट अहवाल लोड होत आहे...",
+    "loadError": "पिव्हट अहवाल लोड करता आला नाही.",
+    "builderHeading": "पिव्हट रचना",
+    "rowDimensionLabel": "ओळी",
+    "colDimensionLabel": "स्तंभ",
+    "noColumnDimension": "काहीही नाही (सारांश)",
+    "measureLabel": "मापदंड",
+    "aggregationLabel": "एकत्रीकरण",
+    "dataSourceLabel": "डेटा स्रोत",
+    "matrixHeading": "पिव्हट अहवाल तक्ता",
+    "rowTotal": "एकूण",
+    "drilldownAction": "संबंधित प्रकरणे पहा",
+    "drilldownHeading": "ड्रिल-डाउन प्रकरणे",
+    "drilldownPrivacyNote": "निवडलेल्या सेल आणि फिल्टरशी जुळणारी अधिकृत गैर-PII प्रकरणे.",
+    "loadingDrilldown": "ड्रिल-डाउन प्रकरणे लोड होत आहेत...",
+    "drilldownError": "ड्रिल-डाउन प्रकरणे लोड करता आली नाहीत.",
+    "emptyDrilldown": "कोणतीही संबंधित प्रकरणे आढळली नाहीत.",
+    "emptyHeading": "या पिव्हटसाठी कोणतीही नोंद नाही",
+    "emptyBody": "परिणाम पाहण्यासाठी परिमाणे, डेटा स्रोत किंवा फिल्टर्स बदला.",
+    "dimensions": {
+      "department": "विभाग",
+      "category": "वर्गवारी",
+      "jurisdiction": "कार्यक्षेत्र",
+      "priority": "प्राधान्य",
+      "status": "स्थिती"
+    },
+    "measures": {
+      "total_intake": "एकूण आवक",
+      "active_backlog": "सक्रिय प्रलंबित",
+      "unassigned_backlog": "न वाटलेली प्रलंबित",
+      "resolved_only_count": "फक्त निवारण",
+      "closed_count": "फक्त बंद",
+      "resolved_or_closed_count": "निवारण व बंद",
+      "resolution_rate_pct": "निवारण दर (%)",
+      "resolution_hours": "निवारण कालावधी (तास)",
+      "sla_compliance_rate_pct": "SLA पालन (O5 प्रलंबित)"
+    },
+    "aggregations": {
+      "count": "संख्या",
+      "avg": "सरासरी",
+      "median": "मध्यक",
+      "rate": "दर (%)"
+    },
+    "sources": {
+      "LIVE_OPERATIONAL": "थेट परिचालन डेटा",
+      "SYNTHETIC_DEMO": "सिंथेटिक ऐतिहासिक आधार"
+    },
+    "columns": {
+      "ref": "संदर्भ",
+      "title": "शीर्षक",
+      "createdAt": "सादरीकरण"
+    }
   }
 }

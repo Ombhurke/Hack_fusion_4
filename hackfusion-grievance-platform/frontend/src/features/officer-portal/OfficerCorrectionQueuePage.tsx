@@ -196,6 +196,12 @@ export const OfficerCorrectionQueuePageContent: React.FC = () => {
               >
                 {t('corrections.navTab')}
               </span>
+              <a
+                href="/officer/pivot"
+                className="rounded px-2.5 py-1 text-xs font-medium text-slate-600 hover:text-slate-900"
+              >
+                {t('officerPivot.navTab')}
+              </a>
             </div>
             <LanguageSelector compact />
             <AccessibilityDialog />

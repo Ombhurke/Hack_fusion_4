@@ -515,3 +515,111 @@ export interface AuditComparisonResponse {
   malformed_event_count: number
   is_empty: boolean
 }
+
+export type PivotDimension = 'department' | 'category' | 'jurisdiction' | 'priority' | 'status'
+export type PivotMeasure =
+  | 'total_intake'
+  | 'active_backlog'
+  | 'unassigned_backlog'
+  | 'resolved_only_count'
+  | 'closed_count'
+  | 'resolved_or_closed_count'
+  | 'resolution_rate_pct'
+  | 'resolution_hours'
+  | 'sla_compliance_rate_pct'
+export type PivotAggregation = 'count' | 'avg' | 'median' | 'rate'
+export type PivotDataSource = 'LIVE_OPERATIONAL' | 'SYNTHETIC_DEMO'
+
+export interface PivotAxisHeader {
+  key: string
+  label: string
+}
+
+export interface PivotCell {
+  row_key: string
+  col_key: string
+  value: number | null
+  raw_count: number | null
+  suppressed: boolean
+  drillable: boolean
+  unavailable: boolean
+}
+
+export interface PivotRow {
+  row_key: string
+  row_label: string
+  cells: PivotCell[]
+  row_total: number | null
+  row_total_suppressed: boolean
+}
+
+export interface PivotFilters {
+  row_dimension?: PivotDimension
+  col_dimension?: PivotDimension | ''
+  measure?: PivotMeasure
+  aggregation?: PivotAggregation
+  data_source?: PivotDataSource
+  department_id?: string
+  jurisdiction_id?: string
+  category?: string
+  priority?: PriorityLevel | ''
+  status?: string
+  date_from?: string
+  date_to?: string
+}
+
+export interface PivotReportResponse {
+  generated_at: string
+  data_source: PivotDataSource
+  row_dimension: PivotDimension
+  col_dimension: PivotDimension | null
+  measure: PivotMeasure
+  aggregation: PivotAggregation
+  measure_available: boolean
+  unavailable_reason: string | null
+  suppression_threshold: number
+  columns: PivotAxisHeader[]
+  rows: PivotRow[]
+  grand_total: number | null
+  filter_options: OfficerQueueFilterOptions
+  applied_filters: {
+    data_source: PivotDataSource
+    department_id: string | null
+    jurisdiction_id: string | null
+    category: string | null
+    priority: PriorityLevel | null
+    status: string | null
+    date_from: string | null
+    date_to: string | null
+  }
+  valid_measure_aggregations: Record<string, PivotAggregation[]>
+  is_empty: boolean
+}
+
+export interface PivotDrilldownCaseItem {
+  id: string
+  tracking_ref: string
+  title: string
+  category_name: string
+  department_name: string
+  jurisdiction_name: string | null
+  priority: PriorityLevel | null
+  canonical_status: string
+  status_label: string
+  is_assigned: boolean
+  sla_due_at: string | null
+  created_at: string
+}
+
+export interface PivotDrilldownResponse {
+  row_dimension: PivotDimension
+  row_key: string
+  col_dimension: PivotDimension | null
+  col_key: string | null
+  measure: PivotMeasure
+  total: number
+  limit: number
+  offset: number
+  has_more: boolean
+  items: PivotDrilldownCaseItem[]
+}

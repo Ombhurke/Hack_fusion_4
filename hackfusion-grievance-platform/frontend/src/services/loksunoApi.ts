@@ -22,6 +22,9 @@ import type {
   OfficerWorkloadCalendarResponse,
   OfficerWorkloadFilters,
   OfficerWorkloadResponse,
+  PivotDrilldownResponse,
+  PivotFilters,
+  PivotReportResponse,
 } from '../types/officer'
 import { getCurrentAccessToken } from './authService'
 
@@ -270,6 +273,60 @@ export async function fetchGrievanceAuditComparison(
       ? `/api/v1/officer/grievances/${encodedRef}/audit-comparison?${query}`
       : `/api/v1/officer/grievances/${encodedRef}/audit-comparison`,
   )
+}
+
+export async function fetchOfficerPivotReport(
+  filters: PivotFilters = {},
+): Promise<PivotReportResponse> {
+  const qs = new URLSearchParams()
+  if (filters.row_dimension) qs.set('row_dimension', filters.row_dimension)
+  if (filters.col_dimension) qs.set('col_dimension', filters.col_dimension)
+  if (filters.measure) qs.set('measure', filters.measure)
+  if (filters.aggregation) qs.set('aggregation', filters.aggregation)
+  if (filters.data_source) qs.set('data_source', filters.data_source)
+  if (filters.department_id) qs.set('department_id', filters.department_id)
+  if (filters.jurisdiction_id) qs.set('jurisdiction_id', filters.jurisdiction_id)
+  if (filters.category) qs.set('category', filters.category)
+  if (filters.priority) qs.set('priority', filters.priority)
+  if (filters.status) qs.set('status', filters.status)
+  if (filters.date_from) qs.set('date_from', filters.date_from)
+  if (filters.date_to) qs.set('date_to', filters.date_to)
+  const query = qs.toString()
+  return apiRequest<PivotReportResponse>(
+    query ? `/api/v1/officer/analytics/pivot?${query}` : '/api/v1/officer/analytics/pivot',
+  )
+}
+
+export async function fetchOfficerPivotDrilldown(params: {
+  row_dimension: string
+  row_key: string
+  col_dimension?: string | null
+  col_key?: string | null
+  measure: string
+  filters?: PivotFilters
+  limit?: number
+  offset?: number
+}): Promise<PivotDrilldownResponse> {
+  const qs = new URLSearchParams()
+  qs.set('row_dimension', params.row_dimension)
+  qs.set('row_key', params.row_key)
+  if (params.col_dimension && params.col_key) {
+    qs.set('col_dimension', params.col_dimension)
+    qs.set('col_key', params.col_key)
+  }
+  qs.set('measure', params.measure)
+  const f = params.filters ?? {}
+  if (f.data_source) qs.set('data_source', f.data_source)
+  if (f.department_id) qs.set('department_id', f.department_id)
+  if (f.jurisdiction_id) qs.set('jurisdiction_id', f.jurisdiction_id)
+  if (f.category) qs.set('category', f.category)
+  if (f.priority) qs.set('priority', f.priority)
+  if (f.status) qs.set('status', f.status)
+  if (f.date_from) qs.set('date_from', f.date_from)
+  if (f.date_to) qs.set('date_to', f.date_to)
+  if (params.limit !== undefined) qs.set('limit', String(params.limit))
+  if (params.offset !== undefined) qs.set('offset', String(params.offset))
+  return apiRequest<PivotDrilldownResponse>(`/api/v1/officer/analytics/pivot/drilldown?${qs.toString()}`)
 }
 
 export async function fetchCitizenCorrectionHistory(
