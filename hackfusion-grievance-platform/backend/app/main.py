@@ -36,6 +36,7 @@ from app.features.bulk_assignment.router import router as bulk_assignment_router
 from app.features.sla_escalation.router import router as sla_escalation_router
 from app.features.reassignment.router import router as reassignment_router
 from app.features.internal_notes.router import router as internal_notes_router
+from app.features.supervisor_review.router import router as supervisor_review_router
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -94,6 +95,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     application.include_router(sla_escalation_router, prefix="/api/v1")
     application.include_router(reassignment_router, prefix="/api/v1")
     application.include_router(internal_notes_router, prefix="/api/v1")
+    application.include_router(supervisor_review_router, prefix="/api/v1")
 
     return application
 
