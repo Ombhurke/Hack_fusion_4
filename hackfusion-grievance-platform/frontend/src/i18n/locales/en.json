@@ -231,5 +231,12 @@
     "HIGH": "High",
     "MEDIUM": "Medium",
     "LOW": "Low"
+  },
+  "notifications": {
+    "outboxTitle": "Transactional Notification Outbox",
+    "outboxSubtitle": "Non-blocking email delivery with exponential retry and suppression filtering",
+    "noOutbox": "No outbox notifications found.",
+    "dispatchButton": "Dispatch Outbox",
+    "dispatchSummary": "Delivery cycle finished"
   }
 }
