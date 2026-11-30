@@ -1329,5 +1329,24 @@
     "executeAction": "निवडलेल्या तक्रारी नेमा",
     "previewSummary": "पूर्वतपासणी पूर्ण: {eligible} पात्र, {ineligible} अपात्र.",
     "executeSummary": "बॅच पूर्ण: {assigned} नेमलेल्या, {skipped} वगळलेल्या, {failed} अयशस्वी."
+  },
+  "slaEscalation": {
+    "heading": "SLA एस्केलेशन सूचना",
+    "evaluateAction": "एस्केलेशन तपासणी चालवा",
+    "evaluating": "तपासणी सुरू आहे...",
+    "evaluateError": "SLA एस्केलेशन तपासणी अयशस्वी.",
+    "loadError": "एस्केलेटेड तक्रारी लोड करता आल्या नाहीत.",
+    "evaluateSummary": "तपासणी पूर्ण: {created} सूचना पाठवल्या, {skipped} आधीच सूचित.",
+    "tierFilterLabel": "एस्केलेशन स्तर",
+    "allTiers": "सर्व एस्केलेशन स्तर",
+    "migrationNotice": "गणित केलेली यादी दिसत आहे; सूचना जतन करण्यासाठी O10 मायग्रेशन चालवा.",
+    "loading": "SLA उल्लंघनासाठी प्रलंबित तक्रारी तपासत आहोत...",
+    "listLabel": "एस्केलेटेड तक्रारी",
+    "empty": "सध्या कोणत्याही तक्रारीस SLA एस्केलेशन आवश्यक नाही.",
+    "tiers": {
+      "L2_CRITICAL_ACK": "तातडीची पोचपावती उल्लंघन (L2)",
+      "L2_OVERDUE": "अंतिम मुदत उल्लंघन (L2)",
+      "L1_WARNING": "मुदत इशारा (L1)"
+    }
   }
 }
