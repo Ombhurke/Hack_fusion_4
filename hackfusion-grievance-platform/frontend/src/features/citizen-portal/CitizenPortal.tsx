@@ -5,6 +5,7 @@ import { LocaleProvider } from '../../i18n/LocaleContext'
 import { useLocale } from '../../i18n/localeContextState'
 import { PortalLayout } from '../../layouts/PortalLayout'
 import {
+  mapFriendlyAuthError,
   processAuthCallbackAndRestoreSession,
   signOutCitizenSession,
   subscribeCitizenAuthState,

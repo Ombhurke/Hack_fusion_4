@@ -398,8 +398,8 @@ def test_c8_routes_require_authentication_401() -> None:
         ("GET", "/api/v1/officer/grievances/LS-2026-COMM0001/messages"),
         ("POST", "/api/v1/officer/grievances/LS-2026-COMM0001/messages"),
         ("POST", f"/api/v1/officer/grievances/LS-2026-COMM0001/messages/{msg_id}/read"),
-        ("GET", "/api/v1/officer/grievances/LS-2026-COMM0001/internal-notes"),
-        ("POST", "/api/v1/officer/grievances/LS-2026-COMM0001/internal-notes"),
+        ("GET", "/api/v1/officer/grievances/LS-2026-COMM0001/communication-internal-notes"),
+        ("POST", "/api/v1/officer/grievances/LS-2026-COMM0001/communication-internal-notes"),
     ]:
         resp = client.request(method, path)
         assert resp.status_code == 401, f"{method} {path} returned {resp.status_code}"
@@ -455,7 +455,7 @@ def test_c8_citizen_and_officer_workflow_with_strict_isolation() -> None:
         assert r_priv_esc.status_code == 403
 
         r_notes_denied = client.get(
-            f"/api/v1/officer/grievances/{store.tracking_ref}/internal-notes"
+            f"/api/v1/officer/grievances/{store.tracking_ref}/communication-internal-notes"
         )
         assert r_notes_denied.status_code == 403
 
@@ -508,14 +508,16 @@ def test_c8_citizen_and_officer_workflow_with_strict_isolation() -> None:
 
         secret_note = "PRIVATE_STAFF_ESCALATION_MEMO_DO_NOT_SHOW_TO_CITIZEN"
         r_note = client.post(
-            f"/api/v1/officer/grievances/{store.tracking_ref}/internal-notes",
+            f"/api/v1/officer/grievances/{store.tracking_ref}/communication-internal-notes",
             json={"note_body": secret_note},
         )
         assert r_note.status_code == 201
         assert r_note.json()["note_body"] == secret_note
 
         # Officer verifies internal note is stored cleanly in staff endpoint
-        r_notes_list = client.get(f"/api/v1/officer/grievances/{store.tracking_ref}/internal-notes")
+        r_notes_list = client.get(
+            f"/api/v1/officer/grievances/{store.tracking_ref}/communication-internal-notes"
+        )
         assert r_notes_list.status_code == 200
         assert len(r_notes_list.json()["items"]) == 1
 

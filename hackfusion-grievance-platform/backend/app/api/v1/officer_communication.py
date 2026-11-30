@@ -73,7 +73,7 @@ def mark_citizen_message_read_by_department(
 
 
 @router.get(
-    "/grievances/{ref_or_id}/internal-notes",
+    "/grievances/{ref_or_id}/communication-internal-notes",
     response_model=InternalNotePageResponse,
 )
 def read_officer_internal_notes(
@@ -90,7 +90,7 @@ def read_officer_internal_notes(
 
 
 @router.post(
-    "/grievances/{ref_or_id}/internal-notes",
+    "/grievances/{ref_or_id}/communication-internal-notes",
     response_model=InternalNoteItem,
     status_code=status.HTTP_201_CREATED,
 )

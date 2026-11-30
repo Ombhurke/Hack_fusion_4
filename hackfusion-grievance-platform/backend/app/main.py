@@ -20,26 +20,26 @@ from app.api.v1.public_transparency import router as public_transparency_router
 from app.api.v1.report_exports import router as report_exports_router
 from app.api.v1.temporal_geo import router as temporal_geo_router
 from app.core.config import Settings, get_settings
+from app.features.access_hierarchy.router import router as access_hierarchy_router
 from app.features.activity_timeline.router import router as activity_timeline_router
 from app.features.assignments.router import router as assignments_router
 from app.features.audit.router import router as audit_router
-from app.features.consent.router import router as consent_router
-from app.features.officer_dashboard.router import router as officer_dashboard_router
-from app.features.sla.router import router as sla_router
-from app.features.status_transitions.router import router as status_transitions_router
-from app.features.identity_anonymisation.router import router as identity_anonymisation_router
-from app.features.access_hierarchy.router import router as access_hierarchy_router
-from app.features.evidence_redaction.router import router as evidence_redaction_router
-from app.features.retention_policies.router import router as retention_policies_router
-from app.features.evidence_derivatives.router import router as evidence_derivatives_router
 from app.features.bulk_assignment.router import router as bulk_assignment_router
-from app.features.sla_escalation.router import router as sla_escalation_router
-from app.features.reassignment.router import router as reassignment_router
-from app.features.internal_notes.router import router as internal_notes_router
-from app.features.supervisor_review.router import router as supervisor_review_router
-from app.features.notifications.router import router as notifications_router
+from app.features.consent.router import router as consent_router
 from app.features.event_replay.router import router as event_replay_router
+from app.features.evidence_derivatives.router import router as evidence_derivatives_router
+from app.features.evidence_redaction.router import router as evidence_redaction_router
+from app.features.identity_anonymisation.router import router as identity_anonymisation_router
+from app.features.internal_notes.router import router as internal_notes_router
+from app.features.notifications.router import router as notifications_router
+from app.features.officer_dashboard.router import router as officer_dashboard_router
 from app.features.open311.router import router as open311_router
+from app.features.reassignment.router import router as reassignment_router
+from app.features.retention_policies.router import router as retention_policies_router
+from app.features.sla.router import router as sla_router
+from app.features.sla_escalation.router import router as sla_escalation_router
+from app.features.status_transitions.router import router as status_transitions_router
+from app.features.supervisor_review.router import router as supervisor_review_router
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
