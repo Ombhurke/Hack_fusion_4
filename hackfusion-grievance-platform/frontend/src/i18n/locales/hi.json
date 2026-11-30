@@ -231,5 +231,18 @@
     "HIGH": "उच्च",
     "MEDIUM": "मध्यम",
     "LOW": "निम्न"
+  },
+  "retention": {
+    "dashboardTitle": "डेटा प्रतिधारण और वैधानिक पुरालेख डैशबोर्ड",
+    "dashboardSubtitle": "DPDP अधिनियम, ई-गवर्नेंस रिकॉर्ड प्रतिधारण अनुसूचियां और स्वचालित पुरालेख इंजन",
+    "noData": "कोई प्रतिधारण नीतियां कॉन्फ़िगर नहीं हैं।",
+    "activePoliciesTitle": "सक्रिय अनुसूचियां",
+    "activeHoldsTitle": "कानूनी रोक",
+    "dpdpComplianceTitle": "DPDP अनुपालन",
+    "auditPreserveTitle": "ऑडिट ट्रेल",
+    "schedulesTitle": "वैधानिक प्रतिधारण अनुसूचियां",
+    "runSimulationTitle": "सिमुलेशन चलाएं / पुरालेख निष्पादित करें",
+    "simulateButton": "सिमुलेट करें (ड्राई-रन)",
+    "executeButton": "पुरालेख निष्पादित करें"
   }
 }
