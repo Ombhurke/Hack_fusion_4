@@ -1270,5 +1270,14 @@
     "gpsWithheld": "सटीक जीपीएस निर्देशांक रोके गए",
     "sensitiveProtected": "संवेदनशील मामले की पहचान अस्पष्ट की गई",
     "redactedFieldsTitle": "संपादित फ़ील्ड"
+  },
+  "access": {
+    "matrixTitle": "भूमिका-आधारित पहुँच पदानुक्रम",
+    "matrixSubtitle": "नागरिक से लेकर प्रशासक तक विन्यास योग्य अनुमतियाँ और विशेषाधिकार सीमाएं",
+    "noMatrix": "कोई अनुमति मैट्रिक्स डेटा लोड नहीं हुआ।",
+    "permissionsCountLabel": "अनुमतियाँ",
+    "grantedPermissionsTitle": "प्रदत्त क्षमताएं",
+    "evaluatorTitle": "लाइव एक्सेस टोकन मूल्यांकक",
+    "checkButton": "पहुँच जांचें"
   }
 }

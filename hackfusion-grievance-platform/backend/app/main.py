@@ -28,6 +28,7 @@ from app.features.officer_dashboard.router import router as officer_dashboard_ro
 from app.features.sla.router import router as sla_router
 from app.features.status_transitions.router import router as status_transitions_router
 from app.features.identity_anonymisation.router import router as identity_anonymisation_router
+from app.features.access_hierarchy.router import router as access_hierarchy_router
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -78,6 +79,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     application.include_router(public_grievances_router, prefix="/api/v1")
     application.include_router(report_exports_router, prefix="/api/v1")
     application.include_router(identity_anonymisation_router, prefix="/api/v1")
+    application.include_router(access_hierarchy_router, prefix="/api/v1")
 
     return application
 
