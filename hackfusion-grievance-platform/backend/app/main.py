@@ -8,6 +8,7 @@ from app.api.v1.health import router as health_router
 from app.core.config import Settings, get_settings
 from app.features.audit.router import router as audit_router
 from app.features.consent.router import router as consent_router
+from app.features.officer_dashboard.router import router as officer_dashboard_router
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -38,6 +39,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     application.include_router(citizen_router, prefix="/api/v1")
     application.include_router(audit_router, prefix="/api/v1")
     application.include_router(consent_router, prefix="/api/v1")
+    application.include_router(officer_dashboard_router, prefix="/api/v1")
 
     return application
 

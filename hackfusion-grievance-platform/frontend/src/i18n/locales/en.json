@@ -267,5 +267,31 @@
         "description": "Enables in-app status updates when your grievance moves through departmental triage, review, and resolution."
       }
     }
+  },
+  "officerDashboard": {
+    "workspaceEyebrow": "Staff Operations",
+    "title": "Officer Workspace",
+    "metricsLabel": "Assigned workload metrics",
+    "openAssignedCount": "Open assigned",
+    "overdueAssignedCount": "SLA overdue",
+    "scopeListLabel": "Authorized department and taluka scopes",
+    "allDepartments": "All departments",
+    "searchLabel": "Search assigned cases",
+    "searchPlaceholder": "Tracking ref, title, or locality",
+    "statusFilterLabel": "Filter by status",
+    "allStatuses": "All statuses",
+    "loadingCases": "Loading assigned cases...",
+    "emptyCases": "No assigned grievances match the selected filters.",
+    "casesListLabel": "Assigned grievances",
+    "dueAtPrefix": "SLA due",
+    "openCaseAction": "Open case",
+    "forbiddenTitle": "Staff access required",
+    "forbiddenMessage": "This workspace is restricted to active officers and supervisors.",
+    "loadError": "Unable to load the officer workspace.",
+    "role": {
+      "officer": "Department Officer",
+      "supervisor": "Supervisor",
+      "admin": "Administrator"
+    }
   }
 }

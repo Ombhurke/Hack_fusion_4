@@ -267,5 +267,31 @@
         "description": "विभागीय समीक्षा और निवारण के दौरान आपकी शिकायत की स्थिति बदलने पर ऐप के भीतर सूचनाएँ दिखाता है।"
       }
     }
+  },
+  "officerDashboard": {
+    "workspaceEyebrow": "अधिकारी कार्यक्षेत्र",
+    "title": "अधिकारी डैशबोर्ड",
+    "metricsLabel": "आवंटित कार्यभार सांख्यिकी",
+    "openAssignedCount": "लंबित आवंटित",
+    "overdueAssignedCount": "समय-सीमा पार",
+    "scopeListLabel": "अधिकृत विभाग और तालुका क्षेत्र",
+    "allDepartments": "सभी विभाग",
+    "searchLabel": "आवंटित शिकायतें खोजें",
+    "searchPlaceholder": "ट्रैकिंग नंबर, शीर्षक या क्षेत्र",
+    "statusFilterLabel": "स्थिति के अनुसार फ़िल्टर करें",
+    "allStatuses": "सभी स्थितियाँ",
+    "loadingCases": "आवंटित शिकायतें लोड हो रही हैं...",
+    "emptyCases": "चयनित फ़िल्टर से कोई आवंटित शिकायत मेल नहीं खाती।",
+    "casesListLabel": "आवंटित शिकायतें",
+    "dueAtPrefix": "SLA अंतिम समय",
+    "openCaseAction": "प्रकरण खोलें",
+    "forbiddenTitle": "अधिकारी अनुमति आवश्यक",
+    "forbiddenMessage": "यह कार्यक्षेत्र केवल सक्रिय अधिकारियों और पर्यवेक्षकों के लिए है।",
+    "loadError": "अधिकारी कार्यक्षेत्र लोड करने में असमर्थ।",
+    "role": {
+      "officer": "विभाग अधिकारी",
+      "supervisor": "पर्यवेक्षक",
+      "admin": "प्रशासक"
+    }
   }
 }
