@@ -15,6 +15,7 @@ from app.api.v1.officer_queue import router as officer_queue_router
 from app.api.v1.officer_trends_scorecards import router as officer_trends_scorecards_router
 from app.api.v1.officer_workload import router as officer_workload_router
 from app.api.v1.officer_workload_calendar import router as officer_workload_calendar_router
+from app.api.v1.public_grievances import router as public_grievances_router
 from app.api.v1.public_transparency import router as public_transparency_router
 from app.api.v1.temporal_geo import router as temporal_geo_router
 from app.core.config import Settings, get_settings
@@ -72,6 +73,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     application.include_router(officer_trends_scorecards_router, prefix="/api/v1")
     application.include_router(officer_performance_router, prefix="/api/v1")
     application.include_router(public_transparency_router, prefix="/api/v1")
+    application.include_router(public_grievances_router, prefix="/api/v1")
 
     return application
 

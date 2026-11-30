@@ -207,3 +207,90 @@ def get_p4_anonymisation_provider(settings: Settings) -> PublicAnonymisationProv
     if settings.p4_anonymisation_enabled:
         return SmallCellSuppressionEngine()
     return UnavailableP4AnonymisationProvider()
+
+
+PUBLIC_GRIEVANCE_ALLOWED_FIELDS: frozenset[str] = frozenset(
+    {
+        "public_reference",
+        "public_title",
+        "category_id",
+        "category_name",
+        "subcategory",
+        "department_code",
+        "department_name",
+        "broad_taluka",
+        "canonical_status",
+        "status_label",
+        "priority",
+        "filed_month",
+        "resolved_at",
+    }
+)
+
+PUBLIC_GRIEVANCE_EXCLUDED_FIELDS: tuple[str, ...] = (
+    "id",
+    "citizen_user_id",
+    "citizen_name",
+    "citizen_email",
+    "citizen_phone",
+    "description",
+    "exact_point",
+    "latitude",
+    "longitude",
+    "locality_address",
+    "assigned_officer_id",
+    "internal_notes",
+    "attachments",
+    "audit_events",
+    "is_sensitive",
+    "identity_hiding",
+)
+
+
+@runtime_checkable
+class PublicRecordDisclosurePolicy(Protocol):
+    """Typed P6 policy contract governing record-level public grievance release."""
+
+    policy_id: str
+
+    def is_record_release_available(self) -> bool:
+        """Return True only when P6 record-level disclosure policy is active."""
+        ...
+
+    def require_record_release(self) -> None:
+        """Raise 503 fail-closed if P6 record-level disclosure policy is unavailable."""
+        ...
+
+
+class AllowlistedPublicRecordPolicy:
+    """Explicit allowlist policy used only when P6 record disclosure is enabled."""
+
+    policy_id = "p6_allowlisted_public_projection_v1"
+
+    def is_record_release_available(self) -> bool:
+        return True
+
+    def require_record_release(self) -> None:
+        return None
+
+
+class UnavailableP6RecordDisclosurePolicy:
+    """Fail-closed P6 adapter keeping individual grievance publication disabled by default."""
+
+    policy_id = "p6_unavailable"
+
+    def is_record_release_available(self) -> bool:
+        return False
+
+    def require_record_release(self) -> None:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=P6_UNAVAILABLE_DETAIL,
+        )
+
+
+def get_p6_record_disclosure_policy(settings: Settings) -> PublicRecordDisclosurePolicy:
+    """Resolve the active P6 record disclosure policy (fail-closed by default)."""
+    if settings.p6_public_record_disclosure_enabled:
+        return AllowlistedPublicRecordPolicy()
+    return UnavailableP6RecordDisclosurePolicy()

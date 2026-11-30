@@ -92,6 +92,14 @@ class Settings(BaseSettings):
     public_max_date_range_days: int = 366
     public_max_filter_dimensions: int = 2
 
+    # I6 / P6 Public Grievance API & Rate Limiting
+    p6_public_record_disclosure_enabled: bool = False
+    public_rate_limiter_backend: str = "unavailable"
+    public_rate_limit_requests_per_minute: int = 30
+    public_grievance_max_page_size: int = 25
+    public_grievance_max_page: int = 40
+    trust_proxy_headers: bool = False
+
     @field_validator("cors_origins", mode="before")
     @classmethod
     def _parse_cors_origins(cls, value: Any) -> list[str]:
