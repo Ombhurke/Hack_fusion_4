@@ -215,8 +215,12 @@ describe('LokSuno C9 Resolution Feedback & Dispute UI', () => {
   it('shows localized Marathi notice when grievance status is ineligible', async () => {
     mockAuthenticatedSession()
 
-    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
-      new Response(
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
+      if (!url.includes('/resolution-feedback')) {
+        return new Response(JSON.stringify({}), { status: 200 })
+      }
+      return new Response(
         JSON.stringify({
           grievance_id: '00000000-0000-4000-8000-000000009103',
           tracking_ref: 'LS-2026-PRG0003',
@@ -229,8 +233,8 @@ describe('LokSuno C9 Resolution Feedback & Dispute UI', () => {
           o3_integration_status: 'PENDING_O3_ENGINE',
         }),
         { status: 200 },
-      ),
-    )
+      )
+    })
 
     window.localStorage.setItem('loksuno.preauth_language', 'mr')
 

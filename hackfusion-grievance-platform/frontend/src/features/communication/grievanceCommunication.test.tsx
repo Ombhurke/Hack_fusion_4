@@ -241,7 +241,11 @@ describe('LokSuno C8 Citizen–Department Communication UI', () => {
     mockAuthenticatedSession()
 
     let attempt = 0
-    vi.spyOn(globalThis, 'fetch').mockImplementation(async () => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
+      if (!url.includes('/messages')) {
+        return new Response(JSON.stringify({}), { status: 200 })
+      }
       attempt += 1
       if (attempt === 1) {
         return new Response(JSON.stringify({ detail: 'Temporary network fault' }), { status: 503 })

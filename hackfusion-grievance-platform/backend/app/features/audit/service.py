@@ -65,7 +65,12 @@ def record_audit_event(
                     metadata_json,
                 ),
             ).fetchone()
-            assert row is not None
+            if row is None:
+                if allow_unprovisioned_fallback:
+                    return None
+                raise AuditPersistenceError(
+                    "Unable to record immutable audit event; database audit function returned no id."
+                )
             return row[0]
     except (psycopg.errors.UndefinedFunction, psycopg.errors.InsufficientPrivilege) as exc:
         if allow_unprovisioned_fallback:

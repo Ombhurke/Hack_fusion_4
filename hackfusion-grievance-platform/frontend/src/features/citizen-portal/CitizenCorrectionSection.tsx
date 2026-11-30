@@ -113,7 +113,7 @@ export const CitizenCorrectionSection: React.FC<CitizenCorrectionSectionProps> =
     }
   }
 
-  const hasPending = Boolean(history?.requests.some((r) => r.status === 'PENDING'))
+  const hasPending = Boolean(history?.requests?.some((r) => r.status === 'PENDING'))
   const canRequest = canonicalStatus !== 'DRAFT' && canonicalStatus !== 'CLOSED' && !hasPending
 
   return (
@@ -237,7 +237,7 @@ export const CitizenCorrectionSection: React.FC<CitizenCorrectionSectionProps> =
         </p>
       ) : loadError ? (
         <p className="text-xs text-slate-500">{loadError}</p>
-      ) : history ? (
+      ) : history && history.original_submission && history.current_values ? (
         <>
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div className="rounded-lg border border-slate-200 bg-slate-50 p-3 text-xs">
@@ -259,11 +259,11 @@ export const CitizenCorrectionSection: React.FC<CitizenCorrectionSectionProps> =
             </div>
           </div>
 
-          {history.requests.length === 0 ? (
+          {(history.requests ?? []).length === 0 ? (
             <p className="text-xs text-slate-500">{t('corrections.emptyHistory')}</p>
           ) : (
             <ul className="space-y-2.5">
-              {history.requests.map((req) => (
+              {(history.requests ?? []).map((req) => (
                 <li key={req.id} className="rounded-lg border border-slate-200 p-3 text-xs">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <span className="rounded border border-slate-200 bg-slate-100 px-2 py-0.5 font-medium text-slate-800">

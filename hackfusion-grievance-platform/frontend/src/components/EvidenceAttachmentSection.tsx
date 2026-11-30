@@ -260,6 +260,7 @@ export const EvidenceAttachmentSection: React.FC<EvidenceAttachmentSectionProps>
             ref={fileInputRef}
             id={inputId}
             type="file"
+            aria-label={t('evidence.heading')}
             multiple
             accept={EVIDENCE_INPUT_ACCEPT}
             disabled={props.disabled || !canAddMore}
@@ -372,6 +373,7 @@ export const EvidenceAttachmentSection: React.FC<EvidenceAttachmentSectionProps>
             ref={fileInputRef}
             id={inputId}
             type="file"
+            aria-label={t('evidence.heading')}
             multiple
             accept={EVIDENCE_INPUT_ACCEPT}
             disabled={isUploadingDetail || remainingSlots <= 0}
