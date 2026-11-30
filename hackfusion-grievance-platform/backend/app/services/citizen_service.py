@@ -13,6 +13,8 @@ from fastapi import HTTPException, status
 from app.core.auth import AuthenticatedCitizen
 from app.core.config import Settings
 from app.core.database import open_rls_transaction
+from app.features.audit.schemas import AuditEventInput
+from app.features.audit.service import record_audit_event
 from app.schemas.citizen import (
     CategoryMasterItem,
     CitizenProfileResponse,
@@ -103,7 +105,22 @@ def upsert_citizen_profile(
             (citizen.user_id, payload.display_name, payload.preferred_language),
         ).fetchone()
 
-    assert row is not None
+        assert row is not None
+        record_audit_event(
+            conn,
+            AuditEventInput(
+                grievance_id=None,
+                actor_user_id=citizen.user_id,
+                actor_kind="citizen",
+                action="CITIZEN_PROFILE_UPDATED",
+                target_table="app.user_profiles",
+                target_id=str(citizen.user_id),
+                outcome="SUCCEEDED",
+                safe_metadata={"preferred_language": payload.preferred_language},
+            ),
+            allow_unprovisioned_fallback=True,
+        )
+
     return CitizenProfileResponse(
         id=row[0],
         email=citizen.email,
@@ -381,6 +398,28 @@ def create_manual_grievance(
             (grievance_id, citizen.user_id),
         ).fetchone()
         assert hist_row is not None
+
+        record_audit_event(
+            conn,
+            AuditEventInput(
+                grievance_id=grievance_id,
+                actor_user_id=citizen.user_id,
+                actor_kind="citizen",
+                action="GRIEVANCE_SUBMITTED",
+                target_table="app.grievances",
+                target_id=str(grievance_id),
+                policy_version="CATEGORY_MASTER_V1",
+                outcome="SUCCEEDED",
+                safe_metadata={
+                    "tracking_ref": tracking_ref,
+                    "category_id": category_id,
+                    "department_id": str(department_id),
+                    "is_sensitive": bool(is_sensitive),
+                    "identity_hiding": bool(identity_hiding),
+                },
+            ),
+            allow_unprovisioned_fallback=True,
+        )
 
     return GrievanceDetailResponse(
         id=grievance_id,
