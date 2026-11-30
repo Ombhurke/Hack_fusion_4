@@ -85,6 +85,13 @@ class Settings(BaseSettings):
     geocoding_cache_ttl_seconds: int = 86400
     geocoding_cache_max_entries: int = 512
 
+    # P7 / P4 Public Transparency & Disclosure Governance
+    p4_anonymisation_enabled: bool = False
+    allow_public_synthetic_demo: bool = False
+    public_min_cell_threshold: int = 5
+    public_max_date_range_days: int = 366
+    public_max_filter_dimensions: int = 2
+
     @field_validator("cors_origins", mode="before")
     @classmethod
     def _parse_cors_origins(cls, value: Any) -> list[str]:
