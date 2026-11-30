@@ -1,11 +1,16 @@
 import React, { useState } from 'react'
 import { EvidenceAttachmentSection } from '../../components/EvidenceAttachmentSection'
+import { GrievanceCommunicationThread } from '../../components/GrievanceCommunicationThread'
 import { ReceiptDownloadButton } from '../../components/ReceiptDownloadButton'
 import { StatusPill } from '../../components/StatusPill'
 import { resolveCategoryLabel, resolveSubcategoryLabel } from '../../i18n/controlledCatalog'
 import { translateCanonicalStatus } from '../../i18n/i18n'
 import { useLocale } from '../../i18n/localeContextState'
-import type { GrievanceAttachmentItem, GrievanceDetail } from '../../types/citizen'
+import type {
+  ConversationPageResponse,
+  GrievanceAttachmentItem,
+  GrievanceDetail,
+} from '../../types/citizen'
 import { CitizenActivityTimeline } from '../activity-timeline'
 
 interface GrievanceDetailScreenProps {
@@ -13,6 +18,8 @@ interface GrievanceDetailScreenProps {
   isLoading: boolean
   errorMessage: string | null
   justSubmitted: boolean
+  showCommunication?: boolean
+  initialCommunicationPage?: ConversationPageResponse | null
   onBack: () => void
   onRetry: () => void
 }
@@ -22,6 +29,8 @@ export const GrievanceDetailScreen: React.FC<GrievanceDetailScreenProps> = ({
   isLoading,
   errorMessage,
   justSubmitted,
+  showCommunication = false,
+  initialCommunicationPage = null,
   onBack,
   onRetry,
 }) => {
@@ -246,6 +255,15 @@ export const GrievanceDetailScreen: React.FC<GrievanceDetailScreenProps> = ({
         trackingRef={detail.tracking_ref}
         fallbackHistory={detail.status_history}
       />
+
+      {showCommunication ? (
+        <GrievanceCommunicationThread
+          key={detail.tracking_ref}
+          grievanceRefOrId={detail.tracking_ref}
+          departmentName={detail.department_name}
+          initialPage={initialCommunicationPage}
+        />
+      ) : null}
     </div>
   )
 }

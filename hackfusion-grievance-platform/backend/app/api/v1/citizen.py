@@ -22,7 +22,13 @@ from app.schemas.citizen import (
     JurisdictionItem,
     UpdateCitizenProfileRequest,
 )
-from app.services import citizen_service, evidence_service, receipt_service
+from app.schemas.communication import (
+    CitizenReplyRequest,
+    ConversationPageResponse,
+    GrievanceMessageItem,
+    MarkMessageReadResponse,
+)
+from app.services import citizen_service, communication_service, evidence_service, receipt_service
 from app.services.evidence_service import StorageGateway, get_storage_gateway
 
 router = APIRouter(tags=["citizen"])
@@ -169,6 +175,20 @@ def list_my_grievance_evidence(
     )
 
 
+@router.get("/grievances/{ref_or_id}/messages", response_model=ConversationPageResponse)
+def read_my_grievance_messages(
+    ref_or_id: str,
+    limit: int = Query(default=20, ge=1, le=100),
+    offset: int = Query(default=0, ge=0),
+    citizen: AuthenticatedCitizen = Depends(get_current_citizen),
+    settings: Settings = Depends(get_settings),
+) -> ConversationPageResponse:
+    """List paginated chronological messages for a citizen-owned grievance."""
+    return communication_service.list_citizen_messages(
+        citizen, ref_or_id, limit=limit, offset=offset, settings=settings
+    )
+
+
 @router.post(
     "/grievances/{grievance_id}/evidence",
     response_model=GrievanceAttachmentItem,
@@ -250,3 +270,34 @@ def delete_my_grievance_evidence(
         gateway=gateway,
     )
     return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.post(
+    "/grievances/{ref_or_id}/messages",
+    response_model=GrievanceMessageItem,
+    status_code=status.HTTP_201_CREATED,
+)
+def send_my_grievance_message(
+    ref_or_id: str,
+    payload: CitizenReplyRequest,
+    citizen: AuthenticatedCitizen = Depends(get_current_citizen),
+    settings: Settings = Depends(get_settings),
+) -> GrievanceMessageItem:
+    """Post a citizen reply or clarification on an owned grievance."""
+    return communication_service.send_citizen_reply(citizen, ref_or_id, payload, settings=settings)
+
+
+@router.post(
+    "/grievances/{ref_or_id}/messages/{message_id}/read",
+    response_model=MarkMessageReadResponse,
+)
+def mark_my_grievance_message_read(
+    ref_or_id: str,
+    message_id: uuid.UUID,
+    citizen: AuthenticatedCitizen = Depends(get_current_citizen),
+    settings: Settings = Depends(get_settings),
+) -> MarkMessageReadResponse:
+    """Mark an incoming department or system message as read by the citizen."""
+    return communication_service.mark_message_read_by_citizen(
+        citizen, ref_or_id, message_id, settings=settings
+    )

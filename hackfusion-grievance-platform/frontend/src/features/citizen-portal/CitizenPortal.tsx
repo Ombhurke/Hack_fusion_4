@@ -473,6 +473,7 @@ const CitizenPortalContent: React.FC<PortalBridgeCallbacks> = ({
             isLoading={detailLoading}
             errorMessage={detailError}
             justSubmitted={Boolean(justSubmittedRef && detail?.tracking_ref === justSubmittedRef)}
+            showCommunication={true}
             onBack={() => {
               setJustSubmittedRef(null)
               navigateTo('my_grievances')

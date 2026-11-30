@@ -144,3 +144,39 @@ export interface GrievanceDetail {
   status_history: GrievanceStatusHistoryItem[]
   attachments?: GrievanceAttachmentItem[]
 }
+
+export type MessageSenderType = 'CITIZEN' | 'DEPARTMENT_OFFICER' | 'SYSTEM'
+export type CitizenMessageKind = 'REPLY' | 'CLARIFICATION'
+export type DepartmentMessageKind = 'REPLY' | 'INFO_REQUEST' | 'CLARIFICATION'
+export type GrievanceMessageKind = 'REPLY' | 'INFO_REQUEST' | 'CLARIFICATION' | 'STATUS_NOTE'
+
+export interface GrievanceMessageItem {
+  id: string
+  grievance_id: string
+  sender_type: MessageSenderType
+  message_kind: GrievanceMessageKind
+  sender_label: string
+  message_body: string
+  read_by_citizen_at: string | null
+  read_by_department_at: string | null
+  created_at: string
+}
+
+export interface ConversationPageResponse {
+  grievance_id: string
+  tracking_ref: string
+  total_count: number
+  unread_for_citizen_count: number
+  unread_for_department_count: number
+  limit: number
+  offset: number
+  has_more: boolean
+  items: GrievanceMessageItem[]
+}
+
+export interface MarkMessageReadResponse {
+  message_id: string
+  grievance_id: string
+  read_by_citizen_at: string | null
+  read_by_department_at: string | null
+}
