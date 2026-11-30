@@ -39,6 +39,7 @@ from app.features.internal_notes.router import router as internal_notes_router
 from app.features.supervisor_review.router import router as supervisor_review_router
 from app.features.notifications.router import router as notifications_router
 from app.features.event_replay.router import router as event_replay_router
+from app.features.open311.router import router as open311_router
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -100,6 +101,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     application.include_router(supervisor_review_router, prefix="/api/v1")
     application.include_router(notifications_router, prefix="/api/v1")
     application.include_router(event_replay_router, prefix="/api/v1")
+    application.include_router(open311_router, prefix="/api/v1")
 
     return application
 

@@ -247,6 +247,12 @@ const CitizenPortalContent: React.FC<PortalBridgeCallbacks> = ({
     let active = true
     let callbackPending = detectAuthCallbackInWindow()
 
+    const safetyTimer = window.setTimeout(() => {
+      if (active) {
+        setIsVerifyingCallback(false)
+      }
+    }, 6000)
+
     void processAuthCallbackAndRestoreSession()
       .then((res) => {
         callbackPending = false
@@ -262,10 +268,17 @@ const CitizenPortalContent: React.FC<PortalBridgeCallbacks> = ({
           setAuthCallbackError(res.error)
         }
       })
-      .catch(() => {
+      .catch((err) => {
         callbackPending = false
         if (!active) return
         setIsVerifyingCallback(false)
+        setAuthCallbackError(mapFriendlyAuthError(err instanceof Error ? err : null))
+      })
+      .finally(() => {
+        window.clearTimeout(safetyTimer)
+        if (active) {
+          setIsVerifyingCallback(false)
+        }
       })
 
     const unsubscribe = subscribeCitizenAuthState((nextSession) => {
@@ -279,6 +292,7 @@ const CitizenPortalContent: React.FC<PortalBridgeCallbacks> = ({
 
     return () => {
       active = false
+      window.clearTimeout(safetyTimer)
       unsubscribe()
     }
   }, [resetAuthenticatedData, resetOnSignOut])
