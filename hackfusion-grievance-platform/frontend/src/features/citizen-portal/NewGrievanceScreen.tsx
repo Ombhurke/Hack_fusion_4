@@ -84,7 +84,6 @@ export const NewGrievanceScreen: React.FC<NewGrievanceScreenProps> = ({
   const [isSubmitting, setIsSubmitting] = useState(false)
   const [errorMessage, setErrorMessage] = useState<string | null>(null)
   const [invalidField, setInvalidField] = useState<ValidationField>(null)
-<<<<<<< HEAD
   const [stagedEvidence, setStagedEvidence] = useState<StagedEvidenceItem[]>([])
   const [evidenceValidationMsg, setEvidenceValidationMsg] = useState<string | null>(null)
   const [draftAnnouncement, setDraftAnnouncement] = useState('')

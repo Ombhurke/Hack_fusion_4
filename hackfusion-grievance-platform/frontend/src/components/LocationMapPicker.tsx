@@ -85,7 +85,6 @@ interface LocationMapPickerProps {
   gpsOrigin: Coordinates | null
   accuracyMetres: number | null
   categories?: CategoryMasterItem[]
-<<<<<<< HEAD
   searchRadiusMetres?: RadiusPresetMetres | null
   radiusResultItems?: RadiusSearchGrievanceItem[]
   areaSelectionEnabled?: boolean
@@ -286,7 +285,6 @@ export const LocationMapPicker: React.FC<LocationMapPickerProps> = ({
   gpsOrigin,
   accuracyMetres,
   categories = [],
-<<<<<<< HEAD
   searchRadiusMetres = null,
   radiusResultItems = [],
   areaSelectionEnabled = false,
