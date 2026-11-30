@@ -452,3 +452,66 @@ export interface OfficerWorkloadCalendarResponse {
   data_availability: CalendarDataAvailability
   is_empty: boolean
 }
+
+export type AuditActorType = 'citizen' | 'officer' | 'supervisor' | 'agent' | 'system'
+export type AuditProviderStatus = 'available' | 'unavailable'
+export type AuditDiffChangeKind = 'added' | 'removed' | 'modified'
+
+export interface AuditFieldDiff {
+  field_name: string
+  field_label: string
+  before_value: string | null
+  after_value: string | null
+  change_kind: AuditDiffChangeKind
+}
+
+export interface AuditComparisonEvent {
+  event_id: string
+  grievance_id: string
+  tracking_ref: string
+  event_type: string
+  actor_key: string | null
+  actor_label: string
+  actor_type: AuditActorType
+  occurred_at: string
+  change_reason: string | null
+  source: string
+  correlation_id: string | null
+  changed_fields: string[]
+  field_diffs: AuditFieldDiff[]
+}
+
+export interface AuditComparisonFilters {
+  event_type?: string
+  actor_type?: AuditActorType | ''
+  field_name?: string
+  date_from?: string
+  date_to?: string
+  limit?: number
+  offset?: number
+}
+
+export interface AuditComparisonResponse {
+  grievance_id: string
+  tracking_ref: string
+  provider_status: AuditProviderStatus
+  unavailable_reason: string | null
+  events: AuditComparisonEvent[]
+  pagination: {
+    limit: number
+    offset: number
+    total: number
+    has_more: boolean
+  }
+  available_event_types: string[]
+  allowed_fields: Record<string, string>
+  applied_filters: {
+    event_type: string | null
+    actor_type: AuditActorType | null
+    field_name: string | null
+    date_from: string | null
+    date_to: string | null
+  }
+  malformed_event_count: number
+  is_empty: boolean
+}

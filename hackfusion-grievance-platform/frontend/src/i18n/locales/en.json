@@ -483,5 +483,47 @@
     "slaUnavailableInline": "Unavailable (O5 pending)",
     "departmentLabel": "Department",
     "jurisdictionLabel": "Jurisdiction"
+  },
+  "officerAudit": {
+    "navTab": "Audit Diff",
+    "portalSubtitle": "Officer Portal · Before/After Audit Comparison",
+    "heading": "Before/After Audit Comparison",
+    "subheading": "Inspect read-only, allowlisted field changes for authorized moderation and status events",
+    "loading": "Loading audit comparison...",
+    "loadError": "Unable to load audit comparison.",
+    "grievanceRefLabel": "Grievance reference or ID",
+    "grievanceRefPlaceholder": "e.g. LS-2026-0001",
+    "inspectButton": "Inspect history",
+    "enterRefPrompt": "Enter a grievance reference or ID to inspect its authorized before/after audit history.",
+    "filtersHeading": "Audit event filters",
+    "eventTypeLabel": "Event type",
+    "allEventTypes": "All event types",
+    "actorTypeLabel": "Actor type",
+    "allActorTypes": "All actor types",
+    "changedFieldLabel": "Changed field",
+    "allFields": "All allowlisted fields",
+    "actorTypes": {
+      "citizen": "Citizen",
+      "officer": "Officer",
+      "supervisor": "Supervisor",
+      "agent": "Agent",
+      "system": "System"
+    },
+    "providerUnavailableHeading": "P1 immutable audit provider unavailable",
+    "providerUnavailableFallback": "Immutable P1 audit events are not yet connected in this environment.",
+    "emptyHeading": "No matching audit events",
+    "emptyBody": "No audit comparison records match the selected filters for this grievance.",
+    "timelineHeading": "Audit event timeline",
+    "reasonLabel": "Reason",
+    "showDiff": "Show changes",
+    "hideDiff": "Hide changes",
+    "beforeLabel": "Before",
+    "afterLabel": "After",
+    "emptyValue": "(empty)",
+    "changeKinds": {
+      "added": "Added",
+      "removed": "Removed",
+      "modified": "Modified"
+    }
   }
 }

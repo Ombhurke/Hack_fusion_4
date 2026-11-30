@@ -483,5 +483,47 @@
     "slaUnavailableInline": "उपलब्ध नाही (O5 प्रलंबित)",
     "departmentLabel": "विभाग",
     "jurisdictionLabel": "कार्यक्षेत्र"
+  },
+  "officerAudit": {
+    "navTab": "ऑडिट तुलना",
+    "portalSubtitle": "अधिकारी पोर्टल · पूर्वी/नंतर ऑडिट तुलना",
+    "heading": "पूर्वी/नंतर ऑडिट तुलना",
+    "subheading": "अधिकृत सुधारणा आणि स्थिती घटनांसाठी केवळ-वाचनीय फील्ड बदल पहा",
+    "loading": "ऑडिट तुलना लोड होत आहे...",
+    "loadError": "ऑडिट तुलना लोड करता आली नाही.",
+    "grievanceRefLabel": "तक्रार संदर्भ किंवा आयडी",
+    "grievanceRefPlaceholder": "उदा. LS-2026-0001",
+    "inspectButton": "इतिहास पहा",
+    "enterRefPrompt": "अधिकृत ऑडिट इतिहास पाहण्यासाठी तक्रार संदर्भ किंवा आयडी प्रविष्ट करा.",
+    "filtersHeading": "ऑडिट कार्यक्रम फिल्टर्स",
+    "eventTypeLabel": "कार्यक्रम प्रकार",
+    "allEventTypes": "सर्व कार्यक्रम प्रकार",
+    "actorTypeLabel": "कर्ता प्रकार",
+    "allActorTypes": "सर्व कर्ता प्रकार",
+    "changedFieldLabel": "बदललेले फील्ड",
+    "allFields": "सर्व अनुमत फील्ड्स",
+    "actorTypes": {
+      "citizen": "नागरिक",
+      "officer": "अधिकारी",
+      "supervisor": "पर्यवेक्षक",
+      "agent": "एजंट",
+      "system": "सिस्टम"
+    },
+    "providerUnavailableHeading": "P1 अपरिवर्तनीय ऑडिट प्रदाता अनुपलब्ध",
+    "providerUnavailableFallback": "या वातावरणात P1 ऑडिट कार्यक्रम अद्याप जोडलेले नाहीत.",
+    "emptyHeading": "कोणतेही जुळणारे ऑडिट कार्यक्रम नाहीत",
+    "emptyBody": "निवडलेल्या फिल्टर्सशी जुळणारे कोणतेही ऑडिट रेकॉर्ड नाहीत.",
+    "timelineHeading": "ऑडिट कार्यक्रम टाइमलाइन",
+    "reasonLabel": "कारण",
+    "showDiff": "बदल दाखवा",
+    "hideDiff": "बदल लपवा",
+    "beforeLabel": "पूर्वी",
+    "afterLabel": "नंतर",
+    "emptyValue": "(रिकामे)",
+    "changeKinds": {
+      "added": "जोडले",
+      "removed": "काढले",
+      "modified": "सुधारित"
+    }
   }
 }

@@ -259,6 +259,12 @@ export const OfficerWorkloadCalendarContent: React.FC = () => {
               >
                 {t('officerCalendar.navTab')}
               </span>
+              <a
+                href="/officer/audit"
+                className="rounded px-2.5 py-1 text-xs font-medium text-slate-600 hover:text-slate-900"
+              >
+                {t('officerAudit.navTab')}
+              </a>
             </div>
             <LanguageSelector compact />
             <AccessibilityDialog />

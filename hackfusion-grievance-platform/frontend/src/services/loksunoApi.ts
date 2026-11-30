@@ -9,6 +9,8 @@ import type {
   LanguageCode,
 } from '../types/citizen'
 import type {
+  AuditComparisonFilters,
+  AuditComparisonResponse,
   DepartmentPerformanceFilters,
   DepartmentPerformanceResponse,
   OfficerQueueFilters,
@@ -242,5 +244,27 @@ export async function fetchOfficerWorkloadCalendar(
   const query = qs.toString()
   return apiRequest<OfficerWorkloadCalendarResponse>(
     query ? `/api/v1/officer/workload-calendar?${query}` : '/api/v1/officer/workload-calendar',
+  )
+}
+
+export async function fetchGrievanceAuditComparison(
+  refOrId: string,
+  filters: AuditComparisonFilters = {},
+): Promise<AuditComparisonResponse> {
+  const qs = new URLSearchParams()
+  if (filters.event_type) qs.set('event_type', filters.event_type)
+  if (filters.actor_type) qs.set('actor_type', filters.actor_type)
+  if (filters.field_name) qs.set('field_name', filters.field_name)
+  if (filters.date_from) qs.set('date_from', filters.date_from)
+  if (filters.date_to) qs.set('date_to', filters.date_to)
+  if (filters.limit !== undefined) qs.set('limit', String(filters.limit))
+  if (filters.offset !== undefined) qs.set('offset', String(filters.offset))
+
+  const query = qs.toString()
+  const encodedRef = encodeURIComponent(refOrId.trim())
+  return apiRequest<AuditComparisonResponse>(
+    query
+      ? `/api/v1/officer/grievances/${encodedRef}/audit-comparison?${query}`
+      : `/api/v1/officer/grievances/${encodedRef}/audit-comparison`,
   )
 }

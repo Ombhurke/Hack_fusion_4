@@ -483,5 +483,47 @@
     "slaUnavailableInline": "उपलब्ध नहीं (O5 लंबित)",
     "departmentLabel": "विभाग",
     "jurisdictionLabel": "क्षेत्राधिकार"
+  },
+  "officerAudit": {
+    "navTab": "ऑडिट तुलना",
+    "portalSubtitle": "अधिकारी पोर्टल · पूर्व/पश्चात ऑडिट तुलना",
+    "heading": "पूर्व/पश्चात ऑडिट तुलना",
+    "subheading": "अधिकृत संशोधन और स्थिति घटनाओं के लिए केवल-पठनीय फ़ील्ड परिवर्तन देखें",
+    "loading": "ऑडिट तुलना लोड हो रही है...",
+    "loadError": "ऑडिट तुलना लोड करने में असमर्थ।",
+    "grievanceRefLabel": "शिकायत संदर्भ या आईडी",
+    "grievanceRefPlaceholder": "उदा. LS-2026-0001",
+    "inspectButton": "इतिहास देखें",
+    "enterRefPrompt": "अधिकृत ऑडिट इतिहास देखने के लिए शिकायत संदर्भ या आईडी दर्ज करें।",
+    "filtersHeading": "ऑडिट ईवेंट फ़िल्टर",
+    "eventTypeLabel": "ईवेंट प्रकार",
+    "allEventTypes": "सभी ईवेंट प्रकार",
+    "actorTypeLabel": "कर्ता प्रकार",
+    "allActorTypes": "सभी कर्ता प्रकार",
+    "changedFieldLabel": "परिवर्तित फ़ील्ड",
+    "allFields": "सभी अनुमत फ़ील्ड",
+    "actorTypes": {
+      "citizen": "नागरिक",
+      "officer": "अधिकारी",
+      "supervisor": "पर्यवेक्षक",
+      "agent": "एजेंट",
+      "system": "सिस्टम"
+    },
+    "providerUnavailableHeading": "P1 अपरिवर्तनीय ऑडिट प्रदाता उपलब्ध नहीं है",
+    "providerUnavailableFallback": "इस वातावरण में P1 ऑडिट ईवेंट अभी तक जुड़े नहीं हैं।",
+    "emptyHeading": "कोई मेल खाने वाला ऑडिट ईवेंट नहीं",
+    "emptyBody": "इस शिकायत के लिए चयनित फ़िल्टर से कोई ऑडिट रिकॉर्ड मेल नहीं खाता।",
+    "timelineHeading": "ऑडिट ईवेंट समयरेखा",
+    "reasonLabel": "कारण",
+    "showDiff": "परिवर्तन दिखाएं",
+    "hideDiff": "परिवर्तन छिपाएं",
+    "beforeLabel": "पहले",
+    "afterLabel": "बाद में",
+    "emptyValue": "(रिक्त)",
+    "changeKinds": {
+      "added": "जोड़ा गया",
+      "removed": "हटाया गया",
+      "modified": "संशोधित"
+    }
   }
 }
