@@ -695,7 +695,13 @@
       "uploadGeneric": "Unable to upload file right now. Please try again.",
       "signedUrlError": "Could not generate authorized access link. Please try again.",
       "deleteError": "Unable to remove attachment right now. Please try again."
-    }
+    },
+    "galleryTitle": "Sanitized Evidence & Safe Derivatives",
+    "gallerySubtitle": "Metadata stripped and safe thumbnails generated",
+    "noEvidence": "No evidence derivatives generated yet.",
+    "badgeExifStripped": "EXIF & GPS Stripped",
+    "badgeOrientationCorrected": "Orientation Normalized",
+    "remoteAssetPlaceholder": "Asset stored securely on private storage"
   },
   "resolutionFeedback": {
     "heading": "Resolution feedback and dispute",
