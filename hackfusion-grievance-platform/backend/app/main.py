@@ -32,6 +32,7 @@ from app.features.access_hierarchy.router import router as access_hierarchy_rout
 from app.features.evidence_redaction.router import router as evidence_redaction_router
 from app.features.retention_policies.router import router as retention_policies_router
 from app.features.evidence_derivatives.router import router as evidence_derivatives_router
+from app.features.bulk_assignment.router import router as bulk_assignment_router
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -86,6 +87,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     application.include_router(evidence_redaction_router, prefix="/api/v1")
     application.include_router(retention_policies_router, prefix="/api/v1")
     application.include_router(evidence_derivatives_router, prefix="/api/v1")
+    application.include_router(bulk_assignment_router, prefix="/api/v1")
 
     return application
 

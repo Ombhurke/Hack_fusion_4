@@ -1315,5 +1315,19 @@
     "runSimulationTitle": "Run Simulation / Execute Archival",
     "simulateButton": "Simulate (Dry-Run)",
     "executeButton": "Execute Archival"
+  },
+  "bulkAssignment": {
+    "heading": "Bulk grievance assignment",
+    "validationError": "Select at least one case, an officer, and enter a 3+ character reason.",
+    "previewError": "Unable to preview bulk assignment.",
+    "executeError": "Unable to execute bulk assignment.",
+    "selectCasesLegend": "Select grievances for batch assignment",
+    "targetOfficerLabel": "Assign batch to officer",
+    "reasonLabel": "Batch assignment reason",
+    "reasonPlaceholder": "e.g. Zone A monsoon triage batch",
+    "previewAction": "Preview eligibility",
+    "executeAction": "Assign selected cases",
+    "previewSummary": "Preview complete: {eligible} eligible, {ineligible} ineligible.",
+    "executeSummary": "Batch completed: {assigned} assigned, {skipped} skipped, {failed} failed."
   }
 }
