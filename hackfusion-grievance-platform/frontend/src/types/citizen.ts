@@ -261,3 +261,79 @@ export interface DepartmentServiceAreasResponse {
   features: DepartmentServiceAreaFeature[]
   legend: ServiceAreaLegendItem[]
 }
+
+export type TimeGrain = 'daily' | 'weekly' | 'monthly'
+export type TemporalDataSource = 'LIVE_OPERATIONAL' | 'SYNTHETIC_DEMO'
+
+export interface TemporalProvenance {
+  data_source: TemporalDataSource
+  source_label: string
+  is_synthetic: boolean
+  timezone: string
+  aggregation_level: string
+  k_suppression_threshold: number
+  boundary_disclaimer: string
+}
+
+export interface TemporalPeriodBucket {
+  period_start: string
+  period_label: string
+  total_count: number | null
+  suppressed: boolean
+  jurisdiction_count: number
+}
+
+export interface TemporalJurisdictionAggregate {
+  period_start: string
+  jurisdiction_id: string
+  jurisdiction_code: string
+  jurisdiction_name: string
+  jurisdiction_level: string
+  count: number | null
+  suppressed: boolean
+  intensity: number
+  boundary_available: boolean
+  geometry: Record<string, unknown> | null
+}
+
+export interface MissingBoundaryJurisdiction {
+  jurisdiction_id: string
+  jurisdiction_code: string
+  jurisdiction_name: string
+  jurisdiction_level: string
+  reason: string
+}
+
+export interface TemporalComparisonSummary {
+  active_period: string
+  compare_period: string
+  active_total: number | null
+  compare_total: number | null
+  delta: number | null
+  suppressed: boolean
+}
+
+export interface TemporalLegendBucket {
+  id: string
+  label: string
+  color: string
+  min_intensity: number
+  max_intensity: number
+}
+
+export interface TemporalGeoViewResponse {
+  grain: TimeGrain
+  data_source: TemporalDataSource
+  date_from: string
+  date_to: string
+  department_id: string | null
+  jurisdiction_id: string | null
+  active_period: string | null
+  compare_period: string | null
+  periods: TemporalPeriodBucket[]
+  jurisdiction_aggregates: TemporalJurisdictionAggregate[]
+  missing_boundary_jurisdictions: MissingBoundaryJurisdiction[]
+  comparison_summary: TemporalComparisonSummary | null
+  legend: TemporalLegendBucket[]
+  source_provenance: TemporalProvenance
+}

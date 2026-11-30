@@ -11,6 +11,9 @@ import type {
   GrievanceListResponse,
   JurisdictionItem,
   LanguageCode,
+  TemporalDataSource,
+  TemporalGeoViewResponse,
+  TimeGrain,
 } from '../types/citizen'
 import { getCurrentAccessToken } from './authService'
 
@@ -179,4 +182,26 @@ export async function fetchDepartmentServiceAreas(options: {
     params.set('jurisdiction_id', options.jurisdictionId)
   }
   return apiRequest<DepartmentServiceAreasResponse>(`/api/v1/map/service-areas?${params.toString()}`)
+}
+
+export async function fetchTemporalGeoViews(options: {
+  grain: TimeGrain
+  dataSource: TemporalDataSource
+  dateFrom: string
+  dateTo: string
+  departmentId?: string | null
+  jurisdictionId?: string | null
+  activePeriod?: string | null
+  comparePeriod?: string | null
+}): Promise<TemporalGeoViewResponse> {
+  const params = new URLSearchParams()
+  params.set('grain', options.grain)
+  params.set('data_source', options.dataSource)
+  params.set('date_from', options.dateFrom)
+  params.set('date_to', options.dateTo)
+  if (options.departmentId) params.set('department_id', options.departmentId)
+  if (options.jurisdictionId) params.set('jurisdiction_id', options.jurisdictionId)
+  if (options.activePeriod) params.set('active_period', options.activePeriod)
+  if (options.comparePeriod) params.set('compare_period', options.comparePeriod)
+  return apiRequest<TemporalGeoViewResponse>(`/api/v1/map/temporal-views?${params.toString()}`)
 }
