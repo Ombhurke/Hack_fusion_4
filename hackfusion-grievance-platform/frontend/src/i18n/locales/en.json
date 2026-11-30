@@ -231,5 +231,24 @@
     "HIGH": "High",
     "MEDIUM": "Medium",
     "LOW": "Low"
+  },
+  "slaMonitoring": {
+    "heading": "SLA deadline engine",
+    "loading": "Calculating SLA deadline...",
+    "loadError": "Unable to calculate SLA breakdown.",
+    "healthLabel": "SLA health",
+    "dueAtLabel": "Resolution deadline",
+    "calendarLabel": "Calendar policy",
+    "skippedDaysLabel": "Non-working days skipped",
+    "criticalAckLabel": "Critical 24x7 acknowledgment deadline",
+    "mode24x7": "24x7 exempt schedule",
+    "modeBusinessDays": "Working days schedule",
+    "health": {
+      "ON_TRACK": "On track",
+      "APPROACHING_DUE": "Approaching due",
+      "OVERDUE": "Overdue",
+      "RESOLVED_ON_TIME": "Resolved within SLA",
+      "RESOLVED_LATE": "Resolved after SLA"
+    }
   }
 }

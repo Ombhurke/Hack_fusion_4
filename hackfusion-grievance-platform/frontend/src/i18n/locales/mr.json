@@ -231,5 +231,24 @@
     "HIGH": "उच्च",
     "MEDIUM": "मध्यम",
     "LOW": "कमी"
+  },
+  "slaMonitoring": {
+    "heading": "SLA मुदत गणना",
+    "loading": "SLA मुदतीची गणना होत आहे...",
+    "loadError": "SLA तपशील लोड करता आला नाही.",
+    "healthLabel": "SLA स्थिती",
+    "dueAtLabel": "निवारण अंतिम मुदत",
+    "calendarLabel": "कॅलेंडर धोरण",
+    "skippedDaysLabel": "वगळलेले सुट्टीचे दिवस",
+    "criticalAckLabel": "अतिगंभीर 24x7 पोचपावती मुदत",
+    "mode24x7": "24x7 सूट वेळापत्रक",
+    "modeBusinessDays": "कामकाजाचे दिवस वेळापत्रक",
+    "health": {
+      "ON_TRACK": "वेळेवर",
+      "APPROACHING_DUE": "मुदत जवळ येत आहे",
+      "OVERDUE": "मुदत उलटली",
+      "RESOLVED_ON_TIME": "SLA मध्ये निवारण",
+      "RESOLVED_LATE": "SLA नंतर निवारण"
+    }
   }
 }

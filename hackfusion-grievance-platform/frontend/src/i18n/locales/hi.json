@@ -231,5 +231,24 @@
     "HIGH": "उच्च",
     "MEDIUM": "मध्यम",
     "LOW": "निम्न"
+  },
+  "slaMonitoring": {
+    "heading": "SLA समय-सीमा विवरण",
+    "loading": "SLA समय-सीमा की गणना हो रही है...",
+    "loadError": "SLA विवरण लोड करने में असमर्थ।",
+    "healthLabel": "SLA स्थिति",
+    "dueAtLabel": "निराकरण अंतिम समय",
+    "calendarLabel": "कैलेंडर नीति",
+    "skippedDaysLabel": "छोड़े गए अवकाश दिन",
+    "criticalAckLabel": "अति गंभीर 24x7 पावती समय-सीमा",
+    "mode24x7": "24x7 छूट समय-सारणी",
+    "modeBusinessDays": "कार्यदिवस समय-सारणी",
+    "health": {
+      "ON_TRACK": "समय पर",
+      "APPROACHING_DUE": "समय-सीमा निकट",
+      "OVERDUE": "समय-सीमा पार",
+      "RESOLVED_ON_TIME": "SLA के भीतर निराकृत",
+      "RESOLVED_LATE": "SLA के बाद निराकृत"
+    }
   }
 }
