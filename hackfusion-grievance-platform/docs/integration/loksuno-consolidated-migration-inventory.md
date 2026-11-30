@@ -22,6 +22,7 @@
 | 11 | `supabase/migrations/20261129000200_c8_grievance_communication.sql` | Dev A (`C8`) | Merged into integration | **Prepared (Not Applied)** | `grievance_messages` thread & RLS |
 | 12 | `supabase/migrations/20261129000300_c9_resolution_feedback_dispute.sql` | Dev A (`C9`) | Merged into integration | **Prepared (Not Applied)** | `grievance_resolution_feedback`, `grievance_disputes` & RLS |
 | 13 | `supabase/migrations/20261130000900_app_grievance_correction_requests.sql` | Dev A (`P9`) | Merged into integration | **Prepared (Not Applied)** | `grievance_correction_requests` & original-submission snapshot |
+| 14 | `supabase/migrations/20261130001000_p7_i6_i5_governance.sql` | Phase 5 (`P7/I6/I5`) | Merged into integration | **Prepared (Not Applied)** | `public_rate_limits`, `public_security_events`, `report_export_jobs` + RLS |
 
 ---
 

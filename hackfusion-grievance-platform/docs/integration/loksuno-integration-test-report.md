@@ -12,7 +12,7 @@
 | :--- | :--- | :--- | :--- |
 | **Ruff Lint** | `.\.venv\Scripts\python.exe -m ruff check .` | **PASS** | `All checks passed!` |
 | **Ruff Format Check** | `.\.venv\Scripts\python.exe -m ruff format --check .` | **7 unformatted (pre-existing)** | `118 files already formatted`; 7 files from merged feature branches (`config.py`, `taluka_boundary_importer.py`, `citizen_service.py`, `geocoding_service.py`, `test_g7_area_search.py`, `test_i2_geocoding.py`, `test_receipt_pdf.py`) |
-| **Full Pytest Suite** | `.\.venv\Scripts\python.exe -m pytest -q` | **PASS (140 passed, 13 skipped, 0 failed)** | Covers citizen flows, auth/JWKS, P1/P2/P3/P9 audit & consent, O1/O2/O3/O5/O7/O8/O13/O15/O16 officer ops, C1/C8/C9/C10/C11, G1–G10/I2/I8 geospatial, V6–V9 analytics, and I7 offline sync. 13 skipped tests require live hosted Supabase DB. |
+| **Full Pytest Suite** | `.\.venv\Scripts\python.exe -m pytest -q` | **PASS (151 passed, 13 skipped, 0 failed)** | Covers citizen flows, auth/JWKS, P1/P2/P3/P9 audit & consent, P7 public transparency (5 tests), I6 public grievance API (3 tests), I5 report exports (3 tests), O1/O2/O3/O5/O7/O8/O13/O15/O16 officer ops, C1/C8/C9/C10/C11, G1–G10/I2/I8 geospatial, V6–V9 analytics, and I7 offline sync. 13 skipped tests require live hosted Supabase DB. |
 
 ---
 

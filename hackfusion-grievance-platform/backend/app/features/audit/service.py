@@ -69,7 +69,8 @@ def record_audit_event(
                 if allow_unprovisioned_fallback:
                     return None
                 raise AuditPersistenceError(
-                    "Unable to record immutable audit event; database audit function returned no id."
+                    "Unable to record immutable audit event; "
+                    "database audit function returned no id."
                 )
             return row[0]
     except (psycopg.errors.UndefinedFunction, psycopg.errors.InsufficientPrivilege) as exc:
