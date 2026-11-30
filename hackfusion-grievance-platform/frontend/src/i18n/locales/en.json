@@ -1296,5 +1296,18 @@
     "applying": "Processing Redaction…",
     "applyButton": "Apply Redaction & Audit Event",
     "previewTitle": "Redacted Output Preview"
+  },
+  "retention": {
+    "dashboardTitle": "Data Retention & Statutory Archival Dashboard",
+    "dashboardSubtitle": "DPDP Act, e-Governance records retention schedules and automated archival engine",
+    "noData": "No retention policies configured.",
+    "activePoliciesTitle": "Active Schedules",
+    "activeHoldsTitle": "Legal Holds",
+    "dpdpComplianceTitle": "DPDP Compliance",
+    "auditPreserveTitle": "Audit Trail",
+    "schedulesTitle": "Statutory Retention Schedules",
+    "runSimulationTitle": "Run Simulation / Execute Archival",
+    "simulateButton": "Simulate (Dry-Run)",
+    "executeButton": "Execute Archival"
   }
 }

@@ -1296,5 +1296,18 @@
     "applying": "संपादन प्रक्रिया सुरू आहे…",
     "applyButton": "संपादन लागू करा आणि ऑडिट नोंदवा",
     "previewTitle": "संपादित आउटपुट पूर्वावलोकन"
+  },
+  "retention": {
+    "dashboardTitle": "डेटा धारणा आणि वैधानिक संग्रहण डॅशबोर्ड",
+    "dashboardSubtitle": "DPDP कायदा, ई-प्रशासन नोंदी धारणा वेळापत्रक आणि स्वयंचलित संग्रहण इंजिन",
+    "noData": "कोणतीही धारणा धोरणे कॉन्फिगर केलेली नाहीत.",
+    "activePoliciesTitle": "सक्रिय वेळापत्रक",
+    "activeHoldsTitle": "कायदेशीर स्थगिती",
+    "dpdpComplianceTitle": "DPDP अनुपालन",
+    "auditPreserveTitle": "ऑडिट ट्रेल",
+    "schedulesTitle": "वैधानिक डेटा धारणा वेळापत्रक",
+    "runSimulationTitle": "सिम्युलेशन चालवा / संग्रहण अंमलात आणा",
+    "simulateButton": "सिम्युलेट करा (ड्राय-रन)",
+    "executeButton": "संग्रहण अंमलात आणा"
   }
 }
