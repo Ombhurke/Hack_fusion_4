@@ -425,5 +425,63 @@
       "prioritySplit": "Backlog priority",
       "drillIn": "Queue"
     }
+  },
+  "officerCalendar": {
+    "navTab": "Calendar",
+    "portalSubtitle": "Officer Portal · Workload Calendar",
+    "heading": "Officer Workload Calendar",
+    "subheading": "View assigned grievances, submission dates, and verified SLA deadlines across month, week, and day schedules",
+    "loading": "Loading workload calendar...",
+    "loadError": "Unable to load workload calendar.",
+    "viewSwitcherLabel": "Calendar view",
+    "views": {
+      "month": "Month",
+      "week": "Week",
+      "day": "Day"
+    },
+    "weekdays": {
+      "mon": "Mon",
+      "tue": "Tue",
+      "wed": "Wed",
+      "thu": "Thu",
+      "fri": "Fri",
+      "sat": "Sat",
+      "sun": "Sun"
+    },
+    "prevPeriod": "Previous",
+    "today": "Today",
+    "nextPeriod": "Next",
+    "activeWindowLabel": "Showing",
+    "slaUnavailableNotice": "Pending O5 working-day SLA engine. Unverified SLA deadlines are shown as unavailable.",
+    "filtersHeading": "Calendar filters",
+    "summaryHeading": "Period workload indicators",
+    "summary": {
+      "assigned": "Assigned in period",
+      "unassigned": "Unassigned",
+      "criticalHigh": "Critical & high",
+      "upcomingDeadlines": "Upcoming deadlines",
+      "overdueDeadlines": "Overdue deadlines",
+      "missingSla": "Missing SLA"
+    },
+    "emptyHeading": "No calendar events in this period",
+    "emptyBody": "Try navigating to another date range or adjusting the filters.",
+    "noDayEvents": "No events scheduled for this day.",
+    "eventsLabel": "events",
+    "moreEvents": "more",
+    "overdueShort": "Overdue",
+    "overdueBadge": "Overdue",
+    "eventTypeSubmission": "Submission date",
+    "eventTypeSla": "Verified SLA deadline",
+    "subTag": "Submitted",
+    "slaTag": "SLA due",
+    "inspectDetails": "Details",
+    "selectedEventHeading": "Selected calendar event",
+    "categoryLabel": "Category",
+    "statusLabel": "Status",
+    "assignmentLabel": "Assignment",
+    "verifiedDeadlineLabel": "Verified SLA due",
+    "slaUnavailableInline": "Unavailable (O5 pending)",
+    "departmentLabel": "Department",
+    "jurisdictionLabel": "Jurisdiction"
   }
 }

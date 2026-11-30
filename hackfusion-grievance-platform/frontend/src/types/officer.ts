@@ -355,3 +355,100 @@ export interface DepartmentPerformanceResponse {
   }
   is_empty: boolean
 }
+
+export type CalendarViewMode = 'month' | 'week' | 'day'
+export type CalendarEventType = 'SUBMISSION' | 'SLA_DUE'
+export type CalendarAssignmentState = 'assigned_to_me' | 'assigned_other' | 'unassigned'
+export type CalendarSlaStatus = 'verified' | 'overdue' | 'unavailable'
+
+export interface OfficerCalendarEvent {
+  event_id: string
+  event_type: CalendarEventType
+  event_date: string
+  event_timestamp: string
+  grievance_id: string
+  tracking_ref: string
+  title: string
+  category_id: string
+  category_name: string
+  department_id: string
+  department_name: string
+  jurisdiction_id: string | null
+  jurisdiction_name: string | null
+  priority: PriorityLevel | null
+  canonical_status: string
+  status_label: string
+  assignment_state: CalendarAssignmentState
+  assigned_officer_key: string | null
+  assigned_officer_label: string
+  sla_due_at: string | null
+  sla_status: CalendarSlaStatus
+  is_overdue: boolean
+  is_sensitive: boolean
+}
+
+export interface OfficerCalendarDaySummary {
+  date: string
+  total_events: number
+  submission_count: number
+  sla_due_count: number
+  overdue_count: number
+  critical_high_count: number
+  unassigned_count: number
+}
+
+export interface OfficerCalendarSummary {
+  total_grievances_in_period: number
+  total_events: number
+  assigned_count: number
+  unassigned_count: number
+  critical_high_count: number
+  upcoming_verified_deadlines: number
+  overdue_verified_deadlines: number
+  missing_sla_count: number
+}
+
+export interface CalendarDataAvailability {
+  timezone: string
+  sla_engine_integrated: boolean
+  assignment_timestamps_available: boolean
+  sla_unavailable_reason: string
+}
+
+export interface OfficerWorkloadCalendarFilters {
+  start_date?: string
+  end_date?: string
+  view?: CalendarViewMode
+  department_id?: string
+  officer_key?: string
+  priority?: PriorityLevel | ''
+  status?: string
+  jurisdiction_id?: string
+  assigned_scope?: AssignmentFilterScope
+}
+
+export interface OfficerWorkloadCalendarResponse {
+  actor_user_id: string
+  view: CalendarViewMode
+  start_date: string
+  end_date: string
+  summary: OfficerCalendarSummary
+  daily_summaries: OfficerCalendarDaySummary[]
+  events: OfficerCalendarEvent[]
+  officer_filter_options: OfficerFilterOption[]
+  filter_options: OfficerQueueFilterOptions
+  applied_filters: {
+    start_date: string
+    end_date: string
+    view: CalendarViewMode
+    department_id: string | null
+    officer_id: string | null
+    officer_key: string | null
+    priority: PriorityLevel | null
+    status: string | null
+    jurisdiction_id: string | null
+    assigned_scope: AssignmentFilterScope
+  }
+  data_availability: CalendarDataAvailability
+  is_empty: boolean
+}

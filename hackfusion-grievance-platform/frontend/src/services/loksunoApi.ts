@@ -13,6 +13,8 @@ import type {
   DepartmentPerformanceResponse,
   OfficerQueueFilters,
   OfficerWorkQueueResponse,
+  OfficerWorkloadCalendarFilters,
+  OfficerWorkloadCalendarResponse,
   OfficerWorkloadFilters,
   OfficerWorkloadResponse,
 } from '../types/officer'
@@ -218,5 +220,27 @@ export async function fetchDepartmentPerformance(
     query
       ? `/api/v1/officer/analytics/department-performance?${query}`
       : '/api/v1/officer/analytics/department-performance',
+  )
+}
+
+export async function fetchOfficerWorkloadCalendar(
+  filters: OfficerWorkloadCalendarFilters = {},
+): Promise<OfficerWorkloadCalendarResponse> {
+  const qs = new URLSearchParams()
+  if (filters.start_date) qs.set('start_date', filters.start_date)
+  if (filters.end_date) qs.set('end_date', filters.end_date)
+  if (filters.view) qs.set('view', filters.view)
+  if (filters.department_id) qs.set('department_id', filters.department_id)
+  if (filters.officer_key) qs.set('officer_key', filters.officer_key)
+  if (filters.priority) qs.set('priority', filters.priority)
+  if (filters.status) qs.set('status', filters.status)
+  if (filters.jurisdiction_id) qs.set('jurisdiction_id', filters.jurisdiction_id)
+  if (filters.assigned_scope && filters.assigned_scope !== 'all') {
+    qs.set('assigned_scope', filters.assigned_scope)
+  }
+
+  const query = qs.toString()
+  return apiRequest<OfficerWorkloadCalendarResponse>(
+    query ? `/api/v1/officer/workload-calendar?${query}` : '/api/v1/officer/workload-calendar',
   )
 }

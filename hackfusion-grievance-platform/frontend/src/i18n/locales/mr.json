@@ -425,5 +425,63 @@
       "prioritySplit": "प्राधान्य प्रलंबित",
       "drillIn": "रांग"
     }
+  },
+  "officerCalendar": {
+    "navTab": "दिनदर्शिका",
+    "portalSubtitle": "अधिकारी पोर्टल · कार्यभार दिनदर्शिका",
+    "heading": "अधिकारी कार्यभार दिनदर्शिका",
+    "subheading": "महिना, आठवडा आणि दिवस वेळापत्रकानुसार नेमलेल्या तक्रारी, सादरीकरण तारखा आणि प्रमाणित SLA मुदती पहा",
+    "loading": "कार्यभार दिनदर्शिका लोड होत आहे...",
+    "loadError": "कार्यभार दिनदर्शिका लोड करता आली नाही.",
+    "viewSwitcherLabel": "दिनदर्शिका दृश्य",
+    "views": {
+      "month": "महिना",
+      "week": "आठवडा",
+      "day": "दिवस"
+    },
+    "weekdays": {
+      "mon": "सोम",
+      "tue": "मंगळ",
+      "wed": "बुध",
+      "thu": "गुरु",
+      "fri": "शुक्र",
+      "sat": "शनि",
+      "sun": "रवि"
+    },
+    "prevPeriod": "मागील",
+    "today": "आज",
+    "nextPeriod": "पुढील",
+    "activeWindowLabel": "कालावधी",
+    "slaUnavailableNotice": "O5 कामकाजाचे दिवस SLA इंजिन प्रलंबित आहे. अप्रमाणित SLA मुदती अनुपलब्ध म्हणून दर्शवल्या जातात.",
+    "filtersHeading": "दिनदर्शिका फिल्टर्स",
+    "summaryHeading": "कालावधी कार्यभार निर्देशक",
+    "summary": {
+      "assigned": "नेमलेली प्रकरणे",
+      "unassigned": "न वाटलेली",
+      "criticalHigh": "तातडीची व उच्च",
+      "upcomingDeadlines": "येणाऱ्या मुदती",
+      "overdueDeadlines": "मुदतबाह्य",
+      "missingSla": "SLA अनुपलब्ध"
+    },
+    "emptyHeading": "या कालावधीत कोणतेही कार्यक्रम नाहीत",
+    "emptyBody": "दुसरा कालावधी निवडा किंवा फिल्टर्स बदला.",
+    "noDayEvents": "या दिवसासाठी कोणतेही कार्यक्रम नाहीत.",
+    "eventsLabel": "कार्यक्रम",
+    "moreEvents": "अधिक",
+    "overdueShort": "मुदतबाह्य",
+    "overdueBadge": "मुदतबाह्य",
+    "eventTypeSubmission": "सादरीकरण तारीख",
+    "eventTypeSla": "प्रमाणित SLA मुदत",
+    "subTag": "सादर",
+    "slaTag": "SLA देय",
+    "inspectDetails": "तपशील",
+    "selectedEventHeading": "निवडलेला कार्यक्रम",
+    "categoryLabel": "वर्गवारी",
+    "statusLabel": "स्थिती",
+    "assignmentLabel": "नेमणूक",
+    "verifiedDeadlineLabel": "प्रमाणित SLA देय",
+    "slaUnavailableInline": "उपलब्ध नाही (O5 प्रलंबित)",
+    "departmentLabel": "विभाग",
+    "jurisdictionLabel": "कार्यक्षेत्र"
   }
 }

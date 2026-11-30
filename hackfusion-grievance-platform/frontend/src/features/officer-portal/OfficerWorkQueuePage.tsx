@@ -283,6 +283,12 @@ export const OfficerWorkQueueContent: React.FC<OfficerWorkQueueContentProps> = (
               >
                 {t('officerPerformance.navTab')}
               </a>
+              <a
+                href="/officer/calendar"
+                className="rounded px-2.5 py-1 text-xs font-medium text-slate-600 hover:text-slate-900"
+              >
+                {t('officerCalendar.navTab')}
+              </a>
             </div>
             <LanguageSelector compact />
             <AccessibilityDialog />

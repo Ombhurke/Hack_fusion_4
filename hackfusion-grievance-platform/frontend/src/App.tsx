@@ -2,10 +2,14 @@ import { CitizenPortal } from './features/citizen-portal/CitizenPortal'
 import { DepartmentPerformanceDashboard } from './features/officer-portal/DepartmentPerformanceDashboard'
 import { OfficerPriorityQueuePage } from './features/officer-portal/OfficerPriorityQueuePage'
 import { OfficerWorkQueuePage } from './features/officer-portal/OfficerWorkQueuePage'
+import { OfficerWorkloadCalendar } from './features/officer-portal/OfficerWorkloadCalendar'
 import { OfficerWorkloadDashboard } from './features/officer-portal/OfficerWorkloadDashboard'
 
 export function App() {
   const pathname = typeof window !== 'undefined' ? window.location.pathname : '/'
+  if (pathname.startsWith('/officer/calendar')) {
+    return <OfficerWorkloadCalendar />
+  }
   if (pathname.startsWith('/officer/performance')) {
     return <DepartmentPerformanceDashboard />
   }
