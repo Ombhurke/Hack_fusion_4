@@ -1279,5 +1279,22 @@
     "grantedPermissionsTitle": "प्रदत्त क्षमताएं",
     "evaluatorTitle": "लाइव एक्सेस टोकन मूल्यांकक",
     "checkButton": "पहुँच जांचें"
+  },
+  "redaction": {
+    "editorTitle": "दृश्य साक्ष्य संपादन",
+    "editorSubtitle": "मूल फ़ाइल को अपरिवर्तनीय रखते हुए PII, चेहरों और नंबर प्लेटों को मास्क करें",
+    "styleLabel": "संपादन विधि",
+    "styleSolidBlack": "ठोस काला मुखौटा",
+    "styleBlur": "धुंधला (ब्लर)",
+    "stylePixelate": "पिक्सेलेट",
+    "reasonLabel": "संपादन का औचित्य",
+    "reasonPlaceholder": "उदा. वाहन नंबर प्लेट छुपाएं",
+    "reasonRequired": "कम से कम 3 वर्णों का औचित्य आवश्यक है।",
+    "boxRequired": "कम से कम एक क्षेत्र निर्दिष्ट किया जाना चाहिए।",
+    "regionsTitle": "संपादन क्षेत्र",
+    "addRegion": "क्षेत्र जोड़ें",
+    "applying": "संपादन संसाधित किया जा रहा है…",
+    "applyButton": "संपादन लागू करें और ऑडिट सहेजें",
+    "previewTitle": "संपादित आउटपुट पूर्वावलोकन"
   }
 }

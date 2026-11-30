@@ -1279,5 +1279,22 @@
     "grantedPermissionsTitle": "प्रदान केलेल्या क्षमता",
     "evaluatorTitle": "थेट प्रवेश टोकन मूल्यांकनकर्ता",
     "checkButton": "प्रवेश तपासा"
+  },
+  "redaction": {
+    "editorTitle": "दृश्य पुरावा संपादन",
+    "editorSubtitle": "मूळ फाइल अपरिवर्तनीय ठेवून PII, चेहरे आणि नंबर प्लेट्स लपवा",
+    "styleLabel": "संपादन पद्धत",
+    "styleSolidBlack": "गडद काळा मुखवटा",
+    "styleBlur": "अस्पष्ट (ब्लर)",
+    "stylePixelate": "पिक्सेलेट",
+    "reasonLabel": "संपादनाचे कारण",
+    "reasonPlaceholder": "उदा. वाहनाची नंबर प्लेट लपवा",
+    "reasonRequired": "किमान ३ वर्णांचे कारण आवश्यक आहे.",
+    "boxRequired": "किमान एक प्रदेश निर्दिष्ट करणे आवश्यक आहे.",
+    "regionsTitle": "संपादन प्रदेश",
+    "addRegion": "प्रदेश जोडा",
+    "applying": "संपादन प्रक्रिया सुरू आहे…",
+    "applyButton": "संपादन लागू करा आणि ऑडिट नोंदवा",
+    "previewTitle": "संपादित आउटपुट पूर्वावलोकन"
   }
 }

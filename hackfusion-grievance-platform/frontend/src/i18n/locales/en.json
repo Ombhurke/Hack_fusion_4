@@ -1279,5 +1279,22 @@
     "grantedPermissionsTitle": "Granted Capabilities",
     "evaluatorTitle": "Live Access Token Evaluator",
     "checkButton": "Check Access"
+  },
+  "redaction": {
+    "editorTitle": "Visual Evidence Redaction",
+    "editorSubtitle": "Mask PII, faces, and license plates while keeping originals immutable",
+    "styleLabel": "Redaction Method",
+    "styleSolidBlack": "Solid Black Mask",
+    "styleBlur": "Gaussian Blur",
+    "stylePixelate": "Pixelate",
+    "reasonLabel": "Redaction Justification",
+    "reasonPlaceholder": "e.g. Obscure vehicle license plate",
+    "reasonRequired": "A justification of at least 3 characters is required.",
+    "boxRequired": "At least one region must be specified.",
+    "regionsTitle": "Redaction Regions",
+    "addRegion": "Add Region",
+    "applying": "Processing Redaction…",
+    "applyButton": "Apply Redaction & Audit Event",
+    "previewTitle": "Redacted Output Preview"
   }
 }
