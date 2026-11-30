@@ -231,5 +231,13 @@
     "HIGH": "उच्च",
     "MEDIUM": "मध्यम",
     "LOW": "कमी"
+  },
+  "evidence": {
+    "galleryTitle": "स्वच्छ पुरावा आणि सुरक्षित डेरिव्हेटिव्ह",
+    "gallerySubtitle": "मेटाडेटा काढला आणि सुरक्षित लघुप्रतिमा तयार केल्या",
+    "noEvidence": "अद्याप कोणतेही पुरावा डेरिव्हेटिव्ह तयार केलेले नाही.",
+    "badgeExifStripped": "EXIF आणि GPS काढले",
+    "badgeOrientationCorrected": "दिशा सामान्यीकृत",
+    "remoteAssetPlaceholder": "खाजगी स्टोरेजवर सुरक्षितपणे संग्रहित मालमत्ता"
   }
 }

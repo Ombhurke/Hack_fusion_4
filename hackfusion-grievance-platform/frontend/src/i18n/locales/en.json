@@ -231,5 +231,13 @@
     "HIGH": "High",
     "MEDIUM": "Medium",
     "LOW": "Low"
+  },
+  "evidence": {
+    "galleryTitle": "Sanitized Evidence & Safe Derivatives",
+    "gallerySubtitle": "Metadata stripped and safe thumbnails generated",
+    "noEvidence": "No evidence derivatives generated yet.",
+    "badgeExifStripped": "EXIF & GPS Stripped",
+    "badgeOrientationCorrected": "Orientation Normalized",
+    "remoteAssetPlaceholder": "Asset stored securely on private storage"
   }
 }

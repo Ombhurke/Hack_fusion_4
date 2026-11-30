@@ -231,5 +231,13 @@
     "HIGH": "उच्च",
     "MEDIUM": "मध्यम",
     "LOW": "निम्न"
+  },
+  "evidence": {
+    "galleryTitle": "स्वच्छ साक्ष्य और सुरक्षित डेरिवेटिव",
+    "gallerySubtitle": "मेटाडेटा हटाया गया और सुरक्षित थंबनेल उत्पन्न किए गए",
+    "noEvidence": "अभी तक कोई साक्ष्य डेरिवेटिव नहीं बनाया गया।",
+    "badgeExifStripped": "EXIF और GPS हटा दिया गया",
+    "badgeOrientationCorrected": "दिशा सामान्यीकृत",
+    "remoteAssetPlaceholder": "निजी स्टोरेज में सुरक्षित रूप से संग्रहीत संपत्ति"
   }
 }
