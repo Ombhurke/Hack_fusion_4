@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react'
+import { WorkspaceShell } from '../../components/WorkspaceShell'
 import {
   appointExistingOfficer,
   fetchAdminOptions,
@@ -301,33 +302,26 @@ export const AdminDashboardPage: React.FC = () => {
   ]
 
   return (
-    <div className="min-h-screen bg-slate-50 text-slate-900">
-      <header className="bg-white border-b border-slate-200">
-        <div className="max-w-6xl mx-auto px-4 sm:px-6 py-4 flex flex-wrap items-center justify-between gap-4">
-          <div className="flex items-center gap-3">
-            <div className="h-9 w-9 rounded-lg bg-slate-900 text-white flex items-center justify-center font-bold text-sm">
-              LS
-            </div>
-            <div>
-              <h1 className="text-lg font-bold tracking-tight text-slate-900">ADMIN PANEL</h1>
-              <p className="text-xs text-slate-500">User &amp; Officer Management</p>
-            </div>
-          </div>
-
-          <div className="flex items-center gap-4">
-            {adminEmail && <span className="text-xs text-slate-600">{adminEmail}</span>}
-            <button
-              type="button"
-              onClick={handleSignOut}
-              className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100"
-            >
-              Sign Out
-            </button>
-          </div>
-        </div>
-      </header>
-
-      <main className="max-w-6xl mx-auto px-4 sm:px-6 py-6 space-y-6">
+    <WorkspaceShell
+      workspaceLabel="ADMINISTRATOR WORKSPACE"
+      breadcrumb="LOKSUNO / ADMINISTRATOR"
+      title="User and officer management"
+      subtitle="Find users, apply filters and appoint officers from one page."
+      navItems={[
+        {
+          id: 'admin_users',
+          label: 'User & Officer Management',
+          href: '/admin',
+          active: true,
+        },
+      ]}
+      userLabel={adminEmail}
+      showLanguageAndA11y={false}
+      onSignOut={() => void handleSignOut()}
+      signOutLabel="Sign Out"
+      helpHref="/help"
+    >
+      <div className="space-y-6">
         {/* Summary Cards */}
         <section className="grid grid-cols-1 sm:grid-cols-3 gap-4" aria-label="User summary">
           <div className="bg-white border border-slate-200 rounded-xl p-4">
@@ -552,7 +546,7 @@ export const AdminDashboardPage: React.FC = () => {
             </div>
           </div>
         </section>
-      </main>
+      </div>
 
       {/* Add Officer Modal */}
       {isModalOpen && (
@@ -730,6 +724,6 @@ export const AdminDashboardPage: React.FC = () => {
           </div>
         </div>
       )}
-    </div>
+    </WorkspaceShell>
   )
 }

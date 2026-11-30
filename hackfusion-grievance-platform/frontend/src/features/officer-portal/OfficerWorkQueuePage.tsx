@@ -1,8 +1,8 @@
 import React, { useCallback, useEffect, useId, useMemo, useState } from 'react'
 import { AccessibilityProvider } from '../../accessibility/AccessibilityContext'
-import { AccessibilityDialog } from '../../components/AccessibilityDialog'
 import { CitizenAuthPanel } from '../../components/CitizenAuthPanel'
-import { LanguageSelector } from '../../components/LanguageSelector'
+import { WorkspaceShell } from '../../components/WorkspaceShell'
+import { getOfficerNavItems } from './officerNav'
 import { LocaleProvider } from '../../i18n/LocaleContext'
 import { translateCanonicalStatus, translatePriorityLevel } from '../../i18n/i18n'
 import { useLocale } from '../../i18n/localeContextState'
@@ -231,79 +231,66 @@ export const OfficerWorkQueueContent: React.FC<OfficerWorkQueueContentProps> = (
   const startIndex = queueData && queueData.total_count > 0 ? queueData.offset + 1 : 0
   const endIndex = queueData ? queueData.offset + queueData.items.length : 0
 
+  const activeNavPath = viewMode === 'priority_queue' ? '/officer/priority' : '/officer'
+
   return (
-    <div className="min-h-screen bg-slate-50 text-slate-900">
-      <header className="border-b border-slate-200 bg-white">
-        <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-3 px-4 py-3.5 sm:px-6">
-          <div>
-            <span
-              translate="no"
-              className="notranslate block text-base font-semibold tracking-tight text-slate-900"
-            >
-              {t('brand.name')}
-            </span>
-            <span className="block text-xs text-slate-600">{t('officerQueue.subtitle')}</span>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2 sm:gap-3">
-            <div className="inline-flex rounded-md border border-slate-200 bg-slate-50 p-0.5">
-              <button
-                type="button"
-                aria-pressed={viewMode === 'work_queue'}
-                onClick={() => handleSwitchViewMode('work_queue')}
-                className={`rounded px-2.5 py-1 text-xs font-medium ${
-                  viewMode === 'work_queue'
-                    ? 'bg-white text-slate-900 shadow-2xs'
-                    : 'text-slate-600 hover:text-slate-900'
-                }`}
-              >
-                {t('officerPriority.workQueueTab')}
-              </button>
-              <button
-                type="button"
-                aria-pressed={viewMode === 'priority_queue'}
-                onClick={() => handleSwitchViewMode('priority_queue')}
-                className={`rounded px-2.5 py-1 text-xs font-medium ${
-                  viewMode === 'priority_queue'
-                    ? 'bg-white text-slate-900 shadow-2xs'
-                    : 'text-slate-600 hover:text-slate-900'
-                }`}
-              >
-                {t('officerPriority.priorityQueueTab')}
-              </button>
-              <a
-                href="/officer/workload"
-                className="rounded px-2.5 py-1 text-xs font-medium text-slate-600 hover:text-slate-900"
-              >
-                {t('officerWorkload.navTab')}
-              </a>
-              <a
-                href="/officer/performance"
-                className="rounded px-2.5 py-1 text-xs font-medium text-slate-600 hover:text-slate-900"
-              >
-                {t('officerPerformance.navTab')}
-              </a>
-              <a
-                href="/officer/calendar"
-                className="rounded px-2.5 py-1 text-xs font-medium text-slate-600 hover:text-slate-900"
-              >
-                {t('officerCalendar.navTab')}
-              </a>
-            </div>
-            <LanguageSelector compact />
-            <AccessibilityDialog />
-            <button
-              type="button"
-              onClick={() => void signOutCitizenSession()}
-              className="rounded-md border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
-            >
-              {t('nav.signOut')}
-            </button>
-          </div>
+    <WorkspaceShell
+      workspaceLabel="OFFICER WORKSPACE"
+      breadcrumb="LOKSUNO / OFFICER"
+      title={viewMode === 'priority_queue' ? 'SLA & Priority Queue' : 'Officer Work Queue'}
+      subtitle={t('officerQueue.subtitle')}
+      navItems={getOfficerNavItems(activeNavPath)}
+      userLabel={authSession.email}
+      onSignOut={() => void signOutCitizenSession()}
+      helpHref="/help"
+      headerAction={
+        <div className="inline-flex flex-wrap rounded-lg border border-[var(--ls-border)] bg-[var(--ls-surface)] p-1">
+          <button
+            type="button"
+            aria-pressed={viewMode === 'work_queue'}
+            onClick={() => handleSwitchViewMode('work_queue')}
+            className={`rounded-md px-3 py-1.5 text-xs font-medium ${
+              viewMode === 'work_queue'
+                ? 'bg-[var(--ls-brand-800)] text-white'
+                : 'text-[var(--ls-muted)] hover:text-[var(--ls-ink)]'
+            }`}
+          >
+            {t('officerPriority.workQueueTab')}
+          </button>
+          <button
+            type="button"
+            aria-pressed={viewMode === 'priority_queue'}
+            onClick={() => handleSwitchViewMode('priority_queue')}
+            className={`rounded-md px-3 py-1.5 text-xs font-medium ${
+              viewMode === 'priority_queue'
+                ? 'bg-[var(--ls-brand-800)] text-white'
+                : 'text-[var(--ls-muted)] hover:text-[var(--ls-ink)]'
+            }`}
+          >
+            {t('officerPriority.priorityQueueTab')}
+          </button>
+          <a
+            href="/officer/workload"
+            className="rounded-md px-3 py-1.5 text-xs font-medium text-[var(--ls-muted)] hover:text-[var(--ls-ink)]"
+          >
+            {t('officerWorkload.navTab')}
+          </a>
+          <a
+            href="/officer/performance"
+            className="rounded-md px-3 py-1.5 text-xs font-medium text-[var(--ls-muted)] hover:text-[var(--ls-ink)]"
+          >
+            {t('officerPerformance.navTab')}
+          </a>
+          <a
+            href="/officer/calendar"
+            className="rounded-md px-3 py-1.5 text-xs font-medium text-[var(--ls-muted)] hover:text-[var(--ls-ink)]"
+          >
+            {t('officerCalendar.navTab')}
+          </a>
         </div>
-      </header>
-
-      <main className="mx-auto max-w-6xl space-y-6 px-4 py-6 sm:px-6">
+      }
+    >
+      <div className="space-y-6">
         {accessDenied ? (
           <section
             role="alert"
@@ -820,8 +807,8 @@ export const OfficerWorkQueueContent: React.FC<OfficerWorkQueueContentProps> = (
             ) : null}
           </>
         )}
-      </main>
-    </div>
+      </div>
+    </WorkspaceShell>
   )
 }
 

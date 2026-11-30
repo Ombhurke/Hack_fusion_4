@@ -1416,5 +1416,31 @@
     "createdTitle": "विनंती यशस्वीरित्या तयार केली",
     "statusLookupHeading": "विनंती स्थिती तपासा",
     "lookupButton": "शोधा"
+  },
+  "landing": {
+    "whatCanWeHelp": "आम्ही तुम्हाला कशी मदत करू शकतो?",
+    "howItWorks": "लोकसुनो कसे कार्य करते",
+    "meetAssistant": "लोकसुनो सहाय्यकाशी भेटा",
+    "publicLookup": "सार्वजनिक तक्रार शोध"
+  },
+  "publicNav": {
+    "toggle": "सार्वजनिक नेव्हिगेशन टॉगल करा",
+    "primaryAria": "सार्वजनिक नेव्हिगेशन",
+    "mobileAria": "मोबाइल सार्वजनिक नेव्हिगेशन",
+    "footerAria": "फूटर नेव्हिगेशन"
+  },
+  "assistant": {
+    "heading": "लोकसुनो सहाय्यक",
+    "inputPlaceholder": "येथे तुमची समस्या लिहा, किंवा मानक तक्रार फॉर्म वापरा...",
+    "pendingAiTitle": "या वातावरणात AI बॅकएंड अद्याप जोडलेले नाही.",
+    "draftPreviewHeading": "संरचित मसुदा पूर्वावलोकन",
+    "emergencyHeading": "तात्काळ आणीबाणी"
+  },
+  "citizenMap": {
+    "title": "नागरिक नकाशा"
+  },
+  "citizenSettings": {
+    "title": "सेटिंग्ज आणि गोपनीयता प्राधान्ये",
+    "preferredLanguage": "पसंतीची भाषा"
   }
 }

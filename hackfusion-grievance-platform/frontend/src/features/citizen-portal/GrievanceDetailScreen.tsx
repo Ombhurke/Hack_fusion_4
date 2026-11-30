@@ -94,7 +94,7 @@ export const GrievanceDetailScreen: React.FC<GrievanceDetailScreenProps> = ({
           <button
             type="button"
             onClick={onRetry}
-            className="rounded-md bg-blue-700 px-3.5 py-2 text-xs font-medium text-white"
+            className="rounded-md bg-[var(--ls-brand-800)] px-3.5 py-2 text-xs font-medium text-white"
           >
             {t('common.retry')}
           </button>
@@ -139,7 +139,7 @@ export const GrievanceDetailScreen: React.FC<GrievanceDetailScreenProps> = ({
         <button
           type="button"
           onClick={onBack}
-          className="text-sm font-medium text-blue-700 hover:underline"
+          className="text-sm font-medium text-[var(--ls-brand-700)] hover:underline"
         >
           {t('grievanceDetail.backToListWithArrow')}
         </button>

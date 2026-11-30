@@ -1,4 +1,5 @@
 import React, { useState } from 'react'
+import { LokSunoLogo } from '../../components/LokSunoLogo'
 import { verifyAdminMe } from '../../services/adminApi'
 import { signInWithEmailPassword, signOutCitizenSession } from '../../services/authService'
 import { LokSunoApiError } from '../../services/loksunoApi'
@@ -56,21 +57,13 @@ export const AdminLoginPage: React.FC<AdminLoginPageProps> = ({ onSuccessNavigat
   }
 
   return (
-    <div className="min-h-screen bg-slate-50 flex flex-col justify-center py-12 px-4 sm:px-6 lg:px-8">
-      <div className="sm:mx-auto sm:w-full sm:max-w-md">
-        <div className="flex items-center justify-center gap-3">
-          <div
-            className="h-10 w-10 rounded-lg bg-slate-900 text-white flex items-center justify-center font-bold text-lg tracking-tight"
-            aria-hidden="true"
-          >
-            LS
-          </div>
-          <span className="text-xl font-semibold text-slate-900 tracking-tight">LokSuno</span>
-        </div>
-        <h1 className="mt-6 text-center text-2xl font-bold tracking-tight text-slate-900">
+    <div className="min-h-screen bg-[var(--ls-canvas)] flex flex-col justify-center py-12 px-4 sm:px-6 lg:px-8">
+      <div className="sm:mx-auto sm:w-full sm:max-w-md flex flex-col items-center">
+        <LokSunoLogo />
+        <h1 className="mt-6 text-center text-2xl font-bold tracking-tight text-[var(--ls-ink)]">
           Admin Login
         </h1>
-        <p className="mt-2 text-center text-sm text-slate-600">
+        <p className="mt-2 text-center text-sm text-[var(--ls-muted)]">
           Sign in with an authorised platform administrator account.
         </p>
       </div>
@@ -132,7 +125,7 @@ export const AdminLoginPage: React.FC<AdminLoginPageProps> = ({ onSuccessNavigat
             <button
               type="submit"
               disabled={submitting}
-              className="w-full flex justify-center py-2.5 px-4 border border-transparent rounded-lg shadow-sm text-sm font-semibold text-white bg-slate-900 hover:bg-slate-800 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-slate-900 disabled:opacity-60"
+              className="w-full flex justify-center py-2.5 px-4 border border-transparent rounded-lg shadow-sm text-sm font-semibold text-white bg-[var(--ls-brand-800)] hover:bg-[var(--ls-brand-700)] focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-[var(--ls-brand-700)] disabled:opacity-60"
             >
               {submitting ? 'Signing in...' : 'Login'}
             </button>

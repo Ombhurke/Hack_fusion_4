@@ -1416,5 +1416,31 @@
     "createdTitle": "Request Created Successfully",
     "statusLookupHeading": "Query Request Status",
     "lookupButton": "Lookup"
+  },
+  "landing": {
+    "whatCanWeHelp": "What can we help with?",
+    "howItWorks": "How LokSuno works",
+    "meetAssistant": "Meet the LokSuno assistant",
+    "publicLookup": "Public grievance lookup"
+  },
+  "publicNav": {
+    "toggle": "Toggle public navigation",
+    "primaryAria": "Public navigation",
+    "mobileAria": "Mobile public navigation",
+    "footerAria": "Footer navigation"
+  },
+  "assistant": {
+    "heading": "LokSuno Assistant",
+    "inputPlaceholder": "Type your issue here, or use the Standard Grievance Form...",
+    "pendingAiTitle": "AI backend orchestration is not yet connected in this environment.",
+    "draftPreviewHeading": "Structured Draft Preview",
+    "emergencyHeading": "Immediate Emergency"
+  },
+  "citizenMap": {
+    "title": "Citizen Map"
+  },
+  "citizenSettings": {
+    "title": "Settings & Privacy Preferences",
+    "preferredLanguage": "Preferred Language"
   }
 }
