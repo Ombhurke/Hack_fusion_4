@@ -445,3 +445,140 @@ export interface ReverseGeocodeResponse {
   result: GeocodingResultItem | null
   disclaimer: string
 }
+
+export type ServiceAreaAvailabilityStatus =
+  | 'VERIFIED_AVAILABLE'
+  | 'UNAVAILABLE_SYNTHETIC_UNIFORM_MAPPING'
+  | 'UNAVAILABLE_MISSING_POLYGON'
+  | 'UNAVAILABLE_NO_COVERAGE'
+
+export type ServiceAreaVerificationStatus =
+  | 'VERIFIED'
+  | 'UNVERIFIED_SYNTHETIC_UNIFORM'
+  | 'UNAVAILABLE'
+
+export interface DepartmentCatalogItem {
+  id: string
+  source_department_id: string
+  department_name: string
+  service_scope: string
+  jurisdiction_type: string
+}
+
+export interface ServiceAreaProvenance {
+  source_label: string
+  is_authoritative: boolean
+  is_synthetic_uniform_mapping: boolean
+  osm_reference_only_disclaimer: string
+  notes: string
+}
+
+export interface DepartmentServiceAreaFeature {
+  id: string
+  department_id: string
+  department_name: string
+  jurisdiction_id: string
+  jurisdiction_code: string
+  jurisdiction_name: string
+  jurisdiction_level: string
+  coverage_source: string
+  verification_status: ServiceAreaVerificationStatus
+  verified_at: string | null
+  highlighted: boolean
+  geometry: Record<string, unknown>
+}
+
+export interface ServiceAreaLegendItem {
+  id: string
+  label: string
+  color: string
+  style: 'solid' | 'dashed' | 'muted'
+}
+
+export interface DepartmentServiceAreasResponse {
+  department: DepartmentCatalogItem
+  jurisdiction_id: string | null
+  coverage_available: boolean
+  availability_status: ServiceAreaAvailabilityStatus
+  verification_status: ServiceAreaVerificationStatus
+  unavailable_reason: string | null
+  source_provenance: ServiceAreaProvenance
+  features: DepartmentServiceAreaFeature[]
+  legend: ServiceAreaLegendItem[]
+}
+
+export type TimeGrain = 'daily' | 'weekly' | 'monthly'
+export type TemporalDataSource = 'LIVE_OPERATIONAL' | 'SYNTHETIC_DEMO'
+
+export interface TemporalProvenance {
+  data_source: TemporalDataSource
+  source_label: string
+  is_synthetic: boolean
+  timezone: string
+  aggregation_level: string
+  k_suppression_threshold: number
+  boundary_disclaimer: string
+}
+
+export interface TemporalPeriodBucket {
+  period_start: string
+  period_label: string
+  total_count: number | null
+  suppressed: boolean
+  jurisdiction_count: number
+}
+
+export interface TemporalJurisdictionAggregate {
+  period_start: string
+  jurisdiction_id: string
+  jurisdiction_code: string
+  jurisdiction_name: string
+  jurisdiction_level: string
+  count: number | null
+  suppressed: boolean
+  intensity: number
+  boundary_available: boolean
+  geometry: Record<string, unknown> | null
+}
+
+export interface MissingBoundaryJurisdiction {
+  jurisdiction_id: string
+  jurisdiction_code: string
+  jurisdiction_name: string
+  jurisdiction_level: string
+  reason: string
+}
+
+export interface TemporalComparisonSummary {
+  active_period: string
+  compare_period: string
+  active_total: number | null
+  compare_total: number | null
+  delta: number | null
+  suppressed: boolean
+}
+
+export interface TemporalLegendBucket {
+  id: string
+  label: string
+  color: string
+  min_intensity: number
+  max_intensity: number
+}
+
+export interface TemporalGeoViewResponse {
+  grain: TimeGrain
+  data_source: TemporalDataSource
+  date_from: string
+  date_to: string
+  department_id: string | null
+  jurisdiction_id: string | null
+  active_period: string | null
+  compare_period: string | null
+  periods: TemporalPeriodBucket[]
+  jurisdiction_aggregates: TemporalJurisdictionAggregate[]
+  missing_boundary_jurisdictions: MissingBoundaryJurisdiction[]
+  comparison_summary: TemporalComparisonSummary | null
+  legend: TemporalLegendBucket[]
+  source_provenance: TemporalProvenance
+}

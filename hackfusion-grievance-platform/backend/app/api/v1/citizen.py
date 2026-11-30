@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import uuid
 from typing import Literal
+from uuid import UUID
 
 from fastapi import APIRouter, Depends, File, HTTPException, Query, Response, UploadFile, status
 
@@ -44,6 +45,7 @@ from app.schemas.feedback_dispute import (
     SubmitDisputeRequest,
     SubmitResolutionFeedbackRequest,
 )
+from app.schemas.service_area import DepartmentCatalogItem, DepartmentServiceAreasResponse
 from app.services import (
     citizen_service,
     communication_service,
@@ -53,6 +55,7 @@ from app.services import (
     receipt_service,
 )
 from app.services.evidence_service import StorageGateway, get_storage_gateway
+from app.services.service_area_service import ServiceAreaProvider, get_service_area_provider
 
 router = APIRouter(tags=["citizen"])
 
@@ -475,4 +478,33 @@ def reverse_geocode_location(
         longitude,
         settings,
         language=language,
+    )
+
+
+@router.get("/catalog/departments", response_model=list[DepartmentCatalogItem])
+def read_departments_catalog(
+    citizen: AuthenticatedCitizen = Depends(get_current_citizen),
+    settings: Settings = Depends(get_settings),
+    provider: ServiceAreaProvider = Depends(get_service_area_provider),
+) -> list[DepartmentCatalogItem]:
+    """Return departments available for G9 service-area inspection."""
+    return provider.list_departments(actor_user_id=citizen.user_id, settings=settings)
+
+
+@router.get("/map/service-areas", response_model=DepartmentServiceAreasResponse)
+def read_department_service_areas(
+    department_id: UUID = Query(..., description="Target department UUID"),
+    jurisdiction_id: UUID | None = Query(
+        default=None, description="Optional jurisdiction UUID filter"
+    ),
+    citizen: AuthenticatedCitizen = Depends(get_current_citizen),
+    settings: Settings = Depends(get_settings),
+    provider: ServiceAreaProvider = Depends(get_service_area_provider),
+) -> DepartmentServiceAreasResponse:
+    """Return verified service-area polygons or an explicit unavailable state for a department."""
+    return provider.get_department_service_areas(
+        actor_user_id=citizen.user_id,
+        settings=settings,
+        department_id=department_id,
+        jurisdiction_id=jurisdiction_id,
     )

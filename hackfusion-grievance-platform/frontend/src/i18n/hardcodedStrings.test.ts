@@ -55,7 +55,7 @@ describe('LokSuno citizen UI has no hardcoded visible English strings', () => {
   const entries = Object.entries(RAW_CITIZEN_SOURCES).sort(([a], [b]) => a.localeCompare(b))
 
   it('covers all citizen UI modules', () => {
-    expect(entries.length).toBeGreaterThanOrEqual(18)
+    expect(entries.length).toBeGreaterThanOrEqual(20)
   })
 
   it.each(entries)('%s routes visible strings through t()', (sourcePath, content) => {

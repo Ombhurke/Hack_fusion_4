@@ -8,6 +8,7 @@ from app.api.v1.field_capture import router as field_capture_router
 from app.api.v1.field_capture import router as field_capture_router
 from app.api.v1.health import router as health_router
 from app.api.v1.officer_communication import router as officer_communication_router
+from app.api.v1.temporal_geo import router as temporal_geo_router
 from app.core.config import Settings, get_settings
 from app.features.activity_timeline.router import router as activity_timeline_router
 from app.features.assignments.router import router as assignments_router
@@ -53,6 +54,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     application.include_router(activity_timeline_router, prefix="/api/v1")
     application.include_router(officer_communication_router, prefix="/api/v1")
     application.include_router(field_capture_router, prefix="/api/v1")
+    application.include_router(temporal_geo_router, prefix="/api/v1")
 
     return application
 
