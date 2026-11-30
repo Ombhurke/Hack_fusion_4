@@ -290,6 +290,22 @@
           "name": "Department service areas",
           "description": "Official department jurisdiction polygons."
         }
+      },
+      "serviceArea": {
+        "sectionTitle": "Department service-area coverage",
+        "departmentLabel": "Department",
+        "selectDepartmentPlaceholder": "Select a department to inspect coverage",
+        "jurisdictionLabel": "Jurisdiction filter",
+        "allJurisdictions": "All jurisdictions",
+        "loading": "Loading service-area coverage...",
+        "loadError": "Unable to load department service-area coverage right now.",
+        "provenanceLabel": "Coverage provenance",
+        "verificationVerified": "Verified coverage",
+        "verificationUnverified": "Unverified synthetic uniform mapping",
+        "verificationUnavailable": "Coverage unavailable",
+        "unavailableTitle": "Verified department service area unavailable",
+        "legendTitle": "Service-area legend",
+        "featureCount": "{count} verified polygon(s) highlighted"
       }
     }
   },

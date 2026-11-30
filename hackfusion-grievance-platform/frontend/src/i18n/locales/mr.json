@@ -290,6 +290,22 @@
           "name": "विभाग सेवा क्षेत्रे",
           "description": "अधिकृत विभाग अधिकारक्षेत्र सीमा."
         }
+      },
+      "serviceArea": {
+        "sectionTitle": "विभाग सेवा-क्षेत्र व्याप्ती",
+        "departmentLabel": "विभाग",
+        "selectDepartmentPlaceholder": "व्याप्ती तपासण्यासाठी विभाग निवडा",
+        "jurisdictionLabel": "अधिकारक्षेत्र फिल्टर",
+        "allJurisdictions": "सर्व अधिकारक्षेत्रे",
+        "loading": "सेवा-क्षेत्र व्याप्ती लोड होत आहे...",
+        "loadError": "सध्या विभाग सेवा-क्षेत्र व्याप्ती लोड करता आली नाही.",
+        "provenanceLabel": "व्याप्ती स्रोत माहिती",
+        "verificationVerified": "पडताळलेली व्याप्ती",
+        "verificationUnverified": "अपडताळलेले एकसमान सिंथेटिक मॅपिंग",
+        "verificationUnavailable": "व्याप्ती उपलब्ध नाही",
+        "unavailableTitle": "पडताळलेले विभाग सेवा क्षेत्र उपलब्ध नाही",
+        "legendTitle": "सेवा-क्षेत्र सूची",
+        "featureCount": "{count} पडताळलेले बहुभुज ठळक केले"
       }
     }
   },

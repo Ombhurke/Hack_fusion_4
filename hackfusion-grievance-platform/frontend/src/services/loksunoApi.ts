@@ -4,6 +4,8 @@ import type {
   CitizenMapLayersResponse,
   CitizenProfile,
   CreateGrievancePayload,
+  DepartmentCatalogItem,
+  DepartmentServiceAreasResponse,
   GrievanceDetail,
   GrievanceFilterGroup,
   GrievanceListResponse,
@@ -161,4 +163,20 @@ export async function fetchCitizenHeatmap(options?: {
   }
   const qs = params.toString()
   return apiRequest<CitizenHeatmapResponse>(`/api/v1/map/heatmap${qs ? `?${qs}` : ''}`)
+}
+
+export async function fetchDepartmentsCatalog(): Promise<DepartmentCatalogItem[]> {
+  return apiRequest<DepartmentCatalogItem[]>('/api/v1/catalog/departments')
+}
+
+export async function fetchDepartmentServiceAreas(options: {
+  departmentId: string
+  jurisdictionId?: string | null
+}): Promise<DepartmentServiceAreasResponse> {
+  const params = new URLSearchParams()
+  params.set('department_id', options.departmentId)
+  if (options.jurisdictionId) {
+    params.set('jurisdiction_id', options.jurisdictionId)
+  }
+  return apiRequest<DepartmentServiceAreasResponse>(`/api/v1/map/service-areas?${params.toString()}`)
 }

@@ -290,6 +290,22 @@
           "name": "विभाग सेवा क्षेत्र",
           "description": "आधिकारिक विभाग क्षेत्राधिकार सीमाएँ।"
         }
+      },
+      "serviceArea": {
+        "sectionTitle": "विभाग सेवा-क्षेत्र कवरेज",
+        "departmentLabel": "विभाग",
+        "selectDepartmentPlaceholder": "कवरेज देखने के लिए विभाग चुनें",
+        "jurisdictionLabel": "क्षेत्राधिकार फ़िल्टर",
+        "allJurisdictions": "सभी क्षेत्राधिकार",
+        "loading": "सेवा-क्षेत्र कवरेज लोड हो रहा है...",
+        "loadError": "अभी विभाग सेवा-क्षेत्र कवरेज लोड नहीं हो सका।",
+        "provenanceLabel": "कवरेज स्रोत विवरण",
+        "verificationVerified": "सत्यापित कवरेज",
+        "verificationUnverified": "असत्यापित समान सिंथेटिक मैपिंग",
+        "verificationUnavailable": "कवरेज उपलब्ध नहीं",
+        "unavailableTitle": "सत्यापित विभाग सेवा क्षेत्र उपलब्ध नहीं है",
+        "legendTitle": "सेवा-क्षेत्र संकेत सूची",
+        "featureCount": "{count} सत्यापित बहुभुज हाइलाइट किए गए"
       }
     }
   },

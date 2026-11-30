@@ -30,14 +30,26 @@ import {
   type GrievanceMarkerCluster,
   type ViewportBounds,
 } from '../features/location/marker-clustering'
+import {
+  defaultServiceAreaAdapter,
+  type ServiceAreaAdapter,
+} from '../features/location/service-area-adapter'
 import { useLocale } from '../i18n/localeContextState'
-import { fetchCitizenHeatmap, fetchCitizenMapLayers } from '../services/loksunoApi'
+import {
+  fetchCitizenHeatmap,
+  fetchCitizenMapLayers,
+  fetchJurisdictionCatalog,
+} from '../services/loksunoApi'
 import type {
   CategoryMasterItem,
   CitizenHeatmapResponse,
   CitizenMapLayersResponse,
+  DepartmentCatalogItem,
+  DepartmentServiceAreasResponse,
+  JurisdictionItem,
   MapGrievanceMarkerItem,
 } from '../types/citizen'
+import { DepartmentServiceAreaPanel } from './DepartmentServiceAreaPanel'
 import { MapLayerControl } from './MapLayerControl'
 
 const DEFAULT_PIN_ICON = L.icon({
@@ -63,6 +75,7 @@ interface LocationMapPickerProps {
   gpsOrigin: Coordinates | null
   accuracyMetres: number | null
   categories?: CategoryMasterItem[]
+  serviceAreaAdapter?: ServiceAreaAdapter
   onMovePin: (coords: Coordinates) => void
 }
 
@@ -186,6 +199,7 @@ export const LocationMapPicker: React.FC<LocationMapPickerProps> = ({
   gpsOrigin,
   accuracyMetres,
   categories = [],
+  serviceAreaAdapter = defaultServiceAreaAdapter,
   onMovePin,
 }) => {
   const { t } = useLocale()
@@ -199,6 +213,17 @@ export const LocationMapPicker: React.FC<LocationMapPickerProps> = ({
   const [heatmapData, setHeatmapData] = useState<CitizenHeatmapResponse | null>(null)
   const [heatmapLoading, setHeatmapLoading] = useState(false)
   const [heatmapCategoryFilter, setHeatmapCategoryFilter] = useState('')
+
+  const [departments, setDepartments] = useState<DepartmentCatalogItem[]>([])
+  const [jurisdictions, setJurisdictions] = useState<JurisdictionItem[]>([])
+  const [hasLoadedServiceCatalog, setHasLoadedServiceCatalog] = useState(false)
+  const [selectedDepartmentId, setSelectedDepartmentId] = useState('')
+  const [selectedJurisdictionId, setSelectedJurisdictionId] = useState('')
+  const [serviceAreaData, setServiceAreaData] = useState<DepartmentServiceAreasResponse | null>(
+    null,
+  )
+  const [serviceAreaLoading, setServiceAreaLoading] = useState(false)
+  const [serviceAreaError, setServiceAreaError] = useState<string | null>(null)
 
   const [viewportState, setViewportState] = useState<{
     zoom: number
@@ -301,11 +326,61 @@ export const LocationMapPicker: React.FC<LocationMapPickerProps> = ({
     }
   }, [heatmapVisible, heatmapCategoryFilter, viewportState.zoom, t])
 
+  const ensureServiceCatalogLoaded = async () => {
+    if (hasLoadedServiceCatalog) return
+    setHasLoadedServiceCatalog(true)
+    try {
+      const [deptList, jurList] = await Promise.all([
+        serviceAreaAdapter.listDepartments(),
+        fetchJurisdictionCatalog().catch(() => [] as JurisdictionItem[]),
+      ])
+      setDepartments(deptList)
+      setJurisdictions(jurList)
+    } catch {
+      // Keep map layers functional even if department catalog is unavailable
+    }
+  }
+
+  useEffect(() => {
+    if (!selectedDepartmentId) {
+      return
+    }
+    let cancelled = false
+    const run = async () => {
+      try {
+        const res = await serviceAreaAdapter.getDepartmentServiceAreas({
+          departmentId: selectedDepartmentId,
+          jurisdictionId: selectedJurisdictionId || null,
+        })
+        if (!cancelled) {
+          setServiceAreaData(res)
+          setServiceAreaError(null)
+        }
+      } catch {
+        if (!cancelled) {
+          setServiceAreaData(null)
+          setServiceAreaError(t('newGrievance.mapLayers.serviceArea.loadError'))
+        }
+      } finally {
+        if (!cancelled) {
+          setServiceAreaLoading(false)
+        }
+      }
+    }
+    void run()
+    return () => {
+      cancelled = true
+    }
+  }, [selectedDepartmentId, selectedJurisdictionId, serviceAreaAdapter, t])
+
   const handleTogglePanel = () => {
     const nextOpen = !isLayerPanelOpen
     setIsLayerPanelOpen(nextOpen)
     if (nextOpen && !hasLoadedLayers) {
       void ensureLayersLoaded()
+    }
+    if (nextOpen && !hasLoadedServiceCatalog) {
+      void ensureServiceCatalogLoaded()
     }
   }
 
@@ -334,6 +409,10 @@ export const LocationMapPicker: React.FC<LocationMapPickerProps> = ({
   const handleResetView = () => {
     setLayers((prev) => resetMapLayersToDefault(prev))
     setHeatmapCategoryFilter('')
+    setSelectedDepartmentId('')
+    setSelectedJurisdictionId('')
+    setServiceAreaData(null)
+    setServiceAreaError(null)
     setResetViewportNonce((prev) => prev + 1)
   }
 
@@ -365,6 +444,36 @@ export const LocationMapPicker: React.FC<LocationMapPickerProps> = ({
         onToggleLayer={handleToggleLayer}
         onResetView={handleResetView}
       />
+
+      {isLayerPanelOpen ? (
+        <DepartmentServiceAreaPanel
+          departments={departments}
+          jurisdictions={jurisdictions}
+          selectedDepartmentId={selectedDepartmentId}
+          selectedJurisdictionId={selectedJurisdictionId}
+          serviceAreaData={serviceAreaData}
+          isLoading={serviceAreaLoading}
+          error={serviceAreaError}
+          onSelectDepartment={(deptId) => {
+            setSelectedDepartmentId(deptId)
+            setSelectedJurisdictionId('')
+            setServiceAreaError(null)
+            if (!deptId) {
+              setServiceAreaData(null)
+              setServiceAreaLoading(false)
+            } else {
+              setServiceAreaLoading(true)
+            }
+          }}
+          onSelectJurisdiction={(jurId) => {
+            setSelectedJurisdictionId(jurId)
+            if (selectedDepartmentId) {
+              setServiceAreaLoading(true)
+              setServiceAreaError(null)
+            }
+          }}
+        />
+      ) : null}
 
       <div
         role="region"
@@ -408,6 +517,30 @@ export const LocationMapPicker: React.FC<LocationMapPickerProps> = ({
               data={area.geometry as unknown as ComponentProps<typeof GeoJSON>['data']}
               pathOptions={{ color: '#1d4ed8', weight: 1.5, dashArray: '4 4', fillOpacity: 0.06 }}
             />
+          ))}
+
+          {serviceAreaData?.coverage_available &&
+          serviceAreaData.features.map((feature) => (
+            <GeoJSON
+              key={`g9-service-${feature.department_id}-${feature.jurisdiction_id}`}
+              data={feature.geometry as unknown as ComponentProps<typeof GeoJSON>['data']}
+              pathOptions={{
+                color: '#1d4ed8',
+                weight: feature.highlighted ? 2.5 : 1.5,
+                fillColor: '#2563eb',
+                fillOpacity: feature.highlighted ? 0.18 : 0.08,
+              }}
+            >
+              <Popup>
+                <div className="space-y-0.5 text-xs text-slate-900">
+                  <p className="font-semibold">{feature.department_name}</p>
+                  <p>
+                    {feature.jurisdiction_name} ({feature.jurisdiction_code})
+                  </p>
+                  <p className="text-[11px] text-slate-600">{feature.coverage_source}</p>
+                </div>
+              </Popup>
+            </GeoJSON>
           ))}
 
           {heatmapVisible &&

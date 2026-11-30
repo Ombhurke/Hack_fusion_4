@@ -200,3 +200,64 @@ export interface CitizenHeatmapResponse {
   shared_heatmap_available: boolean
   shared_heatmap_unavailable_reason: string
 }
+
+export type ServiceAreaAvailabilityStatus =
+  | 'VERIFIED_AVAILABLE'
+  | 'UNAVAILABLE_SYNTHETIC_UNIFORM_MAPPING'
+  | 'UNAVAILABLE_MISSING_POLYGON'
+  | 'UNAVAILABLE_NO_COVERAGE'
+
+export type ServiceAreaVerificationStatus =
+  | 'VERIFIED'
+  | 'UNVERIFIED_SYNTHETIC_UNIFORM'
+  | 'UNAVAILABLE'
+
+export interface DepartmentCatalogItem {
+  id: string
+  source_department_id: string
+  department_name: string
+  service_scope: string
+  jurisdiction_type: string
+}
+
+export interface ServiceAreaProvenance {
+  source_label: string
+  is_authoritative: boolean
+  is_synthetic_uniform_mapping: boolean
+  osm_reference_only_disclaimer: string
+  notes: string
+}
+
+export interface DepartmentServiceAreaFeature {
+  id: string
+  department_id: string
+  department_name: string
+  jurisdiction_id: string
+  jurisdiction_code: string
+  jurisdiction_name: string
+  jurisdiction_level: string
+  coverage_source: string
+  verification_status: ServiceAreaVerificationStatus
+  verified_at: string | null
+  highlighted: boolean
+  geometry: Record<string, unknown>
+}
+
+export interface ServiceAreaLegendItem {
+  id: string
+  label: string
+  color: string
+  style: 'solid' | 'dashed' | 'muted'
+}
+
+export interface DepartmentServiceAreasResponse {
+  department: DepartmentCatalogItem
+  jurisdiction_id: string | null
+  coverage_available: boolean
+  availability_status: ServiceAreaAvailabilityStatus
+  verification_status: ServiceAreaVerificationStatus
+  unavailable_reason: string | null
+  source_provenance: ServiceAreaProvenance
+  features: DepartmentServiceAreaFeature[]
+  legend: ServiceAreaLegendItem[]
+}
