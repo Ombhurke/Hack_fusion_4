@@ -4,7 +4,9 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.api.v1.citizen import router as citizen_router
+from app.api.v1.field_capture import router as field_capture_router
 from app.api.v1.health import router as health_router
+from app.api.v1.temporal_geo import router as temporal_geo_router
 from app.core.config import Settings, get_settings
 
 
@@ -34,6 +36,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     application.include_router(health_router, prefix="/api/v1")
     application.include_router(health_router)
     application.include_router(citizen_router, prefix="/api/v1")
+    application.include_router(temporal_geo_router, prefix="/api/v1")
+    application.include_router(field_capture_router, prefix="/api/v1")
 
     return application
 

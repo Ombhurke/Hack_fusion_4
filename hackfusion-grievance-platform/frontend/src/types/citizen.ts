@@ -122,3 +122,56 @@ export interface GrievanceDetail {
   updated_at: string
   status_history: GrievanceStatusHistoryItem[]
 }
+
+export interface FieldStaffContextResponse {
+  user_id: string
+  role: 'officer' | 'supervisor' | 'admin'
+  department_id: string
+  jurisdiction_id: string | null
+  is_active: boolean
+}
+
+export interface FieldCaptureSyncPayload {
+  idempotency_key: string
+  client_captured_at: string
+  client_base_version: number | null
+  resolution_strategy: 'FAIL_ON_CONFLICT' | 'KEEP_SERVER' | 'OVERWRITE_WITH_CLIENT'
+  title: string
+  category_id: string
+  subcategory: string
+  description: string
+  jurisdiction_id: string
+  locality: string
+  location?: {
+    consent_granted: true
+    latitude: number
+    longitude: number
+    accuracy_metres: number
+    captured_at: string
+  } | null
+  attachments?: Array<{
+    filename: string
+    mime_type: 'image/jpeg' | 'image/png' | 'image/webp' | 'application/pdf'
+    byte_size: number
+    sha256: string
+    upload_status: 'LOCAL_QUEUED_NOT_UPLOADED'
+  }>
+}
+
+export interface FieldCaptureSyncResponse {
+  status: 'ACCEPTED' | 'DUPLICATE_IDEMPOTENT' | 'CONFLICT'
+  idempotency_key: string
+  grievance_id: string | null
+  tracking_ref: string | null
+  server_version: number | null
+  client_captured_at: string
+  server_accepted_at: string | null
+  conflict_detail: {
+    server_version: number
+    client_base_version: number | null
+    server_title: string
+    server_status: string
+    reason: string
+  } | null
+  message: string
+}

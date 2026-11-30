@@ -2,6 +2,9 @@ import type {
   CategoryMasterItem,
   CitizenProfile,
   CreateGrievancePayload,
+  FieldCaptureSyncPayload,
+  FieldCaptureSyncResponse,
+  FieldStaffContextResponse,
   GrievanceDetail,
   GrievanceFilterGroup,
   GrievanceListResponse,
@@ -140,4 +143,17 @@ export async function downloadGrievanceReceipt(
   const blob = await response.blob()
   const filename = parseReceiptFilename(response.headers.get('Content-Disposition'), refOrId)
   return { blob, filename }
+}
+
+export async function fetchFieldStaffContext(): Promise<FieldStaffContextResponse> {
+  return apiRequest<FieldStaffContextResponse>('/api/v1/field-capture/staff-context')
+}
+
+export async function syncFieldCaptureItem(
+  payload: FieldCaptureSyncPayload,
+): Promise<FieldCaptureSyncResponse> {
+  return apiRequest<FieldCaptureSyncResponse>('/api/v1/field-capture/sync', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  })
 }
