@@ -6,6 +6,8 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 
 from app.core.auth import AuthenticatedCitizen, get_current_citizen
 from app.core.config import Settings, get_settings
+from app.features.audit.schemas import AuditEventInput
+from app.features.audit.service import record_citizen_audit_event
 from app.schemas.citizen import (
     CategoryMasterItem,
     CitizenProfileResponse,
@@ -114,6 +116,26 @@ def download_my_grievance_receipt(
         ) from exc
 
     safe_name = receipt_service.safe_receipt_filename(detail.tracking_ref)
+    if settings.database_url:
+        record_citizen_audit_event(
+            citizen,
+            AuditEventInput(
+                grievance_id=detail.id,
+                actor_user_id=citizen.user_id,
+                actor_kind="citizen",
+                action="RECEIPT_DOWNLOADED",
+                target_table="app.grievances",
+                target_id=str(detail.id),
+                outcome="SUCCEEDED",
+                safe_metadata={
+                    "tracking_ref": detail.tracking_ref,
+                    "language": profile.preferred_language,
+                },
+            ),
+            settings,
+            allow_unprovisioned_fallback=True,
+        )
+
     return Response(
         content=pdf_bytes,
         media_type="application/pdf",
