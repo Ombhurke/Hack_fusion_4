@@ -231,5 +231,36 @@
     "HIGH": "उच्च",
     "MEDIUM": "मध्यम",
     "LOW": "निम्न"
+  },
+  "activityTimeline": {
+    "filterAriaLabel": "गतिविधि समयरेखा फ़िल्टर करें",
+    "emptyFiltered": "चयनित फ़िल्टर से कोई गतिविधि मेल नहीं खाती।",
+    "filters": {
+      "all": "सभी",
+      "status": "स्थिति अपडेट",
+      "milestones": "प्रमुख चरण"
+    },
+    "actors": {
+      "citizen": "नागरिक",
+      "officer": "विभागीय अधिकारी",
+      "supervisor": "पर्यवेक्षक",
+      "agent": "सिस्टम सहायक",
+      "system": "सिस्टम"
+    },
+    "actions": {
+      "CITIZEN_SUBMITTED": "शिकायत दर्ज की गई",
+      "GRIEVANCE_SUBMITTED": "शिकायत रिकॉर्ड हुई",
+      "RECEIPT_DOWNLOADED": "पावती रसीद डाउनलोड की गई",
+      "ASSIGNMENT_UPDATED": "विभाग आवंटन अपडेट हुआ",
+      "STATUS_UPDATED": "स्थिति अपडेट हुई",
+      "CLARIFICATION_REQUESTED": "स्पष्टीकरण मांगा गया",
+      "CITIZEN_CLARIFICATION_ADDED": "स्पष्टीकरण प्रस्तुत किया गया",
+      "RESOLUTION_RECORDED": "समाधान दर्ज किया गया",
+      "CASE_REOPENED": "शिकायत पुनः खोली गई",
+      "CASE_CLOSED": "शिकायत बंद की गई"
+    },
+    "notes": {
+      "receiptDownloaded": "नागरिक ने PDF पावती रसीद डाउनलोड की।"
+    }
   }
 }

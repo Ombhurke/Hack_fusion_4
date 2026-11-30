@@ -5,6 +5,7 @@ import { resolveCategoryLabel, resolveSubcategoryLabel } from '../../i18n/contro
 import { translateCanonicalStatus } from '../../i18n/i18n'
 import { useLocale } from '../../i18n/localeContextState'
 import type { GrievanceDetail } from '../../types/citizen'
+import { CitizenActivityTimeline } from '../activity-timeline'
 
 interface GrievanceDetailScreenProps {
   detail: GrievanceDetail | null
@@ -222,46 +223,10 @@ export const GrievanceDetailScreen: React.FC<GrievanceDetailScreenProps> = ({
         </dl>
       </section>
 
-      <section className="rounded-xl border border-slate-200 bg-white p-6 shadow-xs">
-        <h2 className="text-sm font-semibold text-slate-900">
-          {t('grievanceDetail.statusHistoryHeading')}
-        </h2>
-        <ol
-          aria-label={t('grievanceDetail.historyAriaLabel')}
-          className="mt-4 space-y-4 border-l border-slate-200 pl-4"
-        >
-          {detail.status_history.map((entry) => {
-            const isSystemSubmitted = entry.reason_code === 'CITIZEN_SUBMITTED'
-            const noteText = isSystemSubmitted
-              ? t('grievanceDetail.citizenSubmittedNote')
-              : entry.safe_note
-            return (
-              <li key={entry.id} className="relative">
-                <span
-                  aria-hidden="true"
-                  className="absolute -left-[21px] top-1.5 h-2 w-2 rounded-full bg-blue-700"
-                />
-                <p className="font-mono text-xs text-slate-500">
-                  {formatDateTime(entry.created_at)}
-                </p>
-                <p className="mt-0.5 text-sm font-medium text-slate-900">
-                  {translateCanonicalStatus(tDynamic, entry.to_status, entry.to_status_label)}
-                </p>
-                {noteText ? (
-                  <p
-                    translate={isSystemSubmitted ? undefined : 'no'}
-                    className={`mt-0.5 text-xs text-slate-600 ${
-                      isSystemSubmitted ? '' : 'notranslate'
-                    }`}
-                  >
-                    {noteText}
-                  </p>
-                ) : null}
-              </li>
-            )
-          })}
-        </ol>
-      </section>
+      <CitizenActivityTimeline
+        trackingRef={detail.tracking_ref}
+        fallbackHistory={detail.status_history}
+      />
     </div>
   )
 }
