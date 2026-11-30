@@ -91,6 +91,7 @@ const CitizenPortalContent: React.FC<PortalBridgeCallbacks> = ({
   const [detailLoading, setDetailLoading] = useState(false)
   const [detailError, setDetailError] = useState<string | null>(null)
   const [justSubmittedRef, setJustSubmittedRef] = useState<string | null>(null)
+  const [autoResumeDraft, setAutoResumeDraft] = useState(false)
 
   const routeTitleForAnnouncement = useCallback((nextRoute: PortalRoute): string => {
     const tr = tRef.current
@@ -152,6 +153,7 @@ const CitizenPortalContent: React.FC<PortalBridgeCallbacks> = ({
     setDetail(null)
     setDetailError(null)
     setJustSubmittedRef(null)
+    setAutoResumeDraft(false)
     setRoute('dashboard')
     setRouteChangeCount(0)
     setRouteAnnouncement('')
@@ -243,23 +245,25 @@ const CitizenPortalContent: React.FC<PortalBridgeCallbacks> = ({
 
   useEffect(() => {
     let active = true
-    const hasCallback = detectAuthCallbackInWindow()
 
-    void processAuthCallbackAndRestoreSession().then((res) => {
-      if (!active) return
-      if (hasCallback) {
+    void processAuthCallbackAndRestoreSession()
+      .then((res) => {
+        if (!active) return
         setIsVerifyingCallback(false)
-      }
-      if (res.session) {
-        setAuthSession(res.session)
-      }
-      if (res.callbackOutcome === 'signed_in' && res.session) {
-        setAuthCallbackError(null)
-        setRoute('dashboard')
-      } else if (res.callbackOutcome === 'error' && res.error) {
-        setAuthCallbackError(res.error)
-      }
-    })
+        if (res.session) {
+          setAuthSession(res.session)
+        }
+        if (res.callbackOutcome === 'signed_in' && res.session) {
+          setAuthCallbackError(null)
+          setRoute('dashboard')
+        } else if (res.callbackOutcome === 'error' && res.error) {
+          setAuthCallbackError(res.error)
+        }
+      })
+      .catch(() => {
+        if (!active) return
+        setIsVerifyingCallback(false)
+      })
 
     const unsubscribe = subscribeCitizenAuthState((nextSession) => {
       if (!active) return
@@ -419,6 +423,12 @@ const CitizenPortalContent: React.FC<PortalBridgeCallbacks> = ({
             onRetry={() => void loadGrievances('all')}
             onRaiseGrievance={() => {
               setJustSubmittedRef(null)
+              setAutoResumeDraft(false)
+              navigateTo('new_grievance')
+            }}
+            onResumeDraft={() => {
+              setJustSubmittedRef(null)
+              setAutoResumeDraft(true)
               navigateTo('new_grievance')
             }}
             onViewAll={() => {
@@ -431,18 +441,24 @@ const CitizenPortalContent: React.FC<PortalBridgeCallbacks> = ({
       case 'new_grievance':
         return (
           <NewGrievanceScreen
+            citizenUserId={profile.id}
+            autoResumeDraft={autoResumeDraft}
             categories={categories}
             jurisdictions={jurisdictions}
             catalogLoading={catalogLoading}
             catalogError={catalogError}
             onRetryCatalog={() => void loadCatalogs()}
             onCreated={(created) => {
+              setAutoResumeDraft(false)
               setDetail(created)
               setSelectedRef(created.tracking_ref)
               setJustSubmittedRef(created.tracking_ref)
               navigateTo('grievance_detail')
             }}
-            onCancel={() => navigateTo('dashboard')}
+            onCancel={() => {
+              setAutoResumeDraft(false)
+              navigateTo('dashboard')
+            }}
           />
         )
       case 'my_grievances':
@@ -457,6 +473,7 @@ const CitizenPortalContent: React.FC<PortalBridgeCallbacks> = ({
             onOpenDetail={(refOrId) => handleOpenDetail(refOrId, false)}
             onRaiseNew={() => {
               setJustSubmittedRef(null)
+              setAutoResumeDraft(false)
               navigateTo('new_grievance')
             }}
           />
@@ -500,6 +517,7 @@ const CitizenPortalContent: React.FC<PortalBridgeCallbacks> = ({
       routeChangeCount={routeChangeCount}
       onNavigate={(nextRoute) => {
         setJustSubmittedRef(null)
+        setAutoResumeDraft(false)
         navigateTo(nextRoute)
       }}
       onSignOut={() => void handleSignOut()}

@@ -231,5 +231,21 @@
     "HIGH": "High",
     "MEDIUM": "Medium",
     "LOW": "Low"
+  },
+  "offlineDraft": {
+    "bannerAriaLabel": "Saved local grievance draft",
+    "localDraftBadge": "Local draft · Not submitted",
+    "savedAt": "Saved {time}",
+    "dashboardHeading": "You have an unsent grievance draft on this device",
+    "formHeading": "Resume your unsent local draft?",
+    "untitledDraft": "Untitled grievance draft",
+    "localOnlyNotice": "Stored only in this browser for up to 7 days. It is not sent to any department until you review and submit.",
+    "resumeButton": "Resume Draft",
+    "discardButton": "Discard Draft",
+    "savingLocal": "Saving local draft on this device...",
+    "savedLocal": "Saved locally on this device at {time} (not submitted).",
+    "storageUnavailable": "Offline draft saving is unavailable in this browser session.",
+    "resumedAnnouncement": "Saved local draft restored into the form. Please review and confirm routing before submitting.",
+    "discardedAnnouncement": "Saved local draft discarded."
   }
 }

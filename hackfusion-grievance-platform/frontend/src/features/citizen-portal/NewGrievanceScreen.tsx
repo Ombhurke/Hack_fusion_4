@@ -1,4 +1,4 @@
-import React, { useId, useMemo, useRef, useState } from 'react'
+import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import {
   resolveCategoryLabel,
   resolveDepartmentLabel,
@@ -13,8 +13,18 @@ import type {
   GrievanceDetail,
   JurisdictionItem,
 } from '../../types/citizen'
+import {
+  OfflineDraftBanner,
+  useOfflineDraft,
+  type OfflineDraftFields,
+  type OfflineDraftStorage,
+  type OfflineGrievanceDraft,
+} from '../offline-drafts'
 
 interface NewGrievanceScreenProps {
+  citizenUserId?: string | null
+  autoResumeDraft?: boolean
+  draftStorage?: OfflineDraftStorage
   categories: CategoryMasterItem[]
   jurisdictions: JurisdictionItem[]
   catalogLoading: boolean
@@ -35,6 +45,9 @@ type ValidationField =
   | null
 
 export const NewGrievanceScreen: React.FC<NewGrievanceScreenProps> = ({
+  citizenUserId = null,
+  autoResumeDraft = false,
+  draftStorage,
   categories,
   jurisdictions,
   catalogLoading,
@@ -43,7 +56,7 @@ export const NewGrievanceScreen: React.FC<NewGrievanceScreenProps> = ({
   onCreated,
   onCancel,
 }) => {
-  const { t, tDynamic, nativeLanguage } = useLocale()
+  const { t, tDynamic, nativeLanguage, formatDateTime } = useLocale()
   const [title, setTitle] = useState('')
   const [selectedCategoryName, setSelectedCategoryName] = useState('')
   const [selectedCategoryId, setSelectedCategoryId] = useState('')
@@ -54,6 +67,108 @@ export const NewGrievanceScreen: React.FC<NewGrievanceScreenProps> = ({
   const [isSubmitting, setIsSubmitting] = useState(false)
   const [errorMessage, setErrorMessage] = useState<string | null>(null)
   const [invalidField, setInvalidField] = useState<ValidationField>(null)
+  const [draftAnnouncement, setDraftAnnouncement] = useState('')
+
+  const {
+    existingDraft,
+    saveState,
+    lastSavedAt,
+    scheduleSave,
+    saveNow,
+    clearDraft,
+    dismissExistingDraftBanner,
+    cancelPendingSave,
+  } = useOfflineDraft({
+    userId: citizenUserId,
+    storage: draftStorage,
+  })
+
+  const hasUserEditedRef = useRef(false)
+  const submittedRef = useRef(false)
+  const autoResumedRef = useRef(false)
+  const latestFieldsRef = useRef<OfflineDraftFields>({
+    title: '',
+    categoryName: '',
+    categoryId: '',
+    description: '',
+    jurisdictionId: '',
+    locality: '',
+  })
+
+  useEffect(() => {
+    latestFieldsRef.current = {
+      title,
+      categoryName: selectedCategoryName,
+      categoryId: selectedCategoryId,
+      description,
+      jurisdictionId,
+      locality,
+    }
+  }, [title, selectedCategoryName, selectedCategoryId, description, jurisdictionId, locality])
+
+  useEffect(() => {
+    return () => {
+      if (citizenUserId && hasUserEditedRef.current && !submittedRef.current) {
+        void saveNow(latestFieldsRef.current)
+      }
+    }
+  }, [citizenUserId, saveNow])
+
+  const applyDraftFields = useCallback(
+    (draft: OfflineGrievanceDraft) => {
+      setTitle(draft.title)
+      setSelectedCategoryName(draft.categoryName)
+      setSelectedCategoryId(draft.categoryId)
+      setDescription(draft.description)
+      setJurisdictionId(draft.jurisdictionId)
+      setLocality(draft.locality)
+      setConfirmedRouting(false)
+      setErrorMessage(null)
+      setInvalidField(null)
+      hasUserEditedRef.current = true
+      dismissExistingDraftBanner()
+      setDraftAnnouncement(t('offlineDraft.resumedAnnouncement'))
+    },
+    [dismissExistingDraftBanner, t],
+  )
+
+  useEffect(() => {
+    if (
+      autoResumeDraft &&
+      existingDraft &&
+      !autoResumedRef.current &&
+      !hasUserEditedRef.current
+    ) {
+      autoResumedRef.current = true
+      const timer = window.setTimeout(() => {
+        applyDraftFields(existingDraft)
+      }, 0)
+      return () => window.clearTimeout(timer)
+    }
+  }, [applyDraftFields, autoResumeDraft, existingDraft])
+
+  const queueDraftSave = (next: OfflineDraftFields) => {
+    hasUserEditedRef.current = true
+    if (citizenUserId) {
+      scheduleSave(next)
+    }
+  }
+
+  const handleDiscardActiveDraft = async () => {
+    hasUserEditedRef.current = false
+    cancelPendingSave()
+    await clearDraft()
+    setTitle('')
+    setSelectedCategoryName('')
+    setSelectedCategoryId('')
+    setDescription('')
+    setJurisdictionId('')
+    setLocality('')
+    setConfirmedRouting(false)
+    setErrorMessage(null)
+    setInvalidField(null)
+    setDraftAnnouncement(t('offlineDraft.discardedAnnouncement'))
+  }
 
   const titleRef = useRef<HTMLInputElement | null>(null)
   const categoryRef = useRef<HTMLSelectElement | null>(null)
@@ -104,6 +219,11 @@ export const NewGrievanceScreen: React.FC<NewGrievanceScreenProps> = ({
     if (invalidField === 'category' || invalidField === 'subcategory') {
       setInvalidField(null)
     }
+    queueDraftSave({
+      ...latestFieldsRef.current,
+      categoryName,
+      categoryId: '',
+    })
   }
 
   const handleSubcategoryChange = (nextCategoryId: string) => {
@@ -112,6 +232,10 @@ export const NewGrievanceScreen: React.FC<NewGrievanceScreenProps> = ({
     if (invalidField === 'subcategory') {
       setInvalidField(null)
     }
+    queueDraftSave({
+      ...latestFieldsRef.current,
+      categoryId: nextCategoryId,
+    })
   }
 
   const handleSubmit = async (event: React.FormEvent) => {
@@ -177,6 +301,8 @@ export const NewGrievanceScreen: React.FC<NewGrievanceScreenProps> = ({
         jurisdiction_id: jurisdictionId,
         locality: cleanLocality,
       })
+      submittedRef.current = true
+      await clearDraft()
       onCreated(created)
     } catch (err) {
       setErrorMessage(
@@ -232,10 +358,28 @@ export const NewGrievanceScreen: React.FC<NewGrievanceScreenProps> = ({
 
   return (
     <section className="mx-auto max-w-2xl rounded-xl border border-slate-200 bg-white p-6 shadow-xs sm:p-8">
+      <p role="status" aria-live="polite" className="sr-only">
+        {draftAnnouncement}
+      </p>
+
       <div className="border-b border-slate-100 pb-4">
         <h1 className="text-xl font-semibold text-slate-900">{t('newGrievance.title')}</h1>
         <p className="mt-1 text-sm text-slate-600">{t('newGrievance.subtitle')}</p>
       </div>
+
+      {citizenUserId && existingDraft && !autoResumeDraft ? (
+        <div className="mt-4">
+          <OfflineDraftBanner
+            draft={existingDraft}
+            variant="form"
+            onResume={() => applyDraftFields(existingDraft)}
+            onDiscard={() => {
+              void clearDraft()
+              setDraftAnnouncement(t('offlineDraft.discardedAnnouncement'))
+            }}
+          />
+        </div>
+      ) : null}
 
       {catalogLoading ? (
         <p role="status" aria-live="polite" className="py-8 text-sm text-slate-600">
@@ -287,8 +431,10 @@ export const NewGrievanceScreen: React.FC<NewGrievanceScreenProps> = ({
               maxLength={200}
               value={title}
               onChange={(e) => {
-                setTitle(e.target.value)
+                const nextTitle = e.target.value
+                setTitle(nextTitle)
                 if (invalidField === 'title') setInvalidField(null)
+                queueDraftSave({ ...latestFieldsRef.current, title: nextTitle })
               }}
               placeholder={t('newGrievance.complaintTitlePlaceholder')}
               className="notranslate mt-1.5 w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none focus:ring-2 focus:ring-blue-600/20"
@@ -443,8 +589,10 @@ export const NewGrievanceScreen: React.FC<NewGrievanceScreenProps> = ({
               maxLength={5000}
               value={description}
               onChange={(e) => {
-                setDescription(e.target.value)
+                const nextDescription = e.target.value
+                setDescription(nextDescription)
                 if (invalidField === 'description') setInvalidField(null)
+                queueDraftSave({ ...latestFieldsRef.current, description: nextDescription })
               }}
               placeholder={t('newGrievance.descriptionPlaceholder')}
               className="notranslate mt-1.5 w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none focus:ring-2 focus:ring-blue-600/20"
@@ -471,8 +619,13 @@ export const NewGrievanceScreen: React.FC<NewGrievanceScreenProps> = ({
                 }
                 value={jurisdictionId}
                 onChange={(e) => {
-                  setJurisdictionId(e.target.value)
+                  const nextJurisdictionId = e.target.value
+                  setJurisdictionId(nextJurisdictionId)
                   if (invalidField === 'taluka') setInvalidField(null)
+                  queueDraftSave({
+                    ...latestFieldsRef.current,
+                    jurisdictionId: nextJurisdictionId,
+                  })
                 }}
                 className="mt-1.5 w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none focus:ring-2 focus:ring-blue-600/20"
               >
@@ -512,8 +665,10 @@ export const NewGrievanceScreen: React.FC<NewGrievanceScreenProps> = ({
                 maxLength={200}
                 value={locality}
                 onChange={(e) => {
-                  setLocality(e.target.value)
+                  const nextLocality = e.target.value
+                  setLocality(nextLocality)
                   if (invalidField === 'locality') setInvalidField(null)
+                  queueDraftSave({ ...latestFieldsRef.current, locality: nextLocality })
                 }}
                 placeholder={t('newGrievance.localityPlaceholder')}
                 className="notranslate mt-1.5 w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none focus:ring-2 focus:ring-blue-600/20"
@@ -543,6 +698,29 @@ export const NewGrievanceScreen: React.FC<NewGrievanceScreenProps> = ({
               <label htmlFor={confirmId} className="cursor-pointer">
                 {renderConfirmRoutingLabel(selectedEntry)}
               </label>
+            </div>
+          ) : null}
+
+          {citizenUserId ? (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-600">
+              <span>
+                {saveState === 'unavailable'
+                  ? t('offlineDraft.storageUnavailable')
+                  : saveState === 'saving'
+                    ? t('offlineDraft.savingLocal')
+                    : saveState === 'saved' && lastSavedAt
+                      ? t('offlineDraft.savedLocal', { time: formatDateTime(lastSavedAt) })
+                      : t('offlineDraft.localOnlyNotice')}
+              </span>
+              {lastSavedAt ? (
+                <button
+                  type="button"
+                  onClick={() => void handleDiscardActiveDraft()}
+                  className="font-medium text-slate-700 underline hover:text-slate-900"
+                >
+                  {t('offlineDraft.discardButton')}
+                </button>
+              ) : null}
             </div>
           ) : null}
 
