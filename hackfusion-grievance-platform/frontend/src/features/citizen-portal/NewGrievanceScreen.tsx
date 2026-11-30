@@ -1,5 +1,13 @@
 import React, { useId, useMemo, useRef, useState } from 'react'
 import {
+  EvidenceAttachmentSection,
+  type StagedEvidenceItem,
+} from '../../components/EvidenceAttachmentSection'
+import {
+  MAX_EVIDENCE_FILES_PER_GRIEVANCE,
+  validateClientEvidenceFile,
+} from '../evidence/evidence-utils'
+import {
   resolveCategoryLabel,
   resolveDepartmentLabel,
   resolveJurisdictionLabel,
@@ -7,9 +15,14 @@ import {
 } from '../../i18n/controlledCatalog'
 import { translatePriorityLevel } from '../../i18n/i18n'
 import { useLocale } from '../../i18n/localeContextState'
-import { createGrievance, LokSunoApiError } from '../../services/loksunoApi'
+import {
+  createGrievance,
+  LokSunoApiError,
+  uploadGrievanceEvidence,
+} from '../../services/loksunoApi'
 import type {
   CategoryMasterItem,
+  GrievanceAttachmentItem,
   GrievanceDetail,
   JurisdictionItem,
 } from '../../types/citizen'
@@ -54,6 +67,8 @@ export const NewGrievanceScreen: React.FC<NewGrievanceScreenProps> = ({
   const [isSubmitting, setIsSubmitting] = useState(false)
   const [errorMessage, setErrorMessage] = useState<string | null>(null)
   const [invalidField, setInvalidField] = useState<ValidationField>(null)
+  const [stagedEvidence, setStagedEvidence] = useState<StagedEvidenceItem[]>([])
+  const [evidenceValidationMsg, setEvidenceValidationMsg] = useState<string | null>(null)
 
   const titleRef = useRef<HTMLInputElement | null>(null)
   const categoryRef = useRef<HTMLSelectElement | null>(null)
@@ -177,7 +192,49 @@ export const NewGrievanceScreen: React.FC<NewGrievanceScreenProps> = ({
         jurisdiction_id: jurisdictionId,
         locality: cleanLocality,
       })
-      onCreated(created)
+
+      const uploadedAttachments: GrievanceAttachmentItem[] = []
+      if (stagedEvidence.length > 0) {
+        for (const item of stagedEvidence) {
+          setStagedEvidence((prev) =>
+            prev.map((q) =>
+              q.localId === item.localId
+                ? { ...q, status: 'uploading', progress: 5, errorMessage: undefined }
+                : q,
+            ),
+          )
+          try {
+            const uploaded = await uploadGrievanceEvidence(created.id, item.file, (percent) => {
+              setStagedEvidence((prev) =>
+                prev.map((q) => (q.localId === item.localId ? { ...q, progress: percent } : q)),
+              )
+            })
+            uploadedAttachments.push(uploaded)
+            setStagedEvidence((prev) =>
+              prev.map((q) =>
+                q.localId === item.localId ? { ...q, status: 'uploaded', progress: 100 } : q,
+              ),
+            )
+          } catch (uploadErr) {
+            const msg =
+              uploadErr instanceof LokSunoApiError && uploadErr.message.trim()
+                ? uploadErr.message
+                : t('evidence.errors.uploadGeneric')
+            setStagedEvidence((prev) =>
+              prev.map((q) =>
+                q.localId === item.localId
+                  ? { ...q, status: 'failed', progress: 0, errorMessage: msg }
+                  : q,
+              ),
+            )
+          }
+        }
+      }
+
+      onCreated({
+        ...created,
+        attachments: [...(created.attachments ?? []), ...uploadedAttachments],
+      })
     } catch (err) {
       setErrorMessage(
         err instanceof LokSunoApiError
@@ -187,6 +244,47 @@ export const NewGrievanceScreen: React.FC<NewGrievanceScreenProps> = ({
     } finally {
       setIsSubmitting(false)
     }
+  }
+
+  const handleAddStagedFiles = (files: File[]) => {
+    setEvidenceValidationMsg(null)
+    const remaining = Math.max(0, MAX_EVIDENCE_FILES_PER_GRIEVANCE - stagedEvidence.length)
+    if (remaining <= 0) {
+      setEvidenceValidationMsg(
+        t('evidence.errors.maxFilesExceeded', { maxFiles: MAX_EVIDENCE_FILES_PER_GRIEVANCE }),
+      )
+      return
+    }
+    const accepted: StagedEvidenceItem[] = []
+    for (const file of files) {
+      if (accepted.length >= remaining) {
+        setEvidenceValidationMsg(
+          t('evidence.errors.maxFilesExceeded', { maxFiles: MAX_EVIDENCE_FILES_PER_GRIEVANCE }),
+        )
+        break
+      }
+      const errCode = validateClientEvidenceFile(file)
+      if (errCode) {
+        setEvidenceValidationMsg(
+          t(`evidence.errors.${errCode}`, { name: file.name, maxSizeMb: 10 }),
+        )
+        continue
+      }
+      accepted.push({
+        localId: `${file.name}-${file.size}-${Date.now()}-${Math.random()}`,
+        file,
+        status: 'queued',
+        progress: 0,
+      })
+    }
+    if (accepted.length > 0) {
+      setStagedEvidence((prev) => [...prev, ...accepted])
+    }
+  }
+
+  const handleRemoveStagedFile = (localId: string) => {
+    setStagedEvidence((prev) => prev.filter((item) => item.localId !== localId))
+    setEvidenceValidationMsg(null)
   }
 
   const renderConfirmRoutingLabel = (entry: CategoryMasterItem) => {
@@ -520,6 +618,15 @@ export const NewGrievanceScreen: React.FC<NewGrievanceScreenProps> = ({
               />
             </div>
           </div>
+
+          <EvidenceAttachmentSection
+            mode="staging"
+            disabled={isSubmitting}
+            stagedItems={stagedEvidence}
+            onAddFiles={handleAddStagedFiles}
+            onRemoveStaged={handleRemoveStagedFile}
+            validationMessage={evidenceValidationMsg}
+          />
 
           {selectedEntry ? (
             <div className="flex items-start gap-2.5 rounded-lg border border-slate-200 bg-slate-50 p-3.5 text-xs text-slate-800">

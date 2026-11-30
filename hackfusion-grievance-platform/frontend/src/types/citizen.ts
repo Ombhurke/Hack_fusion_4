@@ -100,6 +100,27 @@ export interface GrievanceStatusHistoryItem {
   created_at: string
 }
 
+export interface GrievanceAttachmentItem {
+  id: string
+  grievance_id: string
+  original_filename: string
+  verified_mime_type: string
+  file_size_bytes: number
+  sha256: string
+  scan_status: 'QUARANTINED' | 'CLEAN' | 'REJECTED' | 'SCAN_UNAVAILABLE'
+  visibility: 'OWNER_ONLY' | 'CASE_RESTRICTED'
+  exif_stripped: boolean
+  created_at: string
+}
+
+export interface EvidenceSignedUrlResponse {
+  attachment_id: string
+  signed_url: string
+  expires_in_seconds: number
+  filename: string
+  verified_mime_type: string
+}
+
 export interface GrievanceDetail {
   id: string
   tracking_ref: string
@@ -121,4 +142,5 @@ export interface GrievanceDetail {
   created_at: string
   updated_at: string
   status_history: GrievanceStatusHistoryItem[]
+  attachments?: GrievanceAttachmentItem[]
 }

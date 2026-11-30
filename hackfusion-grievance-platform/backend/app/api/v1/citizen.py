@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
+import uuid
 
-from app.core.auth import AuthenticatedCitizen, get_current_citizen
+from fastapi import APIRouter, Depends, File, HTTPException, Query, Response, UploadFile, status
+
+from app.core.auth import AuthenticatedCitizen, get_citizen_bearer_token, get_current_citizen
 from app.core.config import Settings, get_settings
 from app.features.audit.schemas import AuditEventInput
 from app.features.audit.service import record_citizen_audit_event
@@ -12,15 +14,22 @@ from app.schemas.citizen import (
     CategoryMasterItem,
     CitizenProfileResponse,
     CreateGrievanceRequest,
+    EvidenceSignedUrlResponse,
+    GrievanceAttachmentItem,
     GrievanceDetailResponse,
     GrievanceFilterGroup,
     GrievanceListResponse,
     JurisdictionItem,
     UpdateCitizenProfileRequest,
 )
-from app.services import citizen_service, receipt_service
+from app.services import citizen_service, evidence_service, receipt_service
+from app.services.evidence_service import StorageGateway, get_storage_gateway
 
 router = APIRouter(tags=["citizen"])
+
+
+def _storage_gateway_dep(settings: Settings = Depends(get_settings)) -> StorageGateway:
+    return get_storage_gateway(settings)
 
 
 @router.get("/me/profile", response_model=CitizenProfileResponse)
@@ -144,3 +153,100 @@ def download_my_grievance_receipt(
             "Cache-Control": "no-store",
         },
     )
+
+
+@router.get("/grievances/{grievance_id}/evidence", response_model=list[GrievanceAttachmentItem])
+def list_my_grievance_evidence(
+    grievance_id: uuid.UUID,
+    citizen: AuthenticatedCitizen = Depends(get_current_citizen),
+    settings: Settings = Depends(get_settings),
+) -> list[GrievanceAttachmentItem]:
+    """List verified evidence attachment metadata for a citizen-owned grievance."""
+    return evidence_service.list_grievance_evidence(
+        citizen=citizen,
+        grievance_id=grievance_id,
+        settings=settings,
+    )
+
+
+@router.post(
+    "/grievances/{grievance_id}/evidence",
+    response_model=GrievanceAttachmentItem,
+    status_code=status.HTTP_201_CREATED,
+)
+async def upload_my_grievance_evidence(
+    grievance_id: uuid.UUID,
+    file: UploadFile = File(...),
+    citizen: AuthenticatedCitizen = Depends(get_current_citizen),
+    citizen_token: str = Depends(get_citizen_bearer_token),
+    settings: Settings = Depends(get_settings),
+    gateway: StorageGateway = Depends(_storage_gateway_dep),
+) -> GrievanceAttachmentItem:
+    """Validate content, strip EXIF, upload to private Storage, and record metadata."""
+    max_bytes = settings.evidence_max_file_size_mb * 1024 * 1024
+    raw_bytes = await file.read(max_bytes + 1)
+    await file.close()
+    if len(raw_bytes) > max_bytes:
+        max_mb = settings.evidence_max_file_size_mb
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail=f"File exceeds the maximum allowed size of {max_mb} MB.",
+        )
+
+    return evidence_service.upload_grievance_evidence(
+        citizen=citizen,
+        citizen_token=citizen_token,
+        grievance_id=grievance_id,
+        raw_bytes=raw_bytes,
+        raw_filename=file.filename,
+        declared_mime_type=file.content_type,
+        settings=settings,
+        gateway=gateway,
+    )
+
+
+@router.post(
+    "/grievances/{grievance_id}/evidence/{attachment_id}/signed-url",
+    response_model=EvidenceSignedUrlResponse,
+)
+def authorize_my_evidence_download(
+    grievance_id: uuid.UUID,
+    attachment_id: uuid.UUID,
+    citizen: AuthenticatedCitizen = Depends(get_current_citizen),
+    citizen_token: str = Depends(get_citizen_bearer_token),
+    settings: Settings = Depends(get_settings),
+    gateway: StorageGateway = Depends(_storage_gateway_dep),
+) -> EvidenceSignedUrlResponse:
+    """Issue a short-lived authorized signed URL for a citizen-owned attachment."""
+    return evidence_service.create_signed_evidence_url(
+        citizen=citizen,
+        citizen_token=citizen_token,
+        grievance_id=grievance_id,
+        attachment_id=attachment_id,
+        settings=settings,
+        gateway=gateway,
+    )
+
+
+@router.delete(
+    "/grievances/{grievance_id}/evidence/{attachment_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+)
+def delete_my_grievance_evidence(
+    grievance_id: uuid.UUID,
+    attachment_id: uuid.UUID,
+    citizen: AuthenticatedCitizen = Depends(get_current_citizen),
+    citizen_token: str = Depends(get_citizen_bearer_token),
+    settings: Settings = Depends(get_settings),
+    gateway: StorageGateway = Depends(_storage_gateway_dep),
+) -> Response:
+    """Delete a citizen-owned evidence attachment from private Storage and metadata."""
+    evidence_service.delete_grievance_evidence(
+        citizen=citizen,
+        citizen_token=citizen_token,
+        grievance_id=grievance_id,
+        attachment_id=attachment_id,
+        settings=settings,
+        gateway=gateway,
+    )
+    return Response(status_code=status.HTTP_204_NO_CONTENT)

@@ -371,5 +371,42 @@
     "notes": {
       "receiptDownloaded": "Citizen downloaded the PDF acknowledgement receipt."
     }
+  },
+  "evidence": {
+    "heading": "Supporting photos & documents (optional)",
+    "detailHeading": "Attached evidence",
+    "helperText": "Upload up to {maxFiles} files (JPEG, PNG, WebP, or PDF, max {maxSizeMb} MB each). Photo EXIF location tags are removed automatically on the server.",
+    "selectFilesButton": "Select files",
+    "addFilesButton": "Add evidence files",
+    "uploadSelectedButton": "Upload selected files",
+    "uploadingLabel": "Uploading evidence...",
+    "removeBeforeUpload": "Remove",
+    "retryUpload": "Retry",
+    "viewDownloadButton": "View / Download",
+    "openingLink": "Authorizing link...",
+    "deleteButton": "Remove",
+    "deletingButton": "Removing...",
+    "emptyState": "No supporting photos or documents attached yet.",
+    "queuedTitle": "Selected files ready to upload",
+    "progressAriaLabel": "Upload progress for {name}",
+    "exifStrippedBadge": "EXIF metadata stripped",
+    "scanStatusLabel": "Security check: content signature verified (antivirus scanner inactive)",
+    "status": {
+      "queued": "Ready",
+      "uploading": "Uploading ({percent}%)",
+      "uploaded": "Uploaded",
+      "failed": "Upload failed"
+    },
+    "errors": {
+      "empty_file": "{name}: file is empty.",
+      "too_large": "{name}: exceeds {maxSizeMb} MB size limit.",
+      "invalid_type": "{name}: only JPEG, PNG, WebP, and PDF files are allowed.",
+      "invalid_name": "{name}: invalid filename characters.",
+      "maxFilesExceeded": "You can attach up to {maxFiles} evidence files per grievance.",
+      "partialUploadWarning": "Your grievance was submitted, but {count} file(s) failed to upload. You can retry below.",
+      "uploadGeneric": "Unable to upload file right now. Please try again.",
+      "signedUrlError": "Could not generate authorized access link. Please try again.",
+      "deleteError": "Unable to remove attachment right now. Please try again."
+    }
   }
 }

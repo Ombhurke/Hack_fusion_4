@@ -2,6 +2,8 @@ import type {
   CategoryMasterItem,
   CitizenProfile,
   CreateGrievancePayload,
+  EvidenceSignedUrlResponse,
+  GrievanceAttachmentItem,
   GrievanceDetail,
   GrievanceFilterGroup,
   GrievanceListResponse,
@@ -140,4 +142,107 @@ export async function downloadGrievanceReceipt(
   const blob = await response.blob()
   const filename = parseReceiptFilename(response.headers.get('Content-Disposition'), refOrId)
   return { blob, filename }
+}
+
+function parseErrorBodyMessage(rawText: string): string {
+  let message = 'Request failed. Please review your input and try again.'
+  try {
+    const errBody = JSON.parse(rawText) as { detail?: unknown }
+    if (typeof errBody.detail === 'string' && errBody.detail.trim()) {
+      message = errBody.detail
+    } else if (Array.isArray(errBody.detail) && errBody.detail.length > 0) {
+      const first = errBody.detail[0] as { msg?: unknown }
+      if (typeof first?.msg === 'string') {
+        message = first.msg
+      }
+    }
+  } catch {
+    // Ignore non-JSON error payloads
+  }
+  return message
+}
+
+export async function fetchGrievanceEvidence(
+  grievanceId: string,
+): Promise<GrievanceAttachmentItem[]> {
+  return apiRequest<GrievanceAttachmentItem[]>(
+    `/api/v1/grievances/${encodeURIComponent(grievanceId)}/evidence`,
+  )
+}
+
+export async function uploadGrievanceEvidence(
+  grievanceId: string,
+  file: File,
+  onProgress?: (percent: number) => void,
+): Promise<GrievanceAttachmentItem> {
+  const token = await getCurrentAccessToken()
+  if (!token) {
+    throw new LokSunoApiError(401, 'Your session has expired. Please sign in again.')
+  }
+
+  const formData = new FormData()
+  formData.append('file', file)
+  const url = `${API_BASE_URL}/api/v1/grievances/${encodeURIComponent(grievanceId)}/evidence`
+
+  return new Promise<GrievanceAttachmentItem>((resolve, reject) => {
+    const xhr = new XMLHttpRequest()
+    xhr.open('POST', url, true)
+    xhr.setRequestHeader('Authorization', `Bearer ${token}`)
+
+    if (xhr.upload && onProgress) {
+      xhr.upload.onprogress = (event) => {
+        if (event.lengthComputable && event.total > 0) {
+          onProgress(Math.min(99, Math.round((event.loaded / event.total) * 100)))
+        }
+      }
+    }
+
+    xhr.onload = () => {
+      if (xhr.status >= 200 && xhr.status < 300) {
+        onProgress?.(100)
+        try {
+          resolve(JSON.parse(xhr.responseText) as GrievanceAttachmentItem)
+        } catch {
+          reject(new LokSunoApiError(502, 'Invalid server response after evidence upload.'))
+        }
+        return
+      }
+      reject(new LokSunoApiError(xhr.status, parseErrorBodyMessage(xhr.responseText)))
+    }
+
+    xhr.onerror = () => {
+      reject(
+        new LokSunoApiError(
+          0,
+          'Unable to reach the LokSuno server. Please verify the API service is running.',
+        ),
+      )
+    }
+
+    xhr.onabort = () => {
+      reject(new LokSunoApiError(0, 'Evidence upload was interrupted before completion.'))
+    }
+
+    xhr.send(formData)
+  })
+}
+
+export async function requestEvidenceSignedUrl(
+  grievanceId: string,
+  attachmentId: string,
+): Promise<EvidenceSignedUrlResponse> {
+  return apiRequest<EvidenceSignedUrlResponse>(
+    `/api/v1/grievances/${encodeURIComponent(grievanceId)}/evidence/${encodeURIComponent(attachmentId)}/signed-url`,
+    { method: 'POST' },
+  )
+}
+
+export async function deleteGrievanceEvidence(
+  grievanceId: string,
+  attachmentId: string,
+): Promise<void> {
+  await authorizedFetch(
+    `/api/v1/grievances/${encodeURIComponent(grievanceId)}/evidence/${encodeURIComponent(attachmentId)}`,
+    { method: 'DELETE' },
+  )
 }

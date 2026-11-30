@@ -371,5 +371,42 @@
     "notes": {
       "receiptDownloaded": "नागरिक ने PDF पावती रसीद डाउनलोड की।"
     }
+  },
+  "evidence": {
+    "heading": "सहायक फ़ोटो और दस्तावेज़ (वैकल्पिक)",
+    "detailHeading": "संलग्न साक्ष्य",
+    "helperText": "अधिकतम {maxFiles} फ़ाइलें अपलोड करें (JPEG, PNG, WebP या PDF, प्रत्येक अधिकतम {maxSizeMb} MB)। फ़ोटो के EXIF लोकेशन टैग सर्वर पर स्वतः हटा दिए जाते हैं।",
+    "selectFilesButton": "फ़ाइलें चुनें",
+    "addFilesButton": "साक्ष्य फ़ाइलें जोड़ें",
+    "uploadSelectedButton": "चुनी गई फ़ाइलें अपलोड करें",
+    "uploadingLabel": "साक्ष्य अपलोड हो रहा है...",
+    "removeBeforeUpload": "हटाएँ",
+    "retryUpload": "पुनः प्रयास करें",
+    "viewDownloadButton": "देखें / डाउनलोड करें",
+    "openingLink": "लिंक सत्यापित हो रहा है...",
+    "deleteButton": "हटाएँ",
+    "deletingButton": "हटाया जा रहा है...",
+    "emptyState": "अभी तक कोई सहायक फ़ोटो या दस्तावेज़ संलग्न नहीं किया गया है।",
+    "queuedTitle": "अपलोड के लिए तैयार फ़ाइलें",
+    "progressAriaLabel": "{name} की अपलोड प्रगति",
+    "exifStrippedBadge": "EXIF मेटाडेटा हटाया गया",
+    "scanStatusLabel": "सुरक्षा जांच: फ़ाइल प्रारूप सत्यापित (एंटीवायरस स्कैनर निष्क्रिय)",
+    "status": {
+      "queued": "तैयार",
+      "uploading": "अपलोड हो रहा है ({percent}%)",
+      "uploaded": "अपलोड पूर्ण",
+      "failed": "अपलोड विफल"
+    },
+    "errors": {
+      "empty_file": "{name}: फ़ाइल खाली है।",
+      "too_large": "{name}: अधिकतम {maxSizeMb} MB सीमा से बड़ी है।",
+      "invalid_type": "{name}: केवल JPEG, PNG, WebP और PDF फ़ाइलें मान्य हैं।",
+      "invalid_name": "{name}: अमान्य फ़ाइल नाम।",
+      "maxFilesExceeded": "प्रति शिकायत अधिकतम {maxFiles} साक्ष्य फ़ाइलें संलग्न की जा सकती हैं।",
+      "partialUploadWarning": "आपकी शिकायत दर्ज हो गई है, लेकिन {count} फ़ाइल(फ़ाइलें) अपलोड नहीं हो सकीं। आप नीचे पुनः प्रयास कर सकते हैं।",
+      "uploadGeneric": "अभी फ़ाइल अपलोड नहीं हो सकी। कृपया पुनः प्रयास करें।",
+      "signedUrlError": "अधिकृत डाउनलोड लिंक तैयार नहीं हो सका। कृपया पुनः प्रयास करें।",
+      "deleteError": "अभी संलग्नक हटाया नहीं जा सका। कृपया पुनः प्रयास करें।"
+    }
   }
 }
