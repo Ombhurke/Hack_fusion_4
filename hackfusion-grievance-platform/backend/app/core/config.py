@@ -100,6 +100,13 @@ class Settings(BaseSettings):
     public_grievance_max_page: int = 40
     trust_proxy_headers: bool = False
 
+    # I5 Authorised Report Export Service
+    p6_export_policy_enabled: bool = False
+    report_export_max_rows: int = 5000
+    report_export_max_bytes: int = 5 * 1024 * 1024
+    report_export_ttl_seconds: int = 300
+    report_export_max_date_range_days: int = 366
+
     @field_validator("cors_origins", mode="before")
     @classmethod
     def _parse_cors_origins(cls, value: Any) -> list[str]:
