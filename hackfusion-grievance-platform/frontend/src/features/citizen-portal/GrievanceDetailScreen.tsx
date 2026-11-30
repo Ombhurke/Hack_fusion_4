@@ -14,6 +14,7 @@ import type {
   ResolutionFeedbackOverviewResponse,
 } from '../../types/citizen'
 import { CitizenActivityTimeline } from '../activity-timeline'
+import { CitizenCorrectionSection } from './CitizenCorrectionSection'
 
 interface GrievanceDetailScreenProps {
   detail: GrievanceDetail | null
@@ -276,6 +277,13 @@ export const GrievanceDetailScreen: React.FC<GrievanceDetailScreenProps> = ({
           key={detail.tracking_ref}
           grievanceRefOrId={detail.tracking_ref}
           initialOverview={initialResolutionOverview}
+        />
+      ) : null}
+
+      {!justSubmitted ? (
+        <CitizenCorrectionSection
+          trackingRef={detail.tracking_ref}
+          canonicalStatus={detail.canonical_status}
         />
       ) : null}
     </div>
