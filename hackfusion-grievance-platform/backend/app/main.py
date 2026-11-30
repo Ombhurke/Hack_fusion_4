@@ -10,6 +10,7 @@ from app.features.assignments.router import router as assignments_router
 from app.features.audit.router import router as audit_router
 from app.features.consent.router import router as consent_router
 from app.features.officer_dashboard.router import router as officer_dashboard_router
+from app.features.status_transitions.router import router as status_transitions_router
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -42,6 +43,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     application.include_router(consent_router, prefix="/api/v1")
     application.include_router(officer_dashboard_router, prefix="/api/v1")
     application.include_router(assignments_router, prefix="/api/v1")
+    application.include_router(status_transitions_router, prefix="/api/v1")
 
     return application
 

@@ -306,5 +306,20 @@
     "reasonPlaceholder": "e.g. Zone coverage or taluka lead",
     "submitting": "Assigning...",
     "submitAction": "Assign officer"
+  },
+  "statusTransitions": {
+    "heading": "Workflow status update",
+    "loading": "Loading allowed status transitions...",
+    "loadError": "Unable to load allowed transitions.",
+    "submitError": "Unable to update grievance status.",
+    "successMessage": "Status updated to {status}.",
+    "currentStatusLabel": "Current status",
+    "noTransitions": "No further transitions available for your role.",
+    "nextStatusLabel": "Next status",
+    "reasonLabel": "Reason code",
+    "reasonPlaceholder": "e.g. FIELD_INSPECTION or CITIZEN_CLARIFIED",
+    "noteLabel": "Citizen-safe progress note",
+    "submitting": "Updating status...",
+    "submitAction": "Update status"
   }
 }
