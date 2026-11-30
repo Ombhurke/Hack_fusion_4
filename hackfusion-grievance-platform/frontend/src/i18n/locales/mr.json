@@ -231,5 +231,19 @@
     "HIGH": "उच्च",
     "MEDIUM": "मध्यम",
     "LOW": "कमी"
+  },
+  "open311": {
+    "sandboxTitle": "Open311 GeoReport v2 एकत्रीकरण",
+    "sandboxSubtitle": "नागरी डेटा देवाणघेवाणीसाठी प्रमाणित GeoReport v2 API अडॅप्टर",
+    "catalogHeading": "उपलब्ध सेवा कॅटलॉग",
+    "submitHeading": "GeoReport विनंती सबमिट करा",
+    "serviceCodeLabel": "सेवा कोड",
+    "descriptionLabel": "तपशील",
+    "addressLabel": "पत्ता तपशील",
+    "submitting": "सबमिट केले जात आहे...",
+    "submitButton": "Open311 विनंती सबमिट करा",
+    "createdTitle": "विनंती यशस्वीरित्या तयार केली",
+    "statusLookupHeading": "विनंती स्थिती तपासा",
+    "lookupButton": "शोधा"
   }
 }

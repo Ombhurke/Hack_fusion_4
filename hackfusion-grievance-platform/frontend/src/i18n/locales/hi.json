@@ -231,5 +231,19 @@
     "HIGH": "उच्च",
     "MEDIUM": "मध्यम",
     "LOW": "निम्न"
+  },
+  "open311": {
+    "sandboxTitle": "Open311 GeoReport v2 एकीकरण",
+    "sandboxSubtitle": "नागरिक डेटा इंटरचेंज के लिए मानकीकृत GeoReport v2 एपीआई एडेप्टर",
+    "catalogHeading": "उपलब्ध सेवा कैटलॉग",
+    "submitHeading": "GeoReport अनुरोध सबमिट करें",
+    "serviceCodeLabel": "सेवा कोड",
+    "descriptionLabel": "विवरण",
+    "addressLabel": "पता विवरण",
+    "submitting": "सबमिट किया जा रहा है...",
+    "submitButton": "Open311 अनुरोध सबमिट करें",
+    "createdTitle": "अनुरोध सफलतापूर्वक बनाया गया",
+    "statusLookupHeading": "अनुरोध स्थिति देखें",
+    "lookupButton": "खोजें"
   }
 }

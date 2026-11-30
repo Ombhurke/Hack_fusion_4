@@ -133,7 +133,7 @@ export const CitizenAuthPanel: React.FC<CitizenAuthPanelProps> = ({
               </p>
             ) : null}
 
-            {isVerifyingCallback ? (
+            {isVerifyingCallback && !activeError ? (
               <div role="status" aria-live="polite" className="flex items-start gap-3 py-2">
                 <MailIcon className="mt-0.5 h-5 w-5 shrink-0 text-blue-700" />
                 <div>
