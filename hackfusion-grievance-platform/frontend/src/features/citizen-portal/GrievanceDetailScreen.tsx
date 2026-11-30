@@ -1,16 +1,30 @@
 import React, { useState } from 'react'
+import { EvidenceAttachmentSection } from '../../components/EvidenceAttachmentSection'
+import { GrievanceCommunicationThread } from '../../components/GrievanceCommunicationThread'
 import { ReceiptDownloadButton } from '../../components/ReceiptDownloadButton'
+import { ResolutionFeedbackDisputePanel } from '../../components/ResolutionFeedbackDisputePanel'
 import { StatusPill } from '../../components/StatusPill'
 import { resolveCategoryLabel, resolveSubcategoryLabel } from '../../i18n/controlledCatalog'
 import { translateCanonicalStatus } from '../../i18n/i18n'
 import { useLocale } from '../../i18n/localeContextState'
-import type { GrievanceDetail } from '../../types/citizen'
+import type {
+  ConversationPageResponse,
+  GrievanceAttachmentItem,
+  GrievanceDetail,
+  ResolutionFeedbackOverviewResponse,
+} from '../../types/citizen'
+import { CitizenActivityTimeline } from '../activity-timeline'
+import { CitizenCorrectionSection } from './CitizenCorrectionSection'
 
 interface GrievanceDetailScreenProps {
   detail: GrievanceDetail | null
   isLoading: boolean
   errorMessage: string | null
   justSubmitted: boolean
+  showCommunication?: boolean
+  initialCommunicationPage?: ConversationPageResponse | null
+  showResolutionFeedback?: boolean
+  initialResolutionOverview?: ResolutionFeedbackOverviewResponse | null
   onBack: () => void
   onRetry: () => void
 }
@@ -20,6 +34,10 @@ export const GrievanceDetailScreen: React.FC<GrievanceDetailScreenProps> = ({
   isLoading,
   errorMessage,
   justSubmitted,
+  showCommunication = false,
+  initialCommunicationPage = null,
+  showResolutionFeedback = false,
+  initialResolutionOverview = null,
   onBack,
   onRetry,
 }) => {
@@ -28,6 +46,15 @@ export const GrievanceDetailScreen: React.FC<GrievanceDetailScreenProps> = ({
     trackingRef: string
     message: string
   } | null>(null)
+  const [attachmentOverrides, setAttachmentOverrides] = useState<{
+    grievanceId: string
+    items: GrievanceAttachmentItem[]
+  } | null>(null)
+
+  const currentAttachments =
+    detail && attachmentOverrides && attachmentOverrides.grievanceId === detail.id
+      ? attachmentOverrides.items
+      : (detail?.attachments ?? [])
 
   const receiptError =
     receiptErrorState && detail && receiptErrorState.trackingRef === detail.tracking_ref
@@ -222,46 +249,43 @@ export const GrievanceDetailScreen: React.FC<GrievanceDetailScreenProps> = ({
         </dl>
       </section>
 
-      <section className="rounded-xl border border-slate-200 bg-white p-6 shadow-xs">
-        <h2 className="text-sm font-semibold text-slate-900">
-          {t('grievanceDetail.statusHistoryHeading')}
-        </h2>
-        <ol
-          aria-label={t('grievanceDetail.historyAriaLabel')}
-          className="mt-4 space-y-4 border-l border-slate-200 pl-4"
-        >
-          {detail.status_history.map((entry) => {
-            const isSystemSubmitted = entry.reason_code === 'CITIZEN_SUBMITTED'
-            const noteText = isSystemSubmitted
-              ? t('grievanceDetail.citizenSubmittedNote')
-              : entry.safe_note
-            return (
-              <li key={entry.id} className="relative">
-                <span
-                  aria-hidden="true"
-                  className="absolute -left-[21px] top-1.5 h-2 w-2 rounded-full bg-blue-700"
-                />
-                <p className="font-mono text-xs text-slate-500">
-                  {formatDateTime(entry.created_at)}
-                </p>
-                <p className="mt-0.5 text-sm font-medium text-slate-900">
-                  {translateCanonicalStatus(tDynamic, entry.to_status, entry.to_status_label)}
-                </p>
-                {noteText ? (
-                  <p
-                    translate={isSystemSubmitted ? undefined : 'no'}
-                    className={`mt-0.5 text-xs text-slate-600 ${
-                      isSystemSubmitted ? '' : 'notranslate'
-                    }`}
-                  >
-                    {noteText}
-                  </p>
-                ) : null}
-              </li>
-            )
-          })}
-        </ol>
-      </section>
+      <EvidenceAttachmentSection
+        mode="detail"
+        grievanceId={detail.id}
+        attachments={currentAttachments}
+        onAttachmentsChanged={(items) =>
+          setAttachmentOverrides({ grievanceId: detail.id, items })
+        }
+      />
+
+      <CitizenActivityTimeline
+        trackingRef={detail.tracking_ref}
+        fallbackHistory={detail.status_history}
+      />
+
+      {showCommunication ? (
+        <GrievanceCommunicationThread
+          key={detail.tracking_ref}
+          grievanceRefOrId={detail.tracking_ref}
+          departmentName={detail.department_name}
+          initialPage={initialCommunicationPage}
+        />
+      ) : null}
+
+      {showResolutionFeedback ? (
+        <ResolutionFeedbackDisputePanel
+          key={detail.tracking_ref}
+          grievanceRefOrId={detail.tracking_ref}
+          initialOverview={initialResolutionOverview}
+        />
+      ) : null}
+
+      {!justSubmitted ? (
+        <CitizenCorrectionSection
+          trackingRef={detail.tracking_ref}
+          canonicalStatus={detail.canonical_status}
+        />
+      ) : null}
     </div>
   )
 }

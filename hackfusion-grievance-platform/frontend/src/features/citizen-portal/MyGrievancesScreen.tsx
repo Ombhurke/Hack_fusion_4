@@ -1,13 +1,19 @@
 import React, { useId, useRef, useState } from 'react'
 import { ReceiptDownloadButton } from '../../components/ReceiptDownloadButton'
 import { StatusPill } from '../../components/StatusPill'
+import { RadiusSearchPanel } from '../location/RadiusSearchPanel'
 import { resolveCategoryLabel } from '../../i18n/controlledCatalog'
 import { translateCanonicalStatus } from '../../i18n/i18n'
 import { useLocale } from '../../i18n/localeContextState'
-import type { GrievanceFilterGroup, GrievanceListResponse } from '../../types/citizen'
+import type {
+  CategoryMasterItem,
+  GrievanceFilterGroup,
+  GrievanceListResponse,
+} from '../../types/citizen'
 
 interface MyGrievancesScreenProps {
   data: GrievanceListResponse | null
+  categories?: CategoryMasterItem[]
   activeFilter: GrievanceFilterGroup
   isLoading: boolean
   errorMessage: string | null
@@ -27,6 +33,7 @@ const FILTER_IDS: GrievanceFilterGroup[] = [
 
 export const MyGrievancesScreen: React.FC<MyGrievancesScreenProps> = ({
   data,
+  categories = [],
   activeFilter,
   isLoading,
   errorMessage,
@@ -37,6 +44,7 @@ export const MyGrievancesScreen: React.FC<MyGrievancesScreenProps> = ({
 }) => {
   const { t, tDynamic, nativeLanguage, formatDate } = useLocale()
   const [receiptError, setReceiptError] = useState<string | null>(null)
+  const [showRadiusSearch, setShowRadiusSearch] = useState(false)
   const items = data?.items ?? []
   const tabRefs = useRef<(HTMLButtonElement | null)[]>([])
   const panelId = useId()
@@ -67,14 +75,30 @@ export const MyGrievancesScreen: React.FC<MyGrievancesScreenProps> = ({
           <h1 className="text-xl font-semibold text-slate-900">{t('myGrievances.title')}</h1>
           <p className="mt-1 text-sm text-slate-600">{t('myGrievances.subtitle')}</p>
         </div>
-        <button
-          type="button"
-          onClick={onRaiseNew}
-          className="rounded-md bg-blue-700 px-4 py-2 text-sm font-medium text-white hover:bg-blue-800"
-        >
-          {t('myGrievances.newGrievance')}
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            aria-expanded={showRadiusSearch}
+            onClick={() => setShowRadiusSearch((prev) => !prev)}
+            className="rounded-md border border-slate-300 bg-white px-3.5 py-2 text-sm font-medium text-slate-800 hover:bg-slate-50"
+          >
+            {showRadiusSearch
+              ? t('myGrievances.radiusSearch.toggleClose')
+              : t('myGrievances.radiusSearch.toggleOpen')}
+          </button>
+          <button
+            type="button"
+            onClick={onRaiseNew}
+            className="rounded-md bg-blue-700 px-4 py-2 text-sm font-medium text-white hover:bg-blue-800"
+          >
+            {t('myGrievances.newGrievance')}
+          </button>
+        </div>
       </div>
+
+      {showRadiusSearch ? (
+        <RadiusSearchPanel categories={categories} onOpenDetail={onOpenDetail} />
+      ) : null}
 
       <div
         role="tablist"

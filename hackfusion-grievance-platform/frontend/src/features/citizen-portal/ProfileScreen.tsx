@@ -4,6 +4,7 @@ import { useLocale } from '../../i18n/localeContextState'
 import { NATIVE_LANGUAGES } from '../../i18n/locales'
 import { LokSunoApiError, updateMyProfile } from '../../services/loksunoApi'
 import type { CitizenProfile, LanguageCode } from '../../types/citizen'
+import { ConsentPreferencesPanel } from '../consent'
 
 interface ProfileScreenProps {
   profile: CitizenProfile
@@ -220,6 +221,8 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
           <AccessibilitySettingsPanel idPrefix="profile-a11y" />
         </div>
       </section>
+
+      {!isFirstTimeSetup ? <ConsentPreferencesPanel /> : null}
     </div>
   )
 }

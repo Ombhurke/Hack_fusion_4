@@ -165,3 +165,15 @@ def get_current_citizen(
     if len(parts) != 2 or parts[0].lower() != "bearer" or not parts[1].strip():
         raise _unauthorized("Invalid Authorization scheme.")
     return verify_supabase_access_token(parts[1].strip(), settings)
+
+
+def get_citizen_bearer_token(
+    authorization: str | None = Header(default=None),
+) -> str:
+    """Extract raw citizen Bearer JWT after route authentication dependency verification."""
+    if not authorization:
+        raise _unauthorized("Missing Authorization header.")
+    parts = authorization.split(" ", 1)
+    if len(parts) != 2 or parts[0].lower() != "bearer" or not parts[1].strip():
+        raise _unauthorized("Invalid Authorization scheme.")
+    return parts[1].strip()

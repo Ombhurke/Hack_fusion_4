@@ -9,6 +9,28 @@ from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 _REPO_ROOT = Path(__file__).resolve().parents[3]
 _DEFAULT_CORS_ORIGINS = ["http://localhost:5173", "http://127.0.0.1:5173"]
+_DEFAULT_EVIDENCE_MIME_TYPES = [
+    "image/jpeg",
+    "image/png",
+    "image/webp",
+    "application/pdf",
+]
+
+
+def _parse_string_list(value: Any, default: list[str], field_label: str) -> list[str]:
+    if value is None or value == "":
+        return list(default)
+    if isinstance(value, str):
+        stripped = value.strip()
+        if stripped.startswith("["):
+            import json
+
+            parsed = json.loads(stripped)
+            return [str(item).strip() for item in parsed if str(item).strip()]
+        return [item.strip() for item in stripped.split(",") if item.strip()]
+    if isinstance(value, list):
+        return [str(item).strip() for item in value if str(item).strip()]
+    raise ValueError(f"{field_label} must be a list or comma-separated string")
 
 
 class Settings(BaseSettings):
@@ -39,22 +61,66 @@ class Settings(BaseSettings):
     # Restricted runtime connection role (NOSUPERUSER, NOBYPASSRLS)
     database_url: str | None = None
 
+    # C1 Evidence Storage settings (private Supabase Storage bucket)
+    evidence_storage_bucket: str = "Greviance_uploads"
+    evidence_max_file_size_mb: int = 10
+    evidence_allowed_mime_types: Annotated[list[str], NoDecode] = _DEFAULT_EVIDENCE_MIME_TYPES
+    evidence_signed_url_ttl_seconds: int = 60
+    evidence_max_files_per_grievance: int = 5
+
+    # G6/G7 Geographical Heatmap & Area Drawing configuration
+    heatmap_min_cell_threshold: int = 2
+    heatmap_grid_size_deg: float = 0.005
+    cross_citizen_heatmap_enabled: bool = False
+    area_search_max_vertices: int = 100
+    area_search_max_area_sq_km: float = 250.0
+
+    # I2 Geocoding provider abstraction & Nominatim usage-policy controls
+    geocoding_provider: str = "nominatim"
+    geocoding_nominatim_base_url: str = "https://nominatim.openstreetmap.org"
+    geocoding_user_agent: str = "LokSuno-Citizen-Portal/1.0 (+https://github.com/Ombhurke/Hack_fusion_4)"
+    geocoding_contact_email: str = "grievance-ops@loksuno.example"
+    geocoding_timeout_seconds: float = 8.0
+    geocoding_min_interval_seconds: float = 1.0
+    geocoding_cache_ttl_seconds: int = 86400
+    geocoding_cache_max_entries: int = 512
+
+    # P7 / P4 Public Transparency & Disclosure Governance
+    p4_anonymisation_enabled: bool = False
+    allow_public_synthetic_demo: bool = False
+    public_min_cell_threshold: int = 5
+    public_max_date_range_days: int = 366
+    public_max_filter_dimensions: int = 2
+
+    # I6 / P6 Public Grievance API & Rate Limiting
+    p6_public_record_disclosure_enabled: bool = False
+    public_rate_limiter_backend: str = "unavailable"
+    public_rate_limit_requests_per_minute: int = 30
+    public_grievance_max_page_size: int = 25
+    public_grievance_max_page: int = 40
+    trust_proxy_headers: bool = False
+
+    # I5 Authorised Report Export Service
+    p6_export_policy_enabled: bool = False
+    report_export_max_rows: int = 5000
+    report_export_max_bytes: int = 5 * 1024 * 1024
+    report_export_ttl_seconds: int = 300
+    report_export_max_date_range_days: int = 366
+
     @field_validator("cors_origins", mode="before")
     @classmethod
     def _parse_cors_origins(cls, value: Any) -> list[str]:
-        if value is None or value == "":
-            return list(_DEFAULT_CORS_ORIGINS)
-        if isinstance(value, str):
-            stripped = value.strip()
-            if stripped.startswith("["):
-                import json
+        return _parse_string_list(value, _DEFAULT_CORS_ORIGINS, "cors_origins")
 
-                parsed = json.loads(stripped)
-                return [str(item).strip() for item in parsed if str(item).strip()]
-            return [origin.strip() for origin in stripped.split(",") if origin.strip()]
-        if isinstance(value, list):
-            return [str(item).strip() for item in value if str(item).strip()]
-        raise ValueError("cors_origins must be a list of origins or comma-separated string")
+    @field_validator("evidence_allowed_mime_types", mode="before")
+    @classmethod
+    def _parse_evidence_mimes(cls, value: Any) -> list[str]:
+        return [
+            item.lower()
+            for item in _parse_string_list(
+                value, _DEFAULT_EVIDENCE_MIME_TYPES, "evidence_allowed_mime_types"
+            )
+        ]
 
 
 @lru_cache

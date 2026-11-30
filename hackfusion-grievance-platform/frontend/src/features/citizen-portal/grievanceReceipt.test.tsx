@@ -117,12 +117,15 @@ describe('LokSuno Grievance PDF Receipt UI Integration', () => {
     mockAuthenticatedSession()
 
     let resolveFetch: ((res: Response) => void) | undefined
-    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(
-      () =>
-        new Promise<Response>((resolve) => {
-          resolveFetch = resolve
-        }),
-    )
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation((input) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
+      if (!url.includes('/receipt.pdf')) {
+        return Promise.resolve(new Response(JSON.stringify({}), { status: 200 }))
+      }
+      return new Promise<Response>((resolve) => {
+        resolveFetch = resolve
+      })
+    })
 
     const createUrlSpy = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:loksuno-receipt-1')
     const revokeUrlSpy = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => undefined)
@@ -154,8 +157,9 @@ describe('LokSuno Grievance PDF Receipt UI Integration', () => {
       expect(busyButton.getAttribute('aria-busy')).toBe('true')
     })
 
-    expect(fetchSpy).toHaveBeenCalledTimes(1)
-    const [requestUrl, requestInit] = fetchSpy.mock.calls[0]
+    const receiptCalls = fetchSpy.mock.calls.filter(([u]) => String(u).includes('/receipt.pdf'))
+    expect(receiptCalls).toHaveLength(1)
+    const [requestUrl, requestInit] = receiptCalls[0]
     expect(String(requestUrl)).toContain('/api/v1/grievances/LS-2026-REC00998/receipt.pdf')
     const headers = new Headers(requestInit?.headers)
     expect(headers.get('Authorization')).toBe('Bearer mock-access-token')
@@ -187,15 +191,21 @@ describe('LokSuno Grievance PDF Receipt UI Integration', () => {
 
   it('shows Download PDF Receipt button on existing grievance detail view and handles errors', async () => {
     mockAuthenticatedSession()
-    vi.spyOn(globalThis, 'fetch').mockResolvedValue(
-      new Response(
-        JSON.stringify({ detail: 'Unable to generate grievance submission receipt right now.' }),
-        {
-          status: 500,
-          headers: { 'Content-Type': 'application/json' },
-        },
-      ),
-    )
+    vi.spyOn(globalThis, 'fetch').mockImplementation((input) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
+      if (!url.includes('/receipt.pdf')) {
+        return Promise.resolve(new Response(JSON.stringify({}), { status: 200 }))
+      }
+      return Promise.resolve(
+        new Response(
+          JSON.stringify({ detail: 'Unable to generate grievance submission receipt right now.' }),
+          {
+            status: 500,
+            headers: { 'Content-Type': 'application/json' },
+          },
+        ),
+      )
+    })
 
     render(
       <LocaleProvider>

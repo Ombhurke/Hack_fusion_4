@@ -43,7 +43,7 @@ export type MinimalAuthClient = Pick<
   | 'exchangeCodeForSession'
   | 'verifyOtp'
 > &
-  Partial<Pick<SupabaseClient['auth'], 'setSession'>>
+  Partial<Pick<SupabaseClient['auth'], 'setSession' | 'signInWithPassword'>>
 
 let testOverrideClient: MinimalAuthClient | null = null
 let inFlightCallbackKey: string | null = null
@@ -416,6 +416,54 @@ export async function getCurrentAccessToken(): Promise<string | null> {
     return data.session.access_token
   } catch {
     return null
+  }
+}
+
+export async function signInWithEmailPassword(
+  email: string,
+  password: string,
+): Promise<{ session: CitizenAuthSession | null; error?: AuthActionError }> {
+  const auth = resolveAuthClient()
+  if (!auth || !auth.signInWithPassword) {
+    return {
+      session: null,
+      error: {
+        code: 'not_configured',
+        message: 'Supabase authentication is not configured in this environment.',
+      },
+    }
+  }
+  const normalizedEmail = email.trim().toLowerCase()
+  if (!normalizedEmail || !password) {
+    return {
+      session: null,
+      error: {
+        code: 'invalid_email',
+        message: 'Please enter both email and password.',
+      },
+    }
+  }
+
+  try {
+    const { data, error } = await auth.signInWithPassword({
+      email: normalizedEmail,
+      password,
+    })
+    if (error) {
+      return {
+        session: null,
+        error: {
+          code: 'expired_or_invalid',
+          message: error.message || 'Invalid email or password.',
+        },
+      }
+    }
+    return { session: sessionToCitizenAuth(data.session, false) }
+  } catch (err) {
+    return {
+      session: null,
+      error: mapFriendlyAuthError(err instanceof Error ? err : null),
+    }
   }
 }
 

@@ -1,0 +1,95 @@
+import React, { useEffect, useState } from 'react'
+import { useLocale } from '../../i18n/localeContextState'
+import { fetchGrievanceSlaBreakdown } from './api'
+import type { SlaBreakdownResponse } from './types'
+
+export interface SlaBreakdownCardProps {
+  grievanceRefOrId: string
+}
+
+export const SlaBreakdownCard: React.FC<SlaBreakdownCardProps> = ({ grievanceRefOrId }) => {
+  const { t, tDynamic, formatDateTime } = useLocale()
+  const [data, setData] = useState<SlaBreakdownResponse | null>(null)
+  const [loading, setLoading] = useState(true)
+  const [errorMsg, setErrorMsg] = useState<string | null>(null)
+
+  useEffect(() => {
+    let cancelled = false
+    fetchGrievanceSlaBreakdown(grievanceRefOrId)
+      .then((res) => {
+        if (!cancelled) {
+          setData(res)
+          setErrorMsg(null)
+        }
+      })
+      .catch((err) => {
+        if (!cancelled) {
+          setErrorMsg(err instanceof Error ? err.message : t('slaMonitoring.loadError'))
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [grievanceRefOrId, t])
+
+  return (
+    <section
+      aria-labelledby="sla-breakdown-heading"
+      className="rounded-lg border border-slate-200 bg-white p-4 shadow-sm"
+    >
+      <h2 id="sla-breakdown-heading" className="text-lg font-semibold text-slate-900">
+        {t('slaMonitoring.heading')}
+      </h2>
+
+      {loading ? <p className="mt-2 text-sm text-slate-600">{t('slaMonitoring.loading')}</p> : null}
+
+      {errorMsg ? (
+        <div role="alert" className="mt-3 rounded border border-red-300 bg-red-50 p-3 text-sm text-red-900">
+          {errorMsg}
+        </div>
+      ) : null}
+
+      {data ? (
+        <dl className="mt-3 grid grid-cols-1 gap-3 text-sm sm:grid-cols-2">
+          <div>
+            <dt className="text-xs font-medium text-slate-600">{t('slaMonitoring.healthLabel')}</dt>
+            <dd className="font-semibold text-slate-900">
+              {tDynamic(`slaMonitoring.health.${data.sla_health}`)}
+            </dd>
+          </div>
+          <div>
+            <dt className="text-xs font-medium text-slate-600">{t('slaMonitoring.dueAtLabel')}</dt>
+            <dd className="font-medium text-slate-900">{formatDateTime(data.sla_due_at)}</dd>
+          </div>
+          <div>
+            <dt className="text-xs font-medium text-slate-600">
+              {t('slaMonitoring.calendarLabel')}
+            </dt>
+            <dd className="text-slate-800">
+              {data.calendar_version} ({data.is_24x7_exempt ? t('slaMonitoring.mode24x7') : t('slaMonitoring.modeBusinessDays')})
+            </dd>
+          </div>
+          <div>
+            <dt className="text-xs font-medium text-slate-600">
+              {t('slaMonitoring.skippedDaysLabel')}
+            </dt>
+            <dd className="text-slate-800">{data.non_working_days_skipped}</dd>
+          </div>
+          {data.critical_ack_due_at ? (
+            <div className="sm:col-span-2">
+              <dt className="text-xs font-medium text-red-700">
+                {t('slaMonitoring.criticalAckLabel')}
+              </dt>
+              <dd className="font-semibold text-red-900">
+                {formatDateTime(data.critical_ack_due_at)}
+              </dd>
+            </div>
+          ) : null}
+        </dl>
+      ) : null}
+    </section>
+  )
+}

@@ -1,13 +1,61 @@
 import type {
   CategoryMasterItem,
+  CitizenCorrectionHistoryResponse,
+  CitizenHeatmapResponse,
+  CitizenMapLayersResponse,
+  CitizenMessageKind,
   CitizenProfile,
+  ConversationPageResponse,
+  CorrectionRequestItem,
   CreateGrievancePayload,
+  DepartmentCatalogItem,
+  DepartmentServiceAreasResponse,
+  EvidenceSignedUrlResponse,
+  FieldCaptureSyncPayload,
+  FieldCaptureSyncResponse,
+  FieldStaffContextResponse,
+  GrievanceAttachmentItem,
   GrievanceDetail,
+  GrievanceDisputeItem,
   GrievanceFilterGroup,
   GrievanceListResponse,
+  GrievanceMessageItem,
   JurisdictionItem,
   LanguageCode,
+  AreaSearchResponse,
+  AreaShapeKind,
+  ForwardGeocodeResponse,
+  GeoJsonPolygonGeometry,
+  MarkMessageReadResponse,
+  OfficerCorrectionQueueResponse,
+  RadiusPresetMetres,
+  RadiusSearchResponse,
+  ResolutionFeedbackItem,
+  ResolutionFeedbackOverviewResponse,
+  ReverseGeocodeResponse,
+  TemporalDataSource,
+  TemporalGeoViewResponse,
+  TimeGrain,
 } from '../types/citizen'
+import type {
+  AuditComparisonFilters,
+  AuditComparisonResponse,
+  DepartmentPerformanceFilters,
+  DepartmentPerformanceResponse,
+  DepartmentScorecardsResponse,
+  HistoricalTrendsResponse,
+  OfficerQueueFilters,
+  OfficerWorkQueueResponse,
+  OfficerWorkloadCalendarFilters,
+  OfficerWorkloadCalendarResponse,
+  OfficerWorkloadFilters,
+  OfficerWorkloadResponse,
+  PivotDrilldownResponse,
+  PivotFilters,
+  PivotReportResponse,
+  ScorecardFilters,
+  TrendsFilters,
+} from '../types/officer'
 import { getCurrentAccessToken } from './authService'
 
 const API_BASE_URL = (
@@ -140,4 +188,592 @@ export async function downloadGrievanceReceipt(
   const blob = await response.blob()
   const filename = parseReceiptFilename(response.headers.get('Content-Disposition'), refOrId)
   return { blob, filename }
+}
+
+function parseErrorBodyMessage(rawText: string): string {
+  let message = 'Request failed. Please review your input and try again.'
+  try {
+    const errBody = JSON.parse(rawText) as { detail?: unknown }
+    if (typeof errBody.detail === 'string' && errBody.detail.trim()) {
+      message = errBody.detail
+    } else if (Array.isArray(errBody.detail) && errBody.detail.length > 0) {
+      const first = errBody.detail[0] as { msg?: unknown }
+      if (typeof first?.msg === 'string') {
+        message = first.msg
+      }
+    }
+  } catch {
+    // Ignore non-JSON error payloads
+  }
+  return message
+}
+
+export async function fetchGrievanceEvidence(
+  grievanceId: string,
+): Promise<GrievanceAttachmentItem[]> {
+  return apiRequest<GrievanceAttachmentItem[]>(
+    `/api/v1/grievances/${encodeURIComponent(grievanceId)}/evidence`,
+  )
+}
+
+export async function uploadGrievanceEvidence(
+  grievanceId: string,
+  file: File,
+  onProgress?: (percent: number) => void,
+): Promise<GrievanceAttachmentItem> {
+  const token = await getCurrentAccessToken()
+  if (!token) {
+    throw new LokSunoApiError(401, 'Your session has expired. Please sign in again.')
+  }
+
+  const formData = new FormData()
+  formData.append('file', file)
+  const url = `${API_BASE_URL}/api/v1/grievances/${encodeURIComponent(grievanceId)}/evidence`
+
+  return new Promise<GrievanceAttachmentItem>((resolve, reject) => {
+    const xhr = new XMLHttpRequest()
+    xhr.open('POST', url, true)
+    xhr.setRequestHeader('Authorization', `Bearer ${token}`)
+
+    if (xhr.upload && onProgress) {
+      xhr.upload.onprogress = (event) => {
+        if (event.lengthComputable && event.total > 0) {
+          onProgress(Math.min(99, Math.round((event.loaded / event.total) * 100)))
+        }
+      }
+    }
+
+    xhr.onload = () => {
+      if (xhr.status >= 200 && xhr.status < 300) {
+        onProgress?.(100)
+        try {
+          resolve(JSON.parse(xhr.responseText) as GrievanceAttachmentItem)
+        } catch {
+          reject(new LokSunoApiError(502, 'Invalid server response after evidence upload.'))
+        }
+        return
+      }
+      reject(new LokSunoApiError(xhr.status, parseErrorBodyMessage(xhr.responseText)))
+    }
+
+    xhr.onerror = () => {
+      reject(
+        new LokSunoApiError(
+          0,
+          'Unable to reach the LokSuno server. Please verify the API service is running.',
+        ),
+      )
+    }
+
+    xhr.onabort = () => {
+      reject(new LokSunoApiError(0, 'Evidence upload was interrupted before completion.'))
+    }
+
+    xhr.send(formData)
+  })
+}
+
+export async function requestEvidenceSignedUrl(
+  grievanceId: string,
+  attachmentId: string,
+): Promise<EvidenceSignedUrlResponse> {
+  return apiRequest<EvidenceSignedUrlResponse>(
+    `/api/v1/grievances/${encodeURIComponent(grievanceId)}/evidence/${encodeURIComponent(attachmentId)}/signed-url`,
+    { method: 'POST' },
+  )
+}
+
+export async function fetchOfficerWorkQueue(
+  filters: OfficerQueueFilters = {},
+): Promise<OfficerWorkQueueResponse> {
+  const qs = new URLSearchParams()
+  if (filters.department_id) qs.set('department_id', filters.department_id)
+  if (filters.status) qs.set('status', filters.status)
+  if (filters.category) qs.set('category', filters.category)
+  if (filters.subcategory) qs.set('subcategory', filters.subcategory)
+  if (filters.jurisdiction_id) qs.set('jurisdiction_id', filters.jurisdiction_id)
+  if (filters.assigned_officer_id) qs.set('assigned_officer_id', filters.assigned_officer_id)
+  if (filters.unassigned) qs.set('unassigned', 'true')
+  if (filters.assigned_scope && filters.assigned_scope !== 'all') {
+    qs.set('assigned_scope', filters.assigned_scope)
+  }
+  if (filters.priority) qs.set('priority', filters.priority)
+  if (filters.date_from) qs.set('date_from', filters.date_from)
+  if (filters.date_to) qs.set('date_to', filters.date_to)
+  if (filters.search?.trim()) qs.set('search', filters.search.trim())
+  if (filters.sort) qs.set('sort', filters.sort)
+  qs.set('limit', String(filters.limit ?? 20))
+  qs.set('offset', String(filters.offset ?? 0))
+
+  return apiRequest<OfficerWorkQueueResponse>(`/api/v1/officer/grievances?${qs.toString()}`)
+}
+
+export async function fetchOfficerWorkload(
+  filters: OfficerWorkloadFilters = {},
+): Promise<OfficerWorkloadResponse> {
+  const qs = new URLSearchParams()
+  if (filters.department_id) qs.set('department_id', filters.department_id)
+  if (filters.officer_key) qs.set('officer_key', filters.officer_key)
+  if (filters.priority) qs.set('priority', filters.priority)
+  if (filters.status) qs.set('status', filters.status)
+  if (filters.jurisdiction_id) qs.set('jurisdiction_id', filters.jurisdiction_id)
+  if (filters.sla_state && filters.sla_state !== 'all') {
+    qs.set('sla_state', filters.sla_state)
+  }
+  if (filters.date_from) qs.set('date_from', filters.date_from)
+  if (filters.date_to) qs.set('date_to', filters.date_to)
+  if (filters.sort) qs.set('sort', filters.sort)
+
+  return apiRequest<OfficerWorkloadResponse>(`/api/v1/officer/workload?${qs.toString()}`)
+}
+
+export async function fetchDepartmentPerformance(
+  filters: DepartmentPerformanceFilters = {},
+): Promise<DepartmentPerformanceResponse> {
+  const qs = new URLSearchParams()
+  if (filters.date_from) qs.set('date_from', filters.date_from)
+  if (filters.date_to) qs.set('date_to', filters.date_to)
+  if (filters.department_ids) {
+    for (const deptId of filters.department_ids) {
+      if (deptId) qs.append('department_ids', deptId)
+    }
+  }
+  if (filters.metrics) {
+    for (const metric of filters.metrics) {
+      if (metric) qs.append('metrics', metric)
+    }
+  }
+  if (filters.category) qs.set('category', filters.category)
+  if (filters.jurisdiction_id) qs.set('jurisdiction_id', filters.jurisdiction_id)
+
+  const query = qs.toString()
+  return apiRequest<DepartmentPerformanceResponse>(
+    query
+      ? `/api/v1/officer/analytics/department-performance?${query}`
+      : '/api/v1/officer/analytics/department-performance',
+  )
+}
+
+export async function fetchOfficerWorkloadCalendar(
+  filters: OfficerWorkloadCalendarFilters = {},
+): Promise<OfficerWorkloadCalendarResponse> {
+  const qs = new URLSearchParams()
+  if (filters.start_date) qs.set('start_date', filters.start_date)
+  if (filters.end_date) qs.set('end_date', filters.end_date)
+  if (filters.view) qs.set('view', filters.view)
+  if (filters.department_id) qs.set('department_id', filters.department_id)
+  if (filters.officer_key) qs.set('officer_key', filters.officer_key)
+  if (filters.priority) qs.set('priority', filters.priority)
+  if (filters.status) qs.set('status', filters.status)
+  if (filters.jurisdiction_id) qs.set('jurisdiction_id', filters.jurisdiction_id)
+  if (filters.assigned_scope && filters.assigned_scope !== 'all') {
+    qs.set('assigned_scope', filters.assigned_scope)
+  }
+
+  const query = qs.toString()
+  return apiRequest<OfficerWorkloadCalendarResponse>(
+    query ? `/api/v1/officer/workload-calendar?${query}` : '/api/v1/officer/workload-calendar',
+  )
+}
+
+export async function fetchGrievanceAuditComparison(
+  refOrId: string,
+  filters: AuditComparisonFilters = {},
+): Promise<AuditComparisonResponse> {
+  const qs = new URLSearchParams()
+  if (filters.event_type) qs.set('event_type', filters.event_type)
+  if (filters.actor_type) qs.set('actor_type', filters.actor_type)
+  if (filters.field_name) qs.set('field_name', filters.field_name)
+  if (filters.date_from) qs.set('date_from', filters.date_from)
+  if (filters.date_to) qs.set('date_to', filters.date_to)
+  if (filters.limit !== undefined) qs.set('limit', String(filters.limit))
+  if (filters.offset !== undefined) qs.set('offset', String(filters.offset))
+
+  const query = qs.toString()
+  const encodedRef = encodeURIComponent(refOrId.trim())
+  return apiRequest<AuditComparisonResponse>(
+    query
+      ? `/api/v1/officer/grievances/${encodedRef}/audit-comparison?${query}`
+      : `/api/v1/officer/grievances/${encodedRef}/audit-comparison`,
+  )
+}
+
+export async function fetchOfficerPivotReport(
+  filters: PivotFilters = {},
+): Promise<PivotReportResponse> {
+  const qs = new URLSearchParams()
+  if (filters.row_dimension) qs.set('row_dimension', filters.row_dimension)
+  if (filters.col_dimension) qs.set('col_dimension', filters.col_dimension)
+  if (filters.measure) qs.set('measure', filters.measure)
+  if (filters.aggregation) qs.set('aggregation', filters.aggregation)
+  if (filters.data_source) qs.set('data_source', filters.data_source)
+  if (filters.department_id) qs.set('department_id', filters.department_id)
+  if (filters.jurisdiction_id) qs.set('jurisdiction_id', filters.jurisdiction_id)
+  if (filters.category) qs.set('category', filters.category)
+  if (filters.priority) qs.set('priority', filters.priority)
+  if (filters.status) qs.set('status', filters.status)
+  if (filters.date_from) qs.set('date_from', filters.date_from)
+  if (filters.date_to) qs.set('date_to', filters.date_to)
+  const query = qs.toString()
+  return apiRequest<PivotReportResponse>(
+    query ? `/api/v1/officer/analytics/pivot?${query}` : '/api/v1/officer/analytics/pivot',
+  )
+}
+
+export async function fetchOfficerPivotDrilldown(params: {
+  row_dimension: string
+  row_key: string
+  col_dimension?: string | null
+  col_key?: string | null
+  measure: string
+  filters?: PivotFilters
+  limit?: number
+  offset?: number
+}): Promise<PivotDrilldownResponse> {
+  const qs = new URLSearchParams()
+  qs.set('row_dimension', params.row_dimension)
+  qs.set('row_key', params.row_key)
+  if (params.col_dimension && params.col_key) {
+    qs.set('col_dimension', params.col_dimension)
+    qs.set('col_key', params.col_key)
+  }
+  qs.set('measure', params.measure)
+  const f = params.filters ?? {}
+  if (f.data_source) qs.set('data_source', f.data_source)
+  if (f.department_id) qs.set('department_id', f.department_id)
+  if (f.jurisdiction_id) qs.set('jurisdiction_id', f.jurisdiction_id)
+  if (f.category) qs.set('category', f.category)
+  if (f.priority) qs.set('priority', f.priority)
+  if (f.status) qs.set('status', f.status)
+  if (f.date_from) qs.set('date_from', f.date_from)
+  if (f.date_to) qs.set('date_to', f.date_to)
+  if (params.limit !== undefined) qs.set('limit', String(params.limit))
+  if (params.offset !== undefined) qs.set('offset', String(params.offset))
+  return apiRequest<PivotDrilldownResponse>(`/api/v1/officer/analytics/pivot/drilldown?${qs.toString()}`)
+}
+
+export async function fetchOfficerTrends(
+  filters: TrendsFilters = {},
+): Promise<HistoricalTrendsResponse> {
+  const qs = new URLSearchParams()
+  if (filters.grain) qs.set('grain', filters.grain)
+  if (filters.data_source) qs.set('data_source', filters.data_source)
+  if (filters.department_id) qs.set('department_id', filters.department_id)
+  if (filters.jurisdiction_id) qs.set('jurisdiction_id', filters.jurisdiction_id)
+  if (filters.category) qs.set('category', filters.category)
+  if (filters.priority) qs.set('priority', filters.priority)
+  if (filters.status) qs.set('status', filters.status)
+  if (filters.date_from) qs.set('date_from', filters.date_from)
+  if (filters.date_to) qs.set('date_to', filters.date_to)
+  const q = qs.toString()
+  return apiRequest<HistoricalTrendsResponse>(
+    q ? `/api/v1/officer/analytics/trends?${q}` : '/api/v1/officer/analytics/trends',
+  )
+}
+
+export async function fetchDepartmentScorecards(
+  filters: ScorecardFilters = {},
+): Promise<DepartmentScorecardsResponse> {
+  const qs = new URLSearchParams()
+  if (filters.department_id) qs.append('department_ids', filters.department_id)
+  if (filters.jurisdiction_id) qs.set('jurisdiction_id', filters.jurisdiction_id)
+  if (filters.category) qs.set('category', filters.category)
+  if (filters.date_from) qs.set('date_from', filters.date_from)
+  if (filters.date_to) qs.set('date_to', filters.date_to)
+  const q = qs.toString()
+  return apiRequest<DepartmentScorecardsResponse>(
+    q ? `/api/v1/officer/analytics/scorecards?${q}` : '/api/v1/officer/analytics/scorecards',
+  )
+}
+
+export async function fetchCitizenCorrectionHistory(
+  refOrId: string,
+): Promise<CitizenCorrectionHistoryResponse> {
+  return apiRequest<CitizenCorrectionHistoryResponse>(
+    `/api/v1/grievances/${encodeURIComponent(refOrId.trim())}/correction-history`,
+  )
+}
+
+export async function submitCitizenCorrectionRequest(
+  refOrId: string,
+  payload: {
+    requested_changes: Record<string, string | null>
+    correction_reason: string
+    expected_version?: number
+  },
+): Promise<CorrectionRequestItem> {
+  return apiRequest<CorrectionRequestItem>(
+    `/api/v1/grievances/${encodeURIComponent(refOrId.trim())}/correction-requests`,
+    {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    },
+  )
+}
+
+export async function cancelCitizenCorrectionRequest(
+  refOrId: string,
+  requestId: string,
+): Promise<CorrectionRequestItem> {
+  return apiRequest<CorrectionRequestItem>(
+    `/api/v1/grievances/${encodeURIComponent(refOrId.trim())}/correction-requests/${encodeURIComponent(requestId)}/cancel`,
+    { method: 'POST' },
+  )
+}
+
+export async function deleteGrievanceEvidence(
+  grievanceId: string,
+  attachmentId: string,
+): Promise<void> {
+  await authorizedFetch(
+    `/api/v1/grievances/${encodeURIComponent(grievanceId)}/evidence/${encodeURIComponent(attachmentId)}`,
+    { method: 'DELETE' },
+  )
+}
+
+export async function fetchGrievanceMessages(
+  refOrId: string,
+  options: { limit?: number; offset?: number } = {},
+): Promise<ConversationPageResponse> {
+  const qs = new URLSearchParams({
+    limit: String(options.limit ?? 20),
+    offset: String(options.offset ?? 0),
+  })
+  return apiRequest<ConversationPageResponse>(
+    `/api/v1/grievances/${encodeURIComponent(refOrId)}/messages?${qs.toString()}`,
+  )
+}
+
+export async function postCitizenGrievanceMessage(
+  refOrId: string,
+  payload: { message_body: string; message_kind?: CitizenMessageKind },
+): Promise<GrievanceMessageItem> {
+  return apiRequest<GrievanceMessageItem>(
+    `/api/v1/grievances/${encodeURIComponent(refOrId)}/messages`,
+    {
+      method: 'POST',
+      body: JSON.stringify({
+        message_body: payload.message_body,
+        message_kind: payload.message_kind ?? 'REPLY',
+      }),
+    },
+  )
+}
+
+export async function markCitizenMessageRead(
+  refOrId: string,
+  messageId: string,
+): Promise<MarkMessageReadResponse> {
+  return apiRequest<MarkMessageReadResponse>(
+    `/api/v1/grievances/${encodeURIComponent(refOrId)}/messages/${encodeURIComponent(messageId)}/read`,
+    {
+      method: 'POST',
+    },
+  )
+}
+
+export async function fetchResolutionFeedbackOverview(
+  refOrId: string,
+): Promise<ResolutionFeedbackOverviewResponse> {
+  return apiRequest<ResolutionFeedbackOverviewResponse>(
+    `/api/v1/grievances/${encodeURIComponent(refOrId)}/resolution-feedback`,
+  )
+}
+
+export async function submitResolutionFeedback(
+  refOrId: string,
+  payload: {
+    rating: number
+    resolution_confirmed: boolean
+    feedback_comment: string
+  },
+): Promise<ResolutionFeedbackItem> {
+  return apiRequest<ResolutionFeedbackItem>(
+    `/api/v1/grievances/${encodeURIComponent(refOrId)}/resolution-feedback`,
+    {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    },
+  )
+}
+
+export async function submitResolutionDispute(
+  refOrId: string,
+  payload: {
+    dispute_reason: string
+    supporting_explanation?: string | null
+  },
+): Promise<GrievanceDisputeItem> {
+  return apiRequest<GrievanceDisputeItem>(
+    `/api/v1/grievances/${encodeURIComponent(refOrId)}/disputes`,
+    {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    },
+  )
+}
+
+export async function fetchFieldStaffContext(): Promise<FieldStaffContextResponse> {
+  return apiRequest<FieldStaffContextResponse>('/api/v1/field-capture/staff-context')
+}
+
+export async function syncFieldCaptureItem(
+  payload: FieldCaptureSyncPayload,
+): Promise<FieldCaptureSyncResponse> {
+  return apiRequest<FieldCaptureSyncResponse>('/api/v1/field-capture/sync', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  })
+}
+
+export async function fetchCitizenMapLayers(): Promise<CitizenMapLayersResponse> {
+  return apiRequest<CitizenMapLayersResponse>('/api/v1/map/layers')
+}
+
+export async function fetchCitizenHeatmap(options?: {
+  categoryId?: string | null
+  zoom?: number
+}): Promise<CitizenHeatmapResponse> {
+  const params = new URLSearchParams()
+  if (options?.categoryId) {
+    params.set('category_id', options.categoryId)
+  }
+  if (typeof options?.zoom === 'number' && Number.isFinite(options.zoom)) {
+    params.set('zoom', String(Math.round(options.zoom)))
+  }
+  const qs = params.toString()
+  return apiRequest<CitizenHeatmapResponse>(`/api/v1/map/heatmap${qs ? `?${qs}` : ''}`)
+}
+
+export async function fetchCitizenGrievancesByRadius(options: {
+  latitude: number
+  longitude: number
+  radiusMetres: RadiusPresetMetres
+  page?: number
+  pageSize?: number
+}): Promise<RadiusSearchResponse> {
+  const params = new URLSearchParams({
+    latitude: options.latitude.toFixed(6),
+    longitude: options.longitude.toFixed(6),
+    radius_metres: String(options.radiusMetres),
+    page: String(options.page ?? 1),
+    page_size: String(options.pageSize ?? 10),
+  })
+  return apiRequest<RadiusSearchResponse>(`/api/v1/map/radius-search?${params.toString()}`)
+}
+
+export async function fetchCitizenGrievancesByArea(options: {
+  geometry: GeoJsonPolygonGeometry
+  shapeKind: AreaShapeKind
+  page?: number
+  pageSize?: number
+}): Promise<AreaSearchResponse> {
+  return apiRequest<AreaSearchResponse>('/api/v1/map/area-search', {
+    method: 'POST',
+    body: JSON.stringify({
+      geometry: options.geometry,
+      shape_kind: options.shapeKind,
+      page: options.page ?? 1,
+      page_size: options.pageSize ?? 10,
+    }),
+  })
+}
+
+export async function forwardGeocodeAddress(options: {
+  query: string
+  language: LanguageCode
+  limit?: number
+}): Promise<ForwardGeocodeResponse> {
+  const params = new URLSearchParams({
+    q: options.query,
+    language: options.language,
+    limit: String(options.limit ?? 5),
+  })
+  return apiRequest<ForwardGeocodeResponse>(`/api/v1/geocoding/search?${params.toString()}`)
+}
+
+export async function reverseGeocodeCoordinates(options: {
+  latitude: number
+  longitude: number
+  language: LanguageCode
+}): Promise<ReverseGeocodeResponse> {
+  const params = new URLSearchParams({
+    latitude: options.latitude.toFixed(6),
+    longitude: options.longitude.toFixed(6),
+    language: options.language,
+  })
+  return apiRequest<ReverseGeocodeResponse>(`/api/v1/geocoding/reverse?${params.toString()}`)
+}
+
+export async function fetchDepartmentsCatalog(): Promise<DepartmentCatalogItem[]> {
+  return apiRequest<DepartmentCatalogItem[]>('/api/v1/catalog/departments')
+}
+
+export async function fetchDepartmentServiceAreas(options: {
+  departmentId: string
+  jurisdictionId?: string | null
+}): Promise<DepartmentServiceAreasResponse> {
+  const params = new URLSearchParams()
+  params.set('department_id', options.departmentId)
+  if (options.jurisdictionId) {
+    params.set('jurisdiction_id', options.jurisdictionId)
+  }
+  return apiRequest<DepartmentServiceAreasResponse>(`/api/v1/map/service-areas?${params.toString()}`)
+}
+
+export async function fetchTemporalGeoViews(options: {
+  grain: TimeGrain
+  dataSource: TemporalDataSource
+  dateFrom: string
+  dateTo: string
+  departmentId?: string | null
+  jurisdictionId?: string | null
+  activePeriod?: string | null
+  comparePeriod?: string | null
+}): Promise<TemporalGeoViewResponse> {
+  const params = new URLSearchParams()
+  params.set('grain', options.grain)
+  params.set('data_source', options.dataSource)
+  params.set('date_from', options.dateFrom)
+  params.set('date_to', options.dateTo)
+  if (options.departmentId) params.set('department_id', options.departmentId)
+  if (options.jurisdictionId) params.set('jurisdiction_id', options.jurisdictionId)
+  if (options.activePeriod) params.set('active_period', options.activePeriod)
+  if (options.comparePeriod) params.set('compare_period', options.comparePeriod)
+  return apiRequest<TemporalGeoViewResponse>(`/api/v1/map/temporal-views?${params.toString()}`)
+}
+
+export async function fetchOfficerCorrectionRequests(
+  statusFilter = '',
+): Promise<OfficerCorrectionQueueResponse> {
+  const qs = new URLSearchParams()
+  if (statusFilter) qs.set('status', statusFilter)
+  const query = qs.toString()
+  return apiRequest<OfficerCorrectionQueueResponse>(
+    query ? `/api/v1/officer/correction-requests?${query}` : '/api/v1/officer/correction-requests',
+  )
+}
+
+export async function decideOfficerCorrectionRequest(
+  requestId: string,
+  approve: boolean,
+  decisionReason: string,
+): Promise<CorrectionRequestItem> {
+  const action = approve ? 'approve' : 'reject'
+  return apiRequest<CorrectionRequestItem>(
+    `/api/v1/officer/correction-requests/${encodeURIComponent(requestId)}/${action}`,
+    {
+      method: 'POST',
+      body: JSON.stringify({ decision_reason: decisionReason }),
+    },
+  )
+}
+
+export async function checkIsActiveOfficer(): Promise<boolean> {
+  try {
+    await authorizedFetch('/api/v1/officer/me')
+    return true
+  } catch {
+    return false
+  }
 }
