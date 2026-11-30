@@ -231,5 +231,24 @@
     "HIGH": "High",
     "MEDIUM": "Medium",
     "LOW": "Low"
+  },
+  "slaEscalation": {
+    "heading": "SLA escalation alerts",
+    "evaluateAction": "Run escalation check",
+    "evaluating": "Evaluating...",
+    "evaluateError": "Unable to evaluate SLA escalations.",
+    "loadError": "Unable to load escalated grievances.",
+    "evaluateSummary": "Escalation sweep completed: {created} alerted, {skipped} already notified.",
+    "tierFilterLabel": "Escalation tier",
+    "allTiers": "All escalation tiers",
+    "migrationNotice": "Showing computed escalations; run O10 migration to persist supervisor notifications.",
+    "loading": "Scanning open grievances for SLA breaches...",
+    "listLabel": "Escalated grievances",
+    "empty": "No grievances currently require SLA escalation.",
+    "tiers": {
+      "L2_CRITICAL_ACK": "Critical Ack Breach (L2)",
+      "L2_OVERDUE": "Overdue SLA Breach (L2)",
+      "L1_WARNING": "Approaching SLA Warning (L1)"
+    }
   }
 }
