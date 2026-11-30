@@ -1416,5 +1416,31 @@
     "createdTitle": "अनुरोध सफलतापूर्वक बनाया गया",
     "statusLookupHeading": "अनुरोध स्थिति देखें",
     "lookupButton": "खोजें"
+  },
+  "landing": {
+    "whatCanWeHelp": "हम आपकी क्या सहायता कर सकते हैं?",
+    "howItWorks": "लोकसुनो कैसे काम करता है",
+    "meetAssistant": "लोकसुनो सहायक से मिलें",
+    "publicLookup": "सार्वजनिक शिकायत खोज"
+  },
+  "publicNav": {
+    "toggle": "सार्वजनिक नेविगेशन टॉगल करें",
+    "primaryAria": "सार्वजनिक नेविगेशन",
+    "mobileAria": "मोबाइल सार्वजनिक नेविगेशन",
+    "footerAria": "फ़ुटर नेविगेशन"
+  },
+  "assistant": {
+    "heading": "लोकसुनो सहायक",
+    "inputPlaceholder": "यहाँ अपनी समस्या लिखें, या मानक शिकायत फ़ॉर्म का उपयोग करें...",
+    "pendingAiTitle": "इस परिवेश में AI बैकएंड अभी जुड़ा नहीं है।",
+    "draftPreviewHeading": "संरचित ड्राफ़्ट पूर्वावलोकन",
+    "emergencyHeading": "तत्काल आपातकाल"
+  },
+  "citizenMap": {
+    "title": "नागरिक मानचित्र"
+  },
+  "citizenSettings": {
+    "title": "सेटिंग्स और गोपनीयता प्राथमिकताएँ",
+    "preferredLanguage": "पसंदीदा भाषा"
   }
 }

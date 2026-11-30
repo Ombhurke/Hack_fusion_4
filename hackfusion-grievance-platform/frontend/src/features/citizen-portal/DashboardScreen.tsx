@@ -80,7 +80,7 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
         <button
           type="button"
           onClick={onRaiseGrievance}
-          className="rounded-md bg-blue-700 px-4 py-2.5 text-sm font-medium text-white shadow-xs hover:bg-blue-800"
+          className="rounded-md bg-[var(--ls-brand-800)] px-4 py-2.5 text-sm font-medium text-white shadow-xs hover:bg-[var(--ls-brand-700)]"
         >
           {t('dashboard.raiseGrievance')}
         </button>
