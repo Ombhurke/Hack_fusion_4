@@ -243,26 +243,31 @@ const CitizenPortalContent: React.FC<PortalBridgeCallbacks> = ({
 
   useEffect(() => {
     let active = true
-    const hasCallback = detectAuthCallbackInWindow()
+    let callbackPending = detectAuthCallbackInWindow()
 
-    void processAuthCallbackAndRestoreSession().then((res) => {
-      if (!active) return
-      if (hasCallback) {
+    void processAuthCallbackAndRestoreSession()
+      .then((res) => {
+        callbackPending = false
+        if (!active) return
         setIsVerifyingCallback(false)
-      }
-      if (res.session) {
-        setAuthSession(res.session)
-      }
-      if (res.callbackOutcome === 'signed_in' && res.session) {
-        setAuthCallbackError(null)
-        setRoute('dashboard')
-      } else if (res.callbackOutcome === 'error' && res.error) {
-        setAuthCallbackError(res.error)
-      }
-    })
+        if (res.session) {
+          setAuthSession(res.session)
+        }
+        if (res.callbackOutcome === 'signed_in' && res.session) {
+          setAuthCallbackError(null)
+          setRoute('dashboard')
+        } else if (res.callbackOutcome === 'error' && res.error) {
+          setAuthCallbackError(res.error)
+        }
+      })
+      .catch(() => {
+        callbackPending = false
+        if (!active) return
+        setIsVerifyingCallback(false)
+      })
 
     const unsubscribe = subscribeCitizenAuthState((nextSession) => {
-      if (!active) return
+      if (!active || callbackPending) return
       setAuthSession(nextSession)
       if (!nextSession) {
         resetAuthenticatedData()
