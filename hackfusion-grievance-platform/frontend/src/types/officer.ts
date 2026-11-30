@@ -623,3 +623,114 @@ export interface PivotDrilldownResponse {
   has_more: boolean
   items: PivotDrilldownCaseItem[]
 }
+
+export type TrendGrain = 'day' | 'week' | 'month'
+
+export interface TrendPeriodBucket {
+  period_start: string
+  period_label: string
+  intake_count: number
+  active_backlog_cohort: number
+  resolved_only_count: number
+  closed_count: number
+  resolved_or_closed_count: number
+  reopened_count: number
+  resolution_rate_pct: number | null
+  suppressed: boolean
+}
+
+export interface CategoryTrendItem {
+  category_id: string
+  category_name: string
+  intake_count: number | null
+  suppressed: boolean
+}
+
+export interface DepartmentTrendSeries {
+  department_id: string
+  department_name: string
+  buckets: TrendPeriodBucket[]
+}
+
+export interface TrendsFilters {
+  grain?: TrendGrain
+  data_source?: PivotDataSource
+  department_id?: string
+  jurisdiction_id?: string
+  category?: string
+  priority?: PriorityLevel | ''
+  status?: string
+  date_from?: string
+  date_to?: string
+}
+
+export interface HistoricalTrendsResponse {
+  generated_at: string
+  grain: TrendGrain
+  data_source: PivotDataSource
+  can_compare_departments: boolean
+  suppression_threshold: number
+  series: TrendPeriodBucket[]
+  department_series: DepartmentTrendSeries[]
+  category_breakdown: CategoryTrendItem[]
+  unavailable_metrics: SlaMetricSlot[]
+  metric_definitions: MetricDefinitionInfo[]
+  filter_options: OfficerQueueFilterOptions
+  applied_filters: {
+    grain: TrendGrain
+    data_source: PivotDataSource
+    department_id: string | null
+    jurisdiction_id: string | null
+    category: string | null
+    priority: PriorityLevel | null
+    status: string | null
+    date_from: string | null
+    date_to: string | null
+  }
+  is_empty: boolean
+}
+
+export interface ScorecardMetricEntry {
+  metric_id: string
+  label: string
+  definition: string
+  numerator: string
+  denominator: string
+  value: number | null
+  unit: string
+  availability: 'live' | 'unavailable'
+  unavailable_reason: string | null
+  data_provenance: 'LIVE_OPERATIONAL' | 'UNAVAILABLE'
+}
+
+export interface DepartmentScorecard {
+  department_id: string
+  department_code: string
+  department_name: string
+  reporting_period_from: string | null
+  reporting_period_to: string | null
+  data_provenance: 'LIVE_OPERATIONAL'
+  metrics: ScorecardMetricEntry[]
+  data_quality: DataQualitySummary
+}
+
+export interface ScorecardFilters {
+  department_id?: string
+  jurisdiction_id?: string
+  category?: string
+  date_from?: string
+  date_to?: string
+}
+
+export interface DepartmentScorecardsResponse {
+  generated_at: string
+  can_compare_departments: boolean
+  department_attribution: 'current_department_assignment'
+  reporting_period_from: string | null
+  reporting_period_to: string | null
+  scorecards: DepartmentScorecard[]
+  unavailable_metrics: SlaMetricSlot[]
+  data_quality_warnings: string[]
+  filter_options: OfficerQueueFilterOptions
+  is_empty: boolean
+}

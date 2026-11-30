@@ -244,6 +244,18 @@ export const OfficerPivotReportPageContent: React.FC = () => {
               >
                 {t('officerPivot.navTab')}
               </span>
+              <a
+                href="/officer/trends"
+                className="rounded px-2.5 py-1 text-xs font-medium text-slate-600 hover:text-slate-900"
+              >
+                {t('officerTrends.navTab')}
+              </a>
+              <a
+                href="/officer/scorecards"
+                className="rounded px-2.5 py-1 text-xs font-medium text-slate-600 hover:text-slate-900"
+              >
+                {t('officerScorecards.navTab')}
+              </a>
             </div>
             <LanguageSelector compact />
             <AccessibilityDialog />

@@ -16,6 +16,8 @@ import type {
   AuditComparisonResponse,
   DepartmentPerformanceFilters,
   DepartmentPerformanceResponse,
+  DepartmentScorecardsResponse,
+  HistoricalTrendsResponse,
   OfficerQueueFilters,
   OfficerWorkQueueResponse,
   OfficerWorkloadCalendarFilters,
@@ -25,6 +27,8 @@ import type {
   PivotDrilldownResponse,
   PivotFilters,
   PivotReportResponse,
+  ScorecardFilters,
+  TrendsFilters,
 } from '../types/officer'
 import { getCurrentAccessToken } from './authService'
 
@@ -327,6 +331,40 @@ export async function fetchOfficerPivotDrilldown(params: {
   if (params.limit !== undefined) qs.set('limit', String(params.limit))
   if (params.offset !== undefined) qs.set('offset', String(params.offset))
   return apiRequest<PivotDrilldownResponse>(`/api/v1/officer/analytics/pivot/drilldown?${qs.toString()}`)
+}
+
+export async function fetchOfficerTrends(
+  filters: TrendsFilters = {},
+): Promise<HistoricalTrendsResponse> {
+  const qs = new URLSearchParams()
+  if (filters.grain) qs.set('grain', filters.grain)
+  if (filters.data_source) qs.set('data_source', filters.data_source)
+  if (filters.department_id) qs.set('department_id', filters.department_id)
+  if (filters.jurisdiction_id) qs.set('jurisdiction_id', filters.jurisdiction_id)
+  if (filters.category) qs.set('category', filters.category)
+  if (filters.priority) qs.set('priority', filters.priority)
+  if (filters.status) qs.set('status', filters.status)
+  if (filters.date_from) qs.set('date_from', filters.date_from)
+  if (filters.date_to) qs.set('date_to', filters.date_to)
+  const q = qs.toString()
+  return apiRequest<HistoricalTrendsResponse>(
+    q ? `/api/v1/officer/analytics/trends?${q}` : '/api/v1/officer/analytics/trends',
+  )
+}
+
+export async function fetchDepartmentScorecards(
+  filters: ScorecardFilters = {},
+): Promise<DepartmentScorecardsResponse> {
+  const qs = new URLSearchParams()
+  if (filters.department_id) qs.append('department_ids', filters.department_id)
+  if (filters.jurisdiction_id) qs.set('jurisdiction_id', filters.jurisdiction_id)
+  if (filters.category) qs.set('category', filters.category)
+  if (filters.date_from) qs.set('date_from', filters.date_from)
+  if (filters.date_to) qs.set('date_to', filters.date_to)
+  const q = qs.toString()
+  return apiRequest<DepartmentScorecardsResponse>(
+    q ? `/api/v1/officer/analytics/scorecards?${q}` : '/api/v1/officer/analytics/scorecards',
+  )
 }
 
 export async function fetchCitizenCorrectionHistory(

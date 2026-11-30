@@ -1,15 +1,23 @@
 import { CitizenPortal } from './features/citizen-portal/CitizenPortal'
 import { AuditComparisonPanel } from './features/officer-portal/AuditComparisonPanel'
 import { DepartmentPerformanceDashboard } from './features/officer-portal/DepartmentPerformanceDashboard'
+import { DepartmentScorecardsPage } from './features/officer-portal/DepartmentScorecardsPage'
 import { OfficerCorrectionQueuePage } from './features/officer-portal/OfficerCorrectionQueuePage'
 import { OfficerPivotReportPage } from './features/officer-portal/OfficerPivotReportPage'
 import { OfficerPriorityQueuePage } from './features/officer-portal/OfficerPriorityQueuePage'
+import { OfficerTrendsPage } from './features/officer-portal/OfficerTrendsPage'
 import { OfficerWorkQueuePage } from './features/officer-portal/OfficerWorkQueuePage'
 import { OfficerWorkloadCalendar } from './features/officer-portal/OfficerWorkloadCalendar'
 import { OfficerWorkloadDashboard } from './features/officer-portal/OfficerWorkloadDashboard'
 
 export function App() {
   const pathname = typeof window !== 'undefined' ? window.location.pathname : '/'
+  if (pathname.startsWith('/officer/trends')) {
+    return <OfficerTrendsPage />
+  }
+  if (pathname.startsWith('/officer/scorecards')) {
+    return <DepartmentScorecardsPage />
+  }
   if (pathname.startsWith('/officer/pivot')) {
     return <OfficerPivotReportPage />
   }

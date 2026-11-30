@@ -630,5 +630,42 @@
       "title": "Title",
       "createdAt": "Submitted"
     }
+  },
+  "officerTrends": {
+    "navTab": "Trends",
+    "portalSubtitle": "Officer Portal · Historical Trend Analysis",
+    "heading": "Historical Trend Analysis",
+    "subheading": "Track intake, backlog, and resolution trends across daily, weekly, and monthly periods without fabricating missing intervals",
+    "loading": "Loading historical trends...",
+    "loadError": "Unable to load historical trends.",
+    "filtersHeading": "Trend filters",
+    "grainLabel": "Time grain",
+    "grains": {
+      "day": "Daily",
+      "week": "Weekly",
+      "month": "Monthly"
+    },
+    "seriesHeading": "Observed period trends",
+    "intakeShort": "Intake",
+    "resolvedShort": "Resolved/closed",
+    "backlogShort": "Active backlog",
+    "categoryHeading": "Category intake breakdown",
+    "emptyHeading": "No trend data in this period",
+    "emptyBody": "Adjust the time grain, data source, or filters to inspect available periods."
+  },
+  "officerScorecards": {
+    "navTab": "Scorecards",
+    "portalSubtitle": "Officer Portal · Department Scorecards",
+    "heading": "Department Scorecards",
+    "subheading": "Explainable department metrics reusing O15 cohort definitions, numerators, denominators, and availability status",
+    "noCompositeNote": "Scorecards report verified individual metrics only; no arbitrary composite grades or rankings are computed.",
+    "loading": "Loading department scorecards...",
+    "loadError": "Unable to load department scorecards.",
+    "filtersHeading": "Scorecard filters",
+    "allTimePeriod": "All observed periods",
+    "numeratorLabel": "Numerator",
+    "denominatorLabel": "Denominator",
+    "emptyHeading": "No scorecard data in this scope",
+    "emptyBody": "Adjust the department or date filters to view scorecards."
   }
 }
