@@ -352,7 +352,7 @@ def get_public_departments(
             rows = conn.execute(
                 f"""
                 SELECT
-                    d.id, d.department_code, d.department_name,
+                    d.id, d.source_department_id, d.department_name,
                     COUNT(*)::int AS total_eligible,
                     COUNT(*) FILTER (
                         WHERE COALESCE(hg.status, 'SUBMITTED') NOT IN ('RESOLVED', 'CLOSED')
@@ -368,7 +368,7 @@ def get_public_departments(
                 FROM app.departments d
                 JOIN app.historical_grievances hg ON hg.department_id = d.id
                 WHERE {where_sql}
-                GROUP BY d.id, d.department_code, d.department_name
+                GROUP BY d.id, d.source_department_id, d.department_name
                 ORDER BY total_eligible DESC, d.department_name ASC;
                 """,
                 tuple(params),
@@ -378,7 +378,7 @@ def get_public_departments(
             rows = conn.execute(
                 f"""
                 SELECT
-                    d.id, d.department_code, d.department_name,
+                    d.id, d.source_department_id, d.department_name,
                     COUNT(DISTINCT g.id)::int AS total_eligible,
                     COUNT(*) FILTER (
                         WHERE g.status NOT IN ('DRAFT', 'RESOLVED', 'CLOSED')
@@ -396,7 +396,7 @@ def get_public_departments(
                 FROM app.departments d
                 JOIN app.grievances g ON g.department_id = d.id
                 WHERE {where_sql}
-                GROUP BY d.id, d.department_code, d.department_name
+                GROUP BY d.id, d.source_department_id, d.department_name
                 ORDER BY total_eligible DESC, d.department_name ASC;
                 """,
                 tuple(params),

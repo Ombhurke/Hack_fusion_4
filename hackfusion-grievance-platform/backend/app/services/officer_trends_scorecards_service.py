@@ -96,7 +96,7 @@ def get_historical_trends(
             """
             SELECT
                 cm.category_id, cm.category_name, cm.subcategory,
-                cm.responsible_department_id, d.department_code, d.department_name,
+                cm.responsible_department_id, d.source_department_id, d.department_name,
                 cm.sla_days, cm.default_priority, cm.sensitive, cm.identity_hiding
             FROM app.category_master cm
             JOIN app.departments d ON d.id = cm.responsible_department_id

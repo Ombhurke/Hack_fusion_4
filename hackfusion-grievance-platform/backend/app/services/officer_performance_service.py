@@ -283,7 +283,7 @@ def get_department_performance_comparison(
             f"""
             SELECT
                 g.department_id,
-                d.department_code,
+                d.source_department_id,
                 d.department_name,
                 COUNT(*) AS total_intake,
                 COUNT(*) FILTER (
@@ -372,7 +372,7 @@ def get_department_performance_comparison(
             JOIN app.departments d ON d.id = g.department_id
             JOIN app.category_master cm ON cm.category_id = g.category_id
             WHERE {where_sql}
-            GROUP BY g.department_id, d.department_code, d.department_name
+            GROUP BY g.department_id, d.source_department_id, d.department_name
             ORDER BY d.department_name ASC;
             """,
             (now_utc, *where_params),
@@ -450,7 +450,7 @@ def get_department_performance_comparison(
             f"""
             SELECT
                 hg.department_id,
-                d.department_code,
+                d.source_department_id,
                 d.department_name,
                 COUNT(*) AS total_records,
                 COUNT(*) FILTER (
@@ -466,7 +466,7 @@ def get_department_performance_comparison(
             JOIN app.departments d ON d.id = hg.department_id
             JOIN app.category_master cm ON cm.category_id = hg.category_id
             WHERE {hist_where_sql}
-            GROUP BY hg.department_id, d.department_code, d.department_name
+            GROUP BY hg.department_id, d.source_department_id, d.department_name
             ORDER BY d.department_name ASC;
             """,
             tuple(hist_params),
@@ -479,7 +479,7 @@ def get_department_performance_comparison(
                 cm.category_name,
                 cm.subcategory,
                 cm.responsible_department_id,
-                d.department_code,
+                d.source_department_id,
                 d.department_name,
                 cm.sla_days,
                 cm.default_priority,

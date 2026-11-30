@@ -238,7 +238,7 @@ def list_public_grievances(
         clauses.append("g.category_id = %s")
         params.append(query.category_id.strip())
     if query.department_code and query.department_code.strip():
-        clauses.append("d.department_code = %s")
+        clauses.append("d.source_department_id = %s")
         params.append(query.department_code.strip())
     if query.broad_taluka and query.broad_taluka.strip():
         clauses.append("LOWER(j.name) = LOWER(%s)")
@@ -276,7 +276,7 @@ def list_public_grievances(
                 g.category_id,
                 COALESCE(cm.category_name, g.category_id),
                 COALESCE(cm.subcategory, ''),
-                d.department_code,
+                d.source_department_id,
                 d.department_name,
                 j.name,
                 g.status,
@@ -350,7 +350,7 @@ def get_public_grievance_by_reference(
                 g.category_id,
                 COALESCE(cm.category_name, g.category_id),
                 COALESCE(cm.subcategory, ''),
-                d.department_code,
+                d.source_department_id,
                 d.department_name,
                 j.name,
                 g.status,

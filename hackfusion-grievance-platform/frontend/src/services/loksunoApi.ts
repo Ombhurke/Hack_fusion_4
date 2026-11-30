@@ -768,3 +768,12 @@ export async function decideOfficerCorrectionRequest(
     },
   )
 }
+
+export async function checkIsActiveOfficer(): Promise<boolean> {
+  try {
+    await authorizedFetch('/api/v1/officer/me')
+    return true
+  } catch {
+    return false
+  }
+}

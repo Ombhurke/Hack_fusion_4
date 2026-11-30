@@ -86,7 +86,7 @@ def _load_active_staff_scope(
         """
         SELECT
             sa.department_id,
-            d.department_code,
+            d.source_department_id,
             d.department_name,
             sa.role,
             sa.jurisdiction_id,
@@ -357,7 +357,7 @@ def list_department_work_queue(
                 cm.category_name,
                 cm.subcategory,
                 cm.responsible_department_id,
-                d.department_code,
+                d.source_department_id,
                 d.department_name,
                 cm.sla_days,
                 cm.default_priority,

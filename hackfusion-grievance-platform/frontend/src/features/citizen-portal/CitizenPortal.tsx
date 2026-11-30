@@ -13,6 +13,7 @@ import {
   type CitizenAuthSession,
 } from '../../services/authService'
 import {
+  checkIsActiveOfficer,
   fetchCategoryCatalog,
   fetchGrievanceDetail,
   fetchJurisdictionCatalog,
@@ -300,10 +301,27 @@ const CitizenPortalContent: React.FC<PortalBridgeCallbacks> = ({
 
   useEffect(() => {
     if (!authSession?.isAuthenticated) return
+    let active = true
+    const params =
+      typeof window !== 'undefined' ? new URLSearchParams(window.location.search) : null
+    const stayInCitizenView = params?.get('view') === 'citizen'
+
+    if (!stayInCitizenView) {
+      void checkIsActiveOfficer().then((isOfficer) => {
+        if (!active) return
+        if (isOfficer && typeof window !== 'undefined') {
+          window.location.assign('/officer')
+        }
+      })
+    }
+
     const timer = window.setTimeout(() => {
       void loadProfile()
     }, 0)
-    return () => window.clearTimeout(timer)
+    return () => {
+      active = false
+      window.clearTimeout(timer)
+    }
   }, [authSession?.isAuthenticated, authSession?.userId, loadProfile])
 
   useEffect(() => {

@@ -262,7 +262,7 @@ def get_officer_workload_calendar(
                 cm.category_name,
                 cm.subcategory,
                 cm.responsible_department_id,
-                d.department_code,
+                d.source_department_id,
                 d.department_name,
                 cm.sla_days,
                 cm.default_priority,
