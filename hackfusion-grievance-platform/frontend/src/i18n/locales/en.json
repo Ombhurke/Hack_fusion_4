@@ -231,5 +231,41 @@
     "HIGH": "High",
     "MEDIUM": "Medium",
     "LOW": "Low"
+  },
+  "consent": {
+    "sectionTitle": "Privacy & Consent Records",
+    "sectionSubtitle": "Review explicit purposes, active policy versions, and grant or revoke optional permissions.",
+    "loading": "Loading your consent records...",
+    "loadError": "Unable to load consent records right now.",
+    "actionError": "Unable to update consent record. Please try again.",
+    "migrationPendingNotice": "Consent database table is awaiting migration by the database steward. Purposes and versions are shown in read-only preview mode.",
+    "statusGranted": "Granted",
+    "statusRevoked": "Revoked",
+    "statusNotGranted": "Not granted",
+    "grantedAt": "Granted {time} (policy {version})",
+    "revokedAt": "Revoked {time} (policy {version})",
+    "grantButton": "Grant Consent",
+    "revokeButton": "Revoke Consent",
+    "requiredForSubmission": "Required for active submissions",
+    "grantedAnnouncement": "Consent recorded.",
+    "revokedAnnouncement": "Consent revoked.",
+    "purposes": {
+      "GRIEVANCE_SUBMISSION_ROUTING": {
+        "title": "Grievance Submission & Department Routing",
+        "description": "Allows LokSuno to store your complaint details and route the grievance to the responsible department under Category Master policy."
+      },
+      "DEVICE_GPS_LOCATION": {
+        "title": "Device GPS Location Capture",
+        "description": "Opt-in permission to capture device coordinates when you explicitly confirm the incident location. Locality fallback remains available if revoked."
+      },
+      "EVIDENCE_ATTACHMENT_PROCESSING": {
+        "title": "Supporting Evidence Attachment Handling",
+        "description": "Allows storing and scanning uploaded photographs or PDF attachments in private case-restricted storage."
+      },
+      "NOTIFICATION_UPDATES": {
+        "title": "In-App Grievance Status Notifications",
+        "description": "Enables in-app status updates when your grievance moves through departmental triage, review, and resolution."
+      }
+    }
   }
 }
