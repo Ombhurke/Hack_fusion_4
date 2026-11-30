@@ -28,7 +28,20 @@ from app.schemas.communication import (
     GrievanceMessageItem,
     MarkMessageReadResponse,
 )
-from app.services import citizen_service, communication_service, evidence_service, receipt_service
+from app.schemas.feedback_dispute import (
+    GrievanceDisputeItem,
+    ResolutionFeedbackItem,
+    ResolutionFeedbackOverviewResponse,
+    SubmitDisputeRequest,
+    SubmitResolutionFeedbackRequest,
+)
+from app.services import (
+    citizen_service,
+    communication_service,
+    evidence_service,
+    feedback_dispute_service,
+    receipt_service,
+)
 from app.services.evidence_service import StorageGateway, get_storage_gateway
 
 router = APIRouter(tags=["citizen"])
@@ -161,6 +174,7 @@ def download_my_grievance_receipt(
     )
 
 
+<<<<<<< HEAD
 @router.get("/grievances/{grievance_id}/evidence", response_model=list[GrievanceAttachmentItem])
 def list_my_grievance_evidence(
     grievance_id: uuid.UUID,
@@ -186,6 +200,21 @@ def read_my_grievance_messages(
     """List paginated chronological messages for a citizen-owned grievance."""
     return communication_service.list_citizen_messages(
         citizen, ref_or_id, limit=limit, offset=offset, settings=settings
+    )
+
+
+@router.get(
+    "/grievances/{ref_or_id}/resolution-feedback",
+    response_model=ResolutionFeedbackOverviewResponse,
+)
+def read_my_grievance_resolution_feedback(
+    ref_or_id: str,
+    citizen: AuthenticatedCitizen = Depends(get_current_citizen),
+    settings: Settings = Depends(get_settings),
+) -> ResolutionFeedbackOverviewResponse:
+    """Return feedback eligibility, submitted satisfaction rating, and disputes."""
+    return feedback_dispute_service.get_resolution_feedback_overview(
+        citizen, ref_or_id, settings=settings
     )
 
 
@@ -226,6 +255,24 @@ async def upload_my_grievance_evidence(
 
 
 @router.post(
+    "/grievances/{ref_or_id}/resolution-feedback",
+    response_model=ResolutionFeedbackItem,
+    status_code=status.HTTP_201_CREATED,
+)
+def submit_my_grievance_resolution_feedback(
+    ref_or_id: str,
+    payload: SubmitResolutionFeedbackRequest,
+    citizen: AuthenticatedCitizen = Depends(get_current_citizen),
+    settings: Settings = Depends(get_settings),
+) -> ResolutionFeedbackItem:
+    """Submit immutable 1-5 citizen rating and resolution confirmation."""
+    return feedback_dispute_service.submit_resolution_feedback(
+        citizen, ref_or_id, payload, settings=settings
+    )
+
+
+@router.post(
+<<<<<<< HEAD
     "/grievances/{grievance_id}/evidence/{attachment_id}/signed-url",
     response_model=EvidenceSignedUrlResponse,
 )
@@ -300,4 +347,21 @@ def mark_my_grievance_message_read(
     """Mark an incoming department or system message as read by the citizen."""
     return communication_service.mark_message_read_by_citizen(
         citizen, ref_or_id, message_id, settings=settings
+    )
+
+
+@router.post(
+    "/grievances/{ref_or_id}/disputes",
+    response_model=GrievanceDisputeItem,
+    status_code=status.HTTP_201_CREATED,
+)
+def submit_my_grievance_dispute(
+    ref_or_id: str,
+    payload: SubmitDisputeRequest,
+    citizen: AuthenticatedCitizen = Depends(get_current_citizen),
+    settings: Settings = Depends(get_settings),
+) -> GrievanceDisputeItem:
+    """Submit a resolution dispute review request (does not directly change status)."""
+    return feedback_dispute_service.submit_resolution_dispute(
+        citizen, ref_or_id, payload, settings=settings
     )

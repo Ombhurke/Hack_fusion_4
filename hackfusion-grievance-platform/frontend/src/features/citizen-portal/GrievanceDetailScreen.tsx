@@ -2,6 +2,7 @@ import React, { useState } from 'react'
 import { EvidenceAttachmentSection } from '../../components/EvidenceAttachmentSection'
 import { GrievanceCommunicationThread } from '../../components/GrievanceCommunicationThread'
 import { ReceiptDownloadButton } from '../../components/ReceiptDownloadButton'
+import { ResolutionFeedbackDisputePanel } from '../../components/ResolutionFeedbackDisputePanel'
 import { StatusPill } from '../../components/StatusPill'
 import { resolveCategoryLabel, resolveSubcategoryLabel } from '../../i18n/controlledCatalog'
 import { translateCanonicalStatus } from '../../i18n/i18n'
@@ -10,6 +11,7 @@ import type {
   ConversationPageResponse,
   GrievanceAttachmentItem,
   GrievanceDetail,
+  ResolutionFeedbackOverviewResponse,
 } from '../../types/citizen'
 import { CitizenActivityTimeline } from '../activity-timeline'
 
@@ -20,6 +22,8 @@ interface GrievanceDetailScreenProps {
   justSubmitted: boolean
   showCommunication?: boolean
   initialCommunicationPage?: ConversationPageResponse | null
+  showResolutionFeedback?: boolean
+  initialResolutionOverview?: ResolutionFeedbackOverviewResponse | null
   onBack: () => void
   onRetry: () => void
 }
@@ -31,6 +35,8 @@ export const GrievanceDetailScreen: React.FC<GrievanceDetailScreenProps> = ({
   justSubmitted,
   showCommunication = false,
   initialCommunicationPage = null,
+  showResolutionFeedback = false,
+  initialResolutionOverview = null,
   onBack,
   onRetry,
 }) => {
@@ -262,6 +268,14 @@ export const GrievanceDetailScreen: React.FC<GrievanceDetailScreenProps> = ({
           grievanceRefOrId={detail.tracking_ref}
           departmentName={detail.department_name}
           initialPage={initialCommunicationPage}
+        />
+      ) : null}
+
+      {showResolutionFeedback ? (
+        <ResolutionFeedbackDisputePanel
+          key={detail.tracking_ref}
+          grievanceRefOrId={detail.tracking_ref}
+          initialOverview={initialResolutionOverview}
         />
       ) : null}
     </div>

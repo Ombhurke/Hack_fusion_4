@@ -180,3 +180,48 @@ export interface MarkMessageReadResponse {
   read_by_citizen_at: string | null
   read_by_department_at: string | null
 }
+
+export type DisputeReviewStatus =
+  | 'PENDING'
+  | 'UNDER_REVIEW'
+  | 'ACCEPTED_REOPENED'
+  | 'REJECTED'
+
+export type O3IntegrationStatus = 'PENDING_O3_ENGINE' | 'CONNECTED'
+
+export interface ResolutionFeedbackItem {
+  id: string
+  grievance_id: string
+  grievance_status_at_submission: string
+  rating: number
+  resolution_confirmed: boolean
+  feedback_comment: string
+  created_at: string
+}
+
+export interface GrievanceDisputeItem {
+  id: string
+  grievance_id: string
+  tracking_ref: string
+  dispute_reason: string
+  supporting_explanation: string | null
+  grievance_status_at_dispute: string
+  review_status: DisputeReviewStatus
+  related_status_history_id: string | null
+  review_decision_note: string | null
+  reviewed_at: string | null
+  created_at: string
+  o3_transition_applied: boolean
+}
+
+export interface ResolutionFeedbackOverviewResponse {
+  grievance_id: string
+  tracking_ref: string
+  canonical_status: string
+  eligible_for_feedback: boolean
+  eligible_for_dispute: boolean
+  feedback: ResolutionFeedbackItem | null
+  disputes: GrievanceDisputeItem[]
+  has_active_dispute: boolean
+  o3_integration_status: O3IntegrationStatus
+}

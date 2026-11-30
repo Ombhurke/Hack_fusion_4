@@ -7,12 +7,15 @@ import type {
   EvidenceSignedUrlResponse,
   GrievanceAttachmentItem,
   GrievanceDetail,
+  GrievanceDisputeItem,
   GrievanceFilterGroup,
   GrievanceListResponse,
   GrievanceMessageItem,
   JurisdictionItem,
   LanguageCode,
   MarkMessageReadResponse,
+  ResolutionFeedbackItem,
+  ResolutionFeedbackOverviewResponse,
 } from '../types/citizen'
 import { getCurrentAccessToken } from './authService'
 
@@ -288,6 +291,47 @@ export async function markCitizenMessageRead(
     `/api/v1/grievances/${encodeURIComponent(refOrId)}/messages/${encodeURIComponent(messageId)}/read`,
     {
       method: 'POST',
+    },
+  )
+}
+
+export async function fetchResolutionFeedbackOverview(
+  refOrId: string,
+): Promise<ResolutionFeedbackOverviewResponse> {
+  return apiRequest<ResolutionFeedbackOverviewResponse>(
+    `/api/v1/grievances/${encodeURIComponent(refOrId)}/resolution-feedback`,
+  )
+}
+
+export async function submitResolutionFeedback(
+  refOrId: string,
+  payload: {
+    rating: number
+    resolution_confirmed: boolean
+    feedback_comment: string
+  },
+): Promise<ResolutionFeedbackItem> {
+  return apiRequest<ResolutionFeedbackItem>(
+    `/api/v1/grievances/${encodeURIComponent(refOrId)}/resolution-feedback`,
+    {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    },
+  )
+}
+
+export async function submitResolutionDispute(
+  refOrId: string,
+  payload: {
+    dispute_reason: string
+    supporting_explanation?: string | null
+  },
+): Promise<GrievanceDisputeItem> {
+  return apiRequest<GrievanceDisputeItem>(
+    `/api/v1/grievances/${encodeURIComponent(refOrId)}/disputes`,
+    {
+      method: 'POST',
+      body: JSON.stringify(payload),
     },
   )
 }
