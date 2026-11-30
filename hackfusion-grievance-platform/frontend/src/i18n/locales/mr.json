@@ -231,5 +231,20 @@
     "HIGH": "उच्च",
     "MEDIUM": "मध्यम",
     "LOW": "कमी"
+  },
+  "statusTransitions": {
+    "heading": "स्थिती अद्यतन कार्यप्रवाह",
+    "loading": "परवानगी असलेल्या स्थिती लोड होत आहेत...",
+    "loadError": "पुढील स्थिती लोड करता आल्या नाहीत.",
+    "submitError": "तक्रारीची स्थिती अद्यतनित करता आली नाही.",
+    "successMessage": "स्थिती यशस्वीरित्या {status} वर अद्यतनित केली.",
+    "currentStatusLabel": "सध्याची स्थिती",
+    "noTransitions": "तुमच्या भूमिकेसाठी पुढील स्थिती बदल उपलब्ध नाहीत.",
+    "nextStatusLabel": "पुढील स्थिती",
+    "reasonLabel": "कारण कोड",
+    "reasonPlaceholder": "उदा. FIELD_INSPECTION किंवा CITIZEN_CLARIFIED",
+    "noteLabel": "नागरिक-सुरक्षित प्रगती नोंद",
+    "submitting": "स्थिती अद्यतनित होत आहे...",
+    "submitAction": "स्थिती अद्यतनित करा"
   }
 }

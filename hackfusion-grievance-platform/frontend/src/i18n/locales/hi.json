@@ -231,5 +231,20 @@
     "HIGH": "उच्च",
     "MEDIUM": "मध्यम",
     "LOW": "निम्न"
+  },
+  "statusTransitions": {
+    "heading": "कार्यप्रवाह स्थिति अद्यतन",
+    "loading": "अनुमत स्थितियाँ लोड हो रही हैं...",
+    "loadError": "अनुमत स्थितियाँ लोड करने में असमर्थ।",
+    "submitError": "शिकायत की स्थिति अपडेट करने में असमर्थ।",
+    "successMessage": "स्थिति सफलतापूर्वक {status} पर अपडेट की गई।",
+    "currentStatusLabel": "वर्तमान स्थिति",
+    "noTransitions": "आपकी भूमिका के लिए कोई अन्य स्थिति परिवर्तन उपलब्ध नहीं है।",
+    "nextStatusLabel": "अगली स्थिति",
+    "reasonLabel": "कारण कोड",
+    "reasonPlaceholder": "जैसे FIELD_INSPECTION या CITIZEN_CLARIFIED",
+    "noteLabel": "नागरिक-सुरक्षित प्रगति टिप्पणी",
+    "submitting": "स्थिति अपडेट हो रही है...",
+    "submitAction": "स्थिति अपडेट करें"
   }
 }
