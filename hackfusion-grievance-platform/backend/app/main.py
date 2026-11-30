@@ -3,6 +3,7 @@
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
+from app.api.v1.admin import router as admin_router
 from app.api.v1.citizen import router as citizen_router
 from app.api.v1.corrections import router as corrections_router
 from app.api.v1.field_capture import router as field_capture_router
@@ -102,6 +103,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     application.include_router(notifications_router, prefix="/api/v1")
     application.include_router(event_replay_router, prefix="/api/v1")
     application.include_router(open311_router, prefix="/api/v1")
+    application.include_router(admin_router, prefix="/api/v1")
 
     return application
 
