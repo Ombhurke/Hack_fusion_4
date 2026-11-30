@@ -5,6 +5,11 @@ import { resolveCategoryLabel } from '../../i18n/controlledCatalog'
 import { translateCanonicalStatus } from '../../i18n/i18n'
 import { useLocale } from '../../i18n/localeContextState'
 import type { CitizenProfile, GrievanceListResponse } from '../../types/citizen'
+import {
+  OfflineDraftBanner,
+  useOfflineDraft,
+  type OfflineDraftStorage,
+} from '../offline-drafts'
 
 interface DashboardScreenProps {
   profile: CitizenProfile
@@ -13,8 +18,10 @@ interface DashboardScreenProps {
   errorMessage: string | null
   onRetry: () => void
   onRaiseGrievance: () => void
+  onResumeDraft?: () => void
   onViewAll: () => void
   onOpenDetail: (refOrId: string) => void
+  draftStorage?: OfflineDraftStorage
 }
 
 export const DashboardScreen: React.FC<DashboardScreenProps> = ({
@@ -24,11 +31,17 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
   errorMessage,
   onRetry,
   onRaiseGrievance,
+  onResumeDraft,
   onViewAll,
   onOpenDetail,
+  draftStorage,
 }) => {
   const { t, tDynamic, nativeLanguage, formatDate } = useLocale()
   const [receiptError, setReceiptError] = useState<string | null>(null)
+  const { existingDraft, clearDraft } = useOfflineDraft({
+    userId: profile.id,
+    storage: draftStorage,
+  })
   const counts = grievanceData?.counts ?? {
     total: 0,
     under_review: 0,
@@ -115,6 +128,21 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
           </p>
         </div>
       </div>
+
+      {existingDraft ? (
+        <OfflineDraftBanner
+          draft={existingDraft}
+          variant="dashboard"
+          onResume={() => {
+            if (onResumeDraft) {
+              onResumeDraft()
+            } else {
+              onRaiseGrievance()
+            }
+          }}
+          onDiscard={() => void clearDraft()}
+        />
+      ) : null}
 
       <section className="rounded-xl border border-slate-200 bg-white shadow-xs">
         <div className="flex items-center justify-between border-b border-slate-100 px-5 py-4">

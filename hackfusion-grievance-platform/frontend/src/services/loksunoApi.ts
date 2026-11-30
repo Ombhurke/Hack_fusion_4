@@ -5,6 +5,9 @@ import type {
   ConversationPageResponse,
   CreateGrievancePayload,
   EvidenceSignedUrlResponse,
+  FieldCaptureSyncPayload,
+  FieldCaptureSyncResponse,
+  FieldStaffContextResponse,
   GrievanceAttachmentItem,
   GrievanceDetail,
   GrievanceDisputeItem,
@@ -334,4 +337,17 @@ export async function submitResolutionDispute(
       body: JSON.stringify(payload),
     },
   )
+}
+
+export async function fetchFieldStaffContext(): Promise<FieldStaffContextResponse> {
+  return apiRequest<FieldStaffContextResponse>('/api/v1/field-capture/staff-context')
+}
+
+export async function syncFieldCaptureItem(
+  payload: FieldCaptureSyncPayload,
+): Promise<FieldCaptureSyncResponse> {
+  return apiRequest<FieldCaptureSyncResponse>('/api/v1/field-capture/sync', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  })
 }
