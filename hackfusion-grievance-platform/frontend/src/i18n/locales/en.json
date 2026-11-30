@@ -231,5 +231,18 @@
     "HIGH": "High",
     "MEDIUM": "Medium",
     "LOW": "Low"
+  },
+  "assignments": {
+    "heading": "Officer assignment",
+    "loading": "Loading department officers...",
+    "loadError": "Unable to load assignable officers.",
+    "submitError": "Unable to assign grievance.",
+    "successMessage": "Grievance {ref} assigned successfully.",
+    "migrationNotice": "Showing self-only assignment mode until O2 staff directory SQL migration is applied.",
+    "officerLabel": "Select officer",
+    "reasonLabel": "Assignment reason",
+    "reasonPlaceholder": "e.g. Zone coverage or taluka lead",
+    "submitting": "Assigning...",
+    "submitAction": "Assign officer"
   }
 }
