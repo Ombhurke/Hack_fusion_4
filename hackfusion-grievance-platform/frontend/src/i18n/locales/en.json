@@ -231,5 +231,22 @@
     "HIGH": "High",
     "MEDIUM": "Medium",
     "LOW": "Low"
+  },
+  "reassignment": {
+    "heading": "Reassign case & handoff history",
+    "loadError": "Unable to load reassignment history.",
+    "submitError": "Unable to reassign grievance.",
+    "reasonRequiredError": "Please enter a reassignment reason of at least 5 characters.",
+    "successMessage": "Grievance {ref} reassigned and handoff logged.",
+    "targetOfficerLabel": "Reassign to officer",
+    "reasonLabel": "Reassignment reason",
+    "reasonPlaceholder": "e.g. Officer on leave or ward boundary change",
+    "submitting": "Reassigning...",
+    "submitAction": "Reassign case",
+    "historyHeading": "Assignment & handoff trail",
+    "loadingHistory": "Loading handoff history...",
+    "unassignedLabel": "Unassigned",
+    "currentBadge": "Current",
+    "emptyHistory": "No prior assignments recorded."
   }
 }
