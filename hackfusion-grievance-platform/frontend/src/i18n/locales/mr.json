@@ -231,5 +231,19 @@
     "HIGH": "उच्च",
     "MEDIUM": "मध्यम",
     "LOW": "कमी"
+  },
+  "bulkAssignment": {
+    "heading": "सामुदायिक तक्रार नेमणूक",
+    "validationError": "कृपया किमान एक तक्रार, अधिकारी निवडा आणि कारण नमूद करा.",
+    "previewError": "सामुदायिक नेमणूक पूर्वतपासणी अयशस्वी.",
+    "executeError": "सामुदायिक नेमणूक पूर्ण करता आली नाही.",
+    "selectCasesLegend": "सामुदायिक नेमणुकीसाठी तक्रारी निवडा",
+    "targetOfficerLabel": "अधिकाऱ्याकडे सोपवा",
+    "reasonLabel": "सामुदायिक नेमणूक कारण",
+    "reasonPlaceholder": "उदा. विभाग A मान्सून बॅच वाटप",
+    "previewAction": "पात्रता तपासा",
+    "executeAction": "निवडलेल्या तक्रारी नेमा",
+    "previewSummary": "पूर्वतपासणी पूर्ण: {eligible} पात्र, {ineligible} अपात्र.",
+    "executeSummary": "बॅच पूर्ण: {assigned} नेमलेल्या, {skipped} वगळलेल्या, {failed} अयशस्वी."
   }
 }

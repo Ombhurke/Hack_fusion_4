@@ -231,5 +231,19 @@
     "HIGH": "उच्च",
     "MEDIUM": "मध्यम",
     "LOW": "निम्न"
+  },
+  "bulkAssignment": {
+    "heading": "सामूहिक शिकायत आवंटन",
+    "validationError": "कृपया कम से कम एक शिकायत, एक अधिकारी चुनें और कारण लिखें।",
+    "previewError": "सामूहिक आवंटन पूर्वावलोकन विफल रहा।",
+    "executeError": "सामूहिक आवंटन पूरा करने में असमर्थ।",
+    "selectCasesLegend": "सामूहिक आवंटन के लिए शिकायतें चुनें",
+    "targetOfficerLabel": "बैच किस अधिकारी को सौंपें",
+    "reasonLabel": "सामूहिक आवंटन कारण",
+    "reasonPlaceholder": "जैसे ज़ोन A मानसून बैच आवंटन",
+    "previewAction": "पात्रता जांचें",
+    "executeAction": "चयनित शिकायतें आवंटित करें",
+    "previewSummary": "पूर्वावलोकन पूर्ण: {eligible} पात्र, {ineligible} अपात्र।",
+    "executeSummary": "बैच पूर्ण: {assigned} आवंटित, {skipped} छोड़े गए, {failed} विफल।"
   }
 }
