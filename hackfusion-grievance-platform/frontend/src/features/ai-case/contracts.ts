@@ -159,6 +159,41 @@ export interface ResolutionVerificationResult {
   official_status_changed: false
 }
 
+export type ProblemMapState = 'green' | 'blue' | 'amber' | 'red' | 'grey'
+
+export interface SupervisorGeoCell {
+  zone_code: string
+  zone_name: string
+  map_state: ProblemMapState
+  display_count: number | null
+  suppressed_for_privacy: boolean
+  data_source_type: 'operational' | 'historical_demo'
+  geometry_source: 'verified_catalogue_only'
+}
+
+export interface SupervisorOperationsDashboard {
+  case_ai_metrics: {
+    domain: 'case_operations'
+    total_tool_events: number
+    ai_prepared_drafts: number
+    explicitly_submitted_drafts: number
+    evidence_analyses_count: number
+    triage_recommendations_count: number
+    related_incident_checks_count: number
+    copilot_briefs_count: number
+    sla_followup_recommendations_count: number
+    resolution_verifications_count: number
+    denied_or_blocked_count: number
+    error_count: number
+    average_latency_ms: number
+    official_case_decisions_by_ai: 0
+  }
+  geo_cells: SupervisorGeoCell[]
+  suppressed_cells_count: number
+  privacy_min_threshold: number
+  combined_a_b_notice: string
+}
+
 export function requiresHumanReview(confidence: number, isSensitive = false): boolean {
   return isSensitive || confidence < HUMAN_REVIEW_CONFIDENCE_THRESHOLD
 }

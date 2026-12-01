@@ -1476,6 +1476,13 @@
     "checklistHeading": "जाँच चेकलिस्ट",
     "draftReplyHeading": "नागरिक उत्तर ड्राफ़्ट (अधिकारी समीक्षा आवश्यक)",
     "resolutionHeading": "AI समाधान सत्यापन",
-    "unresolvedPointsHeading": "चिह्नित अनसुलझे बिंदु"
+    "unresolvedPointsHeading": "चिह्नित अनसुलझे बिंदु",
+    "supervisorDashboardTitle": "पर्यवेक्षक केस-ऑपरेशन AI डैशबोर्ड",
+    "metricPreparedDrafts": "AI तैयार ड्राफ़्ट",
+    "metricSubmittedDrafts": "नागरिक द्वारा सबमिट",
+    "metricTriageCount": "वर्गीकरण सुझाव",
+    "metricCopilotCount": "कोपायलट संक्षिप्त",
+    "geoProblemMapHeading": "21-दिवसीय भौगोलिक समस्या बुद्धिमत्ता",
+    "suppressedPrivacyLabel": "गोपनीयता के लिए छिपाया गया (< 5 मामले)"
   }
 }

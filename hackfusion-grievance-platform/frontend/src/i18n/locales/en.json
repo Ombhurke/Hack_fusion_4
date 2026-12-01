@@ -1476,6 +1476,13 @@
     "checklistHeading": "Investigation Checklist",
     "draftReplyHeading": "Draft Citizen Reply (Requires Officer Review)",
     "resolutionHeading": "AI Resolution Verification",
-    "unresolvedPointsHeading": "Unresolved Points Identified"
+    "unresolvedPointsHeading": "Unresolved Points Identified",
+    "supervisorDashboardTitle": "Supervisor Case-Operation AI Dashboard",
+    "metricPreparedDrafts": "AI Prepared Drafts",
+    "metricSubmittedDrafts": "Citizen Submitted",
+    "metricTriageCount": "Triage Suggestions",
+    "metricCopilotCount": "Copilot Briefs",
+    "geoProblemMapHeading": "21-Day Geographic Problem Intelligence",
+    "suppressedPrivacyLabel": "Suppressed for privacy (< 5 cases)"
   }
 }

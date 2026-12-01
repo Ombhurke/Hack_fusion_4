@@ -1476,6 +1476,13 @@
     "checklistHeading": "तपासणी चेकलिस्ट",
     "draftReplyHeading": "नागरिक उत्तर मसुदा (अधिकारी पुनरावलोकन आवश्यक)",
     "resolutionHeading": "AI निवारण पडताळणी",
-    "unresolvedPointsHeading": "ओळखलेले प्रलंबित मुद्दे"
+    "unresolvedPointsHeading": "ओळखलेले प्रलंबित मुद्दे",
+    "supervisorDashboardTitle": "पर्यवेक्षक केस-ऑपरेशन AI डॅशबोर्ड",
+    "metricPreparedDrafts": "AI तयार मसुदे",
+    "metricSubmittedDrafts": "नागरिकाने सबमिट केलेले",
+    "metricTriageCount": "वर्गीकरण शिफारसी",
+    "metricCopilotCount": "कोपायलट संक्षिप्त",
+    "geoProblemMapHeading": "21-दिवसीय भौगोलिक समस्या बुद्धिमत्ता",
+    "suppressedPrivacyLabel": "गोपनीयतेसाठी लपवलेले (< 5 प्रकरणे)"
   }
 }

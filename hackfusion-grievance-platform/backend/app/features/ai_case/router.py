@@ -62,6 +62,11 @@ from app.features.ai_case.sla_coordination_service import (
     SlaCoordinationRequest,
     coordinate_sla_followup,
 )
+from app.features.ai_case.supervisor_service import (
+    SupervisorDashboardRequest,
+    SupervisorOperationsDashboard,
+    build_supervisor_dashboard,
+)
 from app.features.ai_case.triage_service import (
     TriageRecommendRequest,
     recommend_triage_for_actor,
@@ -279,3 +284,26 @@ def run_case_evaluation_endpoint(
 ) -> CaseEvaluationReport:
     """Run B09 deterministic safety and quality evaluation scenarios."""
     return run_b09_evaluation_suite()
+
+
+@router.post("/supervisor/dashboard", response_model=SupervisorOperationsDashboard)
+def supervisor_dashboard_endpoint(
+    payload: SupervisorDashboardRequest,
+    x_actor_scope: str = Header(default="supervisor"),
+    actor: AuthenticatedCitizen = Depends(get_current_citizen),
+    settings: Settings = Depends(get_settings),
+) -> SupervisorOperationsDashboard:
+    """Return B10 supervisor case-operation AI dashboard and 21-day geo intelligence."""
+    orchestrator = get_case_orchestrator(settings)
+    scope = (
+        ActorScope.CITIZEN
+        if x_actor_scope.lower() == "citizen"
+        else ActorScope.OFFICER
+        if x_actor_scope.lower() == "officer"
+        else ActorScope.SUPERVISOR
+    )
+    context = CaseExecutionContext(
+        actor_user_id=str(actor.user_id),
+        actor_scope=scope,
+    )
+    return build_supervisor_dashboard(orchestrator, payload, context)
