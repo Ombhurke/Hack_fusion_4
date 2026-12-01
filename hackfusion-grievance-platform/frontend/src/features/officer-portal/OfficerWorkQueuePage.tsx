@@ -74,7 +74,7 @@ export const OfficerWorkQueueContent: React.FC<OfficerWorkQueueContentProps> = (
   const { t, tDynamic, formatDateTime } = useLocale()
   const baseId = useId()
 
-  const [viewMode, setViewMode] = useState<OfficerQueueViewMode>(initialViewMode)
+  const viewMode: OfficerQueueViewMode = initialViewMode
   const [authSession, setAuthSession] = useState<CitizenAuthSession | null>(null)
   const [authChecking, setAuthChecking] = useState<boolean>(true)
   const [authCallbackError, setAuthCallbackError] = useState<AuthActionError | null>(null)
@@ -186,15 +186,6 @@ export const OfficerWorkQueueContent: React.FC<OfficerWorkQueueContentProps> = (
     setFilters(buildInitialFilters(viewMode))
   }
 
-  const handleSwitchViewMode = (nextMode: OfficerQueueViewMode) => {
-    setViewMode(nextMode)
-    setFilters((prev) => ({
-      ...prev,
-      sort: nextMode === 'priority_queue' ? 'priority_oldest' : 'newest',
-      offset: 0,
-    }))
-  }
-
   const handleOpenCase = (item: OfficerQueueCaseCardItem) => {
     if (onOpenCase) {
       onOpenCase(item)
@@ -243,52 +234,6 @@ export const OfficerWorkQueueContent: React.FC<OfficerWorkQueueContentProps> = (
       userLabel={authSession.email}
       onSignOut={() => void signOutCitizenSession()}
       helpHref="/help"
-      headerAction={
-        <div className="inline-flex flex-wrap rounded-lg border border-[var(--ls-border)] bg-[var(--ls-surface)] p-1">
-          <button
-            type="button"
-            aria-pressed={viewMode === 'work_queue'}
-            onClick={() => handleSwitchViewMode('work_queue')}
-            className={`rounded-md px-3 py-1.5 text-xs font-medium ${
-              viewMode === 'work_queue'
-                ? 'bg-[var(--ls-brand-800)] text-white'
-                : 'text-[var(--ls-muted)] hover:text-[var(--ls-ink)]'
-            }`}
-          >
-            {t('officerPriority.workQueueTab')}
-          </button>
-          <button
-            type="button"
-            aria-pressed={viewMode === 'priority_queue'}
-            onClick={() => handleSwitchViewMode('priority_queue')}
-            className={`rounded-md px-3 py-1.5 text-xs font-medium ${
-              viewMode === 'priority_queue'
-                ? 'bg-[var(--ls-brand-800)] text-white'
-                : 'text-[var(--ls-muted)] hover:text-[var(--ls-ink)]'
-            }`}
-          >
-            {t('officerPriority.priorityQueueTab')}
-          </button>
-          <a
-            href="/officer/workload"
-            className="rounded-md px-3 py-1.5 text-xs font-medium text-[var(--ls-muted)] hover:text-[var(--ls-ink)]"
-          >
-            {t('officerWorkload.navTab')}
-          </a>
-          <a
-            href="/officer/performance"
-            className="rounded-md px-3 py-1.5 text-xs font-medium text-[var(--ls-muted)] hover:text-[var(--ls-ink)]"
-          >
-            {t('officerPerformance.navTab')}
-          </a>
-          <a
-            href="/officer/calendar"
-            className="rounded-md px-3 py-1.5 text-xs font-medium text-[var(--ls-muted)] hover:text-[var(--ls-ink)]"
-          >
-            {t('officerCalendar.navTab')}
-          </a>
-        </div>
-      }
     >
       <div className="space-y-6">
         {accessDenied ? (

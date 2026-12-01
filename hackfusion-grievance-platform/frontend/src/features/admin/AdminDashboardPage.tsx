@@ -314,16 +314,6 @@ export const AdminDashboardPage: React.FC = () => {
           href: '/admin',
           active: true,
         },
-        {
-          id: 'officer_portal',
-          label: 'Officer Portal',
-          href: '/officer',
-        },
-        {
-          id: 'citizen_portal',
-          label: 'Citizen Portal',
-          href: '/',
-        },
       ]}
       userLabel={adminEmail}
       showLanguageAndA11y={false}
