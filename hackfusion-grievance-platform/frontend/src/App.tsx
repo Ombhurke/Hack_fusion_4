@@ -2,6 +2,11 @@ import { Suspense, lazy, useEffect } from 'react'
 import { OfficerRouteGuard } from './features/officer-portal/OfficerRouteGuard'
 import { resumePendingTour, startApprovedTour } from './features/ai-support/tourEngine'
 
+const OfficerAiWorkbenchPage = lazy(() =>
+  import('./features/ai-case/OfficerAiWorkbenchPage').then((m) => ({
+    default: m.OfficerAiWorkbenchPage,
+  })),
+)
 const AdminDashboardPage = lazy(() =>
   import('./features/admin/AdminDashboardPage').then((m) => ({ default: m.AdminDashboardPage })),
 )
@@ -214,7 +219,9 @@ export function App() {
     // Officer Portal (strictly guarded before any officer UI mounts)
     if (pathname.startsWith('/officer')) {
       let officerView: React.ReactNode = <OfficerWorkQueuePage />
-      if (pathname.startsWith('/officer/map')) {
+      if (pathname.startsWith('/officer/ai-workbench')) {
+        officerView = <OfficerAiWorkbenchPage />
+      } else if (pathname.startsWith('/officer/map')) {
         officerView = <OfficerMapPage />
       } else if (pathname.startsWith('/officer/profile')) {
         officerView = <OfficerProfileSettingsPage mode="profile" />
