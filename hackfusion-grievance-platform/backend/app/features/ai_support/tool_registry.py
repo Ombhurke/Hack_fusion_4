@@ -1,0 +1,419 @@
+"""Allow-listed Citizen Support tool registry and controlled executor (A00/A01)."""
+
+from __future__ import annotations
+
+import asyncio
+import time
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
+from typing import Any
+
+from app.features.ai_support.errors import SupportErrorCode, SupportRuntimeError
+from app.features.ai_support.schemas import ToolExecutionSummary
+from app.features.ai_support.tool_validation import (
+    APPROVED_NAVIGATION_REGISTRY,
+    ApplicationHelpInput,
+    CallbackRequestInput,
+    GrievanceStatusExplanationInput,
+    HumanHandoffInput,
+    KnowledgeSearchInput,
+    LanguageSelectionInput,
+    PersonalGrievanceLookupInput,
+    StrictToolModel,
+    ToolExecutionContext,
+    resolve_approved_navigation_action,
+    validate_tool_arguments,
+)
+
+ToolHandler = Callable[[StrictToolModel, ToolExecutionContext], Awaitable[dict[str, Any]]]
+
+
+@dataclass(frozen=True)
+class ToolSpec:
+    """Declarative specification for a registered allow-listed tool."""
+
+    name: str
+    description: str
+    input_schema: type[StrictToolModel]
+    requires_auth: bool
+    read_only: bool
+    idempotent: bool
+    timeout_seconds: float
+    max_retries: int
+    enabled: bool = True
+    handler: ToolHandler | None = None
+
+
+@dataclass(frozen=True)
+class ToolCallResult:
+    """Validated result of executing (or rejecting) a single tool call."""
+
+    summary: ToolExecutionSummary
+    data: dict[str, Any] | None = None
+
+
+_STATUS_DESCRIPTIONS: dict[str, tuple[str, str, bool]] = {
+    "DRAFT": (
+        "Draft saved locally or incomplete and not yet submitted.",
+        "Review and submit the grievance form.",
+        True,
+    ),
+    "SUBMITTED": (
+        "Your grievance has been submitted and awaits initial triage.",
+        "Department triage will assign it shortly.",
+        False,
+    ),
+    "TRIAGE_PENDING": (
+        "Your grievance is queued for department routing verification.",
+        "No action needed from you right now.",
+        False,
+    ),
+    "NEEDS_CLARIFICATION": (
+        "The responsible department requested additional details or clarification.",
+        "Open your grievance details and reply in the communication thread.",
+        True,
+    ),
+    "ASSIGNED": (
+        "Your grievance has been assigned to a department officer.",
+        "Field review or action will begin shortly.",
+        False,
+    ),
+    "IN_PROGRESS": (
+        "The assigned department is actively working on resolving your grievance.",
+        "Track updates in My Grievances.",
+        False,
+    ),
+    "RESOLUTION_PENDING_REVIEW": (
+        "Proposed resolution is awaiting supervisor verification.",
+        "Final status update will be posted after review.",
+        False,
+    ),
+    "RESOLVED": (
+        "The grievance has been marked resolved.",
+        "You can submit satisfaction feedback or request a dispute review if unresolved.",
+        True,
+    ),
+    "REOPENED": (
+        "The grievance was reopened for further review.",
+        "The department is reviewing the reopened case.",
+        False,
+    ),
+    "CLOSED": (
+        "The grievance lifecycle is closed.",
+        "You may download the PDF receipt for your records.",
+        False,
+    ),
+}
+
+
+async def _handle_application_help(
+    args: StrictToolModel,
+    ctx: ToolExecutionContext,
+) -> dict[str, Any]:
+    assert isinstance(args, ApplicationHelpInput)
+    action = resolve_approved_navigation_action(args.topic_id, locale=ctx.preferred_language)
+    entry = APPROVED_NAVIGATION_REGISTRY[args.topic_id]
+    requires_sign_in = bool(entry["requires_sign_in"])
+    steps = [
+        f"Navigate to {action.route} ({action.label}).",
+    ]
+    if requires_sign_in and not ctx.is_authenticated:
+        steps.insert(0, "Sign in via /login using your email Magic Link.")
+    return {
+        "topic_id": args.topic_id,
+        "title": action.label,
+        "steps": steps,
+        "target_route": action.route,
+        "requires_sign_in": requires_sign_in,
+        "user_signed_in": ctx.is_authenticated,
+    }
+
+
+async def _handle_grievance_status_explanation(
+    args: StrictToolModel,
+    ctx: ToolExecutionContext,
+) -> dict[str, Any]:
+    assert isinstance(args, GrievanceStatusExplanationInput)
+    if args.tracking_ref and not ctx.is_authenticated:
+        raise SupportRuntimeError(
+            SupportErrorCode.AUTH_REQUIRED,
+            locale=ctx.preferred_language,
+        )
+    meaning, next_step, action_req = _STATUS_DESCRIPTIONS[args.canonical_status]
+    route = "/?view=my_grievances" if ctx.is_authenticated else "/track"
+    return {
+        "canonical_status": args.canonical_status,
+        "localized_label": args.canonical_status.replace("_", " ").title(),
+        "meaning": meaning,
+        "next_expected_step": next_step,
+        "citizen_action_required": action_req,
+        "recommended_route": route,
+    }
+
+
+async def _handle_language_selection(
+    args: StrictToolModel,
+    ctx: ToolExecutionContext,
+) -> dict[str, Any]:
+    assert isinstance(args, LanguageSelectionInput)
+    code = args.language_code.strip().lower()
+    native_codes = {"en", "hi", "mr"}
+    persisted = bool(args.persist_to_profile and ctx.is_authenticated and code in native_codes)
+    return {
+        "applied_language": code,
+        "is_native": code in native_codes,
+        "persisted_to_profile": persisted,
+    }
+
+
+class SupportToolRegistry:
+    """Explicit allow-listed tool registry preventing arbitrary execution."""
+
+    def __init__(self, specs: dict[str, ToolSpec] | None = None) -> None:
+        self._specs: dict[str, ToolSpec] = dict(specs or build_default_tool_specs())
+        self._idempotency_cache: dict[tuple[str, str], dict[str, Any]] = {}
+
+    def register_handler(
+        self,
+        tool_name: str,
+        handler: ToolHandler,
+        *,
+        enabled: bool = True,
+    ) -> None:
+        """Attach a future A02/A03/A06 module handler without altering orchestrator code."""
+        spec = self._specs.get(tool_name)
+        if spec is None:
+            raise ValueError(f"Unknown tool '{tool_name}' cannot be registered.")
+        self._specs[tool_name] = ToolSpec(
+            name=spec.name,
+            description=spec.description,
+            input_schema=spec.input_schema,
+            requires_auth=spec.requires_auth,
+            read_only=spec.read_only,
+            idempotent=spec.idempotent,
+            timeout_seconds=spec.timeout_seconds,
+            max_retries=spec.max_retries,
+            enabled=enabled,
+            handler=handler,
+        )
+
+    def describe_available_tools(self) -> list[dict[str, Any]]:
+        """Return safe tool metadata for LLM structured planning."""
+        return [
+            {
+                "name": s.name,
+                "description": s.description,
+                "enabled": s.enabled,
+                "requires_auth": s.requires_auth,
+                "read_only": s.read_only,
+            }
+            for s in self._specs.values()
+        ]
+
+    async def execute_tool(
+        self,
+        tool_name: str,
+        raw_arguments: dict[str, Any],
+        ctx: ToolExecutionContext,
+    ) -> ToolCallResult:
+        """Validate, authorize, and execute an allow-listed tool with timeout & idempotency."""
+        started = time.perf_counter()
+        spec = self._specs.get(tool_name)
+        if spec is None:
+            return ToolCallResult(
+                summary=ToolExecutionSummary(
+                    tool_name=tool_name,
+                    status="validation_failed",
+                    error_code=SupportErrorCode.TOOL_VALIDATION_FAILED.value,
+                    duration_ms=0,
+                )
+            )
+
+        if spec.requires_auth and not ctx.is_authenticated:
+            return ToolCallResult(
+                summary=ToolExecutionSummary(
+                    tool_name=tool_name,
+                    status="denied",
+                    error_code=SupportErrorCode.AUTH_REQUIRED.value,
+                    duration_ms=0,
+                )
+            )
+
+        try:
+            validated_args = validate_tool_arguments(
+                spec.input_schema,
+                raw_arguments,
+                locale=ctx.preferred_language,
+            )
+        except SupportRuntimeError as exc:
+            return ToolCallResult(
+                summary=ToolExecutionSummary(
+                    tool_name=tool_name,
+                    status="validation_failed",
+                    error_code=exc.code.value,
+                    duration_ms=int((time.perf_counter() - started) * 1000),
+                )
+            )
+
+        if not spec.enabled or spec.handler is None:
+            return ToolCallResult(
+                summary=ToolExecutionSummary(
+                    tool_name=tool_name,
+                    status="unavailable",
+                    error_code=SupportErrorCode.TOOL_UNAVAILABLE.value,
+                    duration_ms=int((time.perf_counter() - started) * 1000),
+                )
+            )
+
+        idem_key = getattr(validated_args, "idempotency_key", None)
+        cache_key = (f"{ctx.session_id}:{tool_name}", str(idem_key)) if idem_key else None
+        if cache_key and cache_key in self._idempotency_cache:
+            return ToolCallResult(
+                summary=ToolExecutionSummary(
+                    tool_name=tool_name,
+                    status="succeeded",
+                    duration_ms=0,
+                ),
+                data=self._idempotency_cache[cache_key],
+            )
+
+        attempts = (spec.max_retries + 1) if spec.idempotent else 1
+        last_code = SupportErrorCode.TOOL_TIMEOUT
+        for _ in range(attempts):
+            try:
+                result = await asyncio.wait_for(
+                    spec.handler(validated_args, ctx),
+                    timeout=spec.timeout_seconds,
+                )
+                if cache_key:
+                    self._idempotency_cache[cache_key] = result
+                return ToolCallResult(
+                    summary=ToolExecutionSummary(
+                        tool_name=tool_name,
+                        status="succeeded",
+                        duration_ms=int((time.perf_counter() - started) * 1000),
+                    ),
+                    data=result,
+                )
+            except TimeoutError:
+                last_code = SupportErrorCode.TOOL_TIMEOUT
+            except SupportRuntimeError as exc:
+                if exc.code == SupportErrorCode.AUTH_REQUIRED:
+                    err_status = "denied"
+                elif exc.code in {
+                    SupportErrorCode.INVALID_NAVIGATION_TOPIC,
+                    SupportErrorCode.TOOL_VALIDATION_FAILED,
+                    SupportErrorCode.UNEXPECTED_AUTH_PARAMETER,
+                }:
+                    err_status = "validation_failed"
+                else:
+                    err_status = "failed"
+                return ToolCallResult(
+                    summary=ToolExecutionSummary(
+                        tool_name=tool_name,
+                        status=err_status,
+                        error_code=exc.code.value,
+                        duration_ms=int((time.perf_counter() - started) * 1000),
+                    )
+                )
+            except Exception:
+                last_code = SupportErrorCode.INTERNAL_ERROR
+
+        return ToolCallResult(
+            summary=ToolExecutionSummary(
+                tool_name=tool_name,
+                status="timed_out" if last_code == SupportErrorCode.TOOL_TIMEOUT else "failed",
+                error_code=last_code.value,
+                duration_ms=int((time.perf_counter() - started) * 1000),
+            )
+        )
+
+
+def build_default_tool_specs() -> dict[str, ToolSpec]:
+    """Create the A00 allow-listed tool specs (A02/A03/A06 remain disabled until implemented)."""
+    return {
+        "knowledge_search": ToolSpec(
+            name="knowledge_search",
+            description="Search curated LokSuno guides, FAQs, categories, and policies (A02).",
+            input_schema=KnowledgeSearchInput,
+            requires_auth=False,
+            read_only=True,
+            idempotent=True,
+            timeout_seconds=3.0,
+            max_retries=1,
+            enabled=False,
+            handler=None,
+        ),
+        "personal_grievance_lookup": ToolSpec(
+            name="personal_grievance_lookup",
+            description="Read-only lookup of signed-in citizen's own grievances (A03).",
+            input_schema=PersonalGrievanceLookupInput,
+            requires_auth=True,
+            read_only=True,
+            idempotent=True,
+            timeout_seconds=3.0,
+            max_retries=1,
+            enabled=False,
+            handler=None,
+        ),
+        "grievance_status_explanation": ToolSpec(
+            name="grievance_status_explanation",
+            description="Explain canonical LokSuno grievance status and expected next steps.",
+            input_schema=GrievanceStatusExplanationInput,
+            requires_auth=False,
+            read_only=True,
+            idempotent=True,
+            timeout_seconds=2.5,
+            max_retries=1,
+            enabled=True,
+            handler=_handle_grievance_status_explanation,
+        ),
+        "application_help": ToolSpec(
+            name="application_help",
+            description="Provide verified route guidance from APPROVED_NAVIGATION_REGISTRY.",
+            input_schema=ApplicationHelpInput,
+            requires_auth=False,
+            read_only=True,
+            idempotent=True,
+            timeout_seconds=2.0,
+            max_retries=1,
+            enabled=True,
+            handler=_handle_application_help,
+        ),
+        "language_selection": ToolSpec(
+            name="language_selection",
+            description="Resolve or update preferred portal language.",
+            input_schema=LanguageSelectionInput,
+            requires_auth=False,
+            read_only=False,
+            idempotent=True,
+            timeout_seconds=2.0,
+            max_retries=0,
+            enabled=True,
+            handler=_handle_language_selection,
+        ),
+        "human_handoff_request": ToolSpec(
+            name="human_handoff_request",
+            description="Request human support handoff with explicit citizen consent (A06).",
+            input_schema=HumanHandoffInput,
+            requires_auth=False,
+            read_only=False,
+            idempotent=True,
+            timeout_seconds=4.0,
+            max_retries=0,
+            enabled=False,
+            handler=None,
+        ),
+        "callback_request": ToolSpec(
+            name="callback_request",
+            description="Request asynchronous support callback with explicit consent (A06).",
+            input_schema=CallbackRequestInput,
+            requires_auth=False,
+            read_only=False,
+            idempotent=True,
+            timeout_seconds=4.0,
+            max_retries=0,
+            enabled=False,
+            handler=None,
+        ),
+    }

@@ -1,0 +1,204 @@
+"""Strict Pydantic v2 schemas for LokSuno Citizen Support AI (A00/A01)."""
+
+from __future__ import annotations
+
+import uuid
+from datetime import datetime
+from typing import Any, Literal
+
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+SupportedLocale = Literal["en", "hi", "mr"]
+ConfidenceBand = Literal["high", "medium", "low"]
+SessionOwnerType = Literal["citizen", "anonymous"]
+SessionStatus = Literal["ACTIVE", "WAITING_HUMAN", "IDLE_EXPIRED", "CLOSED"]
+MessageRole = Literal["citizen", "assistant", "system_notice", "human_agent"]
+
+
+class StrictSupportModel(BaseModel):
+    """Base schema forbidding extra/unexpected model- or client-injected fields."""
+
+    model_config = ConfigDict(extra="forbid")
+
+
+class PageContext(StrictSupportModel):
+    """Safe allowlisted page metadata sent from the frontend widget."""
+
+    route: str = Field(default="/", min_length=1, max_length=120)
+    page_title: str = Field(default="LokSuno", min_length=1, max_length=120)
+    help_topic: str | None = Field(default=None, max_length=64)
+
+
+class CitationItem(StrictSupportModel):
+    """Provenance citation attached to grounded support answers."""
+
+    document_id: str = Field(..., min_length=1, max_length=100)
+    title: str = Field(..., min_length=1, max_length=200)
+    citation_label: str = Field(..., min_length=1, max_length=200)
+    source_origin: Literal["loksuno_application", "external_government_procedure"]
+    source_url_or_route: str = Field(..., min_length=1, max_length=200)
+
+
+class SuggestedAction(StrictSupportModel):
+    """Server-resolved navigation action from APPROVED_NAVIGATION_REGISTRY."""
+
+    topic_id: str = Field(..., min_length=1, max_length=64)
+    label: str = Field(..., min_length=1, max_length=120)
+    route: str = Field(..., min_length=1, max_length=120)
+
+
+class SupportErrorEnvelope(StrictSupportModel):
+    """Standard A00 error envelope safe for citizen display."""
+
+    error_code: str
+    http_status: int
+    retryable: bool
+    user_message: str
+    fallback_actions: list[SuggestedAction] = Field(default_factory=list)
+    trace_id: str
+
+
+class ToolExecutionSummary(StrictSupportModel):
+    """Safe audit summary of a single tool invocation."""
+
+    tool_name: str
+    status: Literal[
+        "succeeded", "unavailable", "validation_failed", "denied", "timed_out", "failed"
+    ]
+    error_code: str | None = None
+    duration_ms: int = Field(default=0, ge=0)
+
+
+class CreateSupportSessionRequest(StrictSupportModel):
+    """Payload to start a new citizen or anonymous support session."""
+
+    preferred_language: SupportedLocale = "en"
+    voice_mode: bool = False
+    page_context: PageContext | None = None
+
+
+class SupportSessionResponse(StrictSupportModel):
+    """Public session descriptor returned on creation or resume."""
+
+    session_id: uuid.UUID
+    owner_type: SessionOwnerType
+    status: SessionStatus
+    preferred_language: SupportedLocale
+    expires_at: datetime
+    anonymous_session_token: str | None = None
+    messages: list[SupportMessageRecord] = Field(default_factory=list)
+
+
+class SendSupportMessageRequest(StrictSupportModel):
+    """Citizen message payload (bounded at 4,000 characters)."""
+
+    content: str = Field(..., min_length=1, max_length=4000)
+    language_hint: SupportedLocale | None = None
+    page_context: PageContext | None = None
+
+    @field_validator("content")
+    @classmethod
+    def _reject_blank_content(cls, value: str) -> str:
+        stripped = value.strip()
+        if not stripped:
+            raise ValueError("Message content cannot be blank.")
+        return stripped
+
+
+class SupportMessageRecord(StrictSupportModel):
+    """Stored bounded message turn."""
+
+    message_id: uuid.UUID
+    session_id: uuid.UUID
+    turn_index: int = Field(..., ge=0)
+    role: MessageRole
+    content: str
+    language: SupportedLocale
+    intent: str | None = None
+    citations: list[CitationItem] = Field(default_factory=list)
+    tool_calls_summary: list[ToolExecutionSummary] = Field(default_factory=list)
+    created_at: datetime
+
+
+class SupportMessageResponse(StrictSupportModel):
+    """Structured response returned by POST /ai/support/sessions/{session_id}/messages."""
+
+    message_id: uuid.UUID
+    session_id: uuid.UUID
+    intent: str
+    confidence_band: ConfidenceBand
+    clarification_needed: bool
+    reply: str
+    language: SupportedLocale
+    citations: list[CitationItem] = Field(default_factory=list)
+    suggested_actions: list[SuggestedAction] = Field(default_factory=list)
+    tool_executions: list[ToolExecutionSummary] = Field(default_factory=list)
+    emergency_bypass_triggered: bool = False
+    handoff_recommended: bool = False
+    trace_id: str
+    error: SupportErrorEnvelope | None = None
+
+
+class SupportFeedbackRequest(StrictSupportModel):
+    """Citizen helpfulness feedback payload (A09)."""
+
+    session_id: uuid.UUID
+    message_id: uuid.UUID | None = None
+    helpful: bool
+    reason_code: str | None = Field(default=None, max_length=64)
+
+
+class SupportFeedbackResponse(StrictSupportModel):
+    """Confirmation of recorded support feedback."""
+
+    recorded: bool
+    event_id: uuid.UUID
+    trace_id: str
+
+
+class ConversationState(StrictSupportModel):
+    """Bounded, non-PII structured state retained across session turns."""
+
+    active_intent: str | None = None
+    clarification_pending: bool = False
+    clarification_attempts: int = Field(default=0, ge=0, le=5)
+    preferred_language: SupportedLocale = "en"
+    active_grievance_ref: str | None = Field(default=None, max_length=32)
+
+
+class ConversationContextWindow(StrictSupportModel):
+    """Bounded context passed to SupportLLMProvider."""
+
+    messages: list[dict[str, str]]
+    estimated_tokens: int
+    truncated_turns: int
+    state: ConversationState
+
+
+class SupportSessionRecord(StrictSupportModel):
+    """Internal server representation of a support session."""
+
+    session_id: uuid.UUID
+    owner_user_id: uuid.UUID | None = None
+    anon_token_hash: str | None = None
+    owner_type: SessionOwnerType
+    status: SessionStatus = "ACTIVE"
+    preferred_language: SupportedLocale = "en"
+    conversation_state: ConversationState = Field(default_factory=ConversationState)
+    messages: list[SupportMessageRecord] = Field(default_factory=list)
+    last_activity_at: datetime
+    expires_at: datetime
+    created_at: datetime
+    updated_at: datetime
+
+
+class TelemetryEvent(StrictSupportModel):
+    """A00/A09 non-PII telemetry event envelope (domain standardized to citizen_support)."""
+
+    event_id: uuid.UUID
+    domain: Literal["citizen_support"] = "citizen_support"
+    event_type: str
+    timestamp: datetime
+    outcome: Literal["success", "unresolved", "failed", "cancelled", "blocked"]
+    trace_id: str
+    safe_dimensions: dict[str, Any] = Field(default_factory=dict)
