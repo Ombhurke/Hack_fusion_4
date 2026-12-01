@@ -11,10 +11,15 @@ from app.core.config import Settings, get_settings
 from app.features.ai_support.config import AiSupportSettings, get_ai_support_settings
 from app.features.ai_support.memory import BoundedMemoryManager
 from app.features.ai_support.orchestrator import CitizenSupportOrchestrator, SupportRateLimiter
+from app.features.ai_support.postgres_sessions import (
+    PostgresSupportSessionRepository,
+    is_postgres_support_schema_ready,
+)
 from app.features.ai_support.provider import SupportLLMProvider, create_support_provider
 from app.features.ai_support.session_manager import (
     InMemorySupportSessionRepository,
     SupportSessionManager,
+    SupportSessionRepository,
 )
 from app.features.ai_support.speech import (
     AiSpeechSettings,
@@ -40,7 +45,10 @@ def get_optional_citizen(
 
 
 @lru_cache(maxsize=1)
-def get_support_session_repository() -> InMemorySupportSessionRepository:
+def get_support_session_repository() -> SupportSessionRepository:
+    core_settings = get_settings()
+    if core_settings.database_url and is_postgres_support_schema_ready(core_settings):
+        return PostgresSupportSessionRepository(core_settings.database_url)
     return InMemorySupportSessionRepository()
 
 
@@ -77,7 +85,7 @@ def get_support_speech_provider(
 
 def get_support_session_manager(
     ai_settings: AiSupportSettings = Depends(get_ai_support_settings),
-    repo: InMemorySupportSessionRepository = Depends(get_support_session_repository),
+    repo: SupportSessionRepository = Depends(get_support_session_repository),
 ) -> SupportSessionManager:
     return SupportSessionManager(repo, ai_settings)
 

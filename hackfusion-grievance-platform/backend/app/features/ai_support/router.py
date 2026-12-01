@@ -20,7 +20,9 @@ from app.core.auth import AuthenticatedCitizen
 from app.features.ai_support.dependencies import (
     get_optional_citizen,
     get_support_orchestrator,
+    get_support_provider,
     get_support_session_manager,
+    get_support_session_repository,
     get_support_speech_provider,
     get_support_telemetry,
 )
@@ -30,6 +32,7 @@ from app.features.ai_support.errors import (
     build_safe_error_envelope,
 )
 from app.features.ai_support.orchestrator import CitizenSupportOrchestrator
+from app.features.ai_support.postgres_sessions import PostgresSupportSessionRepository
 from app.features.ai_support.schemas import (
     CreateSupportSessionRequest,
     SendSupportMessageRequest,
@@ -49,6 +52,29 @@ from app.features.ai_support.speech import (
 from app.features.ai_support.telemetry import InMemoryTelemetryEmitter
 
 router = APIRouter(prefix="/ai/support", tags=["ai-support"])
+
+
+@router.get("/health", summary="Safe non-secret Citizen Support AI health diagnostics")
+def get_support_health(
+    provider=Depends(get_support_provider),
+    repo=Depends(get_support_session_repository),
+) -> dict[str, object]:
+    speech_cfg = get_ai_speech_settings()
+    provider_health = (
+        provider.health_snapshot()
+        if hasattr(provider, "health_snapshot")
+        else {"provider": type(provider).__name__}
+    )
+    return {
+        "status": "ok",
+        "persistence_backend": (
+            "postgres"
+            if isinstance(repo, PostgresSupportSessionRepository)
+            else "in_memory_dev_fallback"
+        ),
+        "provider_health": provider_health,
+        "speech_status": "ready" if speech_cfg.is_live_ready else "pending_activation",
+    }
 
 
 def _raise_http_for_runtime_error(exc: SupportRuntimeError, trace_id: str) -> HTTPException:
