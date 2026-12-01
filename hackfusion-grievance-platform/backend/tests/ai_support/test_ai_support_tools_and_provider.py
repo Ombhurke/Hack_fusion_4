@@ -99,14 +99,26 @@ async def test_unimplemented_a02_a03_a06_tools_return_honest_unavailable_and_enf
     assert res_a03_anon.summary.status == "denied"
     assert res_a03_anon.summary.error_code == SupportErrorCode.AUTH_REQUIRED.value
 
-    # Authenticated A03 returns honest TOOL_UNAVAILABLE until A03 module connects handler
-    res_a03_auth = await registry.execute_tool(
+    # Authenticated A03 executes cleanly against gateway (without DATABASE_URL returns empty/safe)
+    class _EmptyGateway:
+        def list_grievances(self, citizen, *, status_filter="all"):
+            return []
+
+        def get_grievance_detail(self, citizen, tracking_ref):
+            return None
+
+        def list_notifications(self, citizen, *, limit=10):
+            return []
+
+    auth_registry = SupportToolRegistry(personal_gateway=_EmptyGateway())
+    res_a03_auth = await auth_registry.execute_tool(
         "personal_grievance_lookup",
         {"lookup_mode": "list_recent"},
         auth_ctx,
     )
-    assert res_a03_auth.summary.status == "unavailable"
-    assert res_a03_auth.summary.error_code == SupportErrorCode.TOOL_UNAVAILABLE.value
+    assert res_a03_auth.summary.status == "succeeded"
+    assert res_a03_auth.data is not None
+    assert res_a03_auth.data["total_matching"] == 0
 
     # A02 knowledge_search is enabled and returns real grounded citations
     res_a02 = await registry.execute_tool(

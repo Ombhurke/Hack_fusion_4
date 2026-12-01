@@ -10,6 +10,11 @@ from typing import Any
 
 from app.features.ai_support.errors import SupportErrorCode, SupportRuntimeError
 from app.features.ai_support.knowledge_rag import SupportKnowledgeStore
+from app.features.ai_support.personal_tools import (
+    CitizenServicePersonalGrievanceGateway,
+    PersonalGrievanceGateway,
+    execute_personal_grievance_query,
+)
 from app.features.ai_support.schemas import ToolExecutionSummary
 from app.features.ai_support.tool_validation import (
     APPROVED_NAVIGATION_REGISTRY,
@@ -175,10 +180,16 @@ class SupportToolRegistry:
         specs: dict[str, ToolSpec] | None = None,
         *,
         knowledge_store: SupportKnowledgeStore | None = None,
+        personal_gateway: PersonalGrievanceGateway | None = None,
     ) -> None:
         self._knowledge_store = knowledge_store or SupportKnowledgeStore()
+        self._personal_gateway = personal_gateway or CitizenServicePersonalGrievanceGateway()
         self._specs: dict[str, ToolSpec] = dict(
-            specs or build_default_tool_specs(knowledge_store=self._knowledge_store)
+            specs
+            or build_default_tool_specs(
+                knowledge_store=self._knowledge_store,
+                personal_gateway=self._personal_gateway,
+            )
         )
         self._idempotency_cache: dict[tuple[str, str], dict[str, Any]] = {}
 
@@ -371,12 +382,35 @@ def _make_knowledge_search_handler(store: SupportKnowledgeStore) -> ToolHandler:
     return _handle_knowledge_search
 
 
+def _make_personal_grievance_handler(gateway: PersonalGrievanceGateway) -> ToolHandler:
+    async def _handle_personal_grievance_lookup(
+        args: StrictToolModel,
+        ctx: ToolExecutionContext,
+    ) -> dict[str, Any]:
+        assert isinstance(args, PersonalGrievanceLookupInput)
+        if ctx.citizen is None:
+            raise SupportRuntimeError(
+                SupportErrorCode.AUTH_REQUIRED,
+                locale=ctx.preferred_language,
+            )
+        return execute_personal_grievance_query(
+            gateway,
+            ctx.citizen,
+            args,
+            locale=ctx.preferred_language,
+        )
+
+    return _handle_personal_grievance_lookup
+
+
 def build_default_tool_specs(
     *,
     knowledge_store: SupportKnowledgeStore | None = None,
+    personal_gateway: PersonalGrievanceGateway | None = None,
 ) -> dict[str, ToolSpec]:
-    """Create the A00 allow-listed tool specs (A03/A06 remain disabled until implemented)."""
+    """Create the A00 allow-listed tool specs (A06 remains disabled until implemented)."""
     store = knowledge_store or SupportKnowledgeStore()
+    gateway = personal_gateway or CitizenServicePersonalGrievanceGateway()
     return {
         "knowledge_search": ToolSpec(
             name="knowledge_search",
@@ -399,8 +433,8 @@ def build_default_tool_specs(
             idempotent=True,
             timeout_seconds=3.0,
             max_retries=1,
-            enabled=False,
-            handler=None,
+            enabled=True,
+            handler=_make_personal_grievance_handler(gateway),
         ),
         "grievance_status_explanation": ToolSpec(
             name="grievance_status_explanation",

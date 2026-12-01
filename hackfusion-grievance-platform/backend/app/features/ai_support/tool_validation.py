@@ -130,14 +130,26 @@ class KnowledgeSearchInput(StrictToolModel):
 class PersonalGrievanceLookupInput(StrictToolModel):
     lookup_mode: str = Field(
         default="list_recent",
-        pattern=r"^(summary_counts|list_recent|by_reference)$",
+        pattern=r"^(summary_counts|list_recent|latest|by_reference|filtered)$",
     )
     tracking_ref: str | None = Field(default=None, pattern=r"^[A-Z0-9-]{4,32}$")
     status_filter: str = Field(
         default="all",
         pattern=r"^(all|under_review|in_progress|resolved|closed)$",
     )
+    canonical_status: str | None = Field(
+        default=None,
+        pattern=(
+            r"^(DRAFT|SUBMITTED|TRIAGE_PENDING|NEEDS_CLARIFICATION|ASSIGNED|"
+            r"IN_PROGRESS|RESOLUTION_PENDING_REVIEW|RESOLVED|REOPENED|CLOSED)$"
+        ),
+    )
+    category_name: str | None = Field(default=None, min_length=2, max_length=100)
+    department_name: str | None = Field(default=None, min_length=2, max_length=120)
+    date_from: str | None = Field(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$")
+    date_to: str | None = Field(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$")
     include_notifications: bool = True
+    include_status_history: bool = True
     limit: int = Field(default=5, ge=1, le=10)
 
 

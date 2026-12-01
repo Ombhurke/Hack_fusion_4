@@ -26,6 +26,7 @@ from app.features.ai_support.guardrails import (
 )
 from app.features.ai_support.intent import is_tool_allowed_for_intent, resolve_intent
 from app.features.ai_support.memory import BoundedMemoryManager
+from app.features.ai_support.personal_tools import format_personal_grievance_card
 from app.features.ai_support.provider import (
     SupportLLMProvider,
     SupportLLMRequest,
@@ -219,10 +220,15 @@ class CitizenSupportOrchestrator:
                 trace_id=trace_id,
             )
 
-        # 4. Load bounded conversation context
+        # 4. Load bounded conversation context (redact personal data for unpaid cloud LLMs)
+        redact_cloud = (
+            self._settings.provider in {"gemini", "openai_compatible"}
+            and not self._settings.allow_personal_data_to_cloud_llm
+        )
         context_window = self._memory.build_context_window(
             session.messages,
             session.conversation_state,
+            redact_personal_turns=redact_cloud,
         )
 
         # 5. Invoke configured SupportLLMProvider
@@ -434,11 +440,20 @@ class CitizenSupportOrchestrator:
             tool_calls_summary=tool_summaries,
             created_at=datetime.now(UTC),
         )
+        active_ref: str | None = None
+        for output in tool_outputs:
+            g_list = output.get("grievances")
+            if isinstance(g_list, list) and len(g_list) == 1 and isinstance(g_list[0], dict):
+                ref = g_list[0].get("tracking_ref")
+                if isinstance(ref, str):
+                    active_ref = ref
+
         next_state = self._memory.update_state(
             session.conversation_state,
             intent=intent_def.intent_id,
             clarification_needed=llm_response.clarification_needed,
             language=llm_response.language,
+            active_grievance_ref=active_ref,
         )
         self._sessions.append_turn_messages(
             session,
@@ -505,6 +520,10 @@ class CitizenSupportOrchestrator:
                     trace_id="tool_unavail",
                     locale=locale,
                 ).user_message
+
+        for output in tool_outputs:
+            if "grievances" in output and "total_matching" in output:
+                return format_personal_grievance_card(output, locale=locale)
 
         if tool_outputs and "steps" in tool_outputs[0]:
             steps = tool_outputs[0]["steps"]

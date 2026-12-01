@@ -30,6 +30,8 @@ class BoundedMemoryManager:
         self,
         messages: list[SupportMessageRecord],
         state: ConversationState,
+        *,
+        redact_personal_turns: bool = False,
     ) -> ConversationContextWindow:
         """Select the most recent turns fitting within both turn and token bounds."""
         recent_slice = messages[-self.max_turns :]
@@ -38,16 +40,23 @@ class BoundedMemoryManager:
 
         for msg in reversed(recent_slice):
             role = "user" if msg.role == "citizen" else "assistant"
-            msg_tokens = estimate_tokens(msg.content) + 4
+            content = msg.content
+            if redact_personal_turns and role == "assistant":
+                used_personal = any(
+                    t.tool_name == "personal_grievance_lookup" for t in msg.tool_calls_summary
+                )
+                if used_personal or msg.intent == "support.personal_grievance_status":
+                    content = "[PERSONAL_GRIEVANCE_SUMMARY_REDACTED]"
+            msg_tokens = estimate_tokens(content) + 4
             if selected and (total_tokens + msg_tokens > self.max_tokens):
                 break
             if not selected and msg_tokens > self.max_tokens:
                 # Truncate oversized single message safely to fit budget
                 char_budget = max(100, (self.max_tokens - 4) * 4)
-                selected.append({"role": role, "content": msg.content[:char_budget]})
+                selected.append({"role": role, "content": content[:char_budget]})
                 total_tokens += self.max_tokens
                 break
-            selected.append({"role": role, "content": msg.content})
+            selected.append({"role": role, "content": content})
             total_tokens += msg_tokens
 
         selected.reverse()
