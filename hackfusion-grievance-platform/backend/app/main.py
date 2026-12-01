@@ -24,6 +24,7 @@ from app.core.config import Settings, get_settings
 from app.features.access_hierarchy.router import router as access_hierarchy_router
 from app.features.activity_timeline.router import router as activity_timeline_router
 from app.features.ai_case.router import router as ai_case_router
+from app.features.ai_support.router import router as ai_support_router
 from app.features.assignments.router import router as assignments_router
 from app.features.audit.router import router as audit_router
 from app.features.bulk_assignment.router import router as bulk_assignment_router
@@ -63,7 +64,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         allow_origins=app_settings.cors_origins,
         allow_credentials=True,
         allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
-        allow_headers=["Authorization", "Content-Type", "X-Request-ID"],
+        allow_headers=[
+            "Authorization",
+            "Content-Type",
+            "X-Request-ID",
+            "X-Support-Session-Token",
+        ],
         expose_headers=["Content-Disposition"],
     )
 
@@ -106,6 +112,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     application.include_router(open311_router, prefix="/api/v1")
     application.include_router(ai_case_router, prefix="/api/v1")
     application.include_router(admin_router, prefix="/api/v1")
+    application.include_router(ai_support_router, prefix="/api/v1")
 
     return application
 

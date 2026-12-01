@@ -1,0 +1,915 @@
+"""Allow-listed Citizen Support tool registry and controlled executor (A00/A01)."""
+
+from __future__ import annotations
+
+import asyncio
+import time
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
+from typing import Any
+
+from app.features.ai_support.errors import SupportErrorCode, SupportRuntimeError
+from app.features.ai_support.guidance_planner import (
+    score_and_find_elements,
+    search_application_features,
+)
+from app.features.ai_support.handoff import (
+    HandoffTicketRecord,
+    HandoffTicketRepository,
+    InMemoryHandoffTicketRepository,
+)
+from app.features.ai_support.knowledge_rag import SupportKnowledgeStore
+from app.features.ai_support.personal_tools import (
+    CitizenServicePersonalGrievanceGateway,
+    PersonalGrievanceGateway,
+    execute_personal_grievance_query,
+)
+from app.features.ai_support.schemas import DynamicGuideAction, ToolExecutionSummary
+from app.features.ai_support.tool_validation import (
+    APPROVED_NAVIGATION_REGISTRY,
+    ApplicationHelpInput,
+    CallbackRequestInput,
+    ClearHighlightInput,
+    FindElementInput,
+    GetCurrentPageInput,
+    GetPageElementsInput,
+    GetWorkflowStateInput,
+    GrievanceStatusExplanationInput,
+    HighlightElementInput,
+    HumanHandoffInput,
+    InspectElementInput,
+    KnowledgeSearchInput,
+    LanguageSelectionInput,
+    PersonalGrievanceLookupInput,
+    ScrollToElementInput,
+    SearchApplicationInput,
+    StopGuidanceInput,
+    StrictToolModel,
+    ToolExecutionContext,
+    WaitForUserActionInput,
+    resolve_approved_navigation_action,
+    validate_tool_arguments,
+)
+
+ToolHandler = Callable[[StrictToolModel, ToolExecutionContext], Awaitable[dict[str, Any]]]
+
+
+@dataclass(frozen=True)
+class ToolSpec:
+    """Declarative specification for a registered allow-listed tool."""
+
+    name: str
+    description: str
+    input_schema: type[StrictToolModel]
+    requires_auth: bool
+    read_only: bool
+    idempotent: bool
+    timeout_seconds: float
+    max_retries: int
+    enabled: bool = True
+    handler: ToolHandler | None = None
+
+
+@dataclass(frozen=True)
+class ToolCallResult:
+    """Validated result of executing (or rejecting) a single tool call."""
+
+    summary: ToolExecutionSummary
+    data: dict[str, Any] | None = None
+
+
+_STATUS_DESCRIPTIONS: dict[str, tuple[str, str, bool]] = {
+    "DRAFT": (
+        "Draft saved locally or incomplete and not yet submitted.",
+        "Review and submit the grievance form.",
+        True,
+    ),
+    "SUBMITTED": (
+        "Your grievance has been submitted and awaits initial triage.",
+        "Department triage will assign it shortly.",
+        False,
+    ),
+    "TRIAGE_PENDING": (
+        "Your grievance is queued for department routing verification.",
+        "No action needed from you right now.",
+        False,
+    ),
+    "NEEDS_CLARIFICATION": (
+        "The responsible department requested additional details or clarification.",
+        "Open your grievance details and reply in the communication thread.",
+        True,
+    ),
+    "ASSIGNED": (
+        "Your grievance has been assigned to a department officer.",
+        "Field review or action will begin shortly.",
+        False,
+    ),
+    "IN_PROGRESS": (
+        "The assigned department is actively working on resolving your grievance.",
+        "Track updates in My Grievances.",
+        False,
+    ),
+    "RESOLUTION_PENDING_REVIEW": (
+        "Proposed resolution is awaiting supervisor verification.",
+        "Final status update will be posted after review.",
+        False,
+    ),
+    "RESOLVED": (
+        "The grievance has been marked resolved.",
+        "You can submit satisfaction feedback or request a dispute review if unresolved.",
+        True,
+    ),
+    "REOPENED": (
+        "The grievance was reopened for further review.",
+        "The department is reviewing the reopened case.",
+        False,
+    ),
+    "CLOSED": (
+        "The grievance lifecycle is closed.",
+        "You may download the PDF receipt for your records.",
+        False,
+    ),
+}
+
+
+async def _handle_application_help(
+    args: StrictToolModel,
+    ctx: ToolExecutionContext,
+) -> dict[str, Any]:
+    assert isinstance(args, ApplicationHelpInput)
+    action = resolve_approved_navigation_action(args.topic_id, locale=ctx.preferred_language)
+    entry = APPROVED_NAVIGATION_REGISTRY[args.topic_id]
+    requires_sign_in = bool(entry["requires_sign_in"])
+    steps = [
+        f"Navigate to {action.route} ({action.label}).",
+    ]
+    if requires_sign_in and not ctx.is_authenticated:
+        steps.insert(0, "Sign in via /login using your email Magic Link.")
+    return {
+        "topic_id": args.topic_id,
+        "title": action.label,
+        "steps": steps,
+        "target_route": action.route,
+        "requires_sign_in": requires_sign_in,
+        "user_signed_in": ctx.is_authenticated,
+    }
+
+
+async def _handle_grievance_status_explanation(
+    args: StrictToolModel,
+    ctx: ToolExecutionContext,
+) -> dict[str, Any]:
+    assert isinstance(args, GrievanceStatusExplanationInput)
+    if args.tracking_ref and not ctx.is_authenticated:
+        raise SupportRuntimeError(
+            SupportErrorCode.AUTH_REQUIRED,
+            locale=ctx.preferred_language,
+        )
+    meaning, next_step, action_req = _STATUS_DESCRIPTIONS[args.canonical_status]
+    route = "/?view=my_grievances" if ctx.is_authenticated else "/track"
+    return {
+        "canonical_status": args.canonical_status,
+        "localized_label": args.canonical_status.replace("_", " ").title(),
+        "meaning": meaning,
+        "next_expected_step": next_step,
+        "citizen_action_required": action_req,
+        "recommended_route": route,
+    }
+
+
+async def _handle_language_selection(
+    args: StrictToolModel,
+    ctx: ToolExecutionContext,
+) -> dict[str, Any]:
+    assert isinstance(args, LanguageSelectionInput)
+    code = args.language_code.strip().lower()
+    native_codes = {"en", "hi", "mr"}
+    persisted = bool(args.persist_to_profile and ctx.is_authenticated and code in native_codes)
+    return {
+        "applied_language": code,
+        "is_native": code in native_codes,
+        "persisted_to_profile": persisted,
+    }
+
+
+class SupportToolRegistry:
+    """Explicit allow-listed tool registry preventing arbitrary execution."""
+
+    def __init__(
+        self,
+        specs: dict[str, ToolSpec] | None = None,
+        *,
+        knowledge_store: SupportKnowledgeStore | None = None,
+        personal_gateway: PersonalGrievanceGateway | None = None,
+        handoff_repo: HandoffTicketRepository | None = None,
+    ) -> None:
+        self._knowledge_store = knowledge_store or SupportKnowledgeStore()
+        self._personal_gateway = personal_gateway or CitizenServicePersonalGrievanceGateway()
+        self._handoff_repo = handoff_repo or InMemoryHandoffTicketRepository()
+        self._specs: dict[str, ToolSpec] = dict(
+            specs
+            or build_default_tool_specs(
+                knowledge_store=self._knowledge_store,
+                personal_gateway=self._personal_gateway,
+                handoff_repo=self._handoff_repo,
+            )
+        )
+        self._idempotency_cache: dict[tuple[str, str], dict[str, Any]] = {}
+
+    def register_handler(
+        self,
+        tool_name: str,
+        handler: ToolHandler,
+        *,
+        enabled: bool = True,
+    ) -> None:
+        """Attach a future A02/A03/A06 module handler without altering orchestrator code."""
+        spec = self._specs.get(tool_name)
+        if spec is None:
+            raise ValueError(f"Unknown tool '{tool_name}' cannot be registered.")
+        self._specs[tool_name] = ToolSpec(
+            name=spec.name,
+            description=spec.description,
+            input_schema=spec.input_schema,
+            requires_auth=spec.requires_auth,
+            read_only=spec.read_only,
+            idempotent=spec.idempotent,
+            timeout_seconds=spec.timeout_seconds,
+            max_retries=spec.max_retries,
+            enabled=enabled,
+            handler=handler,
+        )
+
+    def describe_available_tools(self) -> list[dict[str, Any]]:
+        """Return safe tool metadata for LLM structured planning."""
+        return [
+            {
+                "name": s.name,
+                "description": s.description,
+                "enabled": s.enabled,
+                "requires_auth": s.requires_auth,
+                "read_only": s.read_only,
+            }
+            for s in self._specs.values()
+        ]
+
+    async def execute_tool(
+        self,
+        tool_name: str,
+        raw_arguments: dict[str, Any],
+        ctx: ToolExecutionContext,
+    ) -> ToolCallResult:
+        """Validate, authorize, and execute an allow-listed tool with timeout & idempotency."""
+        started = time.perf_counter()
+        spec = self._specs.get(tool_name)
+        if spec is None:
+            return ToolCallResult(
+                summary=ToolExecutionSummary(
+                    tool_name=tool_name,
+                    status="validation_failed",
+                    error_code=SupportErrorCode.TOOL_VALIDATION_FAILED.value,
+                    duration_ms=0,
+                )
+            )
+
+        if spec.requires_auth and not ctx.is_authenticated:
+            return ToolCallResult(
+                summary=ToolExecutionSummary(
+                    tool_name=tool_name,
+                    status="denied",
+                    error_code=SupportErrorCode.AUTH_REQUIRED.value,
+                    duration_ms=0,
+                )
+            )
+
+        try:
+            validated_args = validate_tool_arguments(
+                spec.input_schema,
+                raw_arguments,
+                locale=ctx.preferred_language,
+            )
+        except SupportRuntimeError as exc:
+            return ToolCallResult(
+                summary=ToolExecutionSummary(
+                    tool_name=tool_name,
+                    status="validation_failed",
+                    error_code=exc.code.value,
+                    duration_ms=int((time.perf_counter() - started) * 1000),
+                )
+            )
+
+        if not spec.enabled or spec.handler is None:
+            return ToolCallResult(
+                summary=ToolExecutionSummary(
+                    tool_name=tool_name,
+                    status="unavailable",
+                    error_code=SupportErrorCode.TOOL_UNAVAILABLE.value,
+                    duration_ms=int((time.perf_counter() - started) * 1000),
+                )
+            )
+
+        idem_key = getattr(validated_args, "idempotency_key", None)
+        cache_key = (f"{ctx.session_id}:{tool_name}", str(idem_key)) if idem_key else None
+        if cache_key and cache_key in self._idempotency_cache:
+            return ToolCallResult(
+                summary=ToolExecutionSummary(
+                    tool_name=tool_name,
+                    status="succeeded",
+                    duration_ms=0,
+                ),
+                data=self._idempotency_cache[cache_key],
+            )
+
+        attempts = (spec.max_retries + 1) if spec.idempotent else 1
+        last_code = SupportErrorCode.TOOL_TIMEOUT
+        for _ in range(attempts):
+            try:
+                result = await asyncio.wait_for(
+                    spec.handler(validated_args, ctx),
+                    timeout=spec.timeout_seconds,
+                )
+                if cache_key:
+                    self._idempotency_cache[cache_key] = result
+                return ToolCallResult(
+                    summary=ToolExecutionSummary(
+                        tool_name=tool_name,
+                        status="succeeded",
+                        duration_ms=int((time.perf_counter() - started) * 1000),
+                    ),
+                    data=result,
+                )
+            except TimeoutError:
+                last_code = SupportErrorCode.TOOL_TIMEOUT
+            except SupportRuntimeError as exc:
+                if exc.code == SupportErrorCode.AUTH_REQUIRED:
+                    err_status = "denied"
+                elif exc.code in {
+                    SupportErrorCode.INVALID_NAVIGATION_TOPIC,
+                    SupportErrorCode.TOOL_VALIDATION_FAILED,
+                    SupportErrorCode.UNEXPECTED_AUTH_PARAMETER,
+                }:
+                    err_status = "validation_failed"
+                else:
+                    err_status = "failed"
+                return ToolCallResult(
+                    summary=ToolExecutionSummary(
+                        tool_name=tool_name,
+                        status=err_status,
+                        error_code=exc.code.value,
+                        duration_ms=int((time.perf_counter() - started) * 1000),
+                    )
+                )
+            except Exception:
+                last_code = SupportErrorCode.INTERNAL_ERROR
+
+        return ToolCallResult(
+            summary=ToolExecutionSummary(
+                tool_name=tool_name,
+                status="timed_out" if last_code == SupportErrorCode.TOOL_TIMEOUT else "failed",
+                error_code=last_code.value,
+                duration_ms=int((time.perf_counter() - started) * 1000),
+            )
+        )
+
+
+def _make_knowledge_search_handler(store: SupportKnowledgeStore) -> ToolHandler:
+    async def _handle_knowledge_search(
+        args: StrictToolModel,
+        ctx: ToolExecutionContext,
+    ) -> dict[str, Any]:
+        assert isinstance(args, KnowledgeSearchInput)
+        result = await store.search(
+            args.query,
+            categories=args.categories or None,
+            locale=args.locale or ctx.preferred_language,
+            top_k=args.limit,
+        )
+        return {
+            "retrieval_mode": result.retrieval_mode,
+            "low_confidence": result.low_confidence,
+            "degraded_reason": result.degraded_reason,
+            "citations": [h.to_citation().model_dump(mode="json") for h in result.hits],
+            "snippets": [
+                {
+                    "source_id": h.chunk.doc_id,
+                    "title": h.chunk.title,
+                    "authority_rank": h.chunk.authority_rank,
+                    "version": h.chunk.version,
+                    "score": h.score,
+                    "content": h.chunk.content,
+                }
+                for h in result.hits
+            ],
+        }
+
+    return _handle_knowledge_search
+
+
+def _make_personal_grievance_handler(gateway: PersonalGrievanceGateway) -> ToolHandler:
+    async def _handle_personal_grievance_lookup(
+        args: StrictToolModel,
+        ctx: ToolExecutionContext,
+    ) -> dict[str, Any]:
+        assert isinstance(args, PersonalGrievanceLookupInput)
+        if ctx.citizen is None:
+            raise SupportRuntimeError(
+                SupportErrorCode.AUTH_REQUIRED,
+                locale=ctx.preferred_language,
+            )
+        return execute_personal_grievance_query(
+            gateway,
+            ctx.citizen,
+            args,
+            locale=ctx.preferred_language,
+        )
+
+    return _handle_personal_grievance_lookup
+
+
+def _make_handoff_handler(repo: HandoffTicketRepository) -> ToolHandler:
+    async def _handle_human_handoff(
+        args: StrictToolModel,
+        ctx: ToolExecutionContext,
+    ) -> dict[str, Any]:
+        import uuid as _uuid
+        from datetime import UTC, datetime
+
+        assert isinstance(args, HumanHandoffInput)
+        if not args.consent_to_share_summary:
+            raise SupportRuntimeError(
+                SupportErrorCode.TOOL_VALIDATION_FAILED,
+                "Explicit citizen consent is required before human handoff.",
+                locale=ctx.preferred_language,
+            )
+        existing = repo.get_by_idempotency(ctx.session_id, args.idempotency_key)
+        if existing is not None:
+            return {
+                "ticket_id": str(existing.ticket_id),
+                "status": existing.status,
+                "request_type": existing.request_type,
+            }
+        now = datetime.now(UTC)
+        ticket = HandoffTicketRecord(
+            ticket_id=_uuid.uuid4(),
+            session_id=ctx.session_id,
+            owner_user_id=ctx.citizen.user_id if ctx.citizen else None,
+            request_type="human_handoff",
+            status="QUEUED",
+            consent_to_share_summary=True,
+            summary=args.summary,
+            preferred_language=args.preferred_language,
+            idempotency_key=args.idempotency_key,
+            created_at=now,
+            updated_at=now,
+        )
+        repo.create(ticket)
+        return {
+            "ticket_id": str(ticket.ticket_id),
+            "status": ticket.status,
+            "request_type": ticket.request_type,
+        }
+
+    return _handle_human_handoff
+
+
+def _make_callback_handler(repo: HandoffTicketRepository) -> ToolHandler:
+    async def _handle_callback_request(
+        args: StrictToolModel,
+        ctx: ToolExecutionContext,
+    ) -> dict[str, Any]:
+        import uuid as _uuid
+        from datetime import UTC, datetime
+
+        assert isinstance(args, CallbackRequestInput)
+        if not args.consent_to_share_summary:
+            raise SupportRuntimeError(
+                SupportErrorCode.TOOL_VALIDATION_FAILED,
+                "Explicit citizen consent is required before callback scheduling.",
+                locale=ctx.preferred_language,
+            )
+        existing = repo.get_by_idempotency(ctx.session_id, args.idempotency_key)
+        if existing is not None:
+            return {
+                "ticket_id": str(existing.ticket_id),
+                "status": existing.status,
+                "request_type": existing.request_type,
+            }
+        now = datetime.now(UTC)
+        ticket = HandoffTicketRecord(
+            ticket_id=_uuid.uuid4(),
+            session_id=ctx.session_id,
+            owner_user_id=ctx.citizen.user_id if ctx.citizen else None,
+            request_type="callback_request",
+            status="CALLBACK_SCHEDULED",
+            consent_to_share_summary=True,
+            summary=args.topic_summary,
+            preferred_language=args.preferred_language,
+            preferred_time_window=args.preferred_time_window,
+            contact_hint=args.contact_phone_or_hint,
+            idempotency_key=args.idempotency_key,
+            created_at=now,
+            updated_at=now,
+        )
+        repo.create(ticket)
+        return {
+            "ticket_id": str(ticket.ticket_id),
+            "status": ticket.status,
+            "request_type": ticket.request_type,
+        }
+
+    return _handle_callback_request
+
+
+def build_default_tool_specs(
+    *,
+    knowledge_store: SupportKnowledgeStore | None = None,
+    personal_gateway: PersonalGrievanceGateway | None = None,
+    handoff_repo: HandoffTicketRepository | None = None,
+) -> dict[str, ToolSpec]:
+    """Create the A00 allow-listed tool specs (A01-A06 enabled)."""
+    store = knowledge_store or SupportKnowledgeStore()
+    gateway = personal_gateway or CitizenServicePersonalGrievanceGateway()
+    h_repo = handoff_repo or InMemoryHandoffTicketRepository()
+    return {
+        "knowledge_search": ToolSpec(
+            name="knowledge_search",
+            description="Search curated LokSuno guides, FAQs, categories, and policies (A02).",
+            input_schema=KnowledgeSearchInput,
+            requires_auth=False,
+            read_only=True,
+            idempotent=True,
+            timeout_seconds=3.0,
+            max_retries=1,
+            enabled=True,
+            handler=_make_knowledge_search_handler(store),
+        ),
+        "personal_grievance_lookup": ToolSpec(
+            name="personal_grievance_lookup",
+            description="Read-only lookup of signed-in citizen's own grievances (A03).",
+            input_schema=PersonalGrievanceLookupInput,
+            requires_auth=True,
+            read_only=True,
+            idempotent=True,
+            timeout_seconds=3.0,
+            max_retries=1,
+            enabled=True,
+            handler=_make_personal_grievance_handler(gateway),
+        ),
+        "grievance_status_explanation": ToolSpec(
+            name="grievance_status_explanation",
+            description="Explain canonical LokSuno grievance status and expected next steps.",
+            input_schema=GrievanceStatusExplanationInput,
+            requires_auth=False,
+            read_only=True,
+            idempotent=True,
+            timeout_seconds=2.5,
+            max_retries=1,
+            enabled=True,
+            handler=_handle_grievance_status_explanation,
+        ),
+        "application_help": ToolSpec(
+            name="application_help",
+            description="Provide verified route guidance from APPROVED_NAVIGATION_REGISTRY.",
+            input_schema=ApplicationHelpInput,
+            requires_auth=False,
+            read_only=True,
+            idempotent=True,
+            timeout_seconds=2.0,
+            max_retries=1,
+            enabled=True,
+            handler=_handle_application_help,
+        ),
+        "language_selection": ToolSpec(
+            name="language_selection",
+            description="Resolve or update preferred portal language.",
+            input_schema=LanguageSelectionInput,
+            requires_auth=False,
+            read_only=False,
+            idempotent=True,
+            timeout_seconds=2.0,
+            max_retries=0,
+            enabled=True,
+            handler=_handle_language_selection,
+        ),
+        "human_handoff_request": ToolSpec(
+            name="human_handoff_request",
+            description="Request human support handoff with explicit citizen consent (A06).",
+            input_schema=HumanHandoffInput,
+            requires_auth=False,
+            read_only=False,
+            idempotent=True,
+            timeout_seconds=4.0,
+            max_retries=0,
+            enabled=True,
+            handler=_make_handoff_handler(h_repo),
+        ),
+        "callback_request": ToolSpec(
+            name="callback_request",
+            description="Request asynchronous support callback with explicit consent (A06).",
+            input_schema=CallbackRequestInput,
+            requires_auth=False,
+            read_only=False,
+            idempotent=True,
+            timeout_seconds=4.0,
+            max_retries=0,
+            enabled=True,
+            handler=_make_callback_handler(h_repo),
+        ),
+        "get_current_page": ToolSpec(
+            name="get_current_page",
+            description="Return live observed route, title, workflow stage, and dialogs.",
+            input_schema=GetCurrentPageInput,
+            requires_auth=False,
+            read_only=True,
+            idempotent=True,
+            timeout_seconds=2.0,
+            max_retries=0,
+            enabled=True,
+            handler=_handle_get_current_page,
+        ),
+        "get_page_elements": ToolSpec(
+            name="get_page_elements",
+            description="List visible safe UI elements on the current rendered page.",
+            input_schema=GetPageElementsInput,
+            requires_auth=False,
+            read_only=True,
+            idempotent=True,
+            timeout_seconds=2.0,
+            max_retries=0,
+            enabled=True,
+            handler=_handle_get_page_elements,
+        ),
+        "search_application": ToolSpec(
+            name="search_application",
+            description="Search LokSuno features, routes, and controls across pages.",
+            input_schema=SearchApplicationInput,
+            requires_auth=False,
+            read_only=True,
+            idempotent=True,
+            timeout_seconds=2.0,
+            max_retries=0,
+            enabled=True,
+            handler=_handle_search_application,
+        ),
+        "find_element": ToolSpec(
+            name="find_element",
+            description="Find live page elements by label, purpose, position, tone, or state.",
+            input_schema=FindElementInput,
+            requires_auth=False,
+            read_only=True,
+            idempotent=True,
+            timeout_seconds=2.0,
+            max_retries=0,
+            enabled=True,
+            handler=_handle_find_element,
+        ),
+        "inspect_element": ToolSpec(
+            name="inspect_element",
+            description="Inspect semantic metadata and live state of a specific element_id.",
+            input_schema=InspectElementInput,
+            requires_auth=False,
+            read_only=True,
+            idempotent=True,
+            timeout_seconds=2.0,
+            max_retries=0,
+            enabled=True,
+            handler=_handle_inspect_element,
+        ),
+        "highlight_element": ToolSpec(
+            name="highlight_element",
+            description="Highlight a validated visible element_id with an explanatory tooltip.",
+            input_schema=HighlightElementInput,
+            requires_auth=False,
+            read_only=True,
+            idempotent=True,
+            timeout_seconds=2.0,
+            max_retries=0,
+            enabled=True,
+            handler=_handle_highlight_element,
+        ),
+        "scroll_to_element": ToolSpec(
+            name="scroll_to_element",
+            description="Scroll a validated element_id into view without auto-clicking it.",
+            input_schema=ScrollToElementInput,
+            requires_auth=False,
+            read_only=True,
+            idempotent=True,
+            timeout_seconds=2.0,
+            max_retries=0,
+            enabled=True,
+            handler=_handle_scroll_to_element,
+        ),
+        "get_workflow_state": ToolSpec(
+            name="get_workflow_state",
+            description="Inspect multi-turn guidance session state and completed milestones.",
+            input_schema=GetWorkflowStateInput,
+            requires_auth=False,
+            read_only=True,
+            idempotent=True,
+            timeout_seconds=2.0,
+            max_retries=0,
+            enabled=True,
+            handler=_handle_get_workflow_state,
+        ),
+        "wait_for_user_action": ToolSpec(
+            name="wait_for_user_action",
+            description="Pause guidance and wait for citizen interaction on a highlighted target.",
+            input_schema=WaitForUserActionInput,
+            requires_auth=False,
+            read_only=True,
+            idempotent=True,
+            timeout_seconds=2.0,
+            max_retries=0,
+            enabled=True,
+            handler=_handle_wait_for_user_action,
+        ),
+        "clear_highlight": ToolSpec(
+            name="clear_highlight",
+            description="Clear the active spotlight highlight.",
+            input_schema=ClearHighlightInput,
+            requires_auth=False,
+            read_only=True,
+            idempotent=True,
+            timeout_seconds=2.0,
+            max_retries=0,
+            enabled=True,
+            handler=_handle_clear_highlight,
+        ),
+        "stop_guidance": ToolSpec(
+            name="stop_guidance",
+            description="Stop the active interactive guidance session cleanly.",
+            input_schema=StopGuidanceInput,
+            requires_auth=False,
+            read_only=True,
+            idempotent=True,
+            timeout_seconds=2.0,
+            max_retries=0,
+            enabled=True,
+            handler=_handle_stop_guidance,
+        ),
+    }
+
+
+async def _handle_get_current_page(
+    _args: StrictToolModel,
+    ctx: ToolExecutionContext,
+) -> dict[str, Any]:
+    obs = ctx.page_observation
+    if obs is None:
+        return {"available": False, "route": "/", "page_title": "LokSuno"}
+    return {
+        "available": True,
+        "revision": obs.revision,
+        "route": obs.route,
+        "page_title": obs.page_title,
+        "workflow_stage": obs.workflow_stage,
+        "is_mobile": obs.viewport.is_mobile,
+        "open_dialogs": obs.open_dialogs,
+        "validation_messages": obs.validation_messages,
+    }
+
+
+async def _handle_get_page_elements(
+    args: StrictToolModel,
+    ctx: ToolExecutionContext,
+) -> dict[str, Any]:
+    assert isinstance(args, GetPageElementsInput)
+    obs = ctx.page_observation
+    if obs is None:
+        return {"elements": [], "count": 0}
+    items = [
+        el.model_dump(mode="json")
+        for el in obs.elements
+        if (not args.element_type or el.element_type == args.element_type)
+        and (not args.enabled_only or el.enabled)
+    ]
+    return {"elements": items, "count": len(items)}
+
+
+async def _handle_search_application(
+    args: StrictToolModel,
+    _ctx: ToolExecutionContext,
+) -> dict[str, Any]:
+    assert isinstance(args, SearchApplicationInput)
+    return {"features": search_application_features(args.query)}
+
+
+async def _handle_find_element(
+    args: StrictToolModel,
+    ctx: ToolExecutionContext,
+) -> dict[str, Any]:
+    assert isinstance(args, FindElementInput)
+    res = score_and_find_elements(
+        ctx.page_observation,
+        args.query,
+        element_type=args.element_type,
+        position_region=args.position_region,
+        tone_hint=args.tone_hint,
+        enabled_only=args.enabled_only,
+    )
+    return {
+        "ambiguous": res.ambiguous,
+        "matches": [m.model_dump(mode="json") for m in res.matches],
+    }
+
+
+async def _handle_inspect_element(
+    args: StrictToolModel,
+    ctx: ToolExecutionContext,
+) -> dict[str, Any]:
+    assert isinstance(args, InspectElementInput)
+    obs = ctx.page_observation
+    if obs is not None:
+        for el in obs.elements:
+            if el.element_id == args.element_id:
+                return {"found": True, "element": el.model_dump(mode="json")}
+    return {"found": False, "element_id": args.element_id}
+
+
+async def _handle_highlight_element(
+    args: StrictToolModel,
+    ctx: ToolExecutionContext,
+) -> dict[str, Any]:
+    assert isinstance(args, HighlightElementInput)
+    obs = ctx.page_observation
+    target_exists = obs is not None and any(el.element_id == args.element_id for el in obs.elements)
+    if not target_exists:
+        return {
+            "highlighted": False,
+            "reason": "Target element is not currently visible on the rendered page.",
+            "element_id": args.element_id,
+        }
+    action = DynamicGuideAction(
+        action="highlight_element",
+        target_id=args.element_id,
+        explanation=args.explanation,
+        expected_outcome=args.expected_outcome,
+        language=args.locale or ctx.preferred_language,
+    )
+    return {
+        "highlighted": True,
+        "dynamic_guide_action": action.model_dump(mode="json"),
+    }
+
+
+async def _handle_scroll_to_element(
+    args: StrictToolModel,
+    ctx: ToolExecutionContext,
+) -> dict[str, Any]:
+    assert isinstance(args, ScrollToElementInput)
+    action = DynamicGuideAction(
+        action="scroll_to_element",
+        target_id=args.element_id,
+        explanation=f"Scrolling to {args.element_id}.",
+        language=ctx.preferred_language,
+    )
+    return {"dynamic_guide_action": action.model_dump(mode="json")}
+
+
+async def _handle_get_workflow_state(
+    _args: StrictToolModel,
+    ctx: ToolExecutionContext,
+) -> dict[str, Any]:
+    if ctx.guidance_state is None:
+        return {"status": "IDLE"}
+    return ctx.guidance_state.model_dump(mode="json")
+
+
+async def _handle_wait_for_user_action(
+    args: StrictToolModel,
+    ctx: ToolExecutionContext,
+) -> dict[str, Any]:
+    assert isinstance(args, WaitForUserActionInput)
+    action = DynamicGuideAction(
+        action="wait_for_user",
+        target_id=args.element_id,
+        explanation=args.explanation,
+        expected_outcome=args.expected_outcome,
+        language=args.locale or ctx.preferred_language,
+    )
+    return {"dynamic_guide_action": action.model_dump(mode="json")}
+
+
+async def _handle_clear_highlight(
+    _args: StrictToolModel,
+    ctx: ToolExecutionContext,
+) -> dict[str, Any]:
+    action = DynamicGuideAction(
+        action="clear_highlight",
+        explanation="Cleared active highlight.",
+        language=ctx.preferred_language,
+    )
+    return {"dynamic_guide_action": action.model_dump(mode="json")}
+
+
+async def _handle_stop_guidance(
+    args: StrictToolModel,
+    ctx: ToolExecutionContext,
+) -> dict[str, Any]:
+    assert isinstance(args, StopGuidanceInput)
+    action = DynamicGuideAction(
+        action="stop",
+        explanation=args.reason or "Interactive guidance stopped.",
+        language=ctx.preferred_language,
+    )
+    return {"dynamic_guide_action": action.model_dump(mode="json")}

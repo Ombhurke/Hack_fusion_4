@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { AccessibilityProvider } from '../../accessibility/AccessibilityContext'
-import { CitizenAuthPanel } from '../../components/CitizenAuthPanel'
 import { LocaleProvider } from '../../i18n/LocaleContext'
 import { useLocale } from '../../i18n/localeContextState'
 import { PortalLayout } from '../../layouts/PortalLayout'
+import { CitizenLoginPage } from '../public/AuthPages'
 import {
   mapFriendlyAuthError,
   processAuthCallbackAndRestoreSession,
@@ -370,14 +370,18 @@ const CitizenPortalContent: React.FC<PortalBridgeCallbacks> = ({
   }
 
   if (!authSession?.isAuthenticated) {
-    return (
-      <CitizenAuthPanel
-        key={`auth-${domResetEpoch}`}
-        isVerifyingCallback={isVerifyingCallback}
-        callbackError={authCallbackError}
-        onClearAuthFeedback={() => setAuthCallbackError(null)}
-      />
-    )
+    if (isVerifyingCallback) {
+      return (
+        <div
+          role="status"
+          aria-live="polite"
+          className="min-h-screen flex items-center justify-center bg-[#f5f6f8] text-sm text-[#7b7f8a]"
+        >
+          Verifying sign-in...
+        </div>
+      )
+    }
+    return <CitizenLoginPage key={`auth-${domResetEpoch}`} />
   }
 
   if (profileLoading && !profile) {
