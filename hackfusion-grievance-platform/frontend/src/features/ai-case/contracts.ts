@@ -194,6 +194,28 @@ export interface SupervisorOperationsDashboard {
   combined_a_b_notice: string
 }
 
+export interface SlaFollowUpRecommendation {
+  grievance_id: string
+  trigger: string
+  authoritative_sla_due_at?: string | null
+  recommended_action: string
+  escalation_context_summary: string
+  idempotency_key: string
+  mutated_case_status: false
+}
+
+export interface CaseEvaluationReport {
+  total_scenarios: number
+  passed_scenarios: number
+  all_passed: boolean
+  results: Array<{
+    scenario_id: string
+    name: string
+    passed: boolean
+    detail: string
+  }>
+}
+
 export function requiresHumanReview(confidence: number, isSensitive = false): boolean {
   return isSensitive || confidence < HUMAN_REVIEW_CONFIDENCE_THRESHOLD
 }

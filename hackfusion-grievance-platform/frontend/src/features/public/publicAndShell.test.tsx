@@ -58,11 +58,11 @@ describe('LokSuno Public, Support, AI Shell & System States', () => {
     expect(screen.getByRole('heading', { name: /Accessibility Statement/i })).toBeInTheDocument()
   })
 
-  it('renders CitizenAssistantPage with honest not-connected state and Call 112 bypass', () => {
+  it('renders CitizenAssistantPage with live Case Intelligence AI controls and Call 112 bypass', () => {
     render(<CitizenAssistantPage initialVoiceMode={true} />)
     expect(screen.getByRole('heading', { name: /LokSuno Voice Assistant/i })).toBeInTheDocument()
-    expect(screen.getByText(/Service not connected/i)).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: /Send \(Pending AI\)/i })).toBeDisabled()
+    expect(screen.getByRole('button', { name: /Prepare AI Draft & Triage/i })).toBeDisabled()
+    expect(screen.getByRole('button', { name: /Start Voice Dictation/i })).toBeInTheDocument()
   })
 
   it('renders Loading, Empty, and HTTP Error system states with recovery actions', () => {

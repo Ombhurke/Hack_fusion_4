@@ -1,27 +1,221 @@
-import React, { useState } from 'react'
+import React, { useEffect, useId, useState } from 'react'
 import { AccessibilityProvider } from '../../accessibility/AccessibilityContext'
 import { EmergencyCallButton } from '../../components/EmergencyCallButton'
 import { HumanSupportQueueCard } from '../../components/SystemStates'
 import { WorkspaceShell } from '../../components/WorkspaceShell'
 import { LocaleProvider } from '../../i18n/LocaleContext'
 import { useLocale } from '../../i18n/localeContextState'
+import {
+  analyseCaseEvidence,
+  EvidenceAnalysisCard,
+  fetchCaseRuntimeHealth,
+  prepareCaseDraft,
+  recommendCaseTriage,
+  submitCaseDraftExplicitly,
+  transcribeVoiceIntake,
+  TriageRecommendationPanel,
+  updateCaseDraftField,
+  type CaseGrievanceDraftDTO,
+  type EvidenceAnalysisResult,
+  type TriageRecommendationResult,
+} from '../ai-case'
 import { buildStandaloneCitizenNav } from './citizenNav'
+
+interface SpeechRecognitionAlternative {
+  transcript: string
+}
+interface SpeechRecognitionResult {
+  0: SpeechRecognitionAlternative
+}
+interface SpeechRecognitionEvent {
+  results: ArrayLike<SpeechRecognitionResult>
+}
+interface BrowserSpeechRecognition {
+  lang: string
+  interimResults: boolean
+  onresult: ((event: SpeechRecognitionEvent) => void) | null
+  onerror: (() => void) | null
+  onend: (() => void) | null
+  start: () => void
+}
 
 const CitizenAssistantContent: React.FC<{ initialVoiceMode?: boolean }> = ({
   initialVoiceMode = false,
 }) => {
-  const { t } = useLocale()
+  const { t, nativeLanguage } = useLocale()
   const [voiceMode, setVoiceMode] = useState(initialVoiceMode)
   const [draftInput, setDraftInput] = useState('')
+  const [localityInput, setLocalityInput] = useState('')
   const [showHumanSupport, setShowHumanSupport] = useState(false)
+
+  const [runtimeOnline, setRuntimeOnline] = useState<boolean | null>(null)
+  const [runtimeProvider, setRuntimeProvider] = useState<string>('checking...')
+
+  const [evidenceAnalysis, setEvidenceAnalysis] = useState<EvidenceAnalysisResult | null>(null)
+  const [evidenceLoading, setEvidenceLoading] = useState(false)
+  const [evidenceError, setEvidenceError] = useState<string | null>(null)
+
+  const [draft, setDraft] = useState<CaseGrievanceDraftDTO | null>(null)
+  const [editedTitle, setEditedTitle] = useState('')
+  const [triage, setTriage] = useState<TriageRecommendationResult | null>(null)
+  const [isPreparing, setIsPreparing] = useState(false)
+  const [isListening, setIsListening] = useState(false)
+  const [submittedRef, setSubmittedRef] = useState<string | null>(null)
+  const [actionError, setActionError] = useState<string | null>(null)
+
+  const evidenceInputId = useId()
+  const localityId = useId()
+  const titleEditId = useId()
   const { navItems, extraNavItems } = buildStandaloneCitizenNav('assistant')
+
+  useEffect(() => {
+    let active = true
+    void fetchCaseRuntimeHealth()
+      .then((res) => {
+        if (!active) return
+        setRuntimeOnline(res.status === 'ready')
+        setRuntimeProvider(res.provider)
+      })
+      .catch(() => {
+        if (!active) return
+        setRuntimeOnline(false)
+        setRuntimeProvider('offline')
+      })
+    return () => {
+      active = false
+    }
+  }, [])
+
+  const handleEvidenceFileChange = async (event: React.ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0]
+    if (!file) return
+    setEvidenceLoading(true)
+    setEvidenceError(null)
+    try {
+      const result = await analyseCaseEvidence({
+        evidence_id: `ev-${Date.now()}`,
+        mime_type: file.type || 'application/octet-stream',
+        filename: file.name,
+        file_size_bytes: file.size,
+        citizen_description: draftInput.trim() || file.name,
+      })
+      setEvidenceAnalysis(result)
+    } catch (err) {
+      setEvidenceError(err instanceof Error ? err.message : String(err))
+    } finally {
+      setEvidenceLoading(false)
+    }
+  }
+
+  const handleVoiceDictation = () => {
+    const win = window as unknown as {
+      SpeechRecognition?: new () => BrowserSpeechRecognition
+      webkitSpeechRecognition?: new () => BrowserSpeechRecognition
+    }
+    const SpeechCtor = win.SpeechRecognition ?? win.webkitSpeechRecognition
+    if (!SpeechCtor) {
+      setActionError(
+        'Browser speech recognition is unavailable here; type your message or use Voice Transcribe.',
+      )
+      return
+    }
+    setActionError(null)
+    setIsListening(true)
+    const recognition = new SpeechCtor()
+    recognition.lang =
+      nativeLanguage === 'hi' ? 'hi-IN' : nativeLanguage === 'mr' ? 'mr-IN' : 'en-IN'
+    recognition.interimResults = false
+    recognition.onresult = (evt) => {
+      const transcript = evt.results[0]?.[0]?.transcript ?? ''
+      if (transcript) {
+        void transcribeVoiceIntake({
+          language_code: nativeLanguage,
+          audio_filename: 'mic-capture.webm',
+          fallback_transcript_hint: transcript,
+        })
+          .then((res) => {
+            setDraftInput((prev) => (prev ? `${prev} ${res.transcript_text}` : res.transcript_text))
+          })
+          .catch(() => {
+            setDraftInput((prev) => (prev ? `${prev} ${transcript}` : transcript))
+          })
+      }
+    }
+    recognition.onerror = () => setIsListening(false)
+    recognition.onend = () => setIsListening(false)
+    recognition.start()
+  }
+
+  const handlePrepareDraftAndTriage = async () => {
+    if (!draftInput.trim()) return
+    setIsPreparing(true)
+    setActionError(null)
+    setSubmittedRef(null)
+    try {
+      const prepared = await prepareCaseDraft({
+        language_code: nativeLanguage,
+        citizen_message: draftInput.trim(),
+        location: localityInput.trim()
+          ? { broad_locality: localityInput.trim(), citizen_confirmed: true }
+          : undefined,
+        evidence_ids: evidenceAnalysis ? [evidenceAnalysis.evidence_id] : [],
+        evidence_summaries: evidenceAnalysis ? [evidenceAnalysis] : [],
+      })
+      setDraft(prepared)
+      setEditedTitle(prepared.title)
+
+      const triageRes = await recommendCaseTriage({
+        draft_or_grievance_id: prepared.draft_id,
+        title: prepared.title,
+        description: prepared.description,
+        broad_locality: localityInput.trim() || undefined,
+        has_evidence: Boolean(evidenceAnalysis),
+      })
+      setTriage(triageRes)
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : String(err))
+    } finally {
+      setIsPreparing(false)
+    }
+  }
+
+  const handleSaveTitleEdit = async () => {
+    if (!draft || !editedTitle.trim()) return
+    setActionError(null)
+    try {
+      const updated = await updateCaseDraftField(
+        draft.draft_id,
+        'title',
+        'edited',
+        editedTitle.trim(),
+      )
+      setDraft(updated)
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : String(err))
+    }
+  }
+
+  const handleExplicitSubmit = async () => {
+    if (!draft) return
+    setIsPreparing(true)
+    setActionError(null)
+    try {
+      const res = await submitCaseDraftExplicitly(draft.draft_id)
+      setSubmittedRef(res.grievance_reference)
+      setDraft({ ...draft, is_submitted: true })
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : String(err))
+    } finally {
+      setIsPreparing(false)
+    }
+  }
 
   return (
     <WorkspaceShell
       workspaceLabel="CITIZEN WORKSPACE"
       breadcrumb="LOKSUNO / CITIZEN"
       title={voiceMode ? 'LokSuno Voice Assistant' : t('assistant.heading')}
-      subtitle="Describe your issue in English, Hindi, or Marathi. The assistant helps prepare a structured draft for the standard grievance form."
+      subtitle="Describe your issue in English, Hindi, or Marathi. Case Intelligence AI analyses evidence, prepares an editable draft, and suggests routing."
       navItems={navItems}
       extraNavItems={extraNavItems}
       showEmergencyCall={true}
@@ -53,17 +247,45 @@ const CitizenAssistantContent: React.FC<{ initialVoiceMode?: boolean }> = ({
       }
     >
       <div className="space-y-5">
-        <div className="rounded-md border border-red-200 bg-[#FDECEC]/65 px-4 py-3 text-xs text-[var(--ls-ink)] space-y-1">
-          <span className="inline-flex rounded-full border border-amber-300 bg-[#FDF2D6] px-2.5 py-0.5 font-semibold text-[#92400E]">
-            {'Service not connected (Phase 1 AI Agent pending)'}
+        <div
+          className={`rounded-md border px-4 py-3 text-xs space-y-1 ${
+            runtimeOnline
+              ? 'border-emerald-200 bg-emerald-50 text-emerald-950'
+              : 'border-amber-200 bg-[#FDF2D6]/70 text-[var(--ls-ink)]'
+          }`}
+        >
+          <span
+            className={`inline-flex rounded-full border px-2.5 py-0.5 font-semibold ${
+              runtimeOnline
+                ? 'border-emerald-300 bg-emerald-100 text-emerald-900'
+                : 'border-amber-300 bg-[#FDF2D6] text-[#92400E]'
+            }`}
+          >
+            {runtimeOnline
+              ? `Case Intelligence AI Connected (${runtimeProvider})`
+              : 'Checking AI Case Intelligence backend...'}
           </span>
-          <p className="font-bold text-[var(--ls-brand-800)]">{t('assistant.pendingAiTitle')}</p>
           <p className="text-[var(--ls-muted)]">
-            You can still describe your issue below or open the guided standard form directly.
+            AI prepares editable drafts and recommendations; you must explicitly confirm before any grievance is submitted.
           </p>
         </div>
 
-        <HumanSupportQueueCard onUseStandardForm={() => window.location.assign('/?view=new_grievance')} />
+        {showHumanSupport && (
+          <HumanSupportQueueCard
+            onUseStandardForm={() => window.location.assign('/?view=new_grievance')}
+          />
+        )}
+
+        {actionError && (
+          <div role="alert" className="rounded-md border border-red-200 bg-red-50 px-4 py-3 text-xs text-red-900">
+            {actionError}{' '}
+            {actionError.includes('401') && (
+              <a href="/login" className="font-semibold underline">
+                Sign in to continue
+              </a>
+            )}
+          </div>
+        )}
 
         <div className="rounded-lg border border-[var(--ls-border)] bg-[var(--ls-surface)] p-5 space-y-4">
           <label htmlFor="ai-composer" className="block text-sm font-semibold text-[var(--ls-ink)]">
@@ -77,14 +299,51 @@ const CitizenAssistantContent: React.FC<{ initialVoiceMode?: boolean }> = ({
             placeholder={t('assistant.inputPlaceholder')}
             className="w-full rounded-md border border-[var(--ls-border-strong)]/40 bg-white px-3.5 py-2.5 text-sm text-[var(--ls-ink)] focus:border-[var(--ls-brand-800)] focus:outline-none"
           />
+
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <div>
+              <label htmlFor={localityId} className="block text-xs font-medium text-[var(--ls-ink)]">
+                Broad Locality / Landmark (Optional)
+              </label>
+              <input
+                id={localityId}
+                type="text"
+                value={localityInput}
+                onChange={(e) => setLocalityInput(e.target.value)}
+                placeholder="e.g. Station Road, Vazirabad"
+                className="mt-1 w-full rounded-md border border-[var(--ls-border)] bg-white px-3 py-1.5 text-xs"
+              />
+            </div>
+            <div>
+              <label htmlFor={evidenceInputId} className="block text-xs font-medium text-[var(--ls-ink)]">
+                Attach Photo or PDF for AI Evidence Analysis (B02)
+              </label>
+              <input
+                id={evidenceInputId}
+                type="file"
+                accept="image/jpeg,image/png,image/webp,application/pdf"
+                onChange={(e) => void handleEvidenceFileChange(e)}
+                className="mt-1 block w-full text-xs text-slate-600"
+              />
+            </div>
+          </div>
+
           {voiceMode && (
-            <div className="flex items-center justify-between rounded-md border border-[var(--ls-border)] bg-[var(--ls-surface-paper)] px-4 py-2.5 text-xs">
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-[var(--ls-border)] bg-[var(--ls-surface-paper)] px-4 py-2.5 text-xs">
               <span className="font-semibold text-[var(--ls-brand-800)]">
-                Voice Mode: Staged (Pending AI orchestration)
+                Voice Intake Ready ({nativeLanguage.toUpperCase()})
               </span>
-              <span className="text-[var(--ls-muted)]">{'English · हिन्दी · मराठी'}</span>
+              <button
+                type="button"
+                onClick={handleVoiceDictation}
+                disabled={isListening}
+                className="rounded-md bg-[var(--ls-brand-800)] px-3 py-1.5 text-xs font-semibold text-white hover:opacity-95 disabled:opacity-60"
+              >
+                {isListening ? 'Listening...' : 'Start Voice Dictation'}
+              </button>
             </div>
           )}
+
           <div className="flex flex-wrap items-center justify-between gap-3">
             <button
               type="button"
@@ -102,47 +361,86 @@ const CitizenAssistantContent: React.FC<{ initialVoiceMode?: boolean }> = ({
               </a>
               <button
                 type="button"
-                disabled
-                title={t('assistant.pendingAiTitle')}
-                className="rounded-md bg-[var(--ls-brand-800)] px-4 py-2 text-xs font-semibold text-white opacity-50 cursor-not-allowed"
+                disabled={isPreparing || draftInput.trim().length < 5}
+                onClick={() => void handlePrepareDraftAndTriage()}
+                className="rounded-md bg-[var(--ls-brand-800)] px-4 py-2 text-xs font-semibold text-white hover:opacity-95 disabled:cursor-not-allowed disabled:opacity-50"
               >
-                Send (Pending AI)
+                {isPreparing ? 'Preparing AI Draft...' : 'Prepare AI Draft & Triage'}
               </button>
             </div>
           </div>
         </div>
 
-        <section className="rounded-lg border border-[var(--ls-border)] bg-[var(--ls-surface)] p-5 space-y-3">
-          <h2 className="ls-serif text-lg font-bold text-[var(--ls-ink)]">
-            {t('assistant.draftPreviewHeading')}
-          </h2>
-          <p className="text-xs text-[var(--ls-muted)]">
-            Structured category, department, jurisdiction, and summary preview will appear here
-            before submission.
-          </p>
-          <div className="overflow-hidden rounded-md border border-[var(--ls-border)]">
-            <table className="w-full text-left text-xs">
-              <tbody className="divide-y divide-[var(--ls-border)]">
-                <tr>
-                  <th className="w-36 bg-[var(--ls-surface-paper)] px-3.5 py-2 font-semibold text-[var(--ls-ink)]">
-                    Title
-                  </th>
-                  <td className="px-3.5 py-2 text-[var(--ls-muted)]">
-                    {draftInput.trim() ? draftInput.trim().slice(0, 80) : 'Awaiting input...'}
-                  </td>
-                </tr>
-                <tr>
-                  <th className="bg-[var(--ls-surface-paper)] px-3.5 py-2 font-semibold text-[var(--ls-ink)]">
-                    Routing
-                  </th>
-                  <td className="px-3.5 py-2 text-[var(--ls-muted)]">
-                    Selected in Standard Grievance Form
-                  </td>
-                </tr>
-              </tbody>
-            </table>
-          </div>
-        </section>
+        {(evidenceLoading || evidenceError || evidenceAnalysis) && (
+          <EvidenceAnalysisCard
+            analysis={evidenceAnalysis}
+            isLoading={evidenceLoading}
+            error={evidenceError}
+          />
+        )}
+
+        {draft && (
+          <section className="rounded-lg border border-[var(--ls-border)] bg-[var(--ls-surface)] p-5 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 className="ls-serif text-lg font-bold text-[var(--ls-ink)]">
+                {t('assistant.draftPreviewHeading')}
+              </h2>
+              <span className="rounded bg-blue-100 px-2.5 py-0.5 text-xs font-semibold text-blue-900">
+                Priority: {draft.suggested_priority}
+              </span>
+            </div>
+
+            <div>
+              <label htmlFor={titleEditId} className="block text-xs font-semibold text-[var(--ls-ink)]">
+                Editable Draft Title
+              </label>
+              <div className="mt-1 flex gap-2">
+                <input
+                  id={titleEditId}
+                  type="text"
+                  value={editedTitle}
+                  onChange={(e) => setEditedTitle(e.target.value)}
+                  className="flex-1 rounded-md border border-[var(--ls-border)] bg-white px-3 py-1.5 text-sm"
+                />
+                <button
+                  type="button"
+                  onClick={() => void handleSaveTitleEdit()}
+                  className="rounded-md border border-[var(--ls-border)] bg-white px-3 py-1.5 text-xs font-semibold hover:bg-slate-50"
+                >
+                  Save Edit
+                </button>
+              </div>
+            </div>
+
+            {draft.missing_info_prompts.length > 0 && (
+              <ul className="list-disc pl-5 text-xs text-amber-800">
+                {draft.missing_info_prompts.map((p) => (
+                  <li key={p}>{p}</li>
+                ))}
+              </ul>
+            )}
+
+            {triage && <TriageRecommendationPanel recommendation={triage} />}
+
+            {!submittedRef ? (
+              <button
+                type="button"
+                disabled={isPreparing || draft.is_submitted}
+                onClick={() => void handleExplicitSubmit()}
+                className="rounded-md bg-emerald-700 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-800 disabled:opacity-50"
+              >
+                Confirm &amp; Submit Grievance
+              </button>
+            ) : (
+              <div
+                role="status"
+                className="rounded-md border border-emerald-200 bg-emerald-50 p-3 text-xs font-semibold text-emerald-900"
+              >
+                Grievance submitted! Reference: <span className="font-mono">{submittedRef}</span>
+              </div>
+            )}
+          </section>
+        )}
 
         <section className="flex flex-wrap items-center justify-between gap-4 rounded-lg border border-[var(--ls-brand-800)]/40 bg-[#FDECEC]/45 p-5">
           <div className="space-y-1">
@@ -162,10 +460,12 @@ const CitizenAssistantContent: React.FC<{ initialVoiceMode?: boolean }> = ({
 
 export const CitizenAssistantPage: React.FC<{ initialVoiceMode?: boolean }> = ({
   initialVoiceMode = false,
-}) => (
-  <AccessibilityProvider>
-    <LocaleProvider>
-      <CitizenAssistantContent initialVoiceMode={initialVoiceMode} />
-    </LocaleProvider>
-  </AccessibilityProvider>
-)
+}) => {
+  return (
+    <AccessibilityProvider>
+      <LocaleProvider>
+        <CitizenAssistantContent initialVoiceMode={initialVoiceMode} />
+      </LocaleProvider>
+    </AccessibilityProvider>
+  )
+}

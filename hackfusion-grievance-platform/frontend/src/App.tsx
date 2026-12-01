@@ -1,3 +1,4 @@
+import { OfficerAiWorkbenchPage } from './features/ai-case/OfficerAiWorkbenchPage'
 import { AdminDashboardPage } from './features/admin/AdminDashboardPage'
 import { AdminLoginPage } from './features/admin/AdminLoginPage'
 import { CitizenAssistantPage } from './features/citizen-portal/CitizenAssistantPage'
@@ -95,6 +96,9 @@ export function App() {
   }
 
   // Officer Portal
+  if (pathname.startsWith('/officer/ai-workbench')) {
+    return <OfficerAiWorkbenchPage />
+  }
   if (pathname.startsWith('/officer/map')) {
     return <OfficerMapPage />
   }

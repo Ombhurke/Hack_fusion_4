@@ -14,6 +14,11 @@ import type {
   ResolutionFeedbackOverviewResponse,
 } from '../../types/citizen'
 import { CitizenActivityTimeline } from '../activity-timeline'
+import {
+  ResolutionVerificationCard,
+  verifyResolutionWithAi,
+  type ResolutionVerificationResult,
+} from '../ai-case'
 import { CitizenCorrectionSection } from './CitizenCorrectionSection'
 
 interface GrievanceDetailScreenProps {
@@ -46,6 +51,8 @@ export const GrievanceDetailScreen: React.FC<GrievanceDetailScreenProps> = ({
     trackingRef: string
     message: string
   } | null>(null)
+  const [aiVerification, setAiVerification] = useState<ResolutionVerificationResult | null>(null)
+  const [aiVerifying, setAiVerifying] = useState(false)
   const [attachmentOverrides, setAttachmentOverrides] = useState<{
     grievanceId: string
     items: GrievanceAttachmentItem[]
@@ -275,11 +282,42 @@ export const GrievanceDetailScreen: React.FC<GrievanceDetailScreenProps> = ({
       ) : null}
 
       {showResolutionFeedback ? (
-        <ResolutionFeedbackDisputePanel
-          key={detail.tracking_ref}
-          grievanceRefOrId={detail.tracking_ref}
-          initialOverview={initialResolutionOverview}
-        />
+        <div className="space-y-4">
+          <ResolutionFeedbackDisputePanel
+            key={detail.tracking_ref}
+            grievanceRefOrId={detail.tracking_ref}
+            initialOverview={initialResolutionOverview}
+          />
+          <div className="rounded-lg border border-slate-200 bg-white p-4 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-xs font-semibold text-slate-800">
+                AI Resolution Verification (B08)
+              </span>
+              <button
+                type="button"
+                disabled={aiVerifying}
+                onClick={() => {
+                  setAiVerifying(true)
+                  void verifyResolutionWithAi({
+                    grievance_id: detail.id,
+                    original_title: detail.title,
+                    original_description: detail.description,
+                    officer_resolution_notes:
+                      initialResolutionOverview?.resolution_summary ??
+                      `Status: ${detail.canonical_status}`,
+                    resolution_evidence_attached: currentAttachments.length > 0,
+                  })
+                    .then(setAiVerification)
+                    .finally(() => setAiVerifying(false))
+                }}
+                className="rounded-md bg-[var(--ls-brand-800)] px-3 py-1.5 text-xs font-semibold text-white disabled:opacity-50"
+              >
+                {aiVerifying ? 'Verifying...' : 'Check Resolution with AI'}
+              </button>
+            </div>
+            <ResolutionVerificationCard verification={aiVerification} />
+          </div>
+        </div>
       ) : null}
 
       {!justSubmitted ? (
