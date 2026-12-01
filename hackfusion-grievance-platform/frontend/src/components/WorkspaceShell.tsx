@@ -103,6 +103,7 @@ export const WorkspaceShell: React.FC<WorkspaceShellProps> = ({
         <a
           key={item.id}
           href={item.href}
+          data-support-target={`citizen.nav.${item.id}`}
           aria-current={item.active ? 'page' : undefined}
           onClick={() => {
             if (closeDrawer) setMobileMenuOpen(false)
@@ -117,6 +118,7 @@ export const WorkspaceShell: React.FC<WorkspaceShellProps> = ({
       <button
         key={item.id}
         type="button"
+        data-support-target={`citizen.nav.${item.id}`}
         aria-current={item.active ? 'page' : undefined}
         onClick={() => {
           item.onClick?.()
