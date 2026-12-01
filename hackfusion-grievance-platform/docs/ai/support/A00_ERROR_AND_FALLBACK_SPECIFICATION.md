@@ -42,9 +42,11 @@
 | `SESSION_EXPIRED` | 410 | Session exceeded inactivity TTL (24h auth / 2h anon) | Inform user cleanly and offer one-click "Start new conversation". |
 | `GRIEVANCE_NOT_FOUND` | 404 | `tracking_ref` does not exist or belongs to another citizen | Return uniform 404; suggest checking the reference format or viewing `My Grievances`. |
 | `INVALID_TRACKING_REF` | 422 | Malformed tracking reference input | Ask user to check reference format (e.g., `LS-2026-...`) or list recent grievances. |
+| `UNEXPECTED_AUTH_PARAMETER` | 400 | Tool payload attempts to supply `is_authenticated`, `user_id`, or `role` | Reject tool call immediately; re-derive auth state strictly from verified session context. |
+| `INVALID_NAVIGATION_TOPIC` | 422 | `application_help` or `suggested_actions` references an unapproved topic/URL | Reject unapproved redirect; fall back to `APPROVED_NAVIGATION_REGISTRY` (`/help` or `/services`). |
 | `CONSENT_REQUIRED` | 400 | `human_handoff_request` or `callback_request` called without `consent_to_share_summary = true` | Pause and present explicit consent prompt before sharing summary. |
 | `KB_NO_RESULTS` | 200 | `knowledge_search` returns 0 approved documents | State honestly that verified guidance is not available; link to `/help`, `/services`, or Human Support. Never guess rules. |
-| `KB_CONFLICTING_SOURCES` | 200 | Two active documents disagree | Surface the newer authoritative policy/version, note the discrepancy, and offer Human Support confirmation. |
+| `KB_CONFLICTING_SOURCES` | 200 | Two active documents disagree | Apply 4-tier precedence (Authoritative Source -> Jurisdiction/Service Scope -> Effective Date/Validity -> Version/Recency tie-breaker); never resolve by recency alone, note discrepancy, and offer Human Support confirmation. |
 | `KB_OUTDATED_ONLY` | 200 | Only deprecated/outdated guidance matches | Exclude outdated doc from authoritative answer; warn user if surfaced and suggest `/services` or Helpdesk. |
 | `NO_AGENT_AVAILABLE` | 200 | No live support representative verified online | Never claim an agent is online; offer `callback_request` or Standard Form (`/?view=new_grievance`). |
 | `PROVIDER_UNAVAILABLE` / `PROVIDER_TIMEOUT` | 503 / 504 | LLM or STT/TTS upstream timeout/outage | Degrade gracefully to deterministic FAQ/route links + Standard Form + `Call 112`. |

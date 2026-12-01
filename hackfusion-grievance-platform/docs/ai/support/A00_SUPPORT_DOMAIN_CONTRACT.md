@@ -104,8 +104,12 @@ Every retrieved chunk MUST distinguish **`source_origin: "loksuno_application" |
       "title": "Downloading Your Grievance PDF Receipt",
       "category": "loksuno_user_guide",
       "source_origin": "loksuno_application",
+      "authority_tier": "official_platform_guide",
+      "jurisdiction_scope": "platform_wide",
+      "service_scope": "all",
       "source_url_or_route": "/?view=my_grievances",
       "effective_date": "2026-11-30",
+      "valid_until": null,
       "version": "1.0.0",
       "is_outdated": false,
       "relevance_score": 0.91,
@@ -119,12 +123,24 @@ Every retrieved chunk MUST distinguish **`source_origin: "loksuno_application" |
 }
 ```
 
-### 4.3 Retrieval Edge-Case Rules
-- **Citations:** Every factual claim grounded in A02 MUST carry a structured citation (`document_id`, `title`, `citation_label`, `source_url_or_route`).
+### 4.3 Knowledge-Source Precedence Hierarchy (Mandatory)
+When multiple candidate documents match a query or conflict with one another, A02 and A01 MUST evaluate precedence in this **strict 4-tier order** (conflicting sources MUST NOT be resolved using recency alone):
+
+1. **Tier 1 — Approved Authoritative Source:** Official statutory/departmental policy or verified database catalog (`app.category_master`, `app.departments`, `official_policy`) outranks general LokSuno FAQs/user guides, which outrank secondary summaries. For contacts, `is_real_contact = true` is mandatory; unverified/demo contacts are never authoritative.
+2. **Tier 2 — Applicable Jurisdiction & Service Scope:** A document scoped to the citizen's applicable jurisdiction (e.g., `Nanded Municipal Corporation` / specific taluka) and specific service/department outranks a generic or mismatched-jurisdiction document, even if the generic document has a newer timestamp.
+3. **Tier 3 — Effective Date & Validity Window:** Currently in-force documents (`effective_date <= current_date` and (`valid_until IS NULL` or `valid_until >= current_date`)) outrank future-scheduled or expired/deprecated documents.
+4. **Tier 4 — Version & Recency (Tie-Breaker Only):** Only when Tiers 1, 2, and 3 are equal may higher semantic `version` or more recent `effective_date` break the tie.
+
+### 4.4 Retrieval Edge-Case Rules
+- **Citations:** Every factual claim grounded in A02 MUST carry a structured citation (`document_id`, `title`, `citation_label`, `authority_tier`, `source_url_or_route`).
 - **No-Result Behaviour:** Return empty `results: []`. A01 MUST state clearly that verified information is not available and offer `/help`, `/services`, or Human Support — **never invent government rules, fees, or deadlines**.
-- **Conflicting Sources:** When two active documents disagree (e.g., SLA or eligibility), A02 flags `conflict_detected: true` and returns both with `effective_date` and `version`; A01 presents the newer authoritative source and notes the discrepancy or recommends human confirmation.
+- **Conflicting Sources:** When two active documents at the same precedence level disagree (e.g., SLA or eligibility), A02 flags `conflict_detected: true` and returns both with `authority_tier`, `jurisdiction_scope`, `effective_date`, and `version`; A01 presents the higher-precedence authoritative source, explicitly notes the discrepancy if unresolved, and recommends human confirmation.
 - **Outdated Documents:** Documents marked `status = "deprecated"` or past `valid_until` are excluded by default (`is_outdated = true`); if only outdated info exists, A01 must warn the user that the procedure may be outdated.
 - **Re-indexing:** Triggered deterministically on catalog/policy updates via content `sha256` diffing (`reindexed_at`, `source_hash`), keeping `en`, `hi`, and `mr` language metadata synchronized.
+
+### 4.5 Precedence Validation Examples
+- **Example A (Authoritative > Newer Unofficial Summary):** An official Nanded Municipal Solid Waste SLA policy (`authority_tier: "official_policy"`, `effective_date: "2026-06-01"`) conflicts with a newer general FAQ draft (`authority_tier: "faq_summary"`, `effective_date: "2026-11-15"`). **Result:** Official policy wins via Tier 1; recency does NOT override authority.
+- **Example B (Scoped Jurisdiction > Newer Generic Doc):** A Nanded Urban Water Supply circular (`jurisdiction_scope: "NANDED_URBAN"`, `effective_date: "2026-08-01"`) conflicts with a newer state-level generic guideline (`jurisdiction_scope: "STATE_GENERIC"`, `effective_date: "2026-10-01"`). **Result:** Applicable jurisdiction circular wins via Tier 2.
 
 ---
 
@@ -150,8 +166,10 @@ The future floating support widget and `/assistant` (`/assistant/voice`) panel w
 
 - **Initialization:** Accepts `{ isAuthenticated, preferredLanguage, pageContext }`.
 - **Safe `pageContext` Allowlist:**
-  - Allowed: `{ route: string, page_title: string, help_topic?: string, locale: string }`.
+  - Allowed: `{ route: string, page_title: string, help_topic?: string, locale: string }` (where `route` must match an approved LokSuno route pattern).
   - **Prohibited:** Never auto-attach form inputs, complaint descriptions, citizen names, emails, GPS coordinates, or grievance detail payloads just because the assistant widget is open.
+- **Safe Navigation / Redirect Rule:**
+  - Any `suggested_actions` or navigation links rendered by the widget MUST originate exclusively from the server-side `APPROVED_NAVIGATION_REGISTRY` (see `A00_TOOL_AND_PERMISSION_SPECIFICATION.md`). The model MUST NOT emit arbitrary URLs, external links, or unapproved redirect targets.
 - **UI States Required:**
   - `idle` | `initializing` | `loading_response` | `executing_tool` (shows non-technical status e.g. *"Checking your grievance status..."*) | `rendering_citations` | `waiting_human` | `callback_confirmed` | `error` (with retry & Standard Form fallback).
 - **Widget Controls:**

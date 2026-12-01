@@ -83,12 +83,14 @@
     }
   ],
   "suggested_actions": [
-    { "label": "View Grievance Details", "route": "/?view=my_grievances" }
+    { "topic_id": "my_grievances", "label": "View Grievance Details", "route": "/?view=my_grievances" }
   ],
   "emergency_bypass_triggered": false,
   "handoff_recommended": false,
   "trace_id": "tr_01J..."
 }
+```
+> **Note:** Every `suggested_actions[*].route` MUST be server-resolved from `APPROVED_NAVIGATION_REGISTRY` using `topic_id`; arbitrary model-generated URLs or external redirects are rejected.
 ```
 
 ---
@@ -124,7 +126,7 @@
 ```json
 {
   "event_id": "UUID",
-  "domain": "citizen_support_ai",
+  "domain": "citizen_support",
   "event_type": "support.question.answered",
   "timestamp": "2026-12-01T18:30:00Z",
   "outcome": "success | unresolved | failed | cancelled",

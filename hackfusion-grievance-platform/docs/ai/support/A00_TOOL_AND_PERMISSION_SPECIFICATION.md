@@ -9,9 +9,10 @@
 ## 1. Security & Allow-List Principles
 
 1. **Explicit Allow-List Only:** A01 may invoke **only** the 7 named tools in this specification. Arbitrary function names, arbitrary SQL, arbitrary HTTP calls, or dynamic code execution are strictly prohibited.
-2. **Verified Session Identity:** For all authenticated tools (`A03`, authenticated `A06`, `PUT` language persistence), the backend MUST extract `citizen.user_id` exclusively from the verified Supabase JWT (`get_current_citizen` → `AuthenticatedCitizen.user_id`). **Never** accept or trust a `user_id` or `citizen_user_id` supplied by the LLM or request body.
-3. **Read-Only Personal Access (A03):** A03 tools are strictly read-only (`SELECT` scoped by `citizen_user_id = auth_user_id`). They cannot modify grievance status, assignments, notes, or official records.
+2. **Verified Request/Session Identity (Zero Model-Trusted Auth Inputs):** For all tools, the backend MUST derive `is_authenticated`, `citizen.user_id`, and `session_owner` exclusively from the verified request/session context (`get_current_citizen` → `AuthenticatedCitizen.user_id` and server-side `support_sessions`). **No tool schema may accept `is_authenticated`, `user_id`, `citizen_user_id`, `role`, or `auth_state` from the AI model or client payload.** Any unexpected auth-override parameter in a tool call MUST be rejected (`UNEXPECTED_AUTH_PARAMETER`, 400).
+3. **Read-Only Personal Access (A03) & Strict Field Allowlist:** A03 tools are strictly read-only (`SELECT` scoped by `citizen_user_id = auth_user_id`) and return **only** explicitly allowlisted citizen-visible fields. Officer-only internal notes, private details, exact GPS coordinates, staff PII, and unauthorised communication content are strictly excluded.
 4. **No Cross-Citizen or Vector Leakage:** Private citizen grievance records (`app.grievance_private_details`, `app.grievance_locations`) MUST NOT be placed in any shared vector index or cross-citizen search.
+5. **Approved Navigation Registry Only:** Tools returning navigation targets (`application_help`, `grievance_status_explanation`, and `suggested_actions`) MUST resolve routes deterministically from the server-side `APPROVED_NAVIGATION_REGISTRY`. The model MUST NEVER produce arbitrary URLs, external links, or unapproved redirect destinations.
 
 ---
 
@@ -62,6 +63,20 @@
     "limit": "integer (1..10, default 5)"
   }
   ```
+- **Citizen-Visible Field Allowlist (Exhaustive Output Contract):**
+  - `total_submitted` (`integer`), `counts_by_group` (`under_review`, `in_progress`, `resolved`, `closed`)
+  - Per grievance item (`app.grievances` scoped to `citizen_user_id = AuthenticatedCitizen.user_id`):
+    - `tracking_ref`, `title`, `canonical_status`, `status_label`, `handling_department` (`department_name`), `broad_taluka`, `broad_locality`, `submitted_at` (`created_at`), `recorded_due_at` (`sla_due_at`)
+  - `latest_update` (from `app.grievance_status_history`): `occurred_at`, `actor_kind`, `safe_note` (citizen-safe status note only)
+  - `pending_clarification` (from `app.grievance_messages` scoped to owned `grievance_id` AND citizen-visible messages only): `is_pending` (`boolean`), `latest_department_prompt` (`string | null`, truncated/safe prompt only)
+  - `notifications_sent` (from `app.notifications` scoped to `recipient_user_id = AuthenticatedCitizen.user_id`): `notification_type`, `safe_message`, `sent_at`, `is_read`
+- **Explicit Exclusion / Denylist (MUST NEVER BE RETURNED):**
+  - Officer-only internal notes (`app.grievance_internal_notes`)
+  - Private complaint & reporter PII (`app.grievance_private_details`: `raw_complaint_text`, `reporter_display_name`, `reporter_contact_hint`, `confirmed_structured_draft`)
+  - Exact GPS coordinates or accuracy metadata (`app.grievance_locations`: `exact_point`, `latitude`, `longitude`, `accuracy_metres`)
+  - Staff identities (`assigned_officer_id`, `changed_by_user_id`, officer emails/names)
+  - Internal workflow/policy/audit records (`app.ai_assessments`, `app.policy_decisions`, `app.audit_events` internal metadata)
+  - Any cross-citizen or unauthorised communication content
 - **Output Schema:**
   ```json
   {
@@ -74,6 +89,8 @@
         "canonical_status": "string",
         "status_label": "string",
         "handling_department": "string",
+        "broad_taluka": "string | null",
+        "broad_locality": "string | null",
         "submitted_at": "ISO-8601",
         "recorded_due_at": "ISO-8601 | null",
         "latest_update": {
@@ -98,7 +115,7 @@
   }
   ```
 - **Auth & Permissions:** **Mandatory** `AuthenticatedCitizen`. Queries MUST filter by `citizen_user_id = AuthenticatedCitizen.user_id` AND enforce RLS. If `tracking_ref` belongs to another citizen, return `GRIEVANCE_NOT_FOUND` (404) — never reveal existence (`403` leakage avoidance).
-- **Validation:** Strict `tracking_ref` format check; `limit` capped at 10. Never return `grievance_private_details.raw_complaint_text` or `grievance_locations.exact_point` unless strictly needed.
+- **Validation:** Strict `tracking_ref` format check; `limit` capped at 10. Reject any extra/unexpected fields.
 - **Error Responses:** `AUTH_REQUIRED` (401), `GRIEVANCE_NOT_FOUND` (404), `INVALID_TRACKING_REF` (422), `DB_UNAVAILABLE` (503), `TOOL_TIMEOUT` (504).
 - **Audit Event:** `ai_support.tool.personal_grievance_lookup` (`actor_user_id = citizen.user_id`, `safe_metadata`: `{ lookup_mode, result_count, has_ref: boolean }`).
 
@@ -121,10 +138,36 @@
 ---
 
 ### Tool 4: `application_help`
-- **Purpose:** Return verified route navigation and UI workflow instructions for a LokSuno feature (e.g., filing a grievance, downloading PDF receipt, accessibility settings, consent preferences, radius map search).
-- **Input Schema:** `{ "topic": "string (2..100 chars)", "locale": "en | hi | mr", "is_authenticated": "boolean" }`
-- **Output Schema:** `{ "topic": "string", "steps": ["string"], "target_route": "string", "requires_sign_in": "boolean" }`
-- **Auth & Permissions:** Public or Citizen.
+- **Purpose:** Return verified route navigation and UI workflow instructions for an approved LokSuno topic.
+- **Input Schema (Model may ONLY choose an approved `topic_id`; zero auth or URL fields accepted):**
+  ```json
+  {
+    "topic_id": "citizen_dashboard | submit_grievance | my_grievances | download_receipt | public_track | services_directory | citizen_profile | citizen_map | citizen_settings | privacy_policy | terms_of_use | accessibility_settings | help_faq | ai_assistant_voice",
+    "locale": "en | hi | mr"
+  }
+  ```
+- **Output Schema:** `{ "topic_id": "string", "title": "string", "steps": ["string"], "target_route": "string (resolved from APPROVED_NAVIGATION_REGISTRY)", "requires_sign_in": "boolean", "user_signed_in": "boolean (derived from verified request/session context)" }`
+- **Approved Navigation Registry (`APPROVED_NAVIGATION_REGISTRY` — Exhaustive):**
+
+| `topic_id` | Canonical `target_route` | `requires_sign_in` |
+|---|---|---|
+| `citizen_dashboard` | `/` | `true` |
+| `submit_grievance` | `/?view=new_grievance` | `true` |
+| `my_grievances` | `/?view=my_grievances` | `true` |
+| `download_receipt` | `/?view=my_grievances` | `true` |
+| `citizen_profile` | `/?view=profile` | `true` |
+| `citizen_map` | `/citizen/map` | `true` |
+| `citizen_settings` | `/citizen/settings` | `true` |
+| `ai_assistant_voice` | `/assistant/voice` | `true` |
+| `public_track` | `/track` | `false` |
+| `services_directory` | `/services` | `false` |
+| `help_faq` | `/help` | `false` |
+| `privacy_policy` | `/policies/privacy` | `false` |
+| `terms_of_use` | `/policies/terms` | `false` |
+| `accessibility_settings` | `/accessibility` | `false` |
+
+- **Auth & Permissions:** Public or Citizen. The backend derives `user_signed_in` from verified request/session context (`get_current_citizen` optional check) — **never** from tool input. If `requires_sign_in === true` and `user_signed_in === false`, the guidance includes sign-in instruction (`/login`) alongside the target route.
+- **Validation:** `topic_id` MUST match `APPROVED_NAVIGATION_REGISTRY`; any unapproved `topic_id` or model-supplied URL/redirect target MUST be rejected (`INVALID_NAVIGATION_TOPIC`, 422).
 - **Audit Event:** `ai_support.tool.application_help`.
 
 ---
@@ -194,3 +237,67 @@
   ```
 - **Auth & Permissions:** Public or Citizen; requires explicit `consent_to_share_summary === true`.
 - **Audit Event:** `ai_support.tool.callback_request` (must **never** log raw phone number in `safe_metadata`).
+
+---
+
+## 4. Contract Validation Examples
+
+### Example 1 — Reject Model-Injected Authentication State (`UNEXPECTED_AUTH_PARAMETER`)
+```json
+// INVALID tool call from model (MUST BE REJECTED):
+{
+  "tool": "application_help",
+  "arguments": {
+    "topic_id": "submit_grievance",
+    "locale": "en",
+    "is_authenticated": true
+  }
+}
+// Expected validation result: 400 UNEXPECTED_AUTH_PARAMETER (auth state must be derived from verified session context)
+```
+
+### Example 2 — Reject Arbitrary Redirect / Unapproved Navigation Topic (`INVALID_NAVIGATION_TOPIC`)
+```json
+// INVALID tool call from model (MUST BE REJECTED):
+{
+  "tool": "application_help",
+  "arguments": {
+    "topic_id": "https://evil.example/phish",
+    "locale": "en"
+  }
+}
+// Expected validation result: 422 INVALID_NAVIGATION_TOPIC (must match APPROVED_NAVIGATION_REGISTRY)
+```
+
+### Example 3 — Personal Grievance Lookup Allowlist vs. Excluded Private/Staff Data
+```json
+// VALID A03 output (allowlisted citizen-visible fields only):
+{
+  "total_submitted": 1,
+  "counts_by_group": { "under_review": 1, "in_progress": 0, "resolved": 0, "closed": 0 },
+  "grievances": [
+    {
+      "tracking_ref": "LS-2026-0042",
+      "title": "Water leakage near Vazirabad",
+      "canonical_status": "NEEDS_CLARIFICATION",
+      "status_label": "Needs Clarification",
+      "handling_department": "Water Supply Department",
+      "broad_taluka": "Nanded",
+      "broad_locality": "Vazirabad",
+      "submitted_at": "2026-11-30T10:00:00Z",
+      "recorded_due_at": "2026-12-03T18:00:00Z",
+      "latest_update": {
+        "occurred_at": "2026-12-01T09:15:00Z",
+        "actor_kind": "officer",
+        "safe_note": "Please share landmark near water valve."
+      },
+      "pending_clarification": {
+        "is_pending": true,
+        "latest_department_prompt": "Please confirm street landmark."
+      },
+      "notifications_sent": []
+    }
+  ]
+}
+// MUST NOT contain: internal_notes, raw_complaint_text, reporter_contact_hint, exact_point, latitude, longitude, assigned_officer_id.
+```
