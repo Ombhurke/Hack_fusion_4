@@ -135,6 +135,9 @@ class SupportMessageResponse(StrictSupportModel):
     tool_executions: list[ToolExecutionSummary] = Field(default_factory=list)
     emergency_bypass_triggered: bool = False
     handoff_recommended: bool = False
+    provider_used: str | None = None
+    model_used: str | None = None
+    fallback_used: bool = False
     trace_id: str
     error: SupportErrorEnvelope | None = None
 

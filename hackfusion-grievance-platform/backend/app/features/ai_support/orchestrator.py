@@ -237,8 +237,19 @@ class CitizenSupportOrchestrator:
         )
 
         provider_start = time.perf_counter()
+        provider_used: str | None = None
+        model_used: str | None = None
+        fallback_used = False
         try:
-            llm_response = await self._provider.generate_support_turn(llm_request)
+            if hasattr(self._provider, "generate_support_turn_with_meta"):
+                turn_meta = await self._provider.generate_support_turn_with_meta(llm_request)
+                llm_response = turn_meta.response
+                provider_used = turn_meta.provider_used
+                model_used = turn_meta.model_used
+                fallback_used = turn_meta.fallback_used
+            else:
+                llm_response = await self._provider.generate_support_turn(llm_request)
+                provider_used = type(self._provider).__name__
         except SupportRuntimeError as exc:
             latency_ms = int((time.perf_counter() - provider_start) * 1000)
             self._telemetry.emit(
@@ -275,7 +286,12 @@ class CitizenSupportOrchestrator:
             "support.provider.latency",
             outcome="success",
             trace_id=trace_id,
-            safe_dimensions={"latency_ms": latency_ms, "locale": locale},
+            safe_dimensions={
+                "latency_ms": latency_ms,
+                "locale": locale,
+                "provider_used": provider_used,
+                "fallback_used": fallback_used,
+            },
         )
 
         # 6. Validate recognized intent against A00 registry
@@ -437,6 +453,8 @@ class CitizenSupportOrchestrator:
                 "locale": llm_response.language,
                 "auth_state": auth_state,
                 "tool_count": len(tool_summaries),
+                "provider_used": provider_used,
+                "fallback_used": fallback_used,
             },
         )
 
@@ -453,6 +471,9 @@ class CitizenSupportOrchestrator:
             tool_executions=tool_summaries,
             emergency_bypass_triggered=False,
             handoff_recommended=llm_response.handoff_recommended,
+            provider_used=provider_used,
+            model_used=model_used,
+            fallback_used=fallback_used,
             trace_id=trace_id,
         )
 

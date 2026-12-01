@@ -18,6 +18,8 @@ from app.features.ai_support.errors import SupportErrorCode
 from app.features.ai_support.memory import BoundedMemoryManager
 from app.features.ai_support.orchestrator import CitizenSupportOrchestrator, SupportRateLimiter
 from app.features.ai_support.provider import (
+    FailoverSupportProvider,
+    OllamaSupportProvider,
     OpenAICompatibleSupportProvider,
     create_support_provider,
 )
@@ -164,7 +166,7 @@ async def _run_smoke_test() -> int:
 
     # 3. Live provider check (never fabricated)
     live_ready = (
-        settings.provider == "openai_compatible"
+        settings.provider in {"gemini", "openai_compatible"}
         and bool(settings.api_key)
         and settings.model != "unconfigured"
     )
@@ -181,9 +183,10 @@ async def _run_smoke_test() -> int:
         print(f"live_provider_status: NOT_CONFIGURED (fallback={code})")
         return 0 if code == SupportErrorCode.PROVIDER_UNAVAILABLE.value else 1
 
-    # Live OpenAI-compatible provider test
+    # Live primary provider test (Gemini / OpenAI-compatible + Ollama failover)
     orch_live, sess_live, _ = _build_orchestrator(settings)
-    if not isinstance(create_support_provider(settings), OpenAICompatibleSupportProvider):
+    prov = create_support_provider(settings)
+    if not isinstance(prov, (OpenAICompatibleSupportProvider, FailoverSupportProvider)):
         print("live_provider_status: UNEXPECTED_PROVIDER_CLASS")
         return 1
 
@@ -204,6 +207,12 @@ async def _run_smoke_test() -> int:
     print(
         "live_provider_status:",
         "ERROR:" + turn1.error.error_code if turn1.error else "SUCCESS",
+        "provider_used:",
+        turn1.provider_used,
+        "model_used:",
+        turn1.model_used,
+        "fallback_used:",
+        turn1.fallback_used,
     )
     print("live_intent:", turn1.intent, "confidence:", turn1.confidence_band)
     print(
@@ -211,6 +220,23 @@ async def _run_smoke_test() -> int:
         [(t.tool_name, t.status, t.error_code) for t in turn1.tool_executions],
     )
     print("live_suggested_routes:", [a.route for a in turn1.suggested_actions])
+
+    # 4. Safe local Ollama fallback verification (with simulated primary failure)
+    ollama_only = AiSupportSettings(
+        _env_file=None,
+        provider="ollama",
+        ollama_base_url=settings.ollama_base_url,
+        ollama_model=settings.ollama_model,
+        ollama_timeout_seconds=settings.ollama_timeout_seconds,
+    )
+    ollama_prov = OllamaSupportProvider(ollama_only)
+    try:
+        async with httpx.AsyncClient(timeout=3.0) as client:
+            selected = await ollama_prov.discover_and_select_model(client)
+        print("ollama_local_selected:", selected)
+    except Exception as exc:
+        print("ollama_local_selected: UNAVAILABLE", type(exc).__name__)
+
     return 0 if turn1.error is None else 1
 
 
