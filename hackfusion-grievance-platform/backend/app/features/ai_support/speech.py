@@ -1,0 +1,388 @@
+"""ElevenLabs server-side STT/TTS integration and push-to-talk voice contracts (A04)."""
+
+from __future__ import annotations
+
+import base64
+import os
+from dataclasses import dataclass
+from functools import lru_cache
+from pathlib import Path
+from typing import Literal, Protocol
+
+import httpx
+from dotenv import dotenv_values
+from pydantic import Field, model_validator
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+from app.features.ai_support.errors import SupportErrorCode, SupportRuntimeError
+from app.features.ai_support.language import detect_utterance_language
+from app.features.ai_support.schemas import StrictSupportModel, SupportedLocale
+
+_REPO_ROOT = Path(__file__).resolve().parents[4]
+_ALLOWED_AUDIO_MIMES = frozenset(
+    {
+        "audio/webm",
+        "audio/wav",
+        "audio/x-wav",
+        "audio/mpeg",
+        "audio/mp3",
+        "audio/ogg",
+        "audio/mp4",
+    }
+)
+
+
+def _read_shared_speech_env() -> dict[str, str]:
+    merged: dict[str, str] = {}
+    for env_path in (_REPO_ROOT / ".env", Path(".env")):
+        if env_path.exists():
+            for k, v in dotenv_values(env_path).items():
+                if v is not None and v.strip():
+                    merged[k] = v.strip()
+    for key in ("SPEECH_PROVIDER", "SPEECH_API_KEY"):
+        val = os.environ.get(key)
+        if val is not None and val.strip():
+            merged[key] = val.strip()
+    return merged
+
+
+class AiSpeechSettings(BaseSettings):
+    """Server-side ElevenLabs speech configuration (never exposed to clients)."""
+
+    model_config = SettingsConfigDict(
+        env_prefix="LOKSUNO_AI_SPEECH_",
+        env_file=(_REPO_ROOT / ".env", Path(".env")),
+        env_file_encoding="utf-8",
+        extra="ignore",
+    )
+
+    provider: Literal["unconfigured", "elevenlabs", "fake"] = "unconfigured"
+    api_key: str | None = Field(default=None, repr=False)
+    stt_model_id: str = "scribe_v3"
+    tts_model_id: str = "eleven_v3"
+    default_voice_id: str = ""
+    base_url: str = "https://api.elevenlabs.io/v1"
+    timeout_seconds: float = Field(default=15.0, gt=0.5, le=60.0)
+    max_audio_bytes: int = Field(default=10 * 1024 * 1024, ge=1024, le=25 * 1024 * 1024)
+    min_stt_confidence: float = Field(default=0.65, ge=0.0, le=1.0)
+    allow_personal_audio_to_cloud_speech: bool = False
+
+    @model_validator(mode="after")
+    def _apply_shared_speech_defaults(self) -> AiSpeechSettings:
+        shared = _read_shared_speech_env()
+        if (
+            self.provider == "unconfigured"
+            and shared.get("SPEECH_PROVIDER", "").lower() == "elevenlabs"
+        ):
+            self.provider = "elevenlabs"
+        if not self.api_key and shared.get("SPEECH_API_KEY"):
+            self.api_key = shared["SPEECH_API_KEY"]
+        return self
+
+    @property
+    def is_live_ready(self) -> bool:
+        return self.provider == "elevenlabs" and bool(self.api_key)
+
+
+@lru_cache(maxsize=1)
+def get_ai_speech_settings() -> AiSpeechSettings:
+    return AiSpeechSettings()
+
+
+@dataclass(frozen=True)
+class TranscriptionResult:
+    transcript: str
+    detected_language: SupportedLocale
+    confidence: float
+    needs_confirmation: bool
+    provider_used: str
+
+
+@dataclass(frozen=True)
+class SynthesisResult:
+    audio_bytes: bytes
+    content_type: str
+    provider_used: str
+
+
+class SupportSpeechProvider(Protocol):
+    async def transcribe(
+        self,
+        audio_bytes: bytes,
+        *,
+        mime_type: str,
+        preferred_language: SupportedLocale = "en",
+    ) -> TranscriptionResult: ...
+
+    async def synthesize(
+        self,
+        text: str,
+        *,
+        language: SupportedLocale = "en",
+    ) -> SynthesisResult: ...
+
+
+def validate_audio_upload(
+    audio_bytes: bytes,
+    mime_type: str,
+    *,
+    max_audio_bytes: int = 10 * 1024 * 1024,
+    locale: SupportedLocale = "en",
+) -> None:
+    """Validate audio payload size and MIME type before calling speech provider."""
+    if not audio_bytes:
+        raise SupportRuntimeError(
+            SupportErrorCode.TOOL_VALIDATION_FAILED,
+            "Audio recording is empty.",
+            locale=locale,
+        )
+    if len(audio_bytes) > max_audio_bytes:
+        raise SupportRuntimeError(
+            SupportErrorCode.TOOL_VALIDATION_FAILED,
+            "Audio recording exceeds maximum allowed size.",
+            locale=locale,
+        )
+    clean_mime = mime_type.split(";")[0].strip().lower()
+    if clean_mime not in _ALLOWED_AUDIO_MIMES:
+        raise SupportRuntimeError(
+            SupportErrorCode.TOOL_VALIDATION_FAILED,
+            f"Unsupported audio format: {clean_mime}",
+            locale=locale,
+        )
+
+
+class UnconfiguredSpeechProvider:
+    """Honest provider when ElevenLabs credentials are not configured."""
+
+    async def transcribe(
+        self,
+        audio_bytes: bytes,
+        *,
+        mime_type: str,
+        preferred_language: SupportedLocale = "en",
+    ) -> TranscriptionResult:
+        raise SupportRuntimeError(
+            SupportErrorCode.PROVIDER_UNAVAILABLE,
+            "Live voice transcription is pending ElevenLabs activation. "
+            "Text chat remains available.",
+            retryable=False,
+            locale=preferred_language,
+        )
+
+    async def synthesize(
+        self,
+        text: str,
+        *,
+        language: SupportedLocale = "en",
+    ) -> SynthesisResult:
+        raise SupportRuntimeError(
+            SupportErrorCode.PROVIDER_UNAVAILABLE,
+            "Live voice synthesis is pending ElevenLabs activation. Text chat remains available.",
+            retryable=False,
+            locale=language,
+        )
+
+
+class ElevenLabsSpeechProvider:
+    """Server-side ElevenLabs STT (scribe_v3) and TTS (eleven_v3) adapter."""
+
+    def __init__(self, settings: AiSpeechSettings) -> None:
+        self._settings = settings
+
+    async def transcribe(
+        self,
+        audio_bytes: bytes,
+        *,
+        mime_type: str,
+        preferred_language: SupportedLocale = "en",
+    ) -> TranscriptionResult:
+        if not self._settings.api_key:
+            raise SupportRuntimeError(
+                SupportErrorCode.PROVIDER_UNAVAILABLE,
+                "ElevenLabs API key is not configured.",
+                locale=preferred_language,
+            )
+        validate_audio_upload(
+            audio_bytes,
+            mime_type,
+            max_audio_bytes=self._settings.max_audio_bytes,
+            locale=preferred_language,
+        )
+        url = f"{self._settings.base_url.rstrip('/')}/speech-to-text"
+        headers = {"xi-api-key": self._settings.api_key}
+        files = {"file": ("recording.webm", audio_bytes, mime_type)}
+        data = {"model_id": self._settings.stt_model_id}
+
+        try:
+            async with httpx.AsyncClient(timeout=self._settings.timeout_seconds) as client:
+                resp = await client.post(url, headers=headers, data=data, files=files)
+        except httpx.TimeoutException as exc:
+            raise SupportRuntimeError(
+                SupportErrorCode.PROVIDER_TIMEOUT,
+                retryable=True,
+                locale=preferred_language,
+            ) from exc
+        except httpx.HTTPError as exc:
+            raise SupportRuntimeError(
+                SupportErrorCode.PROVIDER_UNAVAILABLE,
+                retryable=True,
+                locale=preferred_language,
+            ) from exc
+
+        if resp.status_code != 200:
+            raise SupportRuntimeError(
+                SupportErrorCode.PROVIDER_UNAVAILABLE,
+                retryable=resp.status_code >= 500 or resp.status_code == 429,
+                locale=preferred_language,
+            )
+
+        body = resp.json()
+        transcript = str(body.get("text") or "").strip()
+        confidence = float(body.get("language_probability") or 0.9)
+        raw_lang = str(body.get("language_code") or "").lower()[:2]
+        detected: SupportedLocale = (
+            raw_lang  # type: ignore[assignment]
+            if raw_lang in {"en", "hi", "mr"}
+            else detect_utterance_language(transcript, fallback=preferred_language)
+        )
+        needs_confirm = (not transcript) or (confidence < self._settings.min_stt_confidence)
+        return TranscriptionResult(
+            transcript=transcript,
+            detected_language=detected,
+            confidence=confidence,
+            needs_confirmation=needs_confirm,
+            provider_used="elevenlabs",
+        )
+
+    async def synthesize(
+        self,
+        text: str,
+        *,
+        language: SupportedLocale = "en",
+    ) -> SynthesisResult:
+        if not self._settings.api_key or not self._settings.default_voice_id:
+            raise SupportRuntimeError(
+                SupportErrorCode.PROVIDER_UNAVAILABLE,
+                "ElevenLabs API key or default voice ID is not configured.",
+                locale=language,
+            )
+        url = (
+            f"{self._settings.base_url.rstrip('/')}/text-to-speech/"
+            f"{self._settings.default_voice_id}"
+        )
+        headers = {
+            "xi-api-key": self._settings.api_key,
+            "Content-Type": "application/json",
+            "Accept": "audio/mpeg",
+        }
+        payload = {
+            "text": text[:2000],
+            "model_id": self._settings.tts_model_id,
+        }
+        try:
+            async with httpx.AsyncClient(timeout=self._settings.timeout_seconds) as client:
+                resp = await client.post(url, headers=headers, json=payload)
+        except httpx.TimeoutException as exc:
+            raise SupportRuntimeError(
+                SupportErrorCode.PROVIDER_TIMEOUT,
+                retryable=True,
+                locale=language,
+            ) from exc
+        except httpx.HTTPError as exc:
+            raise SupportRuntimeError(
+                SupportErrorCode.PROVIDER_UNAVAILABLE,
+                retryable=True,
+                locale=language,
+            ) from exc
+
+        if resp.status_code != 200 or not resp.content:
+            raise SupportRuntimeError(
+                SupportErrorCode.PROVIDER_UNAVAILABLE,
+                retryable=resp.status_code >= 500 or resp.status_code == 429,
+                locale=language,
+            )
+        return SynthesisResult(
+            audio_bytes=resp.content,
+            content_type="audio/mpeg",
+            provider_used="elevenlabs",
+        )
+
+
+class FakeSpeechProvider:
+    """Deterministic speech test double."""
+
+    def __init__(
+        self,
+        *,
+        transcript: str = "How do I submit a grievance?",
+        detected_language: SupportedLocale = "en",
+        confidence: float = 0.95,
+        raise_error: SupportRuntimeError | None = None,
+    ) -> None:
+        self.transcript = transcript
+        self.detected_language = detected_language
+        self.confidence = confidence
+        self.raise_error = raise_error
+
+    async def transcribe(
+        self,
+        audio_bytes: bytes,
+        *,
+        mime_type: str,
+        preferred_language: SupportedLocale = "en",
+    ) -> TranscriptionResult:
+        validate_audio_upload(audio_bytes, mime_type, locale=preferred_language)
+        if self.raise_error is not None:
+            raise self.raise_error
+        return TranscriptionResult(
+            transcript=self.transcript,
+            detected_language=self.detected_language,
+            confidence=self.confidence,
+            needs_confirmation=self.confidence < 0.65,
+            provider_used="fake",
+        )
+
+    async def synthesize(
+        self,
+        text: str,
+        *,
+        language: SupportedLocale = "en",
+    ) -> SynthesisResult:
+        if self.raise_error is not None:
+            raise self.raise_error
+        return SynthesisResult(
+            audio_bytes=b"ID3FAKEAUDIO",
+            content_type="audio/mpeg",
+            provider_used="fake",
+        )
+
+
+def create_speech_provider(settings: AiSpeechSettings) -> SupportSpeechProvider:
+    if settings.provider == "elevenlabs" and settings.api_key:
+        return ElevenLabsSpeechProvider(settings)
+    if settings.provider == "fake":
+        return FakeSpeechProvider()
+    return UnconfiguredSpeechProvider()
+
+
+class VoiceTranscriptionResponse(StrictSupportModel):
+    transcript: str
+    detected_language: SupportedLocale
+    confidence: float
+    needs_confirmation: bool
+    speech_status: Literal["transcribed", "pending_activation", "failed"]
+
+
+class VoiceTurnResponse(StrictSupportModel):
+    transcript: str
+    detected_language: SupportedLocale
+    needs_confirmation: bool
+    assistant_reply: str
+    intent: str
+    audio_base64: str | None = None
+    audio_content_type: str | None = None
+    tts_status: Literal["synthesized", "pending_activation", "skipped_privacy", "failed"]
+
+
+def encode_audio_base64(audio_bytes: bytes) -> str:
+    return base64.b64encode(audio_bytes).decode("ascii")

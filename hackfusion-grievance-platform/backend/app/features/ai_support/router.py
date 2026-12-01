@@ -4,16 +4,31 @@ from __future__ import annotations
 
 import uuid
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Response, status
+from fastapi import (
+    APIRouter,
+    Depends,
+    File,
+    Form,
+    Header,
+    HTTPException,
+    Response,
+    UploadFile,
+    status,
+)
 
 from app.core.auth import AuthenticatedCitizen
 from app.features.ai_support.dependencies import (
     get_optional_citizen,
     get_support_orchestrator,
     get_support_session_manager,
+    get_support_speech_provider,
     get_support_telemetry,
 )
-from app.features.ai_support.errors import SupportRuntimeError, build_safe_error_envelope
+from app.features.ai_support.errors import (
+    SupportErrorCode,
+    SupportRuntimeError,
+    build_safe_error_envelope,
+)
 from app.features.ai_support.orchestrator import CitizenSupportOrchestrator
 from app.features.ai_support.schemas import (
     CreateSupportSessionRequest,
@@ -24,6 +39,13 @@ from app.features.ai_support.schemas import (
     SupportSessionResponse,
 )
 from app.features.ai_support.session_manager import SupportSessionManager
+from app.features.ai_support.speech import (
+    SupportSpeechProvider,
+    VoiceTranscriptionResponse,
+    VoiceTurnResponse,
+    encode_audio_base64,
+    get_ai_speech_settings,
+)
 from app.features.ai_support.telemetry import InMemoryTelemetryEmitter
 
 router = APIRouter(prefix="/ai/support", tags=["ai-support"])
@@ -177,3 +199,160 @@ def submit_support_feedback(
         },
     )
     return SupportFeedbackResponse(recorded=True, event_id=event.event_id, trace_id=trace_id)
+
+
+@router.post(
+    "/sessions/{session_id}/voice/transcribe",
+    response_model=VoiceTranscriptionResponse,
+    summary="Transcribe push-to-talk citizen audio via ElevenLabs STT (A04)",
+)
+async def transcribe_support_voice(
+    session_id: uuid.UUID,
+    audio: UploadFile = File(...),
+    citizen: AuthenticatedCitizen | None = Depends(get_optional_citizen),
+    x_support_session_token: str | None = Header(default=None),
+    sessions: SupportSessionManager = Depends(get_support_session_manager),
+    speech: SupportSpeechProvider = Depends(get_support_speech_provider),
+) -> VoiceTranscriptionResponse:
+    trace_id = f"tr_{uuid.uuid4().hex[:16]}"
+    try:
+        rec = sessions.load_owned_session(
+            session_id,
+            citizen=citizen,
+            anon_token=x_support_session_token,
+        )
+        raw_bytes = await audio.read()
+        result = await speech.transcribe(
+            raw_bytes,
+            mime_type=audio.content_type or "audio/webm",
+            preferred_language=rec.preferred_language,
+        )
+        return VoiceTranscriptionResponse(
+            transcript=result.transcript,
+            detected_language=result.detected_language,
+            confidence=result.confidence,
+            needs_confirmation=result.needs_confirmation,
+            speech_status="transcribed",
+        )
+    except SupportRuntimeError as exc:
+        if exc.code == SupportErrorCode.PROVIDER_UNAVAILABLE:
+            return VoiceTranscriptionResponse(
+                transcript="",
+                detected_language="en",
+                confidence=0.0,
+                needs_confirmation=True,
+                speech_status="pending_activation",
+            )
+        raise _raise_http_for_runtime_error(exc, trace_id) from exc
+
+
+@router.post(
+    "/sessions/{session_id}/voice/turn",
+    response_model=VoiceTurnResponse,
+    summary="Push-to-talk voice conversation turn (STT -> Orchestrator -> TTS) (A04)",
+)
+async def submit_support_voice_turn(
+    session_id: uuid.UUID,
+    audio: UploadFile | None = File(default=None),
+    confirmed_transcript: str | None = Form(default=None),
+    citizen: AuthenticatedCitizen | None = Depends(get_optional_citizen),
+    x_support_session_token: str | None = Header(default=None),
+    sessions: SupportSessionManager = Depends(get_support_session_manager),
+    orchestrator: CitizenSupportOrchestrator = Depends(get_support_orchestrator),
+    speech: SupportSpeechProvider = Depends(get_support_speech_provider),
+) -> VoiceTurnResponse:
+    trace_id = f"tr_{uuid.uuid4().hex[:16]}"
+    try:
+        rec = sessions.load_owned_session(
+            session_id,
+            citizen=citizen,
+            anon_token=x_support_session_token,
+        )
+    except SupportRuntimeError as exc:
+        raise _raise_http_for_runtime_error(exc, trace_id) from exc
+
+    transcript_text = (confirmed_transcript or "").strip()
+    detected_lang = rec.preferred_language
+    needs_confirm = False
+
+    if not transcript_text:
+        if audio is None:
+            raise _raise_http_for_runtime_error(
+                SupportRuntimeError(
+                    SupportErrorCode.TOOL_VALIDATION_FAILED,
+                    "Either audio or confirmed_transcript is required.",
+                    locale=rec.preferred_language,
+                ),
+                trace_id,
+            )
+        raw_bytes = await audio.read()
+        try:
+            stt = await speech.transcribe(
+                raw_bytes,
+                mime_type=audio.content_type or "audio/webm",
+                preferred_language=rec.preferred_language,
+            )
+            transcript_text = stt.transcript
+            detected_lang = stt.detected_language
+            needs_confirm = stt.needs_confirmation
+        except SupportRuntimeError as exc:
+            raise _raise_http_for_runtime_error(exc, trace_id) from exc
+
+    if needs_confirm:
+        return VoiceTurnResponse(
+            transcript=transcript_text,
+            detected_language=detected_lang,
+            needs_confirmation=True,
+            assistant_reply=(
+                "Speech recognition was uncertain. Please review or edit your transcript "
+                "before sending."
+            ),
+            intent="support.voice_help",
+            tts_status="pending_activation",
+        )
+
+    msg_resp = await orchestrator.handle_message(
+        session_id=session_id,
+        payload=SendSupportMessageRequest(content=transcript_text, language_hint=detected_lang),
+        citizen=citizen,
+        anon_token=x_support_session_token,
+    )
+
+    speech_cfg = get_ai_speech_settings()
+    if (
+        msg_resp.intent == "support.personal_grievance_status"
+        and not speech_cfg.allow_personal_audio_to_cloud_speech
+    ):
+        return VoiceTurnResponse(
+            transcript=transcript_text,
+            detected_language=msg_resp.language,
+            needs_confirmation=False,
+            assistant_reply=msg_resp.reply,
+            intent=msg_resp.intent,
+            tts_status="skipped_privacy",
+        )
+
+    try:
+        tts = await speech.synthesize(msg_resp.reply, language=msg_resp.language)
+        return VoiceTurnResponse(
+            transcript=transcript_text,
+            detected_language=msg_resp.language,
+            needs_confirmation=False,
+            assistant_reply=msg_resp.reply,
+            intent=msg_resp.intent,
+            audio_base64=encode_audio_base64(tts.audio_bytes),
+            audio_content_type=tts.content_type,
+            tts_status="synthesized",
+        )
+    except SupportRuntimeError as exc:
+        tts_stat = (
+            "pending_activation" if exc.code == SupportErrorCode.PROVIDER_UNAVAILABLE else "failed"
+        )
+        return VoiceTurnResponse(
+            transcript=transcript_text,
+            detected_language=msg_resp.language,
+            needs_confirmation=False,
+            assistant_reply=msg_resp.reply,
+            intent=msg_resp.intent,
+            tts_status=tts_stat,
+        )

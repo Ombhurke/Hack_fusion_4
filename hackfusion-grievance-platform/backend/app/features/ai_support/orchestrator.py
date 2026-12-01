@@ -25,6 +25,7 @@ from app.features.ai_support.guardrails import (
     sanitize_suggested_actions,
 )
 from app.features.ai_support.intent import is_tool_allowed_for_intent, resolve_intent
+from app.features.ai_support.language import detect_utterance_language
 from app.features.ai_support.memory import BoundedMemoryManager
 from app.features.ai_support.personal_tools import format_personal_grievance_card
 from app.features.ai_support.provider import (
@@ -106,7 +107,12 @@ class CitizenSupportOrchestrator:
             anon_token=anon_token,
             now=now,
         )
-        locale: SupportedLocale = payload.language_hint or session.preferred_language
+        base_locale: SupportedLocale = payload.language_hint or session.preferred_language
+        locale: SupportedLocale = (
+            payload.language_hint
+            if payload.language_hint is not None
+            else detect_utterance_language(payload.content, fallback=base_locale)
+        )
         auth_state = "authenticated" if citizen is not None else "anonymous"
 
         # Rate-limit check per verified actor/session

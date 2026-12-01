@@ -16,6 +16,12 @@ from app.features.ai_support.session_manager import (
     InMemorySupportSessionRepository,
     SupportSessionManager,
 )
+from app.features.ai_support.speech import (
+    AiSpeechSettings,
+    SupportSpeechProvider,
+    create_speech_provider,
+    get_ai_speech_settings,
+)
 from app.features.ai_support.telemetry import InMemoryTelemetryEmitter
 from app.features.ai_support.tool_registry import SupportToolRegistry
 
@@ -61,6 +67,12 @@ def get_support_provider(
     ai_settings: AiSupportSettings = Depends(get_ai_support_settings),
 ) -> SupportLLMProvider:
     return create_support_provider(ai_settings)
+
+
+def get_support_speech_provider(
+    speech_settings: AiSpeechSettings = Depends(get_ai_speech_settings),
+) -> SupportSpeechProvider:
+    return create_speech_provider(speech_settings)
 
 
 def get_support_session_manager(
