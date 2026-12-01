@@ -15,6 +15,7 @@ import { OfficerMapPage } from './features/officer-portal/OfficerMapPage'
 import { OfficerPivotReportPage } from './features/officer-portal/OfficerPivotReportPage'
 import { OfficerPriorityQueuePage } from './features/officer-portal/OfficerPriorityQueuePage'
 import { OfficerProfileSettingsPage } from './features/officer-portal/OfficerProfileSettingsPage'
+import { OfficerRouteGuard } from './features/officer-portal/OfficerRouteGuard'
 import { OfficerTrendsPage } from './features/officer-portal/OfficerTrendsPage'
 import { OfficerWorkQueuePage } from './features/officer-portal/OfficerWorkQueuePage'
 import { OfficerWorkloadCalendar } from './features/officer-portal/OfficerWorkloadCalendar'
@@ -106,46 +107,36 @@ export function App() {
     return <CitizenSettingsPage />
   }
 
-  // Officer Portal
-  if (pathname.startsWith('/officer/map')) {
-    return <OfficerMapPage />
-  }
-  if (pathname.startsWith('/officer/profile')) {
-    return <OfficerProfileSettingsPage mode="profile" />
-  }
-  if (pathname.startsWith('/officer/settings')) {
-    return <OfficerProfileSettingsPage mode="settings" />
-  }
-  if (pathname.startsWith('/officer/trends')) {
-    return <OfficerTrendsPage />
-  }
-  if (pathname.startsWith('/officer/scorecards')) {
-    return <DepartmentScorecardsPage />
-  }
-  if (pathname.startsWith('/officer/pivot')) {
-    return <OfficerPivotReportPage />
-  }
-  if (pathname.startsWith('/officer/corrections')) {
-    return <OfficerCorrectionQueuePage />
-  }
-  if (pathname.startsWith('/officer/audit')) {
-    return <AuditComparisonPanel />
-  }
-  if (pathname.startsWith('/officer/calendar')) {
-    return <OfficerWorkloadCalendar />
-  }
-  if (pathname.startsWith('/officer/performance')) {
-    return <DepartmentPerformanceDashboard />
-  }
-  if (pathname.startsWith('/officer/workload')) {
-    return <OfficerWorkloadDashboard />
-  }
-  if (pathname.startsWith('/officer/priority') || pathname.startsWith('/officer/sla')) {
-    return <OfficerPriorityQueuePage />
-  }
-  if (pathname.startsWith('/officer')) {
-    return <OfficerWorkQueuePage />
-  }
+    // Officer Portal (strictly guarded before any officer UI mounts)
+    if (pathname.startsWith('/officer')) {
+      let officerView: React.ReactNode = <OfficerWorkQueuePage />
+      if (pathname.startsWith('/officer/map')) {
+        officerView = <OfficerMapPage />
+      } else if (pathname.startsWith('/officer/profile')) {
+        officerView = <OfficerProfileSettingsPage mode="profile" />
+      } else if (pathname.startsWith('/officer/settings')) {
+        officerView = <OfficerProfileSettingsPage mode="settings" />
+      } else if (pathname.startsWith('/officer/trends')) {
+        officerView = <OfficerTrendsPage />
+      } else if (pathname.startsWith('/officer/scorecards')) {
+        officerView = <DepartmentScorecardsPage />
+      } else if (pathname.startsWith('/officer/pivot')) {
+        officerView = <OfficerPivotReportPage />
+      } else if (pathname.startsWith('/officer/corrections')) {
+        officerView = <OfficerCorrectionQueuePage />
+      } else if (pathname.startsWith('/officer/audit')) {
+        officerView = <AuditComparisonPanel />
+      } else if (pathname.startsWith('/officer/calendar')) {
+        officerView = <OfficerWorkloadCalendar />
+      } else if (pathname.startsWith('/officer/performance')) {
+        officerView = <DepartmentPerformanceDashboard />
+      } else if (pathname.startsWith('/officer/workload')) {
+        officerView = <OfficerWorkloadDashboard />
+      } else if (pathname.startsWith('/officer/priority') || pathname.startsWith('/officer/sla')) {
+        officerView = <OfficerPriorityQueuePage />
+      }
+      return <OfficerRouteGuard>{officerView}</OfficerRouteGuard>
+    }
 
     return <CitizenPortal />
   }
