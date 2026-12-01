@@ -58,7 +58,7 @@ class AiSpeechSettings(BaseSettings):
 
     provider: Literal["unconfigured", "elevenlabs", "fake"] = "unconfigured"
     api_key: str | None = Field(default=None, repr=False)
-    stt_model_id: str = "scribe_v3"
+    stt_model_id: str = "scribe_v2"
     tts_model_id: str = "eleven_v3"
     default_voice_id: str = ""
     base_url: str = "https://api.elevenlabs.io/v1"
