@@ -148,6 +148,17 @@ export interface OfficerCopilotBrief {
   is_draft_only: true
 }
 
+export interface ResolutionVerificationResult {
+  grievance_id: string
+  resolution_summary: string
+  addressed_points: string[]
+  unresolved_points: string[]
+  citizen_explanation: string
+  recommends_reopen_or_dispute: boolean
+  confidence: number
+  official_status_changed: false
+}
+
 export function requiresHumanReview(confidence: number, isSensitive = false): boolean {
   return isSensitive || confidence < HUMAN_REVIEW_CONFIDENCE_THRESHOLD
 }

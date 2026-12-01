@@ -1474,6 +1474,8 @@
     "copilotLoading": "Preparing officer investigation brief...",
     "draftOnlyBadge": "Draft Only",
     "checklistHeading": "Investigation Checklist",
-    "draftReplyHeading": "Draft Citizen Reply (Requires Officer Review)"
+    "draftReplyHeading": "Draft Citizen Reply (Requires Officer Review)",
+    "resolutionHeading": "AI Resolution Verification",
+    "unresolvedPointsHeading": "Unresolved Points Identified"
   }
 }

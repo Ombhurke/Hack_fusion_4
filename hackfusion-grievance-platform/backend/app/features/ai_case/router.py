@@ -15,6 +15,7 @@ from app.features.ai_case.contracts import (
     ExplicitSubmissionConfirmation,
     OfficerCopilotBrief,
     RelatedIncidentDetectionResult,
+    ResolutionVerificationResult,
     SlaFollowUpRecommendation,
     TriageRecommendationResult,
     VoiceIntakeTranscript,
@@ -41,6 +42,10 @@ from app.features.ai_case.evidence_service import (
 from app.features.ai_case.related_incidents_service import (
     RelatedIncidentsDetectRequest,
     detect_related_incidents_for_actor,
+)
+from app.features.ai_case.resolution_service import (
+    ResolutionVerifyRequest,
+    verify_resolution_for_actor,
 )
 from app.features.ai_case.runtime import (
     ActorScope,
@@ -235,3 +240,18 @@ def coordinate_sla_endpoint(
         actor_scope=ActorScope.OFFICER,
     )
     return coordinate_sla_followup(orchestrator, payload, context)
+
+
+@router.post("/resolution/verify", response_model=ResolutionVerificationResult)
+def verify_resolution_endpoint(
+    payload: ResolutionVerifyRequest,
+    actor: AuthenticatedCitizen = Depends(get_current_citizen),
+    settings: Settings = Depends(get_settings),
+) -> ResolutionVerificationResult:
+    """Compare proposed resolution against original complaint (B08) without changing status."""
+    orchestrator = get_case_orchestrator(settings)
+    context = CaseExecutionContext(
+        actor_user_id=str(actor.user_id),
+        actor_scope=ActorScope.CITIZEN,
+    )
+    return verify_resolution_for_actor(orchestrator, payload, context)

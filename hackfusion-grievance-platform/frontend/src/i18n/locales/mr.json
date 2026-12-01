@@ -1474,6 +1474,8 @@
     "copilotLoading": "अधिकारी तपासणी संक्षिप्त तयार केले जात आहे...",
     "draftOnlyBadge": "केवळ मसुदा",
     "checklistHeading": "तपासणी चेकलिस्ट",
-    "draftReplyHeading": "नागरिक उत्तर मसुदा (अधिकारी पुनरावलोकन आवश्यक)"
+    "draftReplyHeading": "नागरिक उत्तर मसुदा (अधिकारी पुनरावलोकन आवश्यक)",
+    "resolutionHeading": "AI निवारण पडताळणी",
+    "unresolvedPointsHeading": "ओळखलेले प्रलंबित मुद्दे"
   }
 }
