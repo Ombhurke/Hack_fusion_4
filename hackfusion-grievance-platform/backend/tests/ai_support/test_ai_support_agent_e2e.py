@@ -210,12 +210,12 @@ def test_a05_dev_app_health_and_multi_turn_agent_conversation() -> None:
         assert r4.status_code == 200
         assert len(r4.json()["citations"]) >= 1
 
-        # Turn 5: A06 handoff honestly reports unavailability (no fake tickets)
+        # Turn 5: A06 handoff creates QUEUED ticket with consent
         r5 = client.post(
             f"/api/v1/ai/support/sessions/{sid}/messages",
             json={"content": "Connect me to a human support agent"},
         )
         assert r5.status_code == 200
-        assert r5.json()["tool_executions"][0]["error_code"] == "TOOL_UNAVAILABLE"
+        assert r5.json()["tool_executions"][0]["status"] == "succeeded"
     finally:
         dev_app.dependency_overrides.clear()

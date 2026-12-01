@@ -18,6 +18,7 @@ from fastapi import (
 
 from app.core.auth import AuthenticatedCitizen
 from app.features.ai_support.dependencies import (
+    get_handoff_service,
     get_optional_citizen,
     get_support_orchestrator,
     get_support_provider,
@@ -25,11 +26,19 @@ from app.features.ai_support.dependencies import (
     get_support_session_repository,
     get_support_speech_provider,
     get_support_telemetry,
+    require_support_representative,
 )
 from app.features.ai_support.errors import (
     SupportErrorCode,
     SupportRuntimeError,
     build_safe_error_envelope,
+)
+from app.features.ai_support.handoff import (
+    CreateCallbackRequest,
+    CreateHandoffRequest,
+    HandoffTicketResponse,
+    SupportHandoffService,
+    UpdateTicketStatusRequest,
 )
 from app.features.ai_support.orchestrator import CitizenSupportOrchestrator
 from app.features.ai_support.postgres_sessions import PostgresSupportSessionRepository
@@ -382,3 +391,159 @@ async def submit_support_voice_turn(
             intent=msg_resp.intent,
             tts_status=tts_stat,
         )
+
+
+@router.post(
+    "/handoff",
+    response_model=HandoffTicketResponse,
+    status_code=status.HTTP_201_CREATED,
+    summary="Request human support handoff with explicit citizen consent (A06)",
+)
+def create_human_handoff(
+    payload: CreateHandoffRequest,
+    citizen: AuthenticatedCitizen | None = Depends(get_optional_citizen),
+    x_support_session_token: str | None = Header(default=None),
+    handoff: SupportHandoffService = Depends(get_handoff_service),
+) -> HandoffTicketResponse:
+    trace_id = f"tr_{uuid.uuid4().hex[:16]}"
+    try:
+        return handoff.request_handoff(
+            session_id=payload.session_id,
+            consent_to_share_summary=payload.consent_to_share_summary,
+            summary=payload.summary,
+            preferred_language=payload.preferred_language,
+            idempotency_key=payload.idempotency_key,
+            citizen=citizen,
+            anon_token=x_support_session_token,
+            trace_id=trace_id,
+        )
+    except SupportRuntimeError as exc:
+        raise _raise_http_for_runtime_error(exc, trace_id) from exc
+
+
+@router.post(
+    "/callback",
+    response_model=HandoffTicketResponse,
+    status_code=status.HTTP_201_CREATED,
+    summary="Request support callback with explicit consent (A06)",
+)
+def create_callback_request(
+    payload: CreateCallbackRequest,
+    citizen: AuthenticatedCitizen | None = Depends(get_optional_citizen),
+    x_support_session_token: str | None = Header(default=None),
+    handoff: SupportHandoffService = Depends(get_handoff_service),
+) -> HandoffTicketResponse:
+    trace_id = f"tr_{uuid.uuid4().hex[:16]}"
+    try:
+        return handoff.request_callback(
+            session_id=payload.session_id,
+            consent_to_share_summary=payload.consent_to_share_summary,
+            contact_phone_or_hint=payload.contact_phone_or_hint,
+            preferred_time_window=payload.preferred_time_window,
+            preferred_language=payload.preferred_language,
+            topic_summary=payload.topic_summary,
+            idempotency_key=payload.idempotency_key,
+            citizen=citizen,
+            anon_token=x_support_session_token,
+            trace_id=trace_id,
+        )
+    except SupportRuntimeError as exc:
+        raise _raise_http_for_runtime_error(exc, trace_id) from exc
+
+
+@router.get(
+    "/handoff/{ticket_id}",
+    response_model=HandoffTicketResponse,
+    summary="Get citizen-owned handoff/callback ticket status (A06)",
+)
+def get_handoff_ticket(
+    ticket_id: uuid.UUID,
+    citizen: AuthenticatedCitizen | None = Depends(get_optional_citizen),
+    x_support_session_token: str | None = Header(default=None),
+    handoff: SupportHandoffService = Depends(get_handoff_service),
+) -> HandoffTicketResponse:
+    trace_id = f"tr_{uuid.uuid4().hex[:16]}"
+    try:
+        return handoff.get_ticket(ticket_id, citizen=citizen, anon_token=x_support_session_token)
+    except SupportRuntimeError as exc:
+        raise _raise_http_for_runtime_error(exc, trace_id) from exc
+
+
+@router.post(
+    "/handoff/{ticket_id}/cancel",
+    response_model=HandoffTicketResponse,
+    summary="Cancel citizen-owned handoff/callback request (A06)",
+)
+def cancel_handoff_ticket(
+    ticket_id: uuid.UUID,
+    citizen: AuthenticatedCitizen | None = Depends(get_optional_citizen),
+    x_support_session_token: str | None = Header(default=None),
+    handoff: SupportHandoffService = Depends(get_handoff_service),
+) -> HandoffTicketResponse:
+    trace_id = f"tr_{uuid.uuid4().hex[:16]}"
+    try:
+        return handoff.cancel_ticket(
+            ticket_id,
+            citizen=citizen,
+            anon_token=x_support_session_token,
+            trace_id=trace_id,
+        )
+    except SupportRuntimeError as exc:
+        raise _raise_http_for_runtime_error(exc, trace_id) from exc
+
+
+@router.get(
+    "/handoff/session/{session_id}",
+    response_model=list[HandoffTicketResponse],
+    summary="List handoff/callback tickets for an owned support session (A06)",
+)
+def list_session_handoff_tickets(
+    session_id: uuid.UUID,
+    citizen: AuthenticatedCitizen | None = Depends(get_optional_citizen),
+    x_support_session_token: str | None = Header(default=None),
+    handoff: SupportHandoffService = Depends(get_handoff_service),
+) -> list[HandoffTicketResponse]:
+    trace_id = f"tr_{uuid.uuid4().hex[:16]}"
+    try:
+        return handoff.list_session_tickets(
+            session_id,
+            citizen=citizen,
+            anon_token=x_support_session_token,
+        )
+    except SupportRuntimeError as exc:
+        raise _raise_http_for_runtime_error(exc, trace_id) from exc
+
+
+@router.get(
+    "/rep/queue",
+    response_model=list[HandoffTicketResponse],
+    summary="Authorised support-representative queue view (A06)",
+)
+def list_support_rep_queue(
+    _rep: AuthenticatedCitizen = Depends(require_support_representative),
+    handoff: SupportHandoffService = Depends(get_handoff_service),
+) -> list[HandoffTicketResponse]:
+    return handoff.list_rep_queue()
+
+
+@router.patch(
+    "/rep/tickets/{ticket_id}",
+    response_model=HandoffTicketResponse,
+    summary="Update support ticket status by authorised representative (A06)",
+)
+def update_support_rep_ticket(
+    ticket_id: uuid.UUID,
+    payload: UpdateTicketStatusRequest,
+    rep: AuthenticatedCitizen = Depends(require_support_representative),
+    handoff: SupportHandoffService = Depends(get_handoff_service),
+) -> HandoffTicketResponse:
+    trace_id = f"tr_{uuid.uuid4().hex[:16]}"
+    try:
+        return handoff.rep_update_status(
+            ticket_id,
+            status=payload.status,
+            rep_user_id=rep.user_id,
+            trace_id=trace_id,
+        )
+    except SupportRuntimeError as exc:
+        raise _raise_http_for_runtime_error(exc, trace_id) from exc

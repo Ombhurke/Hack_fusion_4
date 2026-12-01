@@ -4,11 +4,16 @@ from __future__ import annotations
 
 from functools import lru_cache
 
-from fastapi import Depends, Header
+from fastapi import Depends, Header, HTTPException, status
 
-from app.core.auth import AuthenticatedCitizen, verify_supabase_access_token
+from app.core.auth import AuthenticatedCitizen, get_current_citizen, verify_supabase_access_token
 from app.core.config import Settings, get_settings
 from app.features.ai_support.config import AiSupportSettings, get_ai_support_settings
+from app.features.ai_support.handoff import (
+    HandoffTicketRepository,
+    InMemoryHandoffTicketRepository,
+    SupportHandoffService,
+)
 from app.features.ai_support.memory import BoundedMemoryManager
 from app.features.ai_support.orchestrator import CitizenSupportOrchestrator, SupportRateLimiter
 from app.features.ai_support.postgres_sessions import (
@@ -68,6 +73,25 @@ def get_support_tool_registry() -> SupportToolRegistry:
 
 
 @lru_cache(maxsize=1)
+def get_handoff_repository() -> HandoffTicketRepository:
+    return InMemoryHandoffTicketRepository()
+
+
+def require_support_representative(
+    citizen: AuthenticatedCitizen = Depends(get_current_citizen),
+    ai_settings: AiSupportSettings = Depends(get_ai_support_settings),
+) -> AuthenticatedCitizen:
+    """Restrict support queue access strictly to explicitly allow-listed support reps."""
+    allowed = {item.strip() for item in ai_settings.rep_user_ids.split(",") if item.strip()}
+    if str(citizen.user_id) not in allowed:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Authorised support representative role required.",
+        )
+    return citizen
+
+
+@lru_cache(maxsize=1)
 def get_support_rate_limiter() -> SupportRateLimiter:
     ai_settings = get_ai_support_settings()
     return SupportRateLimiter(
@@ -93,6 +117,14 @@ def get_support_session_manager(
     repo: SupportSessionRepository = Depends(get_support_session_repository),
 ) -> SupportSessionManager:
     return SupportSessionManager(repo, ai_settings)
+
+
+def get_handoff_service(
+    repo: HandoffTicketRepository = Depends(get_handoff_repository),
+    sessions: SupportSessionManager = Depends(get_support_session_manager),
+    telemetry: InMemoryTelemetryEmitter = Depends(get_support_telemetry),
+) -> SupportHandoffService:
+    return SupportHandoffService(repo, sessions, telemetry)
 
 
 def get_support_orchestrator(

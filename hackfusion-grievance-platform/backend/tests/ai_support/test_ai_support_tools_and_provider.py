@@ -128,7 +128,7 @@ async def test_unimplemented_a02_a03_a06_tools_return_honest_unavailable_and_enf
     assert res_a02.data is not None
     assert len(res_a02.data["citations"]) >= 1
 
-    # A06 human_handoff_request returns honest TOOL_UNAVAILABLE until A06 is implemented
+    # A06 human_handoff_request succeeds with consent and idempotency
     res_a06 = await registry.execute_tool(
         "human_handoff_request",
         {
@@ -140,8 +140,9 @@ async def test_unimplemented_a02_a03_a06_tools_return_honest_unavailable_and_enf
         },
         anon_ctx,
     )
-    assert res_a06.summary.status == "unavailable"
-    assert res_a06.summary.error_code == SupportErrorCode.TOOL_UNAVAILABLE.value
+    assert res_a06.summary.status == "succeeded"
+    assert res_a06.data is not None
+    assert res_a06.data["status"] == "QUEUED"
 
 
 @pytest.mark.anyio

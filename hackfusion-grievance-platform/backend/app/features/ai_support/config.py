@@ -74,6 +74,7 @@ class AiSupportSettings(BaseSettings):
     default_tool_timeout_seconds: float = Field(default=3.0, gt=0.1, le=30.0)
     max_tool_calls_per_turn: int = Field(default=3, ge=1, le=6)
     allow_personal_data_to_cloud_llm: bool = False
+    rep_user_ids: str = ""
 
     @model_validator(mode="after")
     def _apply_shared_llm_env_defaults(self) -> AiSupportSettings:

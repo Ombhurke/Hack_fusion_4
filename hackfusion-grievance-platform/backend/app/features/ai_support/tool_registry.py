@@ -9,6 +9,11 @@ from dataclasses import dataclass
 from typing import Any
 
 from app.features.ai_support.errors import SupportErrorCode, SupportRuntimeError
+from app.features.ai_support.handoff import (
+    HandoffTicketRecord,
+    HandoffTicketRepository,
+    InMemoryHandoffTicketRepository,
+)
 from app.features.ai_support.knowledge_rag import SupportKnowledgeStore
 from app.features.ai_support.personal_tools import (
     CitizenServicePersonalGrievanceGateway,
@@ -181,14 +186,17 @@ class SupportToolRegistry:
         *,
         knowledge_store: SupportKnowledgeStore | None = None,
         personal_gateway: PersonalGrievanceGateway | None = None,
+        handoff_repo: HandoffTicketRepository | None = None,
     ) -> None:
         self._knowledge_store = knowledge_store or SupportKnowledgeStore()
         self._personal_gateway = personal_gateway or CitizenServicePersonalGrievanceGateway()
+        self._handoff_repo = handoff_repo or InMemoryHandoffTicketRepository()
         self._specs: dict[str, ToolSpec] = dict(
             specs
             or build_default_tool_specs(
                 knowledge_store=self._knowledge_store,
                 personal_gateway=self._personal_gateway,
+                handoff_repo=self._handoff_repo,
             )
         )
         self._idempotency_cache: dict[tuple[str, str], dict[str, Any]] = {}
@@ -403,14 +411,110 @@ def _make_personal_grievance_handler(gateway: PersonalGrievanceGateway) -> ToolH
     return _handle_personal_grievance_lookup
 
 
+def _make_handoff_handler(repo: HandoffTicketRepository) -> ToolHandler:
+    async def _handle_human_handoff(
+        args: StrictToolModel,
+        ctx: ToolExecutionContext,
+    ) -> dict[str, Any]:
+        import uuid as _uuid
+        from datetime import UTC, datetime
+
+        assert isinstance(args, HumanHandoffInput)
+        if not args.consent_to_share_summary:
+            raise SupportRuntimeError(
+                SupportErrorCode.TOOL_VALIDATION_FAILED,
+                "Explicit citizen consent is required before human handoff.",
+                locale=ctx.preferred_language,
+            )
+        existing = repo.get_by_idempotency(ctx.session_id, args.idempotency_key)
+        if existing is not None:
+            return {
+                "ticket_id": str(existing.ticket_id),
+                "status": existing.status,
+                "request_type": existing.request_type,
+            }
+        now = datetime.now(UTC)
+        ticket = HandoffTicketRecord(
+            ticket_id=_uuid.uuid4(),
+            session_id=ctx.session_id,
+            owner_user_id=ctx.citizen.user_id if ctx.citizen else None,
+            request_type="human_handoff",
+            status="QUEUED",
+            consent_to_share_summary=True,
+            summary=args.summary,
+            preferred_language=args.preferred_language,
+            idempotency_key=args.idempotency_key,
+            created_at=now,
+            updated_at=now,
+        )
+        repo.create(ticket)
+        return {
+            "ticket_id": str(ticket.ticket_id),
+            "status": ticket.status,
+            "request_type": ticket.request_type,
+        }
+
+    return _handle_human_handoff
+
+
+def _make_callback_handler(repo: HandoffTicketRepository) -> ToolHandler:
+    async def _handle_callback_request(
+        args: StrictToolModel,
+        ctx: ToolExecutionContext,
+    ) -> dict[str, Any]:
+        import uuid as _uuid
+        from datetime import UTC, datetime
+
+        assert isinstance(args, CallbackRequestInput)
+        if not args.consent_to_share_summary:
+            raise SupportRuntimeError(
+                SupportErrorCode.TOOL_VALIDATION_FAILED,
+                "Explicit citizen consent is required before callback scheduling.",
+                locale=ctx.preferred_language,
+            )
+        existing = repo.get_by_idempotency(ctx.session_id, args.idempotency_key)
+        if existing is not None:
+            return {
+                "ticket_id": str(existing.ticket_id),
+                "status": existing.status,
+                "request_type": existing.request_type,
+            }
+        now = datetime.now(UTC)
+        ticket = HandoffTicketRecord(
+            ticket_id=_uuid.uuid4(),
+            session_id=ctx.session_id,
+            owner_user_id=ctx.citizen.user_id if ctx.citizen else None,
+            request_type="callback_request",
+            status="CALLBACK_SCHEDULED",
+            consent_to_share_summary=True,
+            summary=args.topic_summary,
+            preferred_language=args.preferred_language,
+            preferred_time_window=args.preferred_time_window,
+            contact_hint=args.contact_phone_or_hint,
+            idempotency_key=args.idempotency_key,
+            created_at=now,
+            updated_at=now,
+        )
+        repo.create(ticket)
+        return {
+            "ticket_id": str(ticket.ticket_id),
+            "status": ticket.status,
+            "request_type": ticket.request_type,
+        }
+
+    return _handle_callback_request
+
+
 def build_default_tool_specs(
     *,
     knowledge_store: SupportKnowledgeStore | None = None,
     personal_gateway: PersonalGrievanceGateway | None = None,
+    handoff_repo: HandoffTicketRepository | None = None,
 ) -> dict[str, ToolSpec]:
-    """Create the A00 allow-listed tool specs (A06 remains disabled until implemented)."""
+    """Create the A00 allow-listed tool specs (A01-A06 enabled)."""
     store = knowledge_store or SupportKnowledgeStore()
     gateway = personal_gateway or CitizenServicePersonalGrievanceGateway()
+    h_repo = handoff_repo or InMemoryHandoffTicketRepository()
     return {
         "knowledge_search": ToolSpec(
             name="knowledge_search",
@@ -481,8 +585,8 @@ def build_default_tool_specs(
             idempotent=True,
             timeout_seconds=4.0,
             max_retries=0,
-            enabled=False,
-            handler=None,
+            enabled=True,
+            handler=_make_handoff_handler(h_repo),
         ),
         "callback_request": ToolSpec(
             name="callback_request",
@@ -493,7 +597,7 @@ def build_default_tool_specs(
             idempotent=True,
             timeout_seconds=4.0,
             max_retries=0,
-            enabled=False,
-            handler=None,
+            enabled=True,
+            handler=_make_callback_handler(h_repo),
         ),
     }
