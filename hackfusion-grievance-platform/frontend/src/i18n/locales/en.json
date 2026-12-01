@@ -1448,6 +1448,16 @@
     "evidenceLoading": "Analysing uploaded evidence...",
     "evidenceEmpty": "Attach an image or PDF to view AI context hints.",
     "confidenceLabel": "Confidence",
-    "advisoryDisclaimer": "AI observations are advisory only and require officer verification."
+    "advisoryDisclaimer": "AI observations are advisory only and require officer verification.",
+    "draftStudioTitle": "AI-Assisted Grievance Drafting",
+    "draftStudioSubtitle": "Describe your issue naturally. You can review, edit, and must explicitly confirm before submission.",
+    "describeIssueLabel": "Describe Your Issue",
+    "prepareDraftButton": "Prepare AI Draft",
+    "draftPreparing": "Preparing draft...",
+    "draftPreviewLabel": "Editable Draft Preview",
+    "draftTitleLabel": "Draft Title",
+    "saveEditButton": "Save Edit",
+    "explicitConfirmSubmitButton": "Confirm & Submit Grievance",
+    "submittedSuccess": "Grievance submitted with reference"
   }
 }

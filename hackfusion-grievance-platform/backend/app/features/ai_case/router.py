@@ -8,7 +8,23 @@ from fastapi import APIRouter, Depends
 
 from app.core.auth import AuthenticatedCitizen, get_current_citizen
 from app.core.config import Settings, get_settings
-from app.features.ai_case.contracts import CaseAuditEvent, EvidenceAnalysisResult
+from app.features.ai_case.contracts import (
+    CaseAuditEvent,
+    CaseGrievanceDraftDTO,
+    EvidenceAnalysisResult,
+    ExplicitSubmissionConfirmation,
+    VoiceIntakeTranscript,
+)
+from app.features.ai_case.drafting_service import (
+    DraftSubmitResponse,
+    PrepareDraftRequest,
+    UpdateDraftFieldRequest,
+    VoiceTranscribeRequest,
+    prepare_draft_for_citizen,
+    submit_draft_with_explicit_confirmation,
+    transcribe_voice_for_citizen,
+    update_draft_field_for_citizen,
+)
 from app.features.ai_case.evidence_service import (
     EvidenceAnalysisRequest,
     analyse_evidence_for_actor,
@@ -70,3 +86,54 @@ def analyse_evidence_endpoint(
         actor_scope=ActorScope.CITIZEN,
     )
     return analyse_evidence_for_actor(orchestrator, payload, context)
+
+
+@router.post("/drafts/voice-transcribe", response_model=VoiceIntakeTranscript)
+def voice_transcribe_endpoint(
+    payload: VoiceTranscribeRequest,
+    actor: AuthenticatedCitizen = Depends(get_current_citizen),
+    settings: Settings = Depends(get_settings),
+) -> VoiceIntakeTranscript:
+    """Transcribe citizen voice intake using B-owned adapter (B03)."""
+    orchestrator = get_case_orchestrator(settings)
+    context = CaseExecutionContext(
+        actor_user_id=str(actor.user_id),
+        actor_scope=ActorScope.CITIZEN,
+    )
+    return transcribe_voice_for_citizen(orchestrator, payload, context)
+
+
+@router.post("/drafts/prepare", response_model=CaseGrievanceDraftDTO)
+def prepare_draft_endpoint(
+    payload: PrepareDraftRequest,
+    actor: AuthenticatedCitizen = Depends(get_current_citizen),
+    settings: Settings = Depends(get_settings),
+) -> CaseGrievanceDraftDTO:
+    """Generate or revise an editable AI grievance draft (B03)."""
+    orchestrator = get_case_orchestrator(settings)
+    context = CaseExecutionContext(
+        actor_user_id=str(actor.user_id),
+        actor_scope=ActorScope.CITIZEN,
+        session_id=payload.session_id,
+    )
+    return prepare_draft_for_citizen(orchestrator, payload, context)
+
+
+@router.patch("/drafts/{draft_id}/fields", response_model=CaseGrievanceDraftDTO)
+def update_draft_field_endpoint(
+    draft_id: str,
+    payload: UpdateDraftFieldRequest,
+    actor: AuthenticatedCitizen = Depends(get_current_citizen),
+) -> CaseGrievanceDraftDTO:
+    """Accept, edit, or reject an AI-suggested draft field (B03)."""
+    return update_draft_field_for_citizen(draft_id, str(actor.user_id), payload)
+
+
+@router.post("/drafts/{draft_id}/submit", response_model=DraftSubmitResponse)
+def submit_draft_endpoint(
+    draft_id: str,
+    payload: ExplicitSubmissionConfirmation,
+    actor: AuthenticatedCitizen = Depends(get_current_citizen),
+) -> DraftSubmitResponse:
+    """Submit a reviewed draft only after explicit citizen confirmation (B03)."""
+    return submit_draft_with_explicit_confirmation(draft_id, str(actor.user_id), payload)

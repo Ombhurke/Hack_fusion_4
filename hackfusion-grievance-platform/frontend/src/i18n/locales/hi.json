@@ -1448,6 +1448,16 @@
     "evidenceLoading": "अपलोड किए गए साक्ष्य का विश्लेषण किया जा रहा है...",
     "evidenceEmpty": "AI संदर्भ संकेत देखने के लिए कोई छवि या PDF संलग्न करें।",
     "confidenceLabel": "विश्वास स्तर",
-    "advisoryDisclaimer": "AI अवलोकन केवल सलाह के लिए हैं और अधिकारी द्वारा सत्यापन आवश्यक है।"
+    "advisoryDisclaimer": "AI अवलोकन केवल सलाह के लिए हैं और अधिकारी द्वारा सत्यापन आवश्यक है।",
+    "draftStudioTitle": "AI-सहायता प्राप्त शिकायत ड्राफ़्टिंग",
+    "draftStudioSubtitle": "अपनी समस्या का स्वाभाविक रूप से वर्णन करें। सबमिट करने से पहले आप समीक्षा, संपादन और स्पष्ट पुष्टि कर सकते हैं।",
+    "describeIssueLabel": "अपनी समस्या का वर्णन करें",
+    "prepareDraftButton": "AI ड्राफ़्ट तैयार करें",
+    "draftPreparing": "ड्राफ़्ट तैयार किया जा रहा है...",
+    "draftPreviewLabel": "संपादन योग्य ड्राफ़्ट पूर्वावलोकन",
+    "draftTitleLabel": "ड्राफ़्ट शीर्षक",
+    "saveEditButton": "संपादन सहेजें",
+    "explicitConfirmSubmitButton": "पुष्टि करें और शिकायत सबमिट करें",
+    "submittedSuccess": "शिकायत संदर्भ के साथ सबमिट की गई"
   }
 }
