@@ -1,0 +1,119 @@
+/**
+ * B00: Canonical TypeScript contracts for Developer B (Grievance Intelligence AI).
+ * Strictly isolated from Developer A's `ai-support` domain.
+ */
+
+export const HUMAN_REVIEW_CONFIDENCE_THRESHOLD = 0.7
+
+export type CaseDomainToolName =
+  | 'analyse_evidence'
+  | 'transcribe_intake_voice'
+  | 'prepare_grievance_draft'
+  | 'recommend_triage'
+  | 'detect_related_incidents'
+  | 'copilot_summarise_case'
+  | 'copilot_retrieve_sop'
+  | 'copilot_draft_reply'
+  | 'evaluate_sla_followup'
+  | 'verify_resolution'
+
+export type ConfidenceBand = 'high' | 'medium' | 'low'
+
+export type DraftFieldState = 'suggested' | 'accepted' | 'edited' | 'rejected'
+
+export type PriorityLevel = 'CRITICAL' | 'HIGH' | 'MEDIUM' | 'LOW'
+
+export type CaseEventOutcome = 'success' | 'needs_review' | 'fallback' | 'denied' | 'error'
+
+export interface EvidenceObservation {
+  label: string
+  detail: string
+  confidence: number
+}
+
+export interface EvidenceAnalysisResult {
+  evidence_id: string
+  mime_type: string
+  visible_observations: EvidenceObservation[]
+  issue_characteristics: string[]
+  relevance_hint: string
+  quality_feedback?: string | null
+  confidence: number
+  confidence_band: ConfidenceBand
+  uncertainty_notes: string[]
+  is_official_verification: false
+}
+
+export interface VoiceIntakeTranscript {
+  language_code: string
+  transcript_text: string
+  provider: string
+  confidence: number
+}
+
+export interface DraftLocationConfirmation {
+  address_text?: string | null
+  broad_locality?: string | null
+  broad_taluka?: string | null
+  latitude?: number | null
+  longitude?: number | null
+  citizen_confirmed: boolean
+}
+
+export interface CaseGrievanceDraftDTO {
+  draft_id: string
+  citizen_user_id: string
+  language_code: string
+  title: string
+  description: string
+  suggested_category_id?: string | null
+  suggested_subcategory?: string | null
+  suggested_department_code?: string | null
+  suggested_priority: PriorityLevel
+  location: DraftLocationConfirmation
+  evidence_ids: string[]
+  evidence_summaries: EvidenceAnalysisResult[]
+  missing_info_prompts: string[]
+  field_states: Record<string, DraftFieldState>
+  requires_explicit_submission: true
+  is_submitted: boolean
+}
+
+export interface ExplicitSubmissionConfirmation {
+  draft_id: string
+  explicit_user_confirmed: true
+  confirmed_at: string
+}
+
+export interface TriageRecommendationResult {
+  draft_or_grievance_id: string
+  recommended_category_id?: string | null
+  recommended_subcategory?: string | null
+  recommended_department_code?: string | null
+  recommended_jurisdiction_code?: string | null
+  recommended_priority: PriorityLevel
+  urgency_rationale: string
+  missing_details: string[]
+  service_guidelines: string[]
+  confidence: number
+  confidence_band: ConfidenceBand
+  catalogue_validated: boolean
+  requires_human_review: boolean
+  is_autonomous_assignment: false
+}
+
+export interface CaseMetricsEvent {
+  event_id: string
+  domain: 'case_operations'
+  event_type: string
+  occurred_at: string
+  outcome: CaseEventOutcome
+  trace_id: string
+  model_version: string
+  latency_ms: number
+  safe_dimensions: Record<string, string | number | boolean>
+}
+
+export function requiresHumanReview(confidence: number, isSensitive = false): boolean {
+  return isSensitive || confidence < HUMAN_REVIEW_CONFIDENCE_THRESHOLD
+}
