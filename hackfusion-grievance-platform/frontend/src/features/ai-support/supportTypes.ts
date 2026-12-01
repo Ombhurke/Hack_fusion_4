@@ -75,6 +75,7 @@ export interface SupportMessageResponse {
   citations: CitationItem[]
   suggested_actions: SuggestedAction[]
   tool_executions: ToolExecutionSummary[]
+  guide_instruction?: GuideInstruction | null
   emergency_bypass_triggered: boolean
   handoff_recommended: boolean
   provider_used?: string | null

@@ -149,6 +149,7 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
         tok,
       )
       const detectedTour =
+        resp.guide_instruction?.tour_id ??
         tourHint ??
         (resp.intent === 'support.app_navigation' || resp.intent === 'support.submission_guidance'
           ? pageMeta.quickActions.find((q) => q.tourId)?.tourId

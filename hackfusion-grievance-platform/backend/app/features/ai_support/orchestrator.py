@@ -36,6 +36,7 @@ from app.features.ai_support.provider import (
 )
 from app.features.ai_support.schemas import (
     CitationItem,
+    GuideInstruction,
     SendSupportMessageRequest,
     SuggestedAction,
     SupportedLocale,
@@ -46,7 +47,11 @@ from app.features.ai_support.schemas import (
 from app.features.ai_support.session_manager import SupportSessionManager
 from app.features.ai_support.telemetry import SupportTelemetryEmitter
 from app.features.ai_support.tool_registry import SupportToolRegistry
-from app.features.ai_support.tool_validation import ToolExecutionContext
+from app.features.ai_support.tool_validation import (
+    APPROVED_TOUR_IDS,
+    TOPIC_TO_TOUR_MAP,
+    ToolExecutionContext,
+)
 
 
 class SupportRateLimiter:
@@ -499,6 +504,18 @@ class CitizenSupportOrchestrator:
             },
         )
 
+        guide_instruction: GuideInstruction | None = None
+        if intent_def.intent_id in {"support.app_navigation", "support.submission_guidance"}:
+            for act in deduped_actions:
+                mapped_tour = TOPIC_TO_TOUR_MAP.get(act.topic_id)
+                if mapped_tour and mapped_tour in APPROVED_TOUR_IDS:
+                    guide_instruction = GuideInstruction(
+                        action="start_tour",
+                        tour_id=mapped_tour,
+                        language=llm_response.language,
+                    )
+                    break
+
         return SupportMessageResponse(
             message_id=assistant_msg.message_id,
             session_id=session.session_id,
@@ -510,6 +527,7 @@ class CitizenSupportOrchestrator:
             citations=citations,
             suggested_actions=deduped_actions,
             tool_executions=tool_summaries,
+            guide_instruction=guide_instruction,
             emergency_bypass_triggered=False,
             handoff_recommended=llm_response.handoff_recommended,
             provider_used=provider_used,

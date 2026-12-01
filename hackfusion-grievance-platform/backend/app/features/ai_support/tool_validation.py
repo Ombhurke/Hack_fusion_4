@@ -87,6 +87,37 @@ APPROVED_NAVIGATION_REGISTRY: dict[str, dict[str, Any]] = {
     },
 }
 
+APPROVED_TOUR_IDS: frozenset[str] = frozenset(
+    {
+        "login_register",
+        "create_grievance",
+        "upload_evidence",
+        "provide_location",
+        "track_grievance",
+        "filter_grievances",
+        "grievance_details",
+        "download_receipt",
+        "view_notifications",
+        "resolution_feedback",
+        "change_language",
+        "edit_profile",
+        "privacy_controls",
+        "citizen_map",
+    }
+)
+
+TOPIC_TO_TOUR_MAP: dict[str, str] = {
+    "login": "login_register",
+    "register": "login_register",
+    "submit_grievance": "create_grievance",
+    "public_track": "track_grievance",
+    "my_grievances": "filter_grievances",
+    "download_receipt": "download_receipt",
+    "profile": "edit_profile",
+    "privacy_policy": "privacy_controls",
+    "citizen_map": "citizen_map",
+}
+
 _FORBIDDEN_AUTH_OVERRIDE_KEYS = frozenset(
     {
         "is_authenticated",

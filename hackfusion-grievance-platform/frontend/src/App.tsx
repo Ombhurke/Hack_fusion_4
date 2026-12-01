@@ -1,6 +1,8 @@
+import { useEffect } from 'react'
 import { AdminDashboardPage } from './features/admin/AdminDashboardPage'
 import { AdminLoginPage } from './features/admin/AdminLoginPage'
 import { CitizenSupportCompanion } from './features/ai-support/CitizenSupportCompanion'
+import { resumePendingTour, startApprovedTour } from './features/ai-support/tourEngine'
 import { CitizenAssistantPage } from './features/citizen-portal/CitizenAssistantPage'
 import { CitizenMapPage } from './features/citizen-portal/CitizenMapPage'
 import { CitizenPortal } from './features/citizen-portal/CitizenPortal'
@@ -36,6 +38,12 @@ export function App() {
   const pathname = typeof window !== 'undefined' ? window.location.pathname : '/'
   const showCitizenCompanion =
     !pathname.startsWith('/admin') && !pathname.startsWith('/officer')
+
+  useEffect(() => {
+    if (showCitizenCompanion) {
+      void resumePendingTour(true)
+    }
+  }, [showCitizenCompanion])
 
   const renderPage = () => {
     // Admin Portal
@@ -145,7 +153,13 @@ export function App() {
   return (
     <>
       {renderPage()}
-      {showCitizenCompanion && <CitizenSupportCompanion />}
+      {showCitizenCompanion && (
+        <CitizenSupportCompanion
+          onStartTour={(tourId, lang) => {
+            void startApprovedTour(tourId, lang, { isAuthenticated: true })
+          }}
+        />
+      )}
     </>
   )
 }

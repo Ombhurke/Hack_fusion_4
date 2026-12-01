@@ -120,6 +120,14 @@ class SupportMessageRecord(StrictSupportModel):
     created_at: datetime
 
 
+class GuideInstruction(StrictSupportModel):
+    """Typed, validated A08 interactive tour instruction (no arbitrary JS/CSS)."""
+
+    action: Literal["start_tour"] = "start_tour"
+    tour_id: str = Field(..., min_length=1, max_length=64)
+    language: SupportedLocale = "en"
+
+
 class SupportMessageResponse(StrictSupportModel):
     """Structured response returned by POST /ai/support/sessions/{session_id}/messages."""
 
@@ -133,6 +141,7 @@ class SupportMessageResponse(StrictSupportModel):
     citations: list[CitationItem] = Field(default_factory=list)
     suggested_actions: list[SuggestedAction] = Field(default_factory=list)
     tool_executions: list[ToolExecutionSummary] = Field(default_factory=list)
+    guide_instruction: GuideInstruction | None = None
     emergency_bypass_triggered: bool = False
     handoff_recommended: bool = False
     provider_used: str | None = None

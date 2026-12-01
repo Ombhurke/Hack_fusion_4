@@ -29,6 +29,7 @@ export const LanguageSelector: React.FC<LanguageSelectorProps> = ({
       </label>
       <select
         id={selectId}
+        data-support-target="citizen.language_selector"
         aria-label={t('languageSelector.ariaLabel')}
         disabled={isUpdatingPreference}
         value={language}
