@@ -40,6 +40,11 @@ from app.features.ai_support.handoff import (
     SupportHandoffService,
     UpdateTicketStatusRequest,
 )
+from app.features.ai_support.metrics import (
+    SupportMetricsSummary,
+    TourTelemetryRequest,
+    compute_support_metrics,
+)
 from app.features.ai_support.orchestrator import CitizenSupportOrchestrator
 from app.features.ai_support.postgres_sessions import PostgresSupportSessionRepository
 from app.features.ai_support.schemas import (
@@ -547,3 +552,34 @@ def update_support_rep_ticket(
         )
     except SupportRuntimeError as exc:
         raise _raise_http_for_runtime_error(exc, trace_id) from exc
+
+
+@router.get(
+    "/metrics",
+    response_model=SupportMetricsSummary,
+    summary="Authorised citizen_support aggregate metrics (A09)",
+)
+def get_support_metrics(
+    _rep: AuthenticatedCitizen = Depends(require_support_representative),
+    telemetry: InMemoryTelemetryEmitter = Depends(get_support_telemetry),
+) -> SupportMetricsSummary:
+    return compute_support_metrics(telemetry.events)
+
+
+@router.post(
+    "/tours/events",
+    status_code=status.HTTP_202_ACCEPTED,
+    summary="Record privacy-safe interactive tour telemetry (A08/A09)",
+)
+def record_tour_event(
+    payload: TourTelemetryRequest,
+    telemetry: InMemoryTelemetryEmitter = Depends(get_support_telemetry),
+) -> dict[str, bool]:
+    trace_id = f"tr_{uuid.uuid4().hex[:16]}"
+    telemetry.emit(
+        "support.tour.event",
+        outcome="failed" if payload.event == "failed" else "success",
+        trace_id=trace_id,
+        safe_dimensions={"event": payload.event, "tour_id": payload.tour_id},
+    )
+    return {"recorded": True}

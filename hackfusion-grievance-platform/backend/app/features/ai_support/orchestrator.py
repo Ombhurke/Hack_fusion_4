@@ -499,6 +499,7 @@ class CitizenSupportOrchestrator:
                 "locale": llm_response.language,
                 "auth_state": auth_state,
                 "tool_count": len(tool_summaries),
+                "citations_count": len(citations),
                 "provider_used": provider_used,
                 "fallback_used": fallback_used,
             },
