@@ -1458,6 +1458,13 @@
     "draftTitleLabel": "मसुदा शीर्षक",
     "saveEditButton": "बदल जतन करा",
     "explicitConfirmSubmitButton": "पुष्टी करा आणि तक्रार सबमिट करा",
-    "submittedSuccess": "तक्रार संदर्भासह सबमिट केली"
+    "submittedSuccess": "तक्रार संदर्भासह सबमिट केली",
+    "triageHeading": "AI वर्गीकरण आणि रूटिंग शिफारस",
+    "triageLoading": "श्रेणी आणि विभाग रूटिंगचे मूल्यांकन केले जात आहे...",
+    "humanReviewRequired": "अधिकृत रूटिंगपूर्वी मानवी पुनरावलोकनासाठी चिन्हांकित.",
+    "triageCategoryLabel": "शिफारस केलेली श्रेणी",
+    "triageDepartmentLabel": "शिफारस केलेला विभाग",
+    "triagePriorityLabel": "सुचवलेली प्राथमिकता",
+    "triageJurisdictionLabel": "अधिकारक्षेत्र"
   }
 }

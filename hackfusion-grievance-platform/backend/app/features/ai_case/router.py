@@ -13,6 +13,7 @@ from app.features.ai_case.contracts import (
     CaseGrievanceDraftDTO,
     EvidenceAnalysisResult,
     ExplicitSubmissionConfirmation,
+    TriageRecommendationResult,
     VoiceIntakeTranscript,
 )
 from app.features.ai_case.drafting_service import (
@@ -33,6 +34,10 @@ from app.features.ai_case.runtime import (
     ActorScope,
     CaseExecutionContext,
     get_case_orchestrator,
+)
+from app.features.ai_case.triage_service import (
+    TriageRecommendRequest,
+    recommend_triage_for_actor,
 )
 
 router = APIRouter(prefix="/ai/case", tags=["AI Case Intelligence (Dev B)"])
@@ -137,3 +142,18 @@ def submit_draft_endpoint(
 ) -> DraftSubmitResponse:
     """Submit a reviewed draft only after explicit citizen confirmation (B03)."""
     return submit_draft_with_explicit_confirmation(draft_id, str(actor.user_id), payload)
+
+
+@router.post("/triage/recommend", response_model=TriageRecommendationResult)
+def recommend_triage_endpoint(
+    payload: TriageRecommendRequest,
+    actor: AuthenticatedCitizen = Depends(get_current_citizen),
+    settings: Settings = Depends(get_settings),
+) -> TriageRecommendationResult:
+    """Recommend catalogue-validated classification, department, and priority (B04)."""
+    orchestrator = get_case_orchestrator(settings)
+    context = CaseExecutionContext(
+        actor_user_id=str(actor.user_id),
+        actor_scope=ActorScope.CITIZEN,
+    )
+    return recommend_triage_for_actor(orchestrator, payload, context)

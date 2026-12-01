@@ -1458,6 +1458,13 @@
     "draftTitleLabel": "Draft Title",
     "saveEditButton": "Save Edit",
     "explicitConfirmSubmitButton": "Confirm & Submit Grievance",
-    "submittedSuccess": "Grievance submitted with reference"
+    "submittedSuccess": "Grievance submitted with reference",
+    "triageHeading": "AI Triage & Routing Recommendation",
+    "triageLoading": "Evaluating category and department routing...",
+    "humanReviewRequired": "Flagged for human triage review before official routing.",
+    "triageCategoryLabel": "Recommended Category",
+    "triageDepartmentLabel": "Recommended Department",
+    "triagePriorityLabel": "Suggested Priority",
+    "triageJurisdictionLabel": "Jurisdiction"
   }
 }

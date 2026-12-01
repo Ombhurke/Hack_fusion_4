@@ -4,6 +4,7 @@ import type {
   DraftFieldState,
   DraftLocationConfirmation,
   EvidenceAnalysisResult,
+  TriageRecommendationResult,
 } from './contracts'
 
 const API_BASE_URL = import.meta.env.VITE_API_BASE_URL ?? 'http://127.0.0.1:8000'
@@ -100,6 +101,32 @@ export async function submitCaseDraftExplicitly(
   if (!res.ok) {
     const detail = await res.text()
     throw new Error(`Draft submission failed (${res.status}): ${detail}`)
+  }
+  return res.json()
+}
+
+export interface TriageRecommendPayload {
+  draft_or_grievance_id: string
+  title: string
+  description: string
+  broad_locality?: string
+  broad_taluka?: string
+  is_sensitive?: boolean
+  has_evidence?: boolean
+}
+
+export async function recommendCaseTriage(
+  payload: TriageRecommendPayload,
+): Promise<TriageRecommendationResult> {
+  const headers = await aiCaseHeaders()
+  const res = await fetch(`${API_BASE_URL}/api/v1/ai/case/triage/recommend`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify(payload),
+  })
+  if (!res.ok) {
+    const detail = await res.text()
+    throw new Error(`Triage recommendation failed (${res.status}): ${detail}`)
   }
   return res.json()
 }
