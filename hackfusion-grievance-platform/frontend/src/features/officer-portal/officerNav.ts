@@ -96,6 +96,13 @@ export function getOfficerNavItems(activePath: string): WorkspaceNavItem[] {
       icon: React.createElement(NavIconMapPin),
     },
     {
+      id: 'officer_ai_workbench',
+      label: 'AI Case Workbench',
+      href: '/officer/ai-workbench',
+      active: activePath === '/officer/ai-workbench',
+      icon: React.createElement(NavIconScorecard),
+    },
+    {
       id: 'officer_profile',
       label: 'Profile',
       href: '/officer/profile',
