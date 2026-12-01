@@ -4,10 +4,11 @@ from __future__ import annotations
 
 import hashlib
 import html
+import json
 import uuid
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, time
-from typing import Protocol
+from typing import Any, Protocol
 
 from fastapi import HTTPException, status
 from pydantic import ValidationError
@@ -61,7 +62,80 @@ class UnavailableP1AuditProvider:
         return []
 
 
-_DEFAULT_PROVIDER: P1AuditEventProvider = UnavailableP1AuditProvider()
+class DatabaseP1AuditProvider:
+    """Real P1 audit provider reading immutable records from app.audit_events."""
+
+    @property
+    def is_available(self) -> bool:
+        return True
+
+    def list_grievance_events(self, conn: Any, grievance_id: uuid.UUID) -> list[object]:
+        rows = conn.execute(
+            """
+            SELECT
+                id,
+                grievance_id,
+                actor_user_id,
+                actor_kind,
+                action,
+                safe_metadata,
+                occurred_at
+            FROM app.audit_events
+            WHERE grievance_id = %s
+            ORDER BY occurred_at DESC, id DESC;
+            """,
+            (grievance_id,),
+        ).fetchall()
+
+        records: list[dict[str, object]] = []
+        for row in rows:
+            meta_raw = row[5]
+            if isinstance(meta_raw, dict):
+                meta = meta_raw
+            elif isinstance(meta_raw, str):
+                try:
+                    meta = json.loads(meta_raw)
+                except json.JSONDecodeError:
+                    meta = {}
+            else:
+                meta = {}
+
+            changed = (
+                meta.get("changed_fields") if isinstance(meta.get("changed_fields"), list) else []
+            )
+            prev_vals = (
+                meta.get("previous_values") if isinstance(meta.get("previous_values"), dict) else {}
+            )
+            new_vals = meta.get("new_values") if isinstance(meta.get("new_values"), dict) else {}
+
+            records.append(
+                {
+                    "event_id": str(row[0]),
+                    "grievance_id": row[1],
+                    "event_type": str(row[4]),
+                    "actor_id": str(row[2]) if row[2] is not None else None,
+                    "actor_type": str(row[3]),
+                    "occurred_at": row[6],
+                    "changed_fields": changed,
+                    "previous_values": prev_vals,
+                    "new_values": new_vals,
+                    "change_reason": (
+                        str(meta["change_reason"])
+                        if meta.get("change_reason") is not None
+                        else None
+                    ),
+                    "source": "p1_audit_stream",
+                    "correlation_id": (
+                        str(meta["correlation_id"])
+                        if meta.get("correlation_id") is not None
+                        else None
+                    ),
+                }
+            )
+        return records
+
+
+_DEFAULT_PROVIDER: P1AuditEventProvider = DatabaseP1AuditProvider()
 
 
 @dataclass(frozen=True)

@@ -408,9 +408,17 @@ def _build_client(actor_id: uuid.UUID) -> TestClient:
 
 
 def test_p9_citizen_request_cancel_reject_and_p1_unavailable_guard() -> None:
+    assert correction_service._DEFAULT_WRITER.is_available is True
     store = _InMemoryP9Store()
 
-    with patch.object(correction_service, "open_rls_transaction", side_effect=store.rls_context):
+    with (
+        patch.object(correction_service, "open_rls_transaction", side_effect=store.rls_context),
+        patch.object(
+            correction_service,
+            "_DEFAULT_WRITER",
+            correction_service.UnavailableP1AuditWriter(),
+        ),
+    ):
         cit_client = _build_client(store.citizen_id)
         off_client = _build_client(store.officer_water_nanded)
 

@@ -13,6 +13,8 @@ from fastapi import HTTPException, status
 from app.core.auth import AuthenticatedCitizen
 from app.core.config import Settings
 from app.core.database import open_rls_transaction
+from app.features.audit.schemas import AuditEventInput
+from app.features.audit.service import record_audit_event
 from app.schemas.correction import (
     ALLOWED_CORRECTION_FIELDS,
     CitizenCorrectionHistoryResponse,
@@ -88,7 +90,59 @@ class UnavailableP1AuditWriter:
         )
 
 
-_DEFAULT_WRITER: P1AuditEventWriter = UnavailableP1AuditWriter()
+class DatabaseP1AuditWriter:
+    """Real P1 immutable audit writer backed by app.append_audit_event."""
+
+    @property
+    def is_available(self) -> bool:
+        return True
+
+    def record_correction_event(
+        self,
+        conn: object,
+        *,
+        grievance_id: uuid.UUID,
+        actor_user_id: uuid.UUID,
+        actor_type: str,
+        changed_fields: list[str],
+        previous_values: dict[str, str | None],
+        new_values: dict[str, str | None],
+        correction_reason: str,
+        decision_reason: str,
+        correlation_id: str,
+    ) -> str:
+        actor_kind = actor_type if actor_type in {"citizen", "officer", "supervisor"} else "officer"
+        event_id = record_audit_event(
+            conn,  # type: ignore[arg-type]
+            AuditEventInput(
+                grievance_id=grievance_id,
+                actor_user_id=actor_user_id,
+                actor_kind=actor_kind,  # type: ignore[arg-type]
+                action="CORRECTION_APPROVED",
+                target_table="app.grievances",
+                target_id=str(grievance_id),
+                policy_version="p9-correction-v1",
+                outcome="SUCCEEDED",
+                safe_metadata={
+                    "changed_fields": changed_fields,
+                    "previous_values": previous_values,
+                    "new_values": new_values,
+                    "change_reason": decision_reason,
+                    "correction_reason": correction_reason,
+                    "correlation_id": correlation_id,
+                },
+            ),
+            allow_unprovisioned_fallback=False,
+        )
+        if event_id is None:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail=P1_WRITER_UNAVAILABLE_REASON,
+            )
+        return str(event_id)
+
+
+_DEFAULT_WRITER: P1AuditEventWriter = DatabaseP1AuditWriter()
 
 
 def _safe_reviewer_label(reviewer_id: uuid.UUID | None, actor_id: uuid.UUID) -> str | None:

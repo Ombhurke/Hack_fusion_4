@@ -143,9 +143,17 @@ def _build_client(actor_id: uuid.UUID) -> TestClient:
 
 
 def test_p2_unavailable_provider_and_authorization() -> None:
+    assert officer_audit_service._DEFAULT_PROVIDER.is_available is True
     store = _InMemoryP2Store()
 
-    with patch.object(officer_audit_service, "open_rls_transaction", side_effect=store.rls_context):
+    with (
+        patch.object(officer_audit_service, "open_rls_transaction", side_effect=store.rls_context),
+        patch.object(
+            officer_audit_service,
+            "_DEFAULT_PROVIDER",
+            officer_audit_service.UnavailableP1AuditProvider(),
+        ),
+    ):
         # Citizen denied -> 403
         citizen_client = _build_client(store.citizen_id)
         assert (
