@@ -2,17 +2,10 @@ import React, { useState } from 'react'
 import { AccessibilityProvider } from '../../accessibility/AccessibilityContext'
 import { EmergencyCallButton } from '../../components/EmergencyCallButton'
 import { HumanSupportQueueCard } from '../../components/SystemStates'
-import { WorkspaceShell, type WorkspaceNavItem } from '../../components/WorkspaceShell'
+import { WorkspaceShell } from '../../components/WorkspaceShell'
 import { LocaleProvider } from '../../i18n/LocaleContext'
 import { useLocale } from '../../i18n/localeContextState'
-
-const CITIZEN_NAV: WorkspaceNavItem[] = [
-  { id: 'dashboard', label: 'Dashboard', href: '/' },
-  { id: 'assistant', label: 'AI Assistant', href: '/assistant', active: true },
-  { id: 'my_grievances', label: 'My Grievances', href: '/' },
-  { id: 'citizen_map', label: 'Map View', href: '/citizen/map' },
-  { id: 'settings', label: 'Settings', href: '/citizen/settings' },
-]
+import { buildStandaloneCitizenNav } from './citizenNav'
 
 const CitizenAssistantContent: React.FC<{ initialVoiceMode?: boolean }> = ({
   initialVoiceMode = false,
@@ -21,123 +14,147 @@ const CitizenAssistantContent: React.FC<{ initialVoiceMode?: boolean }> = ({
   const [voiceMode, setVoiceMode] = useState(initialVoiceMode)
   const [draftInput, setDraftInput] = useState('')
   const [showHumanSupport, setShowHumanSupport] = useState(false)
+  const { navItems, extraNavItems } = buildStandaloneCitizenNav('assistant')
 
   return (
     <WorkspaceShell
       workspaceLabel="CITIZEN WORKSPACE"
       breadcrumb="LOKSUNO / CITIZEN"
-      title={voiceMode ? 'LokSuno Voice Assistant' : 'LokSuno AI Assistant'}
-      subtitle="Describe your issue in English, Hindi, or Marathi. AI orchestration is staged for Phase 1; standard grievance registration remains available."
-      navItems={CITIZEN_NAV}
+      title={voiceMode ? 'LokSuno Voice Assistant' : t('assistant.heading')}
+      subtitle="Describe your issue in English, Hindi, or Marathi. The assistant helps prepare a structured draft for the standard grievance form."
+      navItems={navItems}
+      extraNavItems={extraNavItems}
       showEmergencyCall={true}
       headerAction={
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="inline-flex rounded-md border border-[var(--ls-border)] bg-white p-0.5">
           <button
             type="button"
-            onClick={() => setVoiceMode((v) => !v)}
-            className="rounded-lg border border-[var(--ls-border)] bg-white px-3.5 py-2 text-xs font-semibold text-[var(--ls-ink)] hover:bg-[var(--ls-brand-50)]"
+            onClick={() => setVoiceMode(false)}
+            className={`rounded px-3 py-1.5 text-xs font-semibold transition-colors ${
+              !voiceMode
+                ? 'bg-[var(--ls-brand-800)] text-white'
+                : 'text-[var(--ls-ink)] hover:bg-[var(--ls-brand-50)]'
+            }`}
           >
-            {voiceMode ? 'Switch to Text Mode' : 'Switch to Voice Mode'}
+            Text Mode
           </button>
-          <a
-            href="/"
-            className="rounded-lg bg-[var(--ls-brand-800)] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[var(--ls-brand-700)]"
+          <button
+            type="button"
+            onClick={() => setVoiceMode(true)}
+            className={`rounded px-3 py-1.5 text-xs font-semibold transition-colors ${
+              voiceMode
+                ? 'bg-[var(--ls-brand-800)] text-white'
+                : 'text-[var(--ls-ink)] hover:bg-[var(--ls-brand-50)]'
+            }`}
           >
-            Standard Grievance Form
-          </a>
+            Voice Mode
+          </button>
         </div>
       }
     >
-      <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
-        <section className="flex flex-col justify-between rounded-xl border border-[var(--ls-border)] bg-[var(--ls-surface)] p-5 shadow-xs lg:col-span-8 min-h-[420px]">
-          <div className="space-y-4">
-            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--ls-border)] pb-3">
-              <span className="inline-flex items-center gap-2 rounded-full bg-amber-50 border border-amber-200 px-3 py-1 text-xs font-semibold text-amber-900">
-                Service not connected (Phase 1 AI Agent pending)
+      <div className="space-y-5">
+        <div className="rounded-md border border-red-200 bg-[#FDECEC]/65 px-4 py-3 text-xs text-[var(--ls-ink)] space-y-1">
+          <span className="inline-flex rounded-full border border-amber-300 bg-[#FDF2D6] px-2.5 py-0.5 font-semibold text-[#92400E]">
+            {'Service not connected (Phase 1 AI Agent pending)'}
+          </span>
+          <p className="font-bold text-[var(--ls-brand-800)]">{t('assistant.pendingAiTitle')}</p>
+          <p className="text-[var(--ls-muted)]">
+            You can still describe your issue below or open the guided standard form directly.
+          </p>
+        </div>
+
+        <HumanSupportQueueCard onUseStandardForm={() => window.location.assign('/?view=new_grievance')} />
+
+        <div className="rounded-lg border border-[var(--ls-border)] bg-[var(--ls-surface)] p-5 space-y-4">
+          <label htmlFor="ai-composer" className="block text-sm font-semibold text-[var(--ls-ink)]">
+            Describe your grievance
+          </label>
+          <textarea
+            id="ai-composer"
+            rows={3}
+            value={draftInput}
+            onChange={(e) => setDraftInput(e.target.value)}
+            placeholder={t('assistant.inputPlaceholder')}
+            className="w-full rounded-md border border-[var(--ls-border-strong)]/40 bg-white px-3.5 py-2.5 text-sm text-[var(--ls-ink)] focus:border-[var(--ls-brand-800)] focus:outline-none"
+          />
+          {voiceMode && (
+            <div className="flex items-center justify-between rounded-md border border-[var(--ls-border)] bg-[var(--ls-surface-paper)] px-4 py-2.5 text-xs">
+              <span className="font-semibold text-[var(--ls-brand-800)]">
+                Voice Mode: Staged (Pending AI orchestration)
               </span>
-              {voiceMode && (
-                <span className="text-xs font-medium text-[var(--ls-muted)]">
-                  Voice status: Not connected
-                </span>
-              )}
+              <span className="text-[var(--ls-muted)]">{'English · हिन्दी · मराठी'}</span>
             </div>
-
-            <div className="rounded-xl bg-[var(--ls-brand-50)] p-4 text-sm text-[var(--ls-ink)]">
-              <p className="font-semibold text-[var(--ls-brand-900)]">{t('assistant.heading')}</p>
-              <p className="mt-1 text-[var(--ls-muted)]">
-                Conversational AI intake is prepared here and will connect to the Phase 1 Agentic
-                AI backend once deployed. You can submit a grievance right now using the standard
-                guided form without waiting for AI.
-              </p>
+          )}
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <button
+              type="button"
+              onClick={() => setShowHumanSupport((s) => !s)}
+              className="rounded-md border border-[var(--ls-border)] bg-white px-3.5 py-2 text-xs font-semibold text-[var(--ls-ink)] hover:bg-[var(--ls-brand-50)]"
+            >
+              {showHumanSupport ? 'Hide Human Support Info' : 'Request Human Support'}
+            </button>
+            <div className="flex items-center gap-2">
+              <a
+                href="/?view=new_grievance"
+                className="rounded-md border border-[var(--ls-border)] bg-white px-3.5 py-2 text-xs font-semibold text-[var(--ls-ink)] hover:bg-[var(--ls-brand-50)]"
+              >
+                Open Standard Form
+              </a>
+              <button
+                type="button"
+                disabled
+                title={t('assistant.pendingAiTitle')}
+                className="rounded-md bg-[var(--ls-brand-800)] px-4 py-2 text-xs font-semibold text-white opacity-50 cursor-not-allowed"
+              >
+                Send (Pending AI)
+              </button>
             </div>
-
-            {showHumanSupport && (
-              <HumanSupportQueueCard onUseStandardForm={() => window.location.assign('/')} />
-            )}
           </div>
+        </div>
 
-          <div className="mt-6 space-y-3 border-t border-[var(--ls-border)] pt-4">
-            <label htmlFor="ai-composer" className="block text-xs font-semibold text-[var(--ls-ink)]">
-              Describe your grievance
-            </label>
-            <div className="flex flex-col gap-2 sm:flex-row">
-              <textarea
-                id="ai-composer"
-                rows={2}
-                value={draftInput}
-                onChange={(e) => setDraftInput(e.target.value)}
-                placeholder={t('assistant.inputPlaceholder')}
-                className="flex-1 rounded-lg border border-[var(--ls-border)] px-3 py-2 text-sm text-[var(--ls-ink)]"
-              />
-              <div className="flex flex-col gap-2">
-                <button
-                  type="button"
-                  disabled
-                  title={t('assistant.pendingAiTitle')}
-                  className="rounded-lg bg-[var(--ls-brand-800)] px-4 py-2 text-xs font-semibold text-white opacity-50 cursor-not-allowed"
-                >
-                  Send (Pending AI)
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setShowHumanSupport((s) => !s)}
-                  className="rounded-lg border border-[var(--ls-border)] bg-white px-4 py-2 text-xs font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-brand-50)]"
-                >
-                  Talk to a person
-                </button>
-              </div>
-            </div>
+        <section className="rounded-lg border border-[var(--ls-border)] bg-[var(--ls-surface)] p-5 space-y-3">
+          <h2 className="ls-serif text-lg font-bold text-[var(--ls-ink)]">
+            {t('assistant.draftPreviewHeading')}
+          </h2>
+          <p className="text-xs text-[var(--ls-muted)]">
+            Structured category, department, jurisdiction, and summary preview will appear here
+            before submission.
+          </p>
+          <div className="overflow-hidden rounded-md border border-[var(--ls-border)]">
+            <table className="w-full text-left text-xs">
+              <tbody className="divide-y divide-[var(--ls-border)]">
+                <tr>
+                  <th className="w-36 bg-[var(--ls-surface-paper)] px-3.5 py-2 font-semibold text-[var(--ls-ink)]">
+                    Title
+                  </th>
+                  <td className="px-3.5 py-2 text-[var(--ls-muted)]">
+                    {draftInput.trim() ? draftInput.trim().slice(0, 80) : 'Awaiting input...'}
+                  </td>
+                </tr>
+                <tr>
+                  <th className="bg-[var(--ls-surface-paper)] px-3.5 py-2 font-semibold text-[var(--ls-ink)]">
+                    Routing
+                  </th>
+                  <td className="px-3.5 py-2 text-[var(--ls-muted)]">
+                    Selected in Standard Grievance Form
+                  </td>
+                </tr>
+              </tbody>
+            </table>
           </div>
         </section>
 
-        <aside className="space-y-4 lg:col-span-4">
-          <div className="rounded-xl border border-[var(--ls-border)] bg-[var(--ls-surface)] p-5 space-y-3">
-            <h2 className="text-sm font-bold text-[var(--ls-ink)]">
-              {t('assistant.draftPreviewHeading')}
-            </h2>
-            <p className="text-xs text-[var(--ls-muted)]">
-              AI-suggested category, department, jurisdiction, and priority will appear here for
-              your explicit review before submission.
-            </p>
-            <a
-              href="/"
-              className="block w-full rounded-lg bg-[var(--ls-brand-800)] px-4 py-2 text-center text-xs font-semibold text-white hover:bg-[var(--ls-brand-700)]"
-            >
-              Open Standard Form
-            </a>
-          </div>
-
-          <div className="rounded-xl border border-red-200 bg-red-50/60 p-5 space-y-2.5">
-            <h2 className="text-sm font-bold text-[var(--ls-danger)]">
+        <section className="flex flex-wrap items-center justify-between gap-4 rounded-lg border border-[var(--ls-brand-800)]/40 bg-[#FDECEC]/45 p-5">
+          <div className="space-y-1">
+            <h2 className="ls-serif text-lg font-bold text-[var(--ls-brand-800)]">
               {t('assistant.emergencyHeading')}
             </h2>
             <p className="text-xs text-[var(--ls-ink)]">
-              For urgent life-safety emergencies, call 112 directly. Emergency calls bypass AI and
-              grievance forms.
+              For life-threatening situations or urgent public safety threats, call 112 directly.
             </p>
-            <EmergencyCallButton fullWidth />
           </div>
-        </aside>
+          <EmergencyCallButton variant="solid" />
+        </section>
       </div>
     </WorkspaceShell>
   )

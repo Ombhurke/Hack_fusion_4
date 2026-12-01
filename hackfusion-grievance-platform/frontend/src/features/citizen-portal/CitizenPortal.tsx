@@ -71,7 +71,14 @@ const CitizenPortalContent: React.FC<PortalBridgeCallbacks> = ({
   )
   const [authCallbackError, setAuthCallbackError] = useState<AuthActionError | null>(null)
 
-  const [route, setRoute] = useState<PortalRoute>('dashboard')
+  const [route, setRoute] = useState<PortalRoute>(() => {
+    if (typeof window === 'undefined') return 'dashboard'
+    const view = new URLSearchParams(window.location.search).get('view')
+    if (view === 'new_grievance' || view === 'my_grievances' || view === 'profile') {
+      return view
+    }
+    return 'dashboard'
+  })
   const [routeChangeCount, setRouteChangeCount] = useState(0)
   const [routeAnnouncement, setRouteAnnouncement] = useState('')
   const [profile, setProfile] = useState<CitizenProfile | null>(null)

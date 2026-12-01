@@ -64,7 +64,7 @@ export const MapLayerControl: React.FC<MapLayerControlProps> = ({
 
   return (
     <div className="space-y-2">
-      <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2">
+      <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[var(--ls-border)] bg-white px-3 py-2">
         <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
@@ -73,12 +73,12 @@ export const MapLayerControl: React.FC<MapLayerControlProps> = ({
             onClick={onTogglePanel}
             className={
               isOpen
-                ? 'inline-flex items-center gap-1.5 rounded-md bg-blue-700 px-3 py-1.5 text-xs font-medium text-white hover:bg-blue-800'
-                : 'inline-flex items-center gap-1.5 rounded-md border border-blue-700 bg-white px-3 py-1.5 text-xs font-medium text-blue-800 hover:bg-blue-50'
+                ? 'inline-flex items-center gap-1.5 rounded-md bg-[var(--ls-brand-800)] px-3 py-1.5 text-xs font-medium text-white hover:bg-[var(--ls-brand-700)]'
+                : 'inline-flex items-center gap-1.5 rounded-md border border-[var(--ls-brand-800)] bg-white px-3 py-1.5 text-xs font-medium text-[var(--ls-brand-800)] hover:bg-[var(--ls-brand-100)]'
             }
           >
             <span>{t('newGrievance.mapLayers.toggleButton')}</span>
-            <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[11px] font-semibold text-slate-900">
+            <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[11px] font-semibold text-[var(--ls-ink)]">
               {t('newGrievance.mapLayers.activeCount', { count: activeCount })}
             </span>
           </button>
@@ -89,7 +89,7 @@ export const MapLayerControl: React.FC<MapLayerControlProps> = ({
               .map((layer) => (
                 <span
                   key={layer.id}
-                  className="inline-flex items-center rounded border border-slate-200 bg-slate-50 px-2 py-0.5 text-[11px] font-medium text-slate-800"
+                  className="inline-flex items-center rounded border border-[var(--ls-border)] bg-[var(--ls-surface-paper)] px-2 py-0.5 text-[11px] font-medium text-[var(--ls-ink)]"
                 >
                   {t(layer.nameKey)}
                 </span>
@@ -100,7 +100,7 @@ export const MapLayerControl: React.FC<MapLayerControlProps> = ({
         <button
           type="button"
           onClick={onResetView}
-          className="rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+          className="rounded-md border border-[var(--ls-border)] bg-white px-2.5 py-1.5 text-xs font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-surface-paper)]"
         >
           {t('newGrievance.mapLayers.resetViewButton')}
         </button>
@@ -117,10 +117,10 @@ export const MapLayerControl: React.FC<MapLayerControlProps> = ({
               onClosePanel()
             }
           }}
-          className="space-y-3 rounded-lg border border-slate-200 bg-white p-3.5 shadow-xs"
+          className="space-y-3 rounded-lg border border-[var(--ls-border)] bg-white p-3.5 shadow-xs"
         >
           {isLoadingData ? (
-            <p role="status" aria-live="polite" className="text-xs text-slate-600">
+            <p role="status" aria-live="polite" className="text-xs text-[var(--ls-muted)]">
               {t('newGrievance.mapLayers.loading')}
             </p>
           ) : null}
@@ -139,8 +139,8 @@ export const MapLayerControl: React.FC<MapLayerControlProps> = ({
             if (groupLayers.length === 0) return null
 
             return (
-              <div key={category} className="space-y-2 border-t border-slate-100 pt-2.5 first:border-t-0 first:pt-0">
-                <h3 className="text-xs font-semibold uppercase tracking-wide text-slate-900">
+              <div key={category} className="space-y-2 border-t border-[var(--ls-border)] pt-2.5 first:border-t-0 first:pt-0">
+                <h3 className="text-xs font-semibold uppercase tracking-wide text-[var(--ls-ink)]">
                   {t(`newGrievance.mapLayers.categories.${category}`)}
                 </h3>
                 <ul className="space-y-2">
@@ -149,22 +149,22 @@ export const MapLayerControl: React.FC<MapLayerControlProps> = ({
                     return (
                       <li
                         key={layer.id}
-                        className="rounded-md border border-slate-200 bg-slate-50/60 p-2.5"
+                        className="rounded-md border border-[var(--ls-border)] bg-[var(--ls-surface-paper)]/60 p-2.5"
                       >
                         <div className="flex flex-wrap items-start justify-between gap-2">
-                          <label className="flex cursor-pointer items-start gap-2.5 text-xs text-slate-900">
+                          <label className="flex cursor-pointer items-start gap-2.5 text-xs text-[var(--ls-ink)]">
                             <input
                               type="checkbox"
                               checked={layer.available && layer.visible}
                               disabled={disabled}
                               onChange={() => onToggleLayer(layer.id)}
-                              className="mt-0.5 h-4 w-4 shrink-0 accent-blue-700 disabled:cursor-not-allowed disabled:opacity-50"
+                              className="mt-0.5 h-4 w-4 shrink-0 accent-[var(--ls-brand-800)] disabled:cursor-not-allowed disabled:opacity-50"
                             />
                             <span className="space-y-0.5">
-                              <span className="block font-medium text-slate-900">
+                              <span className="block font-medium text-[var(--ls-ink)]">
                                 {t(layer.nameKey)}
                               </span>
-                              <span className="block text-slate-600">
+                              <span className="block text-[var(--ls-muted)]">
                                 {t(layer.descriptionKey)}
                               </span>
                             </span>
@@ -176,7 +176,7 @@ export const MapLayerControl: React.FC<MapLayerControlProps> = ({
                               layer.id === 'grievance_heatmap') &&
                             layer.available &&
                             typeof layer.featureCount === 'number' ? (
-                              <span className="rounded border border-slate-200 bg-white px-2 py-0.5 text-[11px] text-slate-700">
+                              <span className="rounded border border-[var(--ls-border)] bg-white px-2 py-0.5 text-[11px] text-[var(--ls-ink)]">
                                 {t('newGrievance.mapLayers.featureCount', {
                                   count: layer.featureCount,
                                 })}
@@ -185,7 +185,7 @@ export const MapLayerControl: React.FC<MapLayerControlProps> = ({
                             {layer.id === 'taluka_boundaries' &&
                             layer.available &&
                             typeof layer.featureCount === 'number' ? (
-                              <span className="rounded border border-slate-200 bg-white px-2 py-0.5 text-[11px] text-slate-700">
+                              <span className="rounded border border-[var(--ls-border)] bg-white px-2 py-0.5 text-[11px] text-[var(--ls-ink)]">
                                 {t('newGrievance.mapLayers.talukaBoundaryCount', {
                                   count: layer.featureCount,
                                 })}
@@ -195,8 +195,8 @@ export const MapLayerControl: React.FC<MapLayerControlProps> = ({
                               <span
                                 className={
                                   layer.available
-                                    ? 'rounded border border-blue-200 bg-blue-50 px-2 py-0.5 text-[11px] font-medium text-blue-900'
-                                    : 'rounded border border-slate-300 bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-slate-700'
+                                    ? 'rounded border border-[var(--ls-brand-800)]/30 bg-[var(--ls-brand-100)] px-2 py-0.5 text-[11px] font-medium text-[var(--ls-brand-900)]'
+                                    : 'rounded border border-[var(--ls-border)] bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-[var(--ls-ink)]'
                                 }
                               >
                                 {layer.available
@@ -207,13 +207,13 @@ export const MapLayerControl: React.FC<MapLayerControlProps> = ({
                           </div>
                         </div>
 
-                        <div className="mt-1.5 flex flex-wrap gap-x-3 gap-y-0.5 pl-6 text-[11px] text-slate-500">
+                        <div className="mt-1.5 flex flex-wrap gap-x-3 gap-y-0.5 pl-6 text-[11px] text-[var(--ls-muted)]">
                           <span>{t(layer.dataSourceKey)}</span>
                           <span>{t(layer.privacyKey)}</span>
                         </div>
 
                         {!layer.available && layer.unavailableReasonKey ? (
-                          <p className="mt-1.5 pl-6 text-[11px] text-slate-700">
+                          <p className="mt-1.5 pl-6 text-[11px] text-[var(--ls-ink)]">
                             {t(layer.unavailableReasonKey)}
                           </p>
                         ) : null}
@@ -231,24 +231,24 @@ export const MapLayerControl: React.FC<MapLayerControlProps> = ({
         <div
           role="region"
           aria-label={t('newGrievance.mapLayers.talukaPanel.heading')}
-          className="space-y-2 rounded-lg border border-slate-200 bg-white px-3 py-2.5 text-xs"
+          className="space-y-2 rounded-lg border border-[var(--ls-border)] bg-white px-3 py-2.5 text-xs"
         >
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <span className="font-semibold text-slate-900">
+            <span className="font-semibold text-[var(--ls-ink)]">
               {t('newGrievance.mapLayers.talukaPanel.heading')}
             </span>
             <div className="flex flex-wrap items-center gap-1.5">
               <button
                 type="button"
                 onClick={onSelectAllTalukas}
-                className="rounded border border-slate-300 bg-white px-2 py-0.5 text-[11px] font-medium text-slate-700 hover:bg-slate-50"
+                className="rounded border border-[var(--ls-border)] bg-white px-2 py-0.5 text-[11px] font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-surface-paper)]"
               >
                 {t('newGrievance.mapLayers.talukaPanel.showAll')}
               </button>
               <button
                 type="button"
                 onClick={onClearAllTalukas}
-                className="rounded border border-slate-300 bg-white px-2 py-0.5 text-[11px] font-medium text-slate-700 hover:bg-slate-50"
+                className="rounded border border-[var(--ls-border)] bg-white px-2 py-0.5 text-[11px] font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-surface-paper)]"
               >
                 {t('newGrievance.mapLayers.talukaPanel.hideAll')}
               </button>
@@ -256,7 +256,7 @@ export const MapLayerControl: React.FC<MapLayerControlProps> = ({
                 type="button"
                 onClick={onZoomToVisibleTalukas}
                 disabled={visibleTalukaCodes.size === 0}
-                className="rounded border border-blue-700 bg-white px-2 py-0.5 text-[11px] font-medium text-blue-800 hover:bg-blue-50 disabled:cursor-not-allowed disabled:opacity-50"
+                className="rounded border border-[var(--ls-brand-800)] bg-white px-2 py-0.5 text-[11px] font-medium text-[var(--ls-brand-800)] hover:bg-[var(--ls-brand-100)] disabled:cursor-not-allowed disabled:opacity-50"
               >
                 {t('newGrievance.mapLayers.talukaPanel.zoomToSelected')}
               </button>
@@ -275,15 +275,15 @@ export const MapLayerControl: React.FC<MapLayerControlProps> = ({
                   key={boundary.code}
                   className={
                     checked
-                      ? 'inline-flex cursor-pointer items-center gap-1.5 rounded border border-blue-300 bg-blue-50/70 px-2 py-1 text-[11px] font-medium text-slate-900'
-                      : 'inline-flex cursor-pointer items-center gap-1.5 rounded border border-slate-200 bg-slate-50 px-2 py-1 text-[11px] text-slate-700'
+                      ? 'inline-flex cursor-pointer items-center gap-1.5 rounded border border-[var(--ls-brand-800)]/45 bg-[var(--ls-brand-100)]/70 px-2 py-1 text-[11px] font-medium text-[var(--ls-ink)]'
+                      : 'inline-flex cursor-pointer items-center gap-1.5 rounded border border-[var(--ls-border)] bg-[var(--ls-surface-paper)] px-2 py-1 text-[11px] text-[var(--ls-ink)]'
                   }
                 >
                   <input
                     type="checkbox"
                     checked={checked}
                     onChange={() => onToggleSingleTaluka(boundary.code)}
-                    className="h-3.5 w-3.5 accent-blue-700"
+                    className="h-3.5 w-3.5 accent-[var(--ls-brand-800)]"
                   />
                   <span translate="no" className="notranslate">
                     {displayName}
@@ -293,7 +293,7 @@ export const MapLayerControl: React.FC<MapLayerControlProps> = ({
             })}
           </div>
 
-          <p className="text-[11px] text-slate-600">
+          <p className="text-[11px] text-[var(--ls-muted)]">
             {t('newGrievance.mapLayers.talukaPanel.attributionNote')}
           </p>
         </div>
@@ -303,28 +303,28 @@ export const MapLayerControl: React.FC<MapLayerControlProps> = ({
         <div
           role="region"
           aria-label={t('newGrievance.mapLayers.heatmap.legendTitle')}
-          className="space-y-2 rounded-lg border border-slate-200 bg-white px-3 py-2.5 text-xs"
+          className="space-y-2 rounded-lg border border-[var(--ls-border)] bg-white px-3 py-2.5 text-xs"
         >
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex flex-wrap items-center gap-3">
-              <span className="font-semibold text-slate-900">
+              <span className="font-semibold text-[var(--ls-ink)]">
                 {t('newGrievance.mapLayers.heatmap.legendTitle')}
               </span>
-              <span className="inline-flex items-center gap-1.5 text-slate-700">
+              <span className="inline-flex items-center gap-1.5 text-[var(--ls-ink)]">
                 <span
                   aria-hidden="true"
-                  className="inline-block h-3 w-3 rounded-full border border-blue-600 bg-blue-300"
+                  className="inline-block h-3 w-3 rounded-full border border-[var(--ls-brand-800)] bg-blue-300"
                 />
                 {t('newGrievance.mapLayers.heatmap.legendLow')}
               </span>
-              <span className="inline-flex items-center gap-1.5 text-slate-700">
+              <span className="inline-flex items-center gap-1.5 text-[var(--ls-ink)]">
                 <span
                   aria-hidden="true"
-                  className="inline-block h-3 w-3 rounded-full border border-blue-700 bg-blue-500"
+                  className="inline-block h-3 w-3 rounded-full border border-[var(--ls-brand-800)] bg-[var(--ls-brand-100)]0"
                 />
                 {t('newGrievance.mapLayers.heatmap.legendMedium')}
               </span>
-              <span className="inline-flex items-center gap-1.5 text-slate-700">
+              <span className="inline-flex items-center gap-1.5 text-[var(--ls-ink)]">
                 <span
                   aria-hidden="true"
                   className="inline-block h-3 w-3 rounded-full border border-slate-900 bg-blue-900"
@@ -335,14 +335,14 @@ export const MapLayerControl: React.FC<MapLayerControlProps> = ({
 
             {categoryOptions.length > 0 ? (
               <div className="flex items-center gap-2">
-                <label htmlFor={filterId} className="text-[11px] font-medium text-slate-700">
+                <label htmlFor={filterId} className="text-[11px] font-medium text-[var(--ls-ink)]">
                   {t('newGrievance.mapLayers.heatmap.filterCategoryLabel')}
                 </label>
                 <select
                   id={filterId}
                   value={heatmapCategoryFilter}
                   onChange={(e) => onChangeHeatmapCategory(e.target.value)}
-                  className="rounded border border-slate-300 bg-white px-2 py-1 text-xs text-slate-900"
+                  className="rounded border border-[var(--ls-border)] bg-white px-2 py-1 text-xs text-[var(--ls-ink)]"
                 >
                   <option value="">{t('newGrievance.mapLayers.heatmap.allCategories')}</option>
                   {categoryOptions.map((cat) => (
@@ -361,18 +361,18 @@ export const MapLayerControl: React.FC<MapLayerControlProps> = ({
           </div>
 
           {heatmapLoading ? (
-            <p role="status" aria-live="polite" className="text-[11px] text-slate-600">
+            <p role="status" aria-live="polite" className="text-[11px] text-[var(--ls-muted)]">
               {t('newGrievance.mapLayers.heatmap.loading')}
             </p>
           ) : heatmapData ? (
-            <div className="space-y-1 text-[11px] text-slate-600">
+            <div className="space-y-1 text-[11px] text-[var(--ls-muted)]">
               <p>
                 {t('newGrievance.mapLayers.heatmap.thresholdNote', {
                   threshold: heatmapData.min_cell_threshold,
                 })}
               </p>
               {heatmapData.cells.length === 0 ? (
-                <p role="status" className="text-slate-800">
+                <p role="status" className="text-[var(--ls-ink)]">
                   {t('newGrievance.mapLayers.heatmap.emptyState', {
                     threshold: heatmapData.min_cell_threshold,
                   })}

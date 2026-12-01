@@ -27,26 +27,26 @@ export const PivotDrilldownPanel: React.FC<PivotDrilldownPanelProps> = ({
   return (
     <section
       aria-label={t('officerPivot.drilldownHeading')}
-      className="space-y-4 rounded-xl border border-slate-300 bg-white p-5 shadow-xs"
+      className="space-y-4 rounded-lg border border-[var(--ls-border)] bg-white p-5 shadow-xs"
     >
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 pb-3">
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--ls-border)] pb-3">
         <div>
-          <h2 className="text-base font-semibold text-slate-900">
+          <h2 className="text-base font-semibold text-[var(--ls-ink)]">
             {t('officerPivot.drilldownHeading')}: {rowLabel} · {colLabel}
           </h2>
-          <p className="mt-0.5 text-xs text-slate-600">{t('officerPivot.drilldownPrivacyNote')}</p>
+          <p className="mt-0.5 text-xs text-[var(--ls-muted)]">{t('officerPivot.drilldownPrivacyNote')}</p>
         </div>
         <button
           type="button"
           onClick={onClose}
-          className="rounded-md border border-slate-300 bg-white px-3 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50"
+          className="rounded-md border border-[var(--ls-border)] bg-white px-3 py-1 text-xs font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-surface-paper)]"
         >
           {t('officerQueue.closePreview')}
         </button>
       </div>
 
       {isLoading ? (
-        <p role="status" className="text-sm text-slate-600">
+        <p role="status" className="text-sm text-[var(--ls-muted)]">
           {t('officerPivot.loadingDrilldown')}
         </p>
       ) : errorMessage ? (
@@ -55,12 +55,12 @@ export const PivotDrilldownPanel: React.FC<PivotDrilldownPanelProps> = ({
         </p>
       ) : data ? (
         data.items.length === 0 ? (
-          <p className="text-sm text-slate-600">{t('officerPivot.emptyDrilldown')}</p>
+          <p className="text-sm text-[var(--ls-muted)]">{t('officerPivot.emptyDrilldown')}</p>
         ) : (
           <>
             <div className="overflow-x-auto">
-              <table className="min-w-full divide-y divide-slate-200 text-left text-xs">
-                <thead className="bg-slate-50 text-slate-600">
+              <table className="min-w-full divide-y divide-[var(--ls-border)] text-left text-xs">
+                <thead className="bg-[var(--ls-surface-paper)] text-[var(--ls-muted)]">
                   <tr>
                     <th scope="col" className="px-3 py-2 font-medium">
                       {t('officerPivot.columns.ref')}
@@ -85,22 +85,22 @@ export const PivotDrilldownPanel: React.FC<PivotDrilldownPanelProps> = ({
                     </th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-slate-200 bg-white">
+                <tbody className="divide-y divide-[var(--ls-border)] bg-white">
                   {data.items.map((item) => (
                     <tr key={item.id}>
-                      <td className="px-3 py-2 font-mono font-semibold text-slate-900">
+                      <td className="px-3 py-2 font-mono font-semibold text-[var(--ls-ink)]">
                         {item.tracking_ref}
                       </td>
-                      <td className="px-3 py-2 text-slate-800">{item.title}</td>
-                      <td className="px-3 py-2 text-slate-700">{item.department_name}</td>
-                      <td className="px-3 py-2 text-slate-700">{item.category_name}</td>
-                      <td className="px-3 py-2 text-slate-700">
+                      <td className="px-3 py-2 text-[var(--ls-ink)]">{item.title}</td>
+                      <td className="px-3 py-2 text-[var(--ls-ink)]">{item.department_name}</td>
+                      <td className="px-3 py-2 text-[var(--ls-ink)]">{item.category_name}</td>
+                      <td className="px-3 py-2 text-[var(--ls-ink)]">
                         {item.priority ? translatePriorityLevel(tDynamic, item.priority) : '—'}
                       </td>
-                      <td className="px-3 py-2 text-slate-700">
+                      <td className="px-3 py-2 text-[var(--ls-ink)]">
                         {translateCanonicalStatus(tDynamic, item.canonical_status, item.status_label)}
                       </td>
-                      <td className="px-3 py-2 tabular-nums text-slate-600">
+                      <td className="px-3 py-2 tabular-nums text-[var(--ls-muted)]">
                         {formatDateTime(item.created_at)}
                       </td>
                     </tr>
@@ -109,7 +109,7 @@ export const PivotDrilldownPanel: React.FC<PivotDrilldownPanelProps> = ({
               </table>
             </div>
 
-            <div className="flex items-center justify-between text-xs text-slate-600">
+            <div className="flex items-center justify-between text-xs text-[var(--ls-muted)]">
               <span>
                 {data.offset + 1}–{data.offset + data.items.length} / {data.total}
               </span>
@@ -118,7 +118,7 @@ export const PivotDrilldownPanel: React.FC<PivotDrilldownPanelProps> = ({
                   type="button"
                   disabled={data.offset === 0}
                   onClick={() => onPageChange(Math.max(0, data.offset - data.limit))}
-                  className="rounded border border-slate-300 bg-white px-2.5 py-1 font-medium text-slate-700 disabled:opacity-40"
+                  className="rounded border border-[var(--ls-border)] bg-white px-2.5 py-1 font-medium text-[var(--ls-ink)] disabled:opacity-40"
                 >
                   {t('officerQueue.prevPage')}
                 </button>
@@ -126,7 +126,7 @@ export const PivotDrilldownPanel: React.FC<PivotDrilldownPanelProps> = ({
                   type="button"
                   disabled={!data.has_more}
                   onClick={() => onPageChange(data.offset + data.limit)}
-                  className="rounded border border-slate-300 bg-white px-2.5 py-1 font-medium text-slate-700 disabled:opacity-40"
+                  className="rounded border border-[var(--ls-border)] bg-white px-2.5 py-1 font-medium text-[var(--ls-ink)] disabled:opacity-40"
                 >
                   {t('officerQueue.nextPage')}
                 </button>

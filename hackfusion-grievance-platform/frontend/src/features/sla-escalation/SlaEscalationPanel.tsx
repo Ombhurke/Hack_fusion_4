@@ -59,10 +59,10 @@ export const SlaEscalationPanel: React.FC = () => {
   return (
     <section
       aria-labelledby="sla-escalation-heading"
-      className="rounded-lg border border-slate-200 bg-white p-4 shadow-sm"
+      className="rounded-lg border border-[var(--ls-border)] bg-white p-4 shadow-sm"
     >
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <h2 id="sla-escalation-heading" className="text-lg font-semibold text-slate-900">
+        <h2 id="sla-escalation-heading" className="text-lg font-semibold text-[var(--ls-ink)]">
           {t('slaEscalation.heading')}
         </h2>
         <button
@@ -76,14 +76,14 @@ export const SlaEscalationPanel: React.FC = () => {
       </div>
 
       <div className="mt-3 max-w-xs">
-        <label htmlFor={tierSelectId} className="block text-sm font-medium text-slate-800">
+        <label htmlFor={tierSelectId} className="block text-sm font-medium text-[var(--ls-ink)]">
           {t('slaEscalation.tierFilterLabel')}
         </label>
         <select
           id={tierSelectId}
           value={tierFilter}
           onChange={(event) => setTierFilter(event.target.value)}
-          className="mt-1 w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900"
+          className="mt-1 w-full rounded-md border border-[var(--ls-border)] bg-white px-3 py-2 text-sm text-[var(--ls-ink)]"
         >
           <option value="">{t('slaEscalation.allTiers')}</option>
           <option value="L2_CRITICAL_ACK">{t('slaEscalation.tiers.L2_CRITICAL_ACK')}</option>
@@ -115,17 +115,17 @@ export const SlaEscalationPanel: React.FC = () => {
 
       <div className="mt-4">
         {loading ? (
-          <p className="text-sm text-slate-600">{t('slaEscalation.loading')}</p>
+          <p className="text-sm text-[var(--ls-muted)]">{t('slaEscalation.loading')}</p>
         ) : data && data.items.length > 0 ? (
           <ul className="space-y-2" aria-label={t('slaEscalation.listLabel')}>
             {data.items.map((item) => (
               <li
                 key={item.grievance_id}
-                className="flex flex-wrap items-center justify-between gap-2 rounded border border-slate-200 p-3 text-sm"
+                className="flex flex-wrap items-center justify-between gap-2 rounded border border-[var(--ls-border)] p-3 text-sm"
               >
                 <div>
-                  <p className="text-xs font-semibold text-blue-700">{item.tracking_ref}</p>
-                  <p className="font-semibold text-slate-900">{item.title}</p>
+                  <p className="text-xs font-semibold text-[var(--ls-brand-800)]">{item.tracking_ref}</p>
+                  <p className="font-semibold text-[var(--ls-ink)]">{item.title}</p>
                 </div>
                 <div className="text-right">
                   <span className="rounded bg-amber-100 px-2.5 py-0.5 text-xs font-semibold text-amber-950">
@@ -136,7 +136,7 @@ export const SlaEscalationPanel: React.FC = () => {
             ))}
           </ul>
         ) : (
-          <p className="text-sm text-slate-600">{t('slaEscalation.empty')}</p>
+          <p className="text-sm text-[var(--ls-muted)]">{t('slaEscalation.empty')}</p>
         )}
       </div>
     </section>

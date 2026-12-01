@@ -1,9 +1,9 @@
 import React, { useCallback, useEffect, useId, useMemo, useState } from 'react'
 import { AccessibilityProvider } from '../../accessibility/AccessibilityContext'
-import { AccessibilityDialog } from '../../components/AccessibilityDialog'
 import { CitizenAuthPanel } from '../../components/CitizenAuthPanel'
-import { LanguageSelector } from '../../components/LanguageSelector'
+import { WorkspaceShell } from '../../components/WorkspaceShell'
 import { LocaleProvider } from '../../i18n/LocaleContext'
+import { getOfficerNavItems } from './officerNav'
 import { useLocale } from '../../i18n/localeContextState'
 import {
   processAuthCallbackAndRestoreSession,
@@ -201,8 +201,8 @@ export const DepartmentPerformanceDashboardContent: React.FC = () => {
 
   if (authChecking) {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-slate-50 px-4">
-        <p role="status" className="text-sm text-slate-600">
+      <div className="flex min-h-screen items-center justify-center bg-[var(--ls-surface-paper)] px-4">
+        <p role="status" className="text-sm text-[var(--ls-muted)]">
           {t('officerPerformance.loading')}
         </p>
       </div>
@@ -211,8 +211,8 @@ export const DepartmentPerformanceDashboardContent: React.FC = () => {
 
   if (!authSession?.isAuthenticated) {
     return (
-      <div className="min-h-screen bg-slate-50">
-        <div className="mx-auto max-w-md px-4 pt-6 text-center text-xs text-slate-600">
+      <div className="min-h-screen bg-[var(--ls-surface-paper)]">
+        <div className="mx-auto max-w-md px-4 pt-6 text-center text-xs text-[var(--ls-muted)]">
           {t('officerQueue.authNotice')}
         </div>
         <CitizenAuthPanel
@@ -240,74 +240,21 @@ export const DepartmentPerformanceDashboardContent: React.FC = () => {
   }
 
   return (
-    <div className="min-h-screen bg-slate-50 text-slate-900">
-      <header className="border-b border-slate-200 bg-white">
-        <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-4 px-4 py-4 sm:px-6">
-          <div className="flex items-center gap-3">
-            <span className="inline-flex h-8 w-8 items-center justify-center rounded-md bg-slate-900 text-xs font-semibold text-white">
-              LS
-            </span>
-            <div>
-              <p className="text-sm font-semibold text-slate-900">{t('brand.name')}</p>
-              <p className="text-xs text-slate-500">{t('officerPerformance.portalSubtitle')}</p>
-            </div>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2">
-            <div
-              role="navigation"
-              aria-label={t('officerPerformance.portalSubtitle')}
-              className="flex items-center rounded-md border border-slate-200 bg-slate-100 p-0.5"
-            >
-              <a
-                href="/officer"
-                className="rounded px-2.5 py-1 text-xs font-medium text-slate-600 hover:text-slate-900"
-              >
-                {t('officerPriority.workQueueTab')}
-              </a>
-              <a
-                href="/officer/priority"
-                className="rounded px-2.5 py-1 text-xs font-medium text-slate-600 hover:text-slate-900"
-              >
-                {t('officerPriority.priorityQueueTab')}
-              </a>
-              <a
-                href="/officer/workload"
-                className="rounded px-2.5 py-1 text-xs font-medium text-slate-600 hover:text-slate-900"
-              >
-                {t('officerWorkload.navTab')}
-              </a>
-              <span
-                aria-current="page"
-                className="rounded bg-white px-2.5 py-1 text-xs font-medium text-slate-900 shadow-2xs"
-              >
-                {t('officerPerformance.navTab')}
-              </span>
-              <a
-                href="/officer/calendar"
-                className="rounded px-2.5 py-1 text-xs font-medium text-slate-600 hover:text-slate-900"
-              >
-                {t('officerCalendar.navTab')}
-              </a>
-            </div>
-            <LanguageSelector compact />
-            <AccessibilityDialog />
-            <button
-              type="button"
-              onClick={() => void signOutCitizenSession()}
-              className="rounded-md border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
-            >
-              {t('nav.signOut')}
-            </button>
-          </div>
-        </div>
-      </header>
-
-      <main className="mx-auto max-w-6xl space-y-6 px-4 py-6 sm:px-6">
+    <WorkspaceShell
+      workspaceLabel="OFFICER WORKSPACE"
+      breadcrumb="LOKSUNO / OFFICER"
+      title={t('officerPerformance.navTab')}
+      subtitle={t('officerPerformance.portalSubtitle')}
+      navItems={getOfficerNavItems('/officer/performance')}
+      userLabel={authSession.email}
+      onSignOut={() => void signOutCitizenSession()}
+      helpHref="/help"
+    >
+      <div className="space-y-6">
         {accessDenied ? (
           <section
             role="alert"
-            className="rounded-xl border border-red-200 bg-red-50 p-6 shadow-xs"
+            className="rounded-lg border border-red-200 bg-red-50 p-6 shadow-xs"
           >
             <h1 className="text-base font-semibold text-red-900">
               {t('officerQueue.accessDeniedHeading')}
@@ -316,22 +263,22 @@ export const DepartmentPerformanceDashboardContent: React.FC = () => {
           </section>
         ) : (
           <>
-            <section className="rounded-xl border border-slate-200 bg-white p-6 shadow-xs">
+            <section className="rounded-lg border border-[var(--ls-border)] bg-white p-6 shadow-xs">
               <div className="flex flex-wrap items-start justify-between gap-4">
                 <div>
-                  <h1 className="text-lg font-semibold text-slate-900">
+                  <h1 className="text-lg font-semibold text-[var(--ls-ink)]">
                     {t('officerPerformance.heading')}
                   </h1>
-                  <p className="mt-1 text-xs text-slate-600">
+                  <p className="mt-1 text-xs text-[var(--ls-muted)]">
                     {t('officerPerformance.subheading')}
                   </p>
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
-                  <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-xs font-medium text-emerald-800">
+                  <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-xs font-medium text-[var(--ls-brand-800)]">
                     <span className="h-1.5 w-1.5 rounded-full bg-emerald-600" />
                     {t('officerPerformance.provenanceLiveBadge')}
                   </span>
-                  <span className="rounded-full border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs text-slate-700">
+                  <span className="rounded-full border border-[var(--ls-border)] bg-[var(--ls-surface-paper)] px-2.5 py-1 text-xs text-[var(--ls-ink)]">
                     {data?.can_compare_departments
                       ? t('officerPerformance.supervisorScopeBadge')
                       : t('officerPerformance.singleDeptScopeBadge')}
@@ -339,7 +286,7 @@ export const DepartmentPerformanceDashboardContent: React.FC = () => {
                 </div>
               </div>
 
-              <div className="mt-4 rounded-lg border border-slate-200 bg-slate-50 px-4 py-3 text-xs text-slate-700">
+              <div className="mt-4 rounded-lg border border-[var(--ls-border)] bg-[var(--ls-surface-paper)] px-4 py-3 text-xs text-[var(--ls-ink)]">
                 <p>{t('officerPerformance.attributionNotice')}</p>
               </div>
             </section>
@@ -347,13 +294,13 @@ export const DepartmentPerformanceDashboardContent: React.FC = () => {
             {/* Filter & Metric Controls */}
             <section
               aria-label={t('officerPerformance.filtersHeading')}
-              className="rounded-xl border border-slate-200 bg-white p-6 shadow-xs"
+              className="rounded-lg border border-[var(--ls-border)] bg-white p-6 shadow-xs"
             >
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
                 <div>
                   <label
                     htmlFor={`${baseId}-dept`}
-                    className="block text-xs font-medium text-slate-700"
+                    className="block text-xs font-medium text-[var(--ls-ink)]"
                   >
                     {t('officerQueue.departmentLabel')}
                   </label>
@@ -363,7 +310,7 @@ export const DepartmentPerformanceDashboardContent: React.FC = () => {
                     onChange={(e) =>
                       setFormFilters((prev) => ({ ...prev, department_id: e.target.value }))
                     }
-                    className="mt-1 block w-full rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-sm text-slate-900"
+                    className="mt-1 block w-full rounded-md border border-[var(--ls-border)] bg-white px-2.5 py-1.5 text-sm text-[var(--ls-ink)]"
                   >
                     <option value="">
                       {data?.can_compare_departments
@@ -381,7 +328,7 @@ export const DepartmentPerformanceDashboardContent: React.FC = () => {
                 <div>
                   <label
                     htmlFor={`${baseId}-category`}
-                    className="block text-xs font-medium text-slate-700"
+                    className="block text-xs font-medium text-[var(--ls-ink)]"
                   >
                     {t('officerQueue.categoryLabel')}
                   </label>
@@ -391,7 +338,7 @@ export const DepartmentPerformanceDashboardContent: React.FC = () => {
                     onChange={(e) =>
                       setFormFilters((prev) => ({ ...prev, category: e.target.value }))
                     }
-                    className="mt-1 block w-full rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-sm text-slate-900"
+                    className="mt-1 block w-full rounded-md border border-[var(--ls-border)] bg-white px-2.5 py-1.5 text-sm text-[var(--ls-ink)]"
                   >
                     <option value="">{t('officerQueue.allCategories')}</option>
                     {uniqueCategoryNames.map((catName) => (
@@ -405,7 +352,7 @@ export const DepartmentPerformanceDashboardContent: React.FC = () => {
                 <div>
                   <label
                     htmlFor={`${baseId}-jurisdiction`}
-                    className="block text-xs font-medium text-slate-700"
+                    className="block text-xs font-medium text-[var(--ls-ink)]"
                   >
                     {t('officerQueue.jurisdictionLabel')}
                   </label>
@@ -415,7 +362,7 @@ export const DepartmentPerformanceDashboardContent: React.FC = () => {
                     onChange={(e) =>
                       setFormFilters((prev) => ({ ...prev, jurisdiction_id: e.target.value }))
                     }
-                    className="mt-1 block w-full rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-sm text-slate-900"
+                    className="mt-1 block w-full rounded-md border border-[var(--ls-border)] bg-white px-2.5 py-1.5 text-sm text-[var(--ls-ink)]"
                   >
                     <option value="">{t('officerQueue.allJurisdictions')}</option>
                     {(data?.filter_options.jurisdictions ?? []).map((jur) => (
@@ -429,7 +376,7 @@ export const DepartmentPerformanceDashboardContent: React.FC = () => {
                 <div>
                   <label
                     htmlFor={`${baseId}-metric`}
-                    className="block text-xs font-medium text-slate-700"
+                    className="block text-xs font-medium text-[var(--ls-ink)]"
                   >
                     {t('officerPerformance.metricSelectorLabel')}
                   </label>
@@ -437,7 +384,7 @@ export const DepartmentPerformanceDashboardContent: React.FC = () => {
                     id={`${baseId}-metric`}
                     value={selectedMetric}
                     onChange={(e) => setSelectedMetric(e.target.value as PerformanceMetricId)}
-                    className="mt-1 block w-full rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-sm text-slate-900"
+                    className="mt-1 block w-full rounded-md border border-[var(--ls-border)] bg-white px-2.5 py-1.5 text-sm text-[var(--ls-ink)]"
                   >
                     {COMPARISON_METRIC_OPTIONS.map((metricId) => (
                       <option key={metricId} value={metricId}>
@@ -450,7 +397,7 @@ export const DepartmentPerformanceDashboardContent: React.FC = () => {
                 <div>
                   <label
                     htmlFor={`${baseId}-date-from`}
-                    className="block text-xs font-medium text-slate-700"
+                    className="block text-xs font-medium text-[var(--ls-ink)]"
                   >
                     {t('officerQueue.dateFromLabel')}
                   </label>
@@ -461,14 +408,14 @@ export const DepartmentPerformanceDashboardContent: React.FC = () => {
                     onChange={(e) =>
                       setFormFilters((prev) => ({ ...prev, date_from: e.target.value }))
                     }
-                    className="mt-1 block w-full rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-sm text-slate-900"
+                    className="mt-1 block w-full rounded-md border border-[var(--ls-border)] bg-white px-2.5 py-1.5 text-sm text-[var(--ls-ink)]"
                   />
                 </div>
 
                 <div>
                   <label
                     htmlFor={`${baseId}-date-to`}
-                    className="block text-xs font-medium text-slate-700"
+                    className="block text-xs font-medium text-[var(--ls-ink)]"
                   >
                     {t('officerQueue.dateToLabel')}
                   </label>
@@ -479,14 +426,14 @@ export const DepartmentPerformanceDashboardContent: React.FC = () => {
                     onChange={(e) =>
                       setFormFilters((prev) => ({ ...prev, date_to: e.target.value }))
                     }
-                    className="mt-1 block w-full rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-sm text-slate-900"
+                    className="mt-1 block w-full rounded-md border border-[var(--ls-border)] bg-white px-2.5 py-1.5 text-sm text-[var(--ls-ink)]"
                   />
                 </div>
 
                 <div>
                   <label
                     htmlFor={`${baseId}-sort`}
-                    className="block text-xs font-medium text-slate-700"
+                    className="block text-xs font-medium text-[var(--ls-ink)]"
                   >
                     {t('officerPerformance.sortLabel')}
                   </label>
@@ -494,7 +441,7 @@ export const DepartmentPerformanceDashboardContent: React.FC = () => {
                     id={`${baseId}-sort`}
                     value={sortBy}
                     onChange={(e) => setSortBy(e.target.value as PerformanceSortOption)}
-                    className="mt-1 block w-full rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-sm text-slate-900"
+                    className="mt-1 block w-full rounded-md border border-[var(--ls-border)] bg-white px-2.5 py-1.5 text-sm text-[var(--ls-ink)]"
                   >
                     <option value="department_name">
                       {t('officerPerformance.sortOptions.department_name')}
@@ -518,7 +465,7 @@ export const DepartmentPerformanceDashboardContent: React.FC = () => {
                   <button
                     type="button"
                     onClick={resetFilters}
-                    className="w-full rounded-md border border-slate-300 bg-white px-3 py-1.5 text-sm font-medium text-slate-700 hover:bg-slate-50"
+                    className="w-full rounded-md border border-[var(--ls-border)] bg-white px-3 py-1.5 text-sm font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-surface-paper)]"
                   >
                     {t('officerQueue.resetFilters')}
                   </button>
@@ -529,7 +476,7 @@ export const DepartmentPerformanceDashboardContent: React.FC = () => {
             {loadError ? (
               <section
                 role="alert"
-                className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-800"
+                className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-red-200 bg-red-50 p-4 text-sm text-red-800"
               >
                 <span>{loadError}</span>
                 <button
@@ -543,8 +490,8 @@ export const DepartmentPerformanceDashboardContent: React.FC = () => {
             ) : null}
 
             {isLoading && !data ? (
-              <section className="rounded-xl border border-slate-200 bg-white p-8 text-center">
-                <p role="status" className="text-sm text-slate-600">
+              <section className="rounded-lg border border-[var(--ls-border)] bg-white p-8 text-center">
+                <p role="status" className="text-sm text-[var(--ls-muted)]">
                   {t('officerPerformance.loading')}
                 </p>
               </section>
@@ -553,57 +500,57 @@ export const DepartmentPerformanceDashboardContent: React.FC = () => {
                 {/* Summary Cards */}
                 <section aria-label={t('officerPerformance.summaryHeading')}>
                   <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-6">
-                    <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-xs">
-                      <p className="text-xs text-slate-600">
+                    <div className="rounded-lg border border-[var(--ls-border)] bg-white p-4 shadow-xs">
+                      <p className="text-xs text-[var(--ls-muted)]">
                         {t('officerPerformance.cards.totalIntake')}
                       </p>
-                      <p className="mt-1.5 text-2xl font-semibold tabular-nums text-slate-900">
+                      <p className="mt-1.5 text-2xl font-semibold tabular-nums text-[var(--ls-ink)]">
                         {data.summary.total_intake}
                       </p>
                     </div>
-                    <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-xs">
-                      <p className="text-xs text-slate-600">
+                    <div className="rounded-lg border border-[var(--ls-border)] bg-white p-4 shadow-xs">
+                      <p className="text-xs text-[var(--ls-muted)]">
                         {t('officerPerformance.cards.activeBacklog')}
                       </p>
-                      <p className="mt-1.5 text-2xl font-semibold tabular-nums text-slate-900">
+                      <p className="mt-1.5 text-2xl font-semibold tabular-nums text-[var(--ls-ink)]">
                         {data.summary.active_backlog}
                       </p>
                     </div>
-                    <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-xs">
-                      <p className="text-xs text-slate-600">
+                    <div className="rounded-lg border border-[var(--ls-border)] bg-white p-4 shadow-xs">
+                      <p className="text-xs text-[var(--ls-muted)]">
                         {t('officerPerformance.cards.resolvedTotal')}
                       </p>
-                      <p className="mt-1.5 text-2xl font-semibold tabular-nums text-emerald-700">
+                      <p className="mt-1.5 text-2xl font-semibold tabular-nums text-[var(--ls-brand-800)]">
                         {data.summary.resolved_or_closed_count}
                       </p>
-                      <p className="mt-0.5 text-[11px] tabular-nums text-slate-500">
+                      <p className="mt-0.5 text-[11px] tabular-nums text-[var(--ls-muted)]">
                         {data.summary.resolved_only_count} {t('officerPerformance.resolvedLabel')} /{' '}
                         {data.summary.closed_count} {t('officerPerformance.closedLabel')}
                       </p>
                     </div>
-                    <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-xs">
-                      <p className="text-xs text-slate-600">
+                    <div className="rounded-lg border border-[var(--ls-border)] bg-white p-4 shadow-xs">
+                      <p className="text-xs text-[var(--ls-muted)]">
                         {t('officerPerformance.cards.resolutionRate')}
                       </p>
-                      <p className="mt-1.5 text-2xl font-semibold tabular-nums text-slate-900">
+                      <p className="mt-1.5 text-2xl font-semibold tabular-nums text-[var(--ls-ink)]">
                         {data.summary.resolution_rate_pct !== null
                           ? `${data.summary.resolution_rate_pct}%`
                           : t('officerPerformance.notAvailableShort')}
                       </p>
                     </div>
-                    <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-xs">
-                      <p className="text-xs text-slate-600">
+                    <div className="rounded-lg border border-[var(--ls-border)] bg-white p-4 shadow-xs">
+                      <p className="text-xs text-[var(--ls-muted)]">
                         {t('officerPerformance.cards.medianDuration')}
                       </p>
-                      <p className="mt-1.5 text-2xl font-semibold tabular-nums text-slate-900">
+                      <p className="mt-1.5 text-2xl font-semibold tabular-nums text-[var(--ls-ink)]">
                         {formatDurationHours(
                           data.summary.median_resolution_hours,
                           t('officerPerformance.notAvailableShort'),
                         )}
                       </p>
                     </div>
-                    <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-xs">
-                      <p className="text-xs text-slate-600">
+                    <div className="rounded-lg border border-[var(--ls-border)] bg-white p-4 shadow-xs">
+                      <p className="text-xs text-[var(--ls-muted)]">
                         {t('officerPerformance.cards.unassignedBacklog')}
                       </p>
                       <p className="mt-1.5 text-2xl font-semibold tabular-nums text-amber-700">
@@ -616,7 +563,7 @@ export const DepartmentPerformanceDashboardContent: React.FC = () => {
                 {/* Unavailable SLA Metrics Banner (O5 Dependency) */}
                 <section
                   aria-label={t('officerPerformance.slaHeading')}
-                  className="rounded-xl border border-amber-200 bg-amber-50 p-5 shadow-xs"
+                  className="rounded-lg border border-amber-200 bg-amber-50 p-5 shadow-xs"
                 >
                   <div className="flex flex-wrap items-start justify-between gap-3">
                     <div>
@@ -636,11 +583,11 @@ export const DepartmentPerformanceDashboardContent: React.FC = () => {
 
                 {/* Empty State or Comparison Charts & Table */}
                 {data.is_empty ? (
-                  <section className="rounded-xl border border-slate-200 bg-white p-8 text-center shadow-xs">
-                    <h2 className="text-base font-semibold text-slate-900">
+                  <section className="rounded-lg border border-[var(--ls-border)] bg-white p-8 text-center shadow-xs">
+                    <h2 className="text-base font-semibold text-[var(--ls-ink)]">
                       {t('officerPerformance.emptyHeading')}
                     </h2>
-                    <p className="mt-1 text-sm text-slate-600">
+                    <p className="mt-1 text-sm text-[var(--ls-muted)]">
                       {t('officerPerformance.emptyBody')}
                     </p>
                   </section>
@@ -649,29 +596,29 @@ export const DepartmentPerformanceDashboardContent: React.FC = () => {
                     {/* Visual Comparison Charts */}
                     <section
                       aria-label={t('officerPerformance.chartsHeading')}
-                      className="rounded-xl border border-slate-200 bg-white p-6 shadow-xs"
+                      className="rounded-lg border border-[var(--ls-border)] bg-white p-6 shadow-xs"
                     >
-                      <h2 className="text-base font-semibold text-slate-900">
+                      <h2 className="text-base font-semibold text-[var(--ls-ink)]">
                         {t('officerPerformance.chartsHeading')}
                       </h2>
-                      <p className="mt-1 text-xs text-slate-600">
+                      <p className="mt-1 text-xs text-[var(--ls-muted)]">
                         {t('officerPerformance.chartsSubheading')}
                       </p>
 
                       <div className="mt-5 grid grid-cols-1 gap-6 lg:grid-cols-2">
                         {/* Intake & Backlog Comparison */}
-                        <div className="rounded-lg border border-slate-200 p-4">
-                          <h3 className="text-sm font-medium text-slate-900">
+                        <div className="rounded-lg border border-[var(--ls-border)] p-4">
+                          <h3 className="text-sm font-medium text-[var(--ls-ink)]">
                             {t('officerPerformance.chartIntakeBacklog')}
                           </h3>
                           <div className="mt-3 space-y-3">
                             {sortedDepartments.map((dept) => (
                               <div key={`${dept.department_id}-intake`} className="space-y-1">
                                 <div className="flex items-center justify-between text-xs">
-                                  <span className="font-medium text-slate-800">
+                                  <span className="font-medium text-[var(--ls-ink)]">
                                     {dept.department_name}
                                   </span>
-                                  <span className="tabular-nums text-slate-600">
+                                  <span className="tabular-nums text-[var(--ls-muted)]">
                                     {dept.total_intake} / {dept.active_backlog}
                                   </span>
                                 </div>
@@ -699,18 +646,18 @@ export const DepartmentPerformanceDashboardContent: React.FC = () => {
                         </div>
 
                         {/* Resolution Rate & Duration Comparison */}
-                        <div className="rounded-lg border border-slate-200 p-4">
-                          <h3 className="text-sm font-medium text-slate-900">
+                        <div className="rounded-lg border border-[var(--ls-border)] p-4">
+                          <h3 className="text-sm font-medium text-[var(--ls-ink)]">
                             {t('officerPerformance.chartResolution')}
                           </h3>
                           <div className="mt-3 space-y-3">
                             {sortedDepartments.map((dept) => (
                               <div key={`${dept.department_id}-res`} className="space-y-1">
                                 <div className="flex items-center justify-between text-xs">
-                                  <span className="font-medium text-slate-800">
+                                  <span className="font-medium text-[var(--ls-ink)]">
                                     {dept.department_name}
                                   </span>
-                                  <span className="tabular-nums text-slate-600">
+                                  <span className="tabular-nums text-[var(--ls-muted)]">
                                     {dept.resolution_rate_pct !== null
                                       ? `${dept.resolution_rate_pct}%`
                                       : t('officerPerformance.notAvailableShort')}{' '}
@@ -737,13 +684,13 @@ export const DepartmentPerformanceDashboardContent: React.FC = () => {
                     </section>
 
                     {/* Side-by-Side Department Comparison Table */}
-                    <section className="rounded-xl border border-slate-200 bg-white p-6 shadow-xs">
-                      <h2 className="text-base font-semibold text-slate-900">
+                    <section className="rounded-lg border border-[var(--ls-border)] bg-white p-6 shadow-xs">
+                      <h2 className="text-base font-semibold text-[var(--ls-ink)]">
                         {t('officerPerformance.comparisonTableHeading')}
                       </h2>
                       <div className="mt-4 overflow-x-auto">
-                        <table className="min-w-full divide-y divide-slate-200 text-left text-xs">
-                          <thead className="bg-slate-50 text-slate-600">
+                        <table className="min-w-full divide-y divide-[var(--ls-border)] text-left text-xs">
+                          <thead className="bg-[var(--ls-surface-paper)] text-[var(--ls-muted)]">
                             <tr>
                               <th scope="col" className="px-3 py-2.5 font-medium">
                                 {t('officerPerformance.columns.department')}
@@ -774,12 +721,12 @@ export const DepartmentPerformanceDashboardContent: React.FC = () => {
                               </th>
                             </tr>
                           </thead>
-                          <tbody className="divide-y divide-slate-200 bg-white">
+                          <tbody className="divide-y divide-[var(--ls-border)] bg-white">
                             {sortedDepartments.map((dept) => (
-                              <tr key={dept.department_id} className="hover:bg-slate-50">
-                                <td className="px-3 py-3 font-medium text-slate-900">
+                              <tr key={dept.department_id} className="hover:bg-[var(--ls-surface-paper)]">
+                                <td className="px-3 py-3 font-medium text-[var(--ls-ink)]">
                                   <div>{dept.department_name}</div>
-                                  <div className="text-[11px] font-normal text-slate-500">
+                                  <div className="text-[11px] font-normal text-[var(--ls-muted)]">
                                     {dept.department_code}
                                   </div>
                                 </td>
@@ -794,7 +741,7 @@ export const DepartmentPerformanceDashboardContent: React.FC = () => {
                                 </td>
                                 <td className="px-3 py-3 text-right tabular-nums">
                                   <span>{dept.resolved_or_closed_count}</span>
-                                  <span className="block text-[11px] text-slate-500">
+                                  <span className="block text-[11px] text-[var(--ls-muted)]">
                                     {dept.resolved_only_count} / {dept.closed_count}
                                   </span>
                                 </td>
@@ -809,14 +756,14 @@ export const DepartmentPerformanceDashboardContent: React.FC = () => {
                                     t('officerPerformance.notAvailableShort'),
                                   )}
                                 </td>
-                                <td className="px-3 py-3 text-right tabular-nums text-slate-600">
+                                <td className="px-3 py-3 text-right tabular-nums text-[var(--ls-muted)]">
                                   C:{dept.priority_backlog.critical} H:{dept.priority_backlog.high}{' '}
                                   M:{dept.priority_backlog.medium} L:{dept.priority_backlog.low}
                                 </td>
                                 <td className="px-3 py-3 text-right">
                                   <a
                                     href={buildDrillInUrl(dept.department_id, formFilters)}
-                                    className="inline-flex items-center rounded-md border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                                    className="inline-flex items-center rounded-md border border-[var(--ls-border)] bg-white px-2.5 py-1 text-xs font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-surface-paper)]"
                                   >
                                     {t('officerPerformance.openQueueLink')}
                                   </a>
@@ -832,13 +779,13 @@ export const DepartmentPerformanceDashboardContent: React.FC = () => {
                         {sortedDepartments.map((dept) => (
                           <div
                             key={`${dept.department_id}-cats`}
-                            className="rounded-lg border border-slate-200 p-4"
+                            className="rounded-lg border border-[var(--ls-border)] p-4"
                           >
-                            <h3 className="text-xs font-semibold text-slate-900">
+                            <h3 className="text-xs font-semibold text-[var(--ls-ink)]">
                               {dept.department_name} — {t('officerPerformance.categoryBreakdown')}
                             </h3>
                             {dept.category_distribution.length === 0 ? (
-                              <p className="mt-2 text-xs text-slate-500">
+                              <p className="mt-2 text-xs text-[var(--ls-muted)]">
                                 {t('officerPerformance.noBreakdownData')}
                               </p>
                             ) : (
@@ -848,13 +795,13 @@ export const DepartmentPerformanceDashboardContent: React.FC = () => {
                                     key={bucket.key}
                                     className="flex items-center justify-between gap-2"
                                   >
-                                    <span className="text-slate-700">{bucket.label}</span>
+                                    <span className="text-[var(--ls-ink)]">{bucket.label}</span>
                                     {bucket.suppressed ? (
-                                      <span className="rounded bg-slate-100 px-2 py-0.5 text-[11px] text-slate-600">
+                                      <span className="rounded bg-slate-100 px-2 py-0.5 text-[11px] text-[var(--ls-muted)]">
                                         {t('officerPerformance.suppressedCell')}
                                       </span>
                                     ) : (
-                                      <span className="font-medium tabular-nums text-slate-900">
+                                      <span className="font-medium tabular-nums text-[var(--ls-ink)]">
                                         {bucket.count}
                                       </span>
                                     )}
@@ -873,18 +820,18 @@ export const DepartmentPerformanceDashboardContent: React.FC = () => {
                 {data.synthetic_historical.length > 0 ? (
                   <section
                     aria-label={t('officerPerformance.syntheticHeading')}
-                    className="rounded-xl border border-slate-200 bg-white p-6 shadow-xs"
+                    className="rounded-lg border border-[var(--ls-border)] bg-white p-6 shadow-xs"
                   >
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div>
-                        <h2 className="text-base font-semibold text-slate-900">
+                        <h2 className="text-base font-semibold text-[var(--ls-ink)]">
                           {t('officerPerformance.syntheticHeading')}
                         </h2>
-                        <p className="mt-1 text-xs text-slate-600">
+                        <p className="mt-1 text-xs text-[var(--ls-muted)]">
                           {t('officerPerformance.syntheticSubheading')}
                         </p>
                       </div>
-                      <span className="rounded-full border border-slate-300 bg-slate-100 px-2.5 py-0.5 text-xs font-medium text-slate-700">
+                      <span className="rounded-full border border-[var(--ls-border)] bg-slate-100 px-2.5 py-0.5 text-xs font-medium text-[var(--ls-ink)]">
                         SYNTHETIC_DEMO
                       </span>
                     </div>
@@ -892,10 +839,10 @@ export const DepartmentPerformanceDashboardContent: React.FC = () => {
                       {data.synthetic_historical.map((hist) => (
                         <div
                           key={hist.department_id}
-                          className="rounded-lg border border-slate-200 bg-slate-50 p-4 text-xs"
+                          className="rounded-lg border border-[var(--ls-border)] bg-[var(--ls-surface-paper)] p-4 text-xs"
                         >
-                          <p className="font-semibold text-slate-900">{hist.department_name}</p>
-                          <div className="mt-2 space-y-1 text-slate-700">
+                          <p className="font-semibold text-[var(--ls-ink)]">{hist.department_name}</p>
+                          <div className="mt-2 space-y-1 text-[var(--ls-ink)]">
                             <p className="flex justify-between">
                               <span>{t('officerPerformance.syntheticTotal')}</span>
                               <span className="font-medium tabular-nums">{hist.total_records}</span>
@@ -925,12 +872,12 @@ export const DepartmentPerformanceDashboardContent: React.FC = () => {
                 {data.data_quality_warnings.length > 0 ? (
                   <section
                     aria-label={t('officerPerformance.dataQualityHeading')}
-                    className="rounded-xl border border-slate-200 bg-white p-6 shadow-xs"
+                    className="rounded-lg border border-[var(--ls-border)] bg-white p-6 shadow-xs"
                   >
-                    <h2 className="text-sm font-semibold text-slate-900">
+                    <h2 className="text-sm font-semibold text-[var(--ls-ink)]">
                       {t('officerPerformance.dataQualityHeading')}
                     </h2>
-                    <ul className="mt-2 list-disc space-y-1 pl-5 text-xs text-slate-700">
+                    <ul className="mt-2 list-disc space-y-1 pl-5 text-xs text-[var(--ls-ink)]">
                       {data.data_quality_warnings.map((warning) => (
                         <li key={warning}>{warning}</li>
                       ))}
@@ -941,8 +888,8 @@ export const DepartmentPerformanceDashboardContent: React.FC = () => {
             ) : null}
           </>
         )}
-      </main>
-    </div>
+      </div>
+    </WorkspaceShell>
   )
 }
 

@@ -139,7 +139,7 @@ export const GrievanceDetailScreen: React.FC<GrievanceDetailScreenProps> = ({
         <button
           type="button"
           onClick={onBack}
-          className="text-sm font-medium text-[var(--ls-brand-700)] hover:underline"
+          className="rounded-md border border-[var(--ls-border)] bg-white px-3.5 py-1.5 text-sm font-semibold text-[var(--ls-brand-800)] hover:bg-[var(--ls-brand-50)]"
         >
           {t('grievanceDetail.backToListWithArrow')}
         </button>
@@ -155,7 +155,7 @@ export const GrievanceDetailScreen: React.FC<GrievanceDetailScreenProps> = ({
       {justSubmitted ? (
         <div
           role="status"
-          className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-950"
+          className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-emerald-300 bg-[#E6F4EA] px-4 py-3 text-sm text-[#166534]"
         >
           <p>{renderSubmittedBanner(detail.tracking_ref)}</p>
           <ReceiptDownloadButton
@@ -169,77 +169,67 @@ export const GrievanceDetailScreen: React.FC<GrievanceDetailScreenProps> = ({
       {receiptError ? (
         <p
           role="alert"
-          className="rounded-lg border border-red-200 bg-red-50 px-4 py-2.5 text-sm text-red-900"
+          className="rounded-md border border-red-300 bg-[#FDECEC] px-4 py-2.5 text-sm text-red-900"
         >
           {receiptError}
         </p>
       ) : null}
 
-      <section className="rounded-xl border border-slate-200 bg-white p-6 shadow-xs">
-        <div className="flex flex-wrap items-start justify-between gap-4 border-b border-slate-100 pb-4">
+      <section className="rounded-lg border border-[var(--ls-border)] bg-[var(--ls-surface)] p-6">
+        <div className="flex flex-wrap items-start justify-between gap-4 border-b border-[var(--ls-border)] pb-4">
           <div>
-            <span
-              translate="no"
-              className="notranslate font-mono text-xs font-medium text-slate-500"
-            >
-              {detail.tracking_ref}
-            </span>
+            <div className="flex flex-wrap items-center gap-2">
+              <span
+                translate="no"
+                className="notranslate rounded border border-[var(--ls-border)] bg-[var(--ls-surface-paper)] px-2.5 py-0.5 font-mono text-xs font-semibold text-[var(--ls-ink)]"
+              >
+                {detail.tracking_ref}
+              </span>
+              <StatusPill canonicalStatus={detail.canonical_status} label={localizedStatus} />
+            </div>
             <h1
               translate="no"
-              className="notranslate mt-1 text-xl font-semibold text-slate-900"
+              className="notranslate ls-serif mt-2 text-2xl font-bold text-[var(--ls-ink)]"
             >
               {detail.title}
             </h1>
           </div>
-          <StatusPill canonicalStatus={detail.canonical_status} label={localizedStatus} />
         </div>
 
-        <div className="mt-5">
-          <h2 className="text-xs font-semibold uppercase tracking-wide text-slate-500">
-            {t('grievanceDetail.descriptionHeading')}
-          </h2>
-          <p
-            translate="no"
-            className="notranslate mt-1.5 whitespace-pre-wrap text-sm leading-relaxed text-slate-800"
-          >
-            {detail.description}
-          </p>
-        </div>
-
-        <dl className="mt-6 grid grid-cols-1 gap-4 border-t border-slate-100 pt-5 text-sm sm:grid-cols-2 lg:grid-cols-3">
+        <dl className="mt-5 grid grid-cols-1 gap-4 border-b border-[var(--ls-border)] pb-5 text-sm sm:grid-cols-2 lg:grid-cols-3">
           <div>
-            <dt className="text-xs text-slate-500">{t('grievanceDetail.categorySubcategory')}</dt>
-            <dd translate="no" className="notranslate mt-0.5 font-medium text-slate-900">
+            <dt className="text-xs font-semibold text-[var(--ls-muted)]">{t('grievanceDetail.categorySubcategory')}</dt>
+            <dd translate="no" className="notranslate mt-0.5 font-medium text-[var(--ls-ink)]">
               {categoryDisplay} — {subcategoryDisplay}
             </dd>
           </div>
           <div>
-            <dt className="text-xs text-slate-500">
+            <dt className="text-xs font-semibold text-[var(--ls-muted)]">
               {t('grievanceDetail.responsibleDepartment')}
             </dt>
-            <dd translate="no" className="notranslate mt-0.5 font-medium text-slate-900">
+            <dd translate="no" className="notranslate mt-0.5 font-medium text-[var(--ls-ink)]">
               {detail.department_name}
             </dd>
           </div>
           <div>
-            <dt className="text-xs text-slate-500">{t('grievanceDetail.talukaLocality')}</dt>
-            <dd translate="no" className="notranslate mt-0.5 font-medium text-slate-900">
+            <dt className="text-xs font-semibold text-[var(--ls-muted)]">{t('grievanceDetail.talukaLocality')}</dt>
+            <dd translate="no" className="notranslate mt-0.5 font-medium text-[var(--ls-ink)]">
               {[detail.taluka_name, detail.locality].filter(Boolean).join(', ')}
             </dd>
           </div>
           <div>
-            <dt className="text-xs text-slate-500">{t('grievanceDetail.submittedAt')}</dt>
-            <dd className="mt-0.5 font-mono text-xs text-slate-900">
+            <dt className="text-xs font-semibold text-[var(--ls-muted)]">{t('grievanceDetail.submittedAt')}</dt>
+            <dd className="mt-0.5 font-mono text-xs text-[var(--ls-ink)]">
               {formatDateTime(detail.created_at)}
             </dd>
           </div>
           <div>
-            <dt className="text-xs text-slate-500">{t('grievanceDetail.currentStatus')}</dt>
-            <dd className="mt-0.5 font-medium text-slate-900">{localizedStatus}</dd>
+            <dt className="text-xs font-semibold text-[var(--ls-muted)]">{t('grievanceDetail.currentStatus')}</dt>
+            <dd className="mt-0.5 font-medium text-[var(--ls-ink)]">{localizedStatus}</dd>
           </div>
           <div>
-            <dt className="text-xs text-slate-500">{t('grievanceDetail.targetSla')}</dt>
-            <dd className="mt-0.5 text-slate-900">
+            <dt className="text-xs font-semibold text-[var(--ls-muted)]">{t('grievanceDetail.targetSla')}</dt>
+            <dd className="mt-0.5 text-[var(--ls-ink)]">
               {t('newGrievance.workingDays', { days: detail.sla_days })}
               {detail.sla_due_at
                 ? ` · ${t('grievanceDetail.dueOn', { date: formatDate(detail.sla_due_at) })}`
@@ -247,6 +237,18 @@ export const GrievanceDetailScreen: React.FC<GrievanceDetailScreenProps> = ({
             </dd>
           </div>
         </dl>
+
+        <div className="mt-5">
+          <h2 className="ls-serif text-sm font-bold text-[var(--ls-ink)]">
+            {t('grievanceDetail.descriptionHeading')}
+          </h2>
+          <p
+            translate="no"
+            className="notranslate mt-1.5 whitespace-pre-wrap text-sm leading-relaxed text-[var(--ls-ink)]"
+          >
+            {detail.description}
+          </p>
+        </div>
       </section>
 
       <EvidenceAttachmentSection

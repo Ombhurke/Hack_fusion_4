@@ -46,7 +46,7 @@ export const OperationalReplayStudio: React.FC<OperationalReplayStudioProps> = (
   return (
     <div
       data-testid="operational-replay-studio"
-      className="bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-800 rounded-xl p-5 shadow-sm space-y-4 max-w-2xl"
+      className="bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-800 rounded-lg p-5 shadow-sm space-y-4 max-w-2xl"
     >
       <div className="flex items-center justify-between border-b pb-3 border-gray-100 dark:border-gray-800">
         <div>
@@ -67,9 +67,9 @@ export const OperationalReplayStudio: React.FC<OperationalReplayStudioProps> = (
       </div>
 
       {/* Point-in-time Reconstructed State Banner */}
-      <div className="p-4 bg-gradient-to-r from-blue-50 to-indigo-50 dark:from-blue-950 dark:to-indigo-950 rounded-xl border border-blue-100 dark:border-blue-900 space-y-2">
+      <div className="p-4 bg-gradient-to-r from-blue-50 to-indigo-50 dark:from-blue-950 dark:to-indigo-950 rounded-lg border border-blue-100 dark:border-blue-900 space-y-2">
         <div className="flex items-center justify-between">
-          <span className="text-[10px] font-mono uppercase tracking-wider text-blue-600 dark:text-blue-400 font-bold">
+          <span className="text-[10px] font-mono uppercase tracking-wider text-[var(--ls-brand-800)] dark:text-blue-400 font-bold">
             {t('replay.reconstructedStateTitle')}
           </span>
           <span className="text-xs text-gray-500 font-mono">
@@ -78,16 +78,16 @@ export const OperationalReplayStudio: React.FC<OperationalReplayStudioProps> = (
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <span className="px-2.5 py-1 rounded-md text-xs font-bold bg-blue-600 text-white">
+          <span className="px-2.5 py-1 rounded-md text-xs font-bold bg-[var(--ls-brand-800)] text-white">
             {effectiveStatus}
           </span>
           {effectiveOfficer && (
-            <span className="px-2 py-0.5 rounded text-[11px] bg-white dark:bg-gray-800 border border-blue-200 dark:border-blue-800 text-gray-700 dark:text-gray-300">
+            <span className="px-2 py-0.5 rounded text-[11px] bg-white dark:bg-gray-800 border border-[var(--ls-brand-800)]/30 dark:border-blue-800 text-gray-700 dark:text-gray-300">
               Officer: {effectiveOfficer.slice(0, 8)}…
             </span>
           )}
           {effectiveDept && (
-            <span className="px-2 py-0.5 rounded text-[11px] bg-white dark:bg-gray-800 border border-blue-200 dark:border-blue-800 text-gray-700 dark:text-gray-300">
+            <span className="px-2 py-0.5 rounded text-[11px] bg-white dark:bg-gray-800 border border-[var(--ls-brand-800)]/30 dark:border-blue-800 text-gray-700 dark:text-gray-300">
               Dept: {effectiveDept.slice(0, 8)}…
             </span>
           )}
@@ -125,7 +125,7 @@ export const OperationalReplayStudio: React.FC<OperationalReplayStudioProps> = (
             max={events.length - 1}
             value={currentIndex}
             onChange={(e) => setCurrentIndex(Number(e.target.value))}
-            className="flex-1 accent-blue-600"
+            className="flex-1 accent-[var(--ls-brand-800)]"
           />
           <button
             type="button"
@@ -150,7 +150,7 @@ export const OperationalReplayStudio: React.FC<OperationalReplayStudioProps> = (
               onClick={() => setCurrentIndex(idx)}
               className={`p-2 rounded text-xs flex items-center justify-between cursor-pointer transition-colors border ${
                 idx === currentIndex
-                  ? 'bg-blue-50/70 border-blue-400 dark:bg-blue-950/60 dark:border-blue-600 font-semibold text-blue-900 dark:text-blue-100'
+                  ? 'bg-[var(--ls-brand-100)]/70 border-blue-400 dark:bg-blue-950/60 dark:border-[var(--ls-brand-800)] font-semibold text-[var(--ls-brand-900)] dark:text-blue-100'
                   : idx < currentIndex
                     ? 'bg-gray-50 dark:bg-gray-950 border-gray-100 dark:border-gray-800 text-gray-700 dark:text-gray-300'
                     : 'bg-white dark:bg-gray-900 border-dashed border-gray-200 dark:border-gray-800 text-gray-400'

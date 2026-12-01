@@ -9,7 +9,7 @@ export interface AuditFieldDiffProps {
 const KIND_BADGE_STYLES: Record<AuditFieldDiffItem['change_kind'], string> = {
   added: 'border-emerald-300 bg-emerald-50 text-emerald-900',
   removed: 'border-red-300 bg-red-50 text-red-900',
-  modified: 'border-slate-300 bg-slate-100 text-slate-800',
+  modified: 'border-[var(--ls-border)] bg-slate-100 text-[var(--ls-ink)]',
 }
 
 export const AuditFieldDiff: React.FC<AuditFieldDiffProps> = ({ diffs }) => {
@@ -20,10 +20,10 @@ export const AuditFieldDiff: React.FC<AuditFieldDiffProps> = ({ diffs }) => {
       {diffs.map((diff) => (
         <div
           key={diff.field_name}
-          className="rounded-lg border border-slate-200 bg-slate-50 p-3 text-xs"
+          className="rounded-lg border border-[var(--ls-border)] bg-[var(--ls-surface-paper)] p-3 text-xs"
         >
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <span className="font-semibold text-slate-900">{diff.field_label}</span>
+            <span className="font-semibold text-[var(--ls-ink)]">{diff.field_label}</span>
             <span
               className={`rounded border px-2 py-0.5 text-[11px] font-medium ${KIND_BADGE_STYLES[diff.change_kind]}`}
             >
@@ -32,21 +32,21 @@ export const AuditFieldDiff: React.FC<AuditFieldDiffProps> = ({ diffs }) => {
           </div>
 
           <div className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-2">
-            <div className="rounded border border-slate-200 bg-white p-2.5">
-              <p className="text-[11px] font-medium text-slate-500">
+            <div className="rounded border border-[var(--ls-border)] bg-white p-2.5">
+              <p className="text-[11px] font-medium text-[var(--ls-muted)]">
                 {t('officerAudit.beforeLabel')}
               </p>
-              <p className="mt-1 break-words text-slate-800">
+              <p className="mt-1 break-words text-[var(--ls-ink)]">
                 {diff.before_value !== null && diff.before_value !== ''
                   ? diff.before_value
                   : t('officerAudit.emptyValue')}
               </p>
             </div>
-            <div className="rounded border border-slate-300 bg-white p-2.5">
-              <p className="text-[11px] font-medium text-slate-500">
+            <div className="rounded border border-[var(--ls-border)] bg-white p-2.5">
+              <p className="text-[11px] font-medium text-[var(--ls-muted)]">
                 {t('officerAudit.afterLabel')}
               </p>
-              <p className="mt-1 break-words font-medium text-slate-900">
+              <p className="mt-1 break-words font-medium text-[var(--ls-ink)]">
                 {diff.after_value !== null && diff.after_value !== ''
                   ? diff.after_value
                   : t('officerAudit.emptyValue')}

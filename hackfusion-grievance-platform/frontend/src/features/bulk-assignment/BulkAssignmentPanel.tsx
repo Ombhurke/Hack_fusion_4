@@ -86,9 +86,9 @@ export const BulkAssignmentPanel: React.FC<BulkAssignmentPanelProps> = ({
   return (
     <section
       aria-labelledby="bulk-assign-heading"
-      className="rounded-lg border border-slate-200 bg-white p-4 shadow-sm"
+      className="rounded-lg border border-[var(--ls-border)] bg-white p-4 shadow-sm"
     >
-      <h2 id="bulk-assign-heading" className="text-lg font-semibold text-slate-900">
+      <h2 id="bulk-assign-heading" className="text-lg font-semibold text-[var(--ls-ink)]">
         {t('bulkAssignment.heading')}
       </h2>
 
@@ -99,20 +99,20 @@ export const BulkAssignmentPanel: React.FC<BulkAssignmentPanelProps> = ({
       ) : null}
 
       <fieldset className="mt-3 space-y-2">
-        <legend className="text-sm font-medium text-slate-800">
+        <legend className="text-sm font-medium text-[var(--ls-ink)]">
           {t('bulkAssignment.selectCasesLegend')}
         </legend>
         {candidates.map((item) => (
           <label
             key={item.id}
-            className="flex items-center gap-2 rounded border border-slate-200 px-3 py-2 text-sm text-slate-800"
+            className="flex items-center gap-2 rounded border border-[var(--ls-border)] px-3 py-2 text-sm text-[var(--ls-ink)]"
           >
             <input
               type="checkbox"
               checked={selectedIds.includes(item.id)}
               onChange={() => toggleSelection(item.id)}
             />
-            <span className="font-semibold text-blue-700">{item.trackingRef}</span>
+            <span className="font-semibold text-[var(--ls-brand-800)]">{item.trackingRef}</span>
             <span>{item.title}</span>
           </label>
         ))}
@@ -120,14 +120,14 @@ export const BulkAssignmentPanel: React.FC<BulkAssignmentPanelProps> = ({
 
       <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
         <div>
-          <label htmlFor={officerFieldId} className="block text-sm font-medium text-slate-800">
+          <label htmlFor={officerFieldId} className="block text-sm font-medium text-[var(--ls-ink)]">
             {t('bulkAssignment.targetOfficerLabel')}
           </label>
           <select
             id={officerFieldId}
             value={officerId}
             onChange={(event) => setOfficerId(event.target.value)}
-            className="mt-1 w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900"
+            className="mt-1 w-full rounded-md border border-[var(--ls-border)] bg-white px-3 py-2 text-sm text-[var(--ls-ink)]"
           >
             {officers.map((off) => (
               <option key={off.userId} value={off.userId}>
@@ -138,7 +138,7 @@ export const BulkAssignmentPanel: React.FC<BulkAssignmentPanelProps> = ({
         </div>
 
         <div>
-          <label htmlFor={reasonFieldId} className="block text-sm font-medium text-slate-800">
+          <label htmlFor={reasonFieldId} className="block text-sm font-medium text-[var(--ls-ink)]">
             {t('bulkAssignment.reasonLabel')}
           </label>
           <input
@@ -147,7 +147,7 @@ export const BulkAssignmentPanel: React.FC<BulkAssignmentPanelProps> = ({
             value={reason}
             onChange={(event) => setReason(event.target.value)}
             placeholder={t('bulkAssignment.reasonPlaceholder')}
-            className="mt-1 w-full rounded-md border border-slate-300 px-3 py-2 text-sm text-slate-900"
+            className="mt-1 w-full rounded-md border border-[var(--ls-border)] px-3 py-2 text-sm text-[var(--ls-ink)]"
           />
         </div>
       </div>
@@ -157,7 +157,7 @@ export const BulkAssignmentPanel: React.FC<BulkAssignmentPanelProps> = ({
           type="button"
           disabled={busy}
           onClick={() => void handlePreview()}
-          className="rounded-md border border-slate-300 bg-slate-100 px-4 py-2 text-sm font-semibold text-slate-900 hover:bg-slate-200 disabled:opacity-60"
+          className="rounded-md border border-[var(--ls-border)] bg-slate-100 px-4 py-2 text-sm font-semibold text-[var(--ls-ink)] hover:bg-slate-200 disabled:opacity-60"
         >
           {t('bulkAssignment.previewAction')}
         </button>
@@ -165,14 +165,14 @@ export const BulkAssignmentPanel: React.FC<BulkAssignmentPanelProps> = ({
           type="button"
           disabled={busy || !preview || preview.eligible_count === 0}
           onClick={() => void handleExecute()}
-          className="rounded-md bg-blue-700 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-800 disabled:opacity-60"
+          className="rounded-md bg-[var(--ls-brand-800)] px-4 py-2 text-sm font-semibold text-white hover:bg-[var(--ls-brand-700)] disabled:opacity-60"
         >
           {t('bulkAssignment.executeAction')}
         </button>
       </div>
 
       {preview ? (
-        <div role="status" className="mt-4 rounded border border-blue-200 bg-blue-50 p-3 text-sm text-blue-950">
+        <div role="status" className="mt-4 rounded border border-[var(--ls-brand-800)]/30 bg-[var(--ls-brand-100)] p-3 text-sm text-[var(--ls-ink)]">
           {t('bulkAssignment.previewSummary', {
             eligible: String(preview.eligible_count),
             ineligible: String(preview.ineligible_count),

@@ -21,7 +21,7 @@ export const OfflineDraftBanner: React.FC<OfflineDraftBannerProps> = ({
   return (
     <section
       aria-label={t('offlineDraft.bannerAriaLabel')}
-      className="rounded-xl border border-amber-300 bg-amber-50/80 p-4 shadow-xs sm:p-5"
+      className="rounded-lg border border-amber-300 bg-amber-50/80 p-4 shadow-xs sm:p-5"
     >
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0 space-y-1">
@@ -34,17 +34,17 @@ export const OfflineDraftBanner: React.FC<OfflineDraftBannerProps> = ({
             </span>
           </div>
 
-          <h2 className="text-sm font-semibold text-slate-900">
+          <h2 className="text-sm font-semibold text-[var(--ls-ink)]">
             {variant === 'dashboard'
               ? t('offlineDraft.dashboardHeading')
               : t('offlineDraft.formHeading')}
           </h2>
 
-          <p translate="no" className="notranslate truncate text-sm font-medium text-slate-800">
+          <p translate="no" className="notranslate truncate text-sm font-medium text-[var(--ls-ink)]">
             {previewTitle}
           </p>
 
-          <p className="text-xs text-slate-700">
+          <p className="text-xs text-[var(--ls-ink)]">
             {t('offlineDraft.localOnlyNotice')}
           </p>
         </div>
@@ -53,14 +53,14 @@ export const OfflineDraftBanner: React.FC<OfflineDraftBannerProps> = ({
           <button
             type="button"
             onClick={onResume}
-            className="rounded-md bg-blue-700 px-3.5 py-2 text-xs font-medium text-white hover:bg-blue-800"
+            className="rounded-md bg-[var(--ls-brand-800)] px-3.5 py-2 text-xs font-medium text-white hover:bg-[var(--ls-brand-700)]"
           >
             {t('offlineDraft.resumeButton')}
           </button>
           <button
             type="button"
             onClick={onDiscard}
-            className="rounded-md border border-slate-300 bg-white px-3.5 py-2 text-xs font-medium text-slate-800 hover:bg-slate-50"
+            className="rounded-md border border-[var(--ls-border)] bg-white px-3.5 py-2 text-xs font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-surface-paper)]"
           >
             {t('offlineDraft.discardButton')}
           </button>

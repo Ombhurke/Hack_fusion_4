@@ -34,7 +34,7 @@ export const AnonymisationInspector: React.FC<AnonymisationInspectorProps> = ({
   return (
     <div
       data-testid="anonymisation-inspector"
-      className="bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-800 rounded-xl p-5 shadow-sm space-y-4 max-w-xl"
+      className="bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-800 rounded-lg p-5 shadow-sm space-y-4 max-w-xl"
     >
       <div className="flex items-center justify-between border-b pb-3 border-gray-100 dark:border-gray-800">
         <div>
@@ -63,7 +63,7 @@ export const AnonymisationInspector: React.FC<AnonymisationInspectorProps> = ({
             onClick={() => handleAudienceClick(aud)}
             className={`px-3 py-1 rounded-md text-xs font-medium transition-colors ${
               selectedAudience === aud
-                ? 'bg-blue-600 text-white'
+                ? 'bg-[var(--ls-brand-800)] text-white'
                 : 'bg-gray-100 dark:bg-gray-800 text-gray-600 dark:text-gray-300 hover:bg-gray-200'
             }`}
           >
@@ -75,7 +75,7 @@ export const AnonymisationInspector: React.FC<AnonymisationInspectorProps> = ({
       {/* Projection Card */}
       <div className="bg-gray-50 dark:bg-gray-950 p-4 rounded-lg border border-gray-100 dark:border-gray-800 space-y-3">
         <div className="flex items-center justify-between">
-          <span className="font-mono text-xs font-bold text-blue-600 dark:text-blue-400">
+          <span className="font-mono text-xs font-bold text-[var(--ls-brand-800)] dark:text-blue-400">
             {projection.tracking_ref}
           </span>
           <span className="px-2 py-0.5 rounded text-[11px] font-medium bg-gray-200 dark:bg-gray-800 text-gray-700 dark:text-gray-300">

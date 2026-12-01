@@ -81,9 +81,9 @@ export const ReassignmentPanel: React.FC<ReassignmentPanelProps> = ({
   return (
     <section
       aria-labelledby="reassignment-panel-heading"
-      className="rounded-lg border border-slate-200 bg-white p-4 shadow-sm"
+      className="rounded-lg border border-[var(--ls-border)] bg-white p-4 shadow-sm"
     >
-      <h2 id="reassignment-panel-heading" className="text-lg font-semibold text-slate-900">
+      <h2 id="reassignment-panel-heading" className="text-lg font-semibold text-[var(--ls-ink)]">
         {t('reassignment.heading')}
       </h2>
 
@@ -104,14 +104,14 @@ export const ReassignmentPanel: React.FC<ReassignmentPanelProps> = ({
 
       <form onSubmit={handleSubmit} className="mt-3 space-y-3">
         <div>
-          <label htmlFor={officerIdField} className="block text-sm font-medium text-slate-800">
+          <label htmlFor={officerIdField} className="block text-sm font-medium text-[var(--ls-ink)]">
             {t('reassignment.targetOfficerLabel')}
           </label>
           <select
             id={officerIdField}
             value={newOfficerId}
             onChange={(event) => setNewOfficerId(event.target.value)}
-            className="mt-1 w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900"
+            className="mt-1 w-full rounded-md border border-[var(--ls-border)] bg-white px-3 py-2 text-sm text-[var(--ls-ink)]"
           >
             {officerOptions.map((opt) => (
               <option key={opt.userId} value={opt.userId}>
@@ -122,7 +122,7 @@ export const ReassignmentPanel: React.FC<ReassignmentPanelProps> = ({
         </div>
 
         <div>
-          <label htmlFor={reasonField} className="block text-sm font-medium text-slate-800">
+          <label htmlFor={reasonField} className="block text-sm font-medium text-[var(--ls-ink)]">
             {t('reassignment.reasonLabel')} *
           </label>
           <input
@@ -133,41 +133,41 @@ export const ReassignmentPanel: React.FC<ReassignmentPanelProps> = ({
             value={reason}
             onChange={(event) => setReason(event.target.value)}
             placeholder={t('reassignment.reasonPlaceholder')}
-            className="mt-1 w-full rounded-md border border-slate-300 px-3 py-2 text-sm text-slate-900"
+            className="mt-1 w-full rounded-md border border-[var(--ls-border)] px-3 py-2 text-sm text-[var(--ls-ink)]"
           />
         </div>
 
         <button
           type="submit"
           disabled={submitting || !newOfficerId}
-          className="rounded-md bg-blue-700 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-800 disabled:opacity-60"
+          className="rounded-md bg-[var(--ls-brand-800)] px-4 py-2 text-sm font-semibold text-white hover:bg-[var(--ls-brand-700)] disabled:opacity-60"
         >
           {submitting ? t('reassignment.submitting') : t('reassignment.submitAction')}
         </button>
       </form>
 
-      <div className="mt-5 border-t border-slate-200 pt-4">
-        <h3 className="text-sm font-semibold text-slate-900">{t('reassignment.historyHeading')}</h3>
+      <div className="mt-5 border-t border-[var(--ls-border)] pt-4">
+        <h3 className="text-sm font-semibold text-[var(--ls-ink)]">{t('reassignment.historyHeading')}</h3>
         {loading ? (
-          <p className="mt-2 text-xs text-slate-600">{t('reassignment.loadingHistory')}</p>
+          <p className="mt-2 text-xs text-[var(--ls-muted)]">{t('reassignment.loadingHistory')}</p>
         ) : history && history.items.length > 0 ? (
-          <ul className="mt-2 space-y-2 text-xs text-slate-700">
+          <ul className="mt-2 space-y-2 text-xs text-[var(--ls-ink)]">
             {history.items.map((item) => (
               <li
                 key={item.assignment_id}
-                className="rounded border border-slate-200 bg-slate-50 p-2.5"
+                className="rounded border border-[var(--ls-border)] bg-[var(--ls-surface-paper)] p-2.5"
               >
-                <p className="font-semibold text-slate-900">
+                <p className="font-semibold text-[var(--ls-ink)]">
                   {item.assigned_officer_id || t('reassignment.unassignedLabel')}
                   {item.is_current ? ` (${t('reassignment.currentBadge')})` : ''}
                 </p>
                 {item.assignment_reason ? <p>{item.assignment_reason}</p> : null}
-                <p className="text-slate-600">{formatDateTime(item.effective_from)}</p>
+                <p className="text-[var(--ls-muted)]">{formatDateTime(item.effective_from)}</p>
               </li>
             ))}
           </ul>
         ) : (
-          <p className="mt-2 text-xs text-slate-600">{t('reassignment.emptyHistory')}</p>
+          <p className="mt-2 text-xs text-[var(--ls-muted)]">{t('reassignment.emptyHistory')}</p>
         )}
       </div>
     </section>

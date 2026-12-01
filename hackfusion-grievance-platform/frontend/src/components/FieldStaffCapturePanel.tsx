@@ -242,10 +242,10 @@ export const FieldStaffCapturePanel: React.FC<FieldStaffCapturePanelProps> = ({
   return (
     <section
       aria-label={t('fieldCapture.title')}
-      className="space-y-4 rounded-lg border border-slate-200 bg-white p-4 text-xs"
+      className="space-y-4 rounded-lg border border-[var(--ls-border)] bg-white p-4 text-xs"
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h2 className="text-sm font-semibold text-slate-900">{t('fieldCapture.title')}</h2>
+        <h2 className="text-sm font-semibold text-[var(--ls-ink)]">{t('fieldCapture.title')}</h2>
         <div className="flex flex-wrap items-center gap-2">
           <span
             className={
@@ -256,7 +256,7 @@ export const FieldStaffCapturePanel: React.FC<FieldStaffCapturePanelProps> = ({
           >
             {isOnline ? t('fieldCapture.onlineStatus') : t('fieldCapture.offlineStatus')}
           </span>
-          <span className="rounded border border-slate-200 bg-slate-50 px-2 py-0.5 text-[11px] font-medium text-slate-800">
+          <span className="rounded border border-[var(--ls-border)] bg-[var(--ls-surface-paper)] px-2 py-0.5 text-[11px] font-medium text-[var(--ls-ink)]">
             {t('fieldCapture.pendingCount', { count: pendingCount })}
           </span>
         </div>
@@ -287,15 +287,15 @@ export const FieldStaffCapturePanel: React.FC<FieldStaffCapturePanelProps> = ({
               e.preventDefault()
               void handleSave('LOCAL_DRAFT')
             }}
-            className="space-y-3 rounded-md border border-slate-200 bg-slate-50 p-3"
+            className="space-y-3 rounded-md border border-[var(--ls-border)] bg-[var(--ls-surface-paper)] p-3"
           >
-            <h3 className="font-semibold text-slate-900">
+            <h3 className="font-semibold text-[var(--ls-ink)]">
               {editingKey ? t('fieldCapture.editFormTitle') : t('fieldCapture.formTitle')}
             </h3>
 
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <div className="space-y-1">
-                <label htmlFor={titleId} className="block font-medium text-slate-800">
+                <label htmlFor={titleId} className="block font-medium text-[var(--ls-ink)]">
                   {t('fieldCapture.titleLabel')}
                 </label>
                 <input
@@ -303,19 +303,19 @@ export const FieldStaffCapturePanel: React.FC<FieldStaffCapturePanelProps> = ({
                   type="text"
                   value={title}
                   onChange={(e) => setTitle(e.target.value)}
-                  className="w-full rounded border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900"
+                  className="w-full rounded border border-[var(--ls-border)] bg-white px-2.5 py-1.5 text-xs text-[var(--ls-ink)]"
                 />
               </div>
 
               <div className="space-y-1">
-                <label htmlFor={catId} className="block font-medium text-slate-800">
+                <label htmlFor={catId} className="block font-medium text-[var(--ls-ink)]">
                   {t('fieldCapture.categoryLabel')}
                 </label>
                 <select
                   id={catId}
                   value={categoryId}
                   onChange={(e) => setCategoryId(e.target.value)}
-                  className="w-full rounded border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900"
+                  className="w-full rounded border border-[var(--ls-border)] bg-white px-2.5 py-1.5 text-xs text-[var(--ls-ink)]"
                 >
                   <option value="" />
                   {categories.map((c) => (
@@ -327,14 +327,14 @@ export const FieldStaffCapturePanel: React.FC<FieldStaffCapturePanelProps> = ({
               </div>
 
               <div className="space-y-1">
-                <label htmlFor={jurId} className="block font-medium text-slate-800">
+                <label htmlFor={jurId} className="block font-medium text-[var(--ls-ink)]">
                   {t('fieldCapture.jurisdictionLabel')}
                 </label>
                 <select
                   id={jurId}
                   value={jurisdictionId}
                   onChange={(e) => setJurisdictionId(e.target.value)}
-                  className="w-full rounded border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900"
+                  className="w-full rounded border border-[var(--ls-border)] bg-white px-2.5 py-1.5 text-xs text-[var(--ls-ink)]"
                 >
                   <option value="" />
                   {jurisdictions.map((j) => (
@@ -346,7 +346,7 @@ export const FieldStaffCapturePanel: React.FC<FieldStaffCapturePanelProps> = ({
               </div>
 
               <div className="space-y-1">
-                <label htmlFor={locId} className="block font-medium text-slate-800">
+                <label htmlFor={locId} className="block font-medium text-[var(--ls-ink)]">
                   {t('fieldCapture.localityLabel')}
                 </label>
                 <input
@@ -354,13 +354,13 @@ export const FieldStaffCapturePanel: React.FC<FieldStaffCapturePanelProps> = ({
                   type="text"
                   value={locality}
                   onChange={(e) => setLocality(e.target.value)}
-                  className="w-full rounded border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900"
+                  className="w-full rounded border border-[var(--ls-border)] bg-white px-2.5 py-1.5 text-xs text-[var(--ls-ink)]"
                 />
               </div>
             </div>
 
             <div className="space-y-1">
-              <label htmlFor={descId} className="block font-medium text-slate-800">
+              <label htmlFor={descId} className="block font-medium text-[var(--ls-ink)]">
                 {t('fieldCapture.descriptionLabel')}
               </label>
               <textarea
@@ -368,7 +368,7 @@ export const FieldStaffCapturePanel: React.FC<FieldStaffCapturePanelProps> = ({
                 rows={3}
                 value={description}
                 onChange={(e) => setDescription(e.target.value)}
-                className="w-full rounded border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900"
+                className="w-full rounded border border-[var(--ls-border)] bg-white px-2.5 py-1.5 text-xs text-[var(--ls-ink)]"
               />
             </div>
 
@@ -376,12 +376,12 @@ export const FieldStaffCapturePanel: React.FC<FieldStaffCapturePanelProps> = ({
               <button
                 type="button"
                 onClick={handleCaptureGps}
-                className="rounded border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-800 hover:bg-slate-100"
+                className="rounded border border-[var(--ls-border)] bg-white px-2.5 py-1.5 text-xs font-medium text-[var(--ls-ink)] hover:bg-slate-100"
               >
                 {t('fieldCapture.consentGpsButton')}
               </button>
               {locationDraft ? (
-                <span className="text-[11px] text-slate-700">
+                <span className="text-[11px] text-[var(--ls-ink)]">
                   {t('fieldCapture.gpsCaptured', {
                     lat: locationDraft.latitude,
                     lng: locationDraft.longitude,
@@ -391,7 +391,7 @@ export const FieldStaffCapturePanel: React.FC<FieldStaffCapturePanelProps> = ({
             </div>
 
             <div className="space-y-1">
-              <label htmlFor={fileId} className="block font-medium text-slate-800">
+              <label htmlFor={fileId} className="block font-medium text-[var(--ls-ink)]">
                 {t('fieldCapture.attachmentLabel')}
               </label>
               <input id={fileId} type="file" onChange={handleFileSelect} className="text-xs" />
@@ -401,7 +401,7 @@ export const FieldStaffCapturePanel: React.FC<FieldStaffCapturePanelProps> = ({
                 </p>
               ) : null}
               {attachments.map((att, idx) => (
-                <p key={`${att.filename}-${idx}`} className="text-[11px] text-slate-700">
+                <p key={`${att.filename}-${idx}`} className="text-[11px] text-[var(--ls-ink)]">
                   {att.filename} — {t('fieldCapture.attachmentQueued')}
                 </p>
               ))}
@@ -410,14 +410,14 @@ export const FieldStaffCapturePanel: React.FC<FieldStaffCapturePanelProps> = ({
             <div className="flex flex-wrap gap-2">
               <button
                 type="submit"
-                className="rounded border border-slate-300 bg-white px-3 py-1.5 font-medium text-slate-900 hover:bg-slate-100"
+                className="rounded border border-[var(--ls-border)] bg-white px-3 py-1.5 font-medium text-[var(--ls-ink)] hover:bg-slate-100"
               >
                 {t('fieldCapture.saveDraftButton')}
               </button>
               <button
                 type="button"
                 onClick={() => void handleSave('READY_TO_SYNC')}
-                className="rounded bg-blue-700 px-3 py-1.5 font-medium text-white hover:bg-blue-800"
+                className="rounded bg-[var(--ls-brand-800)] px-3 py-1.5 font-medium text-white hover:bg-[var(--ls-brand-700)]"
               >
                 {t('fieldCapture.markReadyButton')}
               </button>
@@ -426,20 +426,20 @@ export const FieldStaffCapturePanel: React.FC<FieldStaffCapturePanelProps> = ({
 
           <div className="space-y-2">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <h3 className="font-semibold text-slate-900">{t('fieldCapture.draftListTitle')}</h3>
+              <h3 className="font-semibold text-[var(--ls-ink)]">{t('fieldCapture.draftListTitle')}</h3>
               <div className="flex flex-wrap gap-2">
                 <button
                   type="button"
                   disabled={!isOnline}
                   onClick={() => void handleSyncAllReady()}
-                  className="rounded bg-blue-700 px-2.5 py-1 text-xs font-medium text-white hover:bg-blue-800 disabled:cursor-not-allowed disabled:opacity-50"
+                  className="rounded bg-[var(--ls-brand-800)] px-2.5 py-1 text-xs font-medium text-white hover:bg-[var(--ls-brand-700)] disabled:cursor-not-allowed disabled:opacity-50"
                 >
                   {t('fieldCapture.syncReadyButton')}
                 </button>
                 <button
                   type="button"
                   onClick={() => setConfirmingClear(true)}
-                  className="rounded border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-800 hover:bg-slate-100"
+                  className="rounded border border-[var(--ls-border)] bg-white px-2.5 py-1 text-xs font-medium text-[var(--ls-ink)] hover:bg-slate-100"
                 >
                   {t('fieldCapture.clearLocalButton')}
                 </button>
@@ -468,7 +468,7 @@ export const FieldStaffCapturePanel: React.FC<FieldStaffCapturePanelProps> = ({
                   <button
                     type="button"
                     onClick={() => setConfirmingClear(false)}
-                    className="rounded border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-800"
+                    className="rounded border border-[var(--ls-border)] bg-white px-2.5 py-1 text-xs font-medium text-[var(--ls-ink)]"
                   >
                     {t('fieldCapture.cancelClearButton')}
                   </button>
@@ -477,13 +477,13 @@ export const FieldStaffCapturePanel: React.FC<FieldStaffCapturePanelProps> = ({
             ) : null}
 
             {items.length === 0 ? (
-              <p className="text-slate-600">{t('fieldCapture.emptyQueue')}</p>
+              <p className="text-[var(--ls-muted)]">{t('fieldCapture.emptyQueue')}</p>
             ) : (
               <ul className="space-y-2">
                 {items.map((item) => (
-                  <li key={item.idempotencyKey} className="space-y-2 rounded border border-slate-200 p-3">
+                  <li key={item.idempotencyKey} className="space-y-2 rounded border border-[var(--ls-border)] p-3">
                     <div className="flex flex-wrap items-center justify-between gap-2">
-                      <span className="font-semibold text-slate-900">{item.title}</span>
+                      <span className="font-semibold text-[var(--ls-ink)]">{item.title}</span>
                       <span
                         className={
                           item.status === 'SERVER_ACCEPTED'
@@ -513,14 +513,14 @@ export const FieldStaffCapturePanel: React.FC<FieldStaffCapturePanelProps> = ({
                           <button
                             type="button"
                             onClick={() => void handleSyncItem(item, 'KEEP_SERVER')}
-                            className="rounded border border-slate-300 bg-white px-2 py-1 font-medium text-slate-900"
+                            className="rounded border border-[var(--ls-border)] bg-white px-2 py-1 font-medium text-[var(--ls-ink)]"
                           >
                             {t('fieldCapture.keepServerButton')}
                           </button>
                           <button
                             type="button"
                             onClick={() => void handleSyncItem(item, 'OVERWRITE_WITH_CLIENT')}
-                            className="rounded bg-blue-700 px-2 py-1 font-medium text-white"
+                            className="rounded bg-[var(--ls-brand-800)] px-2 py-1 font-medium text-white"
                           >
                             {t('fieldCapture.overwriteLocalButton')}
                           </button>
@@ -542,7 +542,7 @@ export const FieldStaffCapturePanel: React.FC<FieldStaffCapturePanelProps> = ({
                             setLocationDraft(item.location)
                             setAttachments(item.attachments)
                           }}
-                          className="rounded border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-800"
+                          className="rounded border border-[var(--ls-border)] bg-white px-2.5 py-1 text-xs font-medium text-[var(--ls-ink)]"
                         >
                           {t('fieldCapture.editButton')}
                         </button>
@@ -553,7 +553,7 @@ export const FieldStaffCapturePanel: React.FC<FieldStaffCapturePanelProps> = ({
                             type="button"
                             disabled={!isOnline}
                             onClick={() => void handleSyncItem(item)}
-                            className="rounded bg-blue-700 px-2.5 py-1 text-xs font-medium text-white disabled:cursor-not-allowed disabled:opacity-50"
+                            className="rounded bg-[var(--ls-brand-800)] px-2.5 py-1 text-xs font-medium text-white disabled:cursor-not-allowed disabled:opacity-50"
                           >
                             {t('fieldCapture.retryButton')}
                           </button>

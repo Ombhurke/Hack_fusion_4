@@ -76,13 +76,13 @@ export const AssignmentControlPanel: React.FC<AssignmentControlPanelProps> = ({
   return (
     <section
       aria-labelledby="assignment-control-heading"
-      className="rounded-lg border border-slate-200 bg-white p-4 shadow-sm"
+      className="rounded-lg border border-[var(--ls-border)] bg-white p-4 shadow-sm"
     >
-      <h2 id="assignment-control-heading" className="text-lg font-semibold text-slate-900">
+      <h2 id="assignment-control-heading" className="text-lg font-semibold text-[var(--ls-ink)]">
         {t('assignments.heading')}
       </h2>
 
-      {loading ? <p className="mt-2 text-sm text-slate-600">{t('assignments.loading')}</p> : null}
+      {loading ? <p className="mt-2 text-sm text-[var(--ls-muted)]">{t('assignments.loading')}</p> : null}
 
       {directory?.directory_mode === 'self_only_migration_pending' ? (
         <p className="mt-2 rounded border border-amber-200 bg-amber-50 p-2 text-xs text-amber-900">
@@ -108,14 +108,14 @@ export const AssignmentControlPanel: React.FC<AssignmentControlPanelProps> = ({
       {directory ? (
         <form onSubmit={handleAssign} className="mt-3 space-y-3">
           <div>
-            <label htmlFor={officerSelectId} className="block text-sm font-medium text-slate-800">
+            <label htmlFor={officerSelectId} className="block text-sm font-medium text-[var(--ls-ink)]">
               {t('assignments.officerLabel')}
             </label>
             <select
               id={officerSelectId}
               value={selectedOfficerId}
               onChange={(event) => setSelectedOfficerId(event.target.value)}
-              className="mt-1 w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900"
+              className="mt-1 w-full rounded-md border border-[var(--ls-border)] bg-white px-3 py-2 text-sm text-[var(--ls-ink)]"
             >
               {directory.staff.map((member) => (
                 <option key={member.user_id} value={member.user_id}>
@@ -126,7 +126,7 @@ export const AssignmentControlPanel: React.FC<AssignmentControlPanelProps> = ({
           </div>
 
           <div>
-            <label htmlFor={reasonId} className="block text-sm font-medium text-slate-800">
+            <label htmlFor={reasonId} className="block text-sm font-medium text-[var(--ls-ink)]">
               {t('assignments.reasonLabel')}
             </label>
             <input
@@ -135,14 +135,14 @@ export const AssignmentControlPanel: React.FC<AssignmentControlPanelProps> = ({
               value={reason}
               onChange={(event) => setReason(event.target.value)}
               placeholder={t('assignments.reasonPlaceholder')}
-              className="mt-1 w-full rounded-md border border-slate-300 px-3 py-2 text-sm text-slate-900"
+              className="mt-1 w-full rounded-md border border-[var(--ls-border)] px-3 py-2 text-sm text-[var(--ls-ink)]"
             />
           </div>
 
           <button
             type="submit"
             disabled={submitting || !selectedOfficerId}
-            className="rounded-md bg-blue-700 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-800 disabled:opacity-60"
+            className="rounded-md bg-[var(--ls-brand-800)] px-4 py-2 text-sm font-semibold text-white hover:bg-[var(--ls-brand-700)] disabled:opacity-60"
           >
             {submitting ? t('assignments.submitting') : t('assignments.submitAction')}
           </button>

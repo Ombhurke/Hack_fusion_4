@@ -64,13 +64,13 @@ export const PivotBuilderControls: React.FC<PivotBuilderControlsProps> = ({
   return (
     <section
       aria-label={t('officerPivot.builderHeading')}
-      className="rounded-xl border border-slate-200 bg-white p-5 shadow-xs"
+      className="rounded-lg border border-[var(--ls-border)] bg-white p-5 shadow-xs"
     >
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
         <div>
           <label
             htmlFor={`${baseId}-row-dim`}
-            className="block text-xs font-medium text-slate-700"
+            className="block text-xs font-medium text-[var(--ls-ink)]"
           >
             {t('officerPivot.rowDimensionLabel')}
           </label>
@@ -78,7 +78,7 @@ export const PivotBuilderControls: React.FC<PivotBuilderControlsProps> = ({
             id={`${baseId}-row-dim`}
             value={filters.row_dimension ?? 'department'}
             onChange={(e) => onChangeFilter('row_dimension', e.target.value as PivotDimension)}
-            className="mt-1 block w-full rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-sm text-slate-900"
+            className="mt-1 block w-full rounded-md border border-[var(--ls-border)] bg-white px-2.5 py-1.5 text-sm text-[var(--ls-ink)]"
           >
             {DIMENSIONS.map((dim) => (
               <option key={dim} value={dim} disabled={dim === filters.col_dimension}>
@@ -91,7 +91,7 @@ export const PivotBuilderControls: React.FC<PivotBuilderControlsProps> = ({
         <div>
           <label
             htmlFor={`${baseId}-col-dim`}
-            className="block text-xs font-medium text-slate-700"
+            className="block text-xs font-medium text-[var(--ls-ink)]"
           >
             {t('officerPivot.colDimensionLabel')}
           </label>
@@ -101,7 +101,7 @@ export const PivotBuilderControls: React.FC<PivotBuilderControlsProps> = ({
             onChange={(e) =>
               onChangeFilter('col_dimension', (e.target.value || '') as PivotDimension | '')
             }
-            className="mt-1 block w-full rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-sm text-slate-900"
+            className="mt-1 block w-full rounded-md border border-[var(--ls-border)] bg-white px-2.5 py-1.5 text-sm text-[var(--ls-ink)]"
           >
             <option value="">{t('officerPivot.noColumnDimension')}</option>
             {DIMENSIONS.map((dim) => (
@@ -115,7 +115,7 @@ export const PivotBuilderControls: React.FC<PivotBuilderControlsProps> = ({
         <div>
           <label
             htmlFor={`${baseId}-measure`}
-            className="block text-xs font-medium text-slate-700"
+            className="block text-xs font-medium text-[var(--ls-ink)]"
           >
             {t('officerPivot.measureLabel')}
           </label>
@@ -130,7 +130,7 @@ export const PivotBuilderControls: React.FC<PivotBuilderControlsProps> = ({
                 onChangeFilter('aggregation', nextAllowed[0])
               }
             }}
-            className="mt-1 block w-full rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-sm text-slate-900"
+            className="mt-1 block w-full rounded-md border border-[var(--ls-border)] bg-white px-2.5 py-1.5 text-sm text-[var(--ls-ink)]"
           >
             {MEASURES.map((m) => (
               <option key={m} value={m}>
@@ -143,7 +143,7 @@ export const PivotBuilderControls: React.FC<PivotBuilderControlsProps> = ({
         <div>
           <label
             htmlFor={`${baseId}-agg`}
-            className="block text-xs font-medium text-slate-700"
+            className="block text-xs font-medium text-[var(--ls-ink)]"
           >
             {t('officerPivot.aggregationLabel')}
           </label>
@@ -151,7 +151,7 @@ export const PivotBuilderControls: React.FC<PivotBuilderControlsProps> = ({
             id={`${baseId}-agg`}
             value={filters.aggregation ?? allowedAggs[0]}
             onChange={(e) => onChangeFilter('aggregation', e.target.value as PivotAggregation)}
-            className="mt-1 block w-full rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-sm text-slate-900"
+            className="mt-1 block w-full rounded-md border border-[var(--ls-border)] bg-white px-2.5 py-1.5 text-sm text-[var(--ls-ink)]"
           >
             {allowedAggs.map((agg) => (
               <option key={agg} value={agg}>
@@ -164,7 +164,7 @@ export const PivotBuilderControls: React.FC<PivotBuilderControlsProps> = ({
         <div>
           <label
             htmlFor={`${baseId}-source`}
-            className="block text-xs font-medium text-slate-700"
+            className="block text-xs font-medium text-[var(--ls-ink)]"
           >
             {t('officerPivot.dataSourceLabel')}
           </label>
@@ -172,7 +172,7 @@ export const PivotBuilderControls: React.FC<PivotBuilderControlsProps> = ({
             id={`${baseId}-source`}
             value={filters.data_source ?? 'LIVE_OPERATIONAL'}
             onChange={(e) => onChangeFilter('data_source', e.target.value as PivotDataSource)}
-            className="mt-1 block w-full rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-sm text-slate-900"
+            className="mt-1 block w-full rounded-md border border-[var(--ls-border)] bg-white px-2.5 py-1.5 text-sm text-[var(--ls-ink)]"
           >
             <option value="LIVE_OPERATIONAL">{t('officerPivot.sources.LIVE_OPERATIONAL')}</option>
             <option value="SYNTHETIC_DEMO">{t('officerPivot.sources.SYNTHETIC_DEMO')}</option>
@@ -180,14 +180,14 @@ export const PivotBuilderControls: React.FC<PivotBuilderControlsProps> = ({
         </div>
 
         <div>
-          <label htmlFor={`${baseId}-dept`} className="block text-xs font-medium text-slate-700">
+          <label htmlFor={`${baseId}-dept`} className="block text-xs font-medium text-[var(--ls-ink)]">
             {t('officerQueue.departmentLabel')}
           </label>
           <select
             id={`${baseId}-dept`}
             value={filters.department_id ?? ''}
             onChange={(e) => onChangeFilter('department_id', e.target.value)}
-            className="mt-1 block w-full rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-sm text-slate-900"
+            className="mt-1 block w-full rounded-md border border-[var(--ls-border)] bg-white px-2.5 py-1.5 text-sm text-[var(--ls-ink)]"
           >
             <option value="">{t('officerQueue.allDepartments')}</option>
             {uniqueDepartments.map((d) => (
@@ -199,14 +199,14 @@ export const PivotBuilderControls: React.FC<PivotBuilderControlsProps> = ({
         </div>
 
         <div>
-          <label htmlFor={`${baseId}-jur`} className="block text-xs font-medium text-slate-700">
+          <label htmlFor={`${baseId}-jur`} className="block text-xs font-medium text-[var(--ls-ink)]">
             {t('officerQueue.jurisdictionLabel')}
           </label>
           <select
             id={`${baseId}-jur`}
             value={filters.jurisdiction_id ?? ''}
             onChange={(e) => onChangeFilter('jurisdiction_id', e.target.value)}
-            className="mt-1 block w-full rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-sm text-slate-900"
+            className="mt-1 block w-full rounded-md border border-[var(--ls-border)] bg-white px-2.5 py-1.5 text-sm text-[var(--ls-ink)]"
           >
             <option value="">{t('officerQueue.allJurisdictions')}</option>
             {(filterOptions?.jurisdictions ?? []).map((j) => (
@@ -218,14 +218,14 @@ export const PivotBuilderControls: React.FC<PivotBuilderControlsProps> = ({
         </div>
 
         <div>
-          <label htmlFor={`${baseId}-cat`} className="block text-xs font-medium text-slate-700">
+          <label htmlFor={`${baseId}-cat`} className="block text-xs font-medium text-[var(--ls-ink)]">
             {t('officerQueue.categoryLabel')}
           </label>
           <select
             id={`${baseId}-cat`}
             value={filters.category ?? ''}
             onChange={(e) => onChangeFilter('category', e.target.value)}
-            className="mt-1 block w-full rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-sm text-slate-900"
+            className="mt-1 block w-full rounded-md border border-[var(--ls-border)] bg-white px-2.5 py-1.5 text-sm text-[var(--ls-ink)]"
           >
             <option value="">{t('officerQueue.allCategories')}</option>
             {uniqueCategories.map((c) => (
@@ -237,14 +237,14 @@ export const PivotBuilderControls: React.FC<PivotBuilderControlsProps> = ({
         </div>
 
         <div>
-          <label htmlFor={`${baseId}-prio`} className="block text-xs font-medium text-slate-700">
+          <label htmlFor={`${baseId}-prio`} className="block text-xs font-medium text-[var(--ls-ink)]">
             {t('officerQueue.priorityLabel')}
           </label>
           <select
             id={`${baseId}-prio`}
             value={filters.priority ?? ''}
             onChange={(e) => onChangeFilter('priority', e.target.value as PriorityLevel | '')}
-            className="mt-1 block w-full rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-sm text-slate-900"
+            className="mt-1 block w-full rounded-md border border-[var(--ls-border)] bg-white px-2.5 py-1.5 text-sm text-[var(--ls-ink)]"
           >
             <option value="">{t('officerQueue.allPriorities')}</option>
             {(filterOptions?.priorities ?? ['CRITICAL', 'HIGH', 'MEDIUM', 'LOW']).map((p) => (
@@ -256,14 +256,14 @@ export const PivotBuilderControls: React.FC<PivotBuilderControlsProps> = ({
         </div>
 
         <div>
-          <label htmlFor={`${baseId}-status`} className="block text-xs font-medium text-slate-700">
+          <label htmlFor={`${baseId}-status`} className="block text-xs font-medium text-[var(--ls-ink)]">
             {t('officerQueue.statusLabel')}
           </label>
           <select
             id={`${baseId}-status`}
             value={filters.status ?? ''}
             onChange={(e) => onChangeFilter('status', e.target.value)}
-            className="mt-1 block w-full rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-sm text-slate-900"
+            className="mt-1 block w-full rounded-md border border-[var(--ls-border)] bg-white px-2.5 py-1.5 text-sm text-[var(--ls-ink)]"
           >
             <option value="">{t('officerQueue.allStatuses')}</option>
             {(filterOptions?.statuses ?? []).map((st) => (
@@ -275,7 +275,7 @@ export const PivotBuilderControls: React.FC<PivotBuilderControlsProps> = ({
         </div>
 
         <div>
-          <label htmlFor={`${baseId}-from`} className="block text-xs font-medium text-slate-700">
+          <label htmlFor={`${baseId}-from`} className="block text-xs font-medium text-[var(--ls-ink)]">
             {t('officerQueue.dateFromLabel')}
           </label>
           <input
@@ -283,12 +283,12 @@ export const PivotBuilderControls: React.FC<PivotBuilderControlsProps> = ({
             type="date"
             value={filters.date_from ?? ''}
             onChange={(e) => onChangeFilter('date_from', e.target.value)}
-            className="mt-1 block w-full rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-sm text-slate-900"
+            className="mt-1 block w-full rounded-md border border-[var(--ls-border)] bg-white px-2.5 py-1.5 text-sm text-[var(--ls-ink)]"
           />
         </div>
 
         <div>
-          <label htmlFor={`${baseId}-to`} className="block text-xs font-medium text-slate-700">
+          <label htmlFor={`${baseId}-to`} className="block text-xs font-medium text-[var(--ls-ink)]">
             {t('officerQueue.dateToLabel')}
           </label>
           <input
@@ -296,7 +296,7 @@ export const PivotBuilderControls: React.FC<PivotBuilderControlsProps> = ({
             type="date"
             value={filters.date_to ?? ''}
             onChange={(e) => onChangeFilter('date_to', e.target.value)}
-            className="mt-1 block w-full rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-sm text-slate-900"
+            className="mt-1 block w-full rounded-md border border-[var(--ls-border)] bg-white px-2.5 py-1.5 text-sm text-[var(--ls-ink)]"
           />
         </div>
       </div>
@@ -305,7 +305,7 @@ export const PivotBuilderControls: React.FC<PivotBuilderControlsProps> = ({
         <button
           type="button"
           onClick={onReset}
-          className="rounded-md border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+          className="rounded-md border border-[var(--ls-border)] bg-white px-3 py-1.5 text-xs font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-surface-paper)]"
         >
           {t('officerQueue.resetFilters')}
         </button>

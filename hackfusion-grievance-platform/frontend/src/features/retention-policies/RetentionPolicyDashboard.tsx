@@ -73,7 +73,7 @@ export const RetentionPolicyDashboard: React.FC<RetentionPolicyDashboardProps> =
   return (
     <div
       data-testid="retention-policy-dashboard"
-      className="bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-800 rounded-xl p-5 shadow-sm space-y-5 max-w-3xl"
+      className="bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-800 rounded-lg p-5 shadow-sm space-y-5 max-w-3xl"
     >
       <div className="flex items-center justify-between border-b pb-3 border-gray-100 dark:border-gray-800">
         <div>
@@ -95,11 +95,11 @@ export const RetentionPolicyDashboard: React.FC<RetentionPolicyDashboardProps> =
 
       {/* Summary KPI Cards */}
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-        <div className="p-3 bg-blue-50 dark:bg-blue-950 rounded-lg border border-blue-100 dark:border-blue-900">
-          <div className="text-[10px] text-blue-600 dark:text-blue-400 font-semibold uppercase">
+        <div className="p-3 bg-[var(--ls-brand-100)] dark:bg-blue-950 rounded-lg border border-blue-100 dark:border-blue-900">
+          <div className="text-[10px] text-[var(--ls-brand-800)] dark:text-blue-400 font-semibold uppercase">
             {t('retention.activePoliciesTitle')}
           </div>
-          <div className="text-xl font-bold text-blue-900 dark:text-blue-100">
+          <div className="text-xl font-bold text-[var(--ls-brand-900)] dark:text-blue-100">
             {initialData.policies.length}
           </div>
         </div>
@@ -232,7 +232,7 @@ export const RetentionPolicyDashboard: React.FC<RetentionPolicyDashboardProps> =
 
         {/* Execution outcome */}
         {executionResult && (
-          <div className="p-3 bg-emerald-50 dark:bg-emerald-950 rounded-lg border border-emerald-200 dark:border-emerald-800 text-xs text-emerald-800 dark:text-emerald-200 space-y-1">
+          <div className="p-3 bg-emerald-50 dark:bg-emerald-950 rounded-lg border border-emerald-200 dark:border-emerald-800 text-xs text-[var(--ls-brand-800)] dark:text-emerald-200 space-y-1">
             <div className="font-bold">✓ Archival Run Completed</div>
             <div>
               {executionResult.items_archived} items archived • {executionResult.items_held} items protected under legal hold.

@@ -71,7 +71,7 @@ export const AccessibilitySettingsPanel: React.FC<AccessibilitySettingsPanelProp
       </p>
 
       <fieldset className="space-y-2">
-        <legend className="text-sm font-medium text-slate-900">
+        <legend className="text-sm font-medium text-[var(--ls-ink)]">
           {t('accessibility.textSizeLegend')}
         </legend>
         <div className="flex flex-wrap gap-2">
@@ -84,8 +84,8 @@ export const AccessibilitySettingsPanel: React.FC<AccessibilitySettingsPanelProp
                 htmlFor={inputId}
                 className={`inline-flex cursor-pointer items-center gap-2 rounded-md border px-3 py-1.5 text-sm font-medium transition-colors ${
                   checked
-                    ? 'border-blue-700 bg-blue-700 text-white'
-                    : 'border-slate-300 bg-white text-slate-800 hover:bg-slate-50'
+                    ? 'border-[var(--ls-brand-800)] bg-[var(--ls-brand-800)] text-white'
+                    : 'border-[var(--ls-border)] bg-white text-[var(--ls-ink)] hover:bg-[var(--ls-surface-paper)]'
                 }`}
               >
                 <input
@@ -95,7 +95,7 @@ export const AccessibilitySettingsPanel: React.FC<AccessibilitySettingsPanelProp
                   value={size}
                   checked={checked}
                   onChange={() => handleTextSizeChange(size)}
-                  className="h-3.5 w-3.5 accent-blue-700"
+                  className="h-3.5 w-3.5 accent-[var(--ls-brand-800)]"
                 />
                 <span>{t(`accessibility.textSizeOptions.${size}`)}</span>
               </label>
@@ -104,7 +104,7 @@ export const AccessibilitySettingsPanel: React.FC<AccessibilitySettingsPanelProp
         </div>
       </fieldset>
 
-      <div className="rounded-lg border border-slate-200 bg-slate-50 p-3.5">
+      <div className="rounded-lg border border-[var(--ls-border)] bg-[var(--ls-surface-paper)] p-3.5">
         <div className="flex items-start gap-2.5">
           <input
             id={`${prefix}-high-contrast`}
@@ -112,16 +112,16 @@ export const AccessibilitySettingsPanel: React.FC<AccessibilitySettingsPanelProp
             checked={preferences.highContrast}
             aria-describedby={contrastDescId}
             onChange={(e) => handleHighContrastToggle(e.target.checked)}
-            className="mt-0.5 h-4 w-4 shrink-0 accent-blue-700"
+            className="mt-0.5 h-4 w-4 shrink-0 accent-[var(--ls-brand-800)]"
           />
           <div>
             <label
               htmlFor={`${prefix}-high-contrast`}
-              className="block cursor-pointer text-sm font-medium text-slate-900"
+              className="block cursor-pointer text-sm font-medium text-[var(--ls-ink)]"
             >
               {t('accessibility.highContrastLabel')}
             </label>
-            <p id={contrastDescId} className="mt-0.5 text-xs text-slate-600">
+            <p id={contrastDescId} className="mt-0.5 text-xs text-[var(--ls-muted)]">
               {t('accessibility.highContrastHint')}
             </p>
           </div>
@@ -129,10 +129,10 @@ export const AccessibilitySettingsPanel: React.FC<AccessibilitySettingsPanelProp
       </div>
 
       <fieldset className="space-y-2" aria-describedby={motionSystemStatusId}>
-        <legend className="text-sm font-medium text-slate-900">
+        <legend className="text-sm font-medium text-[var(--ls-ink)]">
           {t('accessibility.reducedMotionLegend')}
         </legend>
-        <p id={motionSystemStatusId} className="text-xs text-slate-600">
+        <p id={motionSystemStatusId} className="text-xs text-[var(--ls-muted)]">
           {systemReducedMotion
             ? t('accessibility.systemReducedStatusOn')
             : t('accessibility.systemReducedStatusOff')}
@@ -145,7 +145,7 @@ export const AccessibilitySettingsPanel: React.FC<AccessibilitySettingsPanelProp
               <label
                 key={mode}
                 htmlFor={inputId}
-                className="flex cursor-pointer items-center gap-2.5 rounded-md border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900 hover:bg-slate-50"
+                className="flex cursor-pointer items-center gap-2.5 rounded-md border border-[var(--ls-border)] bg-white px-3 py-2 text-sm text-[var(--ls-ink)] hover:bg-[var(--ls-surface-paper)]"
               >
                 <input
                   id={inputId}
@@ -154,7 +154,7 @@ export const AccessibilitySettingsPanel: React.FC<AccessibilitySettingsPanelProp
                   value={mode}
                   checked={checked}
                   onChange={() => handleReducedMotionChange(mode)}
-                  className="h-4 w-4 shrink-0 accent-blue-700"
+                  className="h-4 w-4 shrink-0 accent-[var(--ls-brand-800)]"
                 />
                 <span>{t(`accessibility.reducedMotionOptions.${mode}`)}</span>
               </label>
@@ -167,7 +167,7 @@ export const AccessibilitySettingsPanel: React.FC<AccessibilitySettingsPanelProp
         <button
           type="button"
           onClick={handleReset}
-          className="rounded-md border border-slate-300 bg-white px-3.5 py-1.5 text-xs font-medium text-slate-800 hover:bg-slate-50"
+          className="rounded-md border border-[var(--ls-border)] bg-white px-3.5 py-1.5 text-xs font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-surface-paper)]"
         >
           {t('accessibility.resetButton')}
         </button>

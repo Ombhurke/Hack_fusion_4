@@ -80,27 +80,27 @@ export const SupervisorReviewQueue: React.FC = () => {
   return (
     <section
       aria-labelledby="supervisor-review-heading"
-      className="rounded-lg border border-slate-200 bg-white p-4 shadow-sm"
+      className="rounded-lg border border-[var(--ls-border)] bg-white p-4 shadow-sm"
     >
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
           <p className="text-xs font-semibold uppercase tracking-wide text-indigo-700">
             {t('supervisorReview.eyebrow')}
           </p>
-          <h2 id="supervisor-review-heading" className="text-lg font-semibold text-slate-900">
+          <h2 id="supervisor-review-heading" className="text-lg font-semibold text-[var(--ls-ink)]">
             {t('supervisorReview.heading')}
           </h2>
         </div>
 
         <div className="min-w-[200px]">
-          <label htmlFor={filterSelectId} className="block text-sm font-medium text-slate-800">
+          <label htmlFor={filterSelectId} className="block text-sm font-medium text-[var(--ls-ink)]">
             {t('supervisorReview.filterLabel')}
           </label>
           <select
             id={filterSelectId}
             value={filterMode}
             onChange={(event) => setFilterMode(event.target.value as ReviewQueueFilterMode)}
-            className="mt-1 w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900"
+            className="mt-1 w-full rounded-md border border-[var(--ls-border)] bg-white px-3 py-2 text-sm text-[var(--ls-ink)]"
           >
             <option value="pending_review">{t('supervisorReview.filters.pending_review')}</option>
             <option value="reopened">{t('supervisorReview.filters.reopened')}</option>
@@ -127,20 +127,20 @@ export const SupervisorReviewQueue: React.FC = () => {
 
       <div className="mt-4">
         {loading ? (
-          <p className="text-sm text-slate-600">{t('supervisorReview.loading')}</p>
+          <p className="text-sm text-[var(--ls-muted)]">{t('supervisorReview.loading')}</p>
         ) : items.length === 0 ? (
-          <p className="text-sm text-slate-600">{t('supervisorReview.empty')}</p>
+          <p className="text-sm text-[var(--ls-muted)]">{t('supervisorReview.empty')}</p>
         ) : (
           <ul className="space-y-3" aria-label={t('supervisorReview.queueListLabel')}>
             {items.map((item) => (
               <li
                 key={item.id}
-                className="flex flex-wrap items-center justify-between gap-3 rounded border border-slate-200 p-3"
+                className="flex flex-wrap items-center justify-between gap-3 rounded border border-[var(--ls-border)] p-3"
               >
                 <div>
                   <p className="text-xs font-semibold text-indigo-700">{item.tracking_ref}</p>
-                  <p className="font-semibold text-slate-900">{item.title}</p>
-                  <p className="text-xs text-slate-600">
+                  <p className="font-semibold text-[var(--ls-ink)]">{item.title}</p>
+                  <p className="text-xs text-[var(--ls-muted)]">
                     {item.status_label} • {formatDateTime(item.updated_at)}
                   </p>
                 </div>
@@ -162,11 +162,11 @@ export const SupervisorReviewQueue: React.FC = () => {
 
       {selectedRef ? (
         <div className="mt-5 rounded border border-indigo-200 bg-indigo-50/40 p-4">
-          <h3 className="text-sm font-semibold text-slate-900">
+          <h3 className="text-sm font-semibold text-[var(--ls-ink)]">
             {t('supervisorReview.decisionPanelTitle', { ref: selectedRef })}
           </h3>
           <div className="mt-2">
-            <label htmlFor={noteInputId} className="block text-sm font-medium text-slate-800">
+            <label htmlFor={noteInputId} className="block text-sm font-medium text-[var(--ls-ink)]">
               {t('supervisorReview.decisionNoteLabel')} *
             </label>
             <textarea
@@ -175,7 +175,7 @@ export const SupervisorReviewQueue: React.FC = () => {
               value={decisionNote}
               onChange={(event) => setDecisionNote(event.target.value)}
               placeholder={t('supervisorReview.decisionNotePlaceholder')}
-              className="mt-1 w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900"
+              className="mt-1 w-full rounded-md border border-[var(--ls-border)] bg-white px-3 py-2 text-sm text-[var(--ls-ink)]"
             />
           </div>
           <div className="mt-3 flex flex-wrap gap-2">
@@ -183,7 +183,7 @@ export const SupervisorReviewQueue: React.FC = () => {
               type="button"
               disabled={submitting}
               onClick={() => void handleDecision('APPROVE_RESOLUTION')}
-              className="rounded-md bg-emerald-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-800 disabled:opacity-60"
+              className="rounded-md bg-[var(--ls-brand-800)] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[var(--ls-brand-700)] disabled:opacity-60"
             >
               {t('supervisorReview.approveAction')}
             </button>
@@ -199,7 +199,7 @@ export const SupervisorReviewQueue: React.FC = () => {
               type="button"
               disabled={submitting}
               onClick={() => void handleDecision('CLOSE_CASE')}
-              className="rounded-md bg-slate-800 px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-900 disabled:opacity-60"
+              className="rounded-md bg-slate-800 px-3 py-1.5 text-xs font-semibold text-white hover:bg-[var(--ls-brand-800)] disabled:opacity-60"
             >
               {t('supervisorReview.closeAction')}
             </button>

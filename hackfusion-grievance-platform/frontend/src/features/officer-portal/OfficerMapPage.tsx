@@ -18,7 +18,7 @@ export const OfficerMapPage: React.FC = () => (
         onSignOut={() => void signOutCitizenSession()}
         helpHref="/help"
       >
-        <div className="rounded-xl border border-[var(--ls-border)] bg-[var(--ls-surface)] p-4">
+        <div className="rounded-lg border border-[var(--ls-border)] bg-[var(--ls-surface)] p-4">
           <TemporalGeoViewPanel />
         </div>
       </WorkspaceShell>

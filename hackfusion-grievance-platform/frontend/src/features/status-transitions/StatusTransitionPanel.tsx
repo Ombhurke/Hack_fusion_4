@@ -79,13 +79,13 @@ export const StatusTransitionPanel: React.FC<StatusTransitionPanelProps> = ({
   return (
     <section
       aria-labelledby="status-transition-heading"
-      className="rounded-lg border border-slate-200 bg-white p-4 shadow-sm"
+      className="rounded-lg border border-[var(--ls-border)] bg-white p-4 shadow-sm"
     >
-      <h2 id="status-transition-heading" className="text-lg font-semibold text-slate-900">
+      <h2 id="status-transition-heading" className="text-lg font-semibold text-[var(--ls-ink)]">
         {t('statusTransitions.heading')}
       </h2>
 
-      {loading ? <p className="mt-2 text-sm text-slate-600">{t('statusTransitions.loading')}</p> : null}
+      {loading ? <p className="mt-2 text-sm text-[var(--ls-muted)]">{t('statusTransitions.loading')}</p> : null}
 
       {errorMsg ? (
         <div role="alert" className="mt-3 rounded border border-red-300 bg-red-50 p-3 text-sm text-red-900">
@@ -104,24 +104,24 @@ export const StatusTransitionPanel: React.FC<StatusTransitionPanelProps> = ({
 
       {data ? (
         <form onSubmit={handleSubmit} className="mt-3 space-y-3">
-          <p className="text-sm text-slate-700">
+          <p className="text-sm text-[var(--ls-ink)]">
             {t('statusTransitions.currentStatusLabel')}:{' '}
             <strong>{data.current_label}</strong> (v{data.version})
           </p>
 
           {data.allowed_transitions.length === 0 ? (
-            <p className="text-sm text-slate-600">{t('statusTransitions.noTransitions')}</p>
+            <p className="text-sm text-[var(--ls-muted)]">{t('statusTransitions.noTransitions')}</p>
           ) : (
             <>
               <div>
-                <label htmlFor={nextStatusId} className="block text-sm font-medium text-slate-800">
+                <label htmlFor={nextStatusId} className="block text-sm font-medium text-[var(--ls-ink)]">
                   {t('statusTransitions.nextStatusLabel')}
                 </label>
                 <select
                   id={nextStatusId}
                   value={selectedStatus}
                   onChange={(event) => setSelectedStatus(event.target.value)}
-                  className="mt-1 w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900"
+                  className="mt-1 w-full rounded-md border border-[var(--ls-border)] bg-white px-3 py-2 text-sm text-[var(--ls-ink)]"
                 >
                   {data.allowed_transitions.map((opt) => (
                     <option key={opt.to_status} value={opt.to_status}>
@@ -132,7 +132,7 @@ export const StatusTransitionPanel: React.FC<StatusTransitionPanelProps> = ({
               </div>
 
               <div>
-                <label htmlFor={reasonId} className="block text-sm font-medium text-slate-800">
+                <label htmlFor={reasonId} className="block text-sm font-medium text-[var(--ls-ink)]">
                   {t('statusTransitions.reasonLabel')}
                   {activeOption?.requires_reason ? ' *' : ''}
                 </label>
@@ -143,12 +143,12 @@ export const StatusTransitionPanel: React.FC<StatusTransitionPanelProps> = ({
                   value={reasonCode}
                   onChange={(event) => setReasonCode(event.target.value)}
                   placeholder={t('statusTransitions.reasonPlaceholder')}
-                  className="mt-1 w-full rounded-md border border-slate-300 px-3 py-2 text-sm text-slate-900"
+                  className="mt-1 w-full rounded-md border border-[var(--ls-border)] px-3 py-2 text-sm text-[var(--ls-ink)]"
                 />
               </div>
 
               <div>
-                <label htmlFor={noteId} className="block text-sm font-medium text-slate-800">
+                <label htmlFor={noteId} className="block text-sm font-medium text-[var(--ls-ink)]">
                   {t('statusTransitions.noteLabel')}
                 </label>
                 <textarea
@@ -156,14 +156,14 @@ export const StatusTransitionPanel: React.FC<StatusTransitionPanelProps> = ({
                   rows={2}
                   value={safeNote}
                   onChange={(event) => setSafeNote(event.target.value)}
-                  className="mt-1 w-full rounded-md border border-slate-300 px-3 py-2 text-sm text-slate-900"
+                  className="mt-1 w-full rounded-md border border-[var(--ls-border)] px-3 py-2 text-sm text-[var(--ls-ink)]"
                 />
               </div>
 
               <button
                 type="submit"
                 disabled={submitting}
-                className="rounded-md bg-blue-700 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-800 disabled:opacity-60"
+                className="rounded-md bg-[var(--ls-brand-800)] px-4 py-2 text-sm font-semibold text-white hover:bg-[var(--ls-brand-700)] disabled:opacity-60"
               >
                 {submitting ? t('statusTransitions.submitting') : t('statusTransitions.submitAction')}
               </button>

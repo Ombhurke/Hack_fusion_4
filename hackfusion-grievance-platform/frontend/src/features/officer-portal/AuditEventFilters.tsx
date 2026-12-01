@@ -28,13 +28,13 @@ export const AuditEventFilters: React.FC<AuditEventFiltersProps> = ({
   return (
     <section
       aria-label={t('officerAudit.filtersHeading')}
-      className="rounded-xl border border-slate-200 bg-white p-5 shadow-xs"
+      className="rounded-lg border border-[var(--ls-border)] bg-white p-5 shadow-xs"
     >
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
         <div>
           <label
             htmlFor={`${baseId}-event-type`}
-            className="block text-xs font-medium text-slate-700"
+            className="block text-xs font-medium text-[var(--ls-ink)]"
           >
             {t('officerAudit.eventTypeLabel')}
           </label>
@@ -42,7 +42,7 @@ export const AuditEventFilters: React.FC<AuditEventFiltersProps> = ({
             id={`${baseId}-event-type`}
             value={filters.event_type ?? ''}
             onChange={(e) => onChangeFilter('event_type', e.target.value)}
-            className="mt-1 block w-full rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-sm text-slate-900"
+            className="mt-1 block w-full rounded-md border border-[var(--ls-border)] bg-white px-2.5 py-1.5 text-sm text-[var(--ls-ink)]"
           >
             <option value="">{t('officerAudit.allEventTypes')}</option>
             {availableEventTypes.map((et) => (
@@ -56,7 +56,7 @@ export const AuditEventFilters: React.FC<AuditEventFiltersProps> = ({
         <div>
           <label
             htmlFor={`${baseId}-actor-type`}
-            className="block text-xs font-medium text-slate-700"
+            className="block text-xs font-medium text-[var(--ls-ink)]"
           >
             {t('officerAudit.actorTypeLabel')}
           </label>
@@ -64,7 +64,7 @@ export const AuditEventFilters: React.FC<AuditEventFiltersProps> = ({
             id={`${baseId}-actor-type`}
             value={filters.actor_type ?? ''}
             onChange={(e) => onChangeFilter('actor_type', e.target.value as AuditActorType | '')}
-            className="mt-1 block w-full rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-sm text-slate-900"
+            className="mt-1 block w-full rounded-md border border-[var(--ls-border)] bg-white px-2.5 py-1.5 text-sm text-[var(--ls-ink)]"
           >
             <option value="">{t('officerAudit.allActorTypes')}</option>
             {ACTOR_TYPES.map((at) => (
@@ -78,7 +78,7 @@ export const AuditEventFilters: React.FC<AuditEventFiltersProps> = ({
         <div>
           <label
             htmlFor={`${baseId}-field`}
-            className="block text-xs font-medium text-slate-700"
+            className="block text-xs font-medium text-[var(--ls-ink)]"
           >
             {t('officerAudit.changedFieldLabel')}
           </label>
@@ -86,7 +86,7 @@ export const AuditEventFilters: React.FC<AuditEventFiltersProps> = ({
             id={`${baseId}-field`}
             value={filters.field_name ?? ''}
             onChange={(e) => onChangeFilter('field_name', e.target.value)}
-            className="mt-1 block w-full rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-sm text-slate-900"
+            className="mt-1 block w-full rounded-md border border-[var(--ls-border)] bg-white px-2.5 py-1.5 text-sm text-[var(--ls-ink)]"
           >
             <option value="">{t('officerAudit.allFields')}</option>
             {Object.entries(allowedFields).map(([key, label]) => (
@@ -100,7 +100,7 @@ export const AuditEventFilters: React.FC<AuditEventFiltersProps> = ({
         <div>
           <label
             htmlFor={`${baseId}-date-from`}
-            className="block text-xs font-medium text-slate-700"
+            className="block text-xs font-medium text-[var(--ls-ink)]"
           >
             {t('officerQueue.dateFromLabel')}
           </label>
@@ -109,14 +109,14 @@ export const AuditEventFilters: React.FC<AuditEventFiltersProps> = ({
             type="date"
             value={filters.date_from ?? ''}
             onChange={(e) => onChangeFilter('date_from', e.target.value)}
-            className="mt-1 block w-full rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-sm text-slate-900"
+            className="mt-1 block w-full rounded-md border border-[var(--ls-border)] bg-white px-2.5 py-1.5 text-sm text-[var(--ls-ink)]"
           />
         </div>
 
         <div>
           <label
             htmlFor={`${baseId}-date-to`}
-            className="block text-xs font-medium text-slate-700"
+            className="block text-xs font-medium text-[var(--ls-ink)]"
           >
             {t('officerQueue.dateToLabel')}
           </label>
@@ -125,7 +125,7 @@ export const AuditEventFilters: React.FC<AuditEventFiltersProps> = ({
             type="date"
             value={filters.date_to ?? ''}
             onChange={(e) => onChangeFilter('date_to', e.target.value)}
-            className="mt-1 block w-full rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-sm text-slate-900"
+            className="mt-1 block w-full rounded-md border border-[var(--ls-border)] bg-white px-2.5 py-1.5 text-sm text-[var(--ls-ink)]"
           />
         </div>
 
@@ -133,7 +133,7 @@ export const AuditEventFilters: React.FC<AuditEventFiltersProps> = ({
           <button
             type="button"
             onClick={onReset}
-            className="w-full rounded-md border border-slate-300 bg-white px-3 py-1.5 text-sm font-medium text-slate-700 hover:bg-slate-50 focus:outline-none focus:ring-2 focus:ring-slate-500"
+            className="w-full rounded-md border border-[var(--ls-border)] bg-white px-3 py-1.5 text-sm font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-surface-paper)] focus:outline-none focus:ring-2 focus:ring-slate-500"
           >
             {t('officerQueue.resetFilters')}
           </button>

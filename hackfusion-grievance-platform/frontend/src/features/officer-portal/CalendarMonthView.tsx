@@ -37,9 +37,9 @@ export const CalendarMonthView: React.FC<CalendarMonthViewProps> = ({
   return (
     <section
       aria-label={t('officerCalendar.views.month')}
-      className="rounded-xl border border-slate-200 bg-white p-4 shadow-xs"
+      className="rounded-lg border border-[var(--ls-border)] bg-white p-4 shadow-xs"
     >
-      <div className="grid grid-cols-7 gap-2 border-b border-slate-200 pb-2 text-center text-xs font-medium text-slate-600">
+      <div className="grid grid-cols-7 gap-2 border-b border-[var(--ls-border)] pb-2 text-center text-xs font-medium text-[var(--ls-muted)]">
         {WEEKDAY_KEYS.map((dayKey) => (
           <div key={dayKey}>{t(`officerCalendar.weekdays.${dayKey}`)}</div>
         ))}
@@ -50,7 +50,7 @@ export const CalendarMonthView: React.FC<CalendarMonthViewProps> = ({
           <div
             key={`blank-${idx}`}
             aria-hidden="true"
-            className="hidden min-h-24 rounded-lg bg-slate-50 sm:block"
+            className="hidden min-h-24 rounded-lg bg-[var(--ls-surface-paper)] sm:block"
           />
         ))}
 
@@ -60,19 +60,19 @@ export const CalendarMonthView: React.FC<CalendarMonthViewProps> = ({
           return (
             <div
               key={day.date}
-              className="flex min-h-28 flex-col rounded-lg border border-slate-200 bg-white p-2"
+              className="flex min-h-28 flex-col rounded-lg border border-[var(--ls-border)] bg-white p-2"
             >
               <div className="flex items-center justify-between gap-1">
                 <button
                   type="button"
                   onClick={() => onSelectDay(day.date)}
                   aria-label={`${day.date} (${day.total_events} ${t('officerCalendar.eventsLabel')})`}
-                  className="rounded px-1.5 py-0.5 text-xs font-semibold tabular-nums text-slate-900 hover:bg-slate-100 focus:outline-none focus:ring-2 focus:ring-slate-500"
+                  className="rounded px-1.5 py-0.5 text-xs font-semibold tabular-nums text-[var(--ls-ink)] hover:bg-slate-100 focus:outline-none focus:ring-2 focus:ring-slate-500"
                 >
                   {dayNum}
                 </button>
                 {day.total_events > 0 ? (
-                  <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium tabular-nums text-slate-700">
+                  <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium tabular-nums text-[var(--ls-ink)]">
                     {day.total_events}
                   </span>
                 ) : null}
@@ -106,7 +106,7 @@ export const CalendarMonthView: React.FC<CalendarMonthViewProps> = ({
                   <button
                     type="button"
                     onClick={() => onSelectDay(day.date)}
-                    className="w-full text-left text-[10px] font-medium text-slate-600 hover:text-slate-900"
+                    className="w-full text-left text-[10px] font-medium text-[var(--ls-muted)] hover:text-[var(--ls-ink)]"
                   >
                     +{dayEvents.length - 3} {t('officerCalendar.moreEvents')}
                   </button>

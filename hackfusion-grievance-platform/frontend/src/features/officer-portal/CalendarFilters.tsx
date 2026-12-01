@@ -39,13 +39,13 @@ export const CalendarFilters: React.FC<CalendarFiltersProps> = ({
   return (
     <section
       aria-label={t('officerCalendar.filtersHeading')}
-      className="rounded-xl border border-slate-200 bg-white p-5 shadow-xs"
+      className="rounded-lg border border-[var(--ls-border)] bg-white p-5 shadow-xs"
     >
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
         <div>
           <label
             htmlFor={`${baseId}-dept`}
-            className="block text-xs font-medium text-slate-700"
+            className="block text-xs font-medium text-[var(--ls-ink)]"
           >
             {t('officerQueue.departmentLabel')}
           </label>
@@ -53,7 +53,7 @@ export const CalendarFilters: React.FC<CalendarFiltersProps> = ({
             id={`${baseId}-dept`}
             value={filters.department_id ?? ''}
             onChange={(e) => onChangeFilter('department_id', e.target.value)}
-            className="mt-1 block w-full rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-sm text-slate-900"
+            className="mt-1 block w-full rounded-md border border-[var(--ls-border)] bg-white px-2.5 py-1.5 text-sm text-[var(--ls-ink)]"
           >
             <option value="">{t('officerQueue.allDepartments')}</option>
             {uniqueDepartments.map((dept) => (
@@ -67,7 +67,7 @@ export const CalendarFilters: React.FC<CalendarFiltersProps> = ({
         <div>
           <label
             htmlFor={`${baseId}-officer`}
-            className="block text-xs font-medium text-slate-700"
+            className="block text-xs font-medium text-[var(--ls-ink)]"
           >
             {t('officerWorkload.officerFilterLabel')}
           </label>
@@ -75,7 +75,7 @@ export const CalendarFilters: React.FC<CalendarFiltersProps> = ({
             id={`${baseId}-officer`}
             value={filters.officer_key ?? ''}
             onChange={(e) => onChangeFilter('officer_key', e.target.value)}
-            className="mt-1 block w-full rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-sm text-slate-900"
+            className="mt-1 block w-full rounded-md border border-[var(--ls-border)] bg-white px-2.5 py-1.5 text-sm text-[var(--ls-ink)]"
           >
             <option value="">{t('officerWorkload.allOfficers')}</option>
             {officerOptions.map((opt) => (
@@ -89,7 +89,7 @@ export const CalendarFilters: React.FC<CalendarFiltersProps> = ({
         <div>
           <label
             htmlFor={`${baseId}-priority`}
-            className="block text-xs font-medium text-slate-700"
+            className="block text-xs font-medium text-[var(--ls-ink)]"
           >
             {t('officerQueue.priorityLabel')}
           </label>
@@ -97,7 +97,7 @@ export const CalendarFilters: React.FC<CalendarFiltersProps> = ({
             id={`${baseId}-priority`}
             value={filters.priority ?? ''}
             onChange={(e) => onChangeFilter('priority', e.target.value as PriorityLevel | '')}
-            className="mt-1 block w-full rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-sm text-slate-900"
+            className="mt-1 block w-full rounded-md border border-[var(--ls-border)] bg-white px-2.5 py-1.5 text-sm text-[var(--ls-ink)]"
           >
             <option value="">{t('officerQueue.allPriorities')}</option>
             {(filterOptions?.priorities ?? ['CRITICAL', 'HIGH', 'MEDIUM', 'LOW']).map((p) => (
@@ -111,7 +111,7 @@ export const CalendarFilters: React.FC<CalendarFiltersProps> = ({
         <div>
           <label
             htmlFor={`${baseId}-status`}
-            className="block text-xs font-medium text-slate-700"
+            className="block text-xs font-medium text-[var(--ls-ink)]"
           >
             {t('officerQueue.statusLabel')}
           </label>
@@ -119,7 +119,7 @@ export const CalendarFilters: React.FC<CalendarFiltersProps> = ({
             id={`${baseId}-status`}
             value={filters.status ?? ''}
             onChange={(e) => onChangeFilter('status', e.target.value)}
-            className="mt-1 block w-full rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-sm text-slate-900"
+            className="mt-1 block w-full rounded-md border border-[var(--ls-border)] bg-white px-2.5 py-1.5 text-sm text-[var(--ls-ink)]"
           >
             <option value="">{t('officerQueue.allStatuses')}</option>
             {(filterOptions?.statuses ?? []).map((st) => (
@@ -133,7 +133,7 @@ export const CalendarFilters: React.FC<CalendarFiltersProps> = ({
         <div>
           <label
             htmlFor={`${baseId}-jurisdiction`}
-            className="block text-xs font-medium text-slate-700"
+            className="block text-xs font-medium text-[var(--ls-ink)]"
           >
             {t('officerQueue.jurisdictionLabel')}
           </label>
@@ -141,7 +141,7 @@ export const CalendarFilters: React.FC<CalendarFiltersProps> = ({
             id={`${baseId}-jurisdiction`}
             value={filters.jurisdiction_id ?? ''}
             onChange={(e) => onChangeFilter('jurisdiction_id', e.target.value)}
-            className="mt-1 block w-full rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-sm text-slate-900"
+            className="mt-1 block w-full rounded-md border border-[var(--ls-border)] bg-white px-2.5 py-1.5 text-sm text-[var(--ls-ink)]"
           >
             <option value="">{t('officerQueue.allJurisdictions')}</option>
             {(filterOptions?.jurisdictions ?? []).map((jur) => (
@@ -155,7 +155,7 @@ export const CalendarFilters: React.FC<CalendarFiltersProps> = ({
         <div>
           <label
             htmlFor={`${baseId}-scope`}
-            className="block text-xs font-medium text-slate-700"
+            className="block text-xs font-medium text-[var(--ls-ink)]"
           >
             {t('officerQueue.assignmentLabel')}
           </label>
@@ -165,7 +165,7 @@ export const CalendarFilters: React.FC<CalendarFiltersProps> = ({
             onChange={(e) =>
               onChangeFilter('assigned_scope', e.target.value as AssignmentFilterScope)
             }
-            className="mt-1 block w-full rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-sm text-slate-900"
+            className="mt-1 block w-full rounded-md border border-[var(--ls-border)] bg-white px-2.5 py-1.5 text-sm text-[var(--ls-ink)]"
           >
             <option value="all">{t('officerQueue.assignmentAll')}</option>
             <option value="assigned_to_me">{t('officerQueue.assignmentMine')}</option>
@@ -177,7 +177,7 @@ export const CalendarFilters: React.FC<CalendarFiltersProps> = ({
           <button
             type="button"
             onClick={onReset}
-            className="rounded-md border border-slate-300 bg-white px-3 py-1.5 text-sm font-medium text-slate-700 hover:bg-slate-50 focus:outline-none focus:ring-2 focus:ring-slate-500"
+            className="rounded-md border border-[var(--ls-border)] bg-white px-3 py-1.5 text-sm font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-surface-paper)] focus:outline-none focus:ring-2 focus:ring-slate-500"
           >
             {t('officerQueue.resetFilters')}
           </button>

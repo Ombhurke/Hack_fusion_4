@@ -1,5 +1,4 @@
 import React, { useState } from 'react'
-import { LokSunoLogo } from '../../components/LokSunoLogo'
 import { verifyAdminMe } from '../../services/adminApi'
 import { signInWithEmailPassword, signOutCitizenSession } from '../../services/authService'
 import { LokSunoApiError } from '../../services/loksunoApi'
@@ -58,84 +57,99 @@ export const AdminLoginPage: React.FC<AdminLoginPageProps> = ({ onSuccessNavigat
 
   return (
     <div className="min-h-screen bg-[var(--ls-canvas)] flex flex-col justify-center py-12 px-4 sm:px-6 lg:px-8">
-      <div className="sm:mx-auto sm:w-full sm:max-w-md flex flex-col items-center">
-        <LokSunoLogo />
-        <h1 className="mt-6 text-center text-2xl font-bold tracking-tight text-[var(--ls-ink)]">
-          Admin Login
-        </h1>
-        <p className="mt-2 text-center text-sm text-[var(--ls-muted)]">
-          Sign in with an authorised platform administrator account.
-        </p>
-      </div>
+      <div className="mx-auto w-full max-w-md rounded-sm border-2 border-[var(--ls-border-strong)] bg-[var(--ls-surface)] p-7 shadow-sm sm:p-9">
+        <div className="text-center space-y-2 border-b border-[var(--ls-border)] pb-5">
+          <p
+            translate="no"
+            className="notranslate ls-serif text-4xl font-bold tracking-tight text-[var(--ls-brand-800)]"
+          >
+            LokSuno
+          </p>
+          <p className="text-[11px] font-bold uppercase tracking-widest text-[var(--ls-ink)]">
+            &mdash; NANDED CIVIC GRIEVANCE PORTAL &mdash;
+          </p>
+          <p className="text-xs italic text-[var(--ls-muted)]">
+            Nanded Municipal Corporation
+          </p>
+        </div>
 
-      <div className="mt-8 sm:mx-auto sm:w-full sm:max-w-md">
-        <div className="bg-white py-8 px-6 shadow-sm border border-slate-200 rounded-xl sm:px-8">
-          <form className="space-y-5" onSubmit={handleSubmit} noValidate>
-            <div>
-              <label htmlFor="admin-email" className="block text-sm font-medium text-slate-700">
-                Email / Login ID
-              </label>
-              <input
-                id="admin-email"
-                name="email"
-                type="email"
-                autoComplete="email"
-                required
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                placeholder="admin@loksuno.gov.in"
-                className="mt-1.5 block w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-slate-900 focus:outline-none focus:ring-1 focus:ring-slate-900"
-              />
-            </div>
+        <div className="mt-5 text-center">
+          <h1 className="ls-serif text-2xl font-bold tracking-tight text-[var(--ls-ink)]">
+            Admin Login
+          </h1>
+          <p className="mt-1 text-xs italic text-[var(--ls-muted)]">
+            Sign in with an authorised platform administrator account.
+          </p>
+        </div>
 
-            <div>
-              <label htmlFor="admin-password" className="block text-sm font-medium text-slate-700">
-                Password
-              </label>
-              <div className="mt-1.5 relative">
-                <input
-                  id="admin-password"
-                  name="password"
-                  type={showPassword ? 'text' : 'password'}
-                  autoComplete="current-password"
-                  required
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  className="block w-full rounded-lg border border-slate-300 px-3 py-2 pr-16 text-sm text-slate-900 placeholder:text-slate-400 focus:border-slate-900 focus:outline-none focus:ring-1 focus:ring-slate-900"
-                />
-                <button
-                  type="button"
-                  onClick={() => setShowPassword((prev) => !prev)}
-                  className="absolute inset-y-0 right-0 px-3 text-xs font-medium text-slate-600 hover:text-slate-900"
-                >
-                  {showPassword ? 'Hide' : 'Show'}
-                </button>
-              </div>
-            </div>
-
-            {errorMessage && (
-              <div
-                role="alert"
-                className="rounded-lg border border-red-200 bg-red-50 px-3 py-2.5 text-sm text-red-700"
-              >
-                {errorMessage}
-              </div>
-            )}
-
-            <button
-              type="submit"
-              disabled={submitting}
-              className="w-full flex justify-center py-2.5 px-4 border border-transparent rounded-lg shadow-sm text-sm font-semibold text-white bg-[var(--ls-brand-800)] hover:bg-[var(--ls-brand-700)] focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-[var(--ls-brand-700)] disabled:opacity-60"
+        <form className="mt-5 space-y-4" onSubmit={handleSubmit} noValidate>
+          {errorMessage && (
+            <div
+              role="alert"
+              className="rounded-md border border-red-300 bg-[#FDECEC] px-3.5 py-2.5 text-xs font-medium text-[var(--ls-brand-800)]"
             >
-              {submitting ? 'Signing in...' : 'Login'}
-            </button>
-          </form>
+              {errorMessage}
+            </div>
+          )}
 
-          <div className="mt-6 pt-5 border-t border-slate-100 text-center">
-            <a href="/" className="text-xs font-medium text-slate-600 hover:text-slate-900">
-              Back to Citizen Portal
-            </a>
+          <div>
+            <label htmlFor="admin-email" className="block text-sm font-semibold text-[var(--ls-ink)]">
+              Email / Login ID
+            </label>
+            <input
+              id="admin-email"
+              name="email"
+              type="email"
+              autoComplete="email"
+              required
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+              placeholder="greviance@gmail.com"
+              className="mt-1.5 block w-full rounded-md border border-[var(--ls-border-strong)]/50 bg-white px-3.5 py-2.5 text-sm text-[var(--ls-ink)] placeholder:text-stone-400 focus:border-[var(--ls-brand-800)] focus:outline-none"
+            />
           </div>
+
+          <div>
+            <label htmlFor="admin-password" className="block text-sm font-semibold text-[var(--ls-ink)]">
+              Password
+            </label>
+            <div className="mt-1.5 flex rounded-md border border-[var(--ls-border-strong)]/50 bg-white focus-within:border-[var(--ls-brand-800)]">
+              <input
+                id="admin-password"
+                name="password"
+                type={showPassword ? 'text' : 'password'}
+                autoComplete="current-password"
+                required
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                className="block w-full rounded-l-md bg-transparent px-3.5 py-2.5 text-sm text-[var(--ls-ink)] placeholder:text-stone-400 focus:outline-none"
+              />
+              <button
+                type="button"
+                onClick={() => setShowPassword((prev) => !prev)}
+                className="border-l border-[var(--ls-border)] bg-[var(--ls-surface-paper)] px-3.5 text-xs font-semibold text-[var(--ls-ink)] hover:bg-[var(--ls-brand-100)] rounded-r-md"
+              >
+                {showPassword ? 'Hide' : 'Show'}
+              </button>
+            </div>
+          </div>
+
+          <button
+            type="submit"
+            disabled={submitting}
+            className="w-full flex justify-center py-2.5 px-4 rounded-md text-sm font-semibold text-white bg-[var(--ls-brand-800)] hover:bg-[var(--ls-brand-700)] focus:outline-none disabled:opacity-60"
+          >
+            {submitting ? 'Signing in...' : 'Login'}
+          </button>
+        </form>
+
+        <div className="mt-5 pt-4 border-t border-[var(--ls-border)] text-center">
+          <a
+            href="/"
+            className="text-xs font-semibold text-[var(--ls-brand-800)] underline underline-offset-4 hover:text-[var(--ls-brand-700)]"
+          >
+            Back to Citizen Portal
+          </a>
         </div>
       </div>
     </div>

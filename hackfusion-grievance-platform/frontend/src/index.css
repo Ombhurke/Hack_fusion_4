@@ -2,24 +2,30 @@
 
 :root {
   color-scheme: light;
-  --ls-brand-900: #103D2B;
-  --ls-brand-800: #14543A;
-  --ls-brand-700: #176B48;
-  --ls-brand-600: #23865B;
-  --ls-brand-100: #E5F1E8;
-  --ls-brand-50: #F3F8F3;
-  --ls-surface: #FFFFFF;
-  --ls-canvas: #F6F7F3;
-  --ls-ink: #17251D;
-  --ls-muted: #5F6F64;
-  --ls-border: #DCE4DC;
-  --ls-warning: #A86612;
-  --ls-danger: #B42318;
-  --ls-info: #245E8A;
+  /* LokSuno Public Ledger Design System Tokens */
+  --ls-brand-900: #6e1410;
+  --ls-brand-800: #8b1e1e;
+  --ls-brand-700: #a52a1b;
+  --ls-brand-600: #b91c1c;
+  --ls-brand-100: #f9ebeb;
+  --ls-brand-50: #fdf7f6;
+  --ls-surface: #ffffff;
+  --ls-surface-paper: #f5f0e6;
+  --ls-canvas: #f8f5ec;
+  --ls-ink: #1c1917;
+  --ls-muted: #594f43;
+  --ls-border: #d6cfc2;
+  --ls-border-strong: #231e17;
+  --ls-warning: #a86612;
+  --ls-danger: #b42318;
+  --ls-info: #245e8a;
+
+  --ls-font-serif: Georgia, "Noto Serif", "Times New Roman", serif;
+  --ls-font-sans: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", "Nirmala UI", sans-serif;
 
   background-color: var(--ls-canvas);
   color: var(--ls-ink);
-  font-family: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  font-family: var(--ls-font-sans);
   -webkit-font-smoothing: antialiased;
 }
 
@@ -45,9 +51,16 @@ body {
   overflow-x: hidden;
 }
 
+/* Editorial civic serif headings inside Public Ledger aesthetic */
+.ls-serif,
+h1,
+h2 {
+  font-family: var(--ls-font-serif);
+}
+
 /* Clear, unmistakable keyboard focus indicators */
 :where(a, button, input, select, textarea, [tabindex]):focus-visible {
-  outline: 3px solid var(--ls-brand-700);
+  outline: 3px solid var(--ls-brand-800);
   outline-offset: 2px;
 }
 
@@ -79,7 +92,10 @@ html[data-high-contrast="true"] body {
 }
 
 html[data-high-contrast="true"] .bg-slate-50,
-html[data-high-contrast="true"] .bg-white {
+html[data-high-contrast="true"] .bg-white,
+html[data-high-contrast="true"] .bg-\[var\(--ls-canvas\)\],
+html[data-high-contrast="true"] .bg-\[var\(--ls-surface\)\],
+html[data-high-contrast="true"] .bg-\[var\(--ls-surface-paper\)\] {
   background-color: #ffffff !important;
 }
 
@@ -87,21 +103,26 @@ html[data-high-contrast="true"] .text-slate-900,
 html[data-high-contrast="true"] .text-slate-800,
 html[data-high-contrast="true"] .text-slate-700,
 html[data-high-contrast="true"] .text-slate-600,
-html[data-high-contrast="true"] .text-slate-500 {
+html[data-high-contrast="true"] .text-slate-500,
+html[data-high-contrast="true"] .text-\[var\(--ls-ink\)\],
+html[data-high-contrast="true"] .text-\[var\(--ls-muted\)\] {
   color: #000000 !important;
 }
 
 html[data-high-contrast="true"] .text-blue-700,
 html[data-high-contrast="true"] .text-blue-800,
 html[data-high-contrast="true"] .text-emerald-700,
-html[data-high-contrast="true"] .text-emerald-800 {
+html[data-high-contrast="true"] .text-emerald-800,
+html[data-high-contrast="true"] .text-\[var\(--ls-brand-800\)\],
+html[data-high-contrast="true"] .text-\[var\(--ls-brand-700\)\] {
   color: #000080 !important;
   text-decoration: underline;
 }
 
 html[data-high-contrast="true"] .border-slate-100,
 html[data-high-contrast="true"] .border-slate-200,
-html[data-high-contrast="true"] .border-slate-300 {
+html[data-high-contrast="true"] .border-slate-300,
+html[data-high-contrast="true"] .border-\[var\(--ls-border\)\] {
   border-color: #000000 !important;
   border-width: 2px !important;
 }
@@ -119,7 +140,10 @@ html[data-high-contrast="true"] textarea {
 }
 
 html[data-high-contrast="true"] button.bg-blue-700,
+html[data-high-contrast="true"] button.bg-\[var\(--ls-brand-800\)\],
+html[data-high-contrast="true"] a.bg-\[var\(--ls-brand-800\)\],
 html[data-high-contrast="true"] [aria-selected="true"],
+html[data-high-contrast="true"] [aria-current="page"],
 html[data-high-contrast="true"] button[aria-current="page"] {
   background-color: #000000 !important;
   color: #ffffff !important;

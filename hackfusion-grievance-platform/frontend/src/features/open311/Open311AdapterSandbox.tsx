@@ -78,12 +78,12 @@ export const Open311AdapterSandbox: React.FC = () => {
   }
 
   return (
-    <div className="space-y-6 rounded-xl border border-slate-200 bg-white p-6 shadow-xs">
-      <div className="border-b border-slate-200 pb-4">
-        <h2 className="text-xl font-bold text-slate-800">
+    <div className="space-y-6 rounded-lg border border-[var(--ls-border)] bg-white p-6 shadow-xs">
+      <div className="border-b border-[var(--ls-border)] pb-4">
+        <h2 className="text-xl font-bold text-[var(--ls-ink)]">
           {t('open311.sandboxTitle')}
         </h2>
-        <p className="mt-1 text-sm text-slate-500">
+        <p className="mt-1 text-sm text-[var(--ls-muted)]">
           {t('open311.sandboxSubtitle')}
         </p>
       </div>
@@ -96,7 +96,7 @@ export const Open311AdapterSandbox: React.FC = () => {
 
       {/* Services Catalog */}
       <div>
-        <h3 className="mb-2 text-sm font-semibold uppercase tracking-wider text-slate-600">
+        <h3 className="mb-2 text-sm font-semibold uppercase tracking-wider text-[var(--ls-muted)]">
           {t('open311.catalogHeading')}
         </h3>
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
@@ -105,34 +105,34 @@ export const Open311AdapterSandbox: React.FC = () => {
               key={svc.service_code}
               className={`rounded-lg border p-3 cursor-pointer transition ${
                 selectedService === svc.service_code
-                  ? 'border-blue-600 bg-blue-50/50'
-                  : 'border-slate-200 hover:border-slate-300'
+                  ? 'border-[var(--ls-brand-800)] bg-[var(--ls-brand-100)]/50'
+                  : 'border-[var(--ls-border)] hover:border-[var(--ls-border)]'
               }`}
               onClick={() => setSelectedService(svc.service_code)}
             >
-              <div className="font-semibold text-slate-800 text-sm">{svc.service_name}</div>
-              <div className="text-xs text-slate-500 mt-1">{svc.service_code}</div>
-              <p className="text-xs text-slate-600 mt-1">{svc.description}</p>
+              <div className="font-semibold text-[var(--ls-ink)] text-sm">{svc.service_name}</div>
+              <div className="text-xs text-[var(--ls-muted)] mt-1">{svc.service_code}</div>
+              <p className="text-xs text-[var(--ls-muted)] mt-1">{svc.description}</p>
             </div>
           ))}
         </div>
       </div>
 
       {/* Submission Form */}
-      <form onSubmit={(e) => void handleCreate(e)} className="space-y-4 border-t border-slate-100 pt-4">
-        <h3 className="text-sm font-semibold uppercase tracking-wider text-slate-600">
+      <form onSubmit={(e) => void handleCreate(e)} className="space-y-4 border-t border-[var(--ls-border)] pt-4">
+        <h3 className="text-sm font-semibold uppercase tracking-wider text-[var(--ls-muted)]">
           {t('open311.submitHeading')}
         </h3>
 
         <div>
-          <label htmlFor="service-code-select" className="block text-xs font-medium text-slate-700">
+          <label htmlFor="service-code-select" className="block text-xs font-medium text-[var(--ls-ink)]">
             {t('open311.serviceCodeLabel')}
           </label>
           <select
             id="service-code-select"
             value={selectedService}
             onChange={(e) => setSelectedService(e.target.value)}
-            className="mt-1 block w-full rounded-md border border-slate-300 bg-white p-2 text-sm"
+            className="mt-1 block w-full rounded-md border border-[var(--ls-border)] bg-white p-2 text-sm"
           >
             {services.map((s) => (
               <option key={s.service_code} value={s.service_code}>
@@ -143,7 +143,7 @@ export const Open311AdapterSandbox: React.FC = () => {
         </div>
 
         <div>
-          <label htmlFor="open311-desc" className="block text-xs font-medium text-slate-700">
+          <label htmlFor="open311-desc" className="block text-xs font-medium text-[var(--ls-ink)]">
             {t('open311.descriptionLabel')}
           </label>
           <textarea
@@ -152,14 +152,14 @@ export const Open311AdapterSandbox: React.FC = () => {
             value={description}
             onChange={(e) => setDescription(e.target.value)}
             required
-            className="mt-1 block w-full rounded-md border border-slate-300 p-2 text-sm"
+            className="mt-1 block w-full rounded-md border border-[var(--ls-border)] p-2 text-sm"
             placeholder="Report details..."
           />
         </div>
 
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
           <div>
-            <label htmlFor="open311-address" className="block text-xs font-medium text-slate-700">
+            <label htmlFor="open311-address" className="block text-xs font-medium text-[var(--ls-ink)]">
               {t('open311.addressLabel')}
             </label>
             <input
@@ -167,12 +167,12 @@ export const Open311AdapterSandbox: React.FC = () => {
               type="text"
               value={address}
               onChange={(e) => setAddress(e.target.value)}
-              className="mt-1 block w-full rounded-md border border-slate-300 p-2 text-sm"
+              className="mt-1 block w-full rounded-md border border-[var(--ls-border)] p-2 text-sm"
               placeholder="e.g. Station Road, Nanded"
             />
           </div>
           <div>
-            <label htmlFor="open311-lat" className="block text-xs font-medium text-slate-700">
+            <label htmlFor="open311-lat" className="block text-xs font-medium text-[var(--ls-ink)]">
               Latitude
             </label>
             <input
@@ -180,11 +180,11 @@ export const Open311AdapterSandbox: React.FC = () => {
               type="text"
               value={lat}
               onChange={(e) => setLat(e.target.value)}
-              className="mt-1 block w-full rounded-md border border-slate-300 p-2 text-sm"
+              className="mt-1 block w-full rounded-md border border-[var(--ls-border)] p-2 text-sm"
             />
           </div>
           <div>
-            <label htmlFor="open311-long" className="block text-xs font-medium text-slate-700">
+            <label htmlFor="open311-long" className="block text-xs font-medium text-[var(--ls-ink)]">
               Longitude
             </label>
             <input
@@ -192,7 +192,7 @@ export const Open311AdapterSandbox: React.FC = () => {
               type="text"
               value={long}
               onChange={(e) => setLong(e.target.value)}
-              className="mt-1 block w-full rounded-md border border-slate-300 p-2 text-sm"
+              className="mt-1 block w-full rounded-md border border-[var(--ls-border)] p-2 text-sm"
             />
           </div>
         </div>
@@ -200,7 +200,7 @@ export const Open311AdapterSandbox: React.FC = () => {
         <button
           type="submit"
           disabled={isSubmitting || !description}
-          className="rounded-md bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700 disabled:opacity-50"
+          className="rounded-md bg-[var(--ls-brand-800)] px-4 py-2 text-sm font-medium text-white hover:bg-[var(--ls-brand-800)] disabled:opacity-50"
         >
           {isSubmitting ? t('open311.submitting') : t('open311.submitButton')}
         </button>
@@ -209,10 +209,10 @@ export const Open311AdapterSandbox: React.FC = () => {
       {/* Submission Result */}
       {submissionResult && (
         <div className="rounded-lg border border-emerald-200 bg-emerald-50 p-4">
-          <div className="text-sm font-semibold text-emerald-800">
+          <div className="text-sm font-semibold text-[var(--ls-brand-800)]">
             {t('open311.createdTitle')}
           </div>
-          <div className="mt-1 text-xs text-emerald-700">
+          <div className="mt-1 text-xs text-[var(--ls-brand-800)]">
             Request ID: <span className="font-mono font-bold">{submissionResult.service_request_id}</span>
           </div>
           {submissionResult.service_notice && (
@@ -222,8 +222,8 @@ export const Open311AdapterSandbox: React.FC = () => {
       )}
 
       {/* Lookup Form */}
-      <form onSubmit={(e) => void handleLookup(e)} className="border-t border-slate-100 pt-4 space-y-3">
-        <h3 className="text-sm font-semibold uppercase tracking-wider text-slate-600">
+      <form onSubmit={(e) => void handleLookup(e)} className="border-t border-[var(--ls-border)] pt-4 space-y-3">
+        <h3 className="text-sm font-semibold uppercase tracking-wider text-[var(--ls-muted)]">
           {t('open311.statusLookupHeading')}
         </h3>
         <div className="flex gap-2">
@@ -232,11 +232,11 @@ export const Open311AdapterSandbox: React.FC = () => {
             value={statusLookupId}
             onChange={(e) => setStatusLookupId(e.target.value)}
             placeholder="311-..."
-            className="flex-1 rounded-md border border-slate-300 p-2 text-sm font-mono"
+            className="flex-1 rounded-md border border-[var(--ls-border)] p-2 text-sm font-mono"
           />
           <button
             type="submit"
-            className="rounded-md bg-slate-800 px-4 py-2 text-sm font-medium text-white hover:bg-slate-900"
+            className="rounded-md bg-slate-800 px-4 py-2 text-sm font-medium text-white hover:bg-[var(--ls-brand-800)]"
           >
             {t('open311.lookupButton')}
           </button>
@@ -245,9 +245,9 @@ export const Open311AdapterSandbox: React.FC = () => {
 
       {/* Lookup Result */}
       {statusResult && (
-        <div className="rounded-lg border border-slate-200 bg-slate-50 p-4 text-xs space-y-1">
-          <div className="font-semibold text-slate-800 text-sm">
-            Status: <span className="uppercase text-blue-700">{statusResult.status}</span>
+        <div className="rounded-lg border border-[var(--ls-border)] bg-[var(--ls-surface-paper)] p-4 text-xs space-y-1">
+          <div className="font-semibold text-[var(--ls-ink)] text-sm">
+            Status: <span className="uppercase text-[var(--ls-brand-800)]">{statusResult.status}</span>
           </div>
           <div>Agency: {statusResult.agency_responsible}</div>
           <div>Service: {statusResult.service_name} ({statusResult.service_code})</div>

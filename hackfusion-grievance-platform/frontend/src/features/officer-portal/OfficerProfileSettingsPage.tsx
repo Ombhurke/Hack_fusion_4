@@ -10,12 +10,43 @@ import { fetchOfficerContext } from '../officer-dashboard/api'
 import type { OfficerContextResponse } from '../officer-dashboard/types'
 import { getOfficerNavItems } from './officerNav'
 
+interface OfficerWorkspacePrefs {
+  defaultQueue: 'work_queue' | 'priority_queue'
+  pageSize: 10 | 20 | 50
+  density: 'comfortable' | 'compact'
+  slaCountdownAlerts: boolean
+  emailDigestEnabled: boolean
+}
+
+const PREFS_STORAGE_KEY = 'loksuno_officer_workspace_prefs_v1'
+
+const DEFAULT_PREFS: OfficerWorkspacePrefs = {
+  defaultQueue: 'work_queue',
+  pageSize: 20,
+  density: 'comfortable',
+  slaCountdownAlerts: true,
+  emailDigestEnabled: true,
+}
+
+function loadPrefs(): OfficerWorkspacePrefs {
+  if (typeof window === 'undefined') return DEFAULT_PREFS
+  try {
+    const raw = window.localStorage.getItem(PREFS_STORAGE_KEY)
+    if (!raw) return DEFAULT_PREFS
+    return { ...DEFAULT_PREFS, ...(JSON.parse(raw) as Partial<OfficerWorkspacePrefs>) }
+  } catch {
+    return DEFAULT_PREFS
+  }
+}
+
 export const OfficerProfileSettingsPage: React.FC<{ mode?: 'profile' | 'settings' }> = ({
   mode = 'profile',
 }) => {
   const [context, setContext] = useState<OfficerContextResponse | null>(null)
   const [loading, setLoading] = useState(true)
   const [errorCode, setErrorCode] = useState<401 | 403 | 500 | null>(null)
+  const [prefs, setPrefs] = useState<OfficerWorkspacePrefs>(() => loadPrefs())
+  const [savedNotice, setSavedNotice] = useState<string | null>(null)
 
   useEffect(() => {
     let active = true
@@ -38,7 +69,22 @@ export const OfficerProfileSettingsPage: React.FC<{ mode?: 'profile' | 'settings
     }
   }, [])
 
+  const updatePref = <K extends keyof OfficerWorkspacePrefs>(
+    key: K,
+    value: OfficerWorkspacePrefs[K],
+  ) => {
+    setPrefs((prev) => {
+      const next = { ...prev, [key]: value }
+      if (typeof window !== 'undefined') {
+        window.localStorage.setItem(PREFS_STORAGE_KEY, JSON.stringify(next))
+      }
+      return next
+    })
+    setSavedNotice('Workspace preferences saved on this device.')
+  }
+
   const activePath = mode === 'settings' ? '/officer/settings' : '/officer/profile'
+  const isOnline = typeof navigator !== 'undefined' ? navigator.onLine : true
 
   return (
     <AccessibilityProvider>
@@ -47,7 +93,7 @@ export const OfficerProfileSettingsPage: React.FC<{ mode?: 'profile' | 'settings
           workspaceLabel="OFFICER WORKSPACE"
           breadcrumb="LOKSUNO / OFFICER"
           title={mode === 'settings' ? 'Officer Settings' : 'Officer Profile'}
-          subtitle="Review your active department and jurisdiction assignments, language, and accessibility preferences."
+          subtitle="Manage your queue preferences, SLA alerts, language, accessibility, and review active department assignments."
           navItems={getOfficerNavItems(activePath)}
           onSignOut={() => void signOutCitizenSession()}
           helpHref="/help"
@@ -60,41 +106,219 @@ export const OfficerProfileSettingsPage: React.FC<{ mode?: 'profile' | 'settings
               primaryAction={{ label: 'Back to Officer Queue', href: '/officer' }}
             />
           ) : (
-            <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
-              <section className="rounded-xl border border-[var(--ls-border)] bg-[var(--ls-surface)] p-6 space-y-4">
-                <h2 className="text-base font-bold text-[var(--ls-ink)]">
-                  Active Staff Assignments
-                </h2>
-                {context && context.assignments.length > 0 ? (
-                  <ul className="space-y-3">
-                    {context.assignments.map((a) => (
-                      <li
-                        key={a.assignment_id}
-                        className="rounded-lg border border-[var(--ls-border)] bg-[var(--ls-brand-50)] p-3.5 text-sm"
-                      >
-                        <p className="font-semibold text-[var(--ls-ink)]">{a.department_name}</p>
-                        <p className="mt-0.5 text-xs text-[var(--ls-muted)]">
-                          Role: <span className="font-medium uppercase">{a.role}</span> · Area:{' '}
-                          {a.jurisdiction_name ?? 'Department-wide'}
-                        </p>
-                      </li>
-                    ))}
-                  </ul>
-                ) : (
-                  <p className="text-sm text-[var(--ls-muted)]">No active staff assignments found.</p>
-                )}
-              </section>
-
-              <section className="rounded-xl border border-[var(--ls-border)] bg-[var(--ls-surface)] p-6 space-y-4">
-                <h2 className="text-base font-bold text-[var(--ls-ink)]">
-                  Language &amp; Accessibility
-                </h2>
-                <div className="flex items-center justify-between border-b border-[var(--ls-border)] pb-4">
-                  <span className="text-sm text-[var(--ls-muted)]">Interface Language</span>
-                  <LanguageSelector />
+            <div className="space-y-6">
+              {savedNotice && (
+                <div
+                  role="status"
+                  className="flex items-center justify-between rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-xs font-medium text-emerald-900"
+                >
+                  <span>{savedNotice}</span>
+                  <button
+                    type="button"
+                    onClick={() => setSavedNotice(null)}
+                    className="text-[var(--ls-brand-800)] hover:underline"
+                  >
+                    Dismiss
+                  </button>
                 </div>
-                <AccessibilitySettingsPanel />
-              </section>
+              )}
+
+              <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+                {/* 1. Active Staff Assignments & Live Workload */}
+                <section className="rounded-lg border border-[var(--ls-border)] bg-[var(--ls-surface)] p-6 space-y-4">
+                  <div className="flex items-center justify-between">
+                    <h2 className="text-base font-bold text-[var(--ls-ink)]">
+                      Active Staff Assignments
+                    </h2>
+                    <span className="rounded-full bg-[var(--ls-brand-50)] border border-[var(--ls-border)] px-2.5 py-0.5 text-xs font-semibold text-[var(--ls-brand-800)]">
+                      {context?.primary_role?.toUpperCase() ?? 'OFFICER'}
+                    </span>
+                  </div>
+
+                  {context && (
+                    <div className="grid grid-cols-2 gap-3">
+                      <div className="rounded-lg border border-[var(--ls-border)] bg-[var(--ls-canvas)] p-3">
+                        <p className="text-xs text-[var(--ls-muted)]">Assigned open</p>
+                        <p className="mt-0.5 text-xl font-bold tabular-nums text-[var(--ls-ink)]">
+                          {context.assigned_open_count}
+                        </p>
+                      </div>
+                      <div className="rounded-lg border border-[var(--ls-border)] bg-[var(--ls-canvas)] p-3">
+                        <p className="text-xs text-[var(--ls-muted)]">Assigned overdue</p>
+                        <p className="mt-0.5 text-xl font-bold tabular-nums text-[var(--ls-danger)]">
+                          {context.assigned_overdue_count}
+                        </p>
+                      </div>
+                    </div>
+                  )}
+
+                  {context && context.assignments.length > 0 ? (
+                    <ul className="space-y-2.5">
+                      {context.assignments.map((a) => (
+                        <li
+                          key={a.assignment_id}
+                          className="rounded-lg border border-[var(--ls-border)] bg-[var(--ls-brand-50)] p-3.5 text-sm"
+                        >
+                          <p className="font-semibold text-[var(--ls-ink)]">{a.department_name}</p>
+                          <p className="mt-0.5 text-xs text-[var(--ls-muted)]">
+                            Role: <span className="font-medium uppercase">{a.role}</span> · Area:{' '}
+                            {a.jurisdiction_name ?? 'Department-wide'}
+                          </p>
+                        </li>
+                      ))}
+                    </ul>
+                  ) : (
+                    <p className="text-sm text-[var(--ls-muted)]">
+                      No active staff assignments found.
+                    </p>
+                  )}
+                </section>
+
+                {/* 2. Work Queue & Display Preferences */}
+                <section className="rounded-lg border border-[var(--ls-border)] bg-[var(--ls-surface)] p-6 space-y-4">
+                  <h2 className="text-base font-bold text-[var(--ls-ink)]">
+                    Queue &amp; Display Preferences
+                  </h2>
+                  <div className="space-y-4 text-sm">
+                    <div className="flex items-center justify-between gap-4">
+                      <div>
+                        <label htmlFor="pref-default-queue" className="font-medium text-[var(--ls-ink)]">
+                          Default Landing Queue
+                        </label>
+                        <p className="text-xs text-[var(--ls-muted)]">
+                          Choose which queue opens first when you sign in.
+                        </p>
+                      </div>
+                      <select
+                        id="pref-default-queue"
+                        value={prefs.defaultQueue}
+                        onChange={(e) =>
+                          updatePref(
+                            'defaultQueue',
+                            e.target.value as OfficerWorkspacePrefs['defaultQueue'],
+                          )
+                        }
+                        className="rounded-lg border border-[var(--ls-border)] bg-white px-3 py-1.5 text-xs text-[var(--ls-ink)]"
+                      >
+                        <option value="work_queue">Work Queue</option>
+                        <option value="priority_queue">Priority &amp; SLA Queue</option>
+                      </select>
+                    </div>
+
+                    <div className="flex items-center justify-between gap-4">
+                      <div>
+                        <label htmlFor="pref-page-size" className="font-medium text-[var(--ls-ink)]">
+                          Cases Per Page
+                        </label>
+                        <p className="text-xs text-[var(--ls-muted)]">
+                          Number of grievance rows loaded per page.
+                        </p>
+                      </div>
+                      <select
+                        id="pref-page-size"
+                        value={prefs.pageSize}
+                        onChange={(e) =>
+                          updatePref('pageSize', Number(e.target.value) as 10 | 20 | 50)
+                        }
+                        className="rounded-lg border border-[var(--ls-border)] bg-white px-3 py-1.5 text-xs text-[var(--ls-ink)]"
+                      >
+                        <option value={10}>10</option>
+                        <option value={20}>20</option>
+                        <option value={50}>50</option>
+                      </select>
+                    </div>
+
+                    <div className="flex items-center justify-between gap-4">
+                      <div>
+                        <label htmlFor="pref-density" className="font-medium text-[var(--ls-ink)]">
+                          Case Card Density
+                        </label>
+                        <p className="text-xs text-[var(--ls-muted)]">
+                          Switch between comfortable spacing or compact triage lists.
+                        </p>
+                      </div>
+                      <select
+                        id="pref-density"
+                        value={prefs.density}
+                        onChange={(e) =>
+                          updatePref('density', e.target.value as 'comfortable' | 'compact')
+                        }
+                        className="rounded-lg border border-[var(--ls-border)] bg-white px-3 py-1.5 text-xs text-[var(--ls-ink)]"
+                      >
+                        <option value="comfortable">Comfortable</option>
+                        <option value="compact">Compact</option>
+                      </select>
+                    </div>
+                  </div>
+                </section>
+
+                {/* 3. SLA & Notification Controls */}
+                <section className="rounded-lg border border-[var(--ls-border)] bg-[var(--ls-surface)] p-6 space-y-4">
+                  <h2 className="text-base font-bold text-[var(--ls-ink)]">
+                    SLA Alerts &amp; Field Connectivity
+                  </h2>
+                  <div className="space-y-3 text-sm">
+                    <label className="flex items-start justify-between gap-3 cursor-pointer">
+                      <div>
+                        <span className="font-medium text-[var(--ls-ink)]">
+                          Highlight approaching SLA deadlines
+                        </span>
+                        <p className="text-xs text-[var(--ls-muted)]">
+                          Show deadline warning badges in queue and calendar views.
+                        </p>
+                      </div>
+                      <input
+                        type="checkbox"
+                        checked={prefs.slaCountdownAlerts}
+                        onChange={(e) => updatePref('slaCountdownAlerts', e.target.checked)}
+                        className="mt-1 h-4 w-4 accent-[var(--ls-brand-700)]"
+                      />
+                    </label>
+
+                    <label className="flex items-start justify-between gap-3 cursor-pointer">
+                      <div>
+                        <span className="font-medium text-[var(--ls-ink)]">
+                          Daily SLA digest preference
+                        </span>
+                        <p className="text-xs text-[var(--ls-muted)]">
+                          Opt in to department SLA summary notifications when outbox dispatch is active.
+                        </p>
+                      </div>
+                      <input
+                        type="checkbox"
+                        checked={prefs.emailDigestEnabled}
+                        onChange={(e) => updatePref('emailDigestEnabled', e.target.checked)}
+                        className="mt-1 h-4 w-4 accent-[var(--ls-brand-700)]"
+                      />
+                    </label>
+
+                    <div className="flex items-center justify-between border-t border-[var(--ls-border)] pt-3 text-xs">
+                      <span className="text-[var(--ls-muted)]">Device Connectivity</span>
+                      <span
+                        className={`rounded-full px-2.5 py-0.5 font-semibold ${
+                          isOnline
+                            ? 'bg-emerald-50 text-[var(--ls-brand-800)]'
+                            : 'bg-amber-50 text-amber-800'
+                        }`}
+                      >
+                        {isOnline ? 'Online' : 'Offline Mode'}
+                      </span>
+                    </div>
+                  </div>
+                </section>
+
+                {/* 4. Language & Accessibility */}
+                <section className="rounded-lg border border-[var(--ls-border)] bg-[var(--ls-surface)] p-6 space-y-4">
+                  <h2 className="text-base font-bold text-[var(--ls-ink)]">
+                    Language &amp; Accessibility
+                  </h2>
+                  <div className="flex items-center justify-between border-b border-[var(--ls-border)] pb-4">
+                    <span className="text-sm text-[var(--ls-muted)]">Interface Language</span>
+                    <LanguageSelector />
+                  </div>
+                  <AccessibilitySettingsPanel />
+                </section>
+              </div>
             </div>
           )}
         </WorkspaceShell>

@@ -1,9 +1,9 @@
 import React, { useCallback, useEffect, useState } from 'react'
 import { AccessibilityProvider } from '../../accessibility/AccessibilityContext'
-import { AccessibilityDialog } from '../../components/AccessibilityDialog'
 import { CitizenAuthPanel } from '../../components/CitizenAuthPanel'
-import { LanguageSelector } from '../../components/LanguageSelector'
+import { WorkspaceShell } from '../../components/WorkspaceShell'
 import { LocaleProvider } from '../../i18n/LocaleContext'
+import { getOfficerNavItems } from './officerNav'
 import { useLocale } from '../../i18n/localeContextState'
 import {
   processAuthCallbackAndRestoreSession,
@@ -171,8 +171,8 @@ export const OfficerPivotReportPageContent: React.FC = () => {
 
   if (authChecking) {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-slate-50 px-4">
-        <p role="status" className="text-sm text-slate-600">
+      <div className="flex min-h-screen items-center justify-center bg-[var(--ls-surface-paper)] px-4">
+        <p role="status" className="text-sm text-[var(--ls-muted)]">
           {t('officerPivot.loading')}
         </p>
       </div>
@@ -181,8 +181,8 @@ export const OfficerPivotReportPageContent: React.FC = () => {
 
   if (!authSession?.isAuthenticated) {
     return (
-      <div className="min-h-screen bg-slate-50">
-        <div className="mx-auto max-w-md px-4 pt-6 text-center text-xs text-slate-600">
+      <div className="min-h-screen bg-[var(--ls-surface-paper)]">
+        <div className="mx-auto max-w-md px-4 pt-6 text-center text-xs text-[var(--ls-muted)]">
           {t('officerQueue.authNotice')}
         </div>
         <CitizenAuthPanel
@@ -195,86 +195,21 @@ export const OfficerPivotReportPageContent: React.FC = () => {
   }
 
   return (
-    <div className="min-h-screen bg-slate-50 text-slate-900">
-      <header className="border-b border-slate-200 bg-white">
-        <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-4 px-4 py-4 sm:px-6">
-          <div className="flex items-center gap-3">
-            <span className="inline-flex h-8 w-8 items-center justify-center rounded-md bg-slate-900 text-xs font-semibold text-white">
-              LS
-            </span>
-            <div>
-              <p className="text-sm font-semibold text-slate-900">{t('brand.name')}</p>
-              <p className="text-xs text-slate-500">{t('officerPivot.portalSubtitle')}</p>
-            </div>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2">
-            <div
-              role="navigation"
-              aria-label={t('officerPivot.portalSubtitle')}
-              className="flex items-center rounded-md border border-slate-200 bg-slate-100 p-0.5"
-            >
-              <a
-                href="/officer"
-                className="rounded px-2.5 py-1 text-xs font-medium text-slate-600 hover:text-slate-900"
-              >
-                {t('officerPriority.workQueueTab')}
-              </a>
-              <a
-                href="/officer/workload"
-                className="rounded px-2.5 py-1 text-xs font-medium text-slate-600 hover:text-slate-900"
-              >
-                {t('officerWorkload.navTab')}
-              </a>
-              <a
-                href="/officer/performance"
-                className="rounded px-2.5 py-1 text-xs font-medium text-slate-600 hover:text-slate-900"
-              >
-                {t('officerPerformance.navTab')}
-              </a>
-              <a
-                href="/officer/calendar"
-                className="rounded px-2.5 py-1 text-xs font-medium text-slate-600 hover:text-slate-900"
-              >
-                {t('officerCalendar.navTab')}
-              </a>
-              <span
-                aria-current="page"
-                className="rounded bg-white px-2.5 py-1 text-xs font-medium text-slate-900 shadow-2xs"
-              >
-                {t('officerPivot.navTab')}
-              </span>
-              <a
-                href="/officer/trends"
-                className="rounded px-2.5 py-1 text-xs font-medium text-slate-600 hover:text-slate-900"
-              >
-                {t('officerTrends.navTab')}
-              </a>
-              <a
-                href="/officer/scorecards"
-                className="rounded px-2.5 py-1 text-xs font-medium text-slate-600 hover:text-slate-900"
-              >
-                {t('officerScorecards.navTab')}
-              </a>
-            </div>
-            <LanguageSelector compact />
-            <AccessibilityDialog />
-            <button
-              type="button"
-              onClick={() => void signOutCitizenSession()}
-              className="rounded-md border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
-            >
-              {t('nav.signOut')}
-            </button>
-          </div>
-        </div>
-      </header>
-
-      <main className="mx-auto max-w-6xl space-y-6 px-4 py-6 sm:px-6">
+    <WorkspaceShell
+      workspaceLabel="OFFICER WORKSPACE"
+      breadcrumb="LOKSUNO / OFFICER"
+      title={t('officerPivot.navTab')}
+      subtitle={t('officerPivot.portalSubtitle')}
+      navItems={getOfficerNavItems('/officer/pivot')}
+      userLabel={authSession.email}
+      onSignOut={() => void signOutCitizenSession()}
+      helpHref="/help"
+    >
+      <div className="space-y-6">
         {accessDenied ? (
           <section
             role="alert"
-            className="rounded-xl border border-red-200 bg-red-50 p-6 shadow-xs"
+            className="rounded-lg border border-red-200 bg-red-50 p-6 shadow-xs"
           >
             <h1 className="text-base font-semibold text-red-900">
               {t('officerQueue.accessDeniedHeading')}
@@ -283,9 +218,9 @@ export const OfficerPivotReportPageContent: React.FC = () => {
           </section>
         ) : (
           <>
-            <section className="rounded-xl border border-slate-200 bg-white p-6 shadow-xs">
-              <h1 className="text-lg font-semibold text-slate-900">{t('officerPivot.heading')}</h1>
-              <p className="mt-1 text-xs text-slate-600">{t('officerPivot.subheading')}</p>
+            <section className="rounded-lg border border-[var(--ls-border)] bg-white p-6 shadow-xs">
+              <h1 className="text-lg font-semibold text-[var(--ls-ink)]">{t('officerPivot.heading')}</h1>
+              <p className="mt-1 text-xs text-[var(--ls-muted)]">{t('officerPivot.subheading')}</p>
             </section>
 
             <PivotBuilderControls
@@ -299,7 +234,7 @@ export const OfficerPivotReportPageContent: React.FC = () => {
             {loadError ? (
               <section
                 role="alert"
-                className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-800"
+                className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-red-200 bg-red-50 p-4 text-sm text-red-800"
               >
                 <span>{loadError}</span>
                 <button
@@ -313,23 +248,23 @@ export const OfficerPivotReportPageContent: React.FC = () => {
             ) : null}
 
             {isLoading && !report ? (
-              <p role="status" className="text-sm text-slate-600">
+              <p role="status" className="text-sm text-[var(--ls-muted)]">
                 {t('officerPivot.loading')}
               </p>
             ) : report ? (
               !report.measure_available ? (
                 <section
                   role="status"
-                  className="rounded-xl border border-amber-200 bg-amber-50 p-5 text-xs text-amber-950"
+                  className="rounded-lg border border-amber-200 bg-amber-50 p-5 text-xs text-amber-950"
                 >
                   {report.unavailable_reason}
                 </section>
               ) : report.is_empty ? (
-                <section className="rounded-xl border border-slate-200 bg-white p-8 text-center shadow-xs">
-                  <h2 className="text-base font-semibold text-slate-900">
+                <section className="rounded-lg border border-[var(--ls-border)] bg-white p-8 text-center shadow-xs">
+                  <h2 className="text-base font-semibold text-[var(--ls-ink)]">
                     {t('officerPivot.emptyHeading')}
                   </h2>
-                  <p className="mt-1 text-sm text-slate-600">{t('officerPivot.emptyBody')}</p>
+                  <p className="mt-1 text-sm text-[var(--ls-muted)]">{t('officerPivot.emptyBody')}</p>
                 </section>
               ) : (
                 <PivotMatrixTable
@@ -362,8 +297,8 @@ export const OfficerPivotReportPageContent: React.FC = () => {
             ) : null}
           </>
         )}
-      </main>
-    </div>
+      </div>
+    </WorkspaceShell>
   )
 }
 

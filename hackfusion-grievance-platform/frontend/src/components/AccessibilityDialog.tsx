@@ -70,7 +70,7 @@ export const AccessibilityDialog: React.FC = () => {
         aria-controls={dialogId}
         aria-label={t('accessibility.triggerAriaLabel')}
         onClick={() => setIsOpen((prev) => !prev)}
-        className="whitespace-nowrap rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-800 shadow-2xs transition-colors hover:border-slate-300 hover:bg-slate-50"
+        className="whitespace-nowrap rounded-md border border-[var(--ls-border)] bg-white px-2.5 py-1.5 text-xs font-medium text-[var(--ls-ink)] shadow-2xs transition-colors hover:border-[var(--ls-border)] hover:bg-[var(--ls-surface-paper)]"
       >
         {t('accessibility.triggerLabel')}
       </button>
@@ -91,14 +91,14 @@ export const AccessibilityDialog: React.FC = () => {
             aria-modal="true"
             aria-labelledby={titleId}
             aria-describedby={descId}
-            className="max-h-[90vh] w-full max-w-md overflow-y-auto rounded-xl border border-slate-200 bg-white p-6 shadow-lg"
+            className="max-h-[90vh] w-full max-w-md overflow-y-auto rounded-lg border border-[var(--ls-border)] bg-white p-6 shadow-lg"
           >
-            <div className="flex items-start justify-between gap-3 border-b border-slate-100 pb-3">
+            <div className="flex items-start justify-between gap-3 border-b border-[var(--ls-border)] pb-3">
               <div>
-                <h2 id={titleId} className="text-base font-semibold text-slate-900">
+                <h2 id={titleId} className="text-base font-semibold text-[var(--ls-ink)]">
                   {t('accessibility.dialogTitle')}
                 </h2>
-                <p id={descId} className="mt-1 text-xs text-slate-600">
+                <p id={descId} className="mt-1 text-xs text-[var(--ls-muted)]">
                   {t('accessibility.dialogDescription')}
                 </p>
               </div>
@@ -106,7 +106,7 @@ export const AccessibilityDialog: React.FC = () => {
                 ref={closeBtnRef}
                 type="button"
                 onClick={closeAndRestoreFocus}
-                className="rounded-md border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-800 hover:bg-slate-50"
+                className="rounded-md border border-[var(--ls-border)] bg-white px-2.5 py-1 text-xs font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-surface-paper)]"
               >
                 {t('common.close')}
               </button>
