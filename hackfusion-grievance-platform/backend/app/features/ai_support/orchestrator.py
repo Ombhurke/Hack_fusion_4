@@ -377,6 +377,11 @@ class CitizenSupportOrchestrator:
                 )
                 if result.data:
                     tool_outputs.append(result.data)
+                    raw_citations = result.data.get("citations")
+                    if isinstance(raw_citations, list):
+                        for item in raw_citations:
+                            if isinstance(item, dict):
+                                citations.append(CitationItem.model_validate(item))
             else:
                 self._telemetry.emit(
                     "support.tool.failed",

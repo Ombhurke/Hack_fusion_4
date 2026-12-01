@@ -9,6 +9,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from app.features.ai_support.errors import SupportErrorCode, SupportRuntimeError
+from app.features.ai_support.knowledge_rag import SupportKnowledgeStore
 from app.features.ai_support.schemas import ToolExecutionSummary
 from app.features.ai_support.tool_validation import (
     APPROVED_NAVIGATION_REGISTRY,
@@ -169,8 +170,16 @@ async def _handle_language_selection(
 class SupportToolRegistry:
     """Explicit allow-listed tool registry preventing arbitrary execution."""
 
-    def __init__(self, specs: dict[str, ToolSpec] | None = None) -> None:
-        self._specs: dict[str, ToolSpec] = dict(specs or build_default_tool_specs())
+    def __init__(
+        self,
+        specs: dict[str, ToolSpec] | None = None,
+        *,
+        knowledge_store: SupportKnowledgeStore | None = None,
+    ) -> None:
+        self._knowledge_store = knowledge_store or SupportKnowledgeStore()
+        self._specs: dict[str, ToolSpec] = dict(
+            specs or build_default_tool_specs(knowledge_store=self._knowledge_store)
+        )
         self._idempotency_cache: dict[tuple[str, str], dict[str, Any]] = {}
 
     def register_handler(
@@ -329,8 +338,45 @@ class SupportToolRegistry:
         )
 
 
-def build_default_tool_specs() -> dict[str, ToolSpec]:
-    """Create the A00 allow-listed tool specs (A02/A03/A06 remain disabled until implemented)."""
+def _make_knowledge_search_handler(store: SupportKnowledgeStore) -> ToolHandler:
+    async def _handle_knowledge_search(
+        args: StrictToolModel,
+        ctx: ToolExecutionContext,
+    ) -> dict[str, Any]:
+        assert isinstance(args, KnowledgeSearchInput)
+        result = await store.search(
+            args.query,
+            categories=args.categories or None,
+            locale=args.locale or ctx.preferred_language,
+            top_k=args.limit,
+        )
+        return {
+            "retrieval_mode": result.retrieval_mode,
+            "low_confidence": result.low_confidence,
+            "degraded_reason": result.degraded_reason,
+            "citations": [h.to_citation().model_dump(mode="json") for h in result.hits],
+            "snippets": [
+                {
+                    "source_id": h.chunk.doc_id,
+                    "title": h.chunk.title,
+                    "authority_rank": h.chunk.authority_rank,
+                    "version": h.chunk.version,
+                    "score": h.score,
+                    "content": h.chunk.content,
+                }
+                for h in result.hits
+            ],
+        }
+
+    return _handle_knowledge_search
+
+
+def build_default_tool_specs(
+    *,
+    knowledge_store: SupportKnowledgeStore | None = None,
+) -> dict[str, ToolSpec]:
+    """Create the A00 allow-listed tool specs (A03/A06 remain disabled until implemented)."""
+    store = knowledge_store or SupportKnowledgeStore()
     return {
         "knowledge_search": ToolSpec(
             name="knowledge_search",
@@ -341,8 +387,8 @@ def build_default_tool_specs() -> dict[str, ToolSpec]:
             idempotent=True,
             timeout_seconds=3.0,
             max_retries=1,
-            enabled=False,
-            handler=None,
+            enabled=True,
+            handler=_make_knowledge_search_handler(store),
         ),
         "personal_grievance_lookup": ToolSpec(
             name="personal_grievance_lookup",

@@ -108,10 +108,28 @@ async def test_unimplemented_a02_a03_a06_tools_return_honest_unavailable_and_enf
     assert res_a03_auth.summary.status == "unavailable"
     assert res_a03_auth.summary.error_code == SupportErrorCode.TOOL_UNAVAILABLE.value
 
-    # A02 knowledge_search returns honest TOOL_UNAVAILABLE
-    res_a02 = await registry.execute_tool("knowledge_search", {"query": "water supply"}, anon_ctx)
-    assert res_a02.summary.status == "unavailable"
-    assert res_a02.summary.error_code == SupportErrorCode.TOOL_UNAVAILABLE.value
+    # A02 knowledge_search is enabled and returns real grounded citations
+    res_a02 = await registry.execute_tool(
+        "knowledge_search", {"query": "submit grievance"}, anon_ctx
+    )
+    assert res_a02.summary.status == "succeeded"
+    assert res_a02.data is not None
+    assert len(res_a02.data["citations"]) >= 1
+
+    # A06 human_handoff_request returns honest TOOL_UNAVAILABLE until A06 is implemented
+    res_a06 = await registry.execute_tool(
+        "human_handoff_request",
+        {
+            "session_id": str(anon_ctx.session_id),
+            "consent_to_share_summary": True,
+            "summary": "Citizen wants to speak with a support agent.",
+            "preferred_language": "en",
+            "idempotency_key": "idem-key-a06",
+        },
+        anon_ctx,
+    )
+    assert res_a06.summary.status == "unavailable"
+    assert res_a06.summary.error_code == SupportErrorCode.TOOL_UNAVAILABLE.value
 
 
 @pytest.mark.anyio
