@@ -5,7 +5,6 @@ import { getSupabaseClient } from '../../lib/supabaseClient'
 import { verifyAdminMe } from '../../services/adminApi'
 import {
   processAuthCallbackAndRestoreSession,
-  sendCitizenMagicLink,
   signInWithEmailPassword,
   signInWithGoogle,
   signOutCitizenSession,
@@ -369,23 +368,34 @@ export const CitizenLoginPage: React.FC<CitizenLoginPageProps> = ({ onRedirect }
 
 export const CitizenRegisterPage: React.FC = () => {
   const [email, setEmail] = useState('')
-  const [sending, setSending] = useState(false)
-  const [sentEmail, setSentEmail] = useState<string | null>(null)
+  const [password, setPassword] = useState('')
+  const [showPassword, setShowPassword] = useState(false)
+  const [submitting, setSubmitting] = useState(false)
+  const [createdMsg, setCreatedMsg] = useState<string | null>(null)
   const [errorMsg, setErrorMsg] = useState<string | null>(null)
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
     setErrorMsg(null)
-    setSending(true)
+    setCreatedMsg(null)
+    if (!email.trim() || !password) {
+      setErrorMsg('Please enter both your email address and a password.')
+      return
+    }
+    setSubmitting(true)
     try {
-      const res = await sendCitizenMagicLink(email)
-      if (!res.ok) {
-        setErrorMsg(res.error?.message ?? 'Unable to send registration link.')
+      const res = await signUpWithEmailPassword(email, password)
+      if (res.error) {
+        setErrorMsg(res.error.message)
         return
       }
-      setSentEmail(res.normalizedEmail)
+      if (res.session?.isAuthenticated && typeof window !== 'undefined') {
+        window.location.assign('/portal')
+        return
+      }
+      setCreatedMsg('Account created. You can now sign in with your email and password.')
     } finally {
-      setSending(false)
+      setSubmitting(false)
     }
   }
 
@@ -397,20 +407,16 @@ export const CitizenRegisterPage: React.FC = () => {
             Create a Citizen Account
           </h1>
           <p className="text-sm leading-relaxed text-[var(--ls-muted)]">
-            Get started with LokSuno. Create your citizen account with passwordless, secure
-            sign-in. We&apos;ll send a registration link (Magic Link) to your email address. Public
-            registration never creates officer or administrator accounts.
+            Get started with LokSuno using your email address and password. Public registration
+            never creates officer or administrator accounts.
           </p>
         </div>
 
         <div className="rounded-lg border border-[var(--ls-border)] bg-[var(--ls-surface)] p-6 space-y-4">
-          {sentEmail ? (
+          {createdMsg ? (
             <div className="rounded-md border border-emerald-300 bg-[#E6F4EA] p-4 text-sm text-[#166534]">
-              <p className="font-semibold">Registration link sent</p>
-              <p className="mt-1">
-                Check <strong>{sentEmail}</strong> and open the verification link to complete your
-                account setup.
-              </p>
+              <p className="font-semibold">Account created</p>
+              <p className="mt-1">{createdMsg}</p>
             </div>
           ) : (
             <form onSubmit={handleSubmit} className="space-y-4">
@@ -428,6 +434,31 @@ export const CitizenRegisterPage: React.FC = () => {
                   className="mt-1.5 w-full rounded-md border border-[var(--ls-border-strong)]/40 bg-white px-3.5 py-2.5 text-sm text-[var(--ls-ink)] focus:border-[var(--ls-brand-800)] focus:outline-none"
                 />
               </div>
+              <div>
+                <label htmlFor="register-password" className="block text-sm font-semibold text-[var(--ls-ink)]">
+                  Password <span className="text-[var(--ls-danger)]">*</span>
+                </label>
+                <div className="relative mt-1.5">
+                  <input
+                    id="register-password"
+                    type={showPassword ? 'text' : 'password'}
+                    required
+                    minLength={6}
+                    autoComplete="new-password"
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    placeholder="Choose a password (min 6 characters)"
+                    className="w-full rounded-md border border-[var(--ls-border-strong)]/40 bg-white px-3.5 py-2.5 pr-16 text-sm text-[var(--ls-ink)] focus:border-[var(--ls-brand-800)] focus:outline-none"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowPassword((prev) => !prev)}
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-xs font-semibold text-[var(--ls-muted)] hover:text-[var(--ls-ink)]"
+                  >
+                    {showPassword ? 'Hide' : 'Show'}
+                  </button>
+                </div>
+              </div>
               {errorMsg && (
                 <p role="alert" className="text-xs font-medium text-[var(--ls-danger)]">
                   {errorMsg}
@@ -435,10 +466,10 @@ export const CitizenRegisterPage: React.FC = () => {
               )}
               <button
                 type="submit"
-                disabled={sending}
+                disabled={submitting}
                 className="rounded-md bg-[var(--ls-brand-800)] px-5 py-2.5 text-sm font-semibold text-white hover:bg-[var(--ls-brand-700)] disabled:opacity-60"
               >
-                {sending ? 'Sending link...' : 'Send Registration Link'}
+                {submitting ? 'Creating account...' : 'Create Account'}
               </button>
             </form>
           )}
@@ -542,8 +573,8 @@ export const ForgotPasswordPage: React.FC = () => {
             <p className="font-semibold">Account recovery guidance for LokSuno:</p>
             <ul className="list-disc pl-5 space-y-1 text-[var(--ls-muted)]">
               <li>
-                <strong className="text-[var(--ls-ink)]">Citizens:</strong> We will send you a
-                recovery link by email. Citizens normally sign in passwordlessly via Magic Link.
+                <strong className="text-[var(--ls-ink)]">Citizens:</strong> Enter your registered
+                email address and we will send a password reset link.
               </li>
               <li>
                 <strong className="text-[var(--ls-ink)]">Staff / Admin:</strong> Use the recovery
