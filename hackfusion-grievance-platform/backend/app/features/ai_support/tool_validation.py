@@ -22,27 +22,27 @@ from app.features.ai_support.schemas import (
 APPROVED_NAVIGATION_REGISTRY: dict[str, dict[str, Any]] = {
     "citizen_dashboard": {
         "title": "Citizen Dashboard",
-        "route": "/",
+        "route": "/portal",
         "requires_sign_in": True,
     },
     "submit_grievance": {
         "title": "Submit a New Grievance",
-        "route": "/?view=new_grievance",
+        "route": "/portal?view=new_grievance",
         "requires_sign_in": True,
     },
     "my_grievances": {
         "title": "My Grievances",
-        "route": "/?view=my_grievances",
+        "route": "/portal?view=my_grievances",
         "requires_sign_in": True,
     },
     "download_receipt": {
         "title": "Download Grievance PDF Receipt",
-        "route": "/?view=my_grievances",
+        "route": "/portal?view=my_grievances",
         "requires_sign_in": True,
     },
     "citizen_profile": {
         "title": "Citizen Profile & Preferences",
-        "route": "/?view=profile",
+        "route": "/portal?view=profile",
         "requires_sign_in": True,
     },
     "citizen_map": {

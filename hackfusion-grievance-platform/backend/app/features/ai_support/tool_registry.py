@@ -166,7 +166,7 @@ async def _handle_grievance_status_explanation(
             locale=ctx.preferred_language,
         )
     meaning, next_step, action_req = _STATUS_DESCRIPTIONS[args.canonical_status]
-    route = "/?view=my_grievances" if ctx.is_authenticated else "/track"
+    route = "/portal?view=my_grievances" if ctx.is_authenticated else "/track"
     return {
         "canonical_status": args.canonical_status,
         "localized_label": args.canonical_status.replace("_", " ").title(),

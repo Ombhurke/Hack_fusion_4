@@ -25,6 +25,7 @@ interface ChatEntry {
   id: string
   role: 'citizen' | 'assistant'
   content: string
+  intent?: string
   citations?: CitationItem[]
   suggestedActions?: SuggestedAction[]
   tourId?: string
@@ -177,6 +178,7 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
           id: resp.message_id,
           role: 'assistant',
           content: resp.reply,
+          intent: resp.intent,
           citations: resp.citations,
           suggestedActions: resp.suggested_actions,
           tourId: detectedTour,
@@ -663,6 +665,20 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
                         className="rounded border border-[#15803d] bg-[#f0fdf4] px-2.5 py-1 text-[11px] font-semibold text-[#14532d] hover:bg-[#dcfce7]"
                       >
                         Start Interactive Guide
+                      </button>
+                    )}
+
+                    {m.intent === 'support.submission_guidance' && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          void handleSend(
+                            'Please draft a clear grievance title, description, and suggested department for this issue so I can review and submit it.',
+                          )
+                        }
+                        className="rounded border border-[#15803d]/40 bg-white px-2.5 py-1 text-[11px] font-medium text-[#14532d] hover:bg-[#f0fdf4]"
+                      >
+                        Draft grievance for this issue
                       </button>
                     )}
 

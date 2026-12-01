@@ -381,7 +381,19 @@ const CitizenPortalContent: React.FC<PortalBridgeCallbacks> = ({
         </div>
       )
     }
-    return <CitizenLoginPage key={`auth-${domResetEpoch}`} />
+    return (
+      <>
+        {authCallbackError && (
+          <div
+            role="alert"
+            className="mx-auto mt-4 max-w-md border border-red-200 bg-red-50 px-4 py-2.5 text-xs font-medium text-red-700"
+          >
+            {authCallbackError.message}
+          </div>
+        )}
+        <CitizenLoginPage key={`auth-${domResetEpoch}`} />
+      </>
+    )
   }
 
   if (profileLoading && !profile) {

@@ -68,7 +68,7 @@ export function resolveCurrentPageMetadata(
   if (pathname === '/' && view === 'my_grievances') {
     return {
       context: {
-        route: '/?view=my_grievances',
+        route: '/portal?view=my_grievances',
         page_title: 'My Grievances',
         help_topic: 'my_grievances',
       },
@@ -89,7 +89,7 @@ export function resolveCurrentPageMetadata(
   if (pathname === '/' && view === 'new_grievance') {
     return {
       context: {
-        route: '/?view=new_grievance',
+        route: '/portal?view=new_grievance',
         page_title: 'Submit New Grievance',
         help_topic: 'submit_grievance',
       },

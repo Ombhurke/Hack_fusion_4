@@ -246,7 +246,8 @@ export function App() {
       pathname.startsWith('/portal') ||
       pathname.endsWith('/auth/callback') ||
       (typeof window !== 'undefined' &&
-        (window.location.search.includes('code=') ||
+        (window.location.search.includes('view=') ||
+          window.location.search.includes('code=') ||
           window.location.search.includes('token_hash=') ||
           window.location.hash.includes('access_token=')))
     ) {

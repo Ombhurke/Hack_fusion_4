@@ -394,7 +394,7 @@ export function mountSkyTearShader(options: SkyTearControllerOptions): () => voi
       lastSpawnX = x
       lastSpawnY = y
       const radius = 0.085 + Math.random() * 0.03
-      const duration = mode === 'hero' ? 2.8 : 3.6
+      const duration = mode === 'hero' ? 6.5 : 7.5
       addTear(x, y, radius, duration)
     }
   }
@@ -413,7 +413,7 @@ export function mountSkyTearShader(options: SkyTearControllerOptions): () => voi
       hasMoved = true
       onFirstPointerMove?.()
     }
-    addTear(x, y, 0.17, mode === 'hero' ? 4.2 : 3.6)
+    addTear(x, y, 0.17, mode === 'hero' ? 8.5 : 7.5)
   }
 
   canvas.addEventListener('pointermove', onPointerMove)
@@ -478,8 +478,10 @@ export function mountSkyTearShader(options: SkyTearControllerOptions): () => voi
       let rScale: number
       if (p < 0.07) {
         rScale = p / 0.07
+      } else if (p < 0.35) {
+        rScale = 1.0
       } else {
-        const fade = (p - 0.07) / 0.93
+        const fade = (p - 0.35) / 0.65
         const s = 1 - fade * fade * (3 - 2 * fade)
         rScale = s
       }

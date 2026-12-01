@@ -19,7 +19,7 @@ APP_FEATURE_FACTS: list[dict[str, Any]] = [
     {
         "feature_id": "grievance_submission",
         "title": "Submit a New Grievance",
-        "route": "/?view=new_grievance",
+        "route": "/portal?view=new_grievance",
         "entry_target_id": "citizen.nav.new_grievance",
         "requires_auth": True,
         "prerequisites": ["Signed-in citizen account"],
@@ -45,7 +45,7 @@ APP_FEATURE_FACTS: list[dict[str, Any]] = [
     {
         "feature_id": "my_grievances_and_receipt",
         "title": "My Grievances, Filtering, Details & PDF Receipt",
-        "route": "/?view=my_grievances",
+        "route": "/portal?view=my_grievances",
         "entry_target_id": "citizen.nav.my_grievances",
         "requires_auth": True,
         "prerequisites": ["Signed-in citizen account"],
@@ -65,7 +65,7 @@ APP_FEATURE_FACTS: list[dict[str, Any]] = [
     {
         "feature_id": "citizen_profile",
         "title": "Citizen Profile",
-        "route": "/?view=profile",
+        "route": "/portal?view=profile",
         "entry_target_id": "citizen.nav.profile",
         "requires_auth": True,
         "prerequisites": ["Signed-in citizen account"],

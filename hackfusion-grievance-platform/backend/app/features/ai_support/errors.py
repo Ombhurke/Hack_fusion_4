@@ -128,7 +128,7 @@ DEFAULT_SAFE_FALLBACK_ACTIONS: list[SuggestedAction] = [
     SuggestedAction(
         topic_id="submit_grievance",
         label="Open Standard Grievance Form",
-        route="/?view=new_grievance",
+        route="/portal?view=new_grievance",
     ),
     SuggestedAction(
         topic_id="public_track",

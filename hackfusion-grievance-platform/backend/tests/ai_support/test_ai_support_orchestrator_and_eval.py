@@ -124,7 +124,7 @@ def test_evaluation_dynamic_intents_multilingual_and_genuine_complaints(
     assert body["intent"] == expected_intent
     assert body["language"] == expected_lang
     # Unapproved external URL stripped; only approved route remains
-    assert [a["route"] for a in body["suggested_actions"]] == ["/?view=new_grievance"]
+    assert [a["route"] for a in body["suggested_actions"]] == ["/portal?view=new_grievance"]
     # Telemetry standardized to citizen_support with zero PII
     assert any(
         e.domain == "citizen_support" and e.event_type == "support.response.generated"
