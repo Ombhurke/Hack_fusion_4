@@ -1442,5 +1442,12 @@
   "citizenSettings": {
     "title": "सेटिंग्स और गोपनीयता प्राथमिकताएँ",
     "preferredLanguage": "पसंदीदा भाषा"
+  },
+  "aiCase": {
+    "evidenceHeading": "AI साक्ष्य सारांश",
+    "evidenceLoading": "अपलोड किए गए साक्ष्य का विश्लेषण किया जा रहा है...",
+    "evidenceEmpty": "AI संदर्भ संकेत देखने के लिए कोई छवि या PDF संलग्न करें।",
+    "confidenceLabel": "विश्वास स्तर",
+    "advisoryDisclaimer": "AI अवलोकन केवल सलाह के लिए हैं और अधिकारी द्वारा सत्यापन आवश्यक है।"
   }
 }

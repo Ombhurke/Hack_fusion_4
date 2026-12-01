@@ -1442,5 +1442,12 @@
   "citizenSettings": {
     "title": "Settings & Privacy Preferences",
     "preferredLanguage": "Preferred Language"
+  },
+  "aiCase": {
+    "evidenceHeading": "AI Evidence Summary",
+    "evidenceLoading": "Analysing uploaded evidence...",
+    "evidenceEmpty": "Attach an image or PDF to view AI context hints.",
+    "confidenceLabel": "Confidence",
+    "advisoryDisclaimer": "AI observations are advisory only and require officer verification."
   }
 }

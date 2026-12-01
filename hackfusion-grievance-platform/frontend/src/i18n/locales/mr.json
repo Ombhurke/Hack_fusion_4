@@ -1442,5 +1442,12 @@
   "citizenSettings": {
     "title": "सेटिंग्ज आणि गोपनीयता प्राधान्ये",
     "preferredLanguage": "पसंतीची भाषा"
+  },
+  "aiCase": {
+    "evidenceHeading": "AI पुरावा सारांश",
+    "evidenceLoading": "अपलोड केलेल्या पुराव्याचे विश्लेषण केले जात आहे...",
+    "evidenceEmpty": "AI संदर्भ सूचना पाहण्यासाठी प्रतिमा किंवा PDF जोडा.",
+    "confidenceLabel": "विश्वास पातळी",
+    "advisoryDisclaimer": "AI निरीक्षणे केवळ सल्ल्यासाठी आहेत आणि अधिकाऱ्याची पडताळणी आवश्यक आहे."
   }
 }

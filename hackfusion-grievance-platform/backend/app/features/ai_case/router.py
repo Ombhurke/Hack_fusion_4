@@ -8,8 +8,16 @@ from fastapi import APIRouter, Depends
 
 from app.core.auth import AuthenticatedCitizen, get_current_citizen
 from app.core.config import Settings, get_settings
-from app.features.ai_case.contracts import CaseAuditEvent
-from app.features.ai_case.runtime import get_case_orchestrator
+from app.features.ai_case.contracts import CaseAuditEvent, EvidenceAnalysisResult
+from app.features.ai_case.evidence_service import (
+    EvidenceAnalysisRequest,
+    analyse_evidence_for_actor,
+)
+from app.features.ai_case.runtime import (
+    ActorScope,
+    CaseExecutionContext,
+    get_case_orchestrator,
+)
 
 router = APIRouter(prefix="/ai/case", tags=["AI Case Intelligence (Dev B)"])
 
@@ -47,3 +55,18 @@ def list_my_case_audit_events(
     """Return AI case-intelligence audit events owned by the authenticated actor."""
     orchestrator = get_case_orchestrator(settings)
     return orchestrator.get_actor_audit_events(str(actor.user_id))
+
+
+@router.post("/evidence/analyse", response_model=EvidenceAnalysisResult)
+def analyse_evidence_endpoint(
+    payload: EvidenceAnalysisRequest,
+    actor: AuthenticatedCitizen = Depends(get_current_citizen),
+    settings: Settings = Depends(get_settings),
+) -> EvidenceAnalysisResult:
+    """Analyse citizen-uploaded evidence cautiously (B02) via B01 runtime."""
+    orchestrator = get_case_orchestrator(settings)
+    context = CaseExecutionContext(
+        actor_user_id=str(actor.user_id),
+        actor_scope=ActorScope.CITIZEN,
+    )
+    return analyse_evidence_for_actor(orchestrator, payload, context)
