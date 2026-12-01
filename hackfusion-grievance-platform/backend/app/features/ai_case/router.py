@@ -15,6 +15,7 @@ from app.features.ai_case.contracts import (
     ExplicitSubmissionConfirmation,
     OfficerCopilotBrief,
     RelatedIncidentDetectionResult,
+    SlaFollowUpRecommendation,
     TriageRecommendationResult,
     VoiceIntakeTranscript,
 )
@@ -45,6 +46,10 @@ from app.features.ai_case.runtime import (
     ActorScope,
     CaseExecutionContext,
     get_case_orchestrator,
+)
+from app.features.ai_case.sla_coordination_service import (
+    SlaCoordinationRequest,
+    coordinate_sla_followup,
 )
 from app.features.ai_case.triage_service import (
     TriageRecommendRequest,
@@ -215,3 +220,18 @@ def copilot_sops_endpoint(
 ) -> list[dict[str, str]]:
     """Retrieve B06 officer-facing department SOPs."""
     return retrieve_officer_sops(department_code)
+
+
+@router.post("/sla/coordinate", response_model=SlaFollowUpRecommendation)
+def coordinate_sla_endpoint(
+    payload: SlaCoordinationRequest,
+    actor: AuthenticatedCitizen = Depends(get_current_citizen),
+    settings: Settings = Depends(get_settings),
+) -> SlaFollowUpRecommendation:
+    """Evaluate persisted SLA/operational events for proactive follow-up (B07)."""
+    orchestrator = get_case_orchestrator(settings)
+    context = CaseExecutionContext(
+        actor_user_id=str(actor.user_id),
+        actor_scope=ActorScope.OFFICER,
+    )
+    return coordinate_sla_followup(orchestrator, payload, context)
