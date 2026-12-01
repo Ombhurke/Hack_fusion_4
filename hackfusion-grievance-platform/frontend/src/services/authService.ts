@@ -43,7 +43,7 @@ export type MinimalAuthClient = Pick<
   | 'exchangeCodeForSession'
   | 'verifyOtp'
 > &
-  Partial<Pick<SupabaseClient['auth'], 'setSession' | 'signInWithPassword'>>
+  Partial<Pick<SupabaseClient['auth'], 'setSession' | 'signInWithPassword' | 'signUp' | 'signInWithOAuth'>>
 
 let testOverrideClient: MinimalAuthClient | null = null
 let inFlightCallbackKey: string | null = null
@@ -225,7 +225,7 @@ async function runAuthCallbackAndRestoreSession(): Promise<CallbackProcessResult
 
   const scrubCallbackUrl = () => {
     if (!hasWindow || !window.history?.replaceState) return
-    const nextPath = isCallbackRoute ? '/' : window.location.pathname || '/'
+    const nextPath = isCallbackRoute ? '/portal' : window.location.pathname || '/portal'
     window.history.replaceState({}, document.title, nextPath)
   }
 
@@ -462,6 +462,94 @@ export async function signInWithEmailPassword(
   } catch (err) {
     return {
       session: null,
+      error: mapFriendlyAuthError(err instanceof Error ? err : null),
+    }
+  }
+}
+
+export async function signUpWithEmailPassword(
+  email: string,
+  password: string,
+): Promise<{ session: CitizenAuthSession | null; needsConfirmation?: boolean; error?: AuthActionError }> {
+  const auth = resolveAuthClient()
+  if (!auth || !auth.signUp) {
+    return {
+      session: null,
+      error: {
+        code: 'not_configured',
+        message: 'Supabase authentication is not configured in this environment.',
+      },
+    }
+  }
+  const normalizedEmail = email.trim().toLowerCase()
+  if (!normalizedEmail || !password) {
+    return {
+      session: null,
+      error: {
+        code: 'invalid_email',
+        message: 'Please enter both email and password.',
+      },
+    }
+  }
+
+  try {
+    const { data, error } = await auth.signUp({
+      email: normalizedEmail,
+      password,
+      options: {
+        emailRedirectTo: getMagicLinkRedirectUrl(),
+      },
+    })
+    if (error) {
+      return {
+        session: null,
+        error: {
+          code: 'expired_or_invalid',
+          message: error.message || 'Unable to create account.',
+        },
+      }
+    }
+    if (!data.session) {
+      return { session: null, needsConfirmation: true }
+    }
+    return { session: sessionToCitizenAuth(data.session, false) }
+  } catch (err) {
+    return {
+      session: null,
+      error: mapFriendlyAuthError(err instanceof Error ? err : null),
+    }
+  }
+}
+
+export async function signInWithGoogle(): Promise<{ ok: boolean; error?: AuthActionError }> {
+  const auth = resolveAuthClient()
+  if (!auth || !auth.signInWithOAuth) {
+    return {
+      ok: false,
+      error: {
+        code: 'not_configured',
+        message: 'Supabase authentication is not configured in this environment.',
+      },
+    }
+  }
+
+  try {
+    const { error } = await auth.signInWithOAuth({
+      provider: 'google',
+      options: {
+        redirectTo: getMagicLinkRedirectUrl(),
+      },
+    })
+    if (error) {
+      return {
+        ok: false,
+        error: mapFriendlyAuthError(error),
+      }
+    }
+    return { ok: true }
+  } catch (err) {
+    return {
+      ok: false,
       error: mapFriendlyAuthError(err instanceof Error ? err : null),
     }
   }

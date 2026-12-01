@@ -25,14 +25,14 @@ function createMockAuthClient(overrides: Partial<MinimalAuthClient> = {}): Minim
 
 describe('LokSuno Supabase Magic Link Auth (mocked client, no real emails sent)', () => {
   beforeEach(() => {
-    window.history.replaceState({}, '', '/')
+    window.history.replaceState({}, '', '/portal')
   })
 
   afterEach(() => {
     cleanup()
     vi.restoreAllMocks()
     setAuthClientForTests(null)
-    window.history.replaceState({}, '', '/')
+    window.history.replaceState({}, '', '/portal')
   })
 
   it('sends passwordless Magic Link via signInWithOtp without privilege metadata and shows check-your-email screen', async () => {
@@ -142,7 +142,7 @@ describe('LokSuno Supabase Magic Link Auth (mocked client, no real emails sent)'
     })
 
     expect(exchangeCodeForSession).toHaveBeenCalledWith('pkce-demo-code-123')
-    expect(window.location.pathname).toBe('/')
+    expect(window.location.pathname).toBe('/portal')
     expect(window.location.search).toBe('')
     expect(document.body.textContent).not.toContain('secret-jwt-must-never-render')
   })
@@ -222,7 +222,7 @@ describe('LokSuno Supabase Magic Link Auth (mocked client, no real emails sent)'
       expect(screen.getByRole('alert')).toHaveTextContent(/expired or has already been used/i)
     })
 
-    expect(window.location.pathname).toBe('/')
+    expect(window.location.pathname).toBe('/portal')
     expect(window.location.search).toBe('')
   })
 
@@ -397,7 +397,7 @@ describe('LokSuno Supabase Magic Link Auth (mocked client, no real emails sent)'
       expect(screen.getByRole('heading', { name: /Welcome, PKCE Citizen/i })).toBeInTheDocument()
     })
     expect(tokenPostCount).toBe(1)
-    expect(window.location.pathname).toBe('/')
+    expect(window.location.pathname).toBe('/portal')
     expect(window.location.search).toBe('')
   })
 })

@@ -33,6 +33,7 @@ import {
   TermsOfUsePage,
 } from './features/public/PolicyAndSupportPages'
 import { PublicTrackPage } from './features/public/PublicTrackPage'
+import { HaldenLandingPage } from './features/public/HaldenLandingPage'
 import { ServicesDirectoryPage } from './features/public/ServicesDirectoryPage'
 
 export function App() {
@@ -138,7 +139,18 @@ export function App() {
       return <OfficerRouteGuard>{officerView}</OfficerRouteGuard>
     }
 
-    return <CitizenPortal />
+    if (
+      pathname.startsWith('/portal') ||
+      pathname.endsWith('/auth/callback') ||
+      (typeof window !== 'undefined' &&
+        (window.location.search.includes('code=') ||
+          window.location.search.includes('token_hash=') ||
+          window.location.hash.includes('access_token=')))
+    ) {
+      return <CitizenPortal />
+    }
+
+    return <HaldenLandingPage />
   }
 
   return (
