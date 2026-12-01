@@ -440,6 +440,8 @@ export function HaldenLandingPage() {
             <img
               src={indianMonumentSky}
               alt="Sunlit Indian sandstone heritage monument beneath cloudy sky"
+              loading="lazy"
+              decoding="async"
               className="halden-collage-img"
               style={{
                 transform: `translate3d(${cardTilt.imgX}px, ${cardTilt.imgY}px, 0)`,

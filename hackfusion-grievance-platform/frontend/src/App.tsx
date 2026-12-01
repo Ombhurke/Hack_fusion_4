@@ -1,40 +1,143 @@
-import { useEffect } from 'react'
-import { AdminDashboardPage } from './features/admin/AdminDashboardPage'
-import { AdminLoginPage } from './features/admin/AdminLoginPage'
-import { CitizenSupportCompanion } from './features/ai-support/CitizenSupportCompanion'
-import { resumePendingTour, startApprovedTour } from './features/ai-support/tourEngine'
-import { CitizenAssistantPage } from './features/citizen-portal/CitizenAssistantPage'
-import { CitizenMapPage } from './features/citizen-portal/CitizenMapPage'
-import { CitizenPortal } from './features/citizen-portal/CitizenPortal'
-import { CitizenSettingsPage } from './features/citizen-portal/CitizenSettingsPage'
-import { AuditComparisonPanel } from './features/officer-portal/AuditComparisonPanel'
-import { DepartmentPerformanceDashboard } from './features/officer-portal/DepartmentPerformanceDashboard'
-import { DepartmentScorecardsPage } from './features/officer-portal/DepartmentScorecardsPage'
-import { OfficerCorrectionQueuePage } from './features/officer-portal/OfficerCorrectionQueuePage'
-import { OfficerMapPage } from './features/officer-portal/OfficerMapPage'
-import { OfficerPivotReportPage } from './features/officer-portal/OfficerPivotReportPage'
-import { OfficerPriorityQueuePage } from './features/officer-portal/OfficerPriorityQueuePage'
-import { OfficerProfileSettingsPage } from './features/officer-portal/OfficerProfileSettingsPage'
+import { Suspense, lazy, useEffect } from 'react'
 import { OfficerRouteGuard } from './features/officer-portal/OfficerRouteGuard'
-import { OfficerTrendsPage } from './features/officer-portal/OfficerTrendsPage'
-import { OfficerWorkQueuePage } from './features/officer-portal/OfficerWorkQueuePage'
-import { OfficerWorkloadCalendar } from './features/officer-portal/OfficerWorkloadCalendar'
-import { OfficerWorkloadDashboard } from './features/officer-portal/OfficerWorkloadDashboard'
-import {
-  CitizenLoginPage,
-  CitizenRegisterPage,
-  EmailConfirmPage,
-  ForgotPasswordPage,
-} from './features/public/AuthPages'
-import {
-  AccessibilityStatementPage,
-  HelpAndSupportPage,
-  PrivacyPolicyPage,
-  TermsOfUsePage,
-} from './features/public/PolicyAndSupportPages'
-import { PublicTrackPage } from './features/public/PublicTrackPage'
-import { HaldenLandingPage } from './features/public/HaldenLandingPage'
-import { ServicesDirectoryPage } from './features/public/ServicesDirectoryPage'
+import { resumePendingTour, startApprovedTour } from './features/ai-support/tourEngine'
+
+const AdminDashboardPage = lazy(() =>
+  import('./features/admin/AdminDashboardPage').then((m) => ({ default: m.AdminDashboardPage })),
+)
+const AdminLoginPage = lazy(() =>
+  import('./features/admin/AdminLoginPage').then((m) => ({ default: m.AdminLoginPage })),
+)
+const CitizenSupportCompanion = lazy(() =>
+  import('./features/ai-support/CitizenSupportCompanion').then((m) => ({
+    default: m.CitizenSupportCompanion,
+  })),
+)
+const CitizenAssistantPage = lazy(() =>
+  import('./features/citizen-portal/CitizenAssistantPage').then((m) => ({
+    default: m.CitizenAssistantPage,
+  })),
+)
+const CitizenMapPage = lazy(() =>
+  import('./features/citizen-portal/CitizenMapPage').then((m) => ({ default: m.CitizenMapPage })),
+)
+const CitizenPortal = lazy(() =>
+  import('./features/citizen-portal/CitizenPortal').then((m) => ({ default: m.CitizenPortal })),
+)
+const CitizenSettingsPage = lazy(() =>
+  import('./features/citizen-portal/CitizenSettingsPage').then((m) => ({
+    default: m.CitizenSettingsPage,
+  })),
+)
+const AuditComparisonPanel = lazy(() =>
+  import('./features/officer-portal/AuditComparisonPanel').then((m) => ({
+    default: m.AuditComparisonPanel,
+  })),
+)
+const DepartmentPerformanceDashboard = lazy(() =>
+  import('./features/officer-portal/DepartmentPerformanceDashboard').then((m) => ({
+    default: m.DepartmentPerformanceDashboard,
+  })),
+)
+const DepartmentScorecardsPage = lazy(() =>
+  import('./features/officer-portal/DepartmentScorecardsPage').then((m) => ({
+    default: m.DepartmentScorecardsPage,
+  })),
+)
+const OfficerCorrectionQueuePage = lazy(() =>
+  import('./features/officer-portal/OfficerCorrectionQueuePage').then((m) => ({
+    default: m.OfficerCorrectionQueuePage,
+  })),
+)
+const OfficerMapPage = lazy(() =>
+  import('./features/officer-portal/OfficerMapPage').then((m) => ({ default: m.OfficerMapPage })),
+)
+const OfficerPivotReportPage = lazy(() =>
+  import('./features/officer-portal/OfficerPivotReportPage').then((m) => ({
+    default: m.OfficerPivotReportPage,
+  })),
+)
+const OfficerPriorityQueuePage = lazy(() =>
+  import('./features/officer-portal/OfficerPriorityQueuePage').then((m) => ({
+    default: m.OfficerPriorityQueuePage,
+  })),
+)
+const OfficerProfileSettingsPage = lazy(() =>
+  import('./features/officer-portal/OfficerProfileSettingsPage').then((m) => ({
+    default: m.OfficerProfileSettingsPage,
+  })),
+)
+const OfficerTrendsPage = lazy(() =>
+  import('./features/officer-portal/OfficerTrendsPage').then((m) => ({
+    default: m.OfficerTrendsPage,
+  })),
+)
+const OfficerWorkQueuePage = lazy(() =>
+  import('./features/officer-portal/OfficerWorkQueuePage').then((m) => ({
+    default: m.OfficerWorkQueuePage,
+  })),
+)
+const OfficerWorkloadCalendar = lazy(() =>
+  import('./features/officer-portal/OfficerWorkloadCalendar').then((m) => ({
+    default: m.OfficerWorkloadCalendar,
+  })),
+)
+const OfficerWorkloadDashboard = lazy(() =>
+  import('./features/officer-portal/OfficerWorkloadDashboard').then((m) => ({
+    default: m.OfficerWorkloadDashboard,
+  })),
+)
+const CitizenLoginPage = lazy(() =>
+  import('./features/public/AuthPages').then((m) => ({ default: m.CitizenLoginPage })),
+)
+const CitizenRegisterPage = lazy(() =>
+  import('./features/public/AuthPages').then((m) => ({ default: m.CitizenRegisterPage })),
+)
+const EmailConfirmPage = lazy(() =>
+  import('./features/public/AuthPages').then((m) => ({ default: m.EmailConfirmPage })),
+)
+const ForgotPasswordPage = lazy(() =>
+  import('./features/public/AuthPages').then((m) => ({ default: m.ForgotPasswordPage })),
+)
+const AccessibilityStatementPage = lazy(() =>
+  import('./features/public/PolicyAndSupportPages').then((m) => ({
+    default: m.AccessibilityStatementPage,
+  })),
+)
+const HelpAndSupportPage = lazy(() =>
+  import('./features/public/PolicyAndSupportPages').then((m) => ({
+    default: m.HelpAndSupportPage,
+  })),
+)
+const PrivacyPolicyPage = lazy(() =>
+  import('./features/public/PolicyAndSupportPages').then((m) => ({
+    default: m.PrivacyPolicyPage,
+  })),
+)
+const TermsOfUsePage = lazy(() =>
+  import('./features/public/PolicyAndSupportPages').then((m) => ({ default: m.TermsOfUsePage })),
+)
+const PublicTrackPage = lazy(() =>
+  import('./features/public/PublicTrackPage').then((m) => ({ default: m.PublicTrackPage })),
+)
+const HaldenLandingPage = lazy(() =>
+  import('./features/public/HaldenLandingPage').then((m) => ({ default: m.HaldenLandingPage })),
+)
+const ServicesDirectoryPage = lazy(() =>
+  import('./features/public/ServicesDirectoryPage').then((m) => ({
+    default: m.ServicesDirectoryPage,
+  })),
+)
+
+const RouteLoadingFallback = () => (
+  <div
+    role="status"
+    aria-live="polite"
+    className="min-h-screen flex items-center justify-center bg-[#f5f6f8] text-sm text-[#7b7f8a]"
+  >
+    Loading...
+  </div>
+)
 
 export function App() {
   const pathname = typeof window !== 'undefined' ? window.location.pathname : '/'
@@ -155,13 +258,15 @@ export function App() {
 
   return (
     <>
-      {renderPage()}
+      <Suspense fallback={<RouteLoadingFallback />}>{renderPage()}</Suspense>
       {showCitizenCompanion && (
-        <CitizenSupportCompanion
-          onStartTour={(tourId, lang) => {
-            void startApprovedTour(tourId, lang, { isAuthenticated: true })
-          }}
-        />
+        <Suspense fallback={null}>
+          <CitizenSupportCompanion
+            onStartTour={(tourId, lang) => {
+              void startApprovedTour(tourId, lang, { isAuthenticated: true })
+            }}
+          />
+        </Suspense>
       )}
     </>
   )

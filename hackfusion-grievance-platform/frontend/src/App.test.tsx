@@ -10,11 +10,11 @@ describe('LokSuno App Entry & Protected Boundary', () => {
     window.history.replaceState({}, '', '/')
   })
 
-  it('renders LokSuno Sky Tear landing page on root route', () => {
+  it('renders LokSuno Sky Tear landing page on root route', async () => {
     window.history.replaceState({}, '', '/')
     render(<App />)
 
-    expect(screen.getByText('LokSuno')).toBeInTheDocument()
+    expect(await screen.findByText('LokSuno', {}, { timeout: 5000 })).toBeInTheDocument()
     expect(screen.getByText('Marathi · Hindi · English Intake')).toBeInTheDocument()
     expect(screen.getByText('Agentic Redressal')).toBeInTheDocument()
     expect(screen.getByText('for Every Citizen')).toBeInTheDocument()
@@ -62,9 +62,12 @@ describe('LokSuno App Entry & Protected Boundary', () => {
 
     render(<App />)
 
-    await waitFor(() => {
-      expect(screen.getByRole('heading', { name: 'LokSuno' })).toBeInTheDocument()
-    })
+    await waitFor(
+      () => {
+        expect(screen.getByRole('heading', { name: 'LokSuno' })).toBeInTheDocument()
+      },
+      { timeout: 5000 },
+    )
     expect(screen.getByText('Citizen Grievance Portal')).toBeInTheDocument()
     expect(
       screen.getByText("We'll send a secure sign-in link to your email. No password needed."),
