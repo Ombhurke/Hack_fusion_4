@@ -1,4 +1,5 @@
 import { type ComponentProps, useCallback, useEffect, useId, useState } from 'react'
+import 'leaflet/dist/leaflet.css'
 import { GeoJSON, MapContainer, Popup, TileLayer } from 'react-leaflet'
 import { ACTIVE_TILE_PROVIDER, DEFAULT_MAP_VIEWPORT } from '../features/location/map-config'
 import { useLocale } from '../i18n/localeContextState'

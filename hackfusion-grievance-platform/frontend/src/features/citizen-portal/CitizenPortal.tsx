@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import { AccessibilityProvider } from '../../accessibility/AccessibilityContext'
 import { CitizenAuthPanel } from '../../components/CitizenAuthPanel'
 import { LocaleProvider } from '../../i18n/LocaleContext'
@@ -35,8 +35,11 @@ import type {
 import { DashboardScreen } from './DashboardScreen'
 import { GrievanceDetailScreen } from './GrievanceDetailScreen'
 import { MyGrievancesScreen } from './MyGrievancesScreen'
-import { NewGrievanceScreen } from './NewGrievanceScreen'
 import { ProfileScreen } from './ProfileScreen'
+
+const NewGrievanceScreen = lazy(() =>
+  import('./NewGrievanceScreen').then((m) => ({ default: m.NewGrievanceScreen })),
+)
 
 function detectAuthCallbackInWindow(): boolean {
   if (typeof window === 'undefined') return false
@@ -441,15 +444,23 @@ const CitizenPortalContent: React.FC<PortalBridgeCallbacks> = ({
         routeAnnouncement={routeAnnouncement}
         routeChangeCount={routeChangeCount}
       >
-        <ProfileScreen
-          profile={profile}
-          isFirstTimeSetup={true}
-          onSaved={(updated) => {
-            setProfile(updated)
-            applyProfilePreference(updated.preferred_language)
-            navigateTo('dashboard')
-          }}
-        />
+        <Suspense
+          fallback={
+            <div className="rounded-xl border border-slate-200 bg-white p-8 text-sm text-slate-600 shadow-xs">
+              {t('portal.loadingAccount')}
+            </div>
+          }
+        >
+          <ProfileScreen
+            profile={profile}
+            isFirstTimeSetup={true}
+            onSaved={(updated) => {
+              setProfile(updated)
+              applyProfilePreference(updated.preferred_language)
+              navigateTo('dashboard')
+            }}
+          />
+        </Suspense>
       </PortalLayout>
     )
   }
@@ -568,7 +579,15 @@ const CitizenPortalContent: React.FC<PortalBridgeCallbacks> = ({
       }}
       onSignOut={() => void handleSignOut()}
     >
-      {renderMain()}
+      <Suspense
+        fallback={
+          <div className="rounded-xl border border-slate-200 bg-white p-8 text-sm text-slate-600 shadow-xs">
+            {t('portal.loadingAccount')}
+          </div>
+        }
+      >
+        {renderMain()}
+      </Suspense>
     </PortalLayout>
   )
 }

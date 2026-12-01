@@ -1,39 +1,133 @@
-import { AdminDashboardPage } from './features/admin/AdminDashboardPage'
-import { AdminLoginPage } from './features/admin/AdminLoginPage'
-import { CitizenAssistantPage } from './features/citizen-portal/CitizenAssistantPage'
-import { CitizenMapPage } from './features/citizen-portal/CitizenMapPage'
+import { lazy, Suspense, type ComponentType } from 'react'
 import { CitizenPortal } from './features/citizen-portal/CitizenPortal'
-import { CitizenSettingsPage } from './features/citizen-portal/CitizenSettingsPage'
-import { AuditComparisonPanel } from './features/officer-portal/AuditComparisonPanel'
-import { DepartmentPerformanceDashboard } from './features/officer-portal/DepartmentPerformanceDashboard'
-import { DepartmentScorecardsPage } from './features/officer-portal/DepartmentScorecardsPage'
-import { OfficerCorrectionQueuePage } from './features/officer-portal/OfficerCorrectionQueuePage'
-import { OfficerMapPage } from './features/officer-portal/OfficerMapPage'
-import { OfficerPivotReportPage } from './features/officer-portal/OfficerPivotReportPage'
-import { OfficerPriorityQueuePage } from './features/officer-portal/OfficerPriorityQueuePage'
-import { OfficerProfileSettingsPage } from './features/officer-portal/OfficerProfileSettingsPage'
-import { OfficerTrendsPage } from './features/officer-portal/OfficerTrendsPage'
-import { OfficerWorkQueuePage } from './features/officer-portal/OfficerWorkQueuePage'
-import { OfficerWorkloadCalendar } from './features/officer-portal/OfficerWorkloadCalendar'
-import { OfficerWorkloadDashboard } from './features/officer-portal/OfficerWorkloadDashboard'
-import {
-  CitizenLoginPage,
-  CitizenRegisterPage,
-  EmailConfirmPage,
-  ForgotPasswordPage,
-} from './features/public/AuthPages'
-import {
-  AccessibilityStatementPage,
-  HelpAndSupportPage,
-  PrivacyPolicyPage,
-  TermsOfUsePage,
-} from './features/public/PolicyAndSupportPages'
-import { PublicTrackPage } from './features/public/PublicTrackPage'
-import { ServicesDirectoryPage } from './features/public/ServicesDirectoryPage'
 
-export function App() {
-  const pathname = typeof window !== 'undefined' ? window.location.pathname : '/'
+function lazyNamed<P extends object>(
+  loader: () => Promise<Record<string, unknown>>,
+  exportName: string,
+) {
+  return lazy(() =>
+    loader().then((mod) => ({
+      default: mod[exportName] as ComponentType<P>,
+    })),
+  )
+}
 
+const AdminDashboardPage = lazyNamed(
+  () => import('./features/admin/AdminDashboardPage'),
+  'AdminDashboardPage',
+)
+const AdminLoginPage = lazyNamed(
+  () => import('./features/admin/AdminLoginPage'),
+  'AdminLoginPage',
+)
+const CitizenAssistantPage = lazyNamed<{ initialVoiceMode?: boolean }>(
+  () => import('./features/citizen-portal/CitizenAssistantPage'),
+  'CitizenAssistantPage',
+)
+const CitizenMapPage = lazyNamed(
+  () => import('./features/citizen-portal/CitizenMapPage'),
+  'CitizenMapPage',
+)
+const CitizenSettingsPage = lazyNamed(
+  () => import('./features/citizen-portal/CitizenSettingsPage'),
+  'CitizenSettingsPage',
+)
+const AuditComparisonPanel = lazyNamed(
+  () => import('./features/officer-portal/AuditComparisonPanel'),
+  'AuditComparisonPanel',
+)
+const DepartmentPerformanceDashboard = lazyNamed(
+  () => import('./features/officer-portal/DepartmentPerformanceDashboard'),
+  'DepartmentPerformanceDashboard',
+)
+const DepartmentScorecardsPage = lazyNamed(
+  () => import('./features/officer-portal/DepartmentScorecardsPage'),
+  'DepartmentScorecardsPage',
+)
+const OfficerCorrectionQueuePage = lazyNamed(
+  () => import('./features/officer-portal/OfficerCorrectionQueuePage'),
+  'OfficerCorrectionQueuePage',
+)
+const OfficerMapPage = lazyNamed(
+  () => import('./features/officer-portal/OfficerMapPage'),
+  'OfficerMapPage',
+)
+const OfficerPivotReportPage = lazyNamed(
+  () => import('./features/officer-portal/OfficerPivotReportPage'),
+  'OfficerPivotReportPage',
+)
+const OfficerPriorityQueuePage = lazyNamed(
+  () => import('./features/officer-portal/OfficerPriorityQueuePage'),
+  'OfficerPriorityQueuePage',
+)
+const OfficerProfileSettingsPage = lazyNamed<{ mode: 'profile' | 'settings' }>(
+  () => import('./features/officer-portal/OfficerProfileSettingsPage'),
+  'OfficerProfileSettingsPage',
+)
+const OfficerTrendsPage = lazyNamed(
+  () => import('./features/officer-portal/OfficerTrendsPage'),
+  'OfficerTrendsPage',
+)
+const OfficerWorkQueuePage = lazyNamed(
+  () => import('./features/officer-portal/OfficerWorkQueuePage'),
+  'OfficerWorkQueuePage',
+)
+const OfficerWorkloadCalendar = lazyNamed(
+  () => import('./features/officer-portal/OfficerWorkloadCalendar'),
+  'OfficerWorkloadCalendar',
+)
+const OfficerWorkloadDashboard = lazyNamed(
+  () => import('./features/officer-portal/OfficerWorkloadDashboard'),
+  'OfficerWorkloadDashboard',
+)
+const CitizenLoginPage = lazyNamed(
+  () => import('./features/public/AuthPages'),
+  'CitizenLoginPage',
+)
+const CitizenRegisterPage = lazyNamed(
+  () => import('./features/public/AuthPages'),
+  'CitizenRegisterPage',
+)
+const EmailConfirmPage = lazyNamed(
+  () => import('./features/public/AuthPages'),
+  'EmailConfirmPage',
+)
+const ForgotPasswordPage = lazyNamed(
+  () => import('./features/public/AuthPages'),
+  'ForgotPasswordPage',
+)
+const AccessibilityStatementPage = lazyNamed(
+  () => import('./features/public/PolicyAndSupportPages'),
+  'AccessibilityStatementPage',
+)
+const HelpAndSupportPage = lazyNamed(
+  () => import('./features/public/PolicyAndSupportPages'),
+  'HelpAndSupportPage',
+)
+const PrivacyPolicyPage = lazyNamed(
+  () => import('./features/public/PolicyAndSupportPages'),
+  'PrivacyPolicyPage',
+)
+const TermsOfUsePage = lazyNamed(
+  () => import('./features/public/PolicyAndSupportPages'),
+  'TermsOfUsePage',
+)
+const PublicTrackPage = lazyNamed(
+  () => import('./features/public/PublicTrackPage'),
+  'PublicTrackPage',
+)
+const ServicesDirectoryPage = lazyNamed<{ slug?: string }>(
+  () => import('./features/public/ServicesDirectoryPage'),
+  'ServicesDirectoryPage',
+)
+
+const RouteFallback = () => (
+  <div className="flex min-h-screen items-center justify-center bg-slate-50 text-sm text-slate-500">
+    Loading...
+  </div>
+)
+
+function renderLazyRoute(pathname: string) {
   // Admin Portal
   if (pathname.startsWith('/admin/login')) {
     return <AdminLoginPage />
@@ -133,6 +227,17 @@ export function App() {
   }
   if (pathname.startsWith('/officer')) {
     return <OfficerWorkQueuePage />
+  }
+
+  return null
+}
+
+export function App() {
+  const pathname = typeof window !== 'undefined' ? window.location.pathname : '/'
+  const lazyElement = renderLazyRoute(pathname)
+
+  if (lazyElement) {
+    return <Suspense fallback={<RouteFallback />}>{lazyElement}</Suspense>
   }
 
   return <CitizenPortal />
