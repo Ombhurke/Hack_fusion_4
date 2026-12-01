@@ -89,12 +89,57 @@ class SupportSessionResponse(StrictSupportModel):
     messages: list[SupportMessageRecord] = Field(default_factory=list)
 
 
+class ObservedElementRect(StrictSupportModel):
+    x: int = 0
+    y: int = 0
+    width: int = 0
+    height: int = 0
+
+
+class ObservedElementPayload(StrictSupportModel):
+    """Privacy-safe semantic & geometric summary of a visible UI element."""
+
+    element_id: str = Field(..., min_length=1, max_length=100)
+    label: str = Field(..., min_length=1, max_length=100)
+    element_type: str = Field(..., min_length=1, max_length=32)
+    enabled: bool = True
+    visible: bool = True
+    position_region: str = Field(default="center", max_length=32)
+    rect: ObservedElementRect = Field(default_factory=ObservedElementRect)
+    tone_hint: str = Field(default="neutral", max_length=16)
+    validation_state: Literal["empty", "valid", "invalid", "none"] = "none"
+    nearby_heading: str = Field(default="", max_length=100)
+    purpose: str = Field(default="", max_length=240)
+    expected_outcome: str = Field(default="", max_length=240)
+
+
+class SafeViewportPayload(StrictSupportModel):
+    width: int = Field(default=1280, ge=200, le=6000)
+    height: int = Field(default=800, ge=200, le=6000)
+    is_mobile: bool = False
+
+
+class SafePageObservationPayload(StrictSupportModel):
+    """Privacy-safe live page state captured by the browser observer."""
+
+    revision: int = Field(default=1, ge=0)
+    route: str = Field(default="/", min_length=1, max_length=160)
+    page_title: str = Field(default="LokSuno", min_length=1, max_length=120)
+    viewport: SafeViewportPayload = Field(default_factory=SafeViewportPayload)
+    open_dialogs: list[str] = Field(default_factory=list, max_length=10)
+    open_menus: list[str] = Field(default_factory=list, max_length=10)
+    workflow_stage: str = Field(default="citizen_dashboard", max_length=64)
+    validation_messages: list[str] = Field(default_factory=list, max_length=10)
+    elements: list[ObservedElementPayload] = Field(default_factory=list, max_length=60)
+
+
 class SendSupportMessageRequest(StrictSupportModel):
     """Citizen message payload (bounded at 4,000 characters)."""
 
     content: str = Field(..., min_length=1, max_length=4000)
     language_hint: SupportedLocale | None = None
     page_context: PageContext | None = None
+    page_observation: SafePageObservationPayload | None = None
 
     @field_validator("content")
     @classmethod
@@ -128,6 +173,72 @@ class GuideInstruction(StrictSupportModel):
     language: SupportedLocale = "en"
 
 
+GuidanceStatus = Literal[
+    "IDLE",
+    "OBSERVING",
+    "PLANNING",
+    "GUIDING",
+    "WAITING_FOR_USER",
+    "VERIFYING",
+    "REPLANNING",
+    "PAUSED",
+    "COMPLETED",
+    "BLOCKED",
+    "CANCELLED",
+]
+
+
+class DynamicGuideAction(StrictSupportModel):
+    """Typed, validated dynamic UI guidance action (never arbitrary CSS/JS)."""
+
+    action: Literal[
+        "highlight_element",
+        "scroll_to_element",
+        "navigate",
+        "wait_for_user",
+        "clarify",
+        "clear_highlight",
+        "stop",
+        "complete",
+    ]
+    target_id: str | None = Field(default=None, max_length=100)
+    route: str | None = Field(default=None, max_length=160)
+    explanation: str = Field(..., min_length=1, max_length=600)
+    expected_outcome: str | None = Field(default=None, max_length=240)
+    language: SupportedLocale = "en"
+    candidate_targets: list[str] = Field(default_factory=list, max_length=6)
+
+
+class GuidanceSessionState(StrictSupportModel):
+    """Stateful multi-turn guidance session persisted on ConversationState."""
+
+    status: GuidanceStatus = "IDLE"
+    goal: str | None = Field(default=None, max_length=300)
+    current_route: str = Field(default="/", max_length=160)
+    page_state_revision: int = Field(default=0, ge=0)
+    highlighted_target: str | None = Field(default=None, max_length=100)
+    recommended_action: str | None = Field(default=None, max_length=240)
+    expected_outcome: str | None = Field(default=None, max_length=240)
+    observed_actions: list[str] = Field(default_factory=list, max_length=20)
+    completed_milestones: list[str] = Field(default_factory=list, max_length=20)
+    retry_count: int = Field(default=0, ge=0, le=5)
+
+
+class GuidanceObserveRequest(StrictSupportModel):
+    page_observation: SafePageObservationPayload
+    user_action_hint: str | None = Field(default=None, max_length=120)
+
+
+class GuidanceObserveResponse(StrictSupportModel):
+    guidance_state: GuidanceSessionState
+    dynamic_guide_action: DynamicGuideAction | None = None
+    replan_needed: bool = False
+
+
+class GuidanceControlRequest(StrictSupportModel):
+    action: Literal["pause", "resume", "cancel", "clear"]
+
+
 class SupportMessageResponse(StrictSupportModel):
     """Structured response returned by POST /ai/support/sessions/{session_id}/messages."""
 
@@ -142,6 +253,8 @@ class SupportMessageResponse(StrictSupportModel):
     suggested_actions: list[SuggestedAction] = Field(default_factory=list)
     tool_executions: list[ToolExecutionSummary] = Field(default_factory=list)
     guide_instruction: GuideInstruction | None = None
+    dynamic_guide_action: DynamicGuideAction | None = None
+    guidance_state: GuidanceSessionState | None = None
     emergency_bypass_triggered: bool = False
     handoff_recommended: bool = False
     provider_used: str | None = None
@@ -176,6 +289,7 @@ class ConversationState(StrictSupportModel):
     clarification_attempts: int = Field(default=0, ge=0, le=5)
     preferred_language: SupportedLocale = "en"
     active_grievance_ref: str | None = Field(default=None, max_length=32)
+    guidance_state: GuidanceSessionState = Field(default_factory=GuidanceSessionState)
 
 
 class ConversationContextWindow(StrictSupportModel):

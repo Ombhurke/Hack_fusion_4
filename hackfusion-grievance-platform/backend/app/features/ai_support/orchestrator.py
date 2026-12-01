@@ -36,6 +36,8 @@ from app.features.ai_support.provider import (
 )
 from app.features.ai_support.schemas import (
     CitationItem,
+    DynamicGuideAction,
+    GuidanceSessionState,
     GuideInstruction,
     SendSupportMessageRequest,
     SuggestedAction,
@@ -258,8 +260,21 @@ class CitizenSupportOrchestrator:
             if redact_cloud
             else context_window.messages
         )
+        sys_prompt = build_system_prompt(locale)
+        if payload.page_observation is not None:
+            obs = payload.page_observation
+            el_summary = "; ".join(
+                f"{e.element_id}({e.element_type},{e.position_region},{e.tone_hint},"
+                f"{'enabled' if e.enabled else 'disabled'}):{e.label}"
+                for e in obs.elements[:25]
+            )
+            sys_prompt = (
+                f"{sys_prompt} Live page: route={obs.route}, stage={obs.workflow_stage}, "
+                f"dialogs={obs.open_dialogs}, visible_elements=[{el_summary}]."
+            )
+
         llm_request = SupportLLMRequest(
-            system_prompt=build_system_prompt(locale),
+            system_prompt=sys_prompt,
             user_message=outbound_user_message,
             context_messages=outbound_context,
             preferred_language=locale,
@@ -357,6 +372,8 @@ class CitizenSupportOrchestrator:
             citizen=citizen,
             preferred_language=llm_response.language,
             trace_id=trace_id,
+            page_observation=payload.page_observation,
+            guidance_state=session.conversation_state.guidance_state,
         )
 
         for proposed in llm_response.proposed_tool_calls[: self._settings.max_tool_calls_per_turn]:
@@ -474,12 +491,50 @@ class CitizenSupportOrchestrator:
                 if isinstance(ref, str):
                     active_ref = ref
 
+        dynamic_guide_action: DynamicGuideAction | None = None
+        next_guidance_state = session.conversation_state.guidance_state
+        for output in tool_outputs:
+            raw_act = output.get("dynamic_guide_action")
+            if isinstance(raw_act, dict):
+                dynamic_guide_action = DynamicGuideAction.model_validate(raw_act)
+                if dynamic_guide_action.action == "stop":
+                    next_guidance_state = next_guidance_state.model_copy(
+                        update={"status": "CANCELLED", "highlighted_target": None}
+                    )
+                elif dynamic_guide_action.action == "clear_highlight":
+                    next_guidance_state = next_guidance_state.model_copy(
+                        update={"status": "OBSERVING", "highlighted_target": None}
+                    )
+                else:
+                    next_guidance_state = GuidanceSessionState(
+                        status="WAITING_FOR_USER"
+                        if dynamic_guide_action.action == "wait_for_user"
+                        else "GUIDING",
+                        goal=payload.content[:300],
+                        current_route=(
+                            payload.page_observation.route
+                            if payload.page_observation
+                            else next_guidance_state.current_route
+                        ),
+                        page_state_revision=(
+                            payload.page_observation.revision
+                            if payload.page_observation
+                            else next_guidance_state.page_state_revision
+                        ),
+                        highlighted_target=dynamic_guide_action.target_id,
+                        recommended_action=dynamic_guide_action.action,
+                        expected_outcome=dynamic_guide_action.expected_outcome,
+                        observed_actions=next_guidance_state.observed_actions,
+                        completed_milestones=next_guidance_state.completed_milestones,
+                    )
+
         next_state = self._memory.update_state(
             session.conversation_state,
             intent=intent_def.intent_id,
             clarification_needed=llm_response.clarification_needed,
             language=llm_response.language,
             active_grievance_ref=active_ref,
+            guidance_state=next_guidance_state,
         )
         self._sessions.append_turn_messages(
             session,
@@ -529,6 +584,8 @@ class CitizenSupportOrchestrator:
             suggested_actions=deduped_actions,
             tool_executions=tool_summaries,
             guide_instruction=guide_instruction,
+            dynamic_guide_action=dynamic_guide_action,
+            guidance_state=next_guidance_state,
             emergency_bypass_triggered=False,
             handoff_recommended=llm_response.handoff_recommended,
             provider_used=provider_used,

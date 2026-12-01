@@ -64,6 +64,48 @@ export interface GuideInstruction {
   language: SupportedLocale
 }
 
+export interface DynamicGuideAction {
+  action:
+    | 'highlight_element'
+    | 'scroll_to_element'
+    | 'navigate'
+    | 'wait_for_user'
+    | 'clarify'
+    | 'clear_highlight'
+    | 'stop'
+    | 'complete'
+  target_id?: string | null
+  route?: string | null
+  explanation: string
+  expected_outcome?: string | null
+  language: SupportedLocale
+  candidate_targets: string[]
+}
+
+export interface GuidanceSessionState {
+  status:
+    | 'IDLE'
+    | 'OBSERVING'
+    | 'PLANNING'
+    | 'GUIDING'
+    | 'WAITING_FOR_USER'
+    | 'VERIFYING'
+    | 'REPLANNING'
+    | 'PAUSED'
+    | 'COMPLETED'
+    | 'BLOCKED'
+    | 'CANCELLED'
+  goal?: string | null
+  current_route: string
+  page_state_revision: number
+  highlighted_target?: string | null
+  recommended_action?: string | null
+  expected_outcome?: string | null
+  observed_actions: string[]
+  completed_milestones: string[]
+  retry_count: number
+}
+
 export interface SupportMessageResponse {
   message_id: string
   session_id: string
@@ -76,6 +118,8 @@ export interface SupportMessageResponse {
   suggested_actions: SuggestedAction[]
   tool_executions: ToolExecutionSummary[]
   guide_instruction?: GuideInstruction | null
+  dynamic_guide_action?: DynamicGuideAction | null
+  guidance_state?: GuidanceSessionState | null
   emergency_bypass_triggered: boolean
   handoff_recommended: boolean
   provider_used?: string | null

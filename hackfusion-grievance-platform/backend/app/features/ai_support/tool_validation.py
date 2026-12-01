@@ -10,7 +10,12 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from app.core.auth import AuthenticatedCitizen
 from app.features.ai_support.errors import SupportErrorCode, SupportRuntimeError
-from app.features.ai_support.schemas import SuggestedAction, SupportedLocale
+from app.features.ai_support.schemas import (
+    GuidanceSessionState,
+    SafePageObservationPayload,
+    SuggestedAction,
+    SupportedLocale,
+)
 
 # Server-side allowlisted navigation registry (A00 Section 3 / Correction 4).
 # Models may only select a topic_id; target_route is resolved deterministically here.
@@ -139,6 +144,8 @@ class ToolExecutionContext:
     citizen: AuthenticatedCitizen | None
     preferred_language: SupportedLocale
     trace_id: str
+    page_observation: SafePageObservationPayload | None = None
+    guidance_state: GuidanceSessionState | None = None
 
     @property
     def is_authenticated(self) -> bool:
@@ -149,6 +156,61 @@ class StrictToolModel(BaseModel):
     """Base tool argument schema forbidding extra/unexpected model-supplied fields."""
 
     model_config = ConfigDict(extra="forbid")
+
+
+class GetCurrentPageInput(StrictToolModel):
+    pass
+
+
+class GetPageElementsInput(StrictToolModel):
+    element_type: str | None = Field(default=None, max_length=32)
+    enabled_only: bool = False
+
+
+class SearchApplicationInput(StrictToolModel):
+    query: str = Field(..., min_length=2, max_length=200)
+
+
+class FindElementInput(StrictToolModel):
+    query: str = Field(..., min_length=2, max_length=200)
+    element_type: str | None = Field(default=None, max_length=32)
+    position_region: str | None = Field(default=None, max_length=32)
+    tone_hint: str | None = Field(default=None, max_length=16)
+    enabled_only: bool = False
+
+
+class InspectElementInput(StrictToolModel):
+    element_id: str = Field(..., min_length=1, max_length=100)
+
+
+class HighlightElementInput(StrictToolModel):
+    element_id: str = Field(..., min_length=1, max_length=100)
+    explanation: str = Field(..., min_length=3, max_length=500)
+    expected_outcome: str | None = Field(default=None, max_length=240)
+    locale: SupportedLocale = "en"
+
+
+class ScrollToElementInput(StrictToolModel):
+    element_id: str = Field(..., min_length=1, max_length=100)
+
+
+class GetWorkflowStateInput(StrictToolModel):
+    pass
+
+
+class WaitForUserActionInput(StrictToolModel):
+    element_id: str = Field(..., min_length=1, max_length=100)
+    expected_outcome: str = Field(..., min_length=3, max_length=240)
+    explanation: str = Field(..., min_length=3, max_length=500)
+    locale: SupportedLocale = "en"
+
+
+class ClearHighlightInput(StrictToolModel):
+    pass
+
+
+class StopGuidanceInput(StrictToolModel):
+    reason: str | None = Field(default=None, max_length=200)
 
 
 class KnowledgeSearchInput(StrictToolModel):

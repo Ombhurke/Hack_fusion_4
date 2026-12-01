@@ -202,6 +202,35 @@ def load_approved_loksuno_knowledge() -> list[KnowledgeDocument]:
                 "portal and not an emergency dispatch service."
             ),
         ),
+        KnowledgeDocument(
+            doc_id="catalogue-application-features",
+            title="LokSuno Application Features & Navigation Capabilities",
+            source_type="navigation",
+            authority_rank=100,
+            locale="en",
+            version="2.0",
+            source_uri="/",
+            content=(
+                "LokSuno citizen features: "
+                "1) Dashboard (/, target citizen.nav.dashboard): overview & quick entry. "
+                "2) New Grievance (/?view=new_grievance, target citizen.nav.new_grievance): "
+                "requires sign-in; submit complaint with category, location, and up to 5 evidence "
+                "files (target citizen.upload_evidence, citizen.submit_grievance). "
+                "3) My Grievances (/?view=my_grievances, target citizen.nav.my_grievances): "
+                "requires sign-in; filter grievances, view status history, download PDF receipt "
+                "(target citizen.download_receipt), and submit resolution feedback or dispute. "
+                "4) Public Track (/track, target citizen.track_reference_input, "
+                "citizen.track_submit): public status lookup without sign-in. "
+                "5) Profile (/?view=profile, target citizen.nav.profile): "
+                "edit display name & language. "
+                "6) Map View (/citizen/map, target citizen.nav.citizen_map): civic map layers. "
+                "7) Settings & Privacy (/citizen/settings, target citizen.nav.settings): "
+                "notification preferences, consent, and accessibility (/accessibility). "
+                "8) Language Selector (target citizen.language_selector): "
+                "switch English/Hindi/Marathi. "
+                "9) Emergency Call 112 (target citizen.emergency_112): direct device dialler."
+            ),
+        ),
     ]
 
 

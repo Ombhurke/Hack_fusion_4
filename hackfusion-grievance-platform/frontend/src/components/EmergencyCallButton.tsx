@@ -32,6 +32,7 @@ export const EmergencyCallButton: React.FC<EmergencyCallButtonProps> = ({
   return (
     <a
       href="tel:112"
+      data-support-target="citizen.emergency_112"
       className={`inline-flex items-center justify-center gap-1.5 rounded-md font-semibold transition-colors ${toneClasses} ${sizeClasses} ${
         fullWidth ? 'w-full' : ''
       } ${className}`}

@@ -1,4 +1,7 @@
+import type { SafePageObservation } from './pageObserver'
 import type {
+  DynamicGuideAction,
+  GuidanceSessionState,
   HandoffTicketResponse,
   PageContext,
   SupportedLocale,
@@ -68,6 +71,7 @@ export async function sendSupportMessage(
   pageContext: PageContext,
   authToken?: string | null,
   anonToken?: string | null,
+  pageObservation?: SafePageObservation | null,
 ): Promise<SupportMessageResponse> {
   const res = await fetch(`${API_BASE}/api/v1/ai/support/sessions/${sessionId}/messages`, {
     method: 'POST',
@@ -76,9 +80,48 @@ export async function sendSupportMessage(
       content,
       language_hint: languageHint,
       page_context: pageContext,
+      ...(pageObservation ? { page_observation: pageObservation } : {}),
     }),
   })
   return parseJsonOrThrow<SupportMessageResponse>(res)
+}
+
+export async function observeGuidanceProgress(
+  sessionId: string,
+  pageObservation: SafePageObservation,
+  authToken?: string | null,
+  anonToken?: string | null,
+): Promise<{
+  guidance_state: GuidanceSessionState
+  dynamic_guide_action?: DynamicGuideAction | null
+  replan_needed: boolean
+}> {
+  const res = await fetch(
+    `${API_BASE}/api/v1/ai/support/sessions/${sessionId}/guidance/observe`,
+    {
+      method: 'POST',
+      headers: buildHeaders(authToken, anonToken),
+      body: JSON.stringify({ page_observation: pageObservation }),
+    },
+  )
+  return parseJsonOrThrow(res)
+}
+
+export async function controlGuidanceSession(
+  sessionId: string,
+  action: 'pause' | 'resume' | 'cancel' | 'clear',
+  authToken?: string | null,
+  anonToken?: string | null,
+): Promise<GuidanceSessionState> {
+  const res = await fetch(
+    `${API_BASE}/api/v1/ai/support/sessions/${sessionId}/guidance/control`,
+    {
+      method: 'POST',
+      headers: buildHeaders(authToken, anonToken),
+      body: JSON.stringify({ action }),
+    },
+  )
+  return parseJsonOrThrow<GuidanceSessionState>(res)
 }
 
 export async function requestHumanHandoff(

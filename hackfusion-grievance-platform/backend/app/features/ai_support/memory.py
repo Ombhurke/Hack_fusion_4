@@ -7,6 +7,7 @@ import re
 from app.features.ai_support.schemas import (
     ConversationContextWindow,
     ConversationState,
+    GuidanceSessionState,
     SupportedLocale,
     SupportMessageRecord,
 )
@@ -77,6 +78,7 @@ class BoundedMemoryManager:
         clarification_needed: bool,
         language: SupportedLocale,
         active_grievance_ref: str | None = None,
+        guidance_state: GuidanceSessionState | None = None,
     ) -> ConversationState:
         """Return updated bounded non-PII ConversationState."""
         safe_ref = current.active_grievance_ref
@@ -90,4 +92,5 @@ class BoundedMemoryManager:
             clarification_attempts=min(attempts, 5),
             preferred_language=language,
             active_grievance_ref=safe_ref,
+            guidance_state=guidance_state or current.guidance_state,
         )

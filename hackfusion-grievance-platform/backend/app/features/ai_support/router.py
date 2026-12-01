@@ -33,6 +33,7 @@ from app.features.ai_support.errors import (
     SupportRuntimeError,
     build_safe_error_envelope,
 )
+from app.features.ai_support.guidance_planner import evaluate_guidance_progress
 from app.features.ai_support.handoff import (
     CreateCallbackRequest,
     CreateHandoffRequest,
@@ -49,6 +50,10 @@ from app.features.ai_support.orchestrator import CitizenSupportOrchestrator
 from app.features.ai_support.postgres_sessions import PostgresSupportSessionRepository
 from app.features.ai_support.schemas import (
     CreateSupportSessionRequest,
+    GuidanceControlRequest,
+    GuidanceObserveRequest,
+    GuidanceObserveResponse,
+    GuidanceSessionState,
     SendSupportMessageRequest,
     SupportFeedbackRequest,
     SupportFeedbackResponse,
@@ -583,3 +588,96 @@ def record_tour_event(
         safe_dimensions={"event": payload.event, "tour_id": payload.tour_id},
     )
     return {"recorded": True}
+
+
+@router.post(
+    "/sessions/{session_id}/guidance/observe",
+    response_model=GuidanceObserveResponse,
+    summary="Verify live page outcome and advance or replan dynamic guidance (A08)",
+)
+def observe_guidance_progress(
+    session_id: uuid.UUID,
+    payload: GuidanceObserveRequest,
+    citizen: AuthenticatedCitizen | None = Depends(get_optional_citizen),
+    x_support_session_token: str | None = Header(default=None),
+    sessions: SupportSessionManager = Depends(get_support_session_manager),
+) -> GuidanceObserveResponse:
+    trace_id = f"tr_{uuid.uuid4().hex[:16]}"
+    try:
+        rec = sessions.load_owned_session(
+            session_id,
+            citizen=citizen,
+            anon_token=x_support_session_token,
+        )
+    except SupportRuntimeError as exc:
+        raise _raise_http_for_runtime_error(exc, trace_id) from exc
+
+    cur_state = rec.conversation_state.guidance_state
+    if payload.user_action_hint:
+        actions = [*cur_state.observed_actions, payload.user_action_hint][-20:]
+        cur_state = cur_state.model_copy(update={"observed_actions": actions})
+
+    next_state, action, replan = evaluate_guidance_progress(
+        cur_state,
+        payload.page_observation,
+        locale=rec.preferred_language,
+    )
+    updated_conv = rec.conversation_state.model_copy(update={"guidance_state": next_state})
+    sessions.append_turn_messages(
+        rec,
+        new_messages=[],
+        updated_state=updated_conv,
+        preferred_language=rec.preferred_language,
+    )
+    return GuidanceObserveResponse(
+        guidance_state=next_state,
+        dynamic_guide_action=action,
+        replan_needed=replan,
+    )
+
+
+@router.post(
+    "/sessions/{session_id}/guidance/control",
+    response_model=GuidanceSessionState,
+    summary="Pause, resume, clear, or cancel active dynamic guidance (A08)",
+)
+def control_guidance_session(
+    session_id: uuid.UUID,
+    payload: GuidanceControlRequest,
+    citizen: AuthenticatedCitizen | None = Depends(get_optional_citizen),
+    x_support_session_token: str | None = Header(default=None),
+    sessions: SupportSessionManager = Depends(get_support_session_manager),
+) -> GuidanceSessionState:
+    trace_id = f"tr_{uuid.uuid4().hex[:16]}"
+    try:
+        rec = sessions.load_owned_session(
+            session_id,
+            citizen=citizen,
+            anon_token=x_support_session_token,
+        )
+    except SupportRuntimeError as exc:
+        raise _raise_http_for_runtime_error(exc, trace_id) from exc
+
+    cur = rec.conversation_state.guidance_state
+    status_map = {
+        "pause": "PAUSED",
+        "resume": "GUIDING",
+        "cancel": "CANCELLED",
+        "clear": "IDLE",
+    }
+    next_state = cur.model_copy(
+        update={
+            "status": status_map[payload.action],
+            "highlighted_target": None
+            if payload.action in {"cancel", "clear"}
+            else cur.highlighted_target,
+        }
+    )
+    updated_conv = rec.conversation_state.model_copy(update={"guidance_state": next_state})
+    sessions.append_turn_messages(
+        rec,
+        new_messages=[],
+        updated_state=updated_conv,
+        preferred_language=rec.preferred_language,
+    )
+    return next_state

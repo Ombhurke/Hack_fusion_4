@@ -16,24 +16,38 @@ class IntentDefinition:
     allow_clarification: bool = True
 
 
+_DYNAMIC_UI_TOOLS: tuple[str, ...] = (
+    "get_current_page",
+    "get_page_elements",
+    "search_application",
+    "find_element",
+    "inspect_element",
+    "highlight_element",
+    "scroll_to_element",
+    "get_workflow_state",
+    "wait_for_user_action",
+    "clear_highlight",
+    "stop_guidance",
+)
+
 INTENT_REGISTRY: dict[str, IntentDefinition] = {
     "support.general_help": IntentDefinition(
         intent_id="support.general_help",
         description="General questions about LokSuno capabilities and civic grievance support.",
         requires_auth=False,
-        allowed_tools=("knowledge_search", "application_help"),
+        allowed_tools=("knowledge_search", "application_help", *_DYNAMIC_UI_TOOLS),
     ),
     "support.app_navigation": IntentDefinition(
         intent_id="support.app_navigation",
         description="Application usage, page navigation, receipts, and portal settings.",
         requires_auth=False,
-        allowed_tools=("application_help", "knowledge_search"),
+        allowed_tools=("application_help", "knowledge_search", *_DYNAMIC_UI_TOOLS),
     ),
     "support.submission_guidance": IntentDefinition(
         intent_id="support.submission_guidance",
         description="Guidance on how to report a grievance, evidence rules, and drafts.",
         requires_auth=False,
-        allowed_tools=("application_help", "knowledge_search"),
+        allowed_tools=("application_help", "knowledge_search", *_DYNAMIC_UI_TOOLS),
     ),
     "support.personal_grievance_status": IntentDefinition(
         intent_id="support.personal_grievance_status",
@@ -67,13 +81,13 @@ INTENT_REGISTRY: dict[str, IntentDefinition] = {
         intent_id="support.multilingual_assistance",
         description="Switching language or requesting assistance in English, Hindi, or Marathi.",
         requires_auth=False,
-        allowed_tools=("language_selection",),
+        allowed_tools=("language_selection", *_DYNAMIC_UI_TOOLS),
     ),
     "support.voice_assistance": IntentDefinition(
         intent_id="support.voice_assistance",
         description="Voice-mode support interaction and concise audio-friendly responses.",
         requires_auth=False,
-        allowed_tools=("knowledge_search", "application_help"),
+        allowed_tools=("knowledge_search", "application_help", *_DYNAMIC_UI_TOOLS),
     ),
     "support.human_handoff": IntentDefinition(
         intent_id="support.human_handoff",

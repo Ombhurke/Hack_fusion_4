@@ -9,6 +9,10 @@ from dataclasses import dataclass
 from typing import Any
 
 from app.features.ai_support.errors import SupportErrorCode, SupportRuntimeError
+from app.features.ai_support.guidance_planner import (
+    score_and_find_elements,
+    search_application_features,
+)
 from app.features.ai_support.handoff import (
     HandoffTicketRecord,
     HandoffTicketRepository,
@@ -20,18 +24,29 @@ from app.features.ai_support.personal_tools import (
     PersonalGrievanceGateway,
     execute_personal_grievance_query,
 )
-from app.features.ai_support.schemas import ToolExecutionSummary
+from app.features.ai_support.schemas import DynamicGuideAction, ToolExecutionSummary
 from app.features.ai_support.tool_validation import (
     APPROVED_NAVIGATION_REGISTRY,
     ApplicationHelpInput,
     CallbackRequestInput,
+    ClearHighlightInput,
+    FindElementInput,
+    GetCurrentPageInput,
+    GetPageElementsInput,
+    GetWorkflowStateInput,
     GrievanceStatusExplanationInput,
+    HighlightElementInput,
     HumanHandoffInput,
+    InspectElementInput,
     KnowledgeSearchInput,
     LanguageSelectionInput,
     PersonalGrievanceLookupInput,
+    ScrollToElementInput,
+    SearchApplicationInput,
+    StopGuidanceInput,
     StrictToolModel,
     ToolExecutionContext,
+    WaitForUserActionInput,
     resolve_approved_navigation_action,
     validate_tool_arguments,
 )
@@ -600,4 +615,301 @@ def build_default_tool_specs(
             enabled=True,
             handler=_make_callback_handler(h_repo),
         ),
+        "get_current_page": ToolSpec(
+            name="get_current_page",
+            description="Return live observed route, title, workflow stage, and dialogs.",
+            input_schema=GetCurrentPageInput,
+            requires_auth=False,
+            read_only=True,
+            idempotent=True,
+            timeout_seconds=2.0,
+            max_retries=0,
+            enabled=True,
+            handler=_handle_get_current_page,
+        ),
+        "get_page_elements": ToolSpec(
+            name="get_page_elements",
+            description="List visible safe UI elements on the current rendered page.",
+            input_schema=GetPageElementsInput,
+            requires_auth=False,
+            read_only=True,
+            idempotent=True,
+            timeout_seconds=2.0,
+            max_retries=0,
+            enabled=True,
+            handler=_handle_get_page_elements,
+        ),
+        "search_application": ToolSpec(
+            name="search_application",
+            description="Search LokSuno features, routes, and controls across pages.",
+            input_schema=SearchApplicationInput,
+            requires_auth=False,
+            read_only=True,
+            idempotent=True,
+            timeout_seconds=2.0,
+            max_retries=0,
+            enabled=True,
+            handler=_handle_search_application,
+        ),
+        "find_element": ToolSpec(
+            name="find_element",
+            description="Find live page elements by label, purpose, position, tone, or state.",
+            input_schema=FindElementInput,
+            requires_auth=False,
+            read_only=True,
+            idempotent=True,
+            timeout_seconds=2.0,
+            max_retries=0,
+            enabled=True,
+            handler=_handle_find_element,
+        ),
+        "inspect_element": ToolSpec(
+            name="inspect_element",
+            description="Inspect semantic metadata and live state of a specific element_id.",
+            input_schema=InspectElementInput,
+            requires_auth=False,
+            read_only=True,
+            idempotent=True,
+            timeout_seconds=2.0,
+            max_retries=0,
+            enabled=True,
+            handler=_handle_inspect_element,
+        ),
+        "highlight_element": ToolSpec(
+            name="highlight_element",
+            description="Highlight a validated visible element_id with an explanatory tooltip.",
+            input_schema=HighlightElementInput,
+            requires_auth=False,
+            read_only=True,
+            idempotent=True,
+            timeout_seconds=2.0,
+            max_retries=0,
+            enabled=True,
+            handler=_handle_highlight_element,
+        ),
+        "scroll_to_element": ToolSpec(
+            name="scroll_to_element",
+            description="Scroll a validated element_id into view without auto-clicking it.",
+            input_schema=ScrollToElementInput,
+            requires_auth=False,
+            read_only=True,
+            idempotent=True,
+            timeout_seconds=2.0,
+            max_retries=0,
+            enabled=True,
+            handler=_handle_scroll_to_element,
+        ),
+        "get_workflow_state": ToolSpec(
+            name="get_workflow_state",
+            description="Inspect multi-turn guidance session state and completed milestones.",
+            input_schema=GetWorkflowStateInput,
+            requires_auth=False,
+            read_only=True,
+            idempotent=True,
+            timeout_seconds=2.0,
+            max_retries=0,
+            enabled=True,
+            handler=_handle_get_workflow_state,
+        ),
+        "wait_for_user_action": ToolSpec(
+            name="wait_for_user_action",
+            description="Pause guidance and wait for citizen interaction on a highlighted target.",
+            input_schema=WaitForUserActionInput,
+            requires_auth=False,
+            read_only=True,
+            idempotent=True,
+            timeout_seconds=2.0,
+            max_retries=0,
+            enabled=True,
+            handler=_handle_wait_for_user_action,
+        ),
+        "clear_highlight": ToolSpec(
+            name="clear_highlight",
+            description="Clear the active spotlight highlight.",
+            input_schema=ClearHighlightInput,
+            requires_auth=False,
+            read_only=True,
+            idempotent=True,
+            timeout_seconds=2.0,
+            max_retries=0,
+            enabled=True,
+            handler=_handle_clear_highlight,
+        ),
+        "stop_guidance": ToolSpec(
+            name="stop_guidance",
+            description="Stop the active interactive guidance session cleanly.",
+            input_schema=StopGuidanceInput,
+            requires_auth=False,
+            read_only=True,
+            idempotent=True,
+            timeout_seconds=2.0,
+            max_retries=0,
+            enabled=True,
+            handler=_handle_stop_guidance,
+        ),
     }
+
+
+async def _handle_get_current_page(
+    _args: StrictToolModel,
+    ctx: ToolExecutionContext,
+) -> dict[str, Any]:
+    obs = ctx.page_observation
+    if obs is None:
+        return {"available": False, "route": "/", "page_title": "LokSuno"}
+    return {
+        "available": True,
+        "revision": obs.revision,
+        "route": obs.route,
+        "page_title": obs.page_title,
+        "workflow_stage": obs.workflow_stage,
+        "is_mobile": obs.viewport.is_mobile,
+        "open_dialogs": obs.open_dialogs,
+        "validation_messages": obs.validation_messages,
+    }
+
+
+async def _handle_get_page_elements(
+    args: StrictToolModel,
+    ctx: ToolExecutionContext,
+) -> dict[str, Any]:
+    assert isinstance(args, GetPageElementsInput)
+    obs = ctx.page_observation
+    if obs is None:
+        return {"elements": [], "count": 0}
+    items = [
+        el.model_dump(mode="json")
+        for el in obs.elements
+        if (not args.element_type or el.element_type == args.element_type)
+        and (not args.enabled_only or el.enabled)
+    ]
+    return {"elements": items, "count": len(items)}
+
+
+async def _handle_search_application(
+    args: StrictToolModel,
+    _ctx: ToolExecutionContext,
+) -> dict[str, Any]:
+    assert isinstance(args, SearchApplicationInput)
+    return {"features": search_application_features(args.query)}
+
+
+async def _handle_find_element(
+    args: StrictToolModel,
+    ctx: ToolExecutionContext,
+) -> dict[str, Any]:
+    assert isinstance(args, FindElementInput)
+    res = score_and_find_elements(
+        ctx.page_observation,
+        args.query,
+        element_type=args.element_type,
+        position_region=args.position_region,
+        tone_hint=args.tone_hint,
+        enabled_only=args.enabled_only,
+    )
+    return {
+        "ambiguous": res.ambiguous,
+        "matches": [m.model_dump(mode="json") for m in res.matches],
+    }
+
+
+async def _handle_inspect_element(
+    args: StrictToolModel,
+    ctx: ToolExecutionContext,
+) -> dict[str, Any]:
+    assert isinstance(args, InspectElementInput)
+    obs = ctx.page_observation
+    if obs is not None:
+        for el in obs.elements:
+            if el.element_id == args.element_id:
+                return {"found": True, "element": el.model_dump(mode="json")}
+    return {"found": False, "element_id": args.element_id}
+
+
+async def _handle_highlight_element(
+    args: StrictToolModel,
+    ctx: ToolExecutionContext,
+) -> dict[str, Any]:
+    assert isinstance(args, HighlightElementInput)
+    obs = ctx.page_observation
+    target_exists = obs is not None and any(el.element_id == args.element_id for el in obs.elements)
+    if not target_exists:
+        return {
+            "highlighted": False,
+            "reason": "Target element is not currently visible on the rendered page.",
+            "element_id": args.element_id,
+        }
+    action = DynamicGuideAction(
+        action="highlight_element",
+        target_id=args.element_id,
+        explanation=args.explanation,
+        expected_outcome=args.expected_outcome,
+        language=args.locale or ctx.preferred_language,
+    )
+    return {
+        "highlighted": True,
+        "dynamic_guide_action": action.model_dump(mode="json"),
+    }
+
+
+async def _handle_scroll_to_element(
+    args: StrictToolModel,
+    ctx: ToolExecutionContext,
+) -> dict[str, Any]:
+    assert isinstance(args, ScrollToElementInput)
+    action = DynamicGuideAction(
+        action="scroll_to_element",
+        target_id=args.element_id,
+        explanation=f"Scrolling to {args.element_id}.",
+        language=ctx.preferred_language,
+    )
+    return {"dynamic_guide_action": action.model_dump(mode="json")}
+
+
+async def _handle_get_workflow_state(
+    _args: StrictToolModel,
+    ctx: ToolExecutionContext,
+) -> dict[str, Any]:
+    if ctx.guidance_state is None:
+        return {"status": "IDLE"}
+    return ctx.guidance_state.model_dump(mode="json")
+
+
+async def _handle_wait_for_user_action(
+    args: StrictToolModel,
+    ctx: ToolExecutionContext,
+) -> dict[str, Any]:
+    assert isinstance(args, WaitForUserActionInput)
+    action = DynamicGuideAction(
+        action="wait_for_user",
+        target_id=args.element_id,
+        explanation=args.explanation,
+        expected_outcome=args.expected_outcome,
+        language=args.locale or ctx.preferred_language,
+    )
+    return {"dynamic_guide_action": action.model_dump(mode="json")}
+
+
+async def _handle_clear_highlight(
+    _args: StrictToolModel,
+    ctx: ToolExecutionContext,
+) -> dict[str, Any]:
+    action = DynamicGuideAction(
+        action="clear_highlight",
+        explanation="Cleared active highlight.",
+        language=ctx.preferred_language,
+    )
+    return {"dynamic_guide_action": action.model_dump(mode="json")}
+
+
+async def _handle_stop_guidance(
+    args: StrictToolModel,
+    ctx: ToolExecutionContext,
+) -> dict[str, Any]:
+    assert isinstance(args, StopGuidanceInput)
+    action = DynamicGuideAction(
+        action="stop",
+        explanation=args.reason or "Interactive guidance stopped.",
+        language=ctx.preferred_language,
+    )
+    return {"dynamic_guide_action": action.model_dump(mode="json")}

@@ -1,8 +1,12 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react'
+import { clearActiveHighlight, executeDynamicGuideAction } from './dynamicGuideEngine'
 import { resolveCurrentPageMetadata } from './pageContext'
+import { captureSafePageObservation, observeLivePage } from './pageObserver'
 import {
   cancelHandoffTicket,
+  controlGuidanceSession,
   createSupportSession,
+  observeGuidanceProgress,
   requestCallback,
   requestHumanHandoff,
   resumeSupportSession,
@@ -11,6 +15,7 @@ import {
 } from './supportApi'
 import type {
   CitationItem,
+  GuidanceSessionState,
   HandoffTicketResponse,
   SuggestedAction,
   SupportedLocale,
@@ -61,6 +66,7 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
   >('ANYTIME')
   const [activeTicket, setActiveTicket] = useState<HandoffTicketResponse | null>(null)
   const [handoffError, setHandoffError] = useState<string | null>(null)
+  const [guidanceState, setGuidanceState] = useState<GuidanceSessionState | null>(null)
 
   const mediaRecorderRef = useRef<MediaRecorder | null>(null)
   const chunksRef = useRef<Blob[]>([])
@@ -140,6 +146,7 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
 
     try {
       const { sid, tok } = await ensureSession()
+      const liveObs = captureSafePageObservation()
       const resp = await sendSupportMessage(
         sid,
         trimmed,
@@ -147,7 +154,16 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
         pageMeta.context,
         authToken,
         tok,
+        liveObs,
       )
+      if (resp.guidance_state) {
+        setGuidanceState(resp.guidance_state)
+      }
+      if (resp.dynamic_guide_action) {
+        void executeDynamicGuideAction(resp.dynamic_guide_action, {
+          onClear: () => setGuidanceState(null),
+        })
+      }
       const detectedTour =
         resp.guide_instruction?.tour_id ??
         tourHint ??
@@ -345,8 +361,49 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
     }
   }
 
+  useEffect(() => {
+    if (
+      !sessionId ||
+      !guidanceState ||
+      !['GUIDING', 'WAITING_FOR_USER', 'REPLANNING'].includes(guidanceState.status)
+    ) {
+      return
+    }
+    return observeLivePage((obs) => {
+      void observeGuidanceProgress(sessionId, obs, authToken, anonToken)
+        .then((res) => {
+          setGuidanceState(res.guidance_state)
+          if (res.dynamic_guide_action) {
+            void executeDynamicGuideAction(res.dynamic_guide_action)
+          }
+        })
+        .catch(() => {
+          // Ignore transient observer sync failures
+        })
+    }, 250)
+  }, [sessionId, guidanceState, authToken, anonToken])
+
+  const handleGuidanceControl = async (action: 'pause' | 'resume' | 'cancel' | 'clear') => {
+    if (action === 'clear' || action === 'cancel') {
+      clearActiveHighlight()
+    }
+    if (!sessionId) {
+      setGuidanceState(null)
+      return
+    }
+    try {
+      const next = await controlGuidanceSession(sessionId, action, authToken, anonToken)
+      setGuidanceState(next)
+    } catch {
+      // Ignore control errors
+    }
+  }
+
   return (
-    <div className="fixed bottom-5 right-5 z-40 flex flex-col items-end gap-2">
+    <div
+      data-support-companion-root="true"
+      className="fixed bottom-5 right-5 z-40 flex flex-col items-end gap-2"
+    >
       {isOpen && (
         <section
           aria-label="LokSuno Citizen Support Companion"
@@ -510,6 +567,41 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
                   </button>
                 ))}
               </div>
+
+              {guidanceState &&
+                ['GUIDING', 'WAITING_FOR_USER', 'PAUSED', 'REPLANNING', 'VERIFYING'].includes(
+                  guidanceState.status,
+                ) && (
+                  <div className="flex items-center justify-between border-b border-[var(--ls-border)] bg-emerald-50 px-3 py-1.5 text-[11px] text-[#14532d]">
+                    <span>Guide: {guidanceState.status}</span>
+                    <div className="flex items-center gap-1.5">
+                      {guidanceState.status === 'PAUSED' ? (
+                        <button
+                          type="button"
+                          onClick={() => void handleGuidanceControl('resume')}
+                          className="rounded border border-[#15803d] bg-white px-2 py-0.5 font-medium"
+                        >
+                          Resume
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => void handleGuidanceControl('pause')}
+                          className="rounded border border-[var(--ls-border)] bg-white px-2 py-0.5 font-medium"
+                        >
+                          Pause
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => void handleGuidanceControl('cancel')}
+                        className="rounded border border-red-300 bg-white px-2 py-0.5 font-medium text-red-700"
+                      >
+                        Stop
+                      </button>
+                    </div>
+                  </div>
+                )}
 
               {/* Messages */}
               <div className="flex-1 space-y-3 overflow-y-auto p-3 text-xs">
