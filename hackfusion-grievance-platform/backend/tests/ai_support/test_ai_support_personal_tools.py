@@ -263,12 +263,19 @@ async def test_a03_cloud_llm_privacy_redacts_personal_history_on_followup() -> N
     sess = sessions.create_session(CreateSupportSessionRequest(), citizen=citizen)
     r1 = await orchestrator.handle_message(
         session_id=sess.session_id,
-        payload=SendSupportMessageRequest(content="What is my latest complaint?"),
+        payload=SendSupportMessageRequest(
+            content="What is the status of LS-2026-0101? My phone is 9876543210."
+        ),
         citizen=citizen,
         anon_token=None,
     )
     assert "LS-2026-0101" in r1.reply
     assert "OFFICER_ONLY_SECRET_NOTE" not in r1.reply
+    # Initial outbound user message to cloud LLM must scrub tracking ref and phone number
+    assert "[REDACTED_REF]" in fake_provider.calls[0].user_message
+    assert "[REDACTED_PHONE]" in fake_provider.calls[0].user_message
+    assert "LS-2026-0101" not in fake_provider.calls[0].user_message
+    assert "9876543210" not in fake_provider.calls[0].user_message
 
     # Follow-up turn must redact personal assistant message before sending context to cloud LLM
     await orchestrator.handle_message(

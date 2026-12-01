@@ -47,8 +47,13 @@ def get_optional_citizen(
 @lru_cache(maxsize=1)
 def get_support_session_repository() -> SupportSessionRepository:
     core_settings = get_settings()
+    ai_settings = get_ai_support_settings()
     if core_settings.database_url and is_postgres_support_schema_ready(core_settings):
         return PostgresSupportSessionRepository(core_settings.database_url)
+    if ai_settings.require_persistent_db or core_settings.app_env == "production":
+        raise RuntimeError(
+            "PostgreSQL support session schema (app.support_sessions) is required but not deployed."
+        )
     return InMemorySupportSessionRepository()
 
 

@@ -169,7 +169,7 @@ def test_a05_dev_app_health_and_multi_turn_agent_conversation() -> None:
         h = client.get("/api/v1/ai/support/health")
         assert h.status_code == 200
         assert h.json()["status"] == "ok"
-        assert h.json()["persistence_backend"] == "in_memory_dev_fallback"
+        assert h.json()["persistence_backend"] == "degraded_in_memory_dev_only"
 
         sess = client.post("/api/v1/ai/support/sessions", json={}).json()
         sid = sess["session_id"]

@@ -54,9 +54,10 @@ class AiSupportSettings(BaseSettings):
     fallback_enabled: bool = True
     ollama_base_url: str = "http://127.0.0.1:11434"
     ollama_model: str = "auto"
-    ollama_timeout_seconds: float = Field(default=20.0, gt=0.1, le=120.0)
+    ollama_timeout_seconds: float = Field(default=45.0, gt=0.1, le=120.0)
     circuit_breaker_failure_threshold: int = Field(default=2, ge=1, le=10)
     circuit_breaker_cooldown_seconds: float = Field(default=30.0, ge=1.0, le=600.0)
+    require_persistent_db: bool = False
 
     # Bounded session & memory limits (per A00 contract)
     auth_session_ttl_hours: int = Field(default=24, ge=1, le=168)

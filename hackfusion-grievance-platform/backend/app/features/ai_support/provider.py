@@ -337,7 +337,7 @@ class OllamaSupportProvider:
                     "messages": _build_chat_messages(request),
                     "stream": False,
                     "format": "json",
-                    "options": {"temperature": 0.2},
+                    "options": {"temperature": 0.2, "num_predict": 350},
                 }
                 resp = await client.post(f"{base}/api/chat", json=payload)
         except httpx.TimeoutException as exc:

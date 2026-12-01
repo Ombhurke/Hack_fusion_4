@@ -70,7 +70,7 @@ def get_support_health(
         "persistence_backend": (
             "postgres"
             if isinstance(repo, PostgresSupportSessionRepository)
-            else "in_memory_dev_fallback"
+            else "degraded_in_memory_dev_only"
         ),
         "provider_health": provider_health,
         "speech_status": "ready" if speech_cfg.is_live_ready else "pending_activation",

@@ -23,6 +23,7 @@ from app.features.ai_support.guardrails import (
     is_emergency_utterance,
     sanitize_assistant_reply,
     sanitize_suggested_actions,
+    scrub_personal_data_for_cloud,
 )
 from app.features.ai_support.intent import is_tool_allowed_for_intent, resolve_intent
 from app.features.ai_support.language import detect_utterance_language
@@ -237,11 +238,25 @@ class CitizenSupportOrchestrator:
             redact_personal_turns=redact_cloud,
         )
 
-        # 5. Invoke configured SupportLLMProvider
+        # 5. Invoke configured SupportLLMProvider (scrub PII from outbound cloud requests)
+        outbound_user_message = (
+            scrub_personal_data_for_cloud(payload.content) if redact_cloud else payload.content
+        )
+        outbound_context = (
+            [
+                {
+                    "role": m["role"],
+                    "content": scrub_personal_data_for_cloud(m["content"]),
+                }
+                for m in context_window.messages
+            ]
+            if redact_cloud
+            else context_window.messages
+        )
         llm_request = SupportLLMRequest(
             system_prompt=build_system_prompt(locale),
-            user_message=payload.content,
-            context_messages=context_window.messages,
+            user_message=outbound_user_message,
+            context_messages=outbound_context,
             preferred_language=locale,
             page_context=payload.page_context,
             available_tools=self._tools.describe_available_tools(),
