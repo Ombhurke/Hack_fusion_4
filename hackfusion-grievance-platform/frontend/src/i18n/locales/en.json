@@ -1469,6 +1469,11 @@
     "relatedHeading": "Related & Duplicate Incidents",
     "relatedLoading": "Checking for related incidents...",
     "relatedEmpty": "No duplicate or related incidents found.",
-    "preserveRefsNote": "Individual references preserved (no auto-merge)"
+    "preserveRefsNote": "Individual references preserved (no auto-merge)",
+    "copilotHeading": "Officer Investigation Copilot",
+    "copilotLoading": "Preparing officer investigation brief...",
+    "draftOnlyBadge": "Draft Only",
+    "checklistHeading": "Investigation Checklist",
+    "draftReplyHeading": "Draft Citizen Reply (Requires Officer Review)"
   }
 }

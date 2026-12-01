@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Header, Query
 
 from app.core.auth import AuthenticatedCitizen, get_current_citizen
 from app.core.config import Settings, get_settings
@@ -13,9 +13,15 @@ from app.features.ai_case.contracts import (
     CaseGrievanceDraftDTO,
     EvidenceAnalysisResult,
     ExplicitSubmissionConfirmation,
+    OfficerCopilotBrief,
     RelatedIncidentDetectionResult,
     TriageRecommendationResult,
     VoiceIntakeTranscript,
+)
+from app.features.ai_case.copilot_service import (
+    CopilotBriefRequest,
+    generate_copilot_brief,
+    retrieve_officer_sops,
 )
 from app.features.ai_case.drafting_service import (
     DraftSubmitResponse,
@@ -177,3 +183,35 @@ def detect_related_incidents_endpoint(
         actor_scope=ActorScope.OFFICER,
     )
     return detect_related_incidents_for_actor(orchestrator, payload, context)
+
+
+@router.post("/copilot/brief", response_model=OfficerCopilotBrief)
+def copilot_brief_endpoint(
+    payload: CopilotBriefRequest,
+    x_actor_scope: str = Header(default="officer"),
+    actor: AuthenticatedCitizen = Depends(get_current_citizen),
+    settings: Settings = Depends(get_settings),
+) -> OfficerCopilotBrief:
+    """Generate an officer investigation brief (B06); citizens are denied."""
+    orchestrator = get_case_orchestrator(settings)
+    scope = (
+        ActorScope.CITIZEN
+        if x_actor_scope.lower() == "citizen"
+        else ActorScope.SUPERVISOR
+        if x_actor_scope.lower() == "supervisor"
+        else ActorScope.OFFICER
+    )
+    context = CaseExecutionContext(
+        actor_user_id=str(actor.user_id),
+        actor_scope=scope,
+    )
+    return generate_copilot_brief(orchestrator, payload, context)
+
+
+@router.get("/copilot/sops")
+def copilot_sops_endpoint(
+    department_code: str = Query(default="DEPT-ROADS"),
+    _actor: AuthenticatedCitizen = Depends(get_current_citizen),
+) -> list[dict[str, str]]:
+    """Retrieve B06 officer-facing department SOPs."""
+    return retrieve_officer_sops(department_code)

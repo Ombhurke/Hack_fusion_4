@@ -136,6 +136,18 @@ export interface RelatedIncidentDetectionResult {
   auto_merged: false
 }
 
+export interface OfficerCopilotBrief {
+  grievance_id: string
+  case_summary: string
+  timeline_summary: string
+  key_facts: string[]
+  unanswered_questions: string[]
+  investigation_checklist: string[]
+  sop_references: string[]
+  draft_citizen_reply?: string | null
+  is_draft_only: true
+}
+
 export function requiresHumanReview(confidence: number, isSensitive = false): boolean {
   return isSensitive || confidence < HUMAN_REVIEW_CONFIDENCE_THRESHOLD
 }
