@@ -3,6 +3,7 @@ import { AccessibilityDialog } from './AccessibilityDialog'
 import { EmergencyCallButton } from './EmergencyCallButton'
 import { LanguageSelector } from './LanguageSelector'
 import { LokSunoLogo } from './LokSunoLogo'
+import { NandedSkylineArtwork } from './NandedSkylineArtwork'
 
 export interface WorkspaceNavItem {
   id: string
@@ -11,6 +12,7 @@ export interface WorkspaceNavItem {
   onClick?: () => void
   active?: boolean
   badge?: string | number
+  icon?: React.ReactNode
 }
 
 export interface WorkspaceShellProps {
@@ -73,11 +75,29 @@ export const WorkspaceShell: React.FC<WorkspaceShellProps> = ({
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false)
 
   const renderSidebarItem = (item: WorkspaceNavItem, closeDrawer = false) => {
-    const baseCls = `flex w-full items-center justify-between rounded-lg px-3 py-2.5 text-left text-sm font-medium transition-colors ${
+    const baseCls = `flex w-full items-center justify-between gap-2.5 rounded-md px-3 py-2 text-left text-sm font-medium transition-colors ${
       item.active
-        ? 'bg-[var(--ls-brand-700)] text-white'
-        : 'text-emerald-100/85 hover:bg-[var(--ls-brand-800)] hover:text-white'
+        ? 'bg-[var(--ls-brand-800)] text-white shadow-xs'
+        : 'text-[var(--ls-ink)] hover:bg-[var(--ls-brand-100)] hover:text-[var(--ls-brand-800)]'
     }`
+    const content = (
+      <>
+        <span className="flex min-w-0 items-center gap-2.5">
+          {item.icon ? <span className="shrink-0 opacity-90">{item.icon}</span> : null}
+          <span className="truncate">{item.label}</span>
+        </span>
+        {item.badge !== undefined && (
+          <span
+            className={`ml-2 rounded-full px-2 py-0.5 text-xs tabular-nums ${
+              item.active ? 'bg-white/20 text-white' : 'bg-white text-[var(--ls-ink)] border border-[var(--ls-border)]'
+            }`}
+          >
+            {item.badge}
+          </span>
+        )}
+      </>
+    )
+
     if (item.href && !item.onClick) {
       return (
         <a
@@ -89,12 +109,7 @@ export const WorkspaceShell: React.FC<WorkspaceShellProps> = ({
           }}
           className={baseCls}
         >
-          <span className="truncate">{item.label}</span>
-          {item.badge !== undefined && (
-            <span className="ml-2 rounded-full bg-white/15 px-2 py-0.5 text-xs tabular-nums">
-              {item.badge}
-            </span>
-          )}
+          {content}
         </a>
       )
     }
@@ -109,28 +124,23 @@ export const WorkspaceShell: React.FC<WorkspaceShellProps> = ({
         }}
         className={baseCls}
       >
-        <span className="truncate">{item.label}</span>
-        {item.badge !== undefined && (
-          <span className="ml-2 rounded-full bg-white/15 px-2 py-0.5 text-xs tabular-nums">
-            {item.badge}
-          </span>
-        )}
+        {content}
       </button>
     )
   }
 
   return (
     <div className="min-h-screen bg-[var(--ls-canvas)] text-[var(--ls-ink)]">
-      {/* Top Header */}
-      <header className="sticky top-0 z-30 border-b border-[var(--ls-border)] bg-[var(--ls-surface)]">
-        <div className="flex h-16 items-center justify-between gap-3 px-4 sm:px-6">
+      {/* Top Masthead */}
+      <header className="sticky top-0 z-30 border-b-2 border-[var(--ls-border-strong)] bg-[var(--ls-surface)]">
+        <div className="flex min-h-16 items-center justify-between gap-3 px-4 py-2 sm:px-6">
           <div className="flex items-center gap-3">
             <button
               type="button"
               onClick={() => setMobileMenuOpen((prev) => !prev)}
               aria-expanded={mobileMenuOpen}
               aria-label={menuToggleLabel}
-              className="inline-flex h-10 w-10 items-center justify-center rounded-lg border border-[var(--ls-border)] text-[var(--ls-ink)] hover:bg-[var(--ls-brand-50)] lg:hidden"
+              className="inline-flex h-10 w-10 items-center justify-center rounded-md border border-[var(--ls-border)] text-[var(--ls-ink)] hover:bg-[var(--ls-brand-50)] lg:hidden"
             >
               <svg viewBox="0 0 24 24" className="h-5 w-5" fill="none" stroke="currentColor" strokeWidth={2}>
                 <path strokeLinecap="round" strokeLinejoin="round" d="M4 6h16M4 12h16M4 18h16" />
@@ -141,10 +151,13 @@ export const WorkspaceShell: React.FC<WorkspaceShellProps> = ({
             </a>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 sm:gap-3">
+            <div className="hidden xl:block">
+              <NandedSkylineArtwork variant="compact" className="h-9 w-auto opacity-75" />
+            </div>
             {showEmergencyCall && (
               <div className="hidden sm:block">
-                <EmergencyCallButton size="sm" />
+                <EmergencyCallButton size="sm" variant="outline" />
               </div>
             )}
             {showLanguageAndA11y && (
@@ -156,7 +169,7 @@ export const WorkspaceShell: React.FC<WorkspaceShellProps> = ({
             {userLabel && (
               <span
                 title={userLabel}
-                className="hidden h-9 w-9 items-center justify-center rounded-full bg-[var(--ls-brand-100)] text-xs font-bold text-[var(--ls-brand-900)] sm:inline-flex"
+                className="hidden h-9 w-9 items-center justify-center rounded-full border border-[var(--ls-border)] bg-[var(--ls-brand-100)] text-xs font-bold text-[var(--ls-brand-800)] sm:inline-flex"
               >
                 {getInitials(userLabel)}
               </span>
@@ -165,49 +178,69 @@ export const WorkspaceShell: React.FC<WorkspaceShellProps> = ({
         </div>
       </header>
 
-      <div className="flex min-h-[calc(100vh-4rem)]">
-        {/* Desktop Sidebar (248px) */}
+      <div className="flex min-h-[calc(100vh-4.1rem)]">
+        {/* Desktop Sidebar (248px, Public Ledger Paper Rail) */}
         <aside
           aria-label={workspaceLabel}
-          className="hidden w-62 shrink-0 flex-col justify-between bg-[var(--ls-brand-900)] px-3 py-5 text-white lg:flex"
+          className="hidden w-62 shrink-0 flex-col justify-between border-r border-[var(--ls-border)] bg-[var(--ls-surface-paper)] px-3 py-5 text-[var(--ls-ink)] lg:flex"
         >
           <div className="space-y-4">
-            <p className="px-3 text-[11px] font-semibold uppercase tracking-wider text-emerald-200/75">
-              {workspaceLabel}
-            </p>
+            <div className="border-b border-[var(--ls-border)] px-3 pb-2.5">
+              <p className="text-[11px] font-bold uppercase tracking-widest text-[var(--ls-ink)]">
+                {workspaceLabel}
+              </p>
+              <p className="mt-0.5 text-[11px] text-[var(--ls-muted)]">
+                {'Nanded Municipal Corporation'}
+              </p>
+            </div>
             <nav aria-label={navAriaLabel ?? workspaceLabel} className="space-y-1">
               {navItems.map((item) => renderSidebarItem(item))}
               {signOutInNav && onSignOut && (
                 <button
                   type="button"
                   onClick={onSignOut}
-                  className="flex w-full items-center rounded-lg px-3 py-2.5 text-left text-sm font-medium text-emerald-100/85 hover:bg-[var(--ls-brand-800)] hover:text-white"
+                  className="flex w-full items-center gap-2.5 rounded-md px-3 py-2 text-left text-sm font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-brand-100)] hover:text-[var(--ls-brand-800)]"
                 >
-                  {signOutLabel}
+                  <svg viewBox="0 0 24 24" className="h-[18px] w-[18px] shrink-0" fill="none" stroke="currentColor" strokeWidth={1.75} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                    <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4" />
+                    <polyline points="16 17 21 12 16 7" />
+                    <line x1="21" y1="12" x2="9" y2="12" />
+                  </svg>
+                  <span>{signOutLabel}</span>
                 </button>
               )}
             </nav>
             {extraNavItems.length > 0 && (
-              <div className="space-y-1 border-t border-white/10 pt-3">
+              <div className="space-y-1 border-t border-[var(--ls-border)] pt-3">
                 {extraNavItems.map((item) => renderSidebarItem(item))}
               </div>
             )}
           </div>
 
-          <div className="space-y-1 border-t border-white/10 pt-4">
+          <div className="space-y-1.5 border-t border-[var(--ls-border)] pt-4">
             <a
               href={helpHref}
-              className="flex w-full items-center rounded-lg px-3 py-2 text-sm font-medium text-emerald-100/85 hover:bg-[var(--ls-brand-800)] hover:text-white"
+              className="flex w-full items-center gap-2.5 rounded-md px-3 py-2 text-sm font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-brand-100)] hover:text-[var(--ls-brand-800)]"
             >
-              {helpLabel}
+              <svg viewBox="0 0 24 24" className="h-[18px] w-[18px] shrink-0" fill="none" stroke="currentColor" strokeWidth={1.75} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <circle cx="12" cy="12" r="9" />
+                <path d="M9.1 9a3 3 0 0 1 5.8 1c0 2-3 3-3 3" />
+                <line x1="12" y1="17" x2="12.01" y2="17" />
+              </svg>
+              <span>{helpLabel}</span>
             </a>
             {!signOutInNav && onSignOut && (
               <button
                 type="button"
                 onClick={onSignOut}
-                className="flex w-full items-center rounded-lg px-3 py-2 text-left text-sm font-medium text-emerald-100/85 hover:bg-[var(--ls-brand-800)] hover:text-white"
+                className="flex w-full items-center justify-center gap-2 rounded-md bg-[var(--ls-brand-800)] px-3 py-2 text-sm font-semibold text-white hover:bg-[var(--ls-brand-700)]"
               >
-                {signOutLabel}
+                <svg viewBox="0 0 24 24" className="h-4 w-4 shrink-0" fill="none" stroke="currentColor" strokeWidth={1.75} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4" />
+                  <polyline points="16 17 21 12 16 7" />
+                  <line x1="21" y1="12" x2="9" y2="12" />
+                </svg>
+                <span>{signOutLabel}</span>
               </button>
             )}
           </div>
@@ -221,30 +254,35 @@ export const WorkspaceShell: React.FC<WorkspaceShellProps> = ({
               onClick={() => setMobileMenuOpen(false)}
               aria-hidden="true"
             />
-            <aside className="relative z-50 flex w-64 max-w-[80vw] flex-col justify-between bg-[var(--ls-brand-900)] px-3 py-5 text-white shadow-xl">
+            <aside className="relative z-50 flex w-64 max-w-[82vw] flex-col justify-between border-r border-[var(--ls-border)] bg-[var(--ls-surface-paper)] px-3 py-5 text-[var(--ls-ink)] shadow-xl">
               <div className="space-y-4 overflow-y-auto">
-                <div className="flex items-center justify-between px-2">
-                  <LokSunoLogo compact inverted />
+                <div className="flex items-center justify-between border-b border-[var(--ls-border)] px-2 pb-3">
+                  <LokSunoLogo compact />
                   <button
                     type="button"
                     onClick={() => setMobileMenuOpen(false)}
-                    className="rounded-md px-2 py-1 text-xs text-emerald-100 hover:bg-[var(--ls-brand-800)]"
+                    className="rounded-md border border-[var(--ls-border)] bg-white px-2.5 py-1 text-xs font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-brand-50)]"
                   >
-                    Close
+                    {'Close'}
                   </button>
                 </div>
-                <p className="px-3 text-[11px] font-semibold uppercase tracking-wider text-emerald-200/75">
+                <p className="px-3 text-[11px] font-bold uppercase tracking-widest text-[var(--ls-muted)]">
                   {workspaceLabel}
                 </p>
                 <nav className="space-y-1">
                   {navItems.map((item) => renderSidebarItem(item, true))}
                 </nav>
+                {extraNavItems.length > 0 && (
+                  <div className="space-y-1 border-t border-[var(--ls-border)] pt-3">
+                    {extraNavItems.map((item) => renderSidebarItem(item, true))}
+                  </div>
+                )}
               </div>
-              <div className="space-y-2 border-t border-white/10 pt-4">
+              <div className="space-y-2 border-t border-[var(--ls-border)] pt-4">
                 {showEmergencyCall && <EmergencyCallButton size="sm" fullWidth />}
                 <a
                   href={helpHref}
-                  className="flex w-full items-center rounded-lg px-3 py-2 text-sm font-medium text-emerald-100/85 hover:bg-[var(--ls-brand-800)]"
+                  className="flex w-full items-center rounded-md px-3 py-2 text-sm font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-brand-100)]"
                 >
                   {helpLabel}
                 </a>
@@ -255,7 +293,7 @@ export const WorkspaceShell: React.FC<WorkspaceShellProps> = ({
                       setMobileMenuOpen(false)
                       onSignOut()
                     }}
-                    className="flex w-full items-center rounded-lg px-3 py-2 text-left text-sm font-medium text-emerald-100/85 hover:bg-[var(--ls-brand-800)]"
+                    className="flex w-full items-center justify-center rounded-md bg-[var(--ls-brand-800)] px-3 py-2 text-sm font-semibold text-white hover:bg-[var(--ls-brand-700)]"
                   >
                     {signOutLabel}
                   </button>
@@ -276,19 +314,21 @@ export const WorkspaceShell: React.FC<WorkspaceShellProps> = ({
             {bannerContent}
 
             {(breadcrumb || title || headerAction) && (
-              <div className="flex flex-wrap items-start justify-between gap-4">
+              <div className="flex flex-wrap items-start justify-between gap-4 border-b border-[var(--ls-border-strong)] pb-4">
                 <div className="min-w-0">
                   {breadcrumb && (
-                    <p className="text-xs font-semibold uppercase tracking-wider text-[var(--ls-brand-700)]">
+                    <p className="text-[11px] font-bold uppercase tracking-wider text-[var(--ls-brand-800)]">
                       {breadcrumb}
                     </p>
                   )}
                   {title && (
-                    <h1 className="mt-1 text-2xl font-bold tracking-tight text-[var(--ls-ink)]">
+                    <h1 className="ls-serif mt-0.5 text-2xl font-bold tracking-tight text-[var(--ls-ink)] sm:text-[30px]">
                       {title}
                     </h1>
                   )}
-                  {subtitle && <p className="mt-1 text-sm text-[var(--ls-muted)]">{subtitle}</p>}
+                  {subtitle && (
+                    <p className="mt-1 text-sm text-[var(--ls-muted)]">{subtitle}</p>
+                  )}
                 </div>
                 {headerAction && <div className="shrink-0">{headerAction}</div>}
               </div>

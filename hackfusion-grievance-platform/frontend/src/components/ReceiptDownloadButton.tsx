@@ -12,11 +12,11 @@ interface ReceiptDownloadButtonProps {
 
 const VARIANT_CLASSES: Record<ReceiptButtonVariant, string> = {
   banner:
-    'inline-flex items-center gap-2 rounded-md bg-emerald-800 px-3.5 py-2 text-xs font-medium text-white hover:bg-emerald-900 disabled:cursor-not-allowed disabled:opacity-60',
+    'inline-flex items-center gap-2 rounded-md bg-[var(--ls-brand-800)] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[var(--ls-brand-700)] disabled:cursor-not-allowed disabled:opacity-60',
   toolbar:
-    'inline-flex items-center gap-2 rounded-md border border-slate-300 bg-white px-3.5 py-2 text-xs font-medium text-slate-800 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-60',
+    'inline-flex items-center gap-2 rounded-md bg-[var(--ls-brand-800)] px-4 py-2 text-xs font-semibold text-white hover:bg-[var(--ls-brand-700)] disabled:cursor-not-allowed disabled:opacity-60',
   compact:
-    'inline-flex items-center gap-1.5 rounded-md border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-800 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-60',
+    'inline-flex items-center gap-1.5 rounded-md border border-[var(--ls-border)] bg-white px-3 py-1.5 text-xs font-semibold text-[var(--ls-ink)] hover:bg-[var(--ls-brand-50)] disabled:cursor-not-allowed disabled:opacity-60',
 }
 
 export const ReceiptDownloadButton: React.FC<ReceiptDownloadButtonProps> = ({

@@ -1,9 +1,9 @@
 import React, { useCallback, useEffect, useState } from 'react'
 import { AccessibilityProvider } from '../../accessibility/AccessibilityContext'
-import { AccessibilityDialog } from '../../components/AccessibilityDialog'
 import { CitizenAuthPanel } from '../../components/CitizenAuthPanel'
-import { LanguageSelector } from '../../components/LanguageSelector'
+import { WorkspaceShell } from '../../components/WorkspaceShell'
 import { LocaleProvider } from '../../i18n/LocaleContext'
+import { getOfficerNavItems } from './officerNav'
 import { useLocale } from '../../i18n/localeContextState'
 import {
   processAuthCallbackAndRestoreSession,
@@ -111,8 +111,8 @@ export const OfficerCorrectionQueuePageContent: React.FC = () => {
 
   if (authChecking) {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-slate-50 px-4">
-        <p role="status" className="text-sm text-slate-600">
+      <div className="flex min-h-screen items-center justify-center bg-[var(--ls-surface-paper)] px-4">
+        <p role="status" className="text-sm text-[var(--ls-muted)]">
           {t('corrections.loading')}
         </p>
       </div>
@@ -121,8 +121,8 @@ export const OfficerCorrectionQueuePageContent: React.FC = () => {
 
   if (!authSession?.isAuthenticated) {
     return (
-      <div className="min-h-screen bg-slate-50">
-        <div className="mx-auto max-w-md px-4 pt-6 text-center text-xs text-slate-600">
+      <div className="min-h-screen bg-[var(--ls-surface-paper)]">
+        <div className="mx-auto max-w-md px-4 pt-6 text-center text-xs text-[var(--ls-muted)]">
           {t('officerQueue.authNotice')}
         </div>
         <CitizenAuthPanel
@@ -135,92 +135,21 @@ export const OfficerCorrectionQueuePageContent: React.FC = () => {
   }
 
   return (
-    <div className="min-h-screen bg-slate-50 text-slate-900">
-      <header className="border-b border-slate-200 bg-white">
-        <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-4 px-4 py-4 sm:px-6">
-          <div className="flex items-center gap-3">
-            <span className="inline-flex h-8 w-8 items-center justify-center rounded-md bg-slate-900 text-xs font-semibold text-white">
-              LS
-            </span>
-            <div>
-              <p className="text-sm font-semibold text-slate-900">{t('brand.name')}</p>
-              <p className="text-xs text-slate-500">{t('corrections.officerSubtitle')}</p>
-            </div>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2">
-            <div
-              role="navigation"
-              aria-label={t('corrections.officerSubtitle')}
-              className="flex items-center rounded-md border border-slate-200 bg-slate-100 p-0.5"
-            >
-              <a
-                href="/officer"
-                className="rounded px-2.5 py-1 text-xs font-medium text-slate-600 hover:text-slate-900"
-              >
-                {t('officerPriority.workQueueTab')}
-              </a>
-              <a
-                href="/officer/priority"
-                className="rounded px-2.5 py-1 text-xs font-medium text-slate-600 hover:text-slate-900"
-              >
-                {t('officerPriority.priorityQueueTab')}
-              </a>
-              <a
-                href="/officer/workload"
-                className="rounded px-2.5 py-1 text-xs font-medium text-slate-600 hover:text-slate-900"
-              >
-                {t('officerWorkload.navTab')}
-              </a>
-              <a
-                href="/officer/performance"
-                className="rounded px-2.5 py-1 text-xs font-medium text-slate-600 hover:text-slate-900"
-              >
-                {t('officerPerformance.navTab')}
-              </a>
-              <a
-                href="/officer/calendar"
-                className="rounded px-2.5 py-1 text-xs font-medium text-slate-600 hover:text-slate-900"
-              >
-                {t('officerCalendar.navTab')}
-              </a>
-              <a
-                href="/officer/audit"
-                className="rounded px-2.5 py-1 text-xs font-medium text-slate-600 hover:text-slate-900"
-              >
-                {t('officerAudit.navTab')}
-              </a>
-              <span
-                aria-current="page"
-                className="rounded bg-white px-2.5 py-1 text-xs font-medium text-slate-900 shadow-2xs"
-              >
-                {t('corrections.navTab')}
-              </span>
-              <a
-                href="/officer/pivot"
-                className="rounded px-2.5 py-1 text-xs font-medium text-slate-600 hover:text-slate-900"
-              >
-                {t('officerPivot.navTab')}
-              </a>
-            </div>
-            <LanguageSelector compact />
-            <AccessibilityDialog />
-            <button
-              type="button"
-              onClick={() => void signOutCitizenSession()}
-              className="rounded-md border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
-            >
-              {t('nav.signOut')}
-            </button>
-          </div>
-        </div>
-      </header>
-
-      <main className="mx-auto max-w-6xl space-y-6 px-4 py-6 sm:px-6">
+    <WorkspaceShell
+      workspaceLabel="OFFICER WORKSPACE"
+      breadcrumb="LOKSUNO / OFFICER"
+      title={t('corrections.navTab')}
+      subtitle={t('corrections.officerSubtitle')}
+      navItems={getOfficerNavItems('/officer/corrections')}
+      userLabel={authSession.email}
+      onSignOut={() => void signOutCitizenSession()}
+      helpHref="/help"
+    >
+      <div className="space-y-6">
         {accessDenied ? (
           <section
             role="alert"
-            className="rounded-xl border border-red-200 bg-red-50 p-6 shadow-xs"
+            className="rounded-lg border border-red-200 bg-red-50 p-6 shadow-xs"
           >
             <h1 className="text-base font-semibold text-red-900">
               {t('officerQueue.accessDeniedHeading')}
@@ -229,11 +158,11 @@ export const OfficerCorrectionQueuePageContent: React.FC = () => {
           </section>
         ) : (
           <>
-            <section className="rounded-xl border border-slate-200 bg-white p-6 shadow-xs">
-              <h1 className="text-lg font-semibold text-slate-900">
+            <section className="rounded-lg border border-[var(--ls-border)] bg-white p-6 shadow-xs">
+              <h1 className="text-lg font-semibold text-[var(--ls-ink)]">
                 {t('corrections.officerHeading')}
               </h1>
-              <p className="mt-1 text-xs text-slate-600">{t('corrections.officerSubheading')}</p>
+              <p className="mt-1 text-xs text-[var(--ls-muted)]">{t('corrections.officerSubheading')}</p>
               {data && !data.p1_audit_writer_available ? (
                 <p className="mt-3 rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-950">
                   {data.p1_unavailable_reason ?? t('corrections.p1PendingNotice')}
@@ -244,7 +173,7 @@ export const OfficerCorrectionQueuePageContent: React.FC = () => {
             {actionFeedback ? (
               <p
                 role="status"
-                className="rounded-lg border border-slate-200 bg-white px-4 py-3 text-xs text-slate-800"
+                className="rounded-lg border border-[var(--ls-border)] bg-white px-4 py-3 text-xs text-[var(--ls-ink)]"
               >
                 {actionFeedback}
               </p>
@@ -257,44 +186,44 @@ export const OfficerCorrectionQueuePageContent: React.FC = () => {
             ) : null}
 
             {isLoading && !data ? (
-              <p role="status" className="text-sm text-slate-600">
+              <p role="status" className="text-sm text-[var(--ls-muted)]">
                 {t('corrections.loading')}
               </p>
             ) : data ? (
               data.requests.length === 0 ? (
-                <section className="rounded-xl border border-slate-200 bg-white p-8 text-center shadow-xs">
-                  <p className="text-sm text-slate-600">{t('corrections.emptyQueue')}</p>
+                <section className="rounded-lg border border-[var(--ls-border)] bg-white p-8 text-center shadow-xs">
+                  <p className="text-sm text-[var(--ls-muted)]">{t('corrections.emptyQueue')}</p>
                 </section>
               ) : (
                 <ul className="space-y-4">
                   {data.requests.map((req) => (
                     <li
                       key={req.id}
-                      className="rounded-xl border border-slate-200 bg-white p-5 shadow-xs"
+                      className="rounded-lg border border-[var(--ls-border)] bg-white p-5 shadow-xs"
                     >
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <div className="flex items-center gap-2 text-xs">
-                          <span className="font-semibold tabular-nums text-slate-900">
+                          <span className="font-semibold tabular-nums text-[var(--ls-ink)]">
                             {req.tracking_ref}
                           </span>
-                          <span className="rounded border border-slate-200 bg-slate-100 px-2 py-0.5 font-medium text-slate-800">
+                          <span className="rounded border border-[var(--ls-border)] bg-slate-100 px-2 py-0.5 font-medium text-[var(--ls-ink)]">
                             {t(`corrections.statuses.${req.status}`)}
                           </span>
                         </div>
-                        <span className="text-xs tabular-nums text-slate-500">
+                        <span className="text-xs tabular-nums text-[var(--ls-muted)]">
                           {formatDateTime(req.created_at)}
                         </span>
                       </div>
 
-                      <p className="mt-2 text-xs text-slate-700">{req.correction_reason}</p>
+                      <p className="mt-2 text-xs text-[var(--ls-ink)]">{req.correction_reason}</p>
 
-                      <div className="mt-3 space-y-1.5 rounded-lg border border-slate-200 bg-slate-50 p-3 text-xs">
+                      <div className="mt-3 space-y-1.5 rounded-lg border border-[var(--ls-border)] bg-[var(--ls-surface-paper)] p-3 text-xs">
                         {req.changes.map((c) => (
                           <div key={c.field_name} className="flex flex-wrap gap-2">
-                            <span className="font-semibold text-slate-900">{c.field_label}:</span>
-                            <span className="text-slate-600">
+                            <span className="font-semibold text-[var(--ls-ink)]">{c.field_label}:</span>
+                            <span className="text-[var(--ls-muted)]">
                               {c.previous_value ?? '—'} →{' '}
-                              <strong className="text-slate-900">
+                              <strong className="text-[var(--ls-ink)]">
                                 {c.requested_value ?? '—'}
                               </strong>
                             </span>
@@ -307,7 +236,7 @@ export const OfficerCorrectionQueuePageContent: React.FC = () => {
                           <div className="min-w-56 flex-1">
                             <label
                               htmlFor={`decision-${req.id}`}
-                              className="block text-xs font-medium text-slate-700"
+                              className="block text-xs font-medium text-[var(--ls-ink)]"
                             >
                               {t('corrections.decisionLabel')}
                             </label>
@@ -321,21 +250,21 @@ export const OfficerCorrectionQueuePageContent: React.FC = () => {
                                   [req.id]: e.target.value,
                                 }))
                               }
-                              className="mt-1 block w-full rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900"
+                              className="mt-1 block w-full rounded-md border border-[var(--ls-border)] bg-white px-2.5 py-1.5 text-xs text-[var(--ls-ink)]"
                             />
                           </div>
                           <button
                             type="button"
                             disabled={!data.p1_audit_writer_available}
                             onClick={() => void handleDecision(req.id, true)}
-                            className="rounded-md bg-slate-900 px-3 py-1.5 text-xs font-medium text-white disabled:opacity-40"
+                            className="rounded-md bg-[var(--ls-brand-800)] px-3 py-1.5 text-xs font-medium text-white disabled:opacity-40"
                           >
                             {t('corrections.approveButton')}
                           </button>
                           <button
                             type="button"
                             onClick={() => void handleDecision(req.id, false)}
-                            className="rounded-md border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                            className="rounded-md border border-[var(--ls-border)] bg-white px-3 py-1.5 text-xs font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-surface-paper)]"
                           >
                             {t('corrections.rejectButton')}
                           </button>
@@ -348,8 +277,8 @@ export const OfficerCorrectionQueuePageContent: React.FC = () => {
             ) : null}
           </>
         )}
-      </main>
-    </div>
+      </div>
+    </WorkspaceShell>
   )
 }
 

@@ -119,21 +119,21 @@ export const CitizenCorrectionSection: React.FC<CitizenCorrectionSectionProps> =
   return (
     <section
       aria-label={t('corrections.sectionHeading')}
-      className="space-y-4 rounded-xl border border-slate-200 bg-white p-6 shadow-xs"
+      className="space-y-4 rounded-lg border border-[var(--ls-border)] bg-white p-6 shadow-xs"
     >
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h2 className="text-base font-semibold text-slate-900">
+          <h2 className="text-base font-semibold text-[var(--ls-ink)]">
             {t('corrections.sectionHeading')}
           </h2>
-          <p className="mt-0.5 text-xs text-slate-600">{t('corrections.sectionSubheading')}</p>
+          <p className="mt-0.5 text-xs text-[var(--ls-muted)]">{t('corrections.sectionSubheading')}</p>
         </div>
 
         {canRequest ? (
           <button
             type="button"
             onClick={() => setShowForm((prev) => !prev)}
-            className="rounded-md border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-800 hover:bg-slate-50"
+            className="rounded-md border border-[var(--ls-border)] bg-white px-3 py-1.5 text-xs font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-surface-paper)]"
           >
             {showForm ? t('corrections.closeForm') : t('corrections.requestCorrectionButton')}
           </button>
@@ -158,13 +158,13 @@ export const CitizenCorrectionSection: React.FC<CitizenCorrectionSectionProps> =
       {showForm ? (
         <form
           onSubmit={(e) => void handleSubmit(e)}
-          className="space-y-3 rounded-lg border border-slate-200 bg-slate-50 p-4"
+          className="space-y-3 rounded-lg border border-[var(--ls-border)] bg-[var(--ls-surface-paper)] p-4"
         >
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div>
               <label
                 htmlFor={`${baseId}-field`}
-                className="block text-xs font-medium text-slate-700"
+                className="block text-xs font-medium text-[var(--ls-ink)]"
               >
                 {t('corrections.fieldLabel')}
               </label>
@@ -172,7 +172,7 @@ export const CitizenCorrectionSection: React.FC<CitizenCorrectionSectionProps> =
                 id={`${baseId}-field`}
                 value={fieldName}
                 onChange={(e) => setFieldName(e.target.value)}
-                className="mt-1 block w-full rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-sm text-slate-900"
+                className="mt-1 block w-full rounded-md border border-[var(--ls-border)] bg-white px-2.5 py-1.5 text-sm text-[var(--ls-ink)]"
               >
                 {ELIGIBLE_FIELDS.map((f) => (
                   <option key={f} value={f}>
@@ -185,7 +185,7 @@ export const CitizenCorrectionSection: React.FC<CitizenCorrectionSectionProps> =
             <div>
               <label
                 htmlFor={`${baseId}-value`}
-                className="block text-xs font-medium text-slate-700"
+                className="block text-xs font-medium text-[var(--ls-ink)]"
               >
                 {t('corrections.proposedValueLabel')}
               </label>
@@ -194,7 +194,7 @@ export const CitizenCorrectionSection: React.FC<CitizenCorrectionSectionProps> =
                 type="text"
                 value={proposedValue}
                 onChange={(e) => setProposedValue(e.target.value)}
-                className="mt-1 block w-full rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-sm text-slate-900"
+                className="mt-1 block w-full rounded-md border border-[var(--ls-border)] bg-white px-2.5 py-1.5 text-sm text-[var(--ls-ink)]"
               />
             </div>
           </div>
@@ -202,7 +202,7 @@ export const CitizenCorrectionSection: React.FC<CitizenCorrectionSectionProps> =
           <div>
             <label
               htmlFor={`${baseId}-reason`}
-              className="block text-xs font-medium text-slate-700"
+              className="block text-xs font-medium text-[var(--ls-ink)]"
             >
               {t('corrections.reasonLabel')}
             </label>
@@ -211,7 +211,7 @@ export const CitizenCorrectionSection: React.FC<CitizenCorrectionSectionProps> =
               rows={2}
               value={correctionReason}
               onChange={(e) => setCorrectionReason(e.target.value)}
-              className="mt-1 block w-full rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-sm text-slate-900"
+              className="mt-1 block w-full rounded-md border border-[var(--ls-border)] bg-white px-2.5 py-1.5 text-sm text-[var(--ls-ink)]"
             />
           </div>
 
@@ -224,7 +224,7 @@ export const CitizenCorrectionSection: React.FC<CitizenCorrectionSectionProps> =
           <button
             type="submit"
             disabled={submitting}
-            className="rounded-md bg-slate-900 px-3.5 py-1.5 text-xs font-medium text-white hover:bg-slate-800 disabled:opacity-60"
+            className="rounded-md bg-[var(--ls-brand-800)] px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-[var(--ls-brand-700)] disabled:opacity-60"
           >
             {submitting ? t('corrections.submitting') : t('corrections.submitButton')}
           </button>
@@ -232,56 +232,56 @@ export const CitizenCorrectionSection: React.FC<CitizenCorrectionSectionProps> =
       ) : null}
 
       {isLoading && !history ? (
-        <p role="status" className="text-xs text-slate-600">
+        <p role="status" className="text-xs text-[var(--ls-muted)]">
           {t('corrections.loading')}
         </p>
       ) : loadError ? (
-        <p className="text-xs text-slate-500">{loadError}</p>
+        <p className="text-xs text-[var(--ls-muted)]">{loadError}</p>
       ) : history && history.original_submission && history.current_values ? (
         <>
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            <div className="rounded-lg border border-slate-200 bg-slate-50 p-3 text-xs">
-              <p className="font-semibold text-slate-900">{t('corrections.originalTitle')}</p>
-              <p className="mt-1 text-slate-700">{history.original_submission.original_title}</p>
-              <p className="mt-1 text-slate-600">
+            <div className="rounded-lg border border-[var(--ls-border)] bg-[var(--ls-surface-paper)] p-3 text-xs">
+              <p className="font-semibold text-[var(--ls-ink)]">{t('corrections.originalTitle')}</p>
+              <p className="mt-1 text-[var(--ls-ink)]">{history.original_submission.original_title}</p>
+              <p className="mt-1 text-[var(--ls-muted)]">
                 {history.original_submission.original_broad_locality || '—'}
               </p>
-              <p className="mt-1 text-[11px] text-slate-500">
+              <p className="mt-1 text-[11px] text-[var(--ls-muted)]">
                 {formatDateTime(history.original_submission.original_submitted_at)}
               </p>
             </div>
-            <div className="rounded-lg border border-slate-200 bg-white p-3 text-xs">
-              <p className="font-semibold text-slate-900">{t('corrections.currentTitle')}</p>
-              <p className="mt-1 text-slate-800">{history.current_values.title}</p>
-              <p className="mt-1 text-slate-600">
+            <div className="rounded-lg border border-[var(--ls-border)] bg-white p-3 text-xs">
+              <p className="font-semibold text-[var(--ls-ink)]">{t('corrections.currentTitle')}</p>
+              <p className="mt-1 text-[var(--ls-ink)]">{history.current_values.title}</p>
+              <p className="mt-1 text-[var(--ls-muted)]">
                 {history.current_values.broad_locality || '—'}
               </p>
             </div>
           </div>
 
           {(history.requests ?? []).length === 0 ? (
-            <p className="text-xs text-slate-500">{t('corrections.emptyHistory')}</p>
+            <p className="text-xs text-[var(--ls-muted)]">{t('corrections.emptyHistory')}</p>
           ) : (
             <ul className="space-y-2.5">
               {(history.requests ?? []).map((req) => (
-                <li key={req.id} className="rounded-lg border border-slate-200 p-3 text-xs">
+                <li key={req.id} className="rounded-lg border border-[var(--ls-border)] p-3 text-xs">
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span className="rounded border border-slate-200 bg-slate-100 px-2 py-0.5 font-medium text-slate-800">
+                    <span className="rounded border border-[var(--ls-border)] bg-slate-100 px-2 py-0.5 font-medium text-[var(--ls-ink)]">
                       {t(`corrections.statuses.${req.status}`)}
                     </span>
-                    <span className="tabular-nums text-slate-500">
+                    <span className="tabular-nums text-[var(--ls-muted)]">
                       {formatDateTime(req.created_at)}
                     </span>
                   </div>
-                  <p className="mt-1.5 text-slate-800">{req.correction_reason}</p>
+                  <p className="mt-1.5 text-[var(--ls-ink)]">{req.correction_reason}</p>
                   {req.changes.map((c) => (
-                    <p key={c.field_name} className="mt-1 text-slate-600">
+                    <p key={c.field_name} className="mt-1 text-[var(--ls-muted)]">
                       <span className="font-medium">{c.field_label}:</span>{' '}
                       {c.previous_value ?? '—'} → {c.requested_value ?? '—'}
                     </p>
                   ))}
                   {req.decision_reason ? (
-                    <p className="mt-1 text-slate-700">
+                    <p className="mt-1 text-[var(--ls-ink)]">
                       <span className="font-medium">{t('corrections.decisionLabel')}:</span>{' '}
                       {req.decision_reason}
                     </p>
@@ -290,7 +290,7 @@ export const CitizenCorrectionSection: React.FC<CitizenCorrectionSectionProps> =
                     <button
                       type="button"
                       onClick={() => void handleCancel(req.id)}
-                      className="mt-2 rounded border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-50"
+                      className="mt-2 rounded border border-[var(--ls-border)] bg-white px-2.5 py-1 text-[11px] font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-surface-paper)]"
                     >
                       {t('corrections.cancelButton')}
                     </button>

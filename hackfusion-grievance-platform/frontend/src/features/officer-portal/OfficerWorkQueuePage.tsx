@@ -205,8 +205,8 @@ export const OfficerWorkQueueContent: React.FC<OfficerWorkQueueContentProps> = (
 
   if (authChecking) {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-slate-50 px-4">
-        <p role="status" className="text-sm text-slate-600">
+      <div className="flex min-h-screen items-center justify-center bg-[var(--ls-surface-paper)] px-4">
+        <p role="status" className="text-sm text-[var(--ls-muted)]">
           {t('officerQueue.loading')}
         </p>
       </div>
@@ -215,8 +215,8 @@ export const OfficerWorkQueueContent: React.FC<OfficerWorkQueueContentProps> = (
 
   if (!authSession?.isAuthenticated) {
     return (
-      <div className="min-h-screen bg-slate-50">
-        <div className="mx-auto max-w-md px-4 pt-6 text-center text-xs text-slate-600">
+      <div className="min-h-screen bg-[var(--ls-surface-paper)]">
+        <div className="mx-auto max-w-md px-4 pt-6 text-center text-xs text-[var(--ls-muted)]">
           {t('officerQueue.authNotice')}
         </div>
         <CitizenAuthPanel
@@ -294,7 +294,7 @@ export const OfficerWorkQueueContent: React.FC<OfficerWorkQueueContentProps> = (
         {accessDenied ? (
           <section
             role="alert"
-            className="rounded-xl border border-red-200 bg-red-50 p-6 shadow-xs"
+            className="rounded-lg border border-red-200 bg-red-50 p-6 shadow-xs"
           >
             <h1 className="text-base font-semibold text-red-900">
               {t('officerQueue.accessDeniedHeading')}
@@ -303,19 +303,19 @@ export const OfficerWorkQueueContent: React.FC<OfficerWorkQueueContentProps> = (
           </section>
         ) : (
           <>
-            <section className="rounded-xl border border-slate-200 bg-white p-6 shadow-xs">
+            <section className="rounded-lg border border-[var(--ls-border)] bg-white p-6 shadow-xs">
               <div className="flex flex-wrap items-start justify-between gap-3">
                 <div>
-                  <h1 className="text-lg font-semibold text-slate-900">
+                  <h1 className="text-lg font-semibold text-[var(--ls-ink)]">
                     {viewMode === 'priority_queue'
                       ? t('officerPriority.heading')
                       : t('officerQueue.heading')}
                   </h1>
                   {viewMode === 'priority_queue' ? (
-                    <p className="mt-1 text-xs text-slate-600">{t('officerPriority.subheading')}</p>
+                    <p className="mt-1 text-xs text-[var(--ls-muted)]">{t('officerPriority.subheading')}</p>
                   ) : null}
                   {queueData ? (
-                    <p className="mt-1 text-xs text-slate-600">
+                    <p className="mt-1 text-xs text-[var(--ls-muted)]">
                       {t('officerQueue.scopeSummary', {
                         departments: queueData.permitted_departments
                           .map((d) => d.department_name)
@@ -328,7 +328,7 @@ export const OfficerWorkQueueContent: React.FC<OfficerWorkQueueContentProps> = (
                 <button
                   type="button"
                   onClick={handleResetFilters}
-                  className="rounded-md border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                  className="rounded-md border border-[var(--ls-border)] bg-white px-3 py-1.5 text-xs font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-surface-paper)]"
                 >
                   {t('officerQueue.resetFilters')}
                 </button>
@@ -340,12 +340,12 @@ export const OfficerWorkQueueContent: React.FC<OfficerWorkQueueContentProps> = (
                   e.preventDefault()
                   updateFilter('search', searchDraft)
                 }}
-                className="mt-5 grid grid-cols-1 gap-3 border-t border-slate-100 pt-4 sm:grid-cols-2 lg:grid-cols-4"
+                className="mt-5 grid grid-cols-1 gap-3 border-t border-[var(--ls-border)] pt-4 sm:grid-cols-2 lg:grid-cols-4"
               >
                 <div className="sm:col-span-2">
                   <label
                     htmlFor={`${baseId}-search`}
-                    className="block text-xs font-medium text-slate-700"
+                    className="block text-xs font-medium text-[var(--ls-ink)]"
                   >
                     {t('officerQueue.searchLabel')}
                   </label>
@@ -356,11 +356,11 @@ export const OfficerWorkQueueContent: React.FC<OfficerWorkQueueContentProps> = (
                       value={searchDraft}
                       onChange={(e) => setSearchDraft(e.target.value)}
                       placeholder={t('officerQueue.searchPlaceholder')}
-                      className="w-full rounded-md border border-slate-300 bg-white px-3 py-1.5 text-xs text-slate-900"
+                      className="w-full rounded-md border border-[var(--ls-border)] bg-white px-3 py-1.5 text-xs text-[var(--ls-ink)]"
                     />
                     <button
                       type="submit"
-                      className="rounded-md bg-slate-900 px-3 py-1.5 text-xs font-medium text-white hover:bg-slate-800"
+                      className="rounded-md bg-[var(--ls-brand-800)] px-3 py-1.5 text-xs font-medium text-white hover:bg-[var(--ls-brand-700)]"
                     >
                       {t('officerQueue.applySearch')}
                     </button>
@@ -370,7 +370,7 @@ export const OfficerWorkQueueContent: React.FC<OfficerWorkQueueContentProps> = (
                 <div>
                   <label
                     htmlFor={`${baseId}-dept`}
-                    className="block text-xs font-medium text-slate-700"
+                    className="block text-xs font-medium text-[var(--ls-ink)]"
                   >
                     {t('officerQueue.departmentLabel')}
                   </label>
@@ -378,7 +378,7 @@ export const OfficerWorkQueueContent: React.FC<OfficerWorkQueueContentProps> = (
                     id={`${baseId}-dept`}
                     value={filters.department_id ?? ''}
                     onChange={(e) => updateFilter('department_id', e.target.value)}
-                    className="mt-1 w-full rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900"
+                    className="mt-1 w-full rounded-md border border-[var(--ls-border)] bg-white px-2.5 py-1.5 text-xs text-[var(--ls-ink)]"
                   >
                     <option value="">{t('officerQueue.allDepartments')}</option>
                     {(queueData?.filter_options.departments ?? []).map((dept) => (
@@ -392,7 +392,7 @@ export const OfficerWorkQueueContent: React.FC<OfficerWorkQueueContentProps> = (
                 <div>
                   <label
                     htmlFor={`${baseId}-status`}
-                    className="block text-xs font-medium text-slate-700"
+                    className="block text-xs font-medium text-[var(--ls-ink)]"
                   >
                     {t('officerQueue.statusLabel')}
                   </label>
@@ -400,7 +400,7 @@ export const OfficerWorkQueueContent: React.FC<OfficerWorkQueueContentProps> = (
                     id={`${baseId}-status`}
                     value={filters.status ?? ''}
                     onChange={(e) => updateFilter('status', e.target.value)}
-                    className="mt-1 w-full rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900"
+                    className="mt-1 w-full rounded-md border border-[var(--ls-border)] bg-white px-2.5 py-1.5 text-xs text-[var(--ls-ink)]"
                   >
                     <option value="">{t('officerQueue.allStatuses')}</option>
                     {(queueData?.filter_options.statuses ?? []).map((st) => (
@@ -414,7 +414,7 @@ export const OfficerWorkQueueContent: React.FC<OfficerWorkQueueContentProps> = (
                 <div>
                   <label
                     htmlFor={`${baseId}-category`}
-                    className="block text-xs font-medium text-slate-700"
+                    className="block text-xs font-medium text-[var(--ls-ink)]"
                   >
                     {t('officerQueue.categoryLabel')}
                   </label>
@@ -422,7 +422,7 @@ export const OfficerWorkQueueContent: React.FC<OfficerWorkQueueContentProps> = (
                     id={`${baseId}-category`}
                     value={filters.category ?? ''}
                     onChange={(e) => updateFilter('category', e.target.value)}
-                    className="mt-1 w-full rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900"
+                    className="mt-1 w-full rounded-md border border-[var(--ls-border)] bg-white px-2.5 py-1.5 text-xs text-[var(--ls-ink)]"
                   >
                     <option value="">{t('officerQueue.allCategories')}</option>
                     {uniqueCategories.map((catName) => (
@@ -436,7 +436,7 @@ export const OfficerWorkQueueContent: React.FC<OfficerWorkQueueContentProps> = (
                 <div>
                   <label
                     htmlFor={`${baseId}-subcategory`}
-                    className="block text-xs font-medium text-slate-700"
+                    className="block text-xs font-medium text-[var(--ls-ink)]"
                   >
                     {t('officerQueue.subcategoryLabel')}
                   </label>
@@ -444,7 +444,7 @@ export const OfficerWorkQueueContent: React.FC<OfficerWorkQueueContentProps> = (
                     id={`${baseId}-subcategory`}
                     value={filters.subcategory ?? ''}
                     onChange={(e) => updateFilter('subcategory', e.target.value)}
-                    className="mt-1 w-full rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900"
+                    className="mt-1 w-full rounded-md border border-[var(--ls-border)] bg-white px-2.5 py-1.5 text-xs text-[var(--ls-ink)]"
                   >
                     <option value="">{t('officerQueue.allSubcategories')}</option>
                     {availableSubcategories.map((sub) => (
@@ -458,7 +458,7 @@ export const OfficerWorkQueueContent: React.FC<OfficerWorkQueueContentProps> = (
                 <div>
                   <label
                     htmlFor={`${baseId}-jurisdiction`}
-                    className="block text-xs font-medium text-slate-700"
+                    className="block text-xs font-medium text-[var(--ls-ink)]"
                   >
                     {t('officerQueue.jurisdictionLabel')}
                   </label>
@@ -466,7 +466,7 @@ export const OfficerWorkQueueContent: React.FC<OfficerWorkQueueContentProps> = (
                     id={`${baseId}-jurisdiction`}
                     value={filters.jurisdiction_id ?? ''}
                     onChange={(e) => updateFilter('jurisdiction_id', e.target.value)}
-                    className="mt-1 w-full rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900"
+                    className="mt-1 w-full rounded-md border border-[var(--ls-border)] bg-white px-2.5 py-1.5 text-xs text-[var(--ls-ink)]"
                   >
                     <option value="">{t('officerQueue.allJurisdictions')}</option>
                     {(queueData?.filter_options.jurisdictions ?? []).map((jur) => (
@@ -480,7 +480,7 @@ export const OfficerWorkQueueContent: React.FC<OfficerWorkQueueContentProps> = (
                 <div>
                   <label
                     htmlFor={`${baseId}-assignment`}
-                    className="block text-xs font-medium text-slate-700"
+                    className="block text-xs font-medium text-[var(--ls-ink)]"
                   >
                     {t('officerQueue.assignmentLabel')}
                   </label>
@@ -490,7 +490,7 @@ export const OfficerWorkQueueContent: React.FC<OfficerWorkQueueContentProps> = (
                     onChange={(e) =>
                       updateFilter('assigned_scope', e.target.value as AssignmentFilterScope)
                     }
-                    className="mt-1 w-full rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900"
+                    className="mt-1 w-full rounded-md border border-[var(--ls-border)] bg-white px-2.5 py-1.5 text-xs text-[var(--ls-ink)]"
                   >
                     <option value="all">{t('officerQueue.assignmentAll')}</option>
                     <option value="assigned_to_me">{t('officerQueue.assignmentMine')}</option>
@@ -501,7 +501,7 @@ export const OfficerWorkQueueContent: React.FC<OfficerWorkQueueContentProps> = (
                 <div>
                   <label
                     htmlFor={`${baseId}-priority`}
-                    className="block text-xs font-medium text-slate-700"
+                    className="block text-xs font-medium text-[var(--ls-ink)]"
                   >
                     {t('officerQueue.priorityLabel')}
                   </label>
@@ -511,7 +511,7 @@ export const OfficerWorkQueueContent: React.FC<OfficerWorkQueueContentProps> = (
                     onChange={(e) =>
                       updateFilter('priority', e.target.value as PriorityLevel | '')
                     }
-                    className="mt-1 w-full rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900"
+                    className="mt-1 w-full rounded-md border border-[var(--ls-border)] bg-white px-2.5 py-1.5 text-xs text-[var(--ls-ink)]"
                   >
                     <option value="">{t('officerQueue.allPriorities')}</option>
                     {(queueData?.filter_options.priorities ?? []).map((p) => (
@@ -525,7 +525,7 @@ export const OfficerWorkQueueContent: React.FC<OfficerWorkQueueContentProps> = (
                 <div>
                   <label
                     htmlFor={`${baseId}-date-from`}
-                    className="block text-xs font-medium text-slate-700"
+                    className="block text-xs font-medium text-[var(--ls-ink)]"
                   >
                     {t('officerQueue.dateFromLabel')}
                   </label>
@@ -534,14 +534,14 @@ export const OfficerWorkQueueContent: React.FC<OfficerWorkQueueContentProps> = (
                     type="date"
                     value={filters.date_from ?? ''}
                     onChange={(e) => updateFilter('date_from', e.target.value)}
-                    className="mt-1 w-full rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900"
+                    className="mt-1 w-full rounded-md border border-[var(--ls-border)] bg-white px-2.5 py-1.5 text-xs text-[var(--ls-ink)]"
                   />
                 </div>
 
                 <div>
                   <label
                     htmlFor={`${baseId}-date-to`}
-                    className="block text-xs font-medium text-slate-700"
+                    className="block text-xs font-medium text-[var(--ls-ink)]"
                   >
                     {t('officerQueue.dateToLabel')}
                   </label>
@@ -550,14 +550,14 @@ export const OfficerWorkQueueContent: React.FC<OfficerWorkQueueContentProps> = (
                     type="date"
                     value={filters.date_to ?? ''}
                     onChange={(e) => updateFilter('date_to', e.target.value)}
-                    className="mt-1 w-full rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900"
+                    className="mt-1 w-full rounded-md border border-[var(--ls-border)] bg-white px-2.5 py-1.5 text-xs text-[var(--ls-ink)]"
                   />
                 </div>
 
                 <div>
                   <label
                     htmlFor={`${baseId}-sort`}
-                    className="block text-xs font-medium text-slate-700"
+                    className="block text-xs font-medium text-[var(--ls-ink)]"
                   >
                     {t('officerQueue.sortLabel')}
                   </label>
@@ -565,7 +565,7 @@ export const OfficerWorkQueueContent: React.FC<OfficerWorkQueueContentProps> = (
                     id={`${baseId}-sort`}
                     value={filters.sort ?? (viewMode === 'priority_queue' ? 'priority_oldest' : 'newest')}
                     onChange={(e) => updateFilter('sort', e.target.value as QueueSortOption)}
-                    className="mt-1 w-full rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900"
+                    className="mt-1 w-full rounded-md border border-[var(--ls-border)] bg-white px-2.5 py-1.5 text-xs text-[var(--ls-ink)]"
                   >
                     {viewMode === 'priority_queue' ? (
                       <>
@@ -612,30 +612,30 @@ export const OfficerWorkQueueContent: React.FC<OfficerWorkQueueContentProps> = (
                         type="button"
                         aria-pressed={active}
                         onClick={() => updateFilter('priority', summary.key)}
-                        className={`rounded-xl border p-3.5 text-left transition-colors ${
+                        className={`rounded-lg border p-3.5 text-left transition-colors ${
                           active
-                            ? 'border-blue-700 bg-blue-50 text-blue-950'
-                            : 'border-slate-200 bg-white text-slate-900 hover:bg-slate-50'
+                            ? 'border-[var(--ls-brand-800)] bg-[var(--ls-brand-100)] text-[var(--ls-ink)]'
+                            : 'border-[var(--ls-border)] bg-white text-[var(--ls-ink)] hover:bg-[var(--ls-surface-paper)]'
                         }`}
                       >
-                        <span className="block text-xs font-medium text-slate-600">
+                        <span className="block text-xs font-medium text-[var(--ls-muted)]">
                           {summary.label}
                         </span>
-                        <span className="mt-1 block font-mono text-lg font-semibold text-slate-900">
+                        <span className="mt-1 block font-mono text-lg font-semibold text-[var(--ls-ink)]">
                           {summary.count}
                         </span>
                       </button>
                     )
                   })}
                 </div>
-                <p className="text-xs text-slate-600">{t('officerPriority.slaSeparationNote')}</p>
+                <p className="text-xs text-[var(--ls-muted)]">{t('officerPriority.slaSeparationNote')}</p>
               </section>
             ) : null}
 
             {loadError ? (
               <div
                 role="alert"
-                className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-red-200 bg-red-50 p-4 text-xs text-red-900"
+                className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-red-200 bg-red-50 p-4 text-xs text-red-900"
               >
                 <span>{loadError}</span>
                 <button
@@ -652,18 +652,18 @@ export const OfficerWorkQueueContent: React.FC<OfficerWorkQueueContentProps> = (
               <div
                 role="status"
                 aria-live="polite"
-                className="rounded-xl border border-slate-200 bg-white p-6 text-sm text-slate-600 shadow-xs"
+                className="rounded-lg border border-[var(--ls-border)] bg-white p-6 text-sm text-[var(--ls-muted)] shadow-xs"
               >
                 {t('officerQueue.loading')}
               </div>
             ) : null}
 
             {!isLoading && !loadError && queueData && queueData.items.length === 0 ? (
-              <section className="rounded-xl border border-dashed border-slate-300 bg-white p-8 text-center shadow-xs">
-                <h2 className="text-sm font-semibold text-slate-900">
+              <section className="rounded-lg border border-dashed border-[var(--ls-border)] bg-white p-8 text-center shadow-xs">
+                <h2 className="text-sm font-semibold text-[var(--ls-ink)]">
                   {t('officerQueue.emptyTitle')}
                 </h2>
-                <p className="mt-1 text-xs text-slate-600">{t('officerQueue.emptyBody')}</p>
+                <p className="mt-1 text-xs text-[var(--ls-muted)]">{t('officerQueue.emptyBody')}</p>
               </section>
             ) : null}
 
@@ -694,7 +694,7 @@ export const OfficerWorkQueueContent: React.FC<OfficerWorkQueueContentProps> = (
                         >
                           <h2
                             id={`${baseId}-tier-${tier}`}
-                            className="text-sm font-semibold text-slate-900"
+                            className="text-sm font-semibold text-[var(--ls-ink)]"
                           >
                             {t('officerPriority.summaryTierLabel', {
                               tier: tierLabel,
@@ -702,7 +702,7 @@ export const OfficerWorkQueueContent: React.FC<OfficerWorkQueueContentProps> = (
                             })}
                           </h2>
                           {tierItems.length === 0 ? (
-                            <p className="rounded-xl border border-dashed border-slate-200 bg-white p-4 text-xs text-slate-600">
+                            <p className="rounded-lg border border-dashed border-[var(--ls-border)] bg-white p-4 text-xs text-[var(--ls-muted)]">
                               {t('officerPriority.tierGroupEmpty')}
                             </p>
                           ) : (
@@ -729,7 +729,7 @@ export const OfficerWorkQueueContent: React.FC<OfficerWorkQueueContentProps> = (
                   </ul>
                 )}
 
-                <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white px-4 py-3 text-xs text-slate-700 shadow-xs">
+                <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-[var(--ls-border)] bg-white px-4 py-3 text-xs text-[var(--ls-ink)] shadow-xs">
                   <span>
                     {t('officerQueue.paginationRange', {
                       start: startIndex,
@@ -747,7 +747,7 @@ export const OfficerWorkQueueContent: React.FC<OfficerWorkQueueContentProps> = (
                           offset: Math.max(0, (prev.offset ?? 0) - PAGE_LIMIT),
                         }))
                       }
-                      className="rounded-md border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-800 hover:bg-slate-50 disabled:opacity-50"
+                      className="rounded-md border border-[var(--ls-border)] bg-white px-3 py-1.5 text-xs font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-surface-paper)] disabled:opacity-50"
                     >
                       {t('officerQueue.prevPage')}
                     </button>
@@ -760,7 +760,7 @@ export const OfficerWorkQueueContent: React.FC<OfficerWorkQueueContentProps> = (
                           offset: (prev.offset ?? 0) + PAGE_LIMIT,
                         }))
                       }
-                      className="rounded-md border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-800 hover:bg-slate-50 disabled:opacity-50"
+                      className="rounded-md border border-[var(--ls-border)] bg-white px-3 py-1.5 text-xs font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-surface-paper)] disabled:opacity-50"
                     >
                       {t('officerQueue.nextPage')}
                     </button>
@@ -772,32 +772,32 @@ export const OfficerWorkQueueContent: React.FC<OfficerWorkQueueContentProps> = (
             {selectedCase ? (
               <section
                 aria-label={t('officerQueue.casePreviewHeading')}
-                className="rounded-xl border border-blue-200 bg-white p-6 shadow-xs"
+                className="rounded-lg border border-[var(--ls-brand-800)]/30 bg-white p-6 shadow-xs"
               >
-                <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-3">
+                <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--ls-border)] pb-3">
                   <div>
-                    <h2 className="text-sm font-semibold text-slate-900">
+                    <h2 className="text-sm font-semibold text-[var(--ls-ink)]">
                       {t('officerQueue.casePreviewHeading')}
                     </h2>
-                    <p translate="no" className="notranslate font-mono text-xs text-blue-900">
+                    <p translate="no" className="notranslate font-mono text-xs text-[var(--ls-brand-900)]">
                       {selectedCase.tracking_ref}
                     </p>
                   </div>
                   <button
                     type="button"
                     onClick={() => setSelectedCase(null)}
-                    className="rounded-md border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700"
+                    className="rounded-md border border-[var(--ls-border)] bg-white px-3 py-1.5 text-xs font-medium text-[var(--ls-ink)]"
                   >
                     {t('officerQueue.closePreview')}
                   </button>
                 </div>
-                <p translate="no" className="notranslate mt-3 text-sm font-medium text-slate-900">
+                <p translate="no" className="notranslate mt-3 text-sm font-medium text-[var(--ls-ink)]">
                   {selectedCase.title}
                 </p>
-                <p translate="no" className="notranslate mt-1 text-xs text-slate-700">
+                <p translate="no" className="notranslate mt-1 text-xs text-[var(--ls-ink)]">
                   {selectedCase.public_summary}
                 </p>
-                <p className="mt-2 font-mono text-[11px] text-slate-500">
+                <p className="mt-2 font-mono text-[11px] text-[var(--ls-muted)]">
                   {formatDateTime(selectedCase.created_at)}
                 </p>
                 <p className="mt-3 rounded-md border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900">

@@ -2,45 +2,51 @@ import React from 'react'
 import { AccessibilityProvider } from '../../accessibility/AccessibilityContext'
 import { AccessibilitySettingsPanel } from '../../components/AccessibilitySettingsPanel'
 import { LanguageSelector } from '../../components/LanguageSelector'
-import { WorkspaceShell, type WorkspaceNavItem } from '../../components/WorkspaceShell'
+import { WorkspaceShell } from '../../components/WorkspaceShell'
 import { LocaleProvider } from '../../i18n/LocaleContext'
 import { useLocale } from '../../i18n/localeContextState'
 import { ConsentPreferencesPanel } from '../consent'
-
-const CITIZEN_NAV: WorkspaceNavItem[] = [
-  { id: 'dashboard', label: 'Dashboard', href: '/' },
-  { id: 'assistant', label: 'AI Assistant', href: '/assistant' },
-  { id: 'my_grievances', label: 'My Grievances', href: '/' },
-  { id: 'citizen_map', label: 'Map View', href: '/citizen/map' },
-  { id: 'settings', label: 'Settings', href: '/citizen/settings', active: true },
-]
+import { buildStandaloneCitizenNav } from './citizenNav'
 
 const CitizenSettingsContent: React.FC = () => {
   const { t } = useLocale()
+  const { navItems, extraNavItems } = buildStandaloneCitizenNav('settings')
+
   return (
     <WorkspaceShell
       workspaceLabel="CITIZEN WORKSPACE"
       breadcrumb="LOKSUNO / CITIZEN"
       title={t('citizenSettings.title')}
       subtitle="Manage your display language, accessibility preferences, and explicit data-processing consent."
-      navItems={CITIZEN_NAV}
+      navItems={navItems}
+      extraNavItems={extraNavItems}
       showEmergencyCall={true}
     >
-      <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
-        <section className="rounded-xl border border-[var(--ls-border)] bg-[var(--ls-surface)] p-6 space-y-4">
-          <h2 className="text-base font-bold text-[var(--ls-ink)]">Language &amp; Accessibility</h2>
-          <div className="flex items-center justify-between border-b border-[var(--ls-border)] pb-4">
+      <div className="space-y-6">
+        <section className="rounded-lg border border-[var(--ls-border)] bg-[var(--ls-surface)] p-6 space-y-4">
+          <div className="border-b border-[var(--ls-border)] pb-3">
+            <h2 className="ls-serif text-lg font-bold text-[var(--ls-ink)]">
+              {t('citizenSettings.preferredLanguage')}
+            </h2>
+          </div>
+          <div className="flex flex-wrap items-center justify-between gap-4">
             <span className="text-sm text-[var(--ls-muted)]">
               {t('citizenSettings.preferredLanguage')}
             </span>
             <LanguageSelector />
           </div>
-          <AccessibilitySettingsPanel />
         </section>
 
-        <section className="rounded-xl border border-[var(--ls-border)] bg-[var(--ls-surface)] p-6">
-          <ConsentPreferencesPanel />
+        <section className="rounded-lg border border-[var(--ls-border)] bg-[var(--ls-surface)] p-6 space-y-4">
+          <div className="border-b border-[var(--ls-border)] pb-3">
+            <h2 className="ls-serif text-lg font-bold text-[var(--ls-ink)]">
+              Accessibility Settings
+            </h2>
+          </div>
+          <AccessibilitySettingsPanel idPrefix="citizen-settings-a11y" />
         </section>
+
+        <ConsentPreferencesPanel />
       </div>
     </WorkspaceShell>
   )

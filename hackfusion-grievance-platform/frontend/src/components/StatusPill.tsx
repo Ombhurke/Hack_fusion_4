@@ -6,16 +6,16 @@ interface StatusPillProps {
 }
 
 const STYLE_MAP: Record<string, string> = {
-  DRAFT: 'border-dashed border-slate-300 bg-slate-100 text-slate-800',
-  SUBMITTED: 'border-blue-200 bg-blue-50 text-blue-900',
-  TRIAGE_PENDING: 'border-blue-200 bg-blue-50 text-blue-900',
-  NEEDS_CLARIFICATION: 'border-amber-300 bg-amber-50 text-amber-950',
-  ASSIGNED: 'border-indigo-200 bg-indigo-50 text-indigo-900',
-  IN_PROGRESS: 'border-sky-300 bg-sky-50 text-sky-900',
-  RESOLUTION_PENDING_REVIEW: 'border-sky-300 bg-sky-50 text-sky-900',
-  RESOLVED: 'border-emerald-300 bg-emerald-50 text-emerald-950',
-  REOPENED: 'border-amber-300 bg-amber-50 text-amber-950',
-  CLOSED: 'border-slate-400 bg-slate-100 text-slate-900',
+  DRAFT: 'border-dashed border-stone-400 bg-[#EFECE6] text-stone-800',
+  SUBMITTED: 'border-red-300 bg-[#FDECEC] text-[#8B1E1E]',
+  TRIAGE_PENDING: 'border-amber-300 bg-[#FDF2D6] text-[#92400E]',
+  NEEDS_CLARIFICATION: 'border-amber-300 bg-[#FDF2D6] text-[#92400E]',
+  ASSIGNED: 'border-sky-300 bg-[#E5EFF9] text-[#1E40AF]',
+  IN_PROGRESS: 'border-sky-300 bg-[#E5EFF9] text-[#1E40AF]',
+  RESOLUTION_PENDING_REVIEW: 'border-amber-300 bg-[#FDF2D6] text-[#92400E]',
+  RESOLVED: 'border-emerald-300 bg-[#E6F4EA] text-[#166534]',
+  REOPENED: 'border-red-300 bg-[#FDECEC] text-[#8B1E1E]',
+  CLOSED: 'border-stone-400 bg-[#EFECE6] text-stone-800',
 }
 
 /**
@@ -38,6 +38,7 @@ const StatusSymbol: React.FC<{ canonicalStatus: string }> = ({ canonicalStatus }
       )
     case 'NEEDS_CLARIFICATION':
     case 'REOPENED':
+    case 'TRIAGE_PENDING':
       return (
         <svg viewBox="0 0 12 12" className="h-3 w-3 shrink-0" fill="none" stroke="currentColor" strokeWidth={1.6} aria-hidden="true" focusable="false">
           <polygon points="6 1.5 11 10.5 1 10.5" />
@@ -68,10 +69,10 @@ const StatusSymbol: React.FC<{ canonicalStatus: string }> = ({ canonicalStatus }
 }
 
 export const StatusPill: React.FC<StatusPillProps> = ({ canonicalStatus, label }) => {
-  const classes = STYLE_MAP[canonicalStatus] ?? 'border-slate-300 bg-slate-100 text-slate-900'
+  const classes = STYLE_MAP[canonicalStatus] ?? 'border-stone-300 bg-[#EFECE6] text-stone-900'
   return (
     <span
-      className={`loksuno-status-pill inline-flex items-center gap-1.5 rounded-md border px-2 py-0.5 text-xs font-medium ${classes}`}
+      className={`loksuno-status-pill inline-flex items-center gap-1.5 rounded border px-2 py-0.5 text-xs font-semibold ${classes}`}
     >
       <StatusSymbol canonicalStatus={canonicalStatus} />
       <span>{label}</span>

@@ -44,7 +44,7 @@ export const NotificationOutboxMonitor: React.FC<NotificationOutboxMonitorProps>
   return (
     <div
       data-testid="notification-outbox-monitor"
-      className="bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-800 rounded-xl p-5 shadow-sm space-y-4 max-w-2xl"
+      className="bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-800 rounded-lg p-5 shadow-sm space-y-4 max-w-2xl"
     >
       <div className="flex items-center justify-between border-b pb-3 border-gray-100 dark:border-gray-800">
         <div>
@@ -58,7 +58,7 @@ export const NotificationOutboxMonitor: React.FC<NotificationOutboxMonitorProps>
             type="button"
             disabled={isDispatching}
             onClick={handleRunDispatch}
-            className="px-3 py-1 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-xs font-medium disabled:opacity-50"
+            className="px-3 py-1 bg-[var(--ls-brand-800)] hover:bg-[var(--ls-brand-800)] text-white rounded-lg text-xs font-medium disabled:opacity-50"
           >
             {isDispatching ? '…' : t('notifications.dispatchButton')}
           </button>
@@ -75,7 +75,7 @@ export const NotificationOutboxMonitor: React.FC<NotificationOutboxMonitorProps>
       </div>
 
       {dispatchResult && (
-        <div className="p-3 bg-blue-50 dark:bg-blue-950 rounded-lg border border-blue-200 dark:border-blue-900 text-xs text-blue-900 dark:text-blue-100 flex items-center justify-between">
+        <div className="p-3 bg-[var(--ls-brand-100)] dark:bg-blue-950 rounded-lg border border-[var(--ls-brand-800)]/30 dark:border-blue-900 text-xs text-[var(--ls-brand-900)] dark:text-blue-100 flex items-center justify-between">
           <span>
             {t('notifications.dispatchSummary')}: {dispatchResult.dispatched_count} sent,{' '}
             {dispatchResult.failed_count} retrying, {dispatchResult.suppressed_count} suppressed.
@@ -110,9 +110,9 @@ export const NotificationOutboxMonitor: React.FC<NotificationOutboxMonitorProps>
                   <span
                     className={`px-2 py-0.5 rounded text-[10px] font-bold ${
                       item.status === 'SENT'
-                        ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300'
+                        ? 'bg-emerald-50 text-[var(--ls-brand-800)] dark:bg-emerald-950 dark:text-emerald-300'
                         : item.status === 'PENDING'
-                          ? 'bg-blue-50 text-blue-700 dark:bg-blue-950 dark:text-blue-300'
+                          ? 'bg-[var(--ls-brand-100)] text-[var(--ls-brand-800)] dark:bg-blue-950 dark:text-blue-300'
                           : item.status === 'SUPPRESSED'
                             ? 'bg-gray-100 text-gray-600 dark:bg-gray-800 dark:text-gray-400'
                             : 'bg-red-50 text-red-700 dark:bg-red-950 dark:text-red-300'

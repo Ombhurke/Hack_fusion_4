@@ -1,4 +1,6 @@
 import React, { useMemo, useState } from 'react'
+import { EmergencyCallButton } from '../../components/EmergencyCallButton'
+import { NandedSkylineArtwork } from '../../components/NandedSkylineArtwork'
 import { PublicLayout } from '../../layouts/PublicLayout'
 
 interface ServiceDirectoryEntry {
@@ -82,53 +84,65 @@ export const ServicesDirectoryPage: React.FC<{ slug?: string }> = ({ slug }) => 
 
   if (selectedService) {
     return (
-      <PublicLayout activePath="/services">
+      <PublicLayout activePath="/services" showFooterArtwork={true}>
         <div className="mx-auto max-w-4xl px-4 py-8 sm:px-6 lg:px-8 space-y-6">
           <a
             href="/services"
-            className="inline-flex items-center text-sm font-medium text-[var(--ls-brand-700)] hover:underline"
+            className="inline-flex items-center text-sm font-semibold text-[var(--ls-brand-800)] underline underline-offset-4 hover:text-[var(--ls-brand-700)]"
           >
-            &larr; Back to service directory
+            &larr; All services
           </a>
 
-          <section className="rounded-xl border border-[var(--ls-border)] bg-[var(--ls-surface)] p-6 sm:p-8 space-y-5">
+          <section className="rounded-lg border border-[var(--ls-border-strong)]/45 bg-[var(--ls-surface)] p-6 sm:p-8 space-y-6">
             <div className="flex flex-wrap items-start justify-between gap-4 border-b border-[var(--ls-border)] pb-5">
-              <div>
-                <p className="text-xs font-semibold uppercase tracking-wider text-[var(--ls-brand-700)]">
-                  {selectedService.departmentName}
-                </p>
-                <h1 className="mt-1 text-2xl font-bold text-[var(--ls-ink)]">
-                  {selectedService.categoryName}
-                </h1>
-                <p className="mt-2 text-sm text-[var(--ls-muted)]">{selectedService.summary}</p>
+              <div className="flex items-start gap-4">
+                <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-md bg-[var(--ls-brand-800)] text-white">
+                  <svg viewBox="0 0 24 24" className="h-6 w-6" fill="none" stroke="currentColor" strokeWidth={1.8} aria-hidden="true">
+                    <path d="M4 7h16M4 12h16M4 17h10" strokeLinecap="round" />
+                  </svg>
+                </div>
+                <div>
+                  <h1 className="ls-serif text-3xl font-bold text-[var(--ls-ink)]">
+                    {selectedService.categoryName}
+                  </h1>
+                  <div className="mt-2 flex flex-wrap items-center gap-3 text-xs">
+                    <span className="text-[var(--ls-muted)]">
+                      <strong className="text-[var(--ls-ink)]">Department:</strong>{' '}
+                      {selectedService.departmentName}
+                    </span>
+                    <span className="rounded-full border border-[var(--ls-brand-800)]/30 bg-[var(--ls-brand-100)] px-3 py-0.5 font-semibold text-[var(--ls-brand-800)]">
+                      SLA: {selectedService.slaDays} working days
+                    </span>
+                  </div>
+                </div>
               </div>
-              <span className="rounded-full bg-[var(--ls-brand-50)] border border-[var(--ls-border)] px-3 py-1 text-xs font-semibold text-[var(--ls-brand-800)]">
-                Target SLA: {selectedService.slaDays} working days
-              </span>
             </div>
 
-            <div>
-              <h2 className="text-sm font-semibold text-[var(--ls-ink)]">Common issues covered</h2>
-              <ul className="mt-2 list-disc space-y-1 pl-5 text-sm text-[var(--ls-muted)]">
+            <p className="text-sm leading-relaxed text-[var(--ls-ink)]">{selectedService.summary}</p>
+
+            <div className="border-t border-[var(--ls-border)] pt-5">
+              <h2 className="ls-serif text-lg font-bold text-[var(--ls-ink)]">Example issues</h2>
+              <ul className="mt-2.5 list-disc space-y-1.5 pl-5 text-sm text-[var(--ls-muted)]">
                 {selectedService.examples.map((ex) => (
                   <li key={ex}>{ex}</li>
                 ))}
               </ul>
             </div>
 
-            <div className="flex flex-wrap gap-3 pt-2">
+            <div className="flex flex-wrap items-center gap-3 border-t border-[var(--ls-border)] pt-5">
               <a
                 href="/login"
-                className="rounded-lg bg-[var(--ls-brand-800)] px-4 py-2.5 text-sm font-semibold text-white hover:bg-[var(--ls-brand-700)]"
+                className="rounded-md bg-[var(--ls-brand-800)] px-5 py-2.5 text-sm font-semibold text-white hover:bg-[var(--ls-brand-700)]"
               >
-                Start this grievance
+                &rarr; Start this grievance
               </a>
               <a
                 href="/track"
-                className="rounded-lg border border-[var(--ls-border)] bg-white px-4 py-2.5 text-sm font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-brand-50)]"
+                className="rounded-md px-3 py-2 text-sm font-semibold text-[var(--ls-ink)] underline underline-offset-4 hover:text-[var(--ls-brand-800)]"
               >
                 Track existing request
               </a>
+              <EmergencyCallButton variant="outline" />
             </div>
           </section>
         </div>
@@ -139,61 +153,72 @@ export const ServicesDirectoryPage: React.FC<{ slug?: string }> = ({ slug }) => 
   return (
     <PublicLayout activePath="/services">
       <div className="mx-auto max-w-[1360px] px-4 py-8 sm:px-6 lg:px-8 space-y-6">
-        <div className="flex flex-wrap items-end justify-between gap-4">
-          <div>
-            <p className="text-xs font-semibold uppercase tracking-wider text-[var(--ls-brand-700)]">
-              Public Service Directory
-            </p>
-            <h1 className="mt-1 text-2xl font-bold text-[var(--ls-ink)]">
-              Services &amp; Departments
-            </h1>
-            <p className="mt-1 text-sm text-[var(--ls-muted)]">
-              Choose a service area to review SLA targets and report an issue.
-            </p>
-          </div>
-          <div className="w-full sm:w-80">
-            <label htmlFor="service-search" className="sr-only">
-              Search services
-            </label>
-            <input
-              id="service-search"
-              type="search"
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              placeholder="Search services or departments..."
-              className="w-full rounded-lg border border-[var(--ls-border)] bg-white px-3.5 py-2 text-sm text-[var(--ls-ink)]"
-            />
-          </div>
+        <div className="space-y-3 border-b border-[var(--ls-border-strong)] pb-5">
+          <a
+            href="/"
+            className="inline-flex items-center text-xs font-semibold text-[var(--ls-brand-800)] underline underline-offset-4"
+          >
+            &larr; Back to home
+          </a>
+          <h1 className="ls-serif text-3xl font-bold tracking-tight text-[var(--ls-ink)] sm:text-4xl">
+            Services &amp; Departments
+          </h1>
+          <p className="max-w-2xl text-sm text-[var(--ls-muted)]">
+            Browse all civic services offered by Nanded Municipal Corporation, with service details,
+            responsible departments and expected resolution time (SLA).
+          </p>
         </div>
 
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
-          {filtered.map((item) => (
-            <article
-              key={item.slug}
-              className="flex flex-col justify-between rounded-xl border border-[var(--ls-border)] bg-[var(--ls-surface)] p-5 shadow-xs"
-            >
-              <div>
-                <p className="text-xs font-medium text-[var(--ls-brand-700)]">
-                  {item.departmentName}
-                </p>
-                <h2 className="mt-1 text-base font-bold text-[var(--ls-ink)]">
-                  {item.categoryName}
-                </h2>
-                <p className="mt-1.5 text-sm text-[var(--ls-muted)]">{item.summary}</p>
-              </div>
-              <div className="mt-4 flex items-center justify-between border-t border-[var(--ls-border)] pt-3">
-                <span className="text-xs font-medium text-[var(--ls-muted)]">
-                  SLA: {item.slaDays} days
+        <div className="w-full">
+          <label htmlFor="service-search" className="sr-only">
+            Search service categories
+          </label>
+          <input
+            id="service-search"
+            type="search"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder="Search service categories..."
+            className="w-full rounded-md border border-[var(--ls-border-strong)]/40 bg-white px-4 py-2.5 text-sm text-[var(--ls-ink)] focus:border-[var(--ls-brand-800)] focus:outline-none"
+          />
+        </div>
+
+        {filtered.length === 0 ? (
+          <div className="rounded-lg border border-dashed border-[var(--ls-border)] bg-[var(--ls-surface)] p-8 text-center text-sm text-[var(--ls-muted)]">
+            No matching service categories found.
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
+            {filtered.map((svc) => (
+              <a
+                key={svc.slug}
+                href={`/services/${svc.slug}`}
+                className="group flex flex-col justify-between rounded-lg border border-[var(--ls-border)] bg-[var(--ls-surface)] p-5 transition-colors hover:border-[var(--ls-brand-800)]"
+              >
+                <div className="space-y-3">
+                  <h2 className="ls-serif text-lg font-bold text-[var(--ls-ink)] group-hover:text-[var(--ls-brand-800)]">
+                    {svc.categoryName}
+                  </h2>
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                    <span className="rounded-full border border-[var(--ls-border)] bg-[var(--ls-surface-paper)] px-2.5 py-0.5 font-medium text-[var(--ls-ink)]">
+                      {svc.departmentName}
+                    </span>
+                    <span className="rounded-full border border-[var(--ls-brand-800)]/30 bg-[var(--ls-brand-100)] px-2.5 py-0.5 font-semibold text-[var(--ls-brand-800)]">
+                      SLA: {svc.slaDays} days
+                    </span>
+                  </div>
+                  <p className="text-sm leading-relaxed text-[var(--ls-muted)]">{svc.summary}</p>
+                </div>
+                <span className="mt-4 inline-flex items-center text-xs font-semibold text-[var(--ls-brand-800)] underline underline-offset-4">
+                  View details &rarr;
                 </span>
-                <a
-                  href={`/services/${item.slug}`}
-                  className="text-xs font-semibold text-[var(--ls-brand-700)] hover:underline"
-                >
-                  View service &rarr;
-                </a>
-              </div>
-            </article>
-          ))}
+              </a>
+            ))}
+          </div>
+        )}
+
+        <div className="pt-4">
+          <NandedSkylineArtwork />
         </div>
       </div>
     </PublicLayout>

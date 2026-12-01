@@ -240,23 +240,23 @@ export const AdminDashboardPage: React.FC = () => {
 
   if (authState === 'checking') {
     return (
-      <div className="min-h-screen bg-slate-50 flex items-center justify-center p-6">
-        <p className="text-sm text-slate-600">Verifying administrator session...</p>
+      <div className="min-h-screen bg-[var(--ls-canvas)] flex items-center justify-center p-6">
+        <p className="text-sm text-[var(--ls-muted)]">Verifying administrator session...</p>
       </div>
     )
   }
 
   if (authState === 'unauthenticated') {
     return (
-      <div className="min-h-screen bg-slate-50 flex items-center justify-center p-6">
-        <div className="max-w-md w-full bg-white border border-slate-200 rounded-xl p-6 text-center space-y-4">
-          <h1 className="text-lg font-semibold text-slate-900">Administrator Sign-In Required</h1>
-          <p className="text-sm text-slate-600">
+      <div className="min-h-screen bg-[var(--ls-canvas)] flex items-center justify-center p-6">
+        <div className="max-w-md w-full bg-[var(--ls-surface)] border border-[var(--ls-border-strong)]/45 rounded-lg p-6 text-center space-y-4">
+          <h1 className="ls-serif text-xl font-bold text-[var(--ls-ink)]">Administrator Sign-In Required</h1>
+          <p className="text-sm text-[var(--ls-muted)]">
             Please sign in on the dedicated admin login page to access user and officer management.
           </p>
           <a
             href="/admin/login"
-            className="inline-flex items-center justify-center rounded-lg bg-slate-900 px-4 py-2 text-sm font-semibold text-white hover:bg-slate-800"
+            className="inline-flex items-center justify-center rounded-md bg-[var(--ls-brand-800)] px-4 py-2 text-sm font-semibold text-white hover:bg-[var(--ls-brand-700)]"
           >
             Go to Admin Login
           </a>
@@ -267,23 +267,23 @@ export const AdminDashboardPage: React.FC = () => {
 
   if (authState === 'forbidden') {
     return (
-      <div className="min-h-screen bg-slate-50 flex items-center justify-center p-6">
-        <div className="max-w-md w-full bg-white border border-red-200 rounded-xl p-6 text-center space-y-4">
-          <h1 className="text-lg font-semibold text-red-800">Access Denied</h1>
-          <p className="text-sm text-slate-600">
+      <div className="min-h-screen bg-[var(--ls-canvas)] flex items-center justify-center p-6">
+        <div className="max-w-md w-full bg-[var(--ls-surface)] border border-red-300 rounded-lg p-6 text-center space-y-4">
+          <h1 className="ls-serif text-xl font-bold text-[var(--ls-brand-800)]">Access Denied</h1>
+          <p className="text-sm text-[var(--ls-muted)]">
             Only active platform administrators can view the user directory or appoint officers.
           </p>
           <div className="flex justify-center gap-3">
             <a
               href="/"
-              className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
+              className="rounded-md border border-[var(--ls-border)] bg-white px-4 py-2 text-sm font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-brand-50)]"
             >
               Citizen Portal
             </a>
             <button
               type="button"
               onClick={handleSignOut}
-              className="rounded-lg bg-slate-900 px-4 py-2 text-sm font-semibold text-white hover:bg-slate-800"
+              className="rounded-md bg-[var(--ls-brand-800)] px-4 py-2 text-sm font-semibold text-white hover:bg-[var(--ls-brand-700)]"
             >
               Sign Out
             </button>
@@ -303,16 +303,26 @@ export const AdminDashboardPage: React.FC = () => {
 
   return (
     <WorkspaceShell
-      workspaceLabel="ADMINISTRATOR WORKSPACE"
+      workspaceLabel="ADMIN WORKSPACE"
       breadcrumb="LOKSUNO / ADMINISTRATOR"
-      title="User and officer management"
-      subtitle="Find users, apply filters and appoint officers from one page."
+      title="User & Officer Management"
+      subtitle="Manage citizens, officers and their access, departments and jurisdictions from one page."
       navItems={[
         {
           id: 'admin_users',
           label: 'User & Officer Management',
           href: '/admin',
           active: true,
+        },
+        {
+          id: 'officer_portal',
+          label: 'Officer Portal',
+          href: '/officer',
+        },
+        {
+          id: 'citizen_portal',
+          label: 'Citizen Portal',
+          href: '/',
         },
       ]}
       userLabel={adminEmail}
@@ -324,30 +334,30 @@ export const AdminDashboardPage: React.FC = () => {
       <div className="space-y-6">
         {/* Summary Cards */}
         <section className="grid grid-cols-1 sm:grid-cols-3 gap-4" aria-label="User summary">
-          <div className="bg-white border border-slate-200 rounded-xl p-4">
-            <p className="text-xs font-medium text-slate-500">Total Users</p>
-            <p className="mt-1 text-2xl font-bold text-slate-900">{summary.total_users}</p>
+          <div className="bg-[var(--ls-surface)] border border-[var(--ls-border)] rounded-lg p-4">
+            <p className="text-xs font-medium text-[var(--ls-muted)]">Total Users</p>
+            <p className="mt-1 text-3xl font-bold tabular-nums text-[var(--ls-ink)]">{summary.total_users}</p>
           </div>
-          <div className="bg-white border border-slate-200 rounded-xl p-4">
-            <p className="text-xs font-medium text-slate-500">Officers</p>
-            <p className="mt-1 text-2xl font-bold text-slate-900">{summary.total_officers}</p>
+          <div className="bg-[var(--ls-surface)] border border-[var(--ls-border)] rounded-lg p-4">
+            <p className="text-xs font-medium text-[var(--ls-muted)]">Officers</p>
+            <p className="mt-1 text-3xl font-bold tabular-nums text-[var(--ls-ink)]">{summary.total_officers}</p>
           </div>
-          <div className="bg-white border border-slate-200 rounded-xl p-4">
-            <p className="text-xs font-medium text-slate-500">Active Officers</p>
-            <p className="mt-1 text-2xl font-bold text-emerald-700">{summary.active_officers}</p>
+          <div className="bg-[var(--ls-surface)] border border-[var(--ls-border)] rounded-lg p-4">
+            <p className="text-xs font-medium text-[var(--ls-muted)]">Active Officers</p>
+            <p className="mt-1 text-3xl font-bold tabular-nums text-[var(--ls-brand-800)]">{summary.active_officers}</p>
           </div>
         </section>
 
         {bannerMessage && (
           <div
             role="status"
-            className="flex items-center justify-between rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-800"
+            className="flex items-center justify-between rounded-md border border-emerald-300 bg-[#E6F4EA] px-4 py-3 text-sm text-[#166534]"
           >
             <span>{bannerMessage}</span>
             <button
               type="button"
               onClick={() => setBannerMessage(null)}
-              className="text-xs font-medium text-emerald-700 hover:underline"
+              className="text-xs font-semibold text-[#166534] underline"
             >
               Dismiss
             </button>
@@ -357,14 +367,14 @@ export const AdminDashboardPage: React.FC = () => {
         {pageError && (
           <div
             role="alert"
-            className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700"
+            className="rounded-md border border-red-300 bg-[#FDECEC] px-4 py-3 text-sm text-red-900"
           >
             {pageError}
           </div>
         )}
 
         {/* Search, Filter Tabs, Dropdowns & + Add Officer */}
-        <section className="bg-white border border-slate-200 rounded-xl p-4 space-y-4">
+        <section className="bg-[var(--ls-surface)] border border-[var(--ls-border)] rounded-lg p-4 space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex-1 min-w-[220px] max-w-md">
               <label htmlFor="admin-user-search" className="sr-only">
@@ -379,14 +389,14 @@ export const AdminDashboardPage: React.FC = () => {
                   setOffset(0)
                 }}
                 placeholder="Search users by name or email..."
-                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-slate-900 focus:outline-none focus:ring-1 focus:ring-slate-900"
+                className="w-full rounded-md border border-[var(--ls-border-strong)]/40 bg-white px-3.5 py-2 text-sm text-[var(--ls-ink)] placeholder:text-stone-400 focus:border-[var(--ls-brand-800)] focus:outline-none"
               />
             </div>
 
             <button
               type="button"
               onClick={openAddOfficerModal}
-              className="rounded-lg bg-slate-900 px-4 py-2 text-sm font-semibold text-white hover:bg-slate-800"
+              className="rounded-md bg-[var(--ls-brand-800)] px-4 py-2 text-sm font-semibold text-white hover:bg-[var(--ls-brand-700)]"
             >
               + Add Officer
             </button>
@@ -404,10 +414,10 @@ export const AdminDashboardPage: React.FC = () => {
                     setActiveTab(tab.id)
                     setOffset(0)
                   }}
-                  className={`rounded-lg px-3 py-1.5 text-xs font-medium transition-colors ${
+                  className={`rounded-md border px-3 py-1.5 text-xs font-semibold transition-colors ${
                     activeTab === tab.id
-                      ? 'bg-slate-900 text-white'
-                      : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                      ? 'border-[var(--ls-brand-800)] bg-[var(--ls-brand-800)] text-white'
+                      : 'border-[var(--ls-border)] bg-white text-[var(--ls-ink)] hover:bg-[var(--ls-brand-50)]'
                   }`}
                 >
                   {tab.label}
@@ -423,7 +433,7 @@ export const AdminDashboardPage: React.FC = () => {
                   setDepartmentId(e.target.value)
                   setOffset(0)
                 }}
-                className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs text-slate-700"
+                className="rounded-md border border-[var(--ls-border)] bg-white px-3 py-1.5 text-xs text-[var(--ls-ink)]"
               >
                 <option value="">All Departments</option>
                 {departments.map((d) => (
@@ -440,7 +450,7 @@ export const AdminDashboardPage: React.FC = () => {
                   setJurisdictionId(e.target.value)
                   setOffset(0)
                 }}
-                className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs text-slate-700"
+                className="rounded-md border border-[var(--ls-border)] bg-white px-3 py-1.5 text-xs text-[var(--ls-ink)]"
               >
                 <option value="">All Jurisdictions</option>
                 {jurisdictions.map((j) => (
@@ -453,61 +463,61 @@ export const AdminDashboardPage: React.FC = () => {
           </div>
 
           {/* Users & Officers Table */}
-          <div className="overflow-x-auto border border-slate-200 rounded-lg">
-            <table className="min-w-full divide-y divide-slate-200 text-sm">
-              <thead className="bg-slate-50">
+          <div className="overflow-x-auto border border-[var(--ls-border)] rounded-md">
+            <table className="min-w-full divide-y divide-[var(--ls-border)] text-sm">
+              <thead className="bg-[var(--ls-surface-paper)]">
                 <tr>
-                  <th className="px-4 py-2.5 text-left text-xs font-semibold text-slate-600">Name</th>
-                  <th className="px-4 py-2.5 text-left text-xs font-semibold text-slate-600">Email</th>
-                  <th className="px-4 py-2.5 text-left text-xs font-semibold text-slate-600">Type</th>
-                  <th className="px-4 py-2.5 text-left text-xs font-semibold text-slate-600">
+                  <th className="px-4 py-2.5 text-left text-xs font-bold text-[var(--ls-ink)]">Name</th>
+                  <th className="px-4 py-2.5 text-left text-xs font-bold text-[var(--ls-ink)]">Email</th>
+                  <th className="px-4 py-2.5 text-left text-xs font-bold text-[var(--ls-ink)]">Type</th>
+                  <th className="px-4 py-2.5 text-left text-xs font-bold text-[var(--ls-ink)]">
                     Department
                   </th>
-                  <th className="px-4 py-2.5 text-left text-xs font-semibold text-slate-600">Area</th>
-                  <th className="px-4 py-2.5 text-left text-xs font-semibold text-slate-600">
+                  <th className="px-4 py-2.5 text-left text-xs font-bold text-[var(--ls-ink)]">Area</th>
+                  <th className="px-4 py-2.5 text-left text-xs font-bold text-[var(--ls-ink)]">
                     Status
                   </th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-100 bg-white">
+              <tbody className="divide-y divide-[var(--ls-border)] bg-white">
                 {loading && users.length === 0 ? (
                   <tr>
-                    <td colSpan={6} className="px-4 py-6 text-center text-slate-500">
+                    <td colSpan={6} className="px-4 py-6 text-center text-[var(--ls-muted)]">
                       Loading users...
                     </td>
                   </tr>
                 ) : users.length === 0 ? (
                   <tr>
-                    <td colSpan={6} className="px-4 py-6 text-center text-slate-500">
+                    <td colSpan={6} className="px-4 py-6 text-center text-[var(--ls-muted)]">
                       No matching users or officers found.
                     </td>
                   </tr>
                 ) : (
                   users.map((u) => (
-                    <tr key={u.user_id} className="hover:bg-slate-50">
-                      <td className="px-4 py-2.5 font-medium text-slate-900">{u.display_name}</td>
-                      <td className="px-4 py-2.5 text-slate-600">{u.email}</td>
+                    <tr key={u.user_id} className="hover:bg-[var(--ls-surface-paper)]/45">
+                      <td className="px-4 py-2.5 font-medium text-[var(--ls-ink)]">{u.display_name}</td>
+                      <td className="px-4 py-2.5 text-[var(--ls-muted)]">{u.email}</td>
                       <td className="px-4 py-2.5">
                         <span
-                          className={`inline-flex rounded-full px-2 py-0.5 text-xs font-medium ${
+                          className={`inline-flex rounded px-2 py-0.5 text-xs font-semibold ${
                             u.user_type === 'Officer'
-                              ? 'bg-sky-50 text-sky-800 border border-sky-200'
-                              : 'bg-slate-100 text-slate-700'
+                              ? 'bg-[#FDECEC] text-[var(--ls-brand-800)] border border-red-200'
+                              : 'bg-[#EFECE6] text-[var(--ls-ink)] border border-[var(--ls-border)]'
                           }`}
                         >
                           {u.user_type}
                         </span>
                       </td>
-                      <td className="px-4 py-2.5 text-slate-600">{u.department_name ?? '—'}</td>
-                      <td className="px-4 py-2.5 text-slate-600">{u.jurisdiction_name ?? '—'}</td>
+                      <td className="px-4 py-2.5 text-[var(--ls-muted)]">{u.department_name ?? '—'}</td>
+                      <td className="px-4 py-2.5 text-[var(--ls-muted)]">{u.jurisdiction_name ?? '—'}</td>
                       <td className="px-4 py-2.5">
                         <span
-                          className={`inline-flex rounded-full px-2 py-0.5 text-xs font-medium ${
+                          className={`inline-flex rounded px-2 py-0.5 text-xs font-semibold ${
                             u.status === 'Active'
-                              ? 'bg-emerald-50 text-emerald-700'
+                              ? 'bg-[#E6F4EA] text-[#166534] border border-emerald-200'
                               : u.status === 'Pending'
-                                ? 'bg-amber-50 text-amber-800'
-                                : 'bg-slate-100 text-slate-600'
+                                ? 'bg-[#FDF2D6] text-[#92400E] border border-amber-200'
+                                : 'bg-[#FDECEC] text-[var(--ls-brand-800)] border border-red-200'
                           }`}
                         >
                           {u.status}
@@ -521,7 +531,7 @@ export const AdminDashboardPage: React.FC = () => {
           </div>
 
           {/* Pagination */}
-          <div className="flex items-center justify-between text-xs text-slate-600">
+          <div className="flex items-center justify-between text-xs text-[var(--ls-muted)]">
             <span>
               Showing {totalUsersCount === 0 ? 0 : offset + 1}–
               {Math.min(offset + PAGE_SIZE, totalUsersCount)} of {totalUsersCount}
@@ -531,7 +541,7 @@ export const AdminDashboardPage: React.FC = () => {
                 type="button"
                 disabled={offset === 0}
                 onClick={() => setOffset((o) => Math.max(0, o - PAGE_SIZE))}
-                className="rounded border border-slate-300 px-3 py-1 font-medium disabled:opacity-40"
+                className="rounded border border-[var(--ls-border)] bg-white px-3 py-1 font-medium text-[var(--ls-ink)] disabled:opacity-40"
               >
                 Previous
               </button>
@@ -539,7 +549,7 @@ export const AdminDashboardPage: React.FC = () => {
                 type="button"
                 disabled={offset + PAGE_SIZE >= totalUsersCount}
                 onClick={() => setOffset((o) => o + PAGE_SIZE)}
-                className="rounded border border-slate-300 px-3 py-1 font-medium disabled:opacity-40"
+                className="rounded border border-[var(--ls-border)] bg-white px-3 py-1 font-medium text-[var(--ls-ink)] disabled:opacity-40"
               >
                 Next
               </button>
@@ -551,34 +561,36 @@ export const AdminDashboardPage: React.FC = () => {
       {/* Add Officer Modal */}
       {isModalOpen && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-4"
           role="dialog"
           aria-modal="true"
           aria-labelledby="add-officer-title"
         >
-          <div className="bg-white rounded-xl border border-slate-200 shadow-lg max-w-md w-full p-6 space-y-4">
-            <div className="flex items-center justify-between">
-              <h2 id="add-officer-title" className="text-base font-bold text-slate-900">
+          <div className="bg-[var(--ls-surface)] rounded-lg border-2 border-[var(--ls-border-strong)] shadow-xl max-w-md w-full p-6 space-y-4">
+            <div className="flex items-center justify-between border-b border-[var(--ls-border)] pb-3">
+              <h2 id="add-officer-title" className="ls-serif text-lg font-bold text-[var(--ls-ink)]">
                 Appoint Officer
               </h2>
               <button
                 type="button"
                 onClick={() => setIsModalOpen(false)}
-                className="text-xs font-medium text-slate-500 hover:text-slate-900"
+                className="rounded border border-[var(--ls-border)] bg-white px-2.5 py-1 text-xs font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-brand-50)]"
               >
                 Close
               </button>
             </div>
 
-            <div className="grid grid-cols-2 gap-2 rounded-lg bg-slate-100 p-1">
+            <div className="grid grid-cols-2 gap-2 rounded-md bg-[var(--ls-surface-paper)] p-1 border border-[var(--ls-border)]">
               <button
                 type="button"
                 onClick={() => {
                   setModalMode('existing')
                   setModalError(null)
                 }}
-                className={`rounded-md py-1.5 text-xs font-semibold ${
-                  modalMode === 'existing' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600'
+                className={`rounded py-1.5 text-xs font-semibold ${
+                  modalMode === 'existing'
+                    ? 'bg-[var(--ls-brand-800)] text-white shadow-xs'
+                    : 'text-[var(--ls-ink)] hover:bg-white/60'
                 }`}
               >
                 Existing User
@@ -589,8 +601,10 @@ export const AdminDashboardPage: React.FC = () => {
                   setModalMode('invite')
                   setModalError(null)
                 }}
-                className={`rounded-md py-1.5 text-xs font-semibold ${
-                  modalMode === 'invite' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600'
+                className={`rounded py-1.5 text-xs font-semibold ${
+                  modalMode === 'invite'
+                    ? 'bg-[var(--ls-brand-800)] text-white shadow-xs'
+                    : 'text-[var(--ls-ink)] hover:bg-white/60'
                 }`}
               >
                 Invite by Email
@@ -600,7 +614,7 @@ export const AdminDashboardPage: React.FC = () => {
             <form className="space-y-4" onSubmit={handleAppointSubmit}>
               {modalMode === 'existing' ? (
                 <div>
-                  <label htmlFor="select-existing-user" className="block text-xs font-medium text-slate-700">
+                  <label htmlFor="select-existing-user" className="block text-xs font-semibold text-[var(--ls-ink)]">
                     Registered User
                   </label>
                   <select
@@ -608,7 +622,7 @@ export const AdminDashboardPage: React.FC = () => {
                     value={selectedUserId}
                     onChange={(e) => setSelectedUserId(e.target.value)}
                     required
-                    className="mt-1 block w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900"
+                    className="mt-1 block w-full rounded-md border border-[var(--ls-border)] bg-white px-3 py-2 text-sm text-[var(--ls-ink)]"
                   >
                     <option value="">Select a user...</option>
                     {users.map((u) => (
@@ -621,7 +635,7 @@ export const AdminDashboardPage: React.FC = () => {
               ) : (
                 <>
                   <div>
-                    <label htmlFor="invite-email" className="block text-xs font-medium text-slate-700">
+                    <label htmlFor="invite-email" className="block text-xs font-semibold text-[var(--ls-ink)]">
                       Email Address
                     </label>
                     <input
@@ -631,11 +645,11 @@ export const AdminDashboardPage: React.FC = () => {
                       value={inviteEmail}
                       onChange={(e) => setInviteEmail(e.target.value)}
                       placeholder="officer@loksuno.gov.in"
-                      className="mt-1 block w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900"
+                      className="mt-1 block w-full rounded-md border border-[var(--ls-border)] px-3 py-2 text-sm text-[var(--ls-ink)]"
                     />
                   </div>
                   <div>
-                    <label htmlFor="invite-name" className="block text-xs font-medium text-slate-700">
+                    <label htmlFor="invite-name" className="block text-xs font-semibold text-[var(--ls-ink)]">
                       Display Name (optional)
                     </label>
                     <input
@@ -644,14 +658,14 @@ export const AdminDashboardPage: React.FC = () => {
                       value={inviteDisplayName}
                       onChange={(e) => setInviteDisplayName(e.target.value)}
                       placeholder="Officer Full Name"
-                      className="mt-1 block w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900"
+                      className="mt-1 block w-full rounded-md border border-[var(--ls-border)] px-3 py-2 text-sm text-[var(--ls-ink)]"
                     />
                   </div>
                 </>
               )}
 
               <div>
-                <label htmlFor="officer-department" className="block text-xs font-medium text-slate-700">
+                <label htmlFor="officer-department" className="block text-xs font-semibold text-[var(--ls-ink)]">
                   Department
                 </label>
                 <select
@@ -659,7 +673,7 @@ export const AdminDashboardPage: React.FC = () => {
                   value={selectedDeptCode}
                   onChange={(e) => setSelectedDeptCode(e.target.value)}
                   required
-                  className="mt-1 block w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900"
+                  className="mt-1 block w-full rounded-md border border-[var(--ls-border)] bg-white px-3 py-2 text-sm text-[var(--ls-ink)]"
                 >
                   <option value="">Select department...</option>
                   {departments.map((d) => (
@@ -671,7 +685,7 @@ export const AdminDashboardPage: React.FC = () => {
               </div>
 
               <div>
-                <label htmlFor="officer-jurisdiction" className="block text-xs font-medium text-slate-700">
+                <label htmlFor="officer-jurisdiction" className="block text-xs font-semibold text-[var(--ls-ink)]">
                   Jurisdiction (Required)
                 </label>
                 <select
@@ -679,7 +693,7 @@ export const AdminDashboardPage: React.FC = () => {
                   value={selectedJurCode}
                   onChange={(e) => setSelectedJurCode(e.target.value)}
                   required
-                  className="mt-1 block w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900"
+                  className="mt-1 block w-full rounded-md border border-[var(--ls-border)] bg-white px-3 py-2 text-sm text-[var(--ls-ink)]"
                 >
                   <option value="">Select jurisdiction...</option>
                   {jurisdictions.map((j) => (
@@ -690,15 +704,15 @@ export const AdminDashboardPage: React.FC = () => {
                 </select>
               </div>
 
-              <div className="rounded-lg bg-slate-50 border border-slate-200 px-3 py-2 text-xs text-slate-600">
-                Role: <span className="font-semibold text-slate-900">Officer</span> (department &amp;
+              <div className="rounded-md bg-[var(--ls-surface-paper)] border border-[var(--ls-border)] px-3 py-2 text-xs text-[var(--ls-muted)]">
+                Role: <span className="font-semibold text-[var(--ls-ink)]">Officer</span> (department &amp;
                 jurisdiction scoped)
               </div>
 
               {modalError && (
                 <div
                   role="alert"
-                  className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700"
+                  className="rounded-md border border-red-300 bg-[#FDECEC] px-3 py-2 text-xs text-red-900"
                 >
                   {modalError}
                 </div>
@@ -708,14 +722,14 @@ export const AdminDashboardPage: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => setIsModalOpen(false)}
-                  className="rounded-lg border border-slate-300 px-4 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                  className="rounded-md border border-[var(--ls-border)] bg-white px-4 py-2 text-xs font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-brand-50)]"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
                   disabled={modalSubmitting}
-                  className="rounded-lg bg-slate-900 px-4 py-2 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-60"
+                  className="rounded-md bg-[var(--ls-brand-800)] px-4 py-2 text-xs font-semibold text-white hover:bg-[var(--ls-brand-700)] disabled:opacity-60"
                 >
                   {modalSubmitting ? 'Appointing...' : 'Confirm Appointment'}
                 </button>

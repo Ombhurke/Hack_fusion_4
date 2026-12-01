@@ -34,17 +34,17 @@ export const CalendarWeekView: React.FC<CalendarWeekViewProps> = ({
         return (
           <div
             key={day.date}
-            className="flex min-h-48 flex-col rounded-xl border border-slate-200 bg-white p-3 shadow-xs"
+            className="flex min-h-48 flex-col rounded-lg border border-[var(--ls-border)] bg-white p-3 shadow-xs"
           >
-            <div className="flex items-center justify-between border-b border-slate-100 pb-2">
+            <div className="flex items-center justify-between border-b border-[var(--ls-border)] pb-2">
               <button
                 type="button"
                 onClick={() => onSelectDay(day.date)}
-                className="text-xs font-semibold tabular-nums text-slate-900 hover:underline focus:outline-none focus:ring-2 focus:ring-slate-500"
+                className="text-xs font-semibold tabular-nums text-[var(--ls-ink)] hover:underline focus:outline-none focus:ring-2 focus:ring-slate-500"
               >
                 {day.date}
               </button>
-              <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium tabular-nums text-slate-700">
+              <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium tabular-nums text-[var(--ls-ink)]">
                 {day.total_events}
               </span>
             </div>

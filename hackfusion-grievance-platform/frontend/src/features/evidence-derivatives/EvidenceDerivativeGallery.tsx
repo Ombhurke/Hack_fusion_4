@@ -29,7 +29,7 @@ export const EvidenceDerivativeGallery: React.FC<EvidenceDerivativeGalleryProps>
   return (
     <div
       data-testid="evidence-derivative-gallery"
-      className="bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-800 rounded-xl p-5 shadow-sm space-y-4"
+      className="bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-800 rounded-lg p-5 shadow-sm space-y-4"
     >
       <div className="flex items-center justify-between border-b pb-3 border-gray-100 dark:border-gray-800">
         <div>
@@ -57,7 +57,7 @@ export const EvidenceDerivativeGallery: React.FC<EvidenceDerivativeGalleryProps>
           </span>
         )}
         {validationResult.orientation_corrected && (
-          <span className="px-2.5 py-1 bg-blue-50 text-blue-700 dark:bg-blue-950 dark:text-blue-300 rounded-full font-medium flex items-center gap-1">
+          <span className="px-2.5 py-1 bg-[var(--ls-brand-100)] text-[var(--ls-brand-800)] dark:bg-blue-950 dark:text-blue-300 rounded-full font-medium flex items-center gap-1">
             ✓ {t('evidence.badgeOrientationCorrected')}
           </span>
         )}
@@ -78,7 +78,7 @@ export const EvidenceDerivativeGallery: React.FC<EvidenceDerivativeGalleryProps>
             onClick={() => setSelectedType(d.derivative_type)}
             className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-colors ${
               selectedType === d.derivative_type
-                ? 'bg-blue-600 text-white'
+                ? 'bg-[var(--ls-brand-800)] text-white'
                 : 'bg-gray-100 dark:bg-gray-800 text-gray-600 dark:text-gray-300 hover:bg-gray-200'
             }`}
           >

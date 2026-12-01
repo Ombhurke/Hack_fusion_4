@@ -1,5 +1,6 @@
 import React, { useEffect, useRef } from 'react'
 import { WorkspaceShell, type WorkspaceNavItem } from '../components/WorkspaceShell'
+import { getCitizenPortalIcon } from '../features/citizen-portal/citizenNav'
 import { useLocale } from '../i18n/localeContextState'
 import type { PortalRoute } from '../types/citizen'
 
@@ -46,24 +47,28 @@ export const PortalLayout: React.FC<PortalLayoutProps> = ({
           label: t('nav.dashboard'),
           active: activeRoute === 'dashboard',
           onClick: () => onNavigate('dashboard'),
+          icon: getCitizenPortalIcon('dashboard'),
         },
         {
           id: 'new_grievance',
           label: t('nav.newGrievance'),
           active: activeRoute === 'new_grievance',
           onClick: () => onNavigate('new_grievance'),
+          icon: getCitizenPortalIcon('new_grievance'),
         },
         {
           id: 'my_grievances',
           label: t('nav.myGrievances'),
           active: activeRoute === 'my_grievances' || activeRoute === 'grievance_detail',
           onClick: () => onNavigate('my_grievances'),
+          icon: getCitizenPortalIcon('my_grievances'),
         },
         {
           id: 'profile',
           label: t('nav.profile'),
           active: activeRoute === 'profile',
           onClick: () => onNavigate('profile'),
+          icon: getCitizenPortalIcon('profile'),
         },
       ]
     : []
@@ -74,16 +79,19 @@ export const PortalLayout: React.FC<PortalLayoutProps> = ({
           id: 'assistant',
           label: 'AI Assistant',
           href: '/assistant',
+          icon: getCitizenPortalIcon('assistant'),
         },
         {
           id: 'citizen_map',
           label: 'Map View',
           href: '/citizen/map',
+          icon: getCitizenPortalIcon('citizen_map'),
         },
         {
           id: 'settings',
           label: 'Settings',
           href: '/citizen/settings',
+          icon: getCitizenPortalIcon('settings'),
         },
       ]
     : []
@@ -104,7 +112,7 @@ export const PortalLayout: React.FC<PortalLayoutProps> = ({
       {preferenceError ? (
         <div
           role="alert"
-          className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-red-200 bg-red-50 px-4 py-2.5 text-xs text-red-900"
+          className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-red-300 bg-[#FDECEC] px-4 py-2.5 text-xs text-red-900"
         >
           <span>{preferenceError}</span>
           <button

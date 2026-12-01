@@ -136,14 +136,14 @@ export const TemporalGeoViewPanel: React.FC<TemporalGeoViewPanelProps> = ({
   return (
     <section
       aria-label={t('newGrievance.mapLayers.temporalGeo.title')}
-      className="space-y-4 rounded-lg border border-slate-200 bg-white p-4 text-xs"
+      className="space-y-4 rounded-lg border border-[var(--ls-border)] bg-white p-4 text-xs"
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h2 className="text-sm font-semibold text-slate-900">
+        <h2 className="text-sm font-semibold text-[var(--ls-ink)]">
           {t('newGrievance.mapLayers.temporalGeo.title')}
         </h2>
         {data ? (
-          <span className="rounded border border-slate-200 bg-slate-50 px-2 py-0.5 text-[11px] font-medium text-slate-700">
+          <span className="rounded border border-[var(--ls-border)] bg-[var(--ls-surface-paper)] px-2 py-0.5 text-[11px] font-medium text-[var(--ls-ink)]">
             {t('newGrievance.mapLayers.temporalGeo.provenanceNote', {
               source: data.source_provenance.source_label,
               timezone: data.source_provenance.timezone,
@@ -155,7 +155,7 @@ export const TemporalGeoViewPanel: React.FC<TemporalGeoViewPanelProps> = ({
 
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-5">
         <div className="space-y-1">
-          <label htmlFor={fromId} className="block font-medium text-slate-800">
+          <label htmlFor={fromId} className="block font-medium text-[var(--ls-ink)]">
             {t('newGrievance.mapLayers.temporalGeo.dateFromLabel')}
           </label>
           <input
@@ -163,12 +163,12 @@ export const TemporalGeoViewPanel: React.FC<TemporalGeoViewPanelProps> = ({
             type="date"
             value={dateFrom}
             onChange={(e) => setDateFrom(e.target.value)}
-            className="w-full rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900"
+            className="w-full rounded-md border border-[var(--ls-border)] bg-white px-2.5 py-1.5 text-xs text-[var(--ls-ink)]"
           />
         </div>
 
         <div className="space-y-1">
-          <label htmlFor={toId} className="block font-medium text-slate-800">
+          <label htmlFor={toId} className="block font-medium text-[var(--ls-ink)]">
             {t('newGrievance.mapLayers.temporalGeo.dateToLabel')}
           </label>
           <input
@@ -176,19 +176,19 @@ export const TemporalGeoViewPanel: React.FC<TemporalGeoViewPanelProps> = ({
             type="date"
             value={dateTo}
             onChange={(e) => setDateTo(e.target.value)}
-            className="w-full rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900"
+            className="w-full rounded-md border border-[var(--ls-border)] bg-white px-2.5 py-1.5 text-xs text-[var(--ls-ink)]"
           />
         </div>
 
         <div className="space-y-1">
-          <label htmlFor={grainId} className="block font-medium text-slate-800">
+          <label htmlFor={grainId} className="block font-medium text-[var(--ls-ink)]">
             {t('newGrievance.mapLayers.temporalGeo.grainLabel')}
           </label>
           <select
             id={grainId}
             value={grain}
             onChange={(e) => setGrain(e.target.value as TimeGrain)}
-            className="w-full rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900"
+            className="w-full rounded-md border border-[var(--ls-border)] bg-white px-2.5 py-1.5 text-xs text-[var(--ls-ink)]"
           >
             <option value="daily">{t('newGrievance.mapLayers.temporalGeo.grainDaily')}</option>
             <option value="weekly">{t('newGrievance.mapLayers.temporalGeo.grainWeekly')}</option>
@@ -197,14 +197,14 @@ export const TemporalGeoViewPanel: React.FC<TemporalGeoViewPanelProps> = ({
         </div>
 
         <div className="space-y-1">
-          <label htmlFor={sourceId} className="block font-medium text-slate-800">
+          <label htmlFor={sourceId} className="block font-medium text-[var(--ls-ink)]">
             {t('newGrievance.mapLayers.temporalGeo.sourceLabel')}
           </label>
           <select
             id={sourceId}
             value={dataSource}
             onChange={(e) => setDataSource(e.target.value as TemporalDataSource)}
-            className="w-full rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900"
+            className="w-full rounded-md border border-[var(--ls-border)] bg-white px-2.5 py-1.5 text-xs text-[var(--ls-ink)]"
           >
             <option value="LIVE_OPERATIONAL">{t('newGrievance.mapLayers.temporalGeo.sourceLive')}</option>
             <option value="SYNTHETIC_DEMO">{t('newGrievance.mapLayers.temporalGeo.sourceSynthetic')}</option>
@@ -218,7 +218,7 @@ export const TemporalGeoViewPanel: React.FC<TemporalGeoViewPanelProps> = ({
               setActivePeriod(null)
               void loadTemporalViews({ nextActive: null })
             }}
-            className="w-full rounded-md bg-blue-700 px-3 py-1.5 text-xs font-medium text-white hover:bg-blue-800"
+            className="w-full rounded-md bg-[var(--ls-brand-800)] px-3 py-1.5 text-xs font-medium text-white hover:bg-[var(--ls-brand-700)]"
           >
             {t('newGrievance.mapLayers.temporalGeo.applyFilters')}
           </button>
@@ -226,7 +226,7 @@ export const TemporalGeoViewPanel: React.FC<TemporalGeoViewPanelProps> = ({
       </div>
 
       {periods.length > 0 ? (
-        <div className="grid grid-cols-1 gap-3 rounded-md border border-slate-200 bg-slate-50 p-3 sm:grid-cols-3">
+        <div className="grid grid-cols-1 gap-3 rounded-md border border-[var(--ls-border)] bg-[var(--ls-surface-paper)] p-3 sm:grid-cols-3">
           <div className="flex items-end gap-2">
             <button
               type="button"
@@ -234,7 +234,7 @@ export const TemporalGeoViewPanel: React.FC<TemporalGeoViewPanelProps> = ({
               onClick={() => {
                 if (activeIdx > 0) handleSelectPeriod(periods[activeIdx - 1].period_start)
               }}
-              className="rounded border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-800 hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-50"
+              className="rounded border border-[var(--ls-border)] bg-white px-2.5 py-1.5 text-xs font-medium text-[var(--ls-ink)] hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-50"
             >
               {t('newGrievance.mapLayers.temporalGeo.previousPeriod')}
             </button>
@@ -246,21 +246,21 @@ export const TemporalGeoViewPanel: React.FC<TemporalGeoViewPanelProps> = ({
                   handleSelectPeriod(periods[activeIdx + 1].period_start)
                 }
               }}
-              className="rounded border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-800 hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-50"
+              className="rounded border border-[var(--ls-border)] bg-white px-2.5 py-1.5 text-xs font-medium text-[var(--ls-ink)] hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-50"
             >
               {t('newGrievance.mapLayers.temporalGeo.nextPeriod')}
             </button>
           </div>
 
           <div className="space-y-1">
-            <label htmlFor={activePeriodId} className="block font-medium text-slate-800">
+            <label htmlFor={activePeriodId} className="block font-medium text-[var(--ls-ink)]">
               {t('newGrievance.mapLayers.temporalGeo.activePeriodLabel')}
             </label>
             <select
               id={activePeriodId}
               value={currentPeriod ?? ''}
               onChange={(e) => handleSelectPeriod(e.target.value)}
-              className="w-full rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900"
+              className="w-full rounded-md border border-[var(--ls-border)] bg-white px-2.5 py-1.5 text-xs text-[var(--ls-ink)]"
             >
               {periods.map((p) => (
                 <option key={p.period_start} value={p.period_start}>
@@ -271,7 +271,7 @@ export const TemporalGeoViewPanel: React.FC<TemporalGeoViewPanelProps> = ({
           </div>
 
           <div className="space-y-1">
-            <label htmlFor={comparePeriodId} className="block font-medium text-slate-800">
+            <label htmlFor={comparePeriodId} className="block font-medium text-[var(--ls-ink)]">
               {t('newGrievance.mapLayers.temporalGeo.comparePeriodLabel')}
             </label>
             <select
@@ -282,7 +282,7 @@ export const TemporalGeoViewPanel: React.FC<TemporalGeoViewPanelProps> = ({
                 setComparePeriod(next)
                 void loadTemporalViews({ nextCompare: next })
               }}
-              className="w-full rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900"
+              className="w-full rounded-md border border-[var(--ls-border)] bg-white px-2.5 py-1.5 text-xs text-[var(--ls-ink)]"
             >
               <option value="">{t('newGrievance.mapLayers.temporalGeo.noComparison')}</option>
               {periods.map((p) => (
@@ -296,7 +296,7 @@ export const TemporalGeoViewPanel: React.FC<TemporalGeoViewPanelProps> = ({
       ) : null}
 
       {isLoading ? (
-        <p role="status" aria-live="polite" className="text-slate-600">
+        <p role="status" aria-live="polite" className="text-[var(--ls-muted)]">
           {t('newGrievance.mapLayers.temporalGeo.loading')}
         </p>
       ) : null}
@@ -311,13 +311,13 @@ export const TemporalGeoViewPanel: React.FC<TemporalGeoViewPanelProps> = ({
       ) : null}
 
       {!isLoading && !error && data && periods.length === 0 ? (
-        <p role="status" className="rounded border border-slate-200 bg-slate-50 px-3 py-2 text-slate-700">
+        <p role="status" className="rounded border border-[var(--ls-border)] bg-[var(--ls-surface-paper)] px-3 py-2 text-[var(--ls-ink)]">
           {t('newGrievance.mapLayers.temporalGeo.emptyState')}
         </p>
       ) : null}
 
       {data?.comparison_summary ? (
-        <p className="rounded border border-blue-200 bg-blue-50 px-3 py-2 text-blue-950">
+        <p className="rounded border border-[var(--ls-brand-800)]/30 bg-[var(--ls-brand-100)] px-3 py-2 text-[var(--ls-ink)]">
           {data.comparison_summary.suppressed
             ? t('newGrievance.mapLayers.temporalGeo.comparisonSuppressed')
             : t('newGrievance.mapLayers.temporalGeo.comparisonSummary', {
@@ -331,7 +331,7 @@ export const TemporalGeoViewPanel: React.FC<TemporalGeoViewPanelProps> = ({
       <div
         role="region"
         aria-label={t('newGrievance.mapLayers.temporalGeo.mapAriaLabel')}
-        className="overflow-hidden rounded-lg border border-slate-300 bg-slate-100"
+        className="overflow-hidden rounded-lg border border-[var(--ls-border)] bg-slate-100"
       >
         <MapContainer
           center={[DEFAULT_MAP_VIEWPORT.fallbackCenter.lat, DEFAULT_MAP_VIEWPORT.fallbackCenter.lng]}
@@ -357,7 +357,7 @@ export const TemporalGeoViewPanel: React.FC<TemporalGeoViewPanelProps> = ({
               }}
             >
               <Popup>
-                <div className="space-y-0.5 text-xs text-slate-900">
+                <div className="space-y-0.5 text-xs text-[var(--ls-ink)]">
                   <p className="font-semibold">
                     {agg.jurisdiction_name} ({agg.jurisdiction_code})
                   </p>
@@ -393,8 +393,8 @@ export const TemporalGeoViewPanel: React.FC<TemporalGeoViewPanelProps> = ({
       ) : null}
 
       {data && data.legend.length > 0 ? (
-        <div className="flex flex-wrap items-center gap-3 text-[11px] text-slate-700">
-          <span className="font-semibold text-slate-900">
+        <div className="flex flex-wrap items-center gap-3 text-[11px] text-[var(--ls-ink)]">
+          <span className="font-semibold text-[var(--ls-ink)]">
             {t('newGrievance.mapLayers.temporalGeo.legendTitle')}:
           </span>
           {data.legend.map((bucket) => (

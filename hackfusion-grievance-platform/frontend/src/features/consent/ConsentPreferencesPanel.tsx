@@ -106,17 +106,17 @@ export const ConsentPreferencesPanel: React.FC<ConsentPreferencesPanelProps> = (
   return (
     <section
       aria-labelledby={headingId}
-      className="rounded-xl border border-slate-200 bg-white p-6 shadow-xs sm:p-8"
+      className="rounded-lg border border-[var(--ls-border)] bg-white p-6 shadow-xs sm:p-8"
     >
       <p role="status" aria-live="polite" className="sr-only">
         {announcement}
       </p>
 
-      <div className="border-b border-slate-100 pb-4">
-        <h2 id={headingId} className="text-lg font-semibold text-slate-900">
+      <div className="border-b border-[var(--ls-border)] pb-4">
+        <h2 id={headingId} className="text-lg font-semibold text-[var(--ls-ink)]">
           {t('consent.sectionTitle')}
         </h2>
-        <p className="mt-1 text-sm text-slate-600">{t('consent.sectionSubtitle')}</p>
+        <p className="mt-1 text-sm text-[var(--ls-muted)]">{t('consent.sectionSubtitle')}</p>
       </div>
 
       {data?.persistence_mode === 'migration_pending' ? (
@@ -142,7 +142,7 @@ export const ConsentPreferencesPanel: React.FC<ConsentPreferencesPanelProps> = (
       ) : null}
 
       {isLoading ? (
-        <p role="status" aria-live="polite" className="py-6 text-sm text-slate-600">
+        <p role="status" aria-live="polite" className="py-6 text-sm text-[var(--ls-muted)]">
           {t('consent.loading')}
         </p>
       ) : data ? (
@@ -157,17 +157,17 @@ export const ConsentPreferencesPanel: React.FC<ConsentPreferencesPanelProps> = (
             return (
               <li
                 key={item.purpose}
-                className="rounded-lg border border-slate-200 bg-slate-50/60 p-4"
+                className="rounded-lg border border-[var(--ls-border)] bg-[var(--ls-surface-paper)]/60 p-4"
               >
                 <div className="flex flex-wrap items-start justify-between gap-3">
                   <div className="min-w-0 space-y-1">
                     <div className="flex flex-wrap items-center gap-2">
-                      <h3 className="text-sm font-semibold text-slate-900">
+                      <h3 className="text-sm font-semibold text-[var(--ls-ink)]">
                         {tDynamic(`consent.purposes.${item.purpose}.title`, undefined, item.title)}
                       </h3>
                       <span
                         translate="no"
-                        className="notranslate rounded border border-slate-300 bg-white px-2 py-0.5 font-mono text-xs text-slate-700"
+                        className="notranslate rounded border border-[var(--ls-border)] bg-white px-2 py-0.5 font-mono text-xs text-[var(--ls-ink)]"
                       >
                         {item.active_version}
                       </span>
@@ -177,7 +177,7 @@ export const ConsentPreferencesPanel: React.FC<ConsentPreferencesPanelProps> = (
                             ? 'bg-emerald-100 text-emerald-900'
                             : isRevoked
                               ? 'bg-amber-100 text-amber-950'
-                              : 'bg-slate-200 text-slate-800'
+                              : 'bg-slate-200 text-[var(--ls-ink)]'
                         }`}
                       >
                         {isGranted
@@ -188,7 +188,7 @@ export const ConsentPreferencesPanel: React.FC<ConsentPreferencesPanelProps> = (
                       </span>
                     </div>
 
-                    <p className="text-xs leading-relaxed text-slate-600">
+                    <p className="text-xs leading-relaxed text-[var(--ls-muted)]">
                       {tDynamic(
                         `consent.purposes.${item.purpose}.description`,
                         undefined,
@@ -197,7 +197,7 @@ export const ConsentPreferencesPanel: React.FC<ConsentPreferencesPanelProps> = (
                     </p>
 
                     {latest ? (
-                      <p className="text-xs text-slate-600">
+                      <p className="text-xs text-[var(--ls-muted)]">
                         {latest.status === 'GRANTED'
                           ? t('consent.grantedAt', {
                               time: formatDateTime(latest.granted_at),
@@ -218,7 +218,7 @@ export const ConsentPreferencesPanel: React.FC<ConsentPreferencesPanelProps> = (
                         disabled={isBusy || disabledForMigration}
                         aria-busy={isBusy}
                         onClick={() => void handleGrant(item.purpose, item.active_version)}
-                        className="rounded-md bg-blue-700 px-3 py-1.5 text-xs font-medium text-white hover:bg-blue-800 disabled:cursor-not-allowed disabled:opacity-50"
+                        className="rounded-md bg-[var(--ls-brand-800)] px-3 py-1.5 text-xs font-medium text-white hover:bg-[var(--ls-brand-700)] disabled:cursor-not-allowed disabled:opacity-50"
                       >
                         {t('consent.grantButton')}
                       </button>
@@ -228,12 +228,12 @@ export const ConsentPreferencesPanel: React.FC<ConsentPreferencesPanelProps> = (
                         disabled={isBusy || disabledForMigration}
                         aria-busy={isBusy}
                         onClick={() => void handleRevoke(item.purpose, latest.id)}
-                        className="rounded-md border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-800 hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-50"
+                        className="rounded-md border border-[var(--ls-border)] bg-white px-3 py-1.5 text-xs font-medium text-[var(--ls-ink)] hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-50"
                       >
                         {t('consent.revokeButton')}
                       </button>
                     ) : (
-                      <span className="text-xs text-slate-500">
+                      <span className="text-xs text-[var(--ls-muted)]">
                         {t('consent.requiredForSubmission')}
                       </span>
                     )}

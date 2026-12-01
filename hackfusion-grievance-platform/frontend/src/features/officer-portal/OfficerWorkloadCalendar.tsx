@@ -1,9 +1,9 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react'
 import { AccessibilityProvider } from '../../accessibility/AccessibilityContext'
-import { AccessibilityDialog } from '../../components/AccessibilityDialog'
 import { CitizenAuthPanel } from '../../components/CitizenAuthPanel'
-import { LanguageSelector } from '../../components/LanguageSelector'
+import { WorkspaceShell } from '../../components/WorkspaceShell'
 import { LocaleProvider } from '../../i18n/LocaleContext'
+import { getOfficerNavItems } from './officerNav'
 import { useLocale } from '../../i18n/localeContextState'
 import {
   processAuthCallbackAndRestoreSession,
@@ -186,8 +186,8 @@ export const OfficerWorkloadCalendarContent: React.FC = () => {
 
   if (authChecking) {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-slate-50 px-4">
-        <p role="status" className="text-sm text-slate-600">
+      <div className="flex min-h-screen items-center justify-center bg-[var(--ls-surface-paper)] px-4">
+        <p role="status" className="text-sm text-[var(--ls-muted)]">
           {t('officerCalendar.loading')}
         </p>
       </div>
@@ -196,8 +196,8 @@ export const OfficerWorkloadCalendarContent: React.FC = () => {
 
   if (!authSession?.isAuthenticated) {
     return (
-      <div className="min-h-screen bg-slate-50">
-        <div className="mx-auto max-w-md px-4 pt-6 text-center text-xs text-slate-600">
+      <div className="min-h-screen bg-[var(--ls-surface-paper)]">
+        <div className="mx-auto max-w-md px-4 pt-6 text-center text-xs text-[var(--ls-muted)]">
           {t('officerQueue.authNotice')}
         </div>
         <CitizenAuthPanel
@@ -210,80 +210,21 @@ export const OfficerWorkloadCalendarContent: React.FC = () => {
   }
 
   return (
-    <div className="min-h-screen bg-slate-50 text-slate-900">
-      <header className="border-b border-slate-200 bg-white">
-        <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-4 px-4 py-4 sm:px-6">
-          <div className="flex items-center gap-3">
-            <span className="inline-flex h-8 w-8 items-center justify-center rounded-md bg-slate-900 text-xs font-semibold text-white">
-              LS
-            </span>
-            <div>
-              <p className="text-sm font-semibold text-slate-900">{t('brand.name')}</p>
-              <p className="text-xs text-slate-500">{t('officerCalendar.portalSubtitle')}</p>
-            </div>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2">
-            <div
-              role="navigation"
-              aria-label={t('officerCalendar.portalSubtitle')}
-              className="flex items-center rounded-md border border-slate-200 bg-slate-100 p-0.5"
-            >
-              <a
-                href="/officer"
-                className="rounded px-2.5 py-1 text-xs font-medium text-slate-600 hover:text-slate-900"
-              >
-                {t('officerPriority.workQueueTab')}
-              </a>
-              <a
-                href="/officer/priority"
-                className="rounded px-2.5 py-1 text-xs font-medium text-slate-600 hover:text-slate-900"
-              >
-                {t('officerPriority.priorityQueueTab')}
-              </a>
-              <a
-                href="/officer/workload"
-                className="rounded px-2.5 py-1 text-xs font-medium text-slate-600 hover:text-slate-900"
-              >
-                {t('officerWorkload.navTab')}
-              </a>
-              <a
-                href="/officer/performance"
-                className="rounded px-2.5 py-1 text-xs font-medium text-slate-600 hover:text-slate-900"
-              >
-                {t('officerPerformance.navTab')}
-              </a>
-              <span
-                aria-current="page"
-                className="rounded bg-white px-2.5 py-1 text-xs font-medium text-slate-900 shadow-2xs"
-              >
-                {t('officerCalendar.navTab')}
-              </span>
-              <a
-                href="/officer/audit"
-                className="rounded px-2.5 py-1 text-xs font-medium text-slate-600 hover:text-slate-900"
-              >
-                {t('officerAudit.navTab')}
-              </a>
-            </div>
-            <LanguageSelector compact />
-            <AccessibilityDialog />
-            <button
-              type="button"
-              onClick={() => void signOutCitizenSession()}
-              className="rounded-md border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
-            >
-              {t('nav.signOut')}
-            </button>
-          </div>
-        </div>
-      </header>
-
-      <main className="mx-auto max-w-6xl space-y-6 px-4 py-6 sm:px-6">
+    <WorkspaceShell
+      workspaceLabel="OFFICER WORKSPACE"
+      breadcrumb="LOKSUNO / OFFICER"
+      title={t('officerCalendar.navTab')}
+      subtitle={t('officerCalendar.portalSubtitle')}
+      navItems={getOfficerNavItems('/officer/calendar')}
+      userLabel={authSession.email}
+      onSignOut={() => void signOutCitizenSession()}
+      helpHref="/help"
+    >
+      <div className="space-y-6">
         {accessDenied ? (
           <section
             role="alert"
-            className="rounded-xl border border-red-200 bg-red-50 p-6 shadow-xs"
+            className="rounded-lg border border-red-200 bg-red-50 p-6 shadow-xs"
           >
             <h1 className="text-base font-semibold text-red-900">
               {t('officerQueue.accessDeniedHeading')}
@@ -292,13 +233,13 @@ export const OfficerWorkloadCalendarContent: React.FC = () => {
           </section>
         ) : (
           <>
-            <section className="rounded-xl border border-slate-200 bg-white p-6 shadow-xs">
+            <section className="rounded-lg border border-[var(--ls-border)] bg-white p-6 shadow-xs">
               <div className="flex flex-wrap items-start justify-between gap-4">
                 <div>
-                  <h1 className="text-lg font-semibold text-slate-900">
+                  <h1 className="text-lg font-semibold text-[var(--ls-ink)]">
                     {t('officerCalendar.heading')}
                   </h1>
-                  <p className="mt-1 text-xs text-slate-600">{t('officerCalendar.subheading')}</p>
+                  <p className="mt-1 text-xs text-[var(--ls-muted)]">{t('officerCalendar.subheading')}</p>
                 </div>
 
                 {/* View Switcher & Date Navigation */}
@@ -306,7 +247,7 @@ export const OfficerWorkloadCalendarContent: React.FC = () => {
                   <div
                     role="group"
                     aria-label={t('officerCalendar.viewSwitcherLabel')}
-                    className="inline-flex rounded-md border border-slate-200 bg-slate-100 p-0.5"
+                    className="inline-flex rounded-md border border-[var(--ls-border)] bg-slate-100 p-0.5"
                   >
                     {(['month', 'week', 'day'] as CalendarViewMode[]).map((mode) => (
                       <button
@@ -316,8 +257,8 @@ export const OfficerWorkloadCalendarContent: React.FC = () => {
                         onClick={() => setView(mode)}
                         className={`rounded px-2.5 py-1 text-xs font-medium focus:outline-none focus:ring-2 focus:ring-slate-500 ${
                           view === mode
-                            ? 'bg-white text-slate-900 shadow-2xs'
-                            : 'text-slate-600 hover:text-slate-900'
+                            ? 'bg-white text-[var(--ls-ink)] shadow-2xs'
+                            : 'text-[var(--ls-muted)] hover:text-[var(--ls-ink)]'
                         }`}
                       >
                         {t(`officerCalendar.views.${mode}`)}
@@ -329,21 +270,21 @@ export const OfficerWorkloadCalendarContent: React.FC = () => {
                     <button
                       type="button"
                       onClick={() => setAnchorDate((prev) => shiftAnchor(view, prev, -1))}
-                      className="rounded-md border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50 focus:outline-none focus:ring-2 focus:ring-slate-500"
+                      className="rounded-md border border-[var(--ls-border)] bg-white px-2.5 py-1 text-xs font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-surface-paper)] focus:outline-none focus:ring-2 focus:ring-slate-500"
                     >
                       {t('officerCalendar.prevPeriod')}
                     </button>
                     <button
                       type="button"
                       onClick={() => setAnchorDate(getTodayIso())}
-                      className="rounded-md border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50 focus:outline-none focus:ring-2 focus:ring-slate-500"
+                      className="rounded-md border border-[var(--ls-border)] bg-white px-2.5 py-1 text-xs font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-surface-paper)] focus:outline-none focus:ring-2 focus:ring-slate-500"
                     >
                       {t('officerCalendar.today')}
                     </button>
                     <button
                       type="button"
                       onClick={() => setAnchorDate((prev) => shiftAnchor(view, prev, 1))}
-                      className="rounded-md border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50 focus:outline-none focus:ring-2 focus:ring-slate-500"
+                      className="rounded-md border border-[var(--ls-border)] bg-white px-2.5 py-1 text-xs font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-surface-paper)] focus:outline-none focus:ring-2 focus:ring-slate-500"
                     >
                       {t('officerCalendar.nextPeriod')}
                     </button>
@@ -354,7 +295,7 @@ export const OfficerWorkloadCalendarContent: React.FC = () => {
               <p
                 role="status"
                 aria-live="polite"
-                className="mt-3 text-xs font-medium tabular-nums text-slate-700"
+                className="mt-3 text-xs font-medium tabular-nums text-[var(--ls-ink)]"
               >
                 {t('officerCalendar.activeWindowLabel')}: {windowRange.start_date} –{' '}
                 {windowRange.end_date} ({data?.data_availability.timezone ?? 'Asia/Kolkata'})
@@ -377,7 +318,7 @@ export const OfficerWorkloadCalendarContent: React.FC = () => {
             {loadError ? (
               <section
                 role="alert"
-                className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-800"
+                className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-red-200 bg-red-50 p-4 text-sm text-red-800"
               >
                 <span>{loadError}</span>
                 <button
@@ -391,8 +332,8 @@ export const OfficerWorkloadCalendarContent: React.FC = () => {
             ) : null}
 
             {isLoading && !data ? (
-              <section className="rounded-xl border border-slate-200 bg-white p-8 text-center">
-                <p role="status" className="text-sm text-slate-600">
+              <section className="rounded-lg border border-[var(--ls-border)] bg-white p-8 text-center">
+                <p role="status" className="text-sm text-[var(--ls-muted)]">
                   {t('officerCalendar.loading')}
                 </p>
               </section>
@@ -401,51 +342,51 @@ export const OfficerWorkloadCalendarContent: React.FC = () => {
                 {/* Workload Summary Indicators */}
                 <section aria-label={t('officerCalendar.summaryHeading')}>
                   <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
-                    <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-xs">
-                      <p className="text-xs text-slate-600">
+                    <div className="rounded-lg border border-[var(--ls-border)] bg-white p-4 shadow-xs">
+                      <p className="text-xs text-[var(--ls-muted)]">
                         {t('officerCalendar.summary.assigned')}
                       </p>
-                      <p className="mt-1 text-xl font-semibold tabular-nums text-slate-900">
+                      <p className="mt-1 text-xl font-semibold tabular-nums text-[var(--ls-ink)]">
                         {data.summary.assigned_count}
                       </p>
                     </div>
-                    <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-xs">
-                      <p className="text-xs text-slate-600">
+                    <div className="rounded-lg border border-[var(--ls-border)] bg-white p-4 shadow-xs">
+                      <p className="text-xs text-[var(--ls-muted)]">
                         {t('officerCalendar.summary.unassigned')}
                       </p>
                       <p className="mt-1 text-xl font-semibold tabular-nums text-amber-700">
                         {data.summary.unassigned_count}
                       </p>
                     </div>
-                    <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-xs">
-                      <p className="text-xs text-slate-600">
+                    <div className="rounded-lg border border-[var(--ls-border)] bg-white p-4 shadow-xs">
+                      <p className="text-xs text-[var(--ls-muted)]">
                         {t('officerCalendar.summary.criticalHigh')}
                       </p>
-                      <p className="mt-1 text-xl font-semibold tabular-nums text-slate-900">
+                      <p className="mt-1 text-xl font-semibold tabular-nums text-[var(--ls-ink)]">
                         {data.summary.critical_high_count}
                       </p>
                     </div>
-                    <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-xs">
-                      <p className="text-xs text-slate-600">
+                    <div className="rounded-lg border border-[var(--ls-border)] bg-white p-4 shadow-xs">
+                      <p className="text-xs text-[var(--ls-muted)]">
                         {t('officerCalendar.summary.upcomingDeadlines')}
                       </p>
-                      <p className="mt-1 text-xl font-semibold tabular-nums text-emerald-700">
+                      <p className="mt-1 text-xl font-semibold tabular-nums text-[var(--ls-brand-800)]">
                         {data.summary.upcoming_verified_deadlines}
                       </p>
                     </div>
-                    <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-xs">
-                      <p className="text-xs text-slate-600">
+                    <div className="rounded-lg border border-[var(--ls-border)] bg-white p-4 shadow-xs">
+                      <p className="text-xs text-[var(--ls-muted)]">
                         {t('officerCalendar.summary.overdueDeadlines')}
                       </p>
                       <p className="mt-1 text-xl font-semibold tabular-nums text-red-700">
                         {data.summary.overdue_verified_deadlines}
                       </p>
                     </div>
-                    <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-xs">
-                      <p className="text-xs text-slate-600">
+                    <div className="rounded-lg border border-[var(--ls-border)] bg-white p-4 shadow-xs">
+                      <p className="text-xs text-[var(--ls-muted)]">
                         {t('officerCalendar.summary.missingSla')}
                       </p>
-                      <p className="mt-1 text-xl font-semibold tabular-nums text-slate-700">
+                      <p className="mt-1 text-xl font-semibold tabular-nums text-[var(--ls-ink)]">
                         {data.summary.missing_sla_count}
                       </p>
                     </div>
@@ -453,11 +394,11 @@ export const OfficerWorkloadCalendarContent: React.FC = () => {
                 </section>
 
                 {data.is_empty ? (
-                  <section className="rounded-xl border border-slate-200 bg-white p-8 text-center shadow-xs">
-                    <h2 className="text-base font-semibold text-slate-900">
+                  <section className="rounded-lg border border-[var(--ls-border)] bg-white p-8 text-center shadow-xs">
+                    <h2 className="text-base font-semibold text-[var(--ls-ink)]">
                       {t('officerCalendar.emptyHeading')}
                     </h2>
-                    <p className="mt-1 text-sm text-slate-600">{t('officerCalendar.emptyBody')}</p>
+                    <p className="mt-1 text-sm text-[var(--ls-muted)]">{t('officerCalendar.emptyBody')}</p>
                   </section>
                 ) : null}
 
@@ -487,16 +428,16 @@ export const OfficerWorkloadCalendarContent: React.FC = () => {
                 {selectedEvent ? (
                   <section
                     aria-label={t('officerCalendar.selectedEventHeading')}
-                    className="rounded-xl border border-slate-300 bg-white p-5 shadow-xs"
+                    className="rounded-lg border border-[var(--ls-border)] bg-white p-5 shadow-xs"
                   >
                     <div className="mb-3 flex items-center justify-between">
-                      <h2 className="text-sm font-semibold text-slate-900">
+                      <h2 className="text-sm font-semibold text-[var(--ls-ink)]">
                         {t('officerCalendar.selectedEventHeading')}
                       </h2>
                       <button
                         type="button"
                         onClick={() => setSelectedEvent(null)}
-                        className="rounded-md border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                        className="rounded-md border border-[var(--ls-border)] bg-white px-2.5 py-1 text-xs font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-surface-paper)]"
                       >
                         {t('officerQueue.closePreview')}
                       </button>
@@ -508,8 +449,8 @@ export const OfficerWorkloadCalendarContent: React.FC = () => {
             ) : null}
           </>
         )}
-      </main>
-    </div>
+      </div>
+    </WorkspaceShell>
   )
 }
 

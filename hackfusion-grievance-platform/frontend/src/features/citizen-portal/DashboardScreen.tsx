@@ -70,17 +70,17 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-4">
+      <div className="flex flex-wrap items-center justify-between gap-4 border-b border-[var(--ls-border-strong)] pb-4">
         <div>
-          <h1 className="text-2xl font-semibold tracking-tight text-slate-900">
+          <h1 className="ls-serif text-3xl font-bold tracking-tight text-[var(--ls-ink)]">
             {renderWelcomeHeading()}
           </h1>
-          <p className="mt-1 text-sm text-slate-600">{t('dashboard.subtitle')}</p>
+          <p className="mt-1 text-sm text-[var(--ls-muted)]">{t('dashboard.subtitle')}</p>
         </div>
         <button
           type="button"
           onClick={onRaiseGrievance}
-          className="rounded-md bg-[var(--ls-brand-800)] px-4 py-2.5 text-sm font-medium text-white shadow-xs hover:bg-[var(--ls-brand-700)]"
+          className="rounded-md bg-[var(--ls-brand-800)] px-4 py-2.5 text-sm font-semibold text-white hover:bg-[var(--ls-brand-700)]"
         >
           {t('dashboard.raiseGrievance')}
         </button>
@@ -89,13 +89,13 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
       {errorMessage ? (
         <div
           role="alert"
-          className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-900"
+          className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-red-300 bg-[#FDECEC] px-4 py-3 text-sm text-red-900"
         >
           <span>{errorMessage}</span>
           <button
             type="button"
             onClick={onRetry}
-            className="rounded border border-red-300 bg-white px-3 py-1 text-xs font-medium text-red-900"
+            className="rounded border border-red-300 bg-white px-3 py-1 text-xs font-semibold text-red-900 hover:bg-red-50"
           >
             {t('common.retry')}
           </button>
@@ -103,27 +103,27 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
       ) : null}
 
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-xs">
-          <p className="text-xs font-medium text-slate-600">{t('dashboard.totalGrievances')}</p>
-          <p className="mt-2 text-2xl font-semibold tabular-nums text-slate-900">
+        <div className="rounded-lg border border-[var(--ls-border)] bg-[var(--ls-surface)] p-4">
+          <p className="text-xs font-medium text-[var(--ls-muted)]">{t('dashboard.totalGrievances')}</p>
+          <p className="mt-2 text-3xl font-bold tabular-nums text-[var(--ls-ink)]">
             {isLoading ? '—' : counts.total}
           </p>
         </div>
-        <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-xs">
-          <p className="text-xs font-medium text-slate-600">{t('dashboard.underReview')}</p>
-          <p className="mt-2 text-2xl font-semibold tabular-nums text-slate-900">
+        <div className="rounded-lg border border-[var(--ls-border)] bg-[var(--ls-surface)] p-4">
+          <p className="text-xs font-medium text-[var(--ls-muted)]">{t('dashboard.underReview')}</p>
+          <p className="mt-2 text-3xl font-bold tabular-nums text-[var(--ls-ink)]">
             {isLoading ? '—' : counts.under_review}
           </p>
         </div>
-        <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-xs">
-          <p className="text-xs font-medium text-slate-600">{t('dashboard.inProgress')}</p>
-          <p className="mt-2 text-2xl font-semibold tabular-nums text-slate-900">
+        <div className="rounded-lg border border-[var(--ls-border)] bg-[var(--ls-surface)] p-4">
+          <p className="text-xs font-medium text-[var(--ls-muted)]">{t('dashboard.inProgress')}</p>
+          <p className="mt-2 text-3xl font-bold tabular-nums text-[var(--ls-ink)]">
             {isLoading ? '—' : counts.in_progress}
           </p>
         </div>
-        <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-xs">
-          <p className="text-xs font-medium text-slate-600">{t('dashboard.resolved')}</p>
-          <p className="mt-2 text-2xl font-semibold tabular-nums text-slate-900">
+        <div className="rounded-lg border border-[var(--ls-border)] bg-[var(--ls-surface)] p-4">
+          <p className="text-xs font-medium text-[var(--ls-muted)]">{t('dashboard.resolved')}</p>
+          <p className="mt-2 text-3xl font-bold tabular-nums text-[var(--ls-ink)]">
             {isLoading ? '—' : counts.resolved + counts.closed}
           </p>
         </div>
@@ -144,16 +144,16 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
         />
       ) : null}
 
-      <section className="rounded-xl border border-slate-200 bg-white shadow-xs">
-        <div className="flex items-center justify-between border-b border-slate-100 px-5 py-4">
-          <h2 className="text-sm font-semibold text-slate-900">
+      <section className="rounded-lg border border-[var(--ls-border)] bg-[var(--ls-surface)]">
+        <div className="flex items-center justify-between border-b border-[var(--ls-border-strong)] px-5 py-4">
+          <h2 className="ls-serif text-lg font-bold text-[var(--ls-ink)]">
             {t('dashboard.recentGrievances')}
           </h2>
           {recent.length > 0 ? (
             <button
               type="button"
               onClick={onViewAll}
-              className="text-xs font-medium text-blue-700 hover:underline"
+              className="rounded border border-[var(--ls-brand-800)]/40 bg-white px-3 py-1 text-xs font-semibold text-[var(--ls-brand-800)] hover:bg-[var(--ls-brand-50)]"
             >
               {t('dashboard.viewAll')}
             </button>
@@ -163,30 +163,30 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
         {receiptError ? (
           <p
             role="alert"
-            className="border-b border-red-200 bg-red-50 px-5 py-2.5 text-sm text-red-900"
+            className="border-b border-red-300 bg-[#FDECEC] px-5 py-2.5 text-sm text-red-900"
           >
             {receiptError}
           </p>
         ) : null}
 
         {isLoading ? (
-          <p role="status" aria-live="polite" className="px-5 py-8 text-sm text-slate-600">
+          <p role="status" aria-live="polite" className="px-5 py-8 text-sm text-[var(--ls-muted)]">
             {t('dashboard.loadingGrievances')}
           </p>
         ) : recent.length === 0 ? (
           <div className="px-5 py-10 text-center">
-            <p className="text-sm font-medium text-slate-900">{t('dashboard.emptyTitle')}</p>
-            <p className="mt-1 text-sm text-slate-600">{t('dashboard.emptyDescription')}</p>
+            <p className="text-sm font-semibold text-[var(--ls-ink)]">{t('dashboard.emptyTitle')}</p>
+            <p className="mt-1 text-sm text-[var(--ls-muted)]">{t('dashboard.emptyDescription')}</p>
             <button
               type="button"
               onClick={onRaiseGrievance}
-              className="mt-4 rounded-md bg-blue-700 px-4 py-2 text-sm font-medium text-white hover:bg-blue-800"
+              className="mt-4 rounded-md bg-[var(--ls-brand-800)] px-4 py-2 text-sm font-semibold text-white hover:bg-[var(--ls-brand-700)]"
             >
               {t('dashboard.createFirstGrievance')}
             </button>
           </div>
         ) : (
-          <ul className="divide-y divide-slate-100">
+          <ul className="divide-y divide-[var(--ls-border)]">
             {recent.map((item) => {
               const categoryLabel = resolveCategoryLabel(
                 item.category_id,
@@ -196,13 +196,13 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
               return (
                 <li
                   key={item.id}
-                  className="flex flex-wrap items-center justify-between gap-3 px-5 py-4"
+                  className="flex flex-wrap items-center justify-between gap-3 px-5 py-4 hover:bg-[var(--ls-surface-paper)]/40"
                 >
                   <div className="min-w-0">
                     <div className="flex flex-wrap items-center gap-2">
                       <span
                         translate="no"
-                        className="notranslate font-mono text-xs text-slate-500"
+                        className="notranslate rounded border border-[var(--ls-border)] bg-[var(--ls-surface-paper)] px-2 py-0.5 font-mono text-xs font-semibold text-[var(--ls-ink)]"
                       >
                         {item.tracking_ref}
                       </span>
@@ -217,11 +217,11 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
                     </div>
                     <p
                       translate="no"
-                      className="notranslate mt-1 text-sm font-medium text-slate-900"
+                      className="notranslate mt-1.5 text-sm font-semibold text-[var(--ls-ink)]"
                     >
                       {item.title}
                     </p>
-                    <p className="mt-0.5 text-xs text-slate-600">
+                    <p className="mt-0.5 text-xs text-[var(--ls-muted)]">
                       <span translate="no" className="notranslate">
                         {categoryLabel}
                       </span>{' '}
@@ -241,7 +241,7 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
                     <button
                       type="button"
                       onClick={() => onOpenDetail(item.tracking_ref)}
-                      className="rounded-md border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-800 hover:bg-slate-50"
+                      className="rounded-md border border-[var(--ls-border)] bg-white px-3 py-1.5 text-xs font-semibold text-[var(--ls-ink)] hover:bg-[var(--ls-brand-50)] hover:border-[var(--ls-brand-800)]"
                     >
                       {t('dashboard.viewDetails')}
                     </button>

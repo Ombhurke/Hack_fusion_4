@@ -49,7 +49,7 @@ export const AccessHierarchyMatrix: React.FC<AccessHierarchyMatrixProps> = ({
   return (
     <div
       data-testid="access-hierarchy-matrix"
-      className="bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-800 rounded-xl p-5 shadow-sm space-y-4 max-w-2xl"
+      className="bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-800 rounded-lg p-5 shadow-sm space-y-4 max-w-2xl"
     >
       <div className="flex items-center justify-between border-b pb-3 border-gray-100 dark:border-gray-800">
         <div>
@@ -78,7 +78,7 @@ export const AccessHierarchyMatrix: React.FC<AccessHierarchyMatrixProps> = ({
             onClick={() => setActiveTier(tier.role)}
             className={`p-2.5 rounded-lg text-left text-xs transition-colors border ${
               activeTier === tier.role
-                ? 'bg-blue-50 border-blue-500 text-blue-700 dark:bg-blue-950 dark:border-blue-400 dark:text-blue-300 font-semibold'
+                ? 'bg-[var(--ls-brand-100)] border-blue-500 text-[var(--ls-brand-800)] dark:bg-blue-950 dark:border-blue-400 dark:text-blue-300 font-semibold'
                 : 'bg-gray-50 dark:bg-gray-800 border-transparent text-gray-600 dark:text-gray-300 hover:bg-gray-100'
             }`}
           >
@@ -136,7 +136,7 @@ export const AccessHierarchyMatrix: React.FC<AccessHierarchyMatrixProps> = ({
             type="button"
             disabled={isChecking}
             onClick={handleRunCheck}
-            className="px-3 py-1.5 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-xs font-medium disabled:opacity-50"
+            className="px-3 py-1.5 bg-[var(--ls-brand-800)] hover:bg-[var(--ls-brand-800)] text-white rounded-lg text-xs font-medium disabled:opacity-50"
           >
             {isChecking ? '…' : t('access.checkButton')}
           </button>
@@ -146,7 +146,7 @@ export const AccessHierarchyMatrix: React.FC<AccessHierarchyMatrixProps> = ({
           <div
             className={`p-2.5 rounded-lg text-xs flex items-center justify-between border ${
               checkResult.is_allowed
-                ? 'bg-emerald-50 border-emerald-200 text-emerald-800 dark:bg-emerald-950 dark:border-emerald-800 dark:text-emerald-200'
+                ? 'bg-emerald-50 border-emerald-200 text-[var(--ls-brand-800)] dark:bg-emerald-950 dark:border-emerald-800 dark:text-emerald-200'
                 : 'bg-red-50 border-red-200 text-red-800 dark:bg-red-950 dark:border-red-800 dark:text-red-200'
             }`}
           >

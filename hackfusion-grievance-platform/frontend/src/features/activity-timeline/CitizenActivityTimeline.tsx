@@ -119,9 +119,9 @@ export const CitizenActivityTimeline: React.FC<CitizenActivityTimelineProps> = (
   ]
 
   return (
-    <section className="rounded-xl border border-slate-200 bg-white p-6 shadow-xs">
+    <section className="rounded-lg border border-[var(--ls-border)] bg-white p-6 shadow-xs">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <h2 className="text-sm font-semibold text-slate-900">
+        <h2 className="text-sm font-semibold text-[var(--ls-ink)]">
           {t('grievanceDetail.statusHistoryHeading')}
         </h2>
 
@@ -140,8 +140,8 @@ export const CitizenActivityTimeline: React.FC<CitizenActivityTimelineProps> = (
                 onClick={() => setFilter(f.id)}
                 className={`rounded-md border px-2.5 py-1 text-xs font-medium transition-colors ${
                   active
-                    ? 'border-blue-700 bg-blue-700 text-white'
-                    : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                    ? 'border-[var(--ls-brand-800)] bg-[var(--ls-brand-800)] text-white'
+                    : 'border-[var(--ls-border)] bg-white text-[var(--ls-ink)] hover:bg-[var(--ls-surface-paper)]'
                 }`}
               >
                 {f.label}
@@ -152,11 +152,11 @@ export const CitizenActivityTimeline: React.FC<CitizenActivityTimelineProps> = (
       </div>
 
       {visibleItems.length === 0 ? (
-        <p className="mt-4 text-xs text-slate-600">{t('activityTimeline.emptyFiltered')}</p>
+        <p className="mt-4 text-xs text-[var(--ls-muted)]">{t('activityTimeline.emptyFiltered')}</p>
       ) : (
         <ol
           aria-label={t('grievanceDetail.historyAriaLabel')}
-          className="mt-4 space-y-4 border-l border-slate-200 pl-4"
+          className="mt-4 space-y-4 border-l border-[var(--ls-border)] pl-4"
         >
           {visibleItems.map((entry) => {
             const note = renderEventNote(entry)
@@ -170,24 +170,24 @@ export const CitizenActivityTimeline: React.FC<CitizenActivityTimelineProps> = (
                 <span
                   aria-hidden="true"
                   className={`absolute -left-[21px] top-1.5 h-2 w-2 rounded-full ${
-                    entry.event_type === 'STATUS_TRANSITION' ? 'bg-blue-700' : 'bg-slate-400'
+                    entry.event_type === 'STATUS_TRANSITION' ? 'bg-[var(--ls-brand-800)]' : 'bg-slate-400'
                   }`}
                 />
                 <div className="flex flex-wrap items-center gap-2">
-                  <p className="font-mono text-xs text-slate-500">
+                  <p className="font-mono text-xs text-[var(--ls-muted)]">
                     {formatDateTime(entry.occurred_at)}
                   </p>
-                  <span className="rounded bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-700">
+                  <span className="rounded bg-slate-100 px-2 py-0.5 text-xs font-medium text-[var(--ls-ink)]">
                     {actorLabel}
                   </span>
                 </div>
-                <p className="mt-0.5 text-sm font-medium text-slate-900">
+                <p className="mt-0.5 text-sm font-medium text-[var(--ls-ink)]">
                   {renderEventTitle(entry)}
                 </p>
                 {note.text ? (
                   <p
                     translate={note.untranslated ? 'no' : undefined}
-                    className={`mt-0.5 text-xs text-slate-600 ${
+                    className={`mt-0.5 text-xs text-[var(--ls-muted)] ${
                       note.untranslated ? 'notranslate' : ''
                     }`}
                   >

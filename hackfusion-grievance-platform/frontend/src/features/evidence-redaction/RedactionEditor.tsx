@@ -76,7 +76,7 @@ export const RedactionEditor: React.FC<RedactionEditorProps> = ({
   return (
     <div
       data-testid="evidence-redaction-editor"
-      className="bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-800 rounded-xl p-5 shadow-sm space-y-4 max-w-2xl"
+      className="bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-800 rounded-lg p-5 shadow-sm space-y-4 max-w-2xl"
     >
       <div className="flex items-center justify-between border-b pb-3 border-gray-100 dark:border-gray-800">
         <div>
@@ -206,7 +206,7 @@ export const RedactionEditor: React.FC<RedactionEditorProps> = ({
         <button
           type="submit"
           disabled={isSubmitting}
-          className="w-full py-2 px-4 bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold rounded-lg shadow-sm disabled:opacity-50"
+          className="w-full py-2 px-4 bg-[var(--ls-brand-800)] hover:bg-[var(--ls-brand-800)] text-white text-xs font-semibold rounded-lg shadow-sm disabled:opacity-50"
         >
           {isSubmitting ? t('redaction.applying') : t('redaction.applyButton')}
         </button>

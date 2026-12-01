@@ -176,16 +176,16 @@ export const RadiusSearchPanel: React.FC<RadiusSearchPanelProps> = ({
           ? t('myGrievances.areaSearch.heading')
           : t('myGrievances.radiusSearch.heading')
       }
-      className="space-y-4 rounded-xl border border-slate-200 bg-white p-5 shadow-xs"
+      className="space-y-4 rounded-lg border border-[var(--ls-border)] bg-white p-5 shadow-xs"
     >
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="space-y-1">
-          <h2 className="text-base font-semibold text-slate-900">
+          <h2 className="text-base font-semibold text-[var(--ls-ink)]">
             {searchMode === 'area'
               ? t('myGrievances.areaSearch.heading')
               : t('myGrievances.radiusSearch.heading')}
           </h2>
-          <p className="text-xs leading-relaxed text-slate-600">
+          <p className="text-xs leading-relaxed text-[var(--ls-muted)]">
             {searchMode === 'area'
               ? t('myGrievances.areaSearch.subtitle')
               : t('myGrievances.radiusSearch.subtitle')}
@@ -195,16 +195,16 @@ export const RadiusSearchPanel: React.FC<RadiusSearchPanelProps> = ({
         <div
           role="group"
           aria-label={t('myGrievances.areaSearch.modeTabsLabel')}
-          className="inline-flex rounded-lg border border-slate-200 bg-slate-100 p-0.5 text-xs"
+          className="inline-flex rounded-md border border-[var(--ls-border)] bg-[var(--ls-surface-paper)] p-0.5 text-xs"
         >
           <button
             type="button"
             aria-pressed={searchMode === 'radius'}
             onClick={() => handleModeSwitch('radius')}
-            className={`rounded-md px-3 py-1 font-medium transition-colors ${
+            className={`rounded px-3 py-1 font-semibold transition-colors ${
               searchMode === 'radius'
-                ? 'bg-white text-slate-900 shadow-2xs'
-                : 'text-slate-600 hover:text-slate-900'
+                ? 'bg-[var(--ls-brand-800)] text-white shadow-2xs'
+                : 'text-[var(--ls-muted)] hover:text-[var(--ls-ink)]'
             }`}
           >
             {t('myGrievances.areaSearch.modeRadius')}
@@ -213,10 +213,10 @@ export const RadiusSearchPanel: React.FC<RadiusSearchPanelProps> = ({
             type="button"
             aria-pressed={searchMode === 'area'}
             onClick={() => handleModeSwitch('area')}
-            className={`rounded-md px-3 py-1 font-medium transition-colors ${
+            className={`rounded px-3 py-1 font-semibold transition-colors ${
               searchMode === 'area'
-                ? 'bg-white text-slate-900 shadow-2xs'
-                : 'text-slate-600 hover:text-slate-900'
+                ? 'bg-[var(--ls-brand-800)] text-white shadow-2xs'
+                : 'text-[var(--ls-muted)] hover:text-[var(--ls-ink)]'
             }`}
           >
             {t('myGrievances.areaSearch.modeArea')}
@@ -226,15 +226,15 @@ export const RadiusSearchPanel: React.FC<RadiusSearchPanelProps> = ({
 
       {searchMode === 'radius' ? (
         <>
-          <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-xs">
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-[var(--ls-border)] bg-[var(--ls-surface-paper)] px-3.5 py-2.5 text-xs">
             <div className="space-y-0.5">
-              <span translate="no" className="notranslate block font-mono font-medium text-slate-800">
+              <span translate="no" className="notranslate block font-mono font-medium text-[var(--ls-ink)]">
                 {t('myGrievances.radiusSearch.centerLabel', {
                   lat: searchCenter.lat.toFixed(6),
                   lng: searchCenter.lng.toFixed(6),
                 })}
               </span>
-              <span className="block text-slate-600">
+              <span className="block text-[var(--ls-muted)]">
                 {t('myGrievances.radiusSearch.centerHint')}
               </span>
             </div>
@@ -245,7 +245,7 @@ export const RadiusSearchPanel: React.FC<RadiusSearchPanelProps> = ({
                 setCenterOverride(null)
                 geolocation.openConsentPrompt()
               }}
-              className="rounded-md border border-blue-700 bg-white px-3 py-1.5 font-medium text-blue-800 hover:bg-blue-50"
+              className="rounded-md border border-[var(--ls-brand-800)] bg-white px-3 py-1.5 font-medium text-[var(--ls-brand-800)] hover:bg-[var(--ls-brand-100)]"
             >
               {t('myGrievances.radiusSearch.useMyLocation')}
             </button>
@@ -255,10 +255,10 @@ export const RadiusSearchPanel: React.FC<RadiusSearchPanelProps> = ({
             <div
               role="region"
               aria-label={t('newGrievance.consentHeading')}
-              className="space-y-2.5 rounded-md border border-blue-200 bg-blue-50/50 p-3.5 text-xs"
+              className="space-y-2.5 rounded-md border border-[var(--ls-brand-800)]/30 bg-[var(--ls-brand-100)]/50 p-3.5 text-xs"
             >
-              <p className="font-semibold text-slate-900">{t('newGrievance.consentHeading')}</p>
-              <p className="leading-relaxed text-slate-700">{t('newGrievance.consentBody')}</p>
+              <p className="font-semibold text-[var(--ls-ink)]">{t('newGrievance.consentHeading')}</p>
+              <p className="leading-relaxed text-[var(--ls-ink)]">{t('newGrievance.consentBody')}</p>
               <div className="flex flex-wrap items-center gap-2">
                 <button
                   type="button"
@@ -266,14 +266,14 @@ export const RadiusSearchPanel: React.FC<RadiusSearchPanelProps> = ({
                     setCenterOverride(null)
                     geolocation.confirmConsentAndLocate()
                   }}
-                  className="rounded-md bg-blue-700 px-3.5 py-1.5 font-medium text-white hover:bg-blue-800"
+                  className="rounded-md bg-[var(--ls-brand-800)] px-3.5 py-1.5 font-medium text-white hover:bg-[var(--ls-brand-700)]"
                 >
                   {t('newGrievance.allowDetectLocation')}
                 </button>
                 <button
                   type="button"
                   onClick={() => geolocation.selectManualFallback()}
-                  className="rounded-md border border-slate-300 bg-white px-3.5 py-1.5 font-medium text-slate-700 hover:bg-slate-50"
+                  className="rounded-md border border-[var(--ls-border)] bg-white px-3.5 py-1.5 font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-surface-paper)]"
                 >
                   {t('newGrievance.cancelUseManual')}
                 </button>
@@ -285,7 +285,7 @@ export const RadiusSearchPanel: React.FC<RadiusSearchPanelProps> = ({
             <p
               role="status"
               aria-live="polite"
-              className="rounded-md border border-slate-200 bg-slate-50 px-3.5 py-2 text-xs text-slate-700"
+              className="rounded-md border border-[var(--ls-border)] bg-[var(--ls-surface-paper)] px-3.5 py-2 text-xs text-[var(--ls-ink)]"
             >
               {t('newGrievance.locating')}
             </p>
@@ -306,7 +306,7 @@ export const RadiusSearchPanel: React.FC<RadiusSearchPanelProps> = ({
               aria-label={t('myGrievances.radiusSearch.radiusGroupLabel')}
               className="flex flex-wrap items-center gap-1.5"
             >
-              <span className="mr-1 text-xs font-medium text-slate-700">
+              <span className="mr-1 text-xs font-medium text-[var(--ls-ink)]">
                 {t('myGrievances.radiusSearch.radiusGroupLabel')}
               </span>
               {RADIUS_SEARCH_PRESETS.map((preset) => {
@@ -319,8 +319,8 @@ export const RadiusSearchPanel: React.FC<RadiusSearchPanelProps> = ({
                     onClick={() => setRadiusMetres(preset)}
                     className={`rounded-md border px-2.5 py-1 text-xs font-medium transition-colors ${
                       active
-                        ? 'border-blue-700 bg-blue-700 text-white'
-                        : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50'
+                        ? 'border-[var(--ls-brand-800)] bg-[var(--ls-brand-800)] text-white'
+                        : 'border-[var(--ls-border)] bg-white text-[var(--ls-ink)] hover:bg-[var(--ls-surface-paper)]'
                     }`}
                   >
                     {formatRadiusPresetLabel(preset, unitLabels)}
@@ -335,7 +335,7 @@ export const RadiusSearchPanel: React.FC<RadiusSearchPanelProps> = ({
                 disabled={isSearchingRadius}
                 aria-busy={isSearchingRadius}
                 onClick={() => void executeRadiusSearch(1)}
-                className="rounded-md bg-blue-700 px-3.5 py-1.5 text-xs font-medium text-white hover:bg-blue-800 disabled:opacity-50"
+                className="rounded-md bg-[var(--ls-brand-800)] px-3.5 py-1.5 text-xs font-medium text-white hover:bg-[var(--ls-brand-700)] disabled:opacity-50"
               >
                 {isSearchingRadius
                   ? t('myGrievances.radiusSearch.searchingButton')
@@ -344,7 +344,7 @@ export const RadiusSearchPanel: React.FC<RadiusSearchPanelProps> = ({
               <button
                 type="button"
                 onClick={handleRadiusReset}
-                className="rounded-md border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                className="rounded-md border border-[var(--ls-border)] bg-white px-3 py-1.5 text-xs font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-surface-paper)]"
               >
                 {t('myGrievances.radiusSearch.clearResetButton')}
               </button>
@@ -364,8 +364,8 @@ export const RadiusSearchPanel: React.FC<RadiusSearchPanelProps> = ({
                 }}
                 className={`rounded-md border px-3 py-1.5 text-xs font-medium transition-colors ${
                   areaDrawTool === 'draw_polygon'
-                    ? 'border-blue-700 bg-blue-700 text-white'
-                    : 'border-slate-300 bg-white text-slate-800 hover:bg-slate-50'
+                    ? 'border-[var(--ls-brand-800)] bg-[var(--ls-brand-800)] text-white'
+                    : 'border-[var(--ls-border)] bg-white text-[var(--ls-ink)] hover:bg-[var(--ls-surface-paper)]'
                 }`}
               >
                 {t('myGrievances.areaSearch.drawPolygon')}
@@ -379,8 +379,8 @@ export const RadiusSearchPanel: React.FC<RadiusSearchPanelProps> = ({
                 }}
                 className={`rounded-md border px-3 py-1.5 text-xs font-medium transition-colors ${
                   areaDrawTool === 'draw_rectangle'
-                    ? 'border-blue-700 bg-blue-700 text-white'
-                    : 'border-slate-300 bg-white text-slate-800 hover:bg-slate-50'
+                    ? 'border-[var(--ls-brand-800)] bg-[var(--ls-brand-800)] text-white'
+                    : 'border-[var(--ls-border)] bg-white text-[var(--ls-ink)] hover:bg-[var(--ls-surface-paper)]'
                 }`}
               >
                 {t('myGrievances.areaSearch.drawRectangle')}
@@ -396,7 +396,7 @@ export const RadiusSearchPanel: React.FC<RadiusSearchPanelProps> = ({
                 className={`rounded-md border px-3 py-1.5 text-xs font-medium transition-colors disabled:opacity-40 ${
                   areaDrawTool === 'edit'
                     ? 'border-slate-900 bg-slate-900 text-white'
-                    : 'border-slate-300 bg-white text-slate-800 hover:bg-slate-50'
+                    : 'border-[var(--ls-border)] bg-white text-[var(--ls-ink)] hover:bg-[var(--ls-surface-paper)]'
                 }`}
               >
                 {areaDrawTool === 'edit'
@@ -407,7 +407,7 @@ export const RadiusSearchPanel: React.FC<RadiusSearchPanelProps> = ({
                 type="button"
                 disabled={!drawnGeometry && areaDrawTool === 'idle' && !areaResult}
                 onClick={handleClearArea}
-                className="rounded-md border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-40"
+                className="rounded-md border border-[var(--ls-border)] bg-white px-3 py-1.5 text-xs font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-surface-paper)] disabled:opacity-40"
               >
                 {t('myGrievances.areaSearch.clearSelection')}
               </button>
@@ -418,7 +418,7 @@ export const RadiusSearchPanel: React.FC<RadiusSearchPanelProps> = ({
               disabled={!drawnGeometry || isSearchingArea}
               aria-busy={isSearchingArea}
               onClick={() => void executeAreaSearch(1)}
-              className="rounded-md bg-blue-700 px-3.5 py-1.5 text-xs font-medium text-white hover:bg-blue-800 disabled:opacity-50"
+              className="rounded-md bg-[var(--ls-brand-800)] px-3.5 py-1.5 text-xs font-medium text-white hover:bg-[var(--ls-brand-700)] disabled:opacity-50"
             >
               {isSearchingArea
                 ? t('myGrievances.areaSearch.searchingArea')
@@ -426,12 +426,12 @@ export const RadiusSearchPanel: React.FC<RadiusSearchPanelProps> = ({
             </button>
           </div>
 
-          <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3.5 py-2 text-xs text-slate-700">
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[var(--ls-border)] bg-[var(--ls-surface-paper)] px-3.5 py-2 text-xs text-[var(--ls-ink)]">
             <span role="status" aria-live="polite">
               {activeAreaHint}
             </span>
             {drawnGeometry && drawnMeta ? (
-              <span className="rounded border border-blue-200 bg-blue-50 px-2 py-0.5 font-medium text-blue-900">
+              <span className="rounded border border-[var(--ls-brand-800)]/30 bg-[var(--ls-brand-100)] px-2 py-0.5 font-medium text-[var(--ls-brand-900)]">
                 {t('myGrievances.areaSearch.shapeSummary', {
                   shape:
                     drawnShapeKind === 'rectangle'
@@ -494,15 +494,15 @@ export const RadiusSearchPanel: React.FC<RadiusSearchPanelProps> = ({
             <p
               role="status"
               aria-live="polite"
-              className="rounded-lg border border-slate-200 bg-slate-50 px-4 py-4 text-xs text-slate-700"
+              className="rounded-lg border border-[var(--ls-border)] bg-[var(--ls-surface-paper)] px-4 py-4 text-xs text-[var(--ls-ink)]"
             >
               {t('myGrievances.radiusSearch.loading', { radius: activeRadiusLabel })}
             </p>
           ) : null}
 
           {!isSearchingRadius && radiusResult ? (
-            <div className="space-y-3 rounded-lg border border-slate-200 bg-slate-50/60 p-4">
-              <p role="status" aria-live="polite" className="text-xs font-semibold text-slate-800">
+            <div className="space-y-3 rounded-lg border border-[var(--ls-border)] bg-[var(--ls-surface-paper)]/60 p-4">
+              <p role="status" aria-live="polite" className="text-xs font-semibold text-[var(--ls-ink)]">
                 {t('myGrievances.radiusSearch.resultsSummary', {
                   count: radiusResult.total_count,
                   radius: formatRadiusPresetLabel(
@@ -513,8 +513,8 @@ export const RadiusSearchPanel: React.FC<RadiusSearchPanelProps> = ({
               </p>
 
               {radiusResult.items.length === 0 ? (
-                <div className="rounded-lg border border-slate-200 bg-white px-4 py-6 text-center">
-                  <p className="text-sm font-medium text-slate-900">
+                <div className="rounded-lg border border-[var(--ls-border)] bg-white px-4 py-6 text-center">
+                  <p className="text-sm font-medium text-[var(--ls-ink)]">
                     {t('myGrievances.radiusSearch.emptyTitle', {
                       radius: formatRadiusPresetLabel(
                         radiusResult.radius_metres as RadiusPresetMetres,
@@ -522,13 +522,13 @@ export const RadiusSearchPanel: React.FC<RadiusSearchPanelProps> = ({
                       ),
                     })}
                   </p>
-                  <p className="mt-1 text-xs text-slate-600">
+                  <p className="mt-1 text-xs text-[var(--ls-muted)]">
                     {t('myGrievances.radiusSearch.emptyDescription')}
                   </p>
                 </div>
               ) : (
                 <>
-                  <ul className="divide-y divide-slate-200 rounded-lg border border-slate-200 bg-white">
+                  <ul className="divide-y divide-[var(--ls-border)] rounded-lg border border-[var(--ls-border)] bg-white">
                     {radiusResult.items.map((item) => {
                       const categoryLabel = resolveCategoryLabel(
                         item.category_id,
@@ -545,7 +545,7 @@ export const RadiusSearchPanel: React.FC<RadiusSearchPanelProps> = ({
                             <div className="flex flex-wrap items-center gap-2">
                               <span
                                 translate="no"
-                                className="notranslate font-mono text-xs font-medium text-slate-700"
+                                className="notranslate font-mono text-xs font-medium text-[var(--ls-ink)]"
                               >
                                 {item.tracking_ref}
                               </span>
@@ -557,7 +557,7 @@ export const RadiusSearchPanel: React.FC<RadiusSearchPanelProps> = ({
                                   item.status_label,
                                 )}
                               />
-                              <span className="rounded border border-blue-200 bg-blue-50 px-2 py-0.5 text-[11px] font-medium text-blue-900">
+                              <span className="rounded border border-[var(--ls-brand-800)]/30 bg-[var(--ls-brand-100)] px-2 py-0.5 text-[11px] font-medium text-[var(--ls-brand-900)]">
                                 {t('myGrievances.radiusSearch.distanceAway', {
                                   distance: distanceText,
                                 })}
@@ -565,11 +565,11 @@ export const RadiusSearchPanel: React.FC<RadiusSearchPanelProps> = ({
                             </div>
                             <p
                               translate="no"
-                              className="notranslate text-sm font-medium text-slate-900"
+                              className="notranslate text-sm font-medium text-[var(--ls-ink)]"
                             >
                               {item.title}
                             </p>
-                            <p className="text-xs text-slate-600">
+                            <p className="text-xs text-[var(--ls-muted)]">
                               <span translate="no" className="notranslate">
                                 {categoryLabel}
                               </span>{' '}
@@ -580,7 +580,7 @@ export const RadiusSearchPanel: React.FC<RadiusSearchPanelProps> = ({
                           <button
                             type="button"
                             onClick={() => onOpenDetail(item.tracking_ref)}
-                            className="rounded-md border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-800 hover:bg-slate-50"
+                            className="rounded-md border border-[var(--ls-border)] bg-white px-3 py-1.5 text-xs font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-surface-paper)]"
                           >
                             {t('myGrievances.openDetails')}
                           </button>
@@ -595,11 +595,11 @@ export const RadiusSearchPanel: React.FC<RadiusSearchPanelProps> = ({
                         type="button"
                         disabled={radiusResult.page <= 1}
                         onClick={() => void executeRadiusSearch(radiusResult.page - 1)}
-                        className="rounded-md border border-slate-300 bg-white px-3 py-1 font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-40"
+                        className="rounded-md border border-[var(--ls-border)] bg-white px-3 py-1 font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-surface-paper)] disabled:opacity-40"
                       >
                         {t('myGrievances.radiusSearch.previousPage')}
                       </button>
-                      <span className="text-slate-600">
+                      <span className="text-[var(--ls-muted)]">
                         {t('myGrievances.radiusSearch.pageStatus', {
                           page: radiusResult.page,
                           totalPages: radiusTotalPages,
@@ -609,7 +609,7 @@ export const RadiusSearchPanel: React.FC<RadiusSearchPanelProps> = ({
                         type="button"
                         disabled={!radiusResult.has_more}
                         onClick={() => void executeRadiusSearch(radiusResult.page + 1)}
-                        className="rounded-md border border-slate-300 bg-white px-3 py-1 font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-40"
+                        className="rounded-md border border-[var(--ls-border)] bg-white px-3 py-1 font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-surface-paper)] disabled:opacity-40"
                       >
                         {t('myGrievances.radiusSearch.nextPage')}
                       </button>
@@ -635,32 +635,32 @@ export const RadiusSearchPanel: React.FC<RadiusSearchPanelProps> = ({
             <p
               role="status"
               aria-live="polite"
-              className="rounded-lg border border-slate-200 bg-slate-50 px-4 py-4 text-xs text-slate-700"
+              className="rounded-lg border border-[var(--ls-border)] bg-[var(--ls-surface-paper)] px-4 py-4 text-xs text-[var(--ls-ink)]"
             >
               {t('myGrievances.areaSearch.loading')}
             </p>
           ) : null}
 
           {!isSearchingArea && areaResult ? (
-            <div className="space-y-3 rounded-lg border border-slate-200 bg-slate-50/60 p-4">
-              <p role="status" aria-live="polite" className="text-xs font-semibold text-slate-800">
+            <div className="space-y-3 rounded-lg border border-[var(--ls-border)] bg-[var(--ls-surface-paper)]/60 p-4">
+              <p role="status" aria-live="polite" className="text-xs font-semibold text-[var(--ls-ink)]">
                 {t('myGrievances.areaSearch.resultsSummary', {
                   count: areaResult.total_count,
                 })}
               </p>
 
               {areaResult.items.length === 0 ? (
-                <div className="rounded-lg border border-slate-200 bg-white px-4 py-6 text-center">
-                  <p className="text-sm font-medium text-slate-900">
+                <div className="rounded-lg border border-[var(--ls-border)] bg-white px-4 py-6 text-center">
+                  <p className="text-sm font-medium text-[var(--ls-ink)]">
                     {t('myGrievances.areaSearch.emptyTitle')}
                   </p>
-                  <p className="mt-1 text-xs text-slate-600">
+                  <p className="mt-1 text-xs text-[var(--ls-muted)]">
                     {t('myGrievances.areaSearch.emptyDescription')}
                   </p>
                 </div>
               ) : (
                 <>
-                  <ul className="divide-y divide-slate-200 rounded-lg border border-slate-200 bg-white">
+                  <ul className="divide-y divide-[var(--ls-border)] rounded-lg border border-[var(--ls-border)] bg-white">
                     {areaResult.items.map((item) => {
                       const categoryLabel = resolveCategoryLabel(
                         item.category_id,
@@ -676,7 +676,7 @@ export const RadiusSearchPanel: React.FC<RadiusSearchPanelProps> = ({
                             <div className="flex flex-wrap items-center gap-2">
                               <span
                                 translate="no"
-                                className="notranslate font-mono text-xs font-medium text-slate-700"
+                                className="notranslate font-mono text-xs font-medium text-[var(--ls-ink)]"
                               >
                                 {item.tracking_ref}
                               </span>
@@ -691,11 +691,11 @@ export const RadiusSearchPanel: React.FC<RadiusSearchPanelProps> = ({
                             </div>
                             <p
                               translate="no"
-                              className="notranslate text-sm font-medium text-slate-900"
+                              className="notranslate text-sm font-medium text-[var(--ls-ink)]"
                             >
                               {item.title}
                             </p>
-                            <p className="text-xs text-slate-600">
+                            <p className="text-xs text-[var(--ls-muted)]">
                               <span translate="no" className="notranslate">
                                 {categoryLabel}
                               </span>{' '}
@@ -706,7 +706,7 @@ export const RadiusSearchPanel: React.FC<RadiusSearchPanelProps> = ({
                           <button
                             type="button"
                             onClick={() => onOpenDetail(item.tracking_ref)}
-                            className="rounded-md border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-800 hover:bg-slate-50"
+                            className="rounded-md border border-[var(--ls-border)] bg-white px-3 py-1.5 text-xs font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-surface-paper)]"
                           >
                             {t('myGrievances.openDetails')}
                           </button>
@@ -721,11 +721,11 @@ export const RadiusSearchPanel: React.FC<RadiusSearchPanelProps> = ({
                         type="button"
                         disabled={areaResult.page <= 1}
                         onClick={() => void executeAreaSearch(areaResult.page - 1)}
-                        className="rounded-md border border-slate-300 bg-white px-3 py-1 font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-40"
+                        className="rounded-md border border-[var(--ls-border)] bg-white px-3 py-1 font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-surface-paper)] disabled:opacity-40"
                       >
                         {t('myGrievances.radiusSearch.previousPage')}
                       </button>
-                      <span className="text-slate-600">
+                      <span className="text-[var(--ls-muted)]">
                         {t('myGrievances.radiusSearch.pageStatus', {
                           page: areaResult.page,
                           totalPages: areaTotalPages,
@@ -735,7 +735,7 @@ export const RadiusSearchPanel: React.FC<RadiusSearchPanelProps> = ({
                         type="button"
                         disabled={!areaResult.has_more}
                         onClick={() => void executeAreaSearch(areaResult.page + 1)}
-                        className="rounded-md border border-slate-300 bg-white px-3 py-1 font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-40"
+                        className="rounded-md border border-[var(--ls-border)] bg-white px-3 py-1 font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-surface-paper)] disabled:opacity-40"
                       >
                         {t('myGrievances.radiusSearch.nextPage')}
                       </button>

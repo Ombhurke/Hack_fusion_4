@@ -29,7 +29,7 @@ function disputeStatusBadgeClasses(status: DisputeReviewStatus): string {
     return 'border-red-200 bg-red-50 text-red-900'
   }
   if (status === 'UNDER_REVIEW') {
-    return 'border-blue-200 bg-blue-50 text-blue-900'
+    return 'border-[var(--ls-brand-800)]/30 bg-[var(--ls-brand-100)] text-[var(--ls-brand-900)]'
   }
   return 'border-amber-200 bg-amber-50 text-amber-900'
 }
@@ -194,20 +194,20 @@ export const ResolutionFeedbackDisputePanel: React.FC<ResolutionFeedbackDisputeP
   return (
     <section
       aria-labelledby={`${baseId}-heading`}
-      className="rounded-xl border border-slate-200 bg-white p-6 shadow-xs"
+      className="rounded-lg border border-[var(--ls-border)] bg-white p-6 shadow-xs"
     >
-      <div className="border-b border-slate-100 pb-4">
-        <h2 id={`${baseId}-heading`} className="text-sm font-semibold text-slate-900">
+      <div className="border-b border-[var(--ls-border)] pb-4">
+        <h2 id={`${baseId}-heading`} className="text-sm font-semibold text-[var(--ls-ink)]">
           {t('resolutionFeedback.heading')}
         </h2>
-        <p className="mt-1 text-xs text-slate-600">{t('resolutionFeedback.subheading')}</p>
+        <p className="mt-1 text-xs text-[var(--ls-muted)]">{t('resolutionFeedback.subheading')}</p>
       </div>
 
       {isLoading ? (
         <div
           role="status"
           aria-live="polite"
-          className="mt-4 rounded-lg border border-slate-200 bg-slate-50 p-4 text-xs text-slate-600"
+          className="mt-4 rounded-lg border border-[var(--ls-border)] bg-[var(--ls-surface-paper)] p-4 text-xs text-[var(--ls-muted)]"
         >
           {t('resolutionFeedback.loading')}
         </div>
@@ -254,25 +254,25 @@ export const ResolutionFeedbackDisputePanel: React.FC<ResolutionFeedbackDisputeP
       !overview.eligible_for_dispute &&
       !overview.feedback &&
       overview.disputes.length === 0 ? (
-        <p className="mt-4 rounded-lg border border-slate-200 bg-slate-50 p-4 text-xs text-slate-700">
+        <p className="mt-4 rounded-lg border border-[var(--ls-border)] bg-[var(--ls-surface-paper)] p-4 text-xs text-[var(--ls-ink)]">
           {t('resolutionFeedback.ineligibleNotice')}
         </p>
       ) : null}
 
       {overview?.feedback ? (
-        <div className="mt-4 rounded-lg border border-slate-200 bg-slate-50 p-4">
+        <div className="mt-4 rounded-lg border border-[var(--ls-border)] bg-[var(--ls-surface-paper)] p-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <h3 className="text-xs font-semibold text-slate-900">
+            <h3 className="text-xs font-semibold text-[var(--ls-ink)]">
               {t('resolutionFeedback.submittedCardHeading')}
             </h3>
-            <span className="font-mono text-xs text-slate-500">
+            <span className="font-mono text-xs text-[var(--ls-muted)]">
               {t('resolutionFeedback.submittedAt', {
                 date: formatDateTime(overview.feedback.created_at),
               })}
             </span>
           </div>
           <div className="mt-2 flex flex-wrap items-center gap-2">
-            <span className="inline-flex items-center rounded border border-blue-200 bg-blue-50 px-2 py-0.5 text-xs font-semibold text-blue-900">
+            <span className="inline-flex items-center rounded border border-[var(--ls-brand-800)]/30 bg-[var(--ls-brand-100)] px-2 py-0.5 text-xs font-semibold text-[var(--ls-brand-900)]">
               {t('resolutionFeedback.submittedRatingValue', {
                 rating: overview.feedback.rating,
               })}
@@ -291,7 +291,7 @@ export const ResolutionFeedbackDisputePanel: React.FC<ResolutionFeedbackDisputeP
           </div>
           <p
             translate="no"
-            className="notranslate mt-2 whitespace-pre-wrap text-sm text-slate-800"
+            className="notranslate mt-2 whitespace-pre-wrap text-sm text-[var(--ls-ink)]"
           >
             {overview.feedback.feedback_comment}
           </p>
@@ -301,11 +301,11 @@ export const ResolutionFeedbackDisputePanel: React.FC<ResolutionFeedbackDisputeP
       {overview?.eligible_for_feedback ? (
         <form
           onSubmit={(e) => void handleFeedbackSubmit(e)}
-          className="mt-4 space-y-4 rounded-lg border border-slate-200 bg-slate-50/50 p-4"
+          className="mt-4 space-y-4 rounded-lg border border-[var(--ls-border)] bg-[var(--ls-surface-paper)]/50 p-4"
           noValidate
         >
           <fieldset>
-            <legend className="text-xs font-semibold text-slate-800">
+            <legend className="text-xs font-semibold text-[var(--ls-ink)]">
               {t('resolutionFeedback.ratingGroupLabel')}
             </legend>
             <div role="radiogroup" aria-label={t('resolutionFeedback.ratingGroupLabel')} className="mt-2 flex flex-wrap gap-2">
@@ -324,8 +324,8 @@ export const ResolutionFeedbackDisputePanel: React.FC<ResolutionFeedbackDisputeP
                     }}
                     className={`inline-flex items-center gap-1.5 rounded-md border px-3 py-1.5 text-xs font-medium transition-colors ${
                       selected
-                        ? 'border-blue-700 bg-blue-700 text-white'
-                        : 'border-slate-300 bg-white text-slate-800 hover:bg-slate-50'
+                        ? 'border-[var(--ls-brand-800)] bg-[var(--ls-brand-800)] text-white'
+                        : 'border-[var(--ls-border)] bg-white text-[var(--ls-ink)] hover:bg-[var(--ls-surface-paper)]'
                     }`}
                   >
                     <svg
@@ -346,27 +346,27 @@ export const ResolutionFeedbackDisputePanel: React.FC<ResolutionFeedbackDisputeP
           </fieldset>
 
           <fieldset>
-            <legend className="text-xs font-semibold text-slate-800">
+            <legend className="text-xs font-semibold text-[var(--ls-ink)]">
               {t('resolutionFeedback.outcomeGroupLabel')}
             </legend>
             <div className="mt-2 flex flex-wrap gap-3">
-              <label className="inline-flex cursor-pointer items-center gap-2 text-xs text-slate-800">
+              <label className="inline-flex cursor-pointer items-center gap-2 text-xs text-[var(--ls-ink)]">
                 <input
                   type="radio"
                   name={`${baseId}-outcome`}
                   checked={resolutionConfirmed}
                   onChange={() => setResolutionConfirmed(true)}
-                  className="h-4 w-4 accent-blue-700"
+                  className="h-4 w-4 accent-[var(--ls-brand-800)]"
                 />
                 <span>{t('resolutionFeedback.outcomeResolved')}</span>
               </label>
-              <label className="inline-flex cursor-pointer items-center gap-2 text-xs text-slate-800">
+              <label className="inline-flex cursor-pointer items-center gap-2 text-xs text-[var(--ls-ink)]">
                 <input
                   type="radio"
                   name={`${baseId}-outcome`}
                   checked={!resolutionConfirmed}
                   onChange={() => setResolutionConfirmed(false)}
-                  className="h-4 w-4 accent-blue-700"
+                  className="h-4 w-4 accent-[var(--ls-brand-800)]"
                 />
                 <span>{t('resolutionFeedback.outcomeUnresolved')}</span>
               </label>
@@ -374,7 +374,7 @@ export const ResolutionFeedbackDisputePanel: React.FC<ResolutionFeedbackDisputeP
           </fieldset>
 
           <div>
-            <label htmlFor={`${baseId}-comment`} className="text-xs font-semibold text-slate-800">
+            <label htmlFor={`${baseId}-comment`} className="text-xs font-semibold text-[var(--ls-ink)]">
               {t('resolutionFeedback.commentLabel')}
             </label>
             <textarea
@@ -387,7 +387,7 @@ export const ResolutionFeedbackDisputePanel: React.FC<ResolutionFeedbackDisputeP
               }}
               placeholder={t('resolutionFeedback.commentPlaceholder')}
               aria-invalid={feedbackError ? 'true' : 'false'}
-              className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-blue-700 focus:outline-none"
+              className="mt-1.5 w-full rounded-lg border border-[var(--ls-border)] bg-white px-3 py-2 text-sm text-[var(--ls-ink)] placeholder:text-slate-400 focus:border-[var(--ls-brand-800)] focus:outline-none"
             />
           </div>
 
@@ -402,7 +402,7 @@ export const ResolutionFeedbackDisputePanel: React.FC<ResolutionFeedbackDisputeP
               type="submit"
               disabled={isSubmittingFeedback}
               aria-busy={isSubmittingFeedback ? 'true' : 'false'}
-              className="rounded-md bg-blue-700 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-800 disabled:opacity-60"
+              className="rounded-md bg-[var(--ls-brand-800)] px-4 py-2 text-xs font-semibold text-white hover:bg-[var(--ls-brand-700)] disabled:opacity-60"
             >
               {isSubmittingFeedback
                 ? t('resolutionFeedback.submittingFeedback')
@@ -413,7 +413,7 @@ export const ResolutionFeedbackDisputePanel: React.FC<ResolutionFeedbackDisputeP
       ) : null}
 
       {overview?.eligible_for_dispute ? (
-        <div className="mt-5 border-t border-slate-100 pt-4">
+        <div className="mt-5 border-t border-[var(--ls-border)] pt-4">
           <button
             type="button"
             aria-expanded={isDisputeOpen}
@@ -421,7 +421,7 @@ export const ResolutionFeedbackDisputePanel: React.FC<ResolutionFeedbackDisputeP
               setIsDisputeOpen((prev) => !prev)
               setDisputeError(null)
             }}
-            className="rounded-md border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-800 hover:bg-slate-50"
+            className="rounded-md border border-[var(--ls-border)] bg-white px-3.5 py-2 text-xs font-semibold text-[var(--ls-ink)] hover:bg-[var(--ls-surface-paper)]"
           >
             {isDisputeOpen
               ? t('resolutionFeedback.cancelDisputeToggle')
@@ -434,17 +434,17 @@ export const ResolutionFeedbackDisputePanel: React.FC<ResolutionFeedbackDisputeP
               className="mt-4 space-y-3 rounded-lg border border-amber-200 bg-amber-50/40 p-4"
               noValidate
             >
-              <h3 className="text-xs font-semibold text-slate-900">
+              <h3 className="text-xs font-semibold text-[var(--ls-ink)]">
                 {t('resolutionFeedback.disputeHeading')}
               </h3>
-              <p className="text-xs text-slate-700">
+              <p className="text-xs text-[var(--ls-ink)]">
                 {t('resolutionFeedback.disputePendingNotice')}
               </p>
 
               <div>
                 <label
                   htmlFor={`${baseId}-dispute-reason`}
-                  className="text-xs font-semibold text-slate-800"
+                  className="text-xs font-semibold text-[var(--ls-ink)]"
                 >
                   {t('resolutionFeedback.disputeReasonLabel')}
                 </label>
@@ -458,14 +458,14 @@ export const ResolutionFeedbackDisputePanel: React.FC<ResolutionFeedbackDisputeP
                   }}
                   placeholder={t('resolutionFeedback.disputeReasonPlaceholder')}
                   aria-invalid={disputeError ? 'true' : 'false'}
-                  className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-blue-700 focus:outline-none"
+                  className="mt-1.5 w-full rounded-lg border border-[var(--ls-border)] bg-white px-3 py-2 text-sm text-[var(--ls-ink)] placeholder:text-slate-400 focus:border-[var(--ls-brand-800)] focus:outline-none"
                 />
               </div>
 
               <div>
                 <label
                   htmlFor={`${baseId}-dispute-explanation`}
-                  className="text-xs font-semibold text-slate-800"
+                  className="text-xs font-semibold text-[var(--ls-ink)]"
                 >
                   {t('resolutionFeedback.disputeExplanationLabel')}
                 </label>
@@ -475,7 +475,7 @@ export const ResolutionFeedbackDisputePanel: React.FC<ResolutionFeedbackDisputeP
                   value={supportingExplanation}
                   onChange={(e) => setSupportingExplanation(e.target.value)}
                   placeholder={t('resolutionFeedback.disputeExplanationPlaceholder')}
-                  className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-blue-700 focus:outline-none"
+                  className="mt-1.5 w-full rounded-lg border border-[var(--ls-border)] bg-white px-3 py-2 text-sm text-[var(--ls-ink)] placeholder:text-slate-400 focus:border-[var(--ls-brand-800)] focus:outline-none"
                 />
               </div>
 
@@ -503,15 +503,15 @@ export const ResolutionFeedbackDisputePanel: React.FC<ResolutionFeedbackDisputeP
       ) : null}
 
       {overview && overview.disputes.length > 0 ? (
-        <div className="mt-5 border-t border-slate-100 pt-4">
-          <h3 className="text-xs font-semibold text-slate-900">
+        <div className="mt-5 border-t border-[var(--ls-border)] pt-4">
+          <h3 className="text-xs font-semibold text-[var(--ls-ink)]">
             {t('resolutionFeedback.disputeHistoryHeading')}
           </h3>
           <ul className="mt-3 space-y-3">
             {overview.disputes.map((item) => (
               <li
                 key={item.id}
-                className="rounded-lg border border-slate-200 bg-slate-50 p-4"
+                className="rounded-lg border border-[var(--ls-border)] bg-[var(--ls-surface-paper)] p-4"
               >
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex flex-wrap items-center gap-2">
@@ -522,14 +522,14 @@ export const ResolutionFeedbackDisputePanel: React.FC<ResolutionFeedbackDisputeP
                     </span>
                     {item.review_status === 'PENDING' &&
                     overview.o3_integration_status === 'PENDING_O3_ENGINE' ? (
-                      <span className="rounded bg-white px-2 py-0.5 text-[11px] font-medium text-slate-600 ring-1 ring-slate-200">
+                      <span className="rounded bg-white px-2 py-0.5 text-[11px] font-medium text-[var(--ls-muted)] ring-1 ring-slate-200">
                         {t('resolutionFeedback.o3PendingTag')}
                       </span>
                     ) : null}
                   </div>
                   <time
                     dateTime={item.created_at}
-                    className="font-mono text-xs text-slate-500"
+                    className="font-mono text-xs text-[var(--ls-muted)]"
                   >
                     {t('resolutionFeedback.disputeSubmittedAt', {
                       date: formatDateTime(item.created_at),
@@ -537,13 +537,13 @@ export const ResolutionFeedbackDisputePanel: React.FC<ResolutionFeedbackDisputeP
                   </time>
                 </div>
 
-                <p translate="no" className="notranslate mt-2 text-sm font-medium text-slate-900">
+                <p translate="no" className="notranslate mt-2 text-sm font-medium text-[var(--ls-ink)]">
                   {item.dispute_reason}
                 </p>
                 {item.supporting_explanation ? (
                   <p
                     translate="no"
-                    className="notranslate mt-1 whitespace-pre-wrap text-xs text-slate-700"
+                    className="notranslate mt-1 whitespace-pre-wrap text-xs text-[var(--ls-ink)]"
                   >
                     {item.supporting_explanation}
                   </p>
@@ -551,7 +551,7 @@ export const ResolutionFeedbackDisputePanel: React.FC<ResolutionFeedbackDisputeP
                 {item.review_decision_note ? (
                   <p
                     translate="no"
-                    className="notranslate mt-2 border-t border-slate-200 pt-2 text-xs text-slate-700"
+                    className="notranslate mt-2 border-t border-[var(--ls-border)] pt-2 text-xs text-[var(--ls-ink)]"
                   >
                     {item.review_decision_note}
                   </p>

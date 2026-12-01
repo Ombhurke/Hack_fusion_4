@@ -20,17 +20,17 @@ export const CalendarDayView: React.FC<CalendarDayViewProps> = ({
   return (
     <section
       aria-label={t('officerCalendar.views.day')}
-      className="space-y-3 rounded-xl border border-slate-200 bg-white p-5 shadow-xs"
+      className="space-y-3 rounded-lg border border-[var(--ls-border)] bg-white p-5 shadow-xs"
     >
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 pb-3">
-        <h2 className="text-base font-semibold tabular-nums text-slate-900">{selectedDate}</h2>
-        <span className="rounded-full border border-slate-200 bg-slate-50 px-2.5 py-0.5 text-xs font-medium tabular-nums text-slate-700">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--ls-border)] pb-3">
+        <h2 className="text-base font-semibold tabular-nums text-[var(--ls-ink)]">{selectedDate}</h2>
+        <span className="rounded-full border border-[var(--ls-border)] bg-[var(--ls-surface-paper)] px-2.5 py-0.5 text-xs font-medium tabular-nums text-[var(--ls-ink)]">
           {dayEvents.length} {t('officerCalendar.eventsLabel')}
         </span>
       </div>
 
       {dayEvents.length === 0 ? (
-        <p className="py-6 text-center text-sm text-slate-600">
+        <p className="py-6 text-center text-sm text-[var(--ls-muted)]">
           {t('officerCalendar.noDayEvents')}
         </p>
       ) : (
