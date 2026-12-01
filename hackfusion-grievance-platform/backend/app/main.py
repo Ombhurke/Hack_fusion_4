@@ -23,6 +23,7 @@ from app.api.v1.temporal_geo import router as temporal_geo_router
 from app.core.config import Settings, get_settings
 from app.features.access_hierarchy.router import router as access_hierarchy_router
 from app.features.activity_timeline.router import router as activity_timeline_router
+from app.features.ai_case.router import router as ai_case_router
 from app.features.ai_support.router import router as ai_support_router
 from app.features.assignments.router import router as assignments_router
 from app.features.audit.router import router as audit_router
@@ -109,6 +110,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     application.include_router(notifications_router, prefix="/api/v1")
     application.include_router(event_replay_router, prefix="/api/v1")
     application.include_router(open311_router, prefix="/api/v1")
+    application.include_router(ai_case_router, prefix="/api/v1")
     application.include_router(admin_router, prefix="/api/v1")
     application.include_router(ai_support_router, prefix="/api/v1")
 

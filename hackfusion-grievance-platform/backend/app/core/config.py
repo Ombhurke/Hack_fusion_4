@@ -78,7 +78,9 @@ class Settings(BaseSettings):
     # I2 Geocoding provider abstraction & Nominatim usage-policy controls
     geocoding_provider: str = "nominatim"
     geocoding_nominatim_base_url: str = "https://nominatim.openstreetmap.org"
-    geocoding_user_agent: str = "LokSuno-Citizen-Portal/1.0 (+https://github.com/Ombhurke/Hack_fusion_4)"
+    geocoding_user_agent: str = (
+        "LokSuno-Citizen-Portal/1.0 (+https://github.com/Ombhurke/Hack_fusion_4)"
+    )
     geocoding_contact_email: str = "grievance-ops@loksuno.example"
     geocoding_timeout_seconds: float = 8.0
     geocoding_min_interval_seconds: float = 1.0
@@ -106,6 +108,15 @@ class Settings(BaseSettings):
     report_export_max_bytes: int = 5 * 1024 * 1024
     report_export_ttl_seconds: int = 300
     report_export_max_date_range_days: int = 366
+
+    # B01 Case Intelligence AI Runtime
+    llm_provider: str = ""
+    llm_api_key: str | None = None
+    llm_model: str = "gemini-2.5-flash"
+    llm_timeout_seconds: float = 15.0
+    llm_max_retries: int = 2
+    speech_provider: str = ""
+    speech_api_key: str | None = None
 
     @field_validator("cors_origins", mode="before")
     @classmethod
