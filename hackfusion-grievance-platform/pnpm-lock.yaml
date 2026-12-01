@@ -7,6 +7,10 @@ settings:
 importers:
 
   .:
+    dependencies:
+      driver.js:
+        specifier: ^1.14.0
+        version: 1.14.0
     devDependencies:
       supabase:
         specifier: 3.4.0
@@ -76,6 +80,9 @@ packages:
     cpu: [x64]
     os: [win32]
 
+  driver.js@1.14.0:
+    resolution: {integrity: sha512-BnCFuNU8QO2rrYiDra43Ortx6D6chqMvEMF1q3fWQfsC3xNyCX4T1P1vZDTXTxGdtcXh2v5r11hxSpNLF3DJVw==}
+
   eciesjs@0.5.0:
     resolution: {integrity: sha512-s0J9SEVYAEPg7J63GFMApLYzPH9VNIQIyC6s15JpnqVc0TqcKWdbgFlnAweEBRyMmko2dcs2sfC83Hj4J43tuA==}
     engines: {bun: '>=1', deno: '>=2.7.10', node: '>=16'}
@@ -124,6 +131,8 @@ snapshots:
 
   '@supabase/cli-windows-x64@3.4.0':
     optional: true
+
+  driver.js@1.14.0: {}
 
   eciesjs@0.5.0:
     dependencies:

@@ -127,6 +127,7 @@ def verify_supabase_access_token(
                 algorithms=[alg],
                 audience="authenticated",
                 issuer=expected_issuer,
+                leeway=60,
                 options={"require": ["exp", "sub", "iss", "aud"]},
             )
         except InvalidTokenError as exc:

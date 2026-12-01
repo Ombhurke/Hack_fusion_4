@@ -561,7 +561,7 @@ export async function signOutCitizenSession(): Promise<{ ok: boolean; error?: Au
   inFlightCallbackPromise = null
   if (!auth) return { ok: true }
   try {
-    const { error } = await auth.signOut()
+    const { error } = await auth.signOut({ scope: 'local' })
     if (error) {
       return { ok: false, error: mapFriendlyAuthError(error) }
     }
