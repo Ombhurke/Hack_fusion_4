@@ -13,6 +13,7 @@ from app.features.ai_case.contracts import (
     CaseGrievanceDraftDTO,
     EvidenceAnalysisResult,
     ExplicitSubmissionConfirmation,
+    RelatedIncidentDetectionResult,
     TriageRecommendationResult,
     VoiceIntakeTranscript,
 )
@@ -29,6 +30,10 @@ from app.features.ai_case.drafting_service import (
 from app.features.ai_case.evidence_service import (
     EvidenceAnalysisRequest,
     analyse_evidence_for_actor,
+)
+from app.features.ai_case.related_incidents_service import (
+    RelatedIncidentsDetectRequest,
+    detect_related_incidents_for_actor,
 )
 from app.features.ai_case.runtime import (
     ActorScope,
@@ -157,3 +162,18 @@ def recommend_triage_endpoint(
         actor_scope=ActorScope.CITIZEN,
     )
     return recommend_triage_for_actor(orchestrator, payload, context)
+
+
+@router.post("/related-incidents/detect", response_model=RelatedIncidentDetectionResult)
+def detect_related_incidents_endpoint(
+    payload: RelatedIncidentsDetectRequest,
+    actor: AuthenticatedCitizen = Depends(get_current_citizen),
+    settings: Settings = Depends(get_settings),
+) -> RelatedIncidentDetectionResult:
+    """Detect potential duplicate or related incidents without merging records (B05)."""
+    orchestrator = get_case_orchestrator(settings)
+    context = CaseExecutionContext(
+        actor_user_id=str(actor.user_id),
+        actor_scope=ActorScope.OFFICER,
+    )
+    return detect_related_incidents_for_actor(orchestrator, payload, context)

@@ -1465,6 +1465,10 @@
     "triageCategoryLabel": "शिफारस केलेली श्रेणी",
     "triageDepartmentLabel": "शिफारस केलेला विभाग",
     "triagePriorityLabel": "सुचवलेली प्राथमिकता",
-    "triageJurisdictionLabel": "अधिकारक्षेत्र"
+    "triageJurisdictionLabel": "अधिकारक्षेत्र",
+    "relatedHeading": "संबंधित आणि डुप्लिकेट घटना",
+    "relatedLoading": "संबंधित घटना तपासल्या जात आहेत...",
+    "relatedEmpty": "कोणत्याही डुप्लिकेट किंवा संबंधित घटना आढळल्या नाहीत.",
+    "preserveRefsNote": "वैयक्तिक संदर्भ सुरक्षित (स्वयं-विलीनीकरण नाही)"
   }
 }

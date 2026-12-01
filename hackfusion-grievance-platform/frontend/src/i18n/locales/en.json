@@ -1465,6 +1465,10 @@
     "triageCategoryLabel": "Recommended Category",
     "triageDepartmentLabel": "Recommended Department",
     "triagePriorityLabel": "Suggested Priority",
-    "triageJurisdictionLabel": "Jurisdiction"
+    "triageJurisdictionLabel": "Jurisdiction",
+    "relatedHeading": "Related & Duplicate Incidents",
+    "relatedLoading": "Checking for related incidents...",
+    "relatedEmpty": "No duplicate or related incidents found.",
+    "preserveRefsNote": "Individual references preserved (no auto-merge)"
   }
 }

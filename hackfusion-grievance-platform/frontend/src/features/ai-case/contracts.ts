@@ -114,6 +114,28 @@ export interface CaseMetricsEvent {
   safe_dimensions: Record<string, string | number | boolean>
 }
 
+export type RelatedIncidentMatchType =
+  | 'same_citizen_duplicate'
+  | 'multi_citizen_same_incident'
+  | 'similar_different_location'
+  | 'recurring_root_cause'
+
+export interface RelatedIncidentSuggestion {
+  target_grievance_id: string
+  target_reference: string
+  match_type: RelatedIncidentMatchType
+  similarity_score: number
+  matched_signals: string[]
+  explanation: string
+}
+
+export interface RelatedIncidentDetectionResult {
+  source_grievance_id: string
+  suggestions: RelatedIncidentSuggestion[]
+  preserve_individual_references: true
+  auto_merged: false
+}
+
 export function requiresHumanReview(confidence: number, isSensitive = false): boolean {
   return isSensitive || confidence < HUMAN_REVIEW_CONFIDENCE_THRESHOLD
 }
