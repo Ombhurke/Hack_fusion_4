@@ -1,5 +1,6 @@
 import { AdminDashboardPage } from './features/admin/AdminDashboardPage'
 import { AdminLoginPage } from './features/admin/AdminLoginPage'
+import { CitizenSupportCompanion } from './features/ai-support/CitizenSupportCompanion'
 import { CitizenAssistantPage } from './features/citizen-portal/CitizenAssistantPage'
 import { CitizenMapPage } from './features/citizen-portal/CitizenMapPage'
 import { CitizenPortal } from './features/citizen-portal/CitizenPortal'
@@ -33,8 +34,11 @@ import { ServicesDirectoryPage } from './features/public/ServicesDirectoryPage'
 
 export function App() {
   const pathname = typeof window !== 'undefined' ? window.location.pathname : '/'
+  const showCitizenCompanion =
+    !pathname.startsWith('/admin') && !pathname.startsWith('/officer')
 
-  // Admin Portal
+  const renderPage = () => {
+    // Admin Portal
   if (pathname.startsWith('/admin/login')) {
     return <AdminLoginPage />
   }
@@ -135,7 +139,15 @@ export function App() {
     return <OfficerWorkQueuePage />
   }
 
-  return <CitizenPortal />
+    return <CitizenPortal />
+  }
+
+  return (
+    <>
+      {renderPage()}
+      {showCitizenCompanion && <CitizenSupportCompanion />}
+    </>
+  )
 }
 
 export default App
