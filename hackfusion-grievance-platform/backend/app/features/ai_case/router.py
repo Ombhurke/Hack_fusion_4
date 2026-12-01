@@ -39,6 +39,12 @@ from app.features.ai_case.evidence_service import (
     EvidenceAnalysisRequest,
     analyse_evidence_for_actor,
 )
+from app.features.ai_case.metrics_service import (
+    CaseEvaluationReport,
+    CaseMetricsSummary,
+    build_case_metrics_summary,
+    run_b09_evaluation_suite,
+)
 from app.features.ai_case.related_incidents_service import (
     RelatedIncidentsDetectRequest,
     detect_related_incidents_for_actor,
@@ -255,3 +261,21 @@ def verify_resolution_endpoint(
         actor_scope=ActorScope.CITIZEN,
     )
     return verify_resolution_for_actor(orchestrator, payload, context)
+
+
+@router.get("/metrics/summary", response_model=CaseMetricsSummary)
+def get_case_metrics_summary_endpoint(
+    _actor: AuthenticatedCitizen = Depends(get_current_citizen),
+    settings: Settings = Depends(get_settings),
+) -> CaseMetricsSummary:
+    """Publish B09 case-operation AI metrics (consumable by INT-AI-01)."""
+    orchestrator = get_case_orchestrator(settings)
+    return build_case_metrics_summary(orchestrator)
+
+
+@router.post("/evaluation/run", response_model=CaseEvaluationReport)
+def run_case_evaluation_endpoint(
+    _actor: AuthenticatedCitizen = Depends(get_current_citizen),
+) -> CaseEvaluationReport:
+    """Run B09 deterministic safety and quality evaluation scenarios."""
+    return run_b09_evaluation_suite()
