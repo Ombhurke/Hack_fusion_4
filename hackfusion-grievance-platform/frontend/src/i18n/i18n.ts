@@ -127,8 +127,9 @@ export function formatLocalizedDateTime(
   isoOrDate: string | Date,
   bcp47Locale: string,
 ): string {
+  if (!isoOrDate) return ''
   const date = typeof isoOrDate === 'string' ? new Date(isoOrDate) : isoOrDate
-  if (Number.isNaN(date.getTime())) return String(isoOrDate)
+  if (!(date instanceof Date) || Number.isNaN(date.getTime())) return String(isoOrDate)
   try {
     return date.toLocaleString(bcp47Locale)
   } catch {

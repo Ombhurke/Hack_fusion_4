@@ -117,7 +117,7 @@ export const AssignmentControlPanel: React.FC<AssignmentControlPanelProps> = ({
               onChange={(event) => setSelectedOfficerId(event.target.value)}
               className="mt-1 w-full rounded-md border border-[var(--ls-border)] bg-white px-3 py-2 text-sm text-[var(--ls-ink)]"
             >
-              {directory.staff.map((member) => (
+              {(directory.staff ?? []).map((member) => (
                 <option key={member.user_id} value={member.user_id}>
                   {member.display_name} ({member.role})
                 </option>

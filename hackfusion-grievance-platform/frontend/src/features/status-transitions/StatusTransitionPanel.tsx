@@ -47,7 +47,8 @@ export const StatusTransitionPanel: React.FC<StatusTransitionPanelProps> = ({
     }
   }, [grievanceRefOrId, t])
 
-  const activeOption = data?.allowed_transitions.find((opt) => opt.to_status === selectedStatus)
+  const allowedTransitions = data?.allowed_transitions ?? []
+  const activeOption = allowedTransitions.find((opt) => opt.to_status === selectedStatus)
 
   async function handleSubmit(event: React.FormEvent) {
     event.preventDefault()
@@ -109,7 +110,7 @@ export const StatusTransitionPanel: React.FC<StatusTransitionPanelProps> = ({
             <strong>{data.current_label}</strong> (v{data.version})
           </p>
 
-          {data.allowed_transitions.length === 0 ? (
+          {allowedTransitions.length === 0 ? (
             <p className="text-sm text-[var(--ls-muted)]">{t('statusTransitions.noTransitions')}</p>
           ) : (
             <>
@@ -123,7 +124,7 @@ export const StatusTransitionPanel: React.FC<StatusTransitionPanelProps> = ({
                   onChange={(event) => setSelectedStatus(event.target.value)}
                   className="mt-1 w-full rounded-md border border-[var(--ls-border)] bg-white px-3 py-2 text-sm text-[var(--ls-ink)]"
                 >
-                  {data.allowed_transitions.map((opt) => (
+                  {allowedTransitions.map((opt) => (
                     <option key={opt.to_status} value={opt.to_status}>
                       {opt.label}
                     </option>
