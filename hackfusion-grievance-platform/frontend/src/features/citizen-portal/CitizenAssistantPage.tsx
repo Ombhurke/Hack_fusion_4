@@ -5,6 +5,7 @@ import { HumanSupportQueueCard } from '../../components/SystemStates'
 import { WorkspaceShell } from '../../components/WorkspaceShell'
 import { LocaleProvider } from '../../i18n/LocaleContext'
 import { useLocale } from '../../i18n/localeContextState'
+import { signOutCitizenSession } from '../../services/authService'
 import {
   analyseCaseEvidence,
   EvidenceAnalysisCard,
@@ -39,8 +40,9 @@ interface BrowserSpeechRecognition {
   start: () => void
 }
 
-const CitizenAssistantContent: React.FC<{ initialVoiceMode?: boolean }> = ({
+const CitizenAssistantContent: React.FC<{ initialVoiceMode?: boolean; embedded?: boolean }> = ({
   initialVoiceMode = false,
+  embedded = false,
 }) => {
   const { t, nativeLanguage } = useLocale()
   const [voiceMode, setVoiceMode] = useState(initialVoiceMode)
@@ -66,7 +68,7 @@ const CitizenAssistantContent: React.FC<{ initialVoiceMode?: boolean }> = ({
   const evidenceInputId = useId()
   const localityId = useId()
   const titleEditId = useId()
-  const { navItems, extraNavItems } = buildStandaloneCitizenNav('assistant')
+  const { navItems, extraNavItems, userMenuItems } = buildStandaloneCitizenNav('assistant')
 
   useEffect(() => {
     let active = true
@@ -210,43 +212,51 @@ const CitizenAssistantContent: React.FC<{ initialVoiceMode?: boolean }> = ({
     }
   }
 
-  return (
-    <WorkspaceShell
-      workspaceLabel="CITIZEN WORKSPACE"
-      breadcrumb="LOKSUNO / CITIZEN"
-      title={voiceMode ? 'LokSuno Voice Assistant' : t('assistant.heading')}
-      subtitle="Describe your issue in English, Hindi, or Marathi. Case Intelligence AI analyses evidence, prepares an editable draft, and suggests routing."
-      navItems={navItems}
-      extraNavItems={extraNavItems}
-      showEmergencyCall={true}
-      headerAction={
-        <div className="inline-flex rounded-md border border-[var(--ls-border)] bg-white p-0.5">
-          <button
-            type="button"
-            onClick={() => setVoiceMode(false)}
-            className={`rounded px-3 py-1.5 text-xs font-semibold transition-colors ${
-              !voiceMode
-                ? 'bg-[var(--ls-brand-800)] text-white'
-                : 'text-[var(--ls-ink)] hover:bg-[var(--ls-brand-50)]'
-            }`}
-          >
-            Text Mode
-          </button>
-          <button
-            type="button"
-            onClick={() => setVoiceMode(true)}
-            className={`rounded px-3 py-1.5 text-xs font-semibold transition-colors ${
-              voiceMode
-                ? 'bg-[var(--ls-brand-800)] text-white'
-                : 'text-[var(--ls-ink)] hover:bg-[var(--ls-brand-50)]'
-            }`}
-          >
-            Voice Mode
-          </button>
+  const modeToggle = (
+    <div className="inline-flex rounded-md border border-[var(--ls-border)] bg-white p-0.5">
+      <button
+        type="button"
+        onClick={() => setVoiceMode(false)}
+        className={`rounded px-3 py-1.5 text-xs font-semibold transition-colors ${
+          !voiceMode
+            ? 'bg-[var(--ls-brand-800)] text-white'
+            : 'text-[var(--ls-ink)] hover:bg-[var(--ls-brand-50)]'
+        }`}
+      >
+        Text Mode
+      </button>
+      <button
+        type="button"
+        onClick={() => setVoiceMode(true)}
+        className={`rounded px-3 py-1.5 text-xs font-semibold transition-colors ${
+          voiceMode
+            ? 'bg-[var(--ls-brand-800)] text-white'
+            : 'text-[var(--ls-ink)] hover:bg-[var(--ls-brand-50)]'
+        }`}
+      >
+        Voice Mode
+      </button>
+    </div>
+  )
+
+  const body = (
+    <div className="space-y-5">
+      {embedded && (
+        <div className="flex flex-wrap items-start justify-between gap-4 border-b border-[var(--ls-border-strong)] pb-4">
+          <div className="min-w-0">
+            <p className="text-[11px] font-bold uppercase tracking-wider text-[var(--ls-brand-800)]">
+              LOKSUNO / CITIZEN
+            </p>
+            <h1 className="ls-serif mt-0.5 text-2xl font-bold tracking-tight text-[var(--ls-ink)] sm:text-[30px]">
+              {voiceMode ? 'LokSuno Voice Assistant' : t('assistant.heading')}
+            </h1>
+            <p className="mt-1 text-sm text-[var(--ls-muted)]">
+              Describe your issue in English, Hindi, or Marathi. Case Intelligence AI analyses evidence, prepares an editable draft, and suggests routing.
+            </p>
+          </div>
+          <div className="shrink-0">{modeToggle}</div>
         </div>
-      }
-    >
-      <div className="space-y-5">
+      )}
         <div
           className={`rounded-md border px-4 py-3 text-xs space-y-1 ${
             runtimeOnline
@@ -454,9 +464,33 @@ const CitizenAssistantContent: React.FC<{ initialVoiceMode?: boolean }> = ({
           <EmergencyCallButton variant="solid" />
         </section>
       </div>
+  )
+
+  if (embedded) {
+    return body
+  }
+
+  return (
+    <WorkspaceShell
+      workspaceLabel="CITIZEN WORKSPACE"
+      breadcrumb="LOKSUNO / CITIZEN"
+      title={voiceMode ? 'LokSuno Voice Assistant' : t('assistant.heading')}
+      subtitle="Describe your issue in English, Hindi, or Marathi. Case Intelligence AI analyses evidence, prepares an editable draft, and suggests routing."
+      navItems={navItems}
+      extraNavItems={extraNavItems}
+      userMenuItems={userMenuItems}
+      onSignOut={() => void signOutCitizenSession().finally(() => window.location.assign('/login'))}
+      showEmergencyCall={true}
+      headerAction={modeToggle}
+    >
+      {body}
     </WorkspaceShell>
   )
 }
+
+export const CitizenAssistantWorkspace: React.FC<{ initialVoiceMode?: boolean }> = ({
+  initialVoiceMode = false,
+}) => <CitizenAssistantContent initialVoiceMode={initialVoiceMode} embedded={true} />
 
 export const CitizenAssistantPage: React.FC<{ initialVoiceMode?: boolean }> = ({
   initialVoiceMode = false,

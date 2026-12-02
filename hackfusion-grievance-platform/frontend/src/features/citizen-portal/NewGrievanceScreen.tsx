@@ -471,7 +471,7 @@ export const NewGrievanceScreen: React.FC<NewGrievanceScreenProps> = ({
   }
 
   return (
-    <section className="mx-auto max-w-3xl rounded-lg border border-[var(--ls-border)] bg-[var(--ls-surface)] p-6 sm:p-8">
+    <section className="w-full rounded-xl border border-[var(--ls-border)] bg-[var(--ls-surface)] p-6 sm:p-8 shadow-xs">
       <p role="status" aria-live="polite" className="sr-only">
         {draftAnnouncement}
       </p>
@@ -496,9 +496,16 @@ export const NewGrievanceScreen: React.FC<NewGrievanceScreenProps> = ({
       ) : null}
 
       {catalogLoading ? (
-        <p role="status" aria-live="polite" className="py-8 text-sm text-[var(--ls-muted)]">
-          {t('newGrievance.loadingCatalog')}
-        </p>
+        <div role="status" aria-live="polite" aria-label={t('newGrievance.loadingCatalog')} className="mt-6 space-y-5 animate-pulse">
+          <div className="h-10 w-full rounded-md bg-[#e5e5e5]" />
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+            <div className="h-10 rounded-md bg-[#e5e5e5]" />
+            <div className="h-10 rounded-md bg-[#e5e5e5]" />
+          </div>
+          <div className="h-28 w-full rounded-md bg-[#e5e5e5]" />
+          <div className="h-10 w-40 rounded-md bg-[#14213d]/15" />
+          <span className="sr-only">{t('newGrievance.loadingCatalog')}</span>
+        </div>
       ) : catalogError ? (
         <div
           role="alert"

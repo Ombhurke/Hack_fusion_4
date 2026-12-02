@@ -1,13 +1,14 @@
 import React, { useCallback, useEffect, useId, useState } from 'react'
 import { AccessibilityProvider } from '../../accessibility/AccessibilityContext'
-import { CitizenAuthPanel } from '../../components/CitizenAuthPanel'
+import { CitizenLoginPage } from '../public/AuthPages'
 import { WorkspaceShell } from '../../components/WorkspaceShell'
 import { LocaleProvider } from '../../i18n/LocaleContext'
 import { getOfficerNavItems } from './officerNav'
+import { OfficerContentSkeleton, OfficerShellSkeleton } from './OfficerSkeleton'
 import { useLocale } from '../../i18n/localeContextState'
 import {
   processAuthCallbackAndRestoreSession,
-  signOutCitizenSession,
+  signOutAndRedirectToLogin,
   subscribeCitizenAuthState,
   type AuthActionError,
   type CitizenAuthSession,
@@ -41,7 +42,7 @@ export const AuditComparisonPanelContent: React.FC<AuditComparisonPanelProps> = 
 
   const [authSession, setAuthSession] = useState<CitizenAuthSession | null>(null)
   const [authChecking, setAuthChecking] = useState<boolean>(true)
-  const [authCallbackError, setAuthCallbackError] = useState<AuthActionError | null>(null)
+  const [, setAuthCallbackError] = useState<AuthActionError | null>(null)
 
   const [refDraft, setRefDraft] = useState<string>(() => {
     if (initialRefOrId) return initialRefOrId
@@ -139,13 +140,7 @@ export const AuditComparisonPanelContent: React.FC<AuditComparisonPanelProps> = 
   }
 
   if (authChecking) {
-    return (
-      <div className="flex min-h-screen items-center justify-center bg-[var(--ls-surface-paper)] px-4">
-        <p role="status" className="text-sm text-[var(--ls-muted)]">
-          {t('officerAudit.loading')}
-        </p>
-      </div>
-    )
+    return <OfficerShellSkeleton label={t('officerAudit.loading')} activePath="/officer/audit" />
   }
 
   if (!authSession?.isAuthenticated) {
@@ -154,11 +149,7 @@ export const AuditComparisonPanelContent: React.FC<AuditComparisonPanelProps> = 
         <div className="mx-auto max-w-md px-4 pt-6 text-center text-xs text-[var(--ls-muted)]">
           {t('officerQueue.authNotice')}
         </div>
-        <CitizenAuthPanel
-          isVerifyingCallback={false}
-          callbackError={authCallbackError}
-          onClearAuthFeedback={() => setAuthCallbackError(null)}
-        />
+        <CitizenLoginPage initialMode="officer" />
       </div>
     )
   }
@@ -173,7 +164,7 @@ export const AuditComparisonPanelContent: React.FC<AuditComparisonPanelProps> = 
       subtitle={t('officerAudit.portalSubtitle')}
       navItems={getOfficerNavItems('/officer/audit')}
       userLabel={authSession.email}
-      onSignOut={() => void signOutCitizenSession()}
+      onSignOut={() => void signOutAndRedirectToLogin()}
       helpHref="/help"
     >
       <div className="space-y-6">
@@ -250,11 +241,7 @@ export const AuditComparisonPanelContent: React.FC<AuditComparisonPanelProps> = 
                 ) : null}
 
                 {isLoading && !data ? (
-                  <section className="rounded-lg border border-[var(--ls-border)] bg-white p-8 text-center">
-                    <p role="status" className="text-sm text-[var(--ls-muted)]">
-                      {t('officerAudit.loading')}
-                    </p>
-                  </section>
+                  <OfficerContentSkeleton label={t('officerAudit.loading')} />
                 ) : data ? (
                   data.provider_status === 'unavailable' ? (
                     <section

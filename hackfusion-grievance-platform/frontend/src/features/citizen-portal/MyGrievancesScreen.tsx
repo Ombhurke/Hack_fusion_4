@@ -166,9 +166,18 @@ export const MyGrievancesScreen: React.FC<MyGrievancesScreenProps> = ({
           </p>
         ) : null}
         {isLoading ? (
-          <p role="status" aria-live="polite" className="px-5 py-8 text-sm text-[var(--ls-muted)]">
-            {t('myGrievances.loading')}
-          </p>
+          <div role="status" aria-live="polite" aria-label={t('myGrievances.loading')} className="divide-y divide-[#e5e5e5] p-5 animate-pulse">
+            {[0, 1, 2, 3].map((row) => (
+              <div key={row} className="flex items-center justify-between gap-4 py-4 first:pt-0 last:pb-0">
+                <div className="space-y-2 flex-1">
+                  <div className="h-4 w-44 rounded bg-[#e5e5e5]" />
+                  <div className="h-3 w-72 max-w-full rounded bg-[#e5e5e5]" />
+                </div>
+                <div className="h-6 w-24 rounded-full bg-[#fff4dc]" />
+              </div>
+            ))}
+            <span className="sr-only">{t('myGrievances.loading')}</span>
+          </div>
         ) : items.length === 0 ? (
           <div className="px-5 py-10 text-center">
             <p className="text-sm font-semibold text-[var(--ls-ink)]">

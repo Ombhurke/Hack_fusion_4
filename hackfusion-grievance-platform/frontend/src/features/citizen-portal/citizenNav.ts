@@ -13,43 +13,49 @@ import type { PortalRoute } from '../../types/citizen'
 
 export function buildStandaloneCitizenNav(
   activeId: 'assistant' | 'citizen_map' | 'settings',
-): { navItems: WorkspaceNavItem[]; extraNavItems: WorkspaceNavItem[] } {
+): {
+  navItems: WorkspaceNavItem[]
+  extraNavItems: WorkspaceNavItem[]
+  userMenuItems: WorkspaceNavItem[]
+} {
   return {
     navItems: [
-      { id: 'dashboard', label: 'Dashboard', href: '/', icon: React.createElement(NavIconHome) },
+      { id: 'dashboard', label: 'Dashboard', href: '/portal', icon: React.createElement(NavIconHome) },
       {
         id: 'new_grievance',
         label: 'New Grievance',
-        href: '/?view=new_grievance',
+        href: '/portal?view=new_grievance',
         icon: React.createElement(NavIconPlusSquare),
       },
       {
         id: 'my_grievances',
         label: 'My Grievances',
-        href: '/?view=my_grievances',
+        href: '/portal?view=my_grievances',
         icon: React.createElement(NavIconList),
-      },
-      {
-        id: 'profile',
-        label: 'Profile',
-        href: '/?view=profile',
-        icon: React.createElement(NavIconUser),
       },
     ],
     extraNavItems: [
       {
         id: 'assistant',
         label: 'AI Assistant',
-        href: '/assistant',
+        href: '/portal?view=assistant',
         active: activeId === 'assistant',
         icon: React.createElement(NavIconAssistant),
       },
       {
         id: 'citizen_map',
         label: 'Map View',
-        href: '/citizen/map',
+        href: '/portal?view=citizen_map',
         active: activeId === 'citizen_map',
         icon: React.createElement(NavIconMapPin),
+      },
+    ],
+    userMenuItems: [
+      {
+        id: 'profile',
+        label: 'Profile',
+        href: '/portal?view=profile',
+        icon: React.createElement(NavIconUser),
       },
       {
         id: 'settings',

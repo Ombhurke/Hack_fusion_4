@@ -1,5 +1,6 @@
-import { Suspense, lazy, useEffect } from 'react'
+import { Suspense, lazy, useEffect, useState } from 'react'
 import { OfficerRouteGuard } from './features/officer-portal/OfficerRouteGuard'
+import { getOfficerNavItems } from './features/officer-portal/officerNav'
 import { resumePendingTour, startApprovedTour } from './features/ai-support/tourEngine'
 
 const OfficerAiWorkbenchPage = lazy(() =>
@@ -149,18 +150,122 @@ const ServicesDirectoryPage = lazy(() =>
   })),
 )
 
-const RouteLoadingFallback = () => (
-  <div
-    role="status"
-    aria-live="polite"
-    className="min-h-screen flex items-center justify-center bg-[#f5f6f8] text-sm text-[#7b7f8a]"
-  >
-    Loading...
-  </div>
-)
+const RouteLoadingFallback = () => {
+  const path = typeof window !== 'undefined' ? window.location.pathname : '/'
+  const isOfficer =
+    path.startsWith('/officer') && path !== '/officer/profile' && path !== '/officer/settings'
+  const isAssistant = path.startsWith('/assistant')
+  const isMap = path.startsWith('/citizen/map')
+  const officerNavItems = isOfficer ? getOfficerNavItems(path) : []
+  return (
+    <div
+      role="status"
+      aria-live="polite"
+      aria-label="Loading page"
+      className="min-h-screen bg-[var(--ls-canvas)] text-[var(--ls-ink)]"
+    >
+      <header className="relative z-30 border-b-2 border-[var(--ls-border-strong)] bg-[var(--ls-surface)]">
+        <div className="flex min-h-16 items-center justify-between px-4 py-2 sm:px-6">
+          <span className="ls-serif text-xl font-bold text-[var(--ls-brand-800)]">LokSuno</span>
+        </div>
+      </header>
+      <div className="flex min-h-[calc(100vh-4.1rem)]">
+        <aside className="hidden w-62 shrink-0 border-r border-[var(--ls-border)] bg-[var(--ls-surface-paper)] px-3 py-5 lg:block">
+          <div className="space-y-4">
+            <div className="border-b border-[var(--ls-border)] px-3 pb-2.5">
+              <p className="text-[11px] font-bold uppercase tracking-widest text-[var(--ls-ink)]">
+                {isOfficer ? 'OFFICER WORKSPACE' : 'CITIZEN WORKSPACE'}
+              </p>
+              <p className="mt-0.5 text-[11px] text-[var(--ls-muted)]">
+                Nanded Municipal Corporation
+              </p>
+            </div>
+            {isOfficer ? (
+              <nav className="space-y-1 text-sm font-medium">
+                {officerNavItems.map((item) => (
+                  <div
+                    key={item.id}
+                    className={`rounded-md px-3 py-2 ${
+                      item.active
+                        ? 'border-l-4 border-[#fca311] bg-[var(--ls-brand-800)] text-white'
+                        : 'text-[var(--ls-ink)]'
+                    }`}
+                  >
+                    {item.label}
+                  </div>
+                ))}
+              </nav>
+            ) : (
+              <>
+                <nav className="space-y-1 text-sm font-medium">
+                  <div className="rounded-md px-3 py-2 text-[var(--ls-ink)]">Dashboard</div>
+                  <div className="rounded-md px-3 py-2 text-[var(--ls-ink)]">New Grievance</div>
+                  <div className="rounded-md px-3 py-2 text-[var(--ls-ink)]">My Grievances</div>
+                </nav>
+                <div className="space-y-1 border-t border-[var(--ls-border)] pt-3 text-sm font-medium">
+                  <div
+                    className={`rounded-md px-3 py-2 ${
+                      isAssistant
+                        ? 'border-l-4 border-[#fca311] bg-[var(--ls-brand-800)] text-white'
+                        : 'text-[var(--ls-ink)]'
+                    }`}
+                  >
+                    AI Assistant
+                  </div>
+                  <div
+                    className={`rounded-md px-3 py-2 ${
+                      isMap
+                        ? 'border-l-4 border-[#fca311] bg-[var(--ls-brand-800)] text-white'
+                        : 'text-[var(--ls-ink)]'
+                    }`}
+                  >
+                    Map View
+                  </div>
+                </div>
+              </>
+            )}
+          </div>
+        </aside>
+        <main className="min-w-0 flex-1 px-4 py-6 sm:px-6 lg:px-8">
+          <div className="mx-auto max-w-[1360px] space-y-6 animate-pulse">
+            <div className="h-24 rounded-xl border border-[#e5e5e5] bg-white p-6 space-y-3">
+              <div className="h-3 w-28 rounded bg-[#e5e5e5]" />
+              <div className="h-6 w-56 rounded bg-[#e5e5e5]" />
+            </div>
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+              {[0, 1, 2, 3].map((i) => (
+                <div key={i} className="h-28 rounded-xl border border-[#e5e5e5] bg-white p-5 space-y-3">
+                  <div className="h-3 w-24 rounded bg-[#e5e5e5]" />
+                  <div className="h-7 w-16 rounded bg-[#14213d]/15" />
+                </div>
+              ))}
+            </div>
+            <div className="h-64 rounded-xl border border-[#e5e5e5] bg-white p-6 space-y-4">
+              <div className="h-5 w-48 rounded bg-[#e5e5e5]" />
+              <div className="h-4 w-full rounded bg-[#e5e5e5]" />
+              <div className="h-4 w-5/6 rounded bg-[#e5e5e5]" />
+            </div>
+          </div>
+        </main>
+      </div>
+      <span className="sr-only">Loading...</span>
+    </div>
+  )
+}
 
 export function App() {
-  const pathname = typeof window !== 'undefined' ? window.location.pathname : '/'
+  const [pathname, setPathname] = useState(() =>
+    typeof window !== 'undefined' ? window.location.pathname : '/',
+  )
+
+  useEffect(() => {
+    const handlePopState = () => {
+      setPathname(window.location.pathname)
+    }
+    window.addEventListener('popstate', handlePopState)
+    return () => window.removeEventListener('popstate', handlePopState)
+  }, [])
+
   const showCitizenCompanion =
     !pathname.startsWith('/admin') && !pathname.startsWith('/officer')
 

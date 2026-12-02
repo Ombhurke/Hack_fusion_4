@@ -771,7 +771,7 @@ export async function decideOfficerCorrectionRequest(
 
 export async function checkIsActiveOfficer(): Promise<boolean> {
   try {
-    await authorizedFetch('/api/v1/officer/me')
+    await fetchOfficerWorkQueue({ limit: 1, offset: 0 })
     return true
   } catch {
     return false

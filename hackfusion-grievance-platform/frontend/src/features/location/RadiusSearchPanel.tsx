@@ -491,13 +491,19 @@ export const RadiusSearchPanel: React.FC<RadiusSearchPanelProps> = ({
           ) : null}
 
           {isSearchingRadius ? (
-            <p
+            <div
               role="status"
               aria-live="polite"
-              className="rounded-lg border border-[var(--ls-border)] bg-[var(--ls-surface-paper)] px-4 py-4 text-xs text-[var(--ls-ink)]"
+              aria-label={t('myGrievances.radiusSearch.loading', { radius: activeRadiusLabel })}
+              className="space-y-3 rounded-lg border border-[#e5e5e5] bg-white p-4 animate-pulse"
             >
-              {t('myGrievances.radiusSearch.loading', { radius: activeRadiusLabel })}
-            </p>
+              <div className="h-4 w-48 rounded bg-[#e5e5e5]" />
+              <div className="h-3 w-full rounded bg-[#e5e5e5]" />
+              <div className="h-3 w-2/3 rounded bg-[#14213d]/15" />
+              <span className="sr-only">
+                {t('myGrievances.radiusSearch.loading', { radius: activeRadiusLabel })}
+              </span>
+            </div>
           ) : null}
 
           {!isSearchingRadius && radiusResult ? (
@@ -632,13 +638,17 @@ export const RadiusSearchPanel: React.FC<RadiusSearchPanelProps> = ({
           ) : null}
 
           {isSearchingArea ? (
-            <p
+            <div
               role="status"
               aria-live="polite"
-              className="rounded-lg border border-[var(--ls-border)] bg-[var(--ls-surface-paper)] px-4 py-4 text-xs text-[var(--ls-ink)]"
+              aria-label={t('myGrievances.areaSearch.loading')}
+              className="space-y-3 rounded-lg border border-[#e5e5e5] bg-white p-4 animate-pulse"
             >
-              {t('myGrievances.areaSearch.loading')}
-            </p>
+              <div className="h-4 w-48 rounded bg-[#e5e5e5]" />
+              <div className="h-3 w-full rounded bg-[#e5e5e5]" />
+              <div className="h-3 w-2/3 rounded bg-[#14213d]/15" />
+              <span className="sr-only">{t('myGrievances.areaSearch.loading')}</span>
+            </div>
           ) : null}
 
           {!isSearchingArea && areaResult ? (

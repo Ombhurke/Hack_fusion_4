@@ -123,18 +123,21 @@ export function getOfficerNavItems(activePath: string): WorkspaceNavItem[] {
       active: activePath === '/officer/governance',
       icon: React.createElement(NavIconAudit),
     },
+  ]
+}
+
+export function getOfficerUserMenuItems(): WorkspaceNavItem[] {
+  return [
     {
       id: 'officer_profile',
       label: 'Profile',
       href: '/officer/profile',
-      active: activePath === '/officer/profile',
       icon: React.createElement(NavIconUser),
     },
     {
       id: 'officer_settings',
       label: 'Settings',
       href: '/officer/settings',
-      active: activePath === '/officer/settings',
       icon: React.createElement(NavIconSettings),
     },
   ]

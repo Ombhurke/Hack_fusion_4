@@ -142,11 +142,18 @@ export const ConsentPreferencesPanel: React.FC<ConsentPreferencesPanelProps> = (
       ) : null}
 
       {isLoading ? (
-        <p role="status" aria-live="polite" className="py-6 text-sm text-[var(--ls-muted)]">
-          {t('consent.loading')}
-        </p>
+        <div role="status" aria-live="polite" aria-label={t('consent.loading')} className="mt-5 grid grid-cols-1 gap-4 md:grid-cols-2 animate-pulse">
+          {[0, 1, 2, 3].map((i) => (
+            <div key={i} className="h-32 rounded-lg border border-[#e5e5e5] bg-[#f5f5f5] p-4 space-y-3">
+              <div className="h-4 w-48 rounded bg-[#e5e5e5]" />
+              <div className="h-3 w-full rounded bg-[#e5e5e5]" />
+              <div className="h-8 w-28 rounded bg-[#14213d]/15" />
+            </div>
+          ))}
+          <span className="sr-only">{t('consent.loading')}</span>
+        </div>
       ) : data ? (
-        <ul className="mt-5 space-y-4">
+        <ul className="mt-5 grid grid-cols-1 gap-4 md:grid-cols-2">
           {data.purposes.map((item) => {
             const latest = latestRecordForPurpose(item.purpose)
             const isGranted = latest?.status === 'GRANTED'

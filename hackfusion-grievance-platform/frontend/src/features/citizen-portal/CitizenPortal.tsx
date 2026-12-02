@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { AccessibilityProvider } from '../../accessibility/AccessibilityContext'
+import { useAutoRefresh } from '../../hooks/useAutoRefresh'
 import { LocaleProvider } from '../../i18n/LocaleContext'
 import { useLocale } from '../../i18n/localeContextState'
 import { PortalLayout } from '../../layouts/PortalLayout'
@@ -32,6 +33,8 @@ import type {
   LanguageCode,
   PortalRoute,
 } from '../../types/citizen'
+import { RadiusSearchPanel } from '../location/RadiusSearchPanel'
+import { CitizenAssistantWorkspace } from './CitizenAssistantPage'
 import { DashboardScreen } from './DashboardScreen'
 import { GrievanceDetailScreen } from './GrievanceDetailScreen'
 import { MyGrievancesScreen } from './MyGrievancesScreen'
@@ -74,7 +77,13 @@ const CitizenPortalContent: React.FC<PortalBridgeCallbacks> = ({
   const [route, setRoute] = useState<PortalRoute>(() => {
     if (typeof window === 'undefined') return 'dashboard'
     const view = new URLSearchParams(window.location.search).get('view')
-    if (view === 'new_grievance' || view === 'my_grievances' || view === 'profile') {
+    if (
+      view === 'new_grievance' ||
+      view === 'my_grievances' ||
+      view === 'profile' ||
+      view === 'assistant' ||
+      view === 'citizen_map'
+    ) {
       return view
     }
     return 'dashboard'
@@ -115,6 +124,10 @@ const CitizenPortalContent: React.FC<PortalBridgeCallbacks> = ({
         return tr('nav.profile')
       case 'grievance_detail':
         return tr('grievanceDetail.statusHistoryHeading')
+      case 'assistant':
+        return tr('assistant.heading')
+      case 'citizen_map':
+        return tr('citizenMap.title')
     }
   }, [])
 
@@ -204,16 +217,22 @@ const CitizenPortalContent: React.FC<PortalBridgeCallbacks> = ({
   }, [applyProfilePreference, handleApiFailure])
 
   const loadGrievances = useCallback(
-    async (filterValue: GrievanceFilterGroup) => {
-      setListLoading(true)
-      setListError(null)
+    async (filterValue: GrievanceFilterGroup, silent = false) => {
+      if (!silent) {
+        setListLoading(true)
+        setListError(null)
+      }
       try {
         const res = await fetchMyGrievances(filterValue)
         setGrievanceList(res)
       } catch (err) {
-        setListError(handleApiFailure(err, tRef.current('portal.loadGrievancesError')))
+        if (!silent) {
+          setListError(handleApiFailure(err, tRef.current('portal.loadGrievancesError')))
+        }
       } finally {
-        setListLoading(false)
+        if (!silent) {
+          setListLoading(false)
+        }
       }
     },
     [handleApiFailure],
@@ -237,19 +256,45 @@ const CitizenPortalContent: React.FC<PortalBridgeCallbacks> = ({
   }, [handleApiFailure])
 
   const loadDetail = useCallback(
-    async (refOrId: string) => {
-      setDetailLoading(true)
-      setDetailError(null)
+    async (refOrId: string, silent = false) => {
+      if (!silent) {
+        setDetailLoading(true)
+        setDetailError(null)
+      }
       try {
         const loaded = await fetchGrievanceDetail(refOrId)
         setDetail(loaded)
       } catch (err) {
-        setDetailError(handleApiFailure(err, tRef.current('portal.loadDetailError')))
+        if (!silent) {
+          setDetailError(handleApiFailure(err, tRef.current('portal.loadDetailError')))
+        }
       } finally {
-        setDetailLoading(false)
+        if (!silent) {
+          setDetailLoading(false)
+        }
       }
     },
     [handleApiFailure],
+  )
+
+  const handleSilentPortalRefresh = useCallback(async () => {
+    if (!authSession?.isAuthenticated) return
+    if (route === 'dashboard') {
+      await loadGrievances('all', true)
+    } else if (route === 'my_grievances') {
+      await loadGrievances(grievanceFilter, true)
+    } else if (route === 'grievance_detail' && selectedRef) {
+      await loadDetail(selectedRef, true)
+    }
+  }, [authSession?.isAuthenticated, grievanceFilter, loadDetail, loadGrievances, route, selectedRef])
+
+  useAutoRefresh(
+    handleSilentPortalRefresh,
+    Boolean(
+      authSession?.isAuthenticated &&
+        (route === 'dashboard' || route === 'my_grievances' || (route === 'grievance_detail' && selectedRef)),
+    ),
+    10000,
   )
 
   useEffect(() => {
@@ -375,9 +420,17 @@ const CitizenPortalContent: React.FC<PortalBridgeCallbacks> = ({
         <div
           role="status"
           aria-live="polite"
-          className="min-h-screen flex items-center justify-center bg-[#f5f6f8] text-sm text-[#7b7f8a]"
+          aria-label="Verifying sign-in"
+          className="min-h-screen flex items-center justify-center bg-[#f5f6f8] px-4"
         >
-          Verifying sign-in...
+          <div className="w-full max-w-md border border-[#e5e5e5] bg-white p-7 shadow-sm space-y-5 animate-pulse">
+            <div className="mx-auto h-6 w-32 rounded bg-[#e5e5e5]" />
+            <div className="mx-auto h-3 w-56 rounded bg-[#e5e5e5]" />
+            <div className="h-10 w-full rounded bg-[#e5e5e5]" />
+            <div className="h-10 w-full rounded bg-[#e5e5e5]" />
+            <div className="h-10 w-full rounded bg-[#14213d]/20" />
+          </div>
+          <span className="sr-only">Verifying sign-in</span>
         </div>
       )
     }
@@ -401,16 +454,42 @@ const CitizenPortalContent: React.FC<PortalBridgeCallbacks> = ({
       <PortalLayout
         key={`portal-loading-${domResetEpoch}`}
         activeRoute={route}
-        showNavigation={false}
+        showNavigation={true}
         onNavigate={navigateTo}
         onSignOut={() => void handleSignOut()}
       >
         <div
           role="status"
           aria-live="polite"
-          className="rounded-xl border border-slate-200 bg-white p-8 text-sm text-slate-600 shadow-xs"
+          aria-label="Loading dashboard"
+          className="space-y-6 animate-pulse"
         >
-          {t('portal.loadingAccount')}
+          <div className="rounded-xl border border-[#e5e5e5] bg-white p-6 shadow-xs space-y-3">
+            <div className="h-3 w-28 rounded bg-[#e5e5e5]" />
+            <div className="h-7 w-64 rounded bg-[#e5e5e5]" />
+            <div className="h-4 w-80 max-w-full rounded bg-[#e5e5e5]" />
+          </div>
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+            {[0, 1, 2, 3].map((idx) => (
+              <div key={idx} className="rounded-xl border border-[#e5e5e5] bg-white p-5 shadow-xs space-y-3">
+                <div className="h-3 w-24 rounded bg-[#e5e5e5]" />
+                <div className="h-8 w-16 rounded bg-[#14213d]/15" />
+                <div className="h-2.5 w-32 rounded bg-[#e5e5e5]" />
+              </div>
+            ))}
+          </div>
+          <div className="rounded-xl border border-[#e5e5e5] bg-white p-6 shadow-xs space-y-4">
+            <div className="h-5 w-44 rounded bg-[#e5e5e5]" />
+            <div className="space-y-3">
+              {[0, 1, 2].map((row) => (
+                <div key={row} className="flex items-center justify-between gap-4 border-t border-[#e5e5e5] pt-3">
+                  <div className="h-4 w-48 rounded bg-[#e5e5e5]" />
+                  <div className="h-6 w-20 rounded-full bg-[#fff4dc]" />
+                </div>
+              ))}
+            </div>
+          </div>
+          <span className="sr-only">{t('portal.loadingAccount')}</span>
         </div>
       </PortalLayout>
     )
@@ -556,6 +635,35 @@ const CitizenPortalContent: React.FC<PortalBridgeCallbacks> = ({
             }}
           />
         )
+      case 'assistant':
+        return <CitizenAssistantWorkspace />
+      case 'citizen_map':
+        return (
+          <div className="space-y-4">
+            <div className="border-b border-[var(--ls-border-strong)] pb-4">
+              <p className="text-[11px] font-bold uppercase tracking-wider text-[var(--ls-brand-800)]">
+                LOKSUNO / CITIZEN
+              </p>
+              <h1 className="ls-serif mt-0.5 text-2xl font-bold tracking-tight text-[var(--ls-ink)] sm:text-[30px]">
+                {t('citizenMap.title')}
+              </h1>
+              <p className="mt-1 text-sm text-[var(--ls-muted)]">
+                Explore your own GPS-confirmed grievances and verified spatial layers. Coordinates from other citizens and sensitive cases are never exposed.
+              </p>
+            </div>
+            <div className="rounded-lg border border-[var(--ls-border)] bg-[var(--ls-surface)] p-4 text-xs text-[var(--ls-muted)]">
+              <p className="font-semibold text-[var(--ls-ink)]">Map Data &amp; Privacy Notice</p>
+              <p className="mt-1">
+                Jurisdiction boundary polygons are shown only when verified geometries exist in the
+                database (unavailable boundaries are never fabricated).
+              </p>
+            </div>
+            <RadiusSearchPanel
+              categories={categories}
+              onOpenDetail={(refOrId) => handleOpenDetail(refOrId, false)}
+            />
+          </div>
+        )
       case 'profile':
         return (
           <ProfileScreen
@@ -568,6 +676,22 @@ const CitizenPortalContent: React.FC<PortalBridgeCallbacks> = ({
           />
         )
     }
+  }
+
+  if (route === 'profile') {
+    return (
+      <main id="main-content" className="min-h-screen bg-[#f5f5f5] px-4 py-8 sm:px-8 lg:px-12">
+        <ProfileScreen
+          profile={profile}
+          isFirstTimeSetup={false}
+          onBack={() => navigateTo('dashboard')}
+          onSaved={(updated) => {
+            setProfile(updated)
+            applyProfilePreference(updated.preferred_language)
+          }}
+        />
+      </main>
+    )
   }
 
   return (

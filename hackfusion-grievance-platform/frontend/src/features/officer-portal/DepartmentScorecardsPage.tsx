@@ -1,13 +1,14 @@
 import React, { useCallback, useEffect, useId, useState } from 'react'
 import { AccessibilityProvider } from '../../accessibility/AccessibilityContext'
-import { CitizenAuthPanel } from '../../components/CitizenAuthPanel'
+import { CitizenLoginPage } from '../public/AuthPages'
 import { WorkspaceShell } from '../../components/WorkspaceShell'
 import { LocaleProvider } from '../../i18n/LocaleContext'
 import { getOfficerNavItems } from './officerNav'
+import { OfficerContentSkeleton, OfficerShellSkeleton } from './OfficerSkeleton'
 import { useLocale } from '../../i18n/localeContextState'
 import {
   processAuthCallbackAndRestoreSession,
-  signOutCitizenSession,
+  signOutAndRedirectToLogin,
   subscribeCitizenAuthState,
   type AuthActionError,
   type CitizenAuthSession,
@@ -29,7 +30,7 @@ export const DepartmentScorecardsPageContent: React.FC = () => {
 
   const [authSession, setAuthSession] = useState<CitizenAuthSession | null>(null)
   const [authChecking, setAuthChecking] = useState<boolean>(true)
-  const [authCallbackError, setAuthCallbackError] = useState<AuthActionError | null>(null)
+  const [, setAuthCallbackError] = useState<AuthActionError | null>(null)
 
   const [filters, setFilters] = useState<ScorecardFilters>(INITIAL_FILTERS)
   const [data, setData] = useState<DepartmentScorecardsResponse | null>(null)
@@ -95,11 +96,10 @@ export const DepartmentScorecardsPageContent: React.FC = () => {
 
   if (authChecking) {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-[var(--ls-surface-paper)] px-4">
-        <p role="status" className="text-sm text-[var(--ls-muted)]">
-          {t('officerScorecards.loading')}
-        </p>
-      </div>
+      <OfficerShellSkeleton
+        label={t('officerScorecards.loading')}
+        activePath="/officer/scorecards"
+      />
     )
   }
 
@@ -109,11 +109,7 @@ export const DepartmentScorecardsPageContent: React.FC = () => {
         <div className="mx-auto max-w-md px-4 pt-6 text-center text-xs text-[var(--ls-muted)]">
           {t('officerQueue.authNotice')}
         </div>
-        <CitizenAuthPanel
-          isVerifyingCallback={false}
-          callbackError={authCallbackError}
-          onClearAuthFeedback={() => setAuthCallbackError(null)}
-        />
+        <CitizenLoginPage initialMode="officer" />
       </div>
     )
   }
@@ -132,7 +128,7 @@ export const DepartmentScorecardsPageContent: React.FC = () => {
       subtitle={t('officerScorecards.portalSubtitle')}
       navItems={getOfficerNavItems('/officer/scorecards')}
       userLabel={authSession.email}
-      onSignOut={() => void signOutCitizenSession()}
+      onSignOut={() => void signOutAndRedirectToLogin()}
       helpHref="/help"
     >
       <div className="space-y-6">
@@ -244,9 +240,7 @@ export const DepartmentScorecardsPageContent: React.FC = () => {
             ) : null}
 
             {isLoading && !data ? (
-              <p role="status" className="text-sm text-[var(--ls-muted)]">
-                {t('officerScorecards.loading')}
-              </p>
+              <OfficerContentSkeleton label={t('officerScorecards.loading')} />
             ) : data ? (
               data.is_empty ? (
                 <section className="rounded-lg border border-[var(--ls-border)] bg-white p-8 text-center shadow-xs">

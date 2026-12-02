@@ -3,12 +3,13 @@ import { AccessibilityProvider } from '../../accessibility/AccessibilityContext'
 import { WorkspaceShell } from '../../components/WorkspaceShell'
 import { LocaleProvider } from '../../i18n/LocaleContext'
 import { useLocale } from '../../i18n/localeContextState'
+import { signOutCitizenSession } from '../../services/authService'
 import { RadiusSearchPanel } from '../location/RadiusSearchPanel'
 import { buildStandaloneCitizenNav } from './citizenNav'
 
 const CitizenMapContent: React.FC = () => {
   const { t } = useLocale()
-  const { navItems, extraNavItems } = buildStandaloneCitizenNav('citizen_map')
+  const { navItems, extraNavItems, userMenuItems } = buildStandaloneCitizenNav('citizen_map')
 
   return (
     <WorkspaceShell
@@ -18,6 +19,8 @@ const CitizenMapContent: React.FC = () => {
       subtitle="Explore your own GPS-confirmed grievances and verified spatial layers. Coordinates from other citizens and sensitive cases are never exposed."
       navItems={navItems}
       extraNavItems={extraNavItems}
+      userMenuItems={userMenuItems}
+      onSignOut={() => void signOutCitizenSession().finally(() => window.location.assign('/login'))}
       showEmergencyCall={true}
     >
       <div className="space-y-4">
@@ -28,7 +31,7 @@ const CitizenMapContent: React.FC = () => {
             database (unavailable boundaries are never fabricated).
           </p>
         </div>
-        <RadiusSearchPanel categories={[]} onOpenDetail={() => window.location.assign('/?view=my_grievances')} />
+        <RadiusSearchPanel categories={[]} onOpenDetail={() => window.location.assign('/portal?view=my_grievances')} />
       </div>
     </WorkspaceShell>
   )

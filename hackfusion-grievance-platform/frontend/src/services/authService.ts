@@ -570,3 +570,10 @@ export async function signOutCitizenSession(): Promise<{ ok: boolean; error?: Au
     return { ok: false, error: mapFriendlyAuthError(err instanceof Error ? err : null) }
   }
 }
+
+export async function signOutAndRedirectToLogin(redirectPath = '/login'): Promise<void> {
+  await signOutCitizenSession()
+  if (typeof window !== 'undefined') {
+    window.location.assign(redirectPath)
+  }
+}

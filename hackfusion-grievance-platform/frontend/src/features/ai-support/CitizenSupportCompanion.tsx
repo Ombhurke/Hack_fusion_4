@@ -409,12 +409,12 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
       {isOpen && (
         <section
           aria-label="LokSuno Citizen Support Companion"
-          className="flex w-[calc(100vw-2rem)] max-h-[78vh] flex-col overflow-hidden rounded-xl border border-[#166534]/25 bg-[var(--ls-surface)] shadow-xl sm:w-[390px]"
+          className="flex w-[calc(100vw-2rem)] max-h-[78vh] flex-col overflow-hidden rounded-2xl border border-[#e5e5e5] bg-white shadow-2xl sm:w-[396px]"
         >
           {/* Header */}
-          <header className="flex items-center justify-between border-b border-[var(--ls-border)] bg-[#14532d] px-4 py-3 text-white">
+          <header className="flex items-center justify-between border-b border-[#fca311]/30 bg-[#14213d] px-4 py-3.5 text-white">
             <div className="flex items-center gap-2.5">
-              <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-[#166534] border border-white/20">
+              <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-[#fca311] text-[#000000] shadow-xs">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="h-4 w-4" aria-hidden="true">
                   <path d="M12 3a7 7 0 0 1 7 7v4a3 3 0 0 1-3 3h-1l-3 3-3-3H8a3 3 0 0 1-3-3v-4a7 7 0 0 1 7-7Z" />
                   <circle cx="9.5" cy="10.5" r="1" fill="currentColor" />
@@ -422,8 +422,8 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
                 </svg>
               </span>
               <div>
-                <h2 className="text-sm font-semibold leading-tight">LokSuno Sahayak</h2>
-                <p className="text-[11px] text-emerald-100/90">{pageMeta.context.page_title}</p>
+                <h2 className="text-sm font-semibold tracking-tight leading-tight">LokSuno Sahayak</h2>
+                <p className="text-[11px] text-[#e5e5e5]/85">{pageMeta.context.page_title}</p>
               </div>
             </div>
 
@@ -432,7 +432,7 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
                 aria-label="Assistant language"
                 value={locale}
                 onChange={(e) => setLocale(e.target.value as SupportedLocale)}
-                className="rounded border border-white/25 bg-[#166534] px-1.5 py-1 text-xs text-white"
+                className="rounded-md border border-white/20 bg-[#1f325c] px-1.5 py-1 text-xs font-medium text-white focus:border-[#fca311] focus:outline-none"
               >
                 <option value="en">EN</option>
                 <option value="hi">HI</option>
@@ -442,7 +442,7 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
                 type="button"
                 onClick={handleNewConversation}
                 title="New conversation"
-                className="rounded px-2 py-1 text-xs text-emerald-100 hover:bg-white/10"
+                className="rounded-md px-2 py-1 text-xs font-medium text-[#e5e5e5] hover:bg-white/10 hover:text-[#fca311] transition"
               >
                 New
               </button>
@@ -450,9 +450,11 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
                 type="button"
                 onClick={() => setIsOpen(false)}
                 aria-label="Minimise assistant"
-                className="rounded px-2 py-1 text-xs text-emerald-100 hover:bg-white/10"
+                className="inline-flex h-7 w-7 items-center justify-center rounded-md text-[#e5e5e5] hover:bg-white/10 hover:text-white transition"
               >
-                _
+                <svg viewBox="0 0 20 20" className="h-4 w-4" fill="currentColor" aria-hidden="true">
+                  <path fillRule="evenodd" d="M4 10a.75.75 0 0 1 .75-.75h10.5a.75.75 0 0 1 0 1.5H4.75A.75.75 0 0 1 4 10Z" clipRule="evenodd" />
+                </svg>
               </button>
             </div>
           </header>
@@ -557,13 +559,13 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
           ) : (
             <>
               {/* Contextual quick actions */}
-              <div className="flex flex-wrap gap-1.5 border-b border-[var(--ls-border)] bg-[#f0fdf4]/70 px-3 py-2">
+              <div className="flex flex-wrap gap-1.5 border-b border-[#e5e5e5] bg-[#f5f5f5] px-3 py-2.5">
                 {pageMeta.quickActions.map((qa) => (
                   <button
                     key={qa.id}
                     type="button"
                     onClick={() => void handleSend(qa.prompt, qa.tourId)}
-                    className="rounded-full border border-[#166534]/25 bg-white px-2.5 py-1 text-[11px] font-medium text-[#14532d] hover:bg-[#dcfce7]"
+                    className="rounded-full border border-[#e5e5e5] bg-white px-2.5 py-1 text-[11px] font-medium text-[#14213d] transition hover:border-[#fca311] hover:bg-[#fffbeb]"
                   >
                     {qa.label}
                   </button>
@@ -727,34 +729,43 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
                     value={input}
                     onChange={(e) => setInput(e.target.value)}
                     placeholder="Ask LokSuno Sahayak..."
-                    className="flex-1 rounded-md border border-[var(--ls-border)] px-2.5 py-1.5 text-xs focus:border-[#15803d] focus:outline-none"
+                    className="flex-1 rounded-lg border border-[#e5e5e5] bg-[#f5f5f5] px-3 py-2 text-xs text-[#000000] placeholder:text-[#4b5563] focus:border-[#14213d] focus:bg-white focus:outline-none"
                   />
                   <button
                     type="button"
                     onClick={() => void handleToggleVoice()}
                     aria-label={recording ? 'Stop recording' : 'Voice input'}
-                    className={`rounded-md border px-2.5 py-1.5 text-xs font-medium ${
+                    className={`inline-flex h-8 w-8 items-center justify-center rounded-lg border text-xs font-medium transition ${
                       recording
                         ? 'border-red-600 bg-red-600 text-white'
-                        : 'border-[var(--ls-border)] bg-white text-[var(--ls-ink)] hover:bg-stone-50'
+                        : 'border-[#e5e5e5] bg-white text-[#14213d] hover:border-[#fca311] hover:bg-[#fffbeb]'
                     }`}
                   >
-                    {recording ? 'Stop' : 'Mic'}
+                    {recording ? (
+                      <svg viewBox="0 0 20 20" className="h-3.5 w-3.5" fill="currentColor" aria-hidden="true">
+                        <rect x="5" y="5" width="10" height="10" rx="1.5" />
+                      </svg>
+                    ) : (
+                      <svg viewBox="0 0 20 20" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="1.75" aria-hidden="true">
+                        <rect x="7" y="2.5" width="6" height="9" rx="3" />
+                        <path d="M4.5 9.5a5.5 5.5 0 0 0 11 0M10 15v2.5M7.5 17.5h5" strokeLinecap="round" />
+                      </svg>
+                    )}
                   </button>
                   <button
                     type="submit"
                     disabled={loading || !input.trim()}
-                    className="rounded-md bg-[#15803d] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#166534] disabled:opacity-50"
+                    className="rounded-lg bg-[#14213d] px-3.5 py-2 text-xs font-semibold text-white transition hover:bg-[#1f325c] disabled:opacity-45"
                   >
                     Send
                   </button>
                 </form>
 
-                <div className="flex items-center justify-between text-[11px] text-[var(--ls-muted)]">
+                <div className="flex items-center justify-between text-[11px] text-[#4b5563]">
                   <button
                     type="button"
                     onClick={() => setShowHandoff(true)}
-                    className="font-medium text-[#15803d] hover:underline"
+                    className="font-medium text-[#14213d] underline decoration-[#fca311] underline-offset-2 hover:text-[#000000]"
                   >
                     Talk to a person / Callback
                   </button>
@@ -771,11 +782,13 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
         type="button"
         onClick={() => setIsOpen((prev) => !prev)}
         aria-label={isOpen ? 'Close LokSuno Support Assistant' : 'Open LokSuno Support Assistant'}
-        className="flex items-center gap-2 rounded-full border border-[#166534]/30 bg-[#15803d] px-4 py-2.5 text-xs font-semibold text-white shadow-lg transition-colors hover:bg-[#166534] focus:outline-none focus:ring-2 focus:ring-[#15803d]/50"
+        className="group flex items-center gap-2.5 rounded-full border border-[#fca311]/50 bg-[#14213d] px-4 py-2.5 text-xs font-semibold text-white shadow-xl transition hover:-translate-y-0.5 hover:bg-[#1f325c] focus:outline-none focus:ring-2 focus:ring-[#fca311]"
       >
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="h-4 w-4" aria-hidden="true">
-          <path d="M12 3a7 7 0 0 1 7 7v4a3 3 0 0 1-3 3h-1l-3 3-3-3H8a3 3 0 0 1-3-3v-4a7 7 0 0 1 7-7Z" />
-        </svg>
+        <span className="flex h-5 w-5 items-center justify-center rounded-full bg-[#fca311] text-[#000000]">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" className="h-3.5 w-3.5" aria-hidden="true">
+            <path d="M12 3a7 7 0 0 1 7 7v4a3 3 0 0 1-3 3h-1l-3 3-3-3H8a3 3 0 0 1-3-3v-4a7 7 0 0 1 7-7Z" />
+          </svg>
+        </span>
         <span>{isOpen ? 'Minimise' : 'Ask Sahayak'}</span>
       </button>
     </div>

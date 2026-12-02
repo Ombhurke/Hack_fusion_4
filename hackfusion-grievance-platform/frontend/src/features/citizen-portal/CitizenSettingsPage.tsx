@@ -2,53 +2,68 @@ import React from 'react'
 import { AccessibilityProvider } from '../../accessibility/AccessibilityContext'
 import { AccessibilitySettingsPanel } from '../../components/AccessibilitySettingsPanel'
 import { LanguageSelector } from '../../components/LanguageSelector'
-import { WorkspaceShell } from '../../components/WorkspaceShell'
 import { LocaleProvider } from '../../i18n/LocaleContext'
 import { useLocale } from '../../i18n/localeContextState'
 import { ConsentPreferencesPanel } from '../consent'
-import { buildStandaloneCitizenNav } from './citizenNav'
 
 const CitizenSettingsContent: React.FC = () => {
   const { t } = useLocale()
-  const { navItems, extraNavItems } = buildStandaloneCitizenNav('settings')
 
   return (
-    <WorkspaceShell
-      workspaceLabel="CITIZEN WORKSPACE"
-      breadcrumb="LOKSUNO / CITIZEN"
-      title={t('citizenSettings.title')}
-      subtitle="Manage your display language, accessibility preferences, and explicit data-processing consent."
-      navItems={navItems}
-      extraNavItems={extraNavItems}
-      showEmergencyCall={true}
-    >
-      <div className="space-y-6">
-        <section className="rounded-lg border border-[var(--ls-border)] bg-[var(--ls-surface)] p-6 space-y-4">
-          <div className="border-b border-[var(--ls-border)] pb-3">
-            <h2 className="ls-serif text-lg font-bold text-[var(--ls-ink)]">
-              {t('citizenSettings.preferredLanguage')}
-            </h2>
+    <main id="main-content" className="min-h-screen bg-[#f5f5f5] px-4 py-8 sm:px-8 lg:px-12">
+      <div className="mx-auto w-full max-w-7xl space-y-6">
+        <div className="flex flex-wrap items-center justify-between gap-4 border-b border-[var(--ls-border-strong)] pb-4">
+          <div>
+            <p className="text-[11px] font-bold uppercase tracking-wider text-[var(--ls-brand-800)]">
+              LOKSUNO / CITIZEN
+            </p>
+            <h1 className="ls-serif mt-0.5 text-3xl font-bold text-[var(--ls-ink)]">
+              {t('citizenSettings.title')}
+            </h1>
+            <p className="mt-1 text-sm text-[var(--ls-muted)]">
+              Manage your display language, accessibility preferences, and explicit data-processing consent.
+            </p>
           </div>
-          <div className="flex flex-wrap items-center justify-between gap-4">
-            <span className="text-sm text-[var(--ls-muted)]">
-              {t('citizenSettings.preferredLanguage')}
-            </span>
-            <LanguageSelector />
-          </div>
-        </section>
+          <a
+            href="/portal"
+            className="inline-flex shrink-0 items-center gap-2 rounded-md border border-[#e5e5e5] bg-white px-4 py-2 text-sm font-medium text-[#14213d] shadow-2xs transition hover:border-[#fca311] hover:bg-[#fffbeb]"
+          >
+            <span aria-hidden="true">&larr;</span>
+            <span>Back to Dashboard</span>
+          </a>
+        </div>
 
-        <section className="rounded-lg border border-[var(--ls-border)] bg-[var(--ls-surface)] p-6 space-y-4">
-          <div className="border-b border-[var(--ls-border)] pb-3">
-            <h2 className="ls-serif text-lg font-bold text-[var(--ls-ink)]">
-              Accessibility Settings
-            </h2>
-          </div>
-          <AccessibilitySettingsPanel idPrefix="citizen-settings-a11y" />
-        </section>
+        <div className="grid grid-cols-1 gap-6 lg:grid-cols-2 items-stretch">
+          <section className="rounded-xl border border-[var(--ls-border)] bg-[var(--ls-surface)] p-6 sm:p-8 shadow-xs space-y-4">
+            <div className="border-b border-[var(--ls-border)] pb-3">
+              <h2 className="ls-serif text-lg font-bold text-[var(--ls-ink)]">
+                {t('citizenSettings.preferredLanguage')}
+              </h2>
+              <p className="mt-1 text-sm text-[var(--ls-muted)]">
+                Choose your preferred display language for the LokSuno portal.
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center justify-between gap-4 pt-2">
+              <span className="text-sm font-medium text-[var(--ls-ink)]">
+                {t('citizenSettings.preferredLanguage')}
+              </span>
+              <LanguageSelector />
+            </div>
+          </section>
+
+          <section className="rounded-xl border border-[var(--ls-border)] bg-[var(--ls-surface)] p-6 sm:p-8 shadow-xs space-y-4">
+            <div className="border-b border-[var(--ls-border)] pb-3">
+              <h2 className="ls-serif text-lg font-bold text-[var(--ls-ink)]">
+                Accessibility Settings
+              </h2>
+            </div>
+            <AccessibilitySettingsPanel idPrefix="citizen-settings-a11y" />
+          </section>
+        </div>
 
         <ConsentPreferencesPanel />
       </div>
-    </WorkspaceShell>
+    </main>
   )
 }
 

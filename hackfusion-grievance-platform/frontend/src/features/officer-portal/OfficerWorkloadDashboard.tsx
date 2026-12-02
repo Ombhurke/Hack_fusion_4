@@ -1,14 +1,15 @@
 import React, { useCallback, useEffect, useId, useState } from 'react'
 import { AccessibilityProvider } from '../../accessibility/AccessibilityContext'
-import { CitizenAuthPanel } from '../../components/CitizenAuthPanel'
+import { CitizenLoginPage } from '../public/AuthPages'
 import { WorkspaceShell } from '../../components/WorkspaceShell'
 import { LocaleProvider } from '../../i18n/LocaleContext'
 import { getOfficerNavItems } from './officerNav'
+import { OfficerContentSkeleton, OfficerShellSkeleton } from './OfficerSkeleton'
 import { translateCanonicalStatus, translatePriorityLevel } from '../../i18n/i18n'
 import { useLocale } from '../../i18n/localeContextState'
 import {
   processAuthCallbackAndRestoreSession,
-  signOutCitizenSession,
+  signOutAndRedirectToLogin,
   subscribeCitizenAuthState,
   type AuthActionError,
   type CitizenAuthSession,
@@ -40,7 +41,7 @@ export const OfficerWorkloadDashboardContent: React.FC = () => {
 
   const [authSession, setAuthSession] = useState<CitizenAuthSession | null>(null)
   const [authChecking, setAuthChecking] = useState<boolean>(true)
-  const [authCallbackError, setAuthCallbackError] = useState<AuthActionError | null>(null)
+  const [, setAuthCallbackError] = useState<AuthActionError | null>(null)
 
   const [filters, setFilters] = useState<OfficerWorkloadFilters>(INITIAL_WORKLOAD_FILTERS)
   const [data, setData] = useState<OfficerWorkloadResponse | null>(null)
@@ -116,11 +117,7 @@ export const OfficerWorkloadDashboardContent: React.FC = () => {
 
   if (authChecking) {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-[var(--ls-surface-paper)] px-4">
-        <p role="status" className="text-sm text-[var(--ls-muted)]">
-          {t('officerWorkload.loading')}
-        </p>
-      </div>
+      <OfficerShellSkeleton label={t('officerWorkload.loading')} activePath="/officer/workload" />
     )
   }
 
@@ -130,11 +127,7 @@ export const OfficerWorkloadDashboardContent: React.FC = () => {
         <div className="mx-auto max-w-md px-4 pt-6 text-center text-xs text-[var(--ls-muted)]">
           {t('officerQueue.authNotice')}
         </div>
-        <CitizenAuthPanel
-          isVerifyingCallback={false}
-          callbackError={authCallbackError}
-          onClearAuthFeedback={() => setAuthCallbackError(null)}
-        />
+        <CitizenLoginPage initialMode="officer" />
       </div>
     )
   }
@@ -152,7 +145,7 @@ export const OfficerWorkloadDashboardContent: React.FC = () => {
       title={t('officerWorkload.heading')}
       navItems={getOfficerNavItems('/officer/workload')}
       userLabel={authSession.email}
-      onSignOut={() => void signOutCitizenSession()}
+      onSignOut={() => void signOutAndRedirectToLogin()}
       helpHref="/help"
     >
       <div className="space-y-6">
@@ -402,13 +395,7 @@ export const OfficerWorkloadDashboardContent: React.FC = () => {
             ) : null}
 
             {isLoading ? (
-              <div
-                role="status"
-                aria-live="polite"
-                className="rounded-lg border border-[var(--ls-border)] bg-white p-6 text-sm text-[var(--ls-muted)] shadow-xs"
-              >
-                {t('officerWorkload.loading')}
-              </div>
+              <OfficerContentSkeleton label={t('officerWorkload.loading')} />
             ) : null}
 
             {!isLoading && data ? (

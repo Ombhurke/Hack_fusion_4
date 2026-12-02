@@ -1,14 +1,16 @@
 import React, { useCallback, useEffect, useId, useMemo, useState } from 'react'
 import { AccessibilityProvider } from '../../accessibility/AccessibilityContext'
-import { CitizenAuthPanel } from '../../components/CitizenAuthPanel'
+import { CitizenLoginPage } from '../public/AuthPages'
 import { WorkspaceShell } from '../../components/WorkspaceShell'
+import { useAutoRefresh } from '../../hooks/useAutoRefresh'
 import { getOfficerNavItems } from './officerNav'
+import { OfficerShellSkeleton } from './OfficerSkeleton'
 import { LocaleProvider } from '../../i18n/LocaleContext'
 import { translateCanonicalStatus, translatePriorityLevel } from '../../i18n/i18n'
 import { useLocale } from '../../i18n/localeContextState'
 import {
   processAuthCallbackAndRestoreSession,
-  signOutCitizenSession,
+  signOutAndRedirectToLogin,
   subscribeCitizenAuthState,
   type AuthActionError,
   type CitizenAuthSession,
@@ -80,7 +82,7 @@ export const OfficerWorkQueueContent: React.FC<OfficerWorkQueueContentProps> = (
   const viewMode: OfficerQueueViewMode = initialViewMode
   const [authSession, setAuthSession] = useState<CitizenAuthSession | null>(null)
   const [authChecking, setAuthChecking] = useState<boolean>(true)
-  const [authCallbackError, setAuthCallbackError] = useState<AuthActionError | null>(null)
+  const [, setAuthCallbackError] = useState<AuthActionError | null>(null)
 
   const [filters, setFilters] = useState<OfficerQueueFilters>(() =>
     buildInitialFilters(initialViewMode),
@@ -122,26 +124,35 @@ export const OfficerWorkQueueContent: React.FC<OfficerWorkQueueContentProps> = (
     }
   }, [])
 
-  const loadQueue = useCallback(async () => {
-    setIsLoading(true)
-    setLoadError(null)
-    setAccessDenied(false)
-    try {
-      const response = await fetchOfficerWorkQueue(filters)
-      setQueueData(response)
-    } catch (err) {
-      if (err instanceof LokSunoApiError && err.status === 403) {
-        setAccessDenied(true)
-        setQueueData(null)
-      } else if (err instanceof LokSunoApiError && err.message) {
-        setLoadError(err.message)
-      } else {
-        setLoadError(t('officerQueue.loadError'))
+  const loadQueue = useCallback(
+    async (silent = false) => {
+      if (!silent) {
+        setIsLoading(true)
+        setLoadError(null)
+        setAccessDenied(false)
       }
-    } finally {
-      setIsLoading(false)
-    }
-  }, [filters, t])
+      try {
+        const response = await fetchOfficerWorkQueue(filters)
+        setQueueData(response)
+      } catch (err) {
+        if (!silent) {
+          if (err instanceof LokSunoApiError && err.status === 403) {
+            setAccessDenied(true)
+            setQueueData(null)
+          } else if (err instanceof LokSunoApiError && err.message) {
+            setLoadError(err.message)
+          } else {
+            setLoadError(t('officerQueue.loadError'))
+          }
+        }
+      } finally {
+        if (!silent) {
+          setIsLoading(false)
+        }
+      }
+    },
+    [filters, t],
+  )
 
   useEffect(() => {
     if (!authSession?.isAuthenticated) return
@@ -150,6 +161,12 @@ export const OfficerWorkQueueContent: React.FC<OfficerWorkQueueContentProps> = (
     }, 0)
     return () => window.clearTimeout(timer)
   }, [authSession?.isAuthenticated, authSession?.userId, loadQueue])
+
+  useAutoRefresh(
+    () => loadQueue(true),
+    Boolean(authSession?.isAuthenticated && !accessDenied),
+    10000,
+  )
 
   const uniqueCategories = useMemo(() => {
     const items = queueData?.filter_options.categories ?? []
@@ -200,13 +217,7 @@ export const OfficerWorkQueueContent: React.FC<OfficerWorkQueueContentProps> = (
   }
 
   if (authChecking) {
-    return (
-      <div className="flex min-h-screen items-center justify-center bg-[var(--ls-surface-paper)] px-4">
-        <p role="status" className="text-sm text-[var(--ls-muted)]">
-          {t('officerQueue.loading')}
-        </p>
-      </div>
-    )
+    return <OfficerShellSkeleton label={t('officerQueue.loading')} activePath="/officer" />
   }
 
   if (!authSession?.isAuthenticated) {
@@ -215,11 +226,7 @@ export const OfficerWorkQueueContent: React.FC<OfficerWorkQueueContentProps> = (
         <div className="mx-auto max-w-md px-4 pt-6 text-center text-xs text-[var(--ls-muted)]">
           {t('officerQueue.authNotice')}
         </div>
-        <CitizenAuthPanel
-          isVerifyingCallback={false}
-          callbackError={authCallbackError}
-          onClearAuthFeedback={() => setAuthCallbackError(null)}
-        />
+        <CitizenLoginPage initialMode="officer" />
       </div>
     )
   }
@@ -255,7 +262,7 @@ export const OfficerWorkQueueContent: React.FC<OfficerWorkQueueContentProps> = (
       subtitle={t('officerQueue.subtitle')}
       navItems={getOfficerNavItems(activeNavPath)}
       userLabel={authSession.email}
-      onSignOut={() => void signOutCitizenSession()}
+      onSignOut={() => void signOutAndRedirectToLogin()}
       helpHref="/help"
     >
       <div className="space-y-6">
@@ -620,9 +627,19 @@ export const OfficerWorkQueueContent: React.FC<OfficerWorkQueueContentProps> = (
               <div
                 role="status"
                 aria-live="polite"
-                className="rounded-lg border border-[var(--ls-border)] bg-white p-6 text-sm text-[var(--ls-muted)] shadow-xs"
+                aria-label={t('officerQueue.loading')}
+                className="rounded-lg border border-[#e5e5e5] bg-white p-5 shadow-xs space-y-4 animate-pulse"
               >
-                {t('officerQueue.loading')}
+                {[0, 1, 2, 3].map((row) => (
+                  <div key={row} className="flex items-center justify-between gap-4 border-b border-[#e5e5e5] pb-4 last:border-b-0 last:pb-0">
+                    <div className="space-y-2 flex-1">
+                      <div className="h-4 w-52 rounded bg-[#e5e5e5]" />
+                      <div className="h-3 w-80 max-w-full rounded bg-[#e5e5e5]" />
+                    </div>
+                    <div className="h-6 w-24 rounded-full bg-[#14213d]/15" />
+                  </div>
+                ))}
+                <span className="sr-only">{t('officerQueue.loading')}</span>
               </div>
             ) : null}
 
