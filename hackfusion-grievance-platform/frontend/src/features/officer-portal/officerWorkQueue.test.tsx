@@ -160,6 +160,29 @@ describe('LokSuno O7 Department Work Queue UI', () => {
 
     const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
       const url = typeof input === 'string' ? input : input.toString()
+      if (url.includes('/staff')) {
+        return new Response(JSON.stringify({ staff: [] }), { status: 200 })
+      }
+      if (url.includes('/transitions')) {
+        return new Response(
+          JSON.stringify({
+            current_status: 'ASSIGNED',
+            current_label: 'Assigned',
+            version: 1,
+            allowed_transitions: [],
+          }),
+          { status: 200 },
+        )
+      }
+      if (url.includes('/sla')) {
+        return new Response(JSON.stringify({}), { status: 404 })
+      }
+      if (url.includes('/notes')) {
+        return new Response(JSON.stringify({ notes: [] }), { status: 200 })
+      }
+      if (url.includes('/assignment')) {
+        return new Response(JSON.stringify({ items: [] }), { status: 200 })
+      }
       if (url.includes('offset=20')) {
         return new Response(
           JSON.stringify(
@@ -209,15 +232,22 @@ describe('LokSuno O7 Department Work Queue UI', () => {
       expect(screen.getByText('LS-2026-W021')).toBeInTheDocument()
     })
 
-    // Open case summary preview (respects O2 boundary)
+    // Open integrated case workspace (O2, O3, O5, O11, O12, C8, P4, P5, C2, V10, B06)
     fireEvent.click(screen.getByRole('button', { name: 'Open case' }))
     expect(
-      screen.getByRole('heading', { name: 'Authorized queue case summary' }),
+      screen.getByRole('region', { name: 'Authorized queue case summary' }),
     ).toBeInTheDocument()
     expect(
-      screen.getByText(
-        'Full officer inspection, assignment, and transition actions depend on O2/O3 workflows.',
-      ),
+      screen.getByRole('tab', { name: 'Assignment, Status & SLA (O2/O3/O5/O11)' }),
+    ).toBeInTheDocument()
+    expect(
+      screen.getByRole('tab', { name: 'Internal Notes & Citizen Thread (O12/C8)' }),
+    ).toBeInTheDocument()
+    expect(
+      screen.getByRole('tab', { name: 'Privacy & Evidence Redaction (P4/P5/C2)' }),
+    ).toBeInTheDocument()
+    expect(
+      screen.getByRole('tab', { name: 'Event Replay & AI Copilot (V10/B06)' }),
     ).toBeInTheDocument()
 
     const results = await axe.run(container, {
