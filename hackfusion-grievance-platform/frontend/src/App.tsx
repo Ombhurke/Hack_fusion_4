@@ -7,6 +7,21 @@ const OfficerAiWorkbenchPage = lazy(() =>
     default: m.OfficerAiWorkbenchPage,
   })),
 )
+const OfficerEscalationsReviewPage = lazy(() =>
+  import('./features/officer-portal/OfficerEscalationsReviewPage').then((m) => ({
+    default: m.OfficerEscalationsReviewPage,
+  })),
+)
+const OfficerFieldCapturePage = lazy(() =>
+  import('./features/officer-portal/OfficerFieldCapturePage').then((m) => ({
+    default: m.OfficerFieldCapturePage,
+  })),
+)
+const OfficerGovernanceHubPage = lazy(() =>
+  import('./features/officer-portal/OfficerGovernanceHubPage').then((m) => ({
+    default: m.OfficerGovernanceHubPage,
+  })),
+)
 const AdminDashboardPage = lazy(() =>
   import('./features/admin/AdminDashboardPage').then((m) => ({ default: m.AdminDashboardPage })),
 )
@@ -221,6 +236,12 @@ export function App() {
       let officerView: React.ReactNode = <OfficerWorkQueuePage />
       if (pathname.startsWith('/officer/ai-workbench')) {
         officerView = <OfficerAiWorkbenchPage />
+      } else if (pathname.startsWith('/officer/escalations')) {
+        officerView = <OfficerEscalationsReviewPage />
+      } else if (pathname.startsWith('/officer/field-capture')) {
+        officerView = <OfficerFieldCapturePage />
+      } else if (pathname.startsWith('/officer/governance')) {
+        officerView = <OfficerGovernanceHubPage />
       } else if (pathname.startsWith('/officer/map')) {
         officerView = <OfficerMapPage />
       } else if (pathname.startsWith('/officer/profile')) {
