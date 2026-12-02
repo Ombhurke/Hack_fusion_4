@@ -22,6 +22,9 @@ import type {
   OfficerWorkQueueResponse,
   QueueSortOption,
 } from '../../types/officer'
+import { fetchDepartmentStaff } from '../assignments/api'
+import { BulkAssignmentPanel, type BulkOfficerOption } from '../bulk-assignment'
+import { OfficerCaseWorkspace } from './OfficerCaseWorkspace'
 import { OfficerQueueCard } from './OfficerQueueCard'
 
 const PAGE_LIMIT = 20
@@ -71,7 +74,7 @@ export const OfficerWorkQueueContent: React.FC<OfficerWorkQueueContentProps> = (
   onOpenCase,
   initialViewMode = 'work_queue',
 }) => {
-  const { t, tDynamic, formatDateTime } = useLocale()
+  const { t, tDynamic } = useLocale()
   const baseId = useId()
 
   const viewMode: OfficerQueueViewMode = initialViewMode
@@ -88,6 +91,8 @@ export const OfficerWorkQueueContent: React.FC<OfficerWorkQueueContentProps> = (
   const [accessDenied, setAccessDenied] = useState<boolean>(false)
   const [loadError, setLoadError] = useState<string | null>(null)
   const [selectedCase, setSelectedCase] = useState<OfficerQueueCaseCardItem | null>(null)
+  const [showBulkAssign, setShowBulkAssign] = useState(false)
+  const [bulkOfficers, setBulkOfficers] = useState<BulkOfficerOption[]>([])
 
   useEffect(() => {
     let active = true
@@ -221,6 +226,24 @@ export const OfficerWorkQueueContent: React.FC<OfficerWorkQueueContentProps> = (
 
   const startIndex = queueData && queueData.total_count > 0 ? queueData.offset + 1 : 0
   const endIndex = queueData ? queueData.offset + queueData.items.length : 0
+
+  const handleToggleBulkAssign = () => {
+    const next = !showBulkAssign
+    setShowBulkAssign(next)
+    const firstDept = queueData?.permitted_departments[0]?.department_id
+    if (next && firstDept && bulkOfficers.length === 0) {
+      void fetchDepartmentStaff(firstDept)
+        .then((res) => {
+          setBulkOfficers(
+            res.staff.map((s) => ({
+              userId: s.user_id,
+              label: s.display_name || s.staff_ref || s.role,
+            })),
+          )
+        })
+        .catch(() => setBulkOfficers([]))
+    }
+  }
 
   const activeNavPath = viewMode === 'priority_queue' ? '/officer/priority' : '/officer'
 
@@ -614,6 +637,27 @@ export const OfficerWorkQueueContent: React.FC<OfficerWorkQueueContentProps> = (
 
             {!isLoading && queueData && queueData.items.length > 0 ? (
               <section className="space-y-4">
+                <div className="flex flex-wrap items-center justify-end gap-2">
+                  <button
+                    type="button"
+                    onClick={handleToggleBulkAssign}
+                    className="rounded-md border border-[var(--ls-border)] bg-white px-3 py-1.5 text-xs font-semibold text-[var(--ls-ink)] hover:bg-[var(--ls-surface-paper)]"
+                  >
+                    {showBulkAssign ? 'Hide Bulk Assign (O9)' : 'Bulk Assign Cases (O9)'}
+                  </button>
+                </div>
+
+                {showBulkAssign && (
+                  <BulkAssignmentPanel
+                    candidates={queueData.items.map((c) => ({
+                      id: c.id,
+                      trackingRef: c.tracking_ref,
+                      title: c.title,
+                    }))}
+                    officers={bulkOfficers}
+                    onCompleted={() => void loadQueue()}
+                  />
+                )}
                 {viewMode === 'priority_queue' ? (
                   <div className="space-y-5">
                     {(filters.priority
@@ -715,40 +759,11 @@ export const OfficerWorkQueueContent: React.FC<OfficerWorkQueueContentProps> = (
             ) : null}
 
             {selectedCase ? (
-              <section
-                aria-label={t('officerQueue.casePreviewHeading')}
-                className="rounded-lg border border-[var(--ls-brand-800)]/30 bg-white p-6 shadow-xs"
-              >
-                <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--ls-border)] pb-3">
-                  <div>
-                    <h2 className="text-sm font-semibold text-[var(--ls-ink)]">
-                      {t('officerQueue.casePreviewHeading')}
-                    </h2>
-                    <p translate="no" className="notranslate font-mono text-xs text-[var(--ls-brand-900)]">
-                      {selectedCase.tracking_ref}
-                    </p>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => setSelectedCase(null)}
-                    className="rounded-md border border-[var(--ls-border)] bg-white px-3 py-1.5 text-xs font-medium text-[var(--ls-ink)]"
-                  >
-                    {t('officerQueue.closePreview')}
-                  </button>
-                </div>
-                <p translate="no" className="notranslate mt-3 text-sm font-medium text-[var(--ls-ink)]">
-                  {selectedCase.title}
-                </p>
-                <p translate="no" className="notranslate mt-1 text-xs text-[var(--ls-ink)]">
-                  {selectedCase.public_summary}
-                </p>
-                <p className="mt-2 font-mono text-[11px] text-[var(--ls-muted)]">
-                  {formatDateTime(selectedCase.created_at)}
-                </p>
-                <p className="mt-3 rounded-md border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900">
-                  {t('officerQueue.casePreviewO2Notice')}
-                </p>
-              </section>
+              <OfficerCaseWorkspace
+                item={selectedCase}
+                onClose={() => setSelectedCase(null)}
+                onCaseUpdated={() => void loadQueue()}
+              />
             ) : null}
           </>
         )}
