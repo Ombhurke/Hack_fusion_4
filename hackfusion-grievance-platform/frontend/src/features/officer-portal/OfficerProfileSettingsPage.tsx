@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react'
 import { AccessibilityProvider } from '../../accessibility/AccessibilityContext'
 import { AccessibilitySettingsPanel } from '../../components/AccessibilitySettingsPanel'
 import { LanguageSelector } from '../../components/LanguageSelector'
+import { ProfilePhotoUploader } from '../../components/ProfilePhotoUploader'
 import { ErrorStateCard, LoadingStateCard } from '../../components/SystemStates'
 import { LocaleProvider } from '../../i18n/LocaleContext'
 import { fetchOfficerContext } from '../officer-dashboard/api'
@@ -132,6 +133,12 @@ export const OfficerProfileSettingsPage: React.FC<{ mode?: 'profile' | 'settings
                   </button>
                 </div>
               )}
+
+              <ProfilePhotoUploader
+                initials={(context?.primary_role ?? 'OF').slice(0, 2).toUpperCase()}
+                displayName={context?.primary_role ? `${context.primary_role} Officer` : 'Officer'}
+                onPhotoUpdated={(msg) => setSavedNotice(msg)}
+              />
 
               <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
                 {/* 1. Active Staff Assignments & Live Workload */}

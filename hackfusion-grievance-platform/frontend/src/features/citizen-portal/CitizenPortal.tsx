@@ -640,7 +640,7 @@ const CitizenPortalContent: React.FC<PortalBridgeCallbacks> = ({
       case 'citizen_map':
         return (
           <div className="space-y-4">
-            <div className="border-b border-[var(--ls-border-strong)] pb-4">
+            <div className="rounded-xl border border-[var(--ls-border)] bg-white/95 px-5 py-4 shadow-xs backdrop-blur-sm">
               <p className="text-[11px] font-bold uppercase tracking-wider text-[var(--ls-brand-800)]">
                 LOKSUNO / CITIZEN
               </p>

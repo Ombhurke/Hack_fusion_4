@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react'
 import { getOfficerUserMenuItems } from '../features/officer-portal/officerNav'
+import { getStoredAvatar, subscribeAvatarUpdates } from '../services/avatarStorage'
 import { EmergencyCallButton } from './EmergencyCallButton'
 import { LanguageSelector } from './LanguageSelector'
 import { LokSunoLogo } from './LokSunoLogo'
@@ -74,8 +75,35 @@ export const WorkspaceShell: React.FC<WorkspaceShellProps> = ({
   children,
 }) => {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false)
+  const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false
+    try {
+      return window.localStorage.getItem('loksuno_sidebar_collapsed') === 'true'
+    } catch {
+      return false
+    }
+  })
   const [userMenuOpen, setUserMenuOpen] = useState(false)
+  const [avatarUrl, setAvatarUrl] = useState<string | null>(() => getStoredAvatar())
   const userMenuRef = useRef<HTMLDivElement | null>(null)
+
+  useEffect(() => {
+    return subscribeAvatarUpdates(setAvatarUrl)
+  }, [])
+
+  const toggleDesktopSidebar = () => {
+    setSidebarCollapsed((prev) => {
+      const next = !prev
+      if (typeof window !== 'undefined') {
+        try {
+          window.localStorage.setItem('loksuno_sidebar_collapsed', String(next))
+        } catch {
+          // ignore storage errors
+        }
+      }
+      return next
+    })
+  }
   const effectiveUserMenuItems =
     userMenuItems.length > 0
       ? userMenuItems
@@ -103,19 +131,33 @@ export const WorkspaceShell: React.FC<WorkspaceShellProps> = ({
     }
   }, [userMenuOpen])
 
-  const renderSidebarItem = (item: WorkspaceNavItem, closeDrawer = false) => {
-    const baseCls = `flex w-full items-center justify-between gap-2.5 rounded-md px-3 py-2 text-left text-sm font-medium transition-colors ${
+  const renderSidebarItem = (item: WorkspaceNavItem, closeDrawer = false, collapsed = false) => {
+    const baseCls = `group relative flex w-full items-center rounded-md text-left text-sm font-medium transition-all duration-150 ${
+      collapsed
+        ? 'justify-center px-0 py-2.5 border-l-4'
+        : 'justify-between gap-2.5 px-3 py-2 border-l-4'
+    } ${
       item.active
-        ? 'border-l-4 border-[#fca311] bg-[var(--ls-brand-800)] text-white shadow-xs'
-        : 'text-[var(--ls-ink)] hover:bg-[var(--ls-brand-100)] hover:text-[var(--ls-brand-800)]'
+        ? 'border-[#fca311] bg-[var(--ls-brand-800)] text-white shadow-xs'
+        : `border-transparent text-[var(--ls-ink)] hover:bg-[#14213d]/10 hover:text-[var(--ls-brand-800)] ${
+            collapsed ? '' : 'hover:translate-x-0.5'
+          }`
     }`
     const content = (
       <>
-        <span className="flex min-w-0 items-center gap-2.5">
-          {item.icon ? <span className="shrink-0 opacity-90">{item.icon}</span> : null}
-          <span className="truncate">{item.label}</span>
+        <span className={`flex min-w-0 items-center ${collapsed ? 'justify-center' : 'gap-2.5'}`}>
+          {item.icon ? (
+            <span
+              className={`flex shrink-0 items-center justify-center opacity-90 transition-transform duration-150 group-hover:scale-110 ${
+                collapsed ? '[&>svg]:h-[22px] [&>svg]:w-[22px]' : '[&>svg]:h-5 [&>svg]:w-5'
+              }`}
+            >
+              {item.icon}
+            </span>
+          ) : null}
+          <span className={collapsed ? 'sr-only' : 'truncate'}>{item.label}</span>
         </span>
-        {item.badge !== undefined && (
+        {!collapsed && item.badge !== undefined && (
           <span
             className={`ml-2 rounded-full px-2 py-0.5 text-xs tabular-nums ${
               item.active ? 'bg-white/20 text-white' : 'bg-white text-[var(--ls-ink)] border border-[var(--ls-border)]'
@@ -132,6 +174,7 @@ export const WorkspaceShell: React.FC<WorkspaceShellProps> = ({
         <a
           key={item.id}
           href={item.href}
+          title={collapsed ? item.label : undefined}
           data-support-target={`citizen.nav.${item.id}`}
           aria-current={item.active ? 'page' : undefined}
           onClick={(e) => {
@@ -162,6 +205,7 @@ export const WorkspaceShell: React.FC<WorkspaceShellProps> = ({
       <button
         key={item.id}
         type="button"
+        title={collapsed ? item.label : undefined}
         data-support-target={`citizen.nav.${item.id}`}
         aria-current={item.active ? 'page' : undefined}
         onClick={() => {
@@ -217,8 +261,12 @@ export const WorkspaceShell: React.FC<WorkspaceShellProps> = ({
                   aria-label="User menu"
                   className="inline-flex h-9 items-center gap-2 rounded-md border border-[var(--ls-border)] bg-white px-2.5 text-sm font-medium text-[var(--ls-ink)] shadow-2xs transition hover:border-[#fca311] hover:bg-[var(--ls-brand-50)]"
                 >
-                  <span className="inline-flex h-6 w-6 items-center justify-center rounded-full bg-[var(--ls-brand-800)] text-[11px] font-bold text-white">
-                    {getInitials(userLabel)}
+                  <span className="inline-flex h-6 w-6 shrink-0 items-center justify-center overflow-hidden rounded-full bg-[var(--ls-brand-800)] text-[11px] font-bold text-white">
+                    {avatarUrl ? (
+                      <img src={avatarUrl} alt="" className="h-full w-full object-cover" />
+                    ) : (
+                      getInitials(userLabel)
+                    )}
                   </span>
                   <span className="hidden sm:inline">User</span>
                   <svg viewBox="0 0 20 20" className="h-4 w-4 text-[var(--ls-muted)]" fill="currentColor" aria-hidden="true">
@@ -305,26 +353,57 @@ export const WorkspaceShell: React.FC<WorkspaceShellProps> = ({
       </header>
 
       <div className="flex min-h-[calc(100vh-4.1rem)]">
-        {/* Desktop Sidebar (248px, Public Ledger Paper Rail) */}
+        {/* Desktop Sidebar (Collapsible 248px <-> 72px, Public Ledger Paper Rail) */}
         <aside
           aria-label={workspaceLabel}
-          className="hidden w-62 shrink-0 flex-col justify-between border-r border-[var(--ls-border)] bg-[var(--ls-surface-paper)] px-3 py-5 text-[var(--ls-ink)] lg:flex"
+          className={`hidden shrink-0 flex-col justify-between border-r border-[var(--ls-border)] bg-[var(--ls-surface-paper)] py-5 text-[var(--ls-ink)] transition-all duration-200 lg:flex ${
+            sidebarCollapsed ? 'w-[72px] px-2' : 'w-62 px-3'
+          }`}
         >
           <div className="space-y-4">
-            <div className="border-b border-[var(--ls-border)] px-3 pb-2.5">
-              <p className="text-[11px] font-bold uppercase tracking-widest text-[var(--ls-ink)]">
-                {workspaceLabel}
-              </p>
-              <p className="mt-0.5 text-[11px] text-[var(--ls-muted)]">
-                {'Nanded Municipal Corporation'}
-              </p>
+            <div
+              className={`flex items-start border-b border-[var(--ls-border)] pb-2.5 ${
+                sidebarCollapsed ? 'justify-center px-1' : 'justify-between gap-2 px-3'
+              }`}
+            >
+              {!sidebarCollapsed && (
+                <div className="min-w-0">
+                  <p className="truncate text-[11px] font-bold uppercase tracking-widest text-[var(--ls-ink)]">
+                    {workspaceLabel}
+                  </p>
+                  <p className="mt-0.5 truncate text-[11px] text-[var(--ls-muted)]">
+                    {'Nanded Municipal Corporation'}
+                  </p>
+                </div>
+              )}
+              <button
+                type="button"
+                onClick={toggleDesktopSidebar}
+                aria-label={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+                aria-expanded={!sidebarCollapsed}
+                title={sidebarCollapsed ? 'Open sidebar' : 'Close sidebar'}
+                className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-[var(--ls-border)] bg-white text-[var(--ls-ink)] shadow-2xs transition-all duration-150 hover:bg-[#14213d] hover:text-white"
+              >
+                <svg
+                  viewBox="0 0 24 24"
+                  className={`h-4 w-4 transition-transform duration-200 ${sidebarCollapsed ? 'rotate-180' : ''}`}
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth={2}
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  aria-hidden="true"
+                >
+                  <polyline points="15 18 9 12 15 6" />
+                </svg>
+              </button>
             </div>
             <nav aria-label={navAriaLabel ?? workspaceLabel} className="space-y-1">
-              {navItems.map((item) => renderSidebarItem(item))}
+              {navItems.map((item) => renderSidebarItem(item, false, sidebarCollapsed))}
             </nav>
             {extraNavItems.length > 0 && (
               <div className="space-y-1 border-t border-[var(--ls-border)] pt-3">
-                {extraNavItems.map((item) => renderSidebarItem(item))}
+                {extraNavItems.map((item) => renderSidebarItem(item, false, sidebarCollapsed))}
               </div>
             )}
           </div>
@@ -332,14 +411,28 @@ export const WorkspaceShell: React.FC<WorkspaceShellProps> = ({
           <div className="space-y-1.5 border-t border-[var(--ls-border)] pt-4">
             <a
               href={helpHref}
-              className="flex w-full items-center gap-2.5 rounded-md px-3 py-2 text-sm font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-brand-100)] hover:text-[var(--ls-brand-800)]"
+              title={sidebarCollapsed ? helpLabel : undefined}
+              className={`group flex w-full items-center rounded-md border-l-4 border-transparent text-sm font-medium text-[var(--ls-ink)] transition-all duration-150 hover:bg-[#14213d]/10 hover:text-[var(--ls-brand-800)] ${
+                sidebarCollapsed ? 'justify-center px-0 py-2.5' : 'gap-2.5 px-3 py-2 hover:translate-x-0.5'
+              }`}
             >
-              <svg viewBox="0 0 24 24" className="h-[18px] w-[18px] shrink-0" fill="none" stroke="currentColor" strokeWidth={1.75} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <svg
+                viewBox="0 0 24 24"
+                className={`shrink-0 transition-transform duration-150 group-hover:scale-110 ${
+                  sidebarCollapsed ? 'h-[22px] w-[22px]' : 'h-5 w-5'
+                }`}
+                fill="none"
+                stroke="currentColor"
+                strokeWidth={1.75}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                aria-hidden="true"
+              >
                 <circle cx="12" cy="12" r="9" />
                 <path d="M9.1 9a3 3 0 0 1 5.8 1c0 2-3 3-3 3" />
                 <line x1="12" y1="17" x2="12.01" y2="17" />
               </svg>
-              <span>{helpLabel}</span>
+              <span className={sidebarCollapsed ? 'sr-only' : ''}>{helpLabel}</span>
             </a>
           </div>
         </aside>
@@ -406,13 +499,13 @@ export const WorkspaceShell: React.FC<WorkspaceShellProps> = ({
           ref={mainRef}
           id="main-content"
           tabIndex={-1}
-          className="min-w-0 flex-1 px-4 py-6 pb-24 focus:outline-none sm:px-6 lg:px-8 lg:pb-10"
+          className="ls-workspace-pattern-bg min-w-0 flex-1 px-4 py-6 pb-24 focus:outline-none sm:px-6 lg:px-8 lg:pb-10"
         >
           <div className="mx-auto max-w-[1360px] space-y-6">
             {bannerContent}
 
             {(breadcrumb || title || headerAction) && (
-              <div className="flex flex-wrap items-start justify-between gap-4 border-b border-[var(--ls-border-strong)] pb-4">
+              <div className="flex flex-wrap items-start justify-between gap-4 rounded-xl border border-[var(--ls-border)] bg-white/95 px-5 py-4 shadow-xs backdrop-blur-sm">
                 <div className="min-w-0">
                   {breadcrumb && (
                     <p className="text-[11px] font-bold uppercase tracking-wider text-[var(--ls-brand-800)]">

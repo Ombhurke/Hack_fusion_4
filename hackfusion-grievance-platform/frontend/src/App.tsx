@@ -226,7 +226,7 @@ const RouteLoadingFallback = () => {
             )}
           </div>
         </aside>
-        <main className="min-w-0 flex-1 px-4 py-6 sm:px-6 lg:px-8">
+        <main className="ls-workspace-pattern-bg min-w-0 flex-1 px-4 py-6 sm:px-6 lg:px-8">
           <div className="mx-auto max-w-[1360px] space-y-6 animate-pulse">
             <div className="h-24 rounded-xl border border-[#e5e5e5] bg-white p-6 space-y-3">
               <div className="h-3 w-28 rounded bg-[#e5e5e5]" />

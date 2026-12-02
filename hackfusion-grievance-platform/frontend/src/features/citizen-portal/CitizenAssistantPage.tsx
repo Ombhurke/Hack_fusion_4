@@ -1,6 +1,5 @@
 import React, { useEffect, useId, useState } from 'react'
 import { AccessibilityProvider } from '../../accessibility/AccessibilityContext'
-import { EmergencyCallButton } from '../../components/EmergencyCallButton'
 import { HumanSupportQueueCard } from '../../components/SystemStates'
 import { WorkspaceShell } from '../../components/WorkspaceShell'
 import { LocaleProvider } from '../../i18n/LocaleContext'
@@ -242,7 +241,7 @@ const CitizenAssistantContent: React.FC<{ initialVoiceMode?: boolean; embedded?:
   const body = (
     <div className="space-y-5">
       {embedded && (
-        <div className="flex flex-wrap items-start justify-between gap-4 border-b border-[var(--ls-border-strong)] pb-4">
+        <div className="flex flex-wrap items-start justify-between gap-4 rounded-xl border border-[var(--ls-border)] bg-white/95 px-5 py-4 shadow-xs backdrop-blur-sm">
           <div className="min-w-0">
             <p className="text-[11px] font-bold uppercase tracking-wider text-[var(--ls-brand-800)]">
               LOKSUNO / CITIZEN
@@ -451,18 +450,6 @@ const CitizenAssistantContent: React.FC<{ initialVoiceMode?: boolean; embedded?:
             )}
           </section>
         )}
-
-        <section className="flex flex-wrap items-center justify-between gap-4 rounded-lg border border-[var(--ls-brand-800)]/40 bg-[#FDECEC]/45 p-5">
-          <div className="space-y-1">
-            <h2 className="ls-serif text-lg font-bold text-[var(--ls-brand-800)]">
-              {t('assistant.emergencyHeading')}
-            </h2>
-            <p className="text-xs text-[var(--ls-ink)]">
-              For life-threatening situations or urgent public safety threats, call 112 directly.
-            </p>
-          </div>
-          <EmergencyCallButton variant="solid" />
-        </section>
       </div>
   )
 

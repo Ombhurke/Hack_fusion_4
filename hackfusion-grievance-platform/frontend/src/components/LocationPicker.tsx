@@ -98,12 +98,12 @@ export const LocationPicker = forwardRef<HTMLButtonElement, LocationPickerProps>
     }
 
     return (
-      <fieldset className="rounded-lg border border-[var(--ls-border)] bg-[var(--ls-surface-paper)]/70 p-4">
-        <legend className="px-1 text-sm font-medium text-[var(--ls-ink)]">
+      <fieldset className="rounded-lg border border-[var(--ls-border)] bg-[var(--ls-surface-paper)]/70 p-4 sm:p-5">
+        <legend className="float-left mb-1.5 w-full text-sm font-semibold text-[var(--ls-ink)]">
           {t('newGrievance.locationSectionHeading')}
         </legend>
 
-        <p className="mt-1 text-xs leading-relaxed text-[var(--ls-muted)]">
+        <p className="clear-both text-xs leading-relaxed text-[var(--ls-muted)]">
           {t('newGrievance.locationSectionIntro')}
         </p>
 

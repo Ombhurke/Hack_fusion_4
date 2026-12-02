@@ -81,7 +81,7 @@ export function OfficerShellSkeleton({
             </nav>
           </div>
         </aside>
-        <main className="min-w-0 flex-1 px-4 py-6 sm:px-6 lg:px-8">
+        <main className="ls-workspace-pattern-bg min-w-0 flex-1 px-4 py-6 sm:px-6 lg:px-8">
           <div className="mx-auto max-w-[1360px]">
             <OfficerContentSkeleton label={label} />
           </div>

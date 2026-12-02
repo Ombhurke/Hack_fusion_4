@@ -70,7 +70,7 @@ export const MyGrievancesScreen: React.FC<MyGrievancesScreenProps> = ({
 
   return (
     <div className="space-y-5">
-      <div className="flex flex-wrap items-center justify-between gap-4 border-b border-[var(--ls-border-strong)] pb-4">
+      <div className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-[var(--ls-border)] bg-white/95 px-5 py-4 shadow-xs backdrop-blur-sm">
         <div>
           <h1 className="ls-serif text-3xl font-bold text-[var(--ls-ink)]">
             {t('myGrievances.title')}
