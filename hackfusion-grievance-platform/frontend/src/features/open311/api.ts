@@ -17,7 +17,7 @@ async function authHeaders(): Promise<HeadersInit> {
 }
 
 export async function fetchOpen311Services(): Promise<Open311ServiceItem[]> {
-  const res = await fetch(`${API_BASE_URL}/open311/services.json`)
+  const res = await fetch(`${API_BASE_URL}/api/v1/open311/services.json`)
   if (!res.ok) {
     throw new Error(`Failed to fetch Open311 services: ${res.statusText}`)
   }
@@ -28,7 +28,7 @@ export async function createOpen311Request(
   payload: Open311CreateRequest,
 ): Promise<Open311CreatedResponse[]> {
   const headers = await authHeaders()
-  const res = await fetch(`${API_BASE_URL}/open311/requests.json`, {
+  const res = await fetch(`${API_BASE_URL}/api/v1/open311/requests.json`, {
     method: 'POST',
     headers,
     body: JSON.stringify(payload),
@@ -43,7 +43,9 @@ export async function createOpen311Request(
 export async function fetchOpen311RequestStatus(
   serviceRequestId: string,
 ): Promise<Open311RequestStatusResponse[]> {
-  const res = await fetch(`${API_BASE_URL}/open311/requests/${encodeURIComponent(serviceRequestId)}.json`)
+  const res = await fetch(
+    `${API_BASE_URL}/api/v1/open311/requests/${encodeURIComponent(serviceRequestId)}.json`,
+  )
   if (!res.ok) {
     const errorText = await res.text()
     throw new Error(`Open311 status query failed (${res.status}): ${errorText}`)

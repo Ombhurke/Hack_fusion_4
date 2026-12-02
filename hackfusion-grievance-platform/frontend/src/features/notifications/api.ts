@@ -7,16 +7,9 @@ import type {
   SuppressionResponse,
 } from './types'
 
-const API_BASE = '/api/v1'
+import { API_V1_BASE, featureAuthFetch as authFetch } from '../sharedAuthFetch'
 
-async function authFetch(url: string, options: RequestInit = {}): Promise<Response> {
-  const token = localStorage.getItem('loksuno_token') ?? ''
-  const headers = new Headers(options.headers || {})
-  if (token) {
-    headers.set('Authorization', `Bearer ${token}`)
-  }
-  return fetch(url, { ...options, headers })
-}
+const API_BASE = API_V1_BASE
 
 export async function fetchOutboxList(): Promise<OutboxListResponse> {
   const res = await authFetch(`${API_BASE}/notifications/outbox`)
