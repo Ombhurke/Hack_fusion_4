@@ -1,13 +1,14 @@
 import React, { useCallback, useEffect, useId, useMemo, useState } from 'react'
 import { AccessibilityProvider } from '../../accessibility/AccessibilityContext'
-import { CitizenAuthPanel } from '../../components/CitizenAuthPanel'
+import { CitizenLoginPage } from '../public/AuthPages'
 import { WorkspaceShell } from '../../components/WorkspaceShell'
 import { LocaleProvider } from '../../i18n/LocaleContext'
 import { getOfficerNavItems } from './officerNav'
+import { OfficerContentSkeleton, OfficerShellSkeleton } from './OfficerSkeleton'
 import { useLocale } from '../../i18n/localeContextState'
 import {
   processAuthCallbackAndRestoreSession,
-  signOutCitizenSession,
+  signOutAndRedirectToLogin,
   subscribeCitizenAuthState,
   type AuthActionError,
   type CitizenAuthSession,
@@ -92,7 +93,7 @@ export const DepartmentPerformanceDashboardContent: React.FC = () => {
 
   const [authSession, setAuthSession] = useState<CitizenAuthSession | null>(null)
   const [authChecking, setAuthChecking] = useState<boolean>(true)
-  const [authCallbackError, setAuthCallbackError] = useState<AuthActionError | null>(null)
+  const [, setAuthCallbackError] = useState<AuthActionError | null>(null)
 
   const [formFilters, setFormFilters] = useState<FilterFormState>(INITIAL_FORM)
   const [selectedMetric, setSelectedMetric] = useState<PerformanceMetricId>('resolution_rate_pct')
@@ -201,11 +202,10 @@ export const DepartmentPerformanceDashboardContent: React.FC = () => {
 
   if (authChecking) {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-[var(--ls-surface-paper)] px-4">
-        <p role="status" className="text-sm text-[var(--ls-muted)]">
-          {t('officerPerformance.loading')}
-        </p>
-      </div>
+      <OfficerShellSkeleton
+        label={t('officerPerformance.loading')}
+        activePath="/officer/performance"
+      />
     )
   }
 
@@ -215,11 +215,7 @@ export const DepartmentPerformanceDashboardContent: React.FC = () => {
         <div className="mx-auto max-w-md px-4 pt-6 text-center text-xs text-[var(--ls-muted)]">
           {t('officerQueue.authNotice')}
         </div>
-        <CitizenAuthPanel
-          isVerifyingCallback={false}
-          callbackError={authCallbackError}
-          onClearAuthFeedback={() => setAuthCallbackError(null)}
-        />
+        <CitizenLoginPage initialMode="officer" />
       </div>
     )
   }
@@ -247,7 +243,7 @@ export const DepartmentPerformanceDashboardContent: React.FC = () => {
       subtitle={t('officerPerformance.portalSubtitle')}
       navItems={getOfficerNavItems('/officer/performance')}
       userLabel={authSession.email}
-      onSignOut={() => void signOutCitizenSession()}
+      onSignOut={() => void signOutAndRedirectToLogin()}
       helpHref="/help"
     >
       <div className="space-y-6">
@@ -490,11 +486,7 @@ export const DepartmentPerformanceDashboardContent: React.FC = () => {
             ) : null}
 
             {isLoading && !data ? (
-              <section className="rounded-lg border border-[var(--ls-border)] bg-white p-8 text-center">
-                <p role="status" className="text-sm text-[var(--ls-muted)]">
-                  {t('officerPerformance.loading')}
-                </p>
-              </section>
+              <OfficerContentSkeleton label={t('officerPerformance.loading')} />
             ) : data ? (
               <>
                 {/* Summary Cards */}

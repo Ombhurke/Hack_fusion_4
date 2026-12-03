@@ -1,8 +1,9 @@
 import React, { useEffect, useState } from 'react'
-import { CitizenAuthPanel } from '../../components/CitizenAuthPanel'
+import { CitizenLoginPage } from '../public/AuthPages'
+import { OfficerShellSkeleton } from './OfficerSkeleton'
 import {
   processAuthCallbackAndRestoreSession,
-  signOutCitizenSession,
+  signOutAndRedirectToLogin,
   subscribeCitizenAuthState,
   type AuthActionError,
 } from '../../services/authService'
@@ -17,7 +18,7 @@ type GuardState = 'checking' | 'authorized' | 'unauthenticated' | 'forbidden'
  */
 export const OfficerRouteGuard: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [guardState, setGuardState] = useState<GuardState>('checking')
-  const [authCallbackError, setAuthCallbackError] = useState<AuthActionError | null>(null)
+  const [, setAuthCallbackError] = useState<AuthActionError | null>(null)
 
   useEffect(() => {
     let active = true
@@ -61,13 +62,7 @@ export const OfficerRouteGuard: React.FC<{ children: React.ReactNode }> = ({ chi
   }, [])
 
   if (guardState === 'checking') {
-    return (
-      <div className="flex min-h-screen items-center justify-center bg-[var(--ls-canvas)] px-4">
-        <p role="status" className="text-sm text-[var(--ls-muted)]">
-          Verifying officer access...
-        </p>
-      </div>
-    )
+    return <OfficerShellSkeleton label="Verifying officer access..." />
   }
 
   if (guardState === 'unauthenticated') {
@@ -76,11 +71,7 @@ export const OfficerRouteGuard: React.FC<{ children: React.ReactNode }> = ({ chi
         <div className="mx-auto max-w-md px-4 pt-6 text-center text-xs text-[var(--ls-muted)]">
           Officer sign-in required to access the Municipal Officer Portal.
         </div>
-        <CitizenAuthPanel
-          isVerifyingCallback={false}
-          callbackError={authCallbackError}
-          onClearAuthFeedback={() => setAuthCallbackError(null)}
-        />
+        <CitizenLoginPage initialMode="officer" />
       </div>
     )
   }
@@ -108,7 +99,7 @@ export const OfficerRouteGuard: React.FC<{ children: React.ReactNode }> = ({ chi
             </a>
             <button
               type="button"
-              onClick={() => void signOutCitizenSession()}
+              onClick={() => void signOutAndRedirectToLogin()}
               className="rounded-md bg-[var(--ls-brand-800)] px-4 py-2 text-sm font-semibold text-white hover:bg-[var(--ls-brand-700)]"
             >
               Sign Out

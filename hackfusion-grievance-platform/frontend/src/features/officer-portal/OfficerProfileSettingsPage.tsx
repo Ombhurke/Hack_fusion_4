@@ -2,13 +2,11 @@ import React, { useEffect, useState } from 'react'
 import { AccessibilityProvider } from '../../accessibility/AccessibilityContext'
 import { AccessibilitySettingsPanel } from '../../components/AccessibilitySettingsPanel'
 import { LanguageSelector } from '../../components/LanguageSelector'
+import { ProfilePhotoUploader } from '../../components/ProfilePhotoUploader'
 import { ErrorStateCard, LoadingStateCard } from '../../components/SystemStates'
-import { WorkspaceShell } from '../../components/WorkspaceShell'
 import { LocaleProvider } from '../../i18n/LocaleContext'
-import { signOutCitizenSession } from '../../services/authService'
 import { fetchOfficerContext } from '../officer-dashboard/api'
 import type { OfficerContextResponse } from '../officer-dashboard/types'
-import { getOfficerNavItems } from './officerNav'
 
 interface OfficerWorkspacePrefs {
   defaultQueue: 'work_queue' | 'priority_queue'
@@ -83,29 +81,42 @@ export const OfficerProfileSettingsPage: React.FC<{ mode?: 'profile' | 'settings
     setSavedNotice('Workspace preferences saved on this device.')
   }
 
-  const activePath = mode === 'settings' ? '/officer/settings' : '/officer/profile'
   const isOnline = typeof navigator !== 'undefined' ? navigator.onLine : true
 
   return (
     <AccessibilityProvider>
       <LocaleProvider>
-        <WorkspaceShell
-          workspaceLabel="OFFICER WORKSPACE"
-          breadcrumb="LOKSUNO / OFFICER"
-          title={mode === 'settings' ? 'Officer Settings' : 'Officer Profile'}
-          subtitle="Manage your queue preferences, SLA alerts, language, accessibility, and review active department assignments."
-          navItems={getOfficerNavItems(activePath)}
-          onSignOut={() => void signOutCitizenSession()}
-          helpHref="/help"
-        >
-          {loading ? (
-            <LoadingStateCard title="Loading officer profile" />
-          ) : errorCode ? (
-            <ErrorStateCard
-              code={errorCode}
-              primaryAction={{ label: 'Back to Officer Queue', href: '/officer' }}
-            />
-          ) : (
+        <main id="main-content" className="min-h-screen bg-[#f5f5f5] px-4 py-8 sm:px-8 lg:px-12">
+          <div className="mx-auto w-full max-w-7xl space-y-6">
+            <div className="flex flex-wrap items-center justify-between gap-4 border-b border-[var(--ls-border-strong)] pb-4">
+              <div>
+                <p className="text-[11px] font-bold uppercase tracking-wider text-[var(--ls-brand-800)]">
+                  LOKSUNO / OFFICER
+                </p>
+                <h1 className="ls-serif mt-0.5 text-3xl font-bold text-[var(--ls-ink)]">
+                  {mode === 'settings' ? 'Officer Settings' : 'Officer Profile'}
+                </h1>
+                <p className="mt-1 text-sm text-[var(--ls-muted)]">
+                  Manage your queue preferences, SLA alerts, language, accessibility, and review active department assignments.
+                </p>
+              </div>
+              <a
+                href="/officer"
+                className="inline-flex shrink-0 items-center gap-2 rounded-md border border-[#e5e5e5] bg-white px-4 py-2 text-sm font-medium text-[#14213d] shadow-2xs transition hover:border-[#fca311] hover:bg-[#fffbeb]"
+              >
+                <span aria-hidden="true">&larr;</span>
+                <span>Back to Work Queue</span>
+              </a>
+            </div>
+
+            {loading ? (
+              <LoadingStateCard title="Loading officer profile" />
+            ) : errorCode ? (
+              <ErrorStateCard
+                code={errorCode}
+                primaryAction={{ label: 'Back to Officer Queue', href: '/officer' }}
+              />
+            ) : (
             <div className="space-y-6">
               {savedNotice && (
                 <div
@@ -122,6 +133,12 @@ export const OfficerProfileSettingsPage: React.FC<{ mode?: 'profile' | 'settings
                   </button>
                 </div>
               )}
+
+              <ProfilePhotoUploader
+                initials={(context?.primary_role ?? 'OF').slice(0, 2).toUpperCase()}
+                displayName={context?.primary_role ? `${context.primary_role} Officer` : 'Officer'}
+                onPhotoUpdated={(msg) => setSavedNotice(msg)}
+              />
 
               <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
                 {/* 1. Active Staff Assignments & Live Workload */}
@@ -321,7 +338,8 @@ export const OfficerProfileSettingsPage: React.FC<{ mode?: 'profile' | 'settings
               </div>
             </div>
           )}
-        </WorkspaceShell>
+          </div>
+        </main>
       </LocaleProvider>
     </AccessibilityProvider>
   )

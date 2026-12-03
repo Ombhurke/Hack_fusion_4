@@ -8,6 +8,8 @@ export type PortalRoute =
   | 'my_grievances'
   | 'grievance_detail'
   | 'profile'
+  | 'assistant'
+  | 'citizen_map'
 
 export type GrievanceFilterGroup =
   | 'all'

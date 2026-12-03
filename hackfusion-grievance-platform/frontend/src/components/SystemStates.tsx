@@ -17,11 +17,17 @@ export const LoadingStateCard: React.FC<{
   <div
     role="status"
     aria-live="polite"
-    className="rounded-xl border border-[var(--ls-border)] bg-[var(--ls-surface)] p-6 text-center shadow-xs sm:p-8"
+    aria-label={title}
+    className="rounded-xl border border-[#e5e5e5] bg-white p-6 shadow-xs sm:p-8 space-y-4 animate-pulse"
   >
-    <div className="mx-auto h-8 w-8 animate-spin rounded-full border-2 border-[var(--ls-brand-100)] border-t-[var(--ls-brand-700)]" />
-    <h2 className="mt-3 text-base font-semibold text-[var(--ls-ink)]">{title}</h2>
-    <p className="mt-1 text-sm text-[var(--ls-muted)]">{description}</p>
+    <div className="h-4 w-40 rounded bg-[#e5e5e5]" />
+    <div className="space-y-2.5">
+      <div className="h-3.5 w-full rounded bg-[#e5e5e5]" />
+      <div className="h-3.5 w-5/6 rounded bg-[#e5e5e5]" />
+      <div className="h-3.5 w-2/3 rounded bg-[#14213d]/15" />
+    </div>
+    <span className="sr-only">{title}</span>
+    <span className="sr-only">{description}</span>
   </div>
 )
 

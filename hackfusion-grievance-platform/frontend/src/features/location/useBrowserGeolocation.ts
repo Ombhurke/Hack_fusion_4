@@ -16,6 +16,12 @@ export interface UseBrowserGeolocationResult {
   cancelConsent: () => void
   confirmConsentAndLocate: () => void
   selectGeocodedLocation: (coords: Coordinates, displayAddress: string) => void
+  applyAgentGpsLocation: (payload: {
+    coords: Coordinates
+    accuracyMetres: number | null
+    capturedAt: string
+    displayAddress?: string | null
+  }) => void
   movePin: (coords: Coordinates) => void
   resetPinToGps: () => void
   confirmPin: () => void
@@ -95,6 +101,33 @@ export function useBrowserGeolocation(): UseBrowserGeolocationResult {
     dispatch({ type: 'SELECT_GEOCODED_LOCATION', coords: normalized, displayAddress })
   }, [])
 
+  const applyAgentGpsLocation = useCallback(
+    (payload: {
+      coords: Coordinates
+      accuracyMetres: number | null
+      capturedAt: string
+      displayAddress?: string | null
+    }) => {
+      const normalized = normalizeCoordinates(payload.coords)
+      if (!normalized) return
+      const accuracyMetres =
+        payload.accuracyMetres !== null &&
+        Number.isFinite(payload.accuracyMetres) &&
+        payload.accuracyMetres >= 0
+          ? Math.round(payload.accuracyMetres * 100) / 100
+          : null
+      dispatch({
+        type: 'APPLY_AGENT_GPS_LOCATION',
+        coords: normalized,
+        accuracyMetres,
+        lowAccuracy: isLowAccuracyReading(accuracyMetres),
+        capturedAt: payload.capturedAt,
+        displayAddress: payload.displayAddress ?? null,
+      })
+    },
+    [],
+  )
+
   const movePin = useCallback((coords: Coordinates) => {
     const normalized = normalizeCoordinates(coords)
     if (!normalized) return
@@ -123,6 +156,7 @@ export function useBrowserGeolocation(): UseBrowserGeolocationResult {
     cancelConsent,
     confirmConsentAndLocate,
     selectGeocodedLocation,
+    applyAgentGpsLocation,
     movePin,
     resetPinToGps,
     confirmPin,

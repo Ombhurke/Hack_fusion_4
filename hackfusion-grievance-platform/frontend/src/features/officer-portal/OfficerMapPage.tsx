@@ -3,7 +3,7 @@ import { AccessibilityProvider } from '../../accessibility/AccessibilityContext'
 import { TemporalGeoViewPanel } from '../../components/TemporalGeoViewPanel'
 import { WorkspaceShell } from '../../components/WorkspaceShell'
 import { LocaleProvider } from '../../i18n/LocaleContext'
-import { signOutCitizenSession } from '../../services/authService'
+import { signOutAndRedirectToLogin } from '../../services/authService'
 import { getOfficerNavItems } from './officerNav'
 
 export const OfficerMapPage: React.FC = () => (
@@ -15,7 +15,7 @@ export const OfficerMapPage: React.FC = () => (
         title="Officer Map Operations"
         subtitle="Inspect authorised temporal and geographic grievance distribution. Unavailable boundaries are never fabricated."
         navItems={getOfficerNavItems('/officer/map')}
-        onSignOut={() => void signOutCitizenSession()}
+        onSignOut={() => void signOutAndRedirectToLogin()}
         helpHref="/help"
       >
         <div className="rounded-lg border border-[var(--ls-border)] bg-[var(--ls-surface)] p-4">

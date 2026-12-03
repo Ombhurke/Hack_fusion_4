@@ -103,17 +103,41 @@ export function getOfficerNavItems(activePath: string): WorkspaceNavItem[] {
       icon: React.createElement(NavIconScorecard),
     },
     {
+      id: 'officer_escalations',
+      label: 'Escalations & Review',
+      href: '/officer/escalations',
+      active: activePath === '/officer/escalations',
+      icon: React.createElement(NavIconPriority),
+    },
+    {
+      id: 'officer_field_capture',
+      label: 'Field Capture',
+      href: '/officer/field-capture',
+      active: activePath === '/officer/field-capture',
+      icon: React.createElement(NavIconMapPin),
+    },
+    {
+      id: 'officer_governance',
+      label: 'Governance & Integrations',
+      href: '/officer/governance',
+      active: activePath === '/officer/governance',
+      icon: React.createElement(NavIconAudit),
+    },
+  ]
+}
+
+export function getOfficerUserMenuItems(): WorkspaceNavItem[] {
+  return [
+    {
       id: 'officer_profile',
       label: 'Profile',
       href: '/officer/profile',
-      active: activePath === '/officer/profile',
       icon: React.createElement(NavIconUser),
     },
     {
       id: 'officer_settings',
       label: 'Settings',
       href: '/officer/settings',
-      active: activePath === '/officer/settings',
       icon: React.createElement(NavIconSettings),
     },
   ]

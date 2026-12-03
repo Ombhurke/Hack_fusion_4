@@ -1,13 +1,14 @@
 import React, { useCallback, useEffect, useState } from 'react'
 import { AccessibilityProvider } from '../../accessibility/AccessibilityContext'
-import { CitizenAuthPanel } from '../../components/CitizenAuthPanel'
+import { CitizenLoginPage } from '../public/AuthPages'
 import { WorkspaceShell } from '../../components/WorkspaceShell'
 import { LocaleProvider } from '../../i18n/LocaleContext'
 import { getOfficerNavItems } from './officerNav'
+import { OfficerContentSkeleton, OfficerShellSkeleton } from './OfficerSkeleton'
 import { useLocale } from '../../i18n/localeContextState'
 import {
   processAuthCallbackAndRestoreSession,
-  signOutCitizenSession,
+  signOutAndRedirectToLogin,
   subscribeCitizenAuthState,
   type AuthActionError,
   type CitizenAuthSession,
@@ -47,7 +48,7 @@ export const OfficerPivotReportPageContent: React.FC = () => {
 
   const [authSession, setAuthSession] = useState<CitizenAuthSession | null>(null)
   const [authChecking, setAuthChecking] = useState<boolean>(true)
-  const [authCallbackError, setAuthCallbackError] = useState<AuthActionError | null>(null)
+  const [, setAuthCallbackError] = useState<AuthActionError | null>(null)
 
   const [filters, setFilters] = useState<PivotFilters>(INITIAL_FILTERS)
   const [report, setReport] = useState<PivotReportResponse | null>(null)
@@ -170,13 +171,7 @@ export const OfficerPivotReportPageContent: React.FC = () => {
   }
 
   if (authChecking) {
-    return (
-      <div className="flex min-h-screen items-center justify-center bg-[var(--ls-surface-paper)] px-4">
-        <p role="status" className="text-sm text-[var(--ls-muted)]">
-          {t('officerPivot.loading')}
-        </p>
-      </div>
-    )
+    return <OfficerShellSkeleton label={t('officerPivot.loading')} activePath="/officer/pivot" />
   }
 
   if (!authSession?.isAuthenticated) {
@@ -185,11 +180,7 @@ export const OfficerPivotReportPageContent: React.FC = () => {
         <div className="mx-auto max-w-md px-4 pt-6 text-center text-xs text-[var(--ls-muted)]">
           {t('officerQueue.authNotice')}
         </div>
-        <CitizenAuthPanel
-          isVerifyingCallback={false}
-          callbackError={authCallbackError}
-          onClearAuthFeedback={() => setAuthCallbackError(null)}
-        />
+        <CitizenLoginPage initialMode="officer" />
       </div>
     )
   }
@@ -202,7 +193,7 @@ export const OfficerPivotReportPageContent: React.FC = () => {
       subtitle={t('officerPivot.portalSubtitle')}
       navItems={getOfficerNavItems('/officer/pivot')}
       userLabel={authSession.email}
-      onSignOut={() => void signOutCitizenSession()}
+      onSignOut={() => void signOutAndRedirectToLogin()}
       helpHref="/help"
     >
       <div className="space-y-6">
@@ -248,9 +239,7 @@ export const OfficerPivotReportPageContent: React.FC = () => {
             ) : null}
 
             {isLoading && !report ? (
-              <p role="status" className="text-sm text-[var(--ls-muted)]">
-                {t('officerPivot.loading')}
-              </p>
+              <OfficerContentSkeleton label={t('officerPivot.loading')} />
             ) : report ? (
               !report.measure_available ? (
                 <section

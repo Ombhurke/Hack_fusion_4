@@ -26,9 +26,32 @@ const FAQ_ITEMS = [
 export const HelpAndSupportPage: React.FC = () => {
   const [openIndex, setOpenIndex] = useState<number>(0)
 
+  const handleBack = () => {
+    if (typeof window === 'undefined') return
+    if (window.history.length > 1) {
+      window.history.back()
+    } else {
+      window.location.assign('/')
+    }
+  }
+
   return (
-    <PublicLayout activePath="/help" showFooterArtwork={true}>
-      <div className="mx-auto max-w-5xl px-4 py-8 sm:px-6 lg:px-8 space-y-8">
+    <main
+      id="main-content"
+      className="min-h-screen w-full bg-[var(--ls-canvas)] px-4 py-8 sm:px-8 lg:px-12"
+    >
+      <div className="mx-auto w-full max-w-7xl space-y-8">
+        <div>
+          <button
+            type="button"
+            onClick={handleBack}
+            className="inline-flex items-center gap-2 rounded-lg border border-[var(--ls-border)] bg-white px-4 py-2 text-sm font-semibold text-[var(--ls-brand-800)] shadow-xs transition hover:bg-[var(--ls-surface-paper)]"
+          >
+            <span aria-hidden="true">&larr;</span>
+            <span>Back</span>
+          </button>
+        </div>
+
         <div className="grid grid-cols-1 gap-6 border-b border-[var(--ls-border-strong)] pb-6 lg:grid-cols-12 lg:items-center">
           <div className="space-y-3 lg:col-span-7">
             <h1 className="ls-serif text-3xl font-bold text-[var(--ls-ink)] sm:text-4xl">
@@ -107,7 +130,7 @@ export const HelpAndSupportPage: React.FC = () => {
           <h2 className="ls-serif text-2xl font-bold text-[var(--ls-ink)]">
             More Help &amp; Information
           </h2>
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
             {[
               { href: '/track', title: 'Track Request', desc: 'Check the status of a submitted grievance using your request ID.' },
               { href: '/services', title: 'Services', desc: 'View all civic services and the types of issues you can report.' },
@@ -132,7 +155,7 @@ export const HelpAndSupportPage: React.FC = () => {
           </div>
         </section>
       </div>
-    </PublicLayout>
+    </main>
   )
 }
 

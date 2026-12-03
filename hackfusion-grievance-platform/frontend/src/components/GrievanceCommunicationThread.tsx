@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useId, useState } from 'react'
+import { useAutoRefresh } from '../hooks/useAutoRefresh'
 import { useLocale } from '../i18n/localeContextState'
 import {
   fetchGrievanceMessages,
@@ -68,17 +69,20 @@ export const GrievanceCommunicationThread: React.FC<GrievanceCommunicationThread
   const [markingMessageId, setMarkingMessageId] = useState<string | null>(null)
 
   const loadPage = useCallback(
-    async (offset: number, append: boolean) => {
-      if (append) {
-        setIsLoadingMore(true)
-      } else {
-        setIsLoading(true)
+    async (offset: number, append: boolean, silent = false) => {
+      if (!silent) {
+        if (append) {
+          setIsLoadingMore(true)
+        } else {
+          setIsLoading(true)
+        }
+        setLoadError(null)
       }
-      setLoadError(null)
 
       try {
+        const limit = !append && silent ? Math.max(PAGE_SIZE, messages.length) : PAGE_SIZE
         const page = await fetchGrievanceMessages(grievanceRefOrId, {
-          limit: PAGE_SIZE,
+          limit,
           offset,
         })
         setTotalCount(page.total_count)
@@ -91,17 +95,21 @@ export const GrievanceCommunicationThread: React.FC<GrievanceCommunicationThread
           return [...prev, ...next]
         })
       } catch (err) {
-        if (err instanceof LokSunoApiError && err.message) {
-          setLoadError(err.message)
-        } else {
-          setLoadError(t('communication.loadError'))
+        if (!silent) {
+          if (err instanceof LokSunoApiError && err.message) {
+            setLoadError(err.message)
+          } else {
+            setLoadError(t('communication.loadError'))
+          }
         }
       } finally {
-        setIsLoading(false)
-        setIsLoadingMore(false)
+        if (!silent) {
+          setIsLoading(false)
+          setIsLoadingMore(false)
+        }
       }
     },
-    [grievanceRefOrId, t],
+    [grievanceRefOrId, messages.length, t],
   )
 
   useEffect(() => {
@@ -113,6 +121,12 @@ export const GrievanceCommunicationThread: React.FC<GrievanceCommunicationThread
     }, 0)
     return () => window.clearTimeout(timer)
   }, [grievanceRefOrId, initialPage, loadPage])
+
+  useAutoRefresh(
+    () => loadPage(0, false, true),
+    Boolean(grievanceRefOrId && !initialPage),
+    10000,
+  )
 
   const resolveSenderName = (item: GrievanceMessageItem): string => {
     if (item.sender_type === 'CITIZEN') {

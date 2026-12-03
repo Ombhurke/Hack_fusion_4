@@ -63,13 +63,6 @@ export const PortalLayout: React.FC<PortalLayoutProps> = ({
           onClick: () => onNavigate('my_grievances'),
           icon: getCitizenPortalIcon('my_grievances'),
         },
-        {
-          id: 'profile',
-          label: t('nav.profile'),
-          active: activeRoute === 'profile',
-          onClick: () => onNavigate('profile'),
-          icon: getCitizenPortalIcon('profile'),
-        },
       ]
     : []
 
@@ -78,14 +71,28 @@ export const PortalLayout: React.FC<PortalLayoutProps> = ({
         {
           id: 'assistant',
           label: 'AI Assistant',
-          href: '/assistant',
+          active: activeRoute === 'assistant',
+          onClick: () => onNavigate('assistant'),
           icon: getCitizenPortalIcon('assistant'),
         },
         {
           id: 'citizen_map',
           label: 'Map View',
-          href: '/citizen/map',
+          active: activeRoute === 'citizen_map',
+          onClick: () => onNavigate('citizen_map'),
           icon: getCitizenPortalIcon('citizen_map'),
+        },
+      ]
+    : []
+
+  const userMenuItems: WorkspaceNavItem[] = showNavigation
+    ? [
+        {
+          id: 'profile',
+          label: t('nav.profile'),
+          active: activeRoute === 'profile',
+          onClick: () => onNavigate('profile'),
+          icon: getCitizenPortalIcon('profile'),
         },
         {
           id: 'settings',
@@ -145,7 +152,7 @@ export const PortalLayout: React.FC<PortalLayoutProps> = ({
       navAriaLabel={showNavigation ? t('nav.ariaLabel') : undefined}
       navItems={navItems}
       extraNavItems={extraNavItems}
-      signOutInNav={showNavigation}
+      userMenuItems={userMenuItems}
       userLabel={userLabel}
       showEmergencyCall={true}
       onSignOut={onSignOut}

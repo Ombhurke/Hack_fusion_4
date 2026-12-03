@@ -70,7 +70,7 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-4 border-b border-[var(--ls-border-strong)] pb-4">
+      <div className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-[var(--ls-border)] bg-white/95 px-5 py-4 shadow-xs backdrop-blur-sm">
         <div>
           <h1 className="ls-serif text-3xl font-bold tracking-tight text-[var(--ls-ink)]">
             {renderWelcomeHeading()}
@@ -170,9 +170,18 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
         ) : null}
 
         {isLoading ? (
-          <p role="status" aria-live="polite" className="px-5 py-8 text-sm text-[var(--ls-muted)]">
-            {t('dashboard.loadingGrievances')}
-          </p>
+          <div role="status" aria-live="polite" aria-label={t('dashboard.loadingGrievances')} className="divide-y divide-[#e5e5e5] p-5 animate-pulse">
+            {[0, 1, 2].map((row) => (
+              <div key={row} className="flex items-center justify-between gap-4 py-3.5 first:pt-0 last:pb-0">
+                <div className="space-y-2 flex-1">
+                  <div className="h-4 w-44 rounded bg-[#e5e5e5]" />
+                  <div className="h-3 w-64 max-w-full rounded bg-[#e5e5e5]" />
+                </div>
+                <div className="h-6 w-20 rounded-full bg-[#fff4dc]" />
+              </div>
+            ))}
+            <span className="sr-only">{t('dashboard.loadingGrievances')}</span>
+          </div>
         ) : recent.length === 0 ? (
           <div className="px-5 py-10 text-center">
             <p className="text-sm font-semibold text-[var(--ls-ink)]">{t('dashboard.emptyTitle')}</p>

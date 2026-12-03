@@ -561,12 +561,19 @@ export async function signOutCitizenSession(): Promise<{ ok: boolean; error?: Au
   inFlightCallbackPromise = null
   if (!auth) return { ok: true }
   try {
-    const { error } = await auth.signOut()
+    const { error } = await auth.signOut({ scope: 'local' })
     if (error) {
       return { ok: false, error: mapFriendlyAuthError(error) }
     }
     return { ok: true }
   } catch (err) {
     return { ok: false, error: mapFriendlyAuthError(err instanceof Error ? err : null) }
+  }
+}
+
+export async function signOutAndRedirectToLogin(redirectPath = '/login'): Promise<void> {
+  await signOutCitizenSession()
+  if (typeof window !== 'undefined') {
+    window.location.assign(redirectPath)
   }
 }

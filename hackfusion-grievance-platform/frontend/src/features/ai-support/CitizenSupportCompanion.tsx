@@ -1,4 +1,30 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react'
+import { getCurrentAccessToken } from '../../services/authService'
+import { fetchCategoryCatalog, fetchJurisdictionCatalog } from '../../services/loksunoApi'
+import type { CategoryMasterItem, JurisdictionItem } from '../../types/citizen'
+import {
+  EVIDENCE_INPUT_ACCEPT,
+  MAX_EVIDENCE_FILES_PER_GRIEVANCE,
+  validateClientEvidenceFile,
+} from '../evidence/evidence-utils'
+import {
+  extractAiDraftFromMessages,
+  extractCitizenIssueText,
+  generateStructuredDraftText,
+  looksLikeCivicProblem,
+  looksLikeDraftOfferReply,
+  matchCategoryFromCatalog,
+  matchJurisdictionFromText,
+  tryAutoDetectCurrentAddress,
+} from './agentDraftEngine'
+import {
+  loadCitizenDraftMemory,
+  publishAgentPrefillDraft,
+  requestCitizenPortalNewGrievance,
+  saveCitizenDraftMemory,
+  type AgentGpsPayload,
+} from './grievanceDraftBridge'
+import { MiniBotLauncher } from './MiniBotLauncher'
 import { clearActiveHighlight, executeDynamicGuideAction } from './dynamicGuideEngine'
 import { resolveCurrentPageMetadata } from './pageContext'
 import { captureSafePageObservation, observeLivePage } from './pageObserver'
@@ -34,7 +60,53 @@ interface ChatEntry {
   grievanceDraft?: PrefilledGrievanceDraft | null
   errorRetryText?: string
   providerLabel?: string
+  canDraftGrievance?: boolean
+  draftPromptKind?: 'taluka' | 'address' | 'photo_choice' | 'upload_photo'
 }
+
+type DraftWizardStep =
+  | 'idle'
+  | 'collecting_issue'
+  | 'asking_taluka'
+  | 'asking_address'
+  | 'asking_photo_choice'
+  | 'uploading_photo'
+
+interface AgentDraftFlowState {
+  step: DraftWizardStep
+  title: string
+  description: string
+  categoryName: string
+  categoryId: string
+  categoryHint?: string
+  departmentHint?: string
+  jurisdictionId: string
+  talukaName: string
+  locality: string
+  gpsLocation: AgentGpsPayload | null
+  stagedFiles: File[]
+  photoError: string | null
+  categories: CategoryMasterItem[]
+  jurisdictions: JurisdictionItem[]
+}
+
+const INITIAL_DRAFT_FLOW: AgentDraftFlowState = {
+  step: 'idle',
+  title: '',
+  description: '',
+  categoryName: '',
+  categoryId: '',
+  jurisdictionId: '',
+  talukaName: '',
+  locality: '',
+  gpsLocation: null,
+  stagedFiles: [],
+  photoError: null,
+  categories: [],
+  jurisdictions: [],
+}
+
+const FALLBACK_TALUKA_OPTIONS = ['Nanded', 'Mudkhed', 'Hadgaon', 'Kinwat', 'Degloor', 'Bhokar']
 
 export interface CitizenSupportCompanionProps {
   authToken?: string | null
@@ -70,7 +142,9 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
   const [activeTicket, setActiveTicket] = useState<HandoffTicketResponse | null>(null)
   const [handoffError, setHandoffError] = useState<string | null>(null)
   const [guidanceState, setGuidanceState] = useState<GuidanceSessionState | null>(null)
+  const [draftFlow, setDraftFlow] = useState<AgentDraftFlowState>(INITIAL_DRAFT_FLOW)
 
+  const draftFileInputRef = useRef<HTMLInputElement | null>(null)
   const mediaRecorderRef = useRef<MediaRecorder | null>(null)
   const chunksRef = useRef<Blob[]>([])
   const voiceHandleRef = useRef<HandsFreeVoiceHandle | null>(null)
@@ -295,13 +369,443 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
     runGuideActionRef.current = runGuideAction
   }, [runGuideAction])
 
-  const handleSend = async (textToSend?: string) => {
+  const finalizeAndFillRaiseGrievance = async (flow: AgentDraftFlowState) => {
+    saveCitizenDraftMemory({
+      ...(flow.jurisdictionId ? { jurisdictionId: flow.jurisdictionId } : {}),
+      ...(flow.talukaName ? { talukaName: flow.talukaName } : {}),
+      ...(flow.locality ? { locality: flow.locality } : {}),
+      ...(flow.gpsLocation?.displayAddress ? { lastAddress: flow.gpsLocation.displayAddress } : {}),
+    })
+
+    await publishAgentPrefillDraft(
+      {
+        createdAt: new Date().toISOString(),
+        source: 'sahayak_agent',
+        title: flow.title,
+        description: flow.description,
+        categoryName: flow.categoryName,
+        categoryId: flow.categoryId,
+        categoryHint: flow.categoryHint,
+        departmentHint: flow.departmentHint,
+        jurisdictionId: flow.jurisdictionId,
+        talukaName: flow.talukaName,
+        locality: flow.locality,
+        confirmedRouting: true,
+        gpsLocation: flow.gpsLocation,
+      },
+      flow.stagedFiles,
+    )
+
+    const photoNote =
+      flow.stagedFiles.length > 0 ? ` and ${flow.stagedFiles.length} photo(s)` : ''
+    setMessages((prev) => [
+      ...prev,
+      {
+        id: nextId('draft-done'),
+        role: 'assistant',
+        content: `I have pre-filled the Raise Grievance form with your title, category, description, Taluka (${flow.talukaName || 'matched'}), address (${flow.locality})${photoNote}. Please review and click Submit Grievance.`,
+      },
+    ])
+    setDraftFlow(INITIAL_DRAFT_FLOW)
+    setIsOpen(false)
+    requestCitizenPortalNewGrievance(onNavigateRoute)
+  }
+
+  const advanceDraftWizard = (nextFlow: AgentDraftFlowState) => {
+    if (!nextFlow.jurisdictionId && !nextFlow.talukaName) {
+      const updated = { ...nextFlow, step: 'asking_taluka' as const }
+      setDraftFlow(updated)
+      setMessages((prev) => [
+        ...prev,
+        {
+          id: nextId('ask-taluka'),
+          role: 'assistant',
+          content: `${nextFlow.locality ? `Address detected: ${nextFlow.locality}. ` : ''}Which Taluka / Jurisdiction does this issue belong to? (I will save this for your future grievances.)`,
+          draftPromptKind: 'taluka',
+        },
+      ])
+      return
+    }
+
+    if (!nextFlow.locality.trim()) {
+      const updated = { ...nextFlow, step: 'asking_address' as const }
+      setDraftFlow(updated)
+      setMessages((prev) => [
+        ...prev,
+        {
+          id: nextId('ask-addr'),
+          role: 'assistant',
+          content:
+            'Your current location is off or unavailable, and I do not have a saved address yet. Please share your street, ward, or landmark address (I will store it for future needs).',
+          draftPromptKind: 'address',
+        },
+      ])
+      return
+    }
+
+    saveCitizenDraftMemory({
+      ...(nextFlow.jurisdictionId ? { jurisdictionId: nextFlow.jurisdictionId } : {}),
+      ...(nextFlow.talukaName ? { talukaName: nextFlow.talukaName } : {}),
+      ...(nextFlow.locality ? { locality: nextFlow.locality } : {}),
+    })
+
+    const updated = { ...nextFlow, step: 'asking_photo_choice' as const }
+    setDraftFlow(updated)
+    setMessages((prev) => [
+      ...prev,
+      {
+        id: nextId('ask-photo'),
+        role: 'assistant',
+        content:
+          `I have prepared all details:\n` +
+          `• Title: ${updated.title}\n` +
+          `• Category: ${updated.categoryName || updated.categoryHint || 'Matched category'}\n` +
+          `• Taluka: ${updated.talukaName}\n` +
+          `• Address: ${updated.locality}\n\n` +
+          `Do you want to upload a photo?`,
+        draftPromptKind: 'photo_choice',
+      },
+    ])
+  }
+
+  const runAutoDraftWithIssue = async (
+    issueOverride?: string,
+    messagesSnapshot?: ChatEntry[],
+  ) => {
+    const activeMessages = messagesSnapshot ?? messages
+    const issueText = (issueOverride ?? extractCitizenIssueText(activeMessages)).trim()
+    if (!issueText) {
+      setDraftFlow({ ...INITIAL_DRAFT_FLOW, step: 'collecting_issue' })
+      setMessages((prev) => [
+        ...prev,
+        {
+          id: nextId('ask-issue'),
+          role: 'assistant',
+          content:
+            'Please briefly describe the civic issue you want to report (for example: fallen electric pole, water leak, or pothole), and I will fill out the Raise Grievance form for you.',
+        },
+      ])
+      return
+    }
+
+    setLoading(true)
+    try {
+      const token = authToken ?? (await getCurrentAccessToken().catch(() => null))
+      const hasToken = Boolean(token)
+
+      const existingAiDraft = extractAiDraftFromMessages(activeMessages)
+      const fetchAiDraftPromise =
+        existingAiDraft.title && existingAiDraft.description
+          ? Promise.resolve<string | null>(null)
+          : ensureSession()
+              .then(({ sid, tok }) =>
+                sendSupportMessage(
+                  sid,
+                  `Draft a formal grievance for this civic issue: "${issueText}". Format strictly with **Title:** <specific title>, **Description:** <detailed 2-3 sentence formal complaint describing safety/impact and urgent action requested>, and **Suggested Department:** <department name>.`,
+                  locale,
+                  pageMeta.context,
+                  authToken,
+                  tok,
+                  captureSafePageObservation(),
+                ),
+              )
+              .then((res) => (res.error ? null : res.reply))
+              .catch(() => null)
+
+      const [categories, jurisdictions, detected, aiDraftReplyText] = await Promise.all([
+        hasToken ? fetchCategoryCatalog().catch(() => []) : Promise.resolve([]),
+        hasToken ? fetchJurisdictionCatalog().catch(() => []) : Promise.resolve([]),
+        tryAutoDetectCurrentAddress(locale, hasToken),
+        fetchAiDraftPromise,
+      ])
+
+      const memory = loadCitizenDraftMemory()
+      const locality =
+        detected.addressText?.trim() ||
+        memory?.locality?.trim() ||
+        ''
+
+      const matchedJurisdiction =
+        matchJurisdictionFromText(
+          `${detected.fullDisplayAddress ?? ''} ${locality} ${issueText}`,
+          jurisdictions,
+        ) ??
+        (memory?.jurisdictionId
+          ? jurisdictions.find((j) => j.id === memory.jurisdictionId) ?? null
+          : null) ??
+        (memory?.talukaName
+          ? matchJurisdictionFromText(memory.talukaName, jurisdictions)
+          : null)
+
+      const resolvedTalukaName =
+        matchedJurisdiction?.name ??
+        (memory?.talukaName?.trim() || '')
+      const resolvedJurisdictionId =
+        matchedJurisdiction?.id ??
+        (memory?.jurisdictionId?.trim() || '')
+
+      const structured = await generateStructuredDraftText({
+        messages: activeMessages,
+        issueOverride: issueText,
+        addressHint: locality || detected.fullDisplayAddress,
+        language: locale,
+        hasAuthToken: hasToken,
+        aiDraftReplyText,
+      })
+
+      const matchedCategory = matchCategoryFromCatalog(issueText, categories, {
+        categoryHint: structured.categoryHint,
+        departmentHint: structured.departmentHint,
+      })
+
+      advanceDraftWizard({
+        step: 'idle',
+        title: structured.title,
+        description: structured.description,
+        categoryName: matchedCategory?.category_name ?? '',
+        categoryId: matchedCategory?.category_id ?? '',
+        categoryHint: structured.categoryHint ?? matchedCategory?.subcategory,
+        departmentHint:
+          structured.departmentHint ?? matchedCategory?.responsible_department_name,
+        jurisdictionId: resolvedJurisdictionId,
+        talukaName: resolvedTalukaName,
+        locality,
+        gpsLocation: detected.gpsLocation ?? null,
+        stagedFiles: [],
+        photoError: null,
+        categories,
+        jurisdictions,
+      })
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  const handleSelectTalukaAnswer = (talukaText: string) => {
+    const clean = talukaText.trim()
+    if (!clean) return
+    const matched = matchJurisdictionFromText(clean, draftFlow.jurisdictions)
+    const jurisdictionId = matched?.id ?? ''
+    const talukaName = matched?.name ?? clean
+    saveCitizenDraftMemory({
+      ...(jurisdictionId ? { jurisdictionId } : {}),
+      talukaName,
+    })
+    setMessages((prev) => [...prev, { id: nextId('u-taluka'), role: 'citizen', content: talukaName }])
+    advanceDraftWizard({
+      ...draftFlow,
+      jurisdictionId,
+      talukaName,
+    })
+  }
+
+  const handleAddressAnswer = (addressText: string) => {
+    const clean = addressText.trim().slice(0, 200)
+    if (clean.length < 2) {
+      setMessages((prev) => [
+        ...prev,
+        {
+          id: nextId('addr-err'),
+          role: 'assistant',
+          content: 'Please enter a valid street, ward, or landmark (at least 2 characters).',
+          draftPromptKind: 'address',
+        },
+      ])
+      return
+    }
+    saveCitizenDraftMemory({ locality: clean })
+    advanceDraftWizard({
+      ...draftFlow,
+      locality: clean,
+    })
+  }
+
+  const handleRetryLocationForAddress = async () => {
+    setLoading(true)
+    try {
+      const token = authToken ?? (await getCurrentAccessToken().catch(() => null))
+      const detected = await tryAutoDetectCurrentAddress(locale, Boolean(token))
+      if (detected.locationOn && (detected.addressText || detected.gpsLocation)) {
+        const autoLocality =
+          detected.addressText ||
+          `${detected.gpsLocation!.latitude.toFixed(5)}, ${detected.gpsLocation!.longitude.toFixed(5)}`
+        saveCitizenDraftMemory({ locality: autoLocality })
+        setMessages((prev) => [
+          ...prev,
+          { id: nextId('u-gps'), role: 'citizen', content: `Detected address: ${autoLocality}` },
+        ])
+        advanceDraftWizard({
+          ...draftFlow,
+          locality: autoLocality,
+          gpsLocation: detected.gpsLocation ?? draftFlow.gpsLocation,
+        })
+      } else {
+        setMessages((prev) => [
+          ...prev,
+          {
+            id: nextId('gps-fail'),
+            role: 'assistant',
+            content:
+              'Location permission is still off or unavailable. Please type your street/ward address below.',
+            draftPromptKind: 'address',
+          },
+        ])
+      }
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  const handlePhotoChoice = async (wantsPhoto: boolean) => {
+    setMessages((prev) => [
+      ...prev,
+      {
+        id: nextId('u-photo'),
+        role: 'citizen',
+        content: wantsPhoto ? 'Yes, upload photo' : 'No, fill form now',
+      },
+    ])
+    if (!wantsPhoto) {
+      await finalizeAndFillRaiseGrievance(draftFlow)
+      return
+    }
+    setDraftFlow((prev) => ({ ...prev, step: 'uploading_photo', photoError: null }))
+    setMessages((prev) => [
+      ...prev,
+      {
+        id: nextId('prompt-upload'),
+        role: 'assistant',
+        content:
+          'Please upload your photo(s) below (JPG, PNG, or WEBP up to 10 MB). When ready, click "Fill Grievance Form".',
+        draftPromptKind: 'upload_photo',
+      },
+    ])
+  }
+
+  const handleDraftPhotoSelected = (event: React.ChangeEvent<HTMLInputElement>) => {
+    const chosen = Array.from(event.target.files ?? [])
+    event.target.value = ''
+    if (chosen.length === 0) return
+
+    setDraftFlow((prev) => {
+      const remaining = Math.max(0, MAX_EVIDENCE_FILES_PER_GRIEVANCE - prev.stagedFiles.length)
+      if (remaining <= 0) {
+        return {
+          ...prev,
+          photoError: `Maximum ${MAX_EVIDENCE_FILES_PER_GRIEVANCE} files allowed per grievance.`,
+        }
+      }
+      const nextFiles = [...prev.stagedFiles]
+      let errMsg: string | null = null
+      for (const file of chosen.slice(0, remaining)) {
+        const errCode = validateClientEvidenceFile(file)
+        if (errCode) {
+          errMsg =
+            errCode === 'fileTooLarge'
+              ? `${file.name} exceeds 10 MB.`
+              : `${file.name} is not a supported JPG/PNG/WEBP/PDF file.`
+          continue
+        }
+        nextFiles.push(file)
+      }
+      return { ...prev, stagedFiles: nextFiles, photoError: errMsg }
+    })
+  }
+
+  const triggerDraftWorkflowFromButton = () => {
+    if (loading) return
+    const entry: ChatEntry = {
+      id: nextId('u-draft'),
+      role: 'citizen',
+      content: 'Draft the grievance for me',
+    }
+    const snapshot = [...messages, entry]
+    setMessages(snapshot)
+    void runAutoDraftWithIssue(undefined, snapshot)
+  }
+
+  const handleSend = async (textToSend?: string, tourHint?: string) => {
     const trimmed = (textToSend ?? input).trim()
     if (!trimmed || loading) return
     if (!textToSend) setInput('')
 
-    const userId = nextId('u')
-    setMessages((prev) => [...prev, { id: userId, role: 'citizen', content: trimmed }])
+    const userEntry: ChatEntry = { id: nextId('u'), role: 'citizen', content: trimmed }
+    const snapshot = [...messages, userEntry]
+    setMessages(snapshot)
+
+    if (draftFlow.step === 'collecting_issue') {
+      await runAutoDraftWithIssue(trimmed, snapshot)
+      return
+    }
+    if (draftFlow.step === 'asking_taluka') {
+      const matched = matchJurisdictionFromText(trimmed, draftFlow.jurisdictions)
+      const jurisdictionId = matched?.id ?? ''
+      const talukaName = matched?.name ?? trimmed
+      saveCitizenDraftMemory({
+        ...(jurisdictionId ? { jurisdictionId } : {}),
+        talukaName,
+      })
+      advanceDraftWizard({ ...draftFlow, jurisdictionId, talukaName })
+      return
+    }
+    if (draftFlow.step === 'asking_address') {
+      handleAddressAnswer(trimmed)
+      return
+    }
+    if (draftFlow.step === 'asking_photo_choice') {
+      if (/\b(yes|yeah|yep|sure|ok|okay|haan|ha|ho|upload|photo|image|pic)\b/i.test(trimmed)) {
+        if (!textToSend) {
+          // Already appended citizen bubble in snapshot; transition straight to upload prompt
+          setDraftFlow((prev) => ({ ...prev, step: 'uploading_photo', photoError: null }))
+          setMessages((prev) => [
+            ...prev,
+            {
+              id: nextId('prompt-upload'),
+              role: 'assistant',
+              content:
+                'Please upload your photo(s) below (JPG, PNG, or WEBP up to 10 MB). When ready, click "Fill Grievance Form".',
+              draftPromptKind: 'upload_photo',
+            },
+          ])
+        } else {
+          await handlePhotoChoice(true)
+        }
+        return
+      }
+      if (/\b(no|nope|nahi|nako|skip|without|fill|proceed)\b/i.test(trimmed)) {
+        await finalizeAndFillRaiseGrievance(draftFlow)
+        return
+      }
+      setMessages((prev) => [
+        ...prev,
+        {
+          id: nextId('clarify-photo'),
+          role: 'assistant',
+          content: 'Would you like to upload a photo? Please reply Yes or No, or use the buttons below.',
+          draftPromptKind: 'photo_choice',
+        },
+      ])
+      return
+    }
+    if (draftFlow.step === 'uploading_photo') {
+      if (/\b(done|fill|submit|ready|finish|skip|proceed)\b/i.test(trimmed)) {
+        await finalizeAndFillRaiseGrievance(draftFlow)
+        return
+      }
+    }
+    if (/^(please )?(draft|fill)( the)? grievance/i.test(trimmed)) {
+      await runAutoDraftWithIssue(undefined, snapshot)
+      return
+    }
+    const lastAssistant = [...messages].reverse().find((m) => m.role === 'assistant')
+    if (
+      lastAssistant?.canDraftGrievance &&
+      /^(yes|yeah|yep|sure|ok|okay|haan|ha|ho|please do|draft it|yes please)\b/i.test(trimmed)
+    ) {
+      await runAutoDraftWithIssue(undefined, snapshot)
+      return
+    }
+
     setLoading(true)
 
     try {
@@ -345,6 +849,20 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
       if (resp.dynamic_guide_action) {
         runGuideAction(resp.dynamic_guide_action, activeSid, activeTok)
       }
+      const detectedTour =
+        resp.guide_instruction?.tour_id ??
+        tourHint ??
+        (resp.intent === 'support.app_navigation' || resp.intent === 'support.submission_guidance'
+          ? pageMeta.quickActions.find((q) => q.tourId)?.tourId
+          : undefined)
+
+      const canOfferDraft =
+        resp.intent !== 'support.personal_grievance_status' &&
+        resp.intent !== 'support.emergency' &&
+        (resp.intent === 'support.submission_guidance' ||
+          resp.suggested_actions?.some((a) => a.topic_id === 'submit_grievance') ||
+          looksLikeDraftOfferReply(resp.reply) ||
+          looksLikeCivicProblem(trimmed))
       setMessages((prev) => [
         ...prev,
         {
@@ -355,6 +873,8 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
           citations: resp.citations,
           suggestedActions: resp.suggested_actions,
           grievanceDraft: resp.grievance_draft,
+          tourId: detectedTour,
+          canDraftGrievance: canOfferDraft,
           errorRetryText: resp.error?.retryable ? trimmed : undefined,
           providerLabel: resp.provider_used
             ? `${resp.provider_used}${resp.fallback_used ? ' (local fallback)' : ''}`
@@ -369,6 +889,7 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
           id: nextId('err'),
           role: 'assistant',
           content: `Unable to reach the support service right now${detail}. Please retry or use the navigation menu.`,
+          canDraftGrievance: looksLikeCivicProblem(trimmed),
           errorRetryText: trimmed,
         },
       ])
@@ -384,6 +905,7 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
     setActiveTicket(null)
     setShowHandoff(false)
     setAudioUrl(null)
+    setDraftFlow(INITIAL_DRAFT_FLOW)
     if (typeof window !== 'undefined') {
       window.sessionStorage.removeItem(SESSION_STORAGE_KEY)
     }
@@ -730,12 +1252,12 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
       {isOpen && (
         <section
           aria-label="LokSuno Citizen Support Companion"
-          className="flex w-[calc(100vw-2rem)] max-h-[78vh] flex-col overflow-hidden rounded-xl border border-[#166534]/25 bg-[var(--ls-surface)] shadow-xl sm:w-[390px]"
+          className="flex w-[calc(100vw-2rem)] max-h-[78vh] flex-col overflow-hidden rounded-2xl border border-[#e5e5e5] bg-white shadow-2xl sm:w-[396px]"
         >
           {/* Header */}
-          <header className="flex items-center justify-between border-b border-[var(--ls-border)] bg-[#14532d] px-4 py-3 text-white">
+          <header className="flex items-center justify-between border-b border-[#fca311]/30 bg-[#14213d] px-4 py-3.5 text-white">
             <div className="flex items-center gap-2.5">
-              <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-[#166534] border border-white/20">
+              <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-[#fca311] text-[#000000] shadow-xs">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="h-4 w-4" aria-hidden="true">
                   <path d="M12 3a7 7 0 0 1 7 7v4a3 3 0 0 1-3 3h-1l-3 3-3-3H8a3 3 0 0 1-3-3v-4a7 7 0 0 1 7-7Z" />
                   <circle cx="9.5" cy="10.5" r="1" fill="currentColor" />
@@ -743,8 +1265,8 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
                 </svg>
               </span>
               <div>
-                <h2 className="text-sm font-semibold leading-tight">LokSuno Sahayak</h2>
-                <p className="text-[11px] text-emerald-100/90">{pageMeta.context.page_title}</p>
+                <h2 className="text-sm font-semibold tracking-tight leading-tight">LokSuno Sahayak</h2>
+                <p className="text-[11px] text-[#e5e5e5]/85">{pageMeta.context.page_title}</p>
               </div>
             </div>
 
@@ -753,7 +1275,7 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
                 aria-label="Assistant language"
                 value={locale}
                 onChange={(e) => setLocale(e.target.value as SupportedLocale)}
-                className="rounded border border-white/25 bg-[#166534] px-1.5 py-1 text-xs text-white"
+                className="rounded-md border border-white/20 bg-[#1f325c] px-1.5 py-1 text-xs font-medium text-white focus:border-[#fca311] focus:outline-none"
               >
                 <option value="en">EN</option>
                 <option value="hi">HI</option>
@@ -763,7 +1285,7 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
                 type="button"
                 onClick={handleNewConversation}
                 title="New conversation"
-                className="rounded px-2 py-1 text-xs text-emerald-100 hover:bg-white/10"
+                className="rounded-md px-2 py-1 text-xs font-medium text-[#e5e5e5] hover:bg-white/10 hover:text-[#fca311] transition"
               >
                 New
               </button>
@@ -771,9 +1293,11 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
                 type="button"
                 onClick={() => setIsOpen(false)}
                 aria-label="Minimise assistant"
-                className="rounded px-2 py-1 text-xs text-emerald-100 hover:bg-white/10"
+                className="inline-flex h-7 w-7 items-center justify-center rounded-md text-[#e5e5e5] hover:bg-white/10 hover:text-white transition"
               >
-                _
+                <svg viewBox="0 0 20 20" className="h-4 w-4" fill="currentColor" aria-hidden="true">
+                  <path fillRule="evenodd" d="M4 10a.75.75 0 0 1 .75-.75h10.5a.75.75 0 0 1 0 1.5H4.75A.75.75 0 0 1 4 10Z" clipRule="evenodd" />
+                </svg>
               </button>
             </div>
           </header>
@@ -878,17 +1402,24 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
           ) : (
             <>
               {/* Contextual quick actions */}
-              <div className="flex flex-wrap gap-1.5 border-b border-[var(--ls-border)] bg-[#f0fdf4]/70 px-3 py-2">
+              <div className="flex flex-wrap gap-1.5 border-b border-[#e5e5e5] bg-[#f5f5f5] px-3 py-2.5">
                 {pageMeta.quickActions.map((qa) => (
                   <button
                     key={qa.id}
                     type="button"
-                    onClick={() => void handleSend(qa.prompt)}
-                    className="rounded-full border border-[#166534]/25 bg-white px-2.5 py-1 text-[11px] font-medium text-[#14532d] hover:bg-[#dcfce7]"
+                    onClick={() => void handleSend(qa.prompt, qa.tourId)}
+                    className="rounded-full border border-[#e5e5e5] bg-white px-2.5 py-1 text-[11px] font-medium text-[#14213d] transition hover:border-[#fca311] hover:bg-[#fffbeb]"
                   >
                     {qa.label}
                   </button>
                 ))}
+                <button
+                  type="button"
+                  onClick={triggerDraftWorkflowFromButton}
+                  className="rounded-full border border-[#15803d]/40 bg-[#f0fdf4] px-2.5 py-1 text-[11px] font-semibold text-[#14532d] transition hover:bg-[#dcfce7]"
+                >
+                  Draft grievance for me
+                </button>
               </div>
 
               {guidanceState &&
@@ -1013,6 +1544,128 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
                       </button>
                     )}
 
+                    {!m.draftPromptKind &&
+                      (m.canDraftGrievance ||
+                        m.intent === 'support.submission_guidance' ||
+                        (m.intent === 'support.general_help' &&
+                          m.suggestedActions?.some((a) => a.topic_id === 'submit_grievance'))) && (
+                        <button
+                          type="button"
+                          onClick={triggerDraftWorkflowFromButton}
+                          className="rounded border border-[#15803d] bg-[#f0fdf4] px-2.5 py-1 text-[11px] font-semibold text-[#14532d] hover:bg-[#dcfce7]"
+                        >
+                          Draft the grievance for me
+                        </button>
+                      )}
+
+                    {m.draftPromptKind === 'taluka' && draftFlow.step === 'asking_taluka' && (
+                      <div className="flex flex-wrap gap-1">
+                        {(draftFlow.jurisdictions.length > 0
+                          ? draftFlow.jurisdictions.map((j) => j.name)
+                          : FALLBACK_TALUKA_OPTIONS
+                        ).map((talukaOption) => (
+                          <button
+                            key={talukaOption}
+                            type="button"
+                            onClick={() => handleSelectTalukaAnswer(talukaOption)}
+                            className="rounded border border-[#14213d]/30 bg-white px-2 py-0.5 text-[11px] font-medium text-[#14213d] hover:bg-[#fffbeb]"
+                          >
+                            {talukaOption}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+
+                    {m.draftPromptKind === 'address' && draftFlow.step === 'asking_address' && (
+                      <button
+                        type="button"
+                        onClick={() => void handleRetryLocationForAddress()}
+                        className="rounded border border-[#15803d] bg-[#f0fdf4] px-2.5 py-1 text-[11px] font-semibold text-[#14532d] hover:bg-[#dcfce7]"
+                      >
+                        Use Current Location
+                      </button>
+                    )}
+
+                    {m.draftPromptKind === 'photo_choice' &&
+                      draftFlow.step === 'asking_photo_choice' && (
+                        <div className="flex flex-wrap gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => void handlePhotoChoice(true)}
+                            className="rounded border border-[#15803d] bg-[#15803d] px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-[#166534]"
+                          >
+                            Yes, upload photo
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => void handlePhotoChoice(false)}
+                            className="rounded border border-[#14213d]/30 bg-white px-2.5 py-1 text-[11px] font-medium text-[#14213d] hover:bg-stone-100"
+                          >
+                            No, fill form now
+                          </button>
+                        </div>
+                      )}
+
+                    {m.draftPromptKind === 'upload_photo' &&
+                      draftFlow.step === 'uploading_photo' && (
+                        <div className="w-full max-w-[92%] space-y-2 rounded-lg border border-[#15803d]/35 bg-[#f0fdf4]/70 p-2.5">
+                          <input
+                            ref={draftFileInputRef}
+                            type="file"
+                            accept={EVIDENCE_INPUT_ACCEPT}
+                            multiple
+                            aria-label="Upload grievance evidence photo"
+                            onChange={handleDraftPhotoSelected}
+                            className="hidden"
+                          />
+                          <div className="flex flex-wrap items-center gap-2">
+                            <button
+                              type="button"
+                              onClick={() => draftFileInputRef.current?.click()}
+                              className="rounded border border-[#14213d] bg-white px-2.5 py-1 text-[11px] font-semibold text-[#14213d] hover:bg-[#fffbeb]"
+                            >
+                              Choose Photo(s)
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => void finalizeAndFillRaiseGrievance(draftFlow)}
+                              className="rounded bg-[#15803d] px-3 py-1 text-[11px] font-semibold text-white hover:bg-[#166534]"
+                            >
+                              {draftFlow.stagedFiles.length > 0
+                                ? `Fill Grievance Form (${draftFlow.stagedFiles.length})`
+                                : 'Skip & Fill Grievance Form'}
+                            </button>
+                          </div>
+                          {draftFlow.photoError && (
+                            <p className="text-[11px] text-red-700">{draftFlow.photoError}</p>
+                          )}
+                          {draftFlow.stagedFiles.length > 0 && (
+                            <ul className="space-y-1">
+                              {draftFlow.stagedFiles.map((f, idx) => (
+                                <li
+                                  key={`${f.name}-${idx}`}
+                                  className="flex items-center justify-between gap-2 rounded bg-white px-2 py-1 text-[11px]"
+                                >
+                                  <span className="truncate">{f.name}</span>
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setDraftFlow((prev) => ({
+                                        ...prev,
+                                        stagedFiles: prev.stagedFiles.filter((_, i) => i !== idx),
+                                      }))
+                                    }
+                                    className="text-red-700 hover:underline"
+                                  >
+                                    Remove
+                                  </button>
+                                </li>
+                              ))}
+                            </ul>
+                          )}
+                        </div>
+                      )}
+
                     {m.errorRetryText && (
                       <button
                         type="button"
@@ -1068,34 +1721,43 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
                     value={input}
                     onChange={(e) => setInput(e.target.value)}
                     placeholder="Ask LokSuno Sahayak..."
-                    className="flex-1 rounded-md border border-[var(--ls-border)] px-2.5 py-1.5 text-xs focus:border-[#15803d] focus:outline-none"
+                    className="flex-1 rounded-lg border border-[#e5e5e5] bg-[#f5f5f5] px-3 py-2 text-xs text-[#000000] placeholder:text-[#4b5563] focus:border-[#14213d] focus:bg-white focus:outline-none"
                   />
                   <button
                     type="button"
                     onClick={() => void handleToggleVoice()}
                     aria-label={recording ? 'Stop voice agent' : 'Start hands-free voice agent'}
-                    className={`rounded-md border px-2.5 py-1.5 text-xs font-medium ${
+                    className={`inline-flex h-8 w-8 items-center justify-center rounded-lg border text-xs font-medium transition ${
                       recording
                         ? 'border-red-600 bg-red-600 text-white'
-                        : 'border-[var(--ls-border)] bg-white text-[var(--ls-ink)] hover:bg-stone-50'
+                        : 'border-[#e5e5e5] bg-white text-[#14213d] hover:border-[#fca311] hover:bg-[#fffbeb]'
                     }`}
                   >
-                    {recording ? 'Stop Voice' : 'Voice'}
+                    {recording ? (
+                      <svg viewBox="0 0 20 20" className="h-3.5 w-3.5" fill="currentColor" aria-hidden="true">
+                        <rect x="5" y="5" width="10" height="10" rx="1.5" />
+                      </svg>
+                    ) : (
+                      <svg viewBox="0 0 20 20" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="1.75" aria-hidden="true">
+                        <rect x="7" y="2.5" width="6" height="9" rx="3" />
+                        <path d="M4.5 9.5a5.5 5.5 0 0 0 11 0M10 15v2.5M7.5 17.5h5" strokeLinecap="round" />
+                      </svg>
+                    )}
                   </button>
                   <button
                     type="submit"
                     disabled={loading || !input.trim()}
-                    className="rounded-md bg-[#15803d] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#166534] disabled:opacity-50"
+                    className="rounded-lg bg-[#14213d] px-3.5 py-2 text-xs font-semibold text-white transition hover:bg-[#1f325c] disabled:opacity-45"
                   >
                     Send
                   </button>
                 </form>
 
-                <div className="flex items-center justify-between text-[11px] text-[var(--ls-muted)]">
+                <div className="flex items-center justify-between text-[11px] text-[#4b5563]">
                   <button
                     type="button"
                     onClick={() => setShowHandoff(true)}
-                    className="font-medium text-[#15803d] hover:underline"
+                    className="font-medium text-[#14213d] underline decoration-[#fca311] underline-offset-2 hover:text-[#000000]"
                   >
                     Talk to a person / Callback
                   </button>
@@ -1107,18 +1769,8 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
         </section>
       )}
 
-      {/* Floating Launcher */}
-      <button
-        type="button"
-        onClick={() => setIsOpen((prev) => !prev)}
-        aria-label={isOpen ? 'Close LokSuno Support Assistant' : 'Open LokSuno Support Assistant'}
-        className="flex items-center gap-2 rounded-full border border-[#166534]/30 bg-[#15803d] px-4 py-2.5 text-xs font-semibold text-white shadow-lg transition-colors hover:bg-[#166534] focus:outline-none focus:ring-2 focus:ring-[#15803d]/50"
-      >
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="h-4 w-4" aria-hidden="true">
-          <path d="M12 3a7 7 0 0 1 7 7v4a3 3 0 0 1-3 3h-1l-3 3-3-3H8a3 3 0 0 1-3-3v-4a7 7 0 0 1 7-7Z" />
-        </svg>
-        <span>{isOpen ? 'Minimise' : 'Ask Sahayak'}</span>
-      </button>
+      {/* Floating 3D Bot Launcher */}
+      <MiniBotLauncher isOpen={isOpen} onClick={() => setIsOpen((prev) => !prev)} />
     </div>
   )
 }

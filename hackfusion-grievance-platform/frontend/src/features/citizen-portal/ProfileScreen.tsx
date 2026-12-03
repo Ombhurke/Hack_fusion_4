@@ -1,5 +1,5 @@
 import React, { useId, useRef, useState } from 'react'
-import { AccessibilitySettingsPanel } from '../../components/AccessibilitySettingsPanel'
+import { ProfilePhotoUploader } from '../../components/ProfilePhotoUploader'
 import { useLocale } from '../../i18n/localeContextState'
 import { NATIVE_LANGUAGES } from '../../i18n/locales'
 import { LokSunoApiError, updateMyProfile } from '../../services/loksunoApi'
@@ -10,12 +10,14 @@ interface ProfileScreenProps {
   profile: CitizenProfile
   isFirstTimeSetup: boolean
   onSaved: (updated: CitizenProfile) => void
+  onBack?: () => void
 }
 
 export const ProfileScreen: React.FC<ProfileScreenProps> = ({
   profile,
   isFirstTimeSetup,
   onSaved,
+  onBack,
 }) => {
   const { t, nativeLanguage, applyProfilePreference } = useLocale()
   const [displayName, setDisplayName] = useState(profile.display_name ?? '')
@@ -39,7 +41,6 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
   const nameId = useId()
   const langId = useId()
   const errorId = useId()
-  const a11yHeadingId = useId()
 
   const handleSubmit = async (event: React.FormEvent) => {
     event.preventDefault()
@@ -77,17 +78,44 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
   }
 
   return (
-    <div className="mx-auto max-w-2xl space-y-6">
-      <div className="border-b border-[var(--ls-border-strong)] pb-4">
-        <h1 className="ls-serif text-3xl font-bold text-[var(--ls-ink)]">
-          {isFirstTimeSetup ? t('profile.firstTimeTitle') : t('profile.title')}
-        </h1>
-        <p className="mt-1 text-sm text-[var(--ls-muted)]">
-          {isFirstTimeSetup ? t('profile.firstTimeSubtitle') : t('profile.subtitle')}
-        </p>
+    <div className="mx-auto w-full max-w-7xl space-y-6">
+      <div className="flex flex-wrap items-center justify-between gap-4 border-b border-[var(--ls-border-strong)] pb-4">
+        <div>
+          <h1 className="ls-serif text-3xl font-bold text-[var(--ls-ink)]">
+            {isFirstTimeSetup ? t('profile.firstTimeTitle') : t('profile.title')}
+          </h1>
+          <p className="mt-1 text-sm text-[var(--ls-muted)]">
+            {isFirstTimeSetup ? t('profile.firstTimeSubtitle') : t('profile.subtitle')}
+          </p>
+        </div>
+        {onBack && !isFirstTimeSetup ? (
+          <button
+            type="button"
+            onClick={onBack}
+            className="inline-flex shrink-0 items-center gap-2 rounded-md border border-[#e5e5e5] bg-white px-4 py-2 text-sm font-medium text-[#14213d] shadow-2xs transition hover:border-[#fca311] hover:bg-[#fffbeb]"
+          >
+            <span aria-hidden="true">&larr;</span>
+            <span>Back to Dashboard</span>
+          </button>
+        ) : null}
       </div>
 
-      <section className="rounded-lg border border-[var(--ls-border)] bg-[var(--ls-surface)] p-6 sm:p-7">
+      <div
+        className={
+          isFirstTimeSetup
+            ? 'mx-auto w-full max-w-2xl'
+            : 'grid grid-cols-1 gap-6 lg:grid-cols-12 items-start'
+        }
+      >
+        <section
+          className={`rounded-xl border border-[var(--ls-border)] bg-[var(--ls-surface)] p-6 sm:p-8 shadow-xs ${
+            isFirstTimeSetup ? '' : 'lg:col-span-5'
+          }`}
+        >
+        <ProfilePhotoUploader
+          initials={(displayName.trim() || profile.email || 'LS').slice(0, 2).toUpperCase()}
+          displayName={displayName.trim() || profile.email}
+        />
         {errorMessage ? (
           <p
             id={errorId}
@@ -204,25 +232,12 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
         </form>
       </section>
 
-      <section
-        aria-labelledby={a11yHeadingId}
-        className="rounded-lg border border-[var(--ls-border)] bg-[var(--ls-surface)] p-6 sm:p-7"
-      >
-        <div className="border-b border-[var(--ls-border)] pb-4">
-          <h2 id={a11yHeadingId} className="ls-serif text-lg font-bold text-[var(--ls-ink)]">
-            {t('accessibility.profileSectionTitle')}
-          </h2>
-          <p className="mt-1 text-sm text-[var(--ls-muted)]">
-            {t('accessibility.profileSectionSubtitle')}
-          </p>
+      {!isFirstTimeSetup ? (
+        <div className="lg:col-span-7">
+          <ConsentPreferencesPanel />
         </div>
-
-        <div className="mt-5">
-          <AccessibilitySettingsPanel idPrefix="profile-a11y" />
-        </div>
-      </section>
-
-      {!isFirstTimeSetup ? <ConsentPreferencesPanel /> : null}
+      ) : null}
+      </div>
     </div>
   )
 }

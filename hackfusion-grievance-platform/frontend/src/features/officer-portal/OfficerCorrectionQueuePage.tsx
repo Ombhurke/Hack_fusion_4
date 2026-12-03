@@ -1,13 +1,15 @@
 import React, { useCallback, useEffect, useState } from 'react'
 import { AccessibilityProvider } from '../../accessibility/AccessibilityContext'
-import { CitizenAuthPanel } from '../../components/CitizenAuthPanel'
+import { CitizenLoginPage } from '../public/AuthPages'
 import { WorkspaceShell } from '../../components/WorkspaceShell'
+import { useAutoRefresh } from '../../hooks/useAutoRefresh'
 import { LocaleProvider } from '../../i18n/LocaleContext'
 import { getOfficerNavItems } from './officerNav'
+import { OfficerContentSkeleton, OfficerShellSkeleton } from './OfficerSkeleton'
 import { useLocale } from '../../i18n/localeContextState'
 import {
   processAuthCallbackAndRestoreSession,
-  signOutCitizenSession,
+  signOutAndRedirectToLogin,
   subscribeCitizenAuthState,
   type AuthActionError,
   type CitizenAuthSession,
@@ -24,7 +26,7 @@ export const OfficerCorrectionQueuePageContent: React.FC = () => {
 
   const [authSession, setAuthSession] = useState<CitizenAuthSession | null>(null)
   const [authChecking, setAuthChecking] = useState<boolean>(true)
-  const [authCallbackError, setAuthCallbackError] = useState<AuthActionError | null>(null)
+  const [, setAuthCallbackError] = useState<AuthActionError | null>(null)
 
   const [data, setData] = useState<OfficerCorrectionQueueResponse | null>(null)
   const [decisionReasons, setDecisionReasons] = useState<Record<string, string>>({})
@@ -60,26 +62,35 @@ export const OfficerCorrectionQueuePageContent: React.FC = () => {
     }
   }, [])
 
-  const loadQueue = useCallback(async () => {
-    setIsLoading(true)
-    setLoadError(null)
-    setAccessDenied(false)
-    try {
-      const res = await fetchOfficerCorrectionRequests()
-      setData(res)
-    } catch (err) {
-      if (err instanceof LokSunoApiError && err.status === 403) {
-        setAccessDenied(true)
-        setData(null)
-      } else if (err instanceof LokSunoApiError && err.message) {
-        setLoadError(err.message)
-      } else {
-        setLoadError(t('corrections.officerLoadError'))
+  const loadQueue = useCallback(
+    async (silent = false) => {
+      if (!silent) {
+        setIsLoading(true)
+        setLoadError(null)
+        setAccessDenied(false)
       }
-    } finally {
-      setIsLoading(false)
-    }
-  }, [t])
+      try {
+        const res = await fetchOfficerCorrectionRequests()
+        setData(res)
+      } catch (err) {
+        if (!silent) {
+          if (err instanceof LokSunoApiError && err.status === 403) {
+            setAccessDenied(true)
+            setData(null)
+          } else if (err instanceof LokSunoApiError && err.message) {
+            setLoadError(err.message)
+          } else {
+            setLoadError(t('corrections.officerLoadError'))
+          }
+        }
+      } finally {
+        if (!silent) {
+          setIsLoading(false)
+        }
+      }
+    },
+    [t],
+  )
 
   useEffect(() => {
     if (!authSession?.isAuthenticated) return
@@ -88,6 +99,12 @@ export const OfficerCorrectionQueuePageContent: React.FC = () => {
     }, 0)
     return () => window.clearTimeout(timer)
   }, [authSession?.isAuthenticated, authSession?.userId, loadQueue])
+
+  useAutoRefresh(
+    () => loadQueue(true),
+    Boolean(authSession?.isAuthenticated && !accessDenied),
+    10000,
+  )
 
   const handleDecision = async (requestId: string, approve: boolean) => {
     const reason = (decisionReasons[requestId] ?? '').trim()
@@ -111,11 +128,7 @@ export const OfficerCorrectionQueuePageContent: React.FC = () => {
 
   if (authChecking) {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-[var(--ls-surface-paper)] px-4">
-        <p role="status" className="text-sm text-[var(--ls-muted)]">
-          {t('corrections.loading')}
-        </p>
-      </div>
+      <OfficerShellSkeleton label={t('corrections.loading')} activePath="/officer/corrections" />
     )
   }
 
@@ -125,11 +138,7 @@ export const OfficerCorrectionQueuePageContent: React.FC = () => {
         <div className="mx-auto max-w-md px-4 pt-6 text-center text-xs text-[var(--ls-muted)]">
           {t('officerQueue.authNotice')}
         </div>
-        <CitizenAuthPanel
-          isVerifyingCallback={false}
-          callbackError={authCallbackError}
-          onClearAuthFeedback={() => setAuthCallbackError(null)}
-        />
+        <CitizenLoginPage initialMode="officer" />
       </div>
     )
   }
@@ -142,7 +151,7 @@ export const OfficerCorrectionQueuePageContent: React.FC = () => {
       subtitle={t('corrections.officerSubtitle')}
       navItems={getOfficerNavItems('/officer/corrections')}
       userLabel={authSession.email}
-      onSignOut={() => void signOutCitizenSession()}
+      onSignOut={() => void signOutAndRedirectToLogin()}
       helpHref="/help"
     >
       <div className="space-y-6">
@@ -186,9 +195,7 @@ export const OfficerCorrectionQueuePageContent: React.FC = () => {
             ) : null}
 
             {isLoading && !data ? (
-              <p role="status" className="text-sm text-[var(--ls-muted)]">
-                {t('corrections.loading')}
-              </p>
+              <OfficerContentSkeleton label={t('corrections.loading')} />
             ) : data ? (
               data.requests.length === 0 ? (
                 <section className="rounded-lg border border-[var(--ls-border)] bg-white p-8 text-center shadow-xs">

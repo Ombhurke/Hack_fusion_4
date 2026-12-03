@@ -1,14 +1,16 @@
 import React, { useCallback, useEffect, useId, useMemo, useState } from 'react'
 import { AccessibilityProvider } from '../../accessibility/AccessibilityContext'
-import { CitizenAuthPanel } from '../../components/CitizenAuthPanel'
+import { CitizenLoginPage } from '../public/AuthPages'
 import { WorkspaceShell } from '../../components/WorkspaceShell'
+import { useAutoRefresh } from '../../hooks/useAutoRefresh'
 import { getOfficerNavItems } from './officerNav'
+import { OfficerShellSkeleton } from './OfficerSkeleton'
 import { LocaleProvider } from '../../i18n/LocaleContext'
 import { translateCanonicalStatus, translatePriorityLevel } from '../../i18n/i18n'
 import { useLocale } from '../../i18n/localeContextState'
 import {
   processAuthCallbackAndRestoreSession,
-  signOutCitizenSession,
+  signOutAndRedirectToLogin,
   subscribeCitizenAuthState,
   type AuthActionError,
   type CitizenAuthSession,
@@ -22,6 +24,9 @@ import type {
   OfficerWorkQueueResponse,
   QueueSortOption,
 } from '../../types/officer'
+import { fetchDepartmentStaff } from '../assignments/api'
+import { BulkAssignmentPanel, type BulkOfficerOption } from '../bulk-assignment'
+import { OfficerCaseWorkspace } from './OfficerCaseWorkspace'
 import { OfficerQueueCard } from './OfficerQueueCard'
 
 const PAGE_LIMIT = 20
@@ -71,13 +76,13 @@ export const OfficerWorkQueueContent: React.FC<OfficerWorkQueueContentProps> = (
   onOpenCase,
   initialViewMode = 'work_queue',
 }) => {
-  const { t, tDynamic, formatDateTime } = useLocale()
+  const { t, tDynamic } = useLocale()
   const baseId = useId()
 
   const viewMode: OfficerQueueViewMode = initialViewMode
   const [authSession, setAuthSession] = useState<CitizenAuthSession | null>(null)
   const [authChecking, setAuthChecking] = useState<boolean>(true)
-  const [authCallbackError, setAuthCallbackError] = useState<AuthActionError | null>(null)
+  const [, setAuthCallbackError] = useState<AuthActionError | null>(null)
 
   const [filters, setFilters] = useState<OfficerQueueFilters>(() =>
     buildInitialFilters(initialViewMode),
@@ -88,6 +93,8 @@ export const OfficerWorkQueueContent: React.FC<OfficerWorkQueueContentProps> = (
   const [accessDenied, setAccessDenied] = useState<boolean>(false)
   const [loadError, setLoadError] = useState<string | null>(null)
   const [selectedCase, setSelectedCase] = useState<OfficerQueueCaseCardItem | null>(null)
+  const [showBulkAssign, setShowBulkAssign] = useState(false)
+  const [bulkOfficers, setBulkOfficers] = useState<BulkOfficerOption[]>([])
 
   useEffect(() => {
     let active = true
@@ -117,26 +124,35 @@ export const OfficerWorkQueueContent: React.FC<OfficerWorkQueueContentProps> = (
     }
   }, [])
 
-  const loadQueue = useCallback(async () => {
-    setIsLoading(true)
-    setLoadError(null)
-    setAccessDenied(false)
-    try {
-      const response = await fetchOfficerWorkQueue(filters)
-      setQueueData(response)
-    } catch (err) {
-      if (err instanceof LokSunoApiError && err.status === 403) {
-        setAccessDenied(true)
-        setQueueData(null)
-      } else if (err instanceof LokSunoApiError && err.message) {
-        setLoadError(err.message)
-      } else {
-        setLoadError(t('officerQueue.loadError'))
+  const loadQueue = useCallback(
+    async (silent = false) => {
+      if (!silent) {
+        setIsLoading(true)
+        setLoadError(null)
+        setAccessDenied(false)
       }
-    } finally {
-      setIsLoading(false)
-    }
-  }, [filters, t])
+      try {
+        const response = await fetchOfficerWorkQueue(filters)
+        setQueueData(response)
+      } catch (err) {
+        if (!silent) {
+          if (err instanceof LokSunoApiError && err.status === 403) {
+            setAccessDenied(true)
+            setQueueData(null)
+          } else if (err instanceof LokSunoApiError && err.message) {
+            setLoadError(err.message)
+          } else {
+            setLoadError(t('officerQueue.loadError'))
+          }
+        }
+      } finally {
+        if (!silent) {
+          setIsLoading(false)
+        }
+      }
+    },
+    [filters, t],
+  )
 
   useEffect(() => {
     if (!authSession?.isAuthenticated) return
@@ -145,6 +161,12 @@ export const OfficerWorkQueueContent: React.FC<OfficerWorkQueueContentProps> = (
     }, 0)
     return () => window.clearTimeout(timer)
   }, [authSession?.isAuthenticated, authSession?.userId, loadQueue])
+
+  useAutoRefresh(
+    () => loadQueue(true),
+    Boolean(authSession?.isAuthenticated && !accessDenied),
+    10000,
+  )
 
   const uniqueCategories = useMemo(() => {
     const items = queueData?.filter_options.categories ?? []
@@ -195,13 +217,7 @@ export const OfficerWorkQueueContent: React.FC<OfficerWorkQueueContentProps> = (
   }
 
   if (authChecking) {
-    return (
-      <div className="flex min-h-screen items-center justify-center bg-[var(--ls-surface-paper)] px-4">
-        <p role="status" className="text-sm text-[var(--ls-muted)]">
-          {t('officerQueue.loading')}
-        </p>
-      </div>
-    )
+    return <OfficerShellSkeleton label={t('officerQueue.loading')} activePath="/officer" />
   }
 
   if (!authSession?.isAuthenticated) {
@@ -210,17 +226,31 @@ export const OfficerWorkQueueContent: React.FC<OfficerWorkQueueContentProps> = (
         <div className="mx-auto max-w-md px-4 pt-6 text-center text-xs text-[var(--ls-muted)]">
           {t('officerQueue.authNotice')}
         </div>
-        <CitizenAuthPanel
-          isVerifyingCallback={false}
-          callbackError={authCallbackError}
-          onClearAuthFeedback={() => setAuthCallbackError(null)}
-        />
+        <CitizenLoginPage initialMode="officer" />
       </div>
     )
   }
 
   const startIndex = queueData && queueData.total_count > 0 ? queueData.offset + 1 : 0
   const endIndex = queueData ? queueData.offset + queueData.items.length : 0
+
+  const handleToggleBulkAssign = () => {
+    const next = !showBulkAssign
+    setShowBulkAssign(next)
+    const firstDept = queueData?.permitted_departments[0]?.department_id
+    if (next && firstDept && bulkOfficers.length === 0) {
+      void fetchDepartmentStaff(firstDept)
+        .then((res) => {
+          setBulkOfficers(
+            res.staff.map((s) => ({
+              userId: s.user_id,
+              label: s.display_name || s.staff_ref || s.role,
+            })),
+          )
+        })
+        .catch(() => setBulkOfficers([]))
+    }
+  }
 
   const activeNavPath = viewMode === 'priority_queue' ? '/officer/priority' : '/officer'
 
@@ -232,7 +262,7 @@ export const OfficerWorkQueueContent: React.FC<OfficerWorkQueueContentProps> = (
       subtitle={t('officerQueue.subtitle')}
       navItems={getOfficerNavItems(activeNavPath)}
       userLabel={authSession.email}
-      onSignOut={() => void signOutCitizenSession()}
+      onSignOut={() => void signOutAndRedirectToLogin()}
       helpHref="/help"
     >
       <div className="space-y-6">
@@ -597,9 +627,19 @@ export const OfficerWorkQueueContent: React.FC<OfficerWorkQueueContentProps> = (
               <div
                 role="status"
                 aria-live="polite"
-                className="rounded-lg border border-[var(--ls-border)] bg-white p-6 text-sm text-[var(--ls-muted)] shadow-xs"
+                aria-label={t('officerQueue.loading')}
+                className="rounded-lg border border-[#e5e5e5] bg-white p-5 shadow-xs space-y-4 animate-pulse"
               >
-                {t('officerQueue.loading')}
+                {[0, 1, 2, 3].map((row) => (
+                  <div key={row} className="flex items-center justify-between gap-4 border-b border-[#e5e5e5] pb-4 last:border-b-0 last:pb-0">
+                    <div className="space-y-2 flex-1">
+                      <div className="h-4 w-52 rounded bg-[#e5e5e5]" />
+                      <div className="h-3 w-80 max-w-full rounded bg-[#e5e5e5]" />
+                    </div>
+                    <div className="h-6 w-24 rounded-full bg-[#14213d]/15" />
+                  </div>
+                ))}
+                <span className="sr-only">{t('officerQueue.loading')}</span>
               </div>
             ) : null}
 
@@ -614,6 +654,27 @@ export const OfficerWorkQueueContent: React.FC<OfficerWorkQueueContentProps> = (
 
             {!isLoading && queueData && queueData.items.length > 0 ? (
               <section className="space-y-4">
+                <div className="flex flex-wrap items-center justify-end gap-2">
+                  <button
+                    type="button"
+                    onClick={handleToggleBulkAssign}
+                    className="rounded-md border border-[var(--ls-border)] bg-white px-3 py-1.5 text-xs font-semibold text-[var(--ls-ink)] hover:bg-[var(--ls-surface-paper)]"
+                  >
+                    {showBulkAssign ? 'Hide Bulk Assign (O9)' : 'Bulk Assign Cases (O9)'}
+                  </button>
+                </div>
+
+                {showBulkAssign && (
+                  <BulkAssignmentPanel
+                    candidates={queueData.items.map((c) => ({
+                      id: c.id,
+                      trackingRef: c.tracking_ref,
+                      title: c.title,
+                    }))}
+                    officers={bulkOfficers}
+                    onCompleted={() => void loadQueue()}
+                  />
+                )}
                 {viewMode === 'priority_queue' ? (
                   <div className="space-y-5">
                     {(filters.priority
@@ -715,40 +776,11 @@ export const OfficerWorkQueueContent: React.FC<OfficerWorkQueueContentProps> = (
             ) : null}
 
             {selectedCase ? (
-              <section
-                aria-label={t('officerQueue.casePreviewHeading')}
-                className="rounded-lg border border-[var(--ls-brand-800)]/30 bg-white p-6 shadow-xs"
-              >
-                <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--ls-border)] pb-3">
-                  <div>
-                    <h2 className="text-sm font-semibold text-[var(--ls-ink)]">
-                      {t('officerQueue.casePreviewHeading')}
-                    </h2>
-                    <p translate="no" className="notranslate font-mono text-xs text-[var(--ls-brand-900)]">
-                      {selectedCase.tracking_ref}
-                    </p>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => setSelectedCase(null)}
-                    className="rounded-md border border-[var(--ls-border)] bg-white px-3 py-1.5 text-xs font-medium text-[var(--ls-ink)]"
-                  >
-                    {t('officerQueue.closePreview')}
-                  </button>
-                </div>
-                <p translate="no" className="notranslate mt-3 text-sm font-medium text-[var(--ls-ink)]">
-                  {selectedCase.title}
-                </p>
-                <p translate="no" className="notranslate mt-1 text-xs text-[var(--ls-ink)]">
-                  {selectedCase.public_summary}
-                </p>
-                <p className="mt-2 font-mono text-[11px] text-[var(--ls-muted)]">
-                  {formatDateTime(selectedCase.created_at)}
-                </p>
-                <p className="mt-3 rounded-md border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900">
-                  {t('officerQueue.casePreviewO2Notice')}
-                </p>
-              </section>
+              <OfficerCaseWorkspace
+                item={selectedCase}
+                onClose={() => setSelectedCase(null)}
+                onCaseUpdated={() => void loadQueue()}
+              />
             ) : null}
           </>
         )}
