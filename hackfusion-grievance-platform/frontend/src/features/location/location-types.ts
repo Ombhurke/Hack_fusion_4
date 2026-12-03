@@ -53,6 +53,14 @@ export type LocationAction =
   | { type: 'MOVE_PIN'; coords: Coordinates }
   | { type: 'RESET_PIN_TO_GPS' }
   | { type: 'CONFIRM_PIN' }
+  | {
+      type: 'APPLY_AGENT_GPS_LOCATION'
+      coords: Coordinates
+      accuracyMetres: number | null
+      lowAccuracy: boolean
+      capturedAt: string
+      displayAddress?: string | null
+    }
   | { type: 'USE_MANUAL_FALLBACK' }
   | { type: 'CLEAR_LOCATION' }
 

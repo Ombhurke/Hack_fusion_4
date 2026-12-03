@@ -127,6 +127,21 @@ export function locationReducer(state: LocationState, action: LocationAction): L
       }
     }
 
+    case 'APPLY_AGENT_GPS_LOCATION':
+      return {
+        status: 'pin_confirmed',
+        selectionOrigin: 'browser_gps',
+        consentGranted: true,
+        gpsOrigin: action.coords,
+        pinCoords: action.coords,
+        selectedAddressLabel: action.displayAddress ?? null,
+        accuracyMetres: action.accuracyMetres,
+        lowAccuracy: action.lowAccuracy,
+        capturedAt: action.capturedAt,
+        pinAdjusted: false,
+        errorCode: null,
+      }
+
     case 'USE_MANUAL_FALLBACK':
       return {
         ...INITIAL_LOCATION_STATE,

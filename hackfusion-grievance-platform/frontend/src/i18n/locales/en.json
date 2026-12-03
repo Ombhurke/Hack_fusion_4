@@ -170,6 +170,7 @@
     "confirmRoutingPrompt": "I confirm submitting this grievance under {category} for routing to {department}.",
     "submitting": "Submitting grievance...",
     "submit": "Submit Grievance",
+    "agentPrefilledNotice": "All details were pre-filled by LokSuno Sahayak. Please review everything below and click Submit Grievance.",
     "locationSectionHeading": "Incident Location Pin (Optional GPS)",
     "locationSectionIntro": "Sharing the GPS point helps field staff find the exact spot faster. If GPS is unavailable or declined, your selected taluka and locality above are sufficient.",
     "useCurrentLocation": "Use my current location",

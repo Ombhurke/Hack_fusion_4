@@ -34,6 +34,7 @@ import type {
   PortalRoute,
 } from '../../types/citizen'
 import { RadiusSearchPanel } from '../location/RadiusSearchPanel'
+import { OPEN_NEW_GRIEVANCE_EVENT } from '../ai-support/grievanceDraftBridge'
 import { CitizenAssistantWorkspace } from './CitizenAssistantPage'
 import { DashboardScreen } from './DashboardScreen'
 import { GrievanceDetailScreen } from './GrievanceDetailScreen'
@@ -143,6 +144,22 @@ const CitizenPortalContent: React.FC<PortalBridgeCallbacks> = ({
     },
     [routeTitleForAnnouncement],
   )
+
+  useEffect(() => {
+    const handleAgentOpenNewGrievance = (event: Event) => {
+      event.preventDefault()
+      setJustSubmittedRef(null)
+      setAutoResumeDraft(false)
+      navigateTo('new_grievance')
+      if (typeof window !== 'undefined') {
+        window.history.replaceState({}, '', '/portal?view=new_grievance')
+      }
+    }
+    window.addEventListener(OPEN_NEW_GRIEVANCE_EVENT, handleAgentOpenNewGrievance)
+    return () => {
+      window.removeEventListener(OPEN_NEW_GRIEVANCE_EVENT, handleAgentOpenNewGrievance)
+    }
+  }, [navigateTo])
 
   useEffect(() => {
     onAuthSessionChange(Boolean(authSession?.isAuthenticated))
