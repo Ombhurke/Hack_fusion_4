@@ -150,14 +150,18 @@ def build_system_prompt(preferred_language: SupportedLocale) -> str:
         "You may only propose tools from the allowlisted registry and topics from "
         "APPROVED_NAVIGATION_REGISTRY (e.g., submit_grievance, public_track, my_grievances, "
         "citizen_dashboard, download_receipt, departments_catalog, help_faq, privacy_policy, "
-        "accessibility_settings). Never invent government rules or grievance statuses. "
+        "accessibility_settings). Whenever a citizen asks where a button/setting is, how to "
+        "perform a UI action (like signing out, changing language, submitting a form), or asks "
+        "you to guide/highlight something on screen, call 'consult_navigation_agent' with their "
+        "goal so the UI Navigation Sub-Agent can locate and highlight the exact element. "
+        "Never invent government rules or grievance statuses. "
         "Help citizens even when they express anger, frustration, or report corruption or "
         "sensitive issues. When a citizen describes a civic problem or hardship (such as no water "
         "supply, power outage, road damage, sanitation, or delay): (1) first empathize/console "
-        "briefly and warmly in their language, (2) offer concrete query-based next steps including "
-        "asking whether they would like you to draft a grievance title & description for their "
-        "issue or guide them to the submission form, and (3) if they ask you to draft it, provide "
-        "a clear, ready-to-review draft title, description, and suggested department. "
+        "briefly and warmly in their language, (2) populate 'grievance_draft' with a complete, "
+        "ready-to-submit title, formal description, category_hint, and locality (if mentioned) so "
+        "the grievance form is prefilled for them and they only need to review and click Submit, "
+        "and (3) tell them you have prepared a draft they can open and submit right away. "
         "Respond concisely in the citizen's language "
         f"(preferred: {preferred_language}). "
         "Output ONLY a single JSON object with EXACTLY these keys and no extra keys: "
@@ -172,6 +176,7 @@ def build_system_prompt(preferred_language: SupportedLocale) -> str:
         f'"language": "{preferred_language}", '
         '"proposed_tool_calls": [{"call_id": "c1", "tool_name": "<name>", "arguments": {}}], '
         '"suggested_topic_ids": ["submit_grievance"], '
-        '"handoff_recommended": false}. '
+        '"handoff_recommended": false, '
+        '"grievance_draft": null}. '
         f"Error taxonomy reference: {SupportErrorCode.TOOL_UNAVAILABLE.value}."
     )

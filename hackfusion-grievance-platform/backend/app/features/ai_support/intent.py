@@ -17,6 +17,7 @@ class IntentDefinition:
 
 
 _DYNAMIC_UI_TOOLS: tuple[str, ...] = (
+    "consult_navigation_agent",
     "get_current_page",
     "get_page_elements",
     "search_application",

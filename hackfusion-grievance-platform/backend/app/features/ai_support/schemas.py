@@ -173,6 +173,15 @@ class GuideInstruction(StrictSupportModel):
     language: SupportedLocale = "en"
 
 
+class PrefilledGrievanceDraft(StrictSupportModel):
+    """Agentic prefilled grievance draft ready for citizen review and single-click submit."""
+
+    title: str = Field(..., min_length=1, max_length=160)
+    description: str = Field(..., min_length=1, max_length=2000)
+    category_hint: str = Field(default="", max_length=80)
+    locality: str = Field(default="", max_length=120)
+
+
 GuidanceStatus = Literal[
     "IDLE",
     "OBSERVING",
@@ -221,7 +230,7 @@ class GuidanceSessionState(StrictSupportModel):
     expected_outcome: str | None = Field(default=None, max_length=240)
     observed_actions: list[str] = Field(default_factory=list, max_length=20)
     completed_milestones: list[str] = Field(default_factory=list, max_length=20)
-    retry_count: int = Field(default=0, ge=0, le=5)
+    retry_count: int = Field(default=0, ge=0, le=12)
 
 
 class GuidanceObserveRequest(StrictSupportModel):
@@ -255,6 +264,7 @@ class SupportMessageResponse(StrictSupportModel):
     guide_instruction: GuideInstruction | None = None
     dynamic_guide_action: DynamicGuideAction | None = None
     guidance_state: GuidanceSessionState | None = None
+    grievance_draft: PrefilledGrievanceDraft | None = None
     emergency_bypass_triggered: bool = False
     handoff_recommended: bool = False
     provider_used: str | None = None

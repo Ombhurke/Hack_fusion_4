@@ -771,8 +771,9 @@ export async function decideOfficerCorrectionRequest(
 
 export async function checkIsActiveOfficer(): Promise<boolean> {
   try {
-    await authorizedFetch('/api/v1/officer/me')
-    return true
+    const resp = await authorizedFetch('/api/v1/citizen/role')
+    const data = (await resp.json()) as { is_officer?: boolean }
+    return Boolean(data.is_officer)
   } catch {
     return false
   }

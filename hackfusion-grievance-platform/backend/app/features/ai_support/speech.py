@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import os
 from dataclasses import dataclass
@@ -16,7 +17,14 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from app.features.ai_support.errors import SupportErrorCode, SupportRuntimeError
 from app.features.ai_support.language import detect_utterance_language
-from app.features.ai_support.schemas import StrictSupportModel, SupportedLocale
+from app.features.ai_support.schemas import (
+    DynamicGuideAction,
+    GuidanceSessionState,
+    PrefilledGrievanceDraft,
+    StrictSupportModel,
+    SuggestedAction,
+    SupportedLocale,
+)
 
 _REPO_ROOT = Path(__file__).resolve().parents[4]
 _ALLOWED_AUDIO_MIMES = frozenset(
@@ -62,7 +70,7 @@ class AiSpeechSettings(BaseSettings):
     tts_model_id: str = "eleven_v3"
     default_voice_id: str = ""
     base_url: str = "https://api.elevenlabs.io/v1"
-    timeout_seconds: float = Field(default=15.0, gt=0.5, le=60.0)
+    timeout_seconds: float = Field(default=30.0, gt=0.5, le=90.0)
     max_audio_bytes: int = Field(default=10 * 1024 * 1024, ge=1024, le=25 * 1024 * 1024)
     min_stt_confidence: float = Field(default=0.65, ge=0.0, le=1.0)
     allow_personal_audio_to_cloud_speech: bool = False
@@ -210,42 +218,77 @@ class ElevenLabsSpeechProvider:
         )
         url = f"{self._settings.base_url.rstrip('/')}/speech-to-text"
         headers = {"xi-api-key": self._settings.api_key}
-        files = {"file": ("recording.webm", audio_bytes, mime_type)}
-        data = {"model_id": self._settings.stt_model_id}
+        ext = "wav" if "wav" in mime_type.lower() else "webm"
+        files = {"file": (f"recording.{ext}", audio_bytes, mime_type)}
+        model_candidates = [self._settings.stt_model_id]
+        if self._settings.stt_model_id != "scribe_v2":
+            model_candidates.append("scribe_v2")
 
-        try:
-            async with httpx.AsyncClient(timeout=self._settings.timeout_seconds) as client:
-                resp = await client.post(url, headers=headers, data=data, files=files)
-        except httpx.TimeoutException as exc:
-            raise SupportRuntimeError(
-                SupportErrorCode.PROVIDER_TIMEOUT,
-                retryable=True,
-                locale=preferred_language,
-            ) from exc
-        except httpx.HTTPError as exc:
+        resp: httpx.Response | None = None
+        for model_id in model_candidates:
+            data = {"model_id": model_id}
+            for attempt in range(2):
+                try:
+                    async with httpx.AsyncClient(timeout=self._settings.timeout_seconds) as client:
+                        resp = await client.post(url, headers=headers, data=data, files=files)
+                except httpx.TimeoutException as exc:
+                    if attempt == 0:
+                        await asyncio.sleep(0.5)
+                        continue
+                    raise SupportRuntimeError(
+                        SupportErrorCode.PROVIDER_TIMEOUT,
+                        detail="Voice transcription timed out due to network latency.",
+                        retryable=True,
+                        locale=preferred_language,
+                    ) from exc
+                except httpx.HTTPError as exc:
+                    if attempt == 0:
+                        await asyncio.sleep(0.5)
+                        continue
+                    raise SupportRuntimeError(
+                        SupportErrorCode.PROVIDER_UNAVAILABLE,
+                        detail="Unable to reach voice transcription service.",
+                        retryable=True,
+                        locale=preferred_language,
+                    ) from exc
+                if resp.status_code in {429, 502, 503, 504} and attempt == 0:
+                    await asyncio.sleep(0.6)
+                    continue
+                break
+            if resp is not None and (
+                resp.status_code == 200 or resp.status_code not in {400, 404, 422}
+            ):
+                break
+
+        if resp is None or resp.status_code != 200:
+            status_code = resp.status_code if resp is not None else 503
             raise SupportRuntimeError(
                 SupportErrorCode.PROVIDER_UNAVAILABLE,
-                retryable=True,
-                locale=preferred_language,
-            ) from exc
-
-        if resp.status_code != 200:
-            raise SupportRuntimeError(
-                SupportErrorCode.PROVIDER_UNAVAILABLE,
-                retryable=resp.status_code >= 500 or resp.status_code == 429,
+                detail=f"Voice transcription returned HTTP {status_code}.",
+                retryable=status_code >= 500 or status_code == 429,
                 locale=preferred_language,
             )
 
         body = resp.json()
         transcript = str(body.get("text") or "").strip()
-        confidence = float(body.get("language_probability") or 0.9)
+        raw_prob = body.get("language_probability")
+        confidence = float(raw_prob) if raw_prob is not None else 0.9
         raw_lang = str(body.get("language_code") or "").lower()[:2]
         detected: SupportedLocale = (
             raw_lang  # type: ignore[assignment]
             if raw_lang in {"en", "hi", "mr"}
             else detect_utterance_language(transcript, fallback=preferred_language)
         )
-        needs_confirm = (not transcript) or (confidence < self._settings.min_stt_confidence)
+        # ElevenLabs returns language_probability (language ID certainty), not word accuracy.
+        # Only pause for confirmation when the transcript is empty, single-word low-confidence,
+        # or extremely low language certainty (< 0.15).
+        word_count = len(transcript.split())
+        if not transcript:
+            needs_confirm = True
+        elif word_count >= 2:
+            needs_confirm = confidence < 0.15
+        else:
+            needs_confirm = confidence < self._settings.min_stt_confidence
         return TranscriptionResult(
             transcript=transcript,
             detected_language=detected,
@@ -266,39 +309,62 @@ class ElevenLabsSpeechProvider:
                 "ElevenLabs API key or default voice ID is not configured.",
                 locale=language,
             )
-        url = (
-            f"{self._settings.base_url.rstrip('/')}/text-to-speech/"
-            f"{self._settings.default_voice_id}"
-        )
         headers = {
             "xi-api-key": self._settings.api_key,
             "Content-Type": "application/json",
             "Accept": "audio/mpeg",
         }
-        payload = {
-            "text": text[:2000],
-            "model_id": self._settings.tts_model_id,
-        }
-        try:
-            async with httpx.AsyncClient(timeout=self._settings.timeout_seconds) as client:
-                resp = await client.post(url, headers=headers, json=payload)
-        except httpx.TimeoutException as exc:
-            raise SupportRuntimeError(
-                SupportErrorCode.PROVIDER_TIMEOUT,
-                retryable=True,
-                locale=language,
-            ) from exc
-        except httpx.HTTPError as exc:
-            raise SupportRuntimeError(
-                SupportErrorCode.PROVIDER_UNAVAILABLE,
-                retryable=True,
-                locale=language,
-            ) from exc
+        attempts: list[tuple[str, str]] = [
+            (self._settings.default_voice_id, self._settings.tts_model_id),
+        ]
+        # Free-tier ElevenLabs accounts reject community library voices (HTTP 402);
+        # fall back to verified premade voice (Sarah) + eleven_multilingual_v2.
+        if self._settings.default_voice_id != "EXAVITQu4vr4xnSDxMaL":
+            attempts.append(("EXAVITQu4vr4xnSDxMaL", "eleven_multilingual_v2"))
 
-        if resp.status_code != 200 or not resp.content:
+        resp: httpx.Response | None = None
+        for voice_id, model_id in attempts:
+            url = f"{self._settings.base_url.rstrip('/')}/text-to-speech/{voice_id}"
+            payload = {"text": text[:2000], "model_id": model_id}
+            for attempt in range(2):
+                try:
+                    async with httpx.AsyncClient(timeout=self._settings.timeout_seconds) as client:
+                        resp = await client.post(url, headers=headers, json=payload)
+                except httpx.TimeoutException as exc:
+                    if attempt == 0:
+                        await asyncio.sleep(0.5)
+                        continue
+                    raise SupportRuntimeError(
+                        SupportErrorCode.PROVIDER_TIMEOUT,
+                        detail="Voice synthesis timed out due to network latency.",
+                        retryable=True,
+                        locale=language,
+                    ) from exc
+                except httpx.HTTPError as exc:
+                    if attempt == 0:
+                        await asyncio.sleep(0.5)
+                        continue
+                    raise SupportRuntimeError(
+                        SupportErrorCode.PROVIDER_UNAVAILABLE,
+                        detail="Unable to reach voice synthesis service.",
+                        retryable=True,
+                        locale=language,
+                    ) from exc
+                if resp.status_code in {429, 502, 503, 504} and attempt == 0:
+                    await asyncio.sleep(0.6)
+                    continue
+                break
+            if resp is not None and resp.status_code == 200 and resp.content:
+                break
+            if resp is not None and resp.status_code not in {400, 402, 404, 422}:
+                break
+
+        if resp is None or resp.status_code != 200 or not resp.content:
+            status_code = resp.status_code if resp is not None else 503
             raise SupportRuntimeError(
                 SupportErrorCode.PROVIDER_UNAVAILABLE,
-                retryable=resp.status_code >= 500 or resp.status_code == 429,
+                detail=f"Voice synthesis returned HTTP {status_code}.",
+                retryable=status_code >= 500 or status_code == 429,
                 locale=language,
             )
         return SynthesisResult(
@@ -382,6 +448,10 @@ class VoiceTurnResponse(StrictSupportModel):
     audio_base64: str | None = None
     audio_content_type: str | None = None
     tts_status: Literal["synthesized", "pending_activation", "skipped_privacy", "failed"]
+    suggested_actions: list[SuggestedAction] = Field(default_factory=list)
+    dynamic_guide_action: DynamicGuideAction | None = None
+    guidance_state: GuidanceSessionState | None = None
+    grievance_draft: PrefilledGrievanceDraft | None = None
 
 
 def encode_audio_base64(audio_bytes: bytes) -> str:

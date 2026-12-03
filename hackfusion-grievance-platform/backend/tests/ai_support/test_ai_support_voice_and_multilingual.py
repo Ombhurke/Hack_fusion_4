@@ -91,6 +91,32 @@ async def test_elevenlabs_adapter_stt_tts_and_unconfigured_fallback() -> None:
         assert stt.detected_language == "mr"
         assert stt.needs_confirmation is False
 
+    # Multi-word coherent transcript with moderate language_probability proceeds directly
+    stt_low_lang_prob = httpx.Response(
+        200,
+        json={
+            "text": "Can you guide me how I can download my grievance report?",
+            "language_code": "en",
+            "language_probability": 0.42,
+        },
+    )
+    with patch("httpx.AsyncClient.post", new=AsyncMock(return_value=stt_low_lang_prob)):
+        stt2 = await adapter.transcribe(b"WEBM_BYTES", mime_type="audio/webm")
+        assert stt2.needs_confirmation is False
+
+    # Single-word uncertain clip still asks for confirmation
+    stt_single_uncertain = httpx.Response(
+        200,
+        json={
+            "text": "hello?",
+            "language_code": "en",
+            "language_probability": 0.35,
+        },
+    )
+    with patch("httpx.AsyncClient.post", new=AsyncMock(return_value=stt_single_uncertain)):
+        stt3 = await adapter.transcribe(b"WEBM_BYTES", mime_type="audio/webm")
+        assert stt3.needs_confirmation is True
+
     tts_resp = httpx.Response(200, content=b"ID3_AUDIO_DATA")
     with patch("httpx.AsyncClient.post", new=AsyncMock(return_value=tts_resp)):
         tts = await adapter.synthesize("नमस्कार", language="mr")

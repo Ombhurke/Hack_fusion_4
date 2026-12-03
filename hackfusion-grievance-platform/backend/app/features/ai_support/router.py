@@ -33,7 +33,6 @@ from app.features.ai_support.errors import (
     SupportRuntimeError,
     build_safe_error_envelope,
 )
-from app.features.ai_support.guidance_planner import evaluate_guidance_progress
 from app.features.ai_support.handoff import (
     CreateCallbackRequest,
     CreateHandoffRequest,
@@ -41,6 +40,7 @@ from app.features.ai_support.handoff import (
     SupportHandoffService,
     UpdateTicketStatusRequest,
 )
+from app.features.ai_support.langgraph_agent import GuidanceLoopLangGraphRunner
 from app.features.ai_support.metrics import (
     SupportMetricsSummary,
     TourTelemetryRequest,
@@ -48,12 +48,14 @@ from app.features.ai_support.metrics import (
 )
 from app.features.ai_support.orchestrator import CitizenSupportOrchestrator
 from app.features.ai_support.postgres_sessions import PostgresSupportSessionRepository
+from app.features.ai_support.provider import SupportLLMProvider
 from app.features.ai_support.schemas import (
     CreateSupportSessionRequest,
     GuidanceControlRequest,
     GuidanceObserveRequest,
     GuidanceObserveResponse,
     GuidanceSessionState,
+    SafePageObservationPayload,
     SendSupportMessageRequest,
     SupportFeedbackRequest,
     SupportFeedbackResponse,
@@ -300,6 +302,7 @@ async def submit_support_voice_turn(
     session_id: uuid.UUID,
     audio: UploadFile | None = File(default=None),
     confirmed_transcript: str | None = Form(default=None),
+    page_observation_json: str | None = Form(default=None),
     citizen: AuthenticatedCitizen | None = Depends(get_optional_citizen),
     x_support_session_token: str | None = Header(default=None),
     sessions: SupportSessionManager = Depends(get_support_session_manager),
@@ -343,6 +346,16 @@ async def submit_support_voice_turn(
         except SupportRuntimeError as exc:
             raise _raise_http_for_runtime_error(exc, trace_id) from exc
 
+    if not transcript_text:
+        return VoiceTurnResponse(
+            transcript="",
+            detected_language=detected_lang,
+            needs_confirmation=False,
+            assistant_reply="",
+            intent="support.voice_help",
+            tts_status="skipped_privacy",
+        )
+
     if needs_confirm:
         return VoiceTurnResponse(
             transcript=transcript_text,
@@ -356,9 +369,20 @@ async def submit_support_voice_turn(
             tts_status="pending_activation",
         )
 
+    parsed_obs: SafePageObservationPayload | None = None
+    if page_observation_json:
+        try:
+            parsed_obs = SafePageObservationPayload.model_validate_json(page_observation_json)
+        except Exception:
+            parsed_obs = None
+
     msg_resp = await orchestrator.handle_message(
         session_id=session_id,
-        payload=SendSupportMessageRequest(content=transcript_text, language_hint=detected_lang),
+        payload=SendSupportMessageRequest(
+            content=transcript_text,
+            language_hint=detected_lang,
+            page_observation=parsed_obs,
+        ),
         citizen=citizen,
         anon_token=x_support_session_token,
     )
@@ -375,6 +399,10 @@ async def submit_support_voice_turn(
             assistant_reply=msg_resp.reply,
             intent=msg_resp.intent,
             tts_status="skipped_privacy",
+            suggested_actions=msg_resp.suggested_actions,
+            dynamic_guide_action=msg_resp.dynamic_guide_action,
+            guidance_state=msg_resp.guidance_state,
+            grievance_draft=msg_resp.grievance_draft,
         )
 
     try:
@@ -388,6 +416,10 @@ async def submit_support_voice_turn(
             audio_base64=encode_audio_base64(tts.audio_bytes),
             audio_content_type=tts.content_type,
             tts_status="synthesized",
+            suggested_actions=msg_resp.suggested_actions,
+            dynamic_guide_action=msg_resp.dynamic_guide_action,
+            guidance_state=msg_resp.guidance_state,
+            grievance_draft=msg_resp.grievance_draft,
         )
     except SupportRuntimeError as exc:
         tts_stat = (
@@ -400,6 +432,10 @@ async def submit_support_voice_turn(
             assistant_reply=msg_resp.reply,
             intent=msg_resp.intent,
             tts_status=tts_stat,
+            suggested_actions=msg_resp.suggested_actions,
+            dynamic_guide_action=msg_resp.dynamic_guide_action,
+            guidance_state=msg_resp.guidance_state,
+            grievance_draft=msg_resp.grievance_draft,
         )
 
 
@@ -590,17 +626,35 @@ def record_tour_event(
     return {"recorded": True}
 
 
+_GUIDANCE_RUNNERS: dict[tuple[int, int], GuidanceLoopLangGraphRunner] = {}
+
+
+def _get_guidance_runner(
+    sessions: SupportSessionManager,
+    provider: SupportLLMProvider,
+) -> GuidanceLoopLangGraphRunner:
+    key = (id(sessions), id(provider))
+    runner = _GUIDANCE_RUNNERS.get(key)
+    if runner is None:
+        if len(_GUIDANCE_RUNNERS) > 32:
+            _GUIDANCE_RUNNERS.clear()
+        runner = GuidanceLoopLangGraphRunner(session_manager=sessions, provider=provider)
+        _GUIDANCE_RUNNERS[key] = runner
+    return runner
+
+
 @router.post(
     "/sessions/{session_id}/guidance/observe",
     response_model=GuidanceObserveResponse,
-    summary="Verify live page outcome and advance or replan dynamic guidance (A08)",
+    summary="Verify live page outcome and advance or replan dynamic guidance via LangGraph (A08)",
 )
-def observe_guidance_progress(
+async def observe_guidance_progress(
     session_id: uuid.UUID,
     payload: GuidanceObserveRequest,
     citizen: AuthenticatedCitizen | None = Depends(get_optional_citizen),
     x_support_session_token: str | None = Header(default=None),
     sessions: SupportSessionManager = Depends(get_support_session_manager),
+    provider: SupportLLMProvider = Depends(get_support_provider),
 ) -> GuidanceObserveResponse:
     trace_id = f"tr_{uuid.uuid4().hex[:16]}"
     try:
@@ -612,27 +666,11 @@ def observe_guidance_progress(
     except SupportRuntimeError as exc:
         raise _raise_http_for_runtime_error(exc, trace_id) from exc
 
-    cur_state = rec.conversation_state.guidance_state
-    if payload.user_action_hint:
-        actions = [*cur_state.observed_actions, payload.user_action_hint][-20:]
-        cur_state = cur_state.model_copy(update={"observed_actions": actions})
-
-    next_state, action, replan = evaluate_guidance_progress(
-        cur_state,
-        payload.page_observation,
-        locale=rec.preferred_language,
-    )
-    updated_conv = rec.conversation_state.model_copy(update={"guidance_state": next_state})
-    sessions.append_turn_messages(
-        rec,
-        new_messages=[],
-        updated_state=updated_conv,
-        preferred_language=rec.preferred_language,
-    )
-    return GuidanceObserveResponse(
-        guidance_state=next_state,
-        dynamic_guide_action=action,
-        replan_needed=replan,
+    runner = _get_guidance_runner(sessions, provider)
+    return await runner.observe(
+        session=rec,
+        observation=payload.page_observation,
+        user_action_hint=payload.user_action_hint,
     )
 
 

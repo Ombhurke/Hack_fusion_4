@@ -106,6 +106,13 @@ export interface GuidanceSessionState {
   retry_count: number
 }
 
+export interface PrefilledGrievanceDraft {
+  title: string
+  description: string
+  category_hint?: string
+  locality?: string
+}
+
 export interface SupportMessageResponse {
   message_id: string
   session_id: string
@@ -120,6 +127,7 @@ export interface SupportMessageResponse {
   guide_instruction?: GuideInstruction | null
   dynamic_guide_action?: DynamicGuideAction | null
   guidance_state?: GuidanceSessionState | null
+  grievance_draft?: PrefilledGrievanceDraft | null
   emergency_bypass_triggered: boolean
   handoff_recommended: boolean
   provider_used?: string | null
@@ -151,4 +159,8 @@ export interface VoiceTurnResponse {
   audio_base64?: string | null
   audio_content_type?: string | null
   tts_status: 'synthesized' | 'pending_activation' | 'skipped_privacy' | 'failed'
+  suggested_actions?: SuggestedAction[]
+  dynamic_guide_action?: DynamicGuideAction | null
+  guidance_state?: GuidanceSessionState | null
+  grievance_draft?: PrefilledGrievanceDraft | null
 }

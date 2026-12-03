@@ -129,9 +129,23 @@ function isSensitivePrivateElement(el: HTMLElement): boolean {
 
 function inferWorkflowStage(pathname: string, search: string): string {
   const view = new URLSearchParams(search).get('view')
-  if (pathname === '/' && view === 'new_grievance') return 'grievance_submission_form'
-  if (pathname === '/' && view === 'my_grievances') return 'grievance_list_view'
-  if (pathname === '/' && view === 'profile') return 'citizen_profile_view'
+  if ((pathname === '/' || pathname.startsWith('/portal')) && view === 'new_grievance') {
+    return 'grievance_submission_form'
+  }
+  if ((pathname === '/' || pathname.startsWith('/portal')) && view === 'my_grievances') {
+    return 'grievance_list_view'
+  }
+  if ((pathname === '/' || pathname.startsWith('/portal')) && view === 'profile') {
+    return 'citizen_profile_view'
+  }
+  if (typeof document !== 'undefined') {
+    const activeNav = document
+      .querySelector('[aria-current="page"]')
+      ?.getAttribute('data-support-target')
+    if (activeNav === 'citizen.nav.new_grievance') return 'grievance_submission_form'
+    if (activeNav === 'citizen.nav.my_grievances') return 'grievance_list_view'
+    if (activeNav === 'citizen.nav.profile') return 'citizen_profile_view'
+  }
   if (pathname.startsWith('/track')) return 'public_tracking_view'
   if (pathname.startsWith('/citizen/settings')) return 'settings_privacy_view'
   if (pathname.startsWith('/citizen/map')) return 'citizen_map_view'
@@ -187,9 +201,19 @@ export function captureSafePageObservation(): SafePageObservation {
       }
     })
 
-    const candidates = document.querySelectorAll<HTMLElement>(
-      '[data-support-target], button, a[href], input, select, textarea, [role="tab"], h1, h2',
-    )
+    const selector =
+      '[data-support-target], button, a[href], input, select, textarea, [role="tab"], h1, h2'
+    const mainRoot = document.querySelector('main, [role="main"]')
+    const mainCandidates = mainRoot ? Array.from(mainRoot.querySelectorAll<HTMLElement>(selector)) : []
+    const allCandidates = Array.from(document.querySelectorAll<HTMLElement>(selector))
+    const seenEl = new Set<HTMLElement>()
+    const candidates: HTMLElement[] = []
+    for (const el of [...mainCandidates, ...allCandidates]) {
+      if (!seenEl.has(el)) {
+        seenEl.add(el)
+        candidates.push(el)
+      }
+    }
 
     for (const el of candidates) {
       if (elements.length >= 60) break
@@ -226,6 +250,10 @@ export function captureSafePageObservation(): SafePageObservation {
 
       if (seenIds.has(elementId)) continue
       seenIds.add(elementId)
+
+      if (!explicitId && /^[a-zA-Z0-9._-]+$/.test(elementId)) {
+        el.setAttribute('data-support-target', elementId)
+      }
 
       const reg = getRegisteredAppElement(elementId)
       const enabled = !(el as HTMLButtonElement).disabled && el.getAttribute('aria-disabled') !== 'true'

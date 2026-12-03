@@ -508,3 +508,20 @@ def read_department_service_areas(
         department_id=department_id,
         jurisdiction_id=jurisdiction_id,
     )
+
+
+@router.get("/role")
+def read_citizen_role_flags(
+    citizen: AuthenticatedCitizen = Depends(get_current_citizen),
+    settings: Settings = Depends(get_settings),
+) -> dict[str, bool]:
+    """Return non-error role check for the authenticated user without 403 log noise."""
+    from app.features.officer_dashboard import service as officer_dashboard_service
+
+    try:
+        officer_dashboard_service.get_officer_context(citizen, settings)
+        return {"is_officer": True}
+    except HTTPException as exc:
+        if exc.status_code == status.HTTP_403_FORBIDDEN:
+            return {"is_officer": False}
+        raise

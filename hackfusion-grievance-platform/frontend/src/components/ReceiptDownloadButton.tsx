@@ -61,6 +61,7 @@ export const ReceiptDownloadButton: React.FC<ReceiptDownloadButtonProps> = ({
   return (
     <button
       type="button"
+      data-support-target="citizen.download_receipt"
       onClick={() => void handleClick()}
       disabled={isDownloading}
       aria-busy={isDownloading}

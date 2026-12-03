@@ -133,6 +133,38 @@ def test_dynamic_element_discovery_positional_tone_state_and_ambiguity() -> None
     assert amb_res.ambiguous is True
     assert len(amb_res.matches) == 2
 
+    # Natural-language stopwords must NOT falsely match unrelated sidebar/header links
+    noise_obs = SafePageObservationPayload(
+        route="/",
+        elements=[
+            ObservedElementPayload(
+                element_id="citizen.language_selector",
+                label="Select portal language",
+                element_type="select",
+                position_region="top-right",
+                purpose="Switch the LokSuno portal interface language.",
+            ),
+            ObservedElementPayload(
+                element_id="citizen.nav.profile",
+                label="Profile",
+                element_type="link",
+                position_region="sidebar",
+                purpose="Open and edit your citizen profile details.",
+            ),
+            ObservedElementPayload(
+                element_id="citizen.nav.citizen_map",
+                label="Map View",
+                element_type="link",
+                position_region="sidebar",
+                purpose="Explore civic map layers.",
+            ),
+        ],
+    )
+    unrelated = score_and_find_elements(
+        noise_obs, "Can you guide me how I can download my grievance receipt?"
+    )
+    assert unrelated.matches == []
+
 
 @pytest.mark.anyio
 async def test_held_out_unseen_feature_and_changed_labels_work_with_generic_tools() -> None:
@@ -267,3 +299,369 @@ def test_stateful_guidance_loop_observe_pause_resume_and_replan() -> None:
     assert ob_res.status_code == 200
     assert ob_res.json()["replan_needed"] is True
     assert ob_res.json()["guidance_state"]["status"] == "VERIFYING"
+
+
+def test_submission_guidance_with_page_observation_and_no_tool_call_highlights_and_drafts() -> None:
+    app = FastAPI()
+    app.include_router(ai_support_router, prefix="/api/v1")
+    settings = AiSupportSettings(_env_file=None, provider="fake", model="fake-a08")
+    repo = InMemorySupportSessionRepository()
+    sessions = SupportSessionManager(repo, settings)
+    telemetry = InMemoryTelemetryEmitter()
+    tools = SupportToolRegistry()
+
+    def _responder(_req):
+        return SupportLLMResponse(
+            intent="support.submission_guidance",
+            confidence_band="high",
+            clarification_needed=False,
+            reply="I am sorry you have no water supply. I drafted a grievance for you.",
+            language="en",
+            suggested_topic_ids=["submit_grievance"],
+        )
+
+    provider = FakeSupportProvider(_responder)
+    orch = CitizenSupportOrchestrator(
+        settings=settings,
+        session_manager=sessions,
+        memory_manager=BoundedMemoryManager(),
+        provider=provider,
+        tool_registry=tools,
+        telemetry=telemetry,
+        rate_limiter=SupportRateLimiter(max_requests=30, window_seconds=60),
+    )
+
+    app.dependency_overrides[get_optional_citizen] = lambda: None
+    app.dependency_overrides[get_support_session_repository] = lambda: repo
+    app.dependency_overrides[get_support_session_manager] = lambda: sessions
+    app.dependency_overrides[get_support_telemetry] = lambda: telemetry
+    app.dependency_overrides[get_support_tool_registry] = lambda: tools
+    app.dependency_overrides[get_support_provider] = lambda: provider
+    app.dependency_overrides[get_support_orchestrator] = lambda: orch
+
+    client = TestClient(app)
+    sess = client.post("/api/v1/ai/support/sessions", json={}).json()
+    sid = sess["session_id"]
+    hdrs = {"X-Support-Session-Token": sess["anonymous_session_token"]}
+
+    obs = _sample_observation(route="/portal").model_dump(mode="json")
+    obs["elements"].append(
+        ObservedElementPayload(
+            element_id="citizen.nav.new_grievance",
+            label="Submit Grievance",
+            element_type="link",
+            purpose="Open the new grievance submission form.",
+        ).model_dump(mode="json")
+    )
+    msg = client.post(
+        f"/api/v1/ai/support/sessions/{sid}/messages",
+        json={
+            "content": "I have zero water supply in my area, help me submit a grievance",
+            "page_observation": obs,
+        },
+        headers=hdrs,
+    )
+    assert msg.status_code == 200
+    body = msg.json()
+    assert body["guide_instruction"] is None
+    assert body["dynamic_guide_action"]["target_id"] == "citizen.nav.new_grievance"
+    assert body["guidance_state"]["status"] == "WAITING_FOR_USER"
+    assert body["grievance_draft"]["category_hint"] == "Water Supply"
+
+
+def test_main_agent_queries_navigation_sub_agent_for_semantic_ui_guidance() -> None:
+    app = FastAPI()
+    app.include_router(ai_support_router, prefix="/api/v1")
+    settings = AiSupportSettings(_env_file=None, provider="fake", model="fake-a08")
+    repo = InMemorySupportSessionRepository()
+    sessions = SupportSessionManager(repo, settings)
+    telemetry = InMemoryTelemetryEmitter()
+    tools = SupportToolRegistry()
+
+    def _dual_agent_responder(req):
+        if "UI Navigation Sub-Agent" in req.system_prompt:
+            return SupportLLMResponse(
+                intent="support.app_navigation",
+                confidence_band="high",
+                clarification_needed=False,
+                reply="Click Sign Out at the top right to log out.",
+                language="en",
+                proposed_tool_calls=[
+                    ProposedToolCall(
+                        call_id="nav1",
+                        tool_name="highlight_element",
+                        arguments={
+                            "element_id": "dom.button.sign_out",
+                            "explanation": "Click Sign Out to log out safely.",
+                            "expected_outcome": "You are signed out of LokSuno.",
+                        },
+                    )
+                ],
+            )
+        return SupportLLMResponse(
+            intent="support.general_help",
+            confidence_band="high",
+            clarification_needed=False,
+            reply="Let me highlight the Sign Out button for you.",
+            language="en",
+            proposed_tool_calls=[
+                ProposedToolCall(
+                    call_id="c1",
+                    tool_name="consult_navigation_agent",
+                    arguments={"goal": "log out of the website"},
+                )
+            ],
+        )
+
+    provider = FakeSupportProvider(_dual_agent_responder)
+    orch = CitizenSupportOrchestrator(
+        settings=settings,
+        session_manager=sessions,
+        memory_manager=BoundedMemoryManager(),
+        provider=provider,
+        tool_registry=tools,
+        telemetry=telemetry,
+        rate_limiter=SupportRateLimiter(max_requests=30, window_seconds=60),
+    )
+
+    app.dependency_overrides[get_optional_citizen] = lambda: None
+    app.dependency_overrides[get_support_session_repository] = lambda: repo
+    app.dependency_overrides[get_support_session_manager] = lambda: sessions
+    app.dependency_overrides[get_support_telemetry] = lambda: telemetry
+    app.dependency_overrides[get_support_tool_registry] = lambda: tools
+    app.dependency_overrides[get_support_provider] = lambda: provider
+    app.dependency_overrides[get_support_orchestrator] = lambda: orch
+
+    client = TestClient(app)
+    sess = client.post("/api/v1/ai/support/sessions", json={}).json()
+    sid = sess["session_id"]
+    hdrs = {"X-Support-Session-Token": sess["anonymous_session_token"]}
+
+    obs = _sample_observation(route="/portal").model_dump(mode="json")
+    obs["elements"].append(
+        ObservedElementPayload(
+            element_id="dom.button.sign_out",
+            label="Sign Out",
+            element_type="button",
+            position_region="top-right",
+        ).model_dump(mode="json")
+    )
+    msg = client.post(
+        f"/api/v1/ai/support/sessions/{sid}/messages",
+        json={"content": "Hey can you help me log out the website.", "page_observation": obs},
+        headers=hdrs,
+    )
+    assert msg.status_code == 200
+    body = msg.json()
+    assert body["dynamic_guide_action"]["action"] == "highlight_element"
+    assert body["dynamic_guide_action"]["target_id"] == "dom.button.sign_out"
+
+
+def test_langgraph_two_step_receipt_workflow_persists_and_survives_async_load() -> None:
+    app = FastAPI()
+    app.include_router(ai_support_router, prefix="/api/v1")
+    settings = AiSupportSettings(_env_file=None, provider="fake", model="fake-a08")
+    repo = InMemorySupportSessionRepository()
+    sessions = SupportSessionManager(repo, settings)
+    telemetry = InMemoryTelemetryEmitter()
+    tools = SupportToolRegistry()
+
+    def _langgraph_responder(req):
+        if "UI Navigation Sub-Agent" in req.system_prompt:
+            if "ALREADY_COMPLETED" in req.system_prompt and "citizen.nav.my_grievances" in (
+                req.system_prompt
+            ):
+                if "citizen.download_receipt" in req.system_prompt and (
+                    "id=citizen.download_receipt" in req.system_prompt
+                    and "ALREADY_COMPLETED"
+                    not in req.system_prompt.split("id=citizen.download_receipt")[1].splitlines()[0]
+                ):
+                    return SupportLLMResponse(
+                        intent="support.app_navigation",
+                        confidence_band="high",
+                        reply="Click Download PDF Receipt to save your receipt.",
+                        language=req.preferred_language,
+                        proposed_tool_calls=[
+                            ProposedToolCall(
+                                call_id="nav2",
+                                tool_name="highlight_element",
+                                arguments={
+                                    "element_id": "citizen.download_receipt",
+                                    "explanation": "Click Download PDF Receipt.",
+                                    "expected_outcome": "PDF receipt downloads.",
+                                },
+                            )
+                        ],
+                    )
+                if "id=citizen.download_receipt" in req.system_prompt:
+                    return SupportLLMResponse(
+                        intent="support.app_navigation",
+                        confidence_band="high",
+                        reply="GOAL_COMPLETED",
+                        language=req.preferred_language,
+                        proposed_tool_calls=[],
+                    )
+                return SupportLLMResponse(
+                    intent="support.app_navigation",
+                    confidence_band="medium",
+                    reply="Waiting for grievances list.",
+                    language=req.preferred_language,
+                    proposed_tool_calls=[],
+                )
+            return SupportLLMResponse(
+                intent="support.app_navigation",
+                confidence_band="high",
+                reply="Click My Grievances in the sidebar first.",
+                language=req.preferred_language,
+                proposed_tool_calls=[
+                    ProposedToolCall(
+                        call_id="nav1",
+                        tool_name="highlight_element",
+                        arguments={
+                            "element_id": "citizen.nav.my_grievances",
+                            "explanation": "Click My Grievances in the sidebar.",
+                            "expected_outcome": "My Grievances opens.",
+                        },
+                    )
+                ],
+            )
+        return SupportLLMResponse(
+            intent="support.app_navigation",
+            confidence_band="high",
+            reply="Let me guide you step by step.",
+            language=req.preferred_language,
+            proposed_tool_calls=[
+                ProposedToolCall(
+                    call_id="c1",
+                    tool_name="consult_navigation_agent",
+                    arguments={"goal": req.user_message},
+                )
+            ],
+        )
+
+    provider = FakeSupportProvider(_langgraph_responder)
+    orch = CitizenSupportOrchestrator(
+        settings=settings,
+        session_manager=sessions,
+        memory_manager=BoundedMemoryManager(),
+        provider=provider,
+        tool_registry=tools,
+        telemetry=telemetry,
+        rate_limiter=SupportRateLimiter(max_requests=30, window_seconds=60),
+    )
+    app.dependency_overrides[get_optional_citizen] = lambda: None
+    app.dependency_overrides[get_support_session_repository] = lambda: repo
+    app.dependency_overrides[get_support_session_manager] = lambda: sessions
+    app.dependency_overrides[get_support_telemetry] = lambda: telemetry
+    app.dependency_overrides[get_support_tool_registry] = lambda: tools
+    app.dependency_overrides[get_support_provider] = lambda: provider
+    app.dependency_overrides[get_support_orchestrator] = lambda: orch
+
+    client = TestClient(app)
+    sess = client.post("/api/v1/ai/support/sessions", json={}).json()
+    sid = sess["session_id"]
+    hdrs = {"X-Support-Session-Token": sess["anonymous_session_token"]}
+
+    # Step 1: Turn 1 must persist guidance goal & target atomically in session
+    obs_dash = _sample_observation(route="/portal").model_dump(mode="json")
+    obs_dash["elements"].append(
+        ObservedElementPayload(
+            element_id="citizen.nav.my_grievances",
+            label="My Grievances",
+            element_type="link",
+            position_region="sidebar",
+        ).model_dump(mode="json")
+    )
+    m_res = client.post(
+        f"/api/v1/ai/support/sessions/{sid}/messages",
+        json={
+            "content": "Guide me through how to download my grievance receipt",
+            "page_observation": obs_dash,
+        },
+        headers=hdrs,
+    )
+    assert m_res.status_code == 200
+    assert m_res.json()["dynamic_guide_action"]["target_id"] == "citizen.nav.my_grievances"
+
+    # Step 2a: User clicks My Grievances while list is still loading -> stays REPLANNING
+    obs_loading = _sample_observation(route="/portal?view=my_grievances").model_dump(mode="json")
+    obs_loading["elements"] = [
+        ObservedElementPayload(
+            element_id="citizen.nav.my_grievances",
+            label="My Grievances",
+            element_type="link",
+            position_region="sidebar",
+        ).model_dump(mode="json"),
+        ObservedElementPayload(
+            element_id="dom.status.loading",
+            label="Loading grievances...",
+            element_type="status",
+            position_region="center",
+        ).model_dump(mode="json"),
+    ]
+    ob1 = client.post(
+        f"/api/v1/ai/support/sessions/{sid}/guidance/observe",
+        json={
+            "page_observation": obs_loading,
+            "user_action_hint": "clicked:citizen.nav.my_grievances",
+        },
+        headers=hdrs,
+    )
+    assert ob1.status_code == 200
+    assert ob1.json()["guidance_state"]["status"] == "REPLANNING"
+
+    # Step 2b: Grievances finish loading -> automatically highlights citizen.download_receipt
+    obs_loaded = _sample_observation(route="/portal?view=my_grievances").model_dump(mode="json")
+    obs_loaded["elements"] = [
+        ObservedElementPayload(
+            element_id="citizen.nav.my_grievances",
+            label="My Grievances",
+            element_type="link",
+            position_region="sidebar",
+        ).model_dump(mode="json"),
+        ObservedElementPayload(
+            element_id="citizen.download_receipt",
+            label="Download PDF Receipt",
+            element_type="button",
+            position_region="center",
+        ).model_dump(mode="json"),
+    ]
+    ob2 = client.post(
+        f"/api/v1/ai/support/sessions/{sid}/guidance/observe",
+        json={"page_observation": obs_loaded},
+        headers=hdrs,
+    )
+    assert ob2.status_code == 200
+    assert ob2.json()["guidance_state"]["status"] == "WAITING_FOR_USER"
+    assert ob2.json()["dynamic_guide_action"]["target_id"] == "citizen.download_receipt"
+
+    # Step 3: User clicks citizen.download_receipt -> MUST complete cleanly, NOT hijack sidebar!
+    obs_loaded["elements"].extend(
+        [
+            ObservedElementPayload(
+                element_id="citizen.language_selector",
+                label="Select portal language",
+                element_type="select",
+                position_region="top-right",
+                purpose="Switch the LokSuno portal interface language.",
+            ).model_dump(mode="json"),
+            ObservedElementPayload(
+                element_id="citizen.nav.profile",
+                label="Profile",
+                element_type="link",
+                position_region="sidebar",
+                purpose="Open and edit your citizen profile details.",
+            ).model_dump(mode="json"),
+        ]
+    )
+    ob3 = client.post(
+        f"/api/v1/ai/support/sessions/{sid}/guidance/observe",
+        json={
+            "page_observation": obs_loaded,
+            "user_action_hint": "clicked:citizen.download_receipt",
+        },
+        headers=hdrs,
+    )
+    assert ob3.status_code == 200
+    assert ob3.json()["guidance_state"]["status"] == "COMPLETED"
+    assert ob3.json()["dynamic_guide_action"]["action"] == "complete"

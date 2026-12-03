@@ -47,14 +47,14 @@ class AiSupportSettings(BaseSettings):
     model: str = "unconfigured"
     api_key: str | None = Field(default=None, repr=False)
     base_url: str = OPENAI_DEFAULT_BASE_URL
-    timeout_seconds: float = Field(default=12.0, gt=0.1, le=60.0)
-    max_provider_retries: int = Field(default=1, ge=0, le=3)
+    timeout_seconds: float = Field(default=30.0, gt=0.1, le=90.0)
+    max_provider_retries: int = Field(default=2, ge=0, le=4)
 
     # Automatic local Ollama fallback settings
     fallback_enabled: bool = True
     ollama_base_url: str = "http://127.0.0.1:11434"
     ollama_model: str = "auto"
-    ollama_timeout_seconds: float = Field(default=45.0, gt=0.1, le=120.0)
+    ollama_timeout_seconds: float = Field(default=75.0, gt=0.1, le=180.0)
     circuit_breaker_failure_threshold: int = Field(default=2, ge=1, le=10)
     circuit_breaker_cooldown_seconds: float = Field(default=30.0, ge=1.0, le=600.0)
     require_persistent_db: bool = False

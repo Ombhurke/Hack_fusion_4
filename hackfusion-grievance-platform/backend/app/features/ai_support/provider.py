@@ -15,7 +15,12 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from app.features.ai_support.config import AiSupportSettings
 from app.features.ai_support.errors import SupportErrorCode, SupportRuntimeError
-from app.features.ai_support.schemas import ConfidenceBand, PageContext, SupportedLocale
+from app.features.ai_support.schemas import (
+    ConfidenceBand,
+    PageContext,
+    PrefilledGrievanceDraft,
+    SupportedLocale,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -46,6 +51,7 @@ class SupportLLMResponse(BaseModel):
     proposed_tool_calls: list[ProposedToolCall] = Field(default_factory=list)
     suggested_topic_ids: list[str] = Field(default_factory=list)
     handoff_recommended: bool = False
+    grievance_draft: PrefilledGrievanceDraft | None = None
 
 
 @dataclass(frozen=True)
@@ -168,13 +174,23 @@ class OpenAICompatibleSupportProvider:
                 ) from exc
 
             if resp.status_code == 429 or resp.status_code >= 500:
+                logger.warning(
+                    "Primary %s provider transient HTTP %s on attempt %s: %s",
+                    self.provider_label,
+                    resp.status_code,
+                    attempt + 1,
+                    resp.text[:200],
+                )
                 last_exc = SupportRuntimeError(
                     SupportErrorCode.PROVIDER_UNAVAILABLE,
+                    detail=(
+                        f"{self.provider_label} returned temporary HTTP {resp.status_code}."
+                    ),
                     retryable=True,
                     locale=request.preferred_language,
                 )
                 if attempt < self._settings.max_provider_retries:
-                    await asyncio.sleep(0.25 * (attempt + 1))
+                    await asyncio.sleep(0.6 * (attempt + 1))
                 continue
             if resp.status_code in {401, 403}:
                 logger.warning(
@@ -184,12 +200,26 @@ class OpenAICompatibleSupportProvider:
                 )
                 raise SupportRuntimeError(
                     SupportErrorCode.PROVIDER_UNAVAILABLE,
+                    detail=(
+                        f"{self.provider_label} rejected API credentials (HTTP {resp.status_code})."
+                    ),
                     retryable=True,
                     locale=request.preferred_language,
                 )
             if resp.status_code != 200:
+                logger.warning(
+                    "Primary %s provider error HTTP %s (model=%s): %s",
+                    self.provider_label,
+                    resp.status_code,
+                    self._settings.model,
+                    resp.text[:240],
+                )
                 raise SupportRuntimeError(
                     SupportErrorCode.PROVIDER_UNAVAILABLE,
+                    detail=(
+                        f"{self.provider_label} model '{self._settings.model}' returned "
+                        f"HTTP {resp.status_code}."
+                    ),
                     retryable=False,
                     locale=request.preferred_language,
                 )
@@ -200,8 +230,14 @@ class OpenAICompatibleSupportProvider:
                 parsed_json = _extract_json_object(raw_content)
                 return SupportLLMResponse.model_validate(parsed_json)
             except (KeyError, IndexError, TypeError, json.JSONDecodeError, ValidationError) as exc:
+                logger.warning(
+                    "Primary %s provider invalid JSON response: %s",
+                    self.provider_label,
+                    exc,
+                )
                 raise SupportRuntimeError(
                     SupportErrorCode.INVALID_PROVIDER_RESPONSE,
+                    detail=f"{self.provider_label} returned an invalid response structure.",
                     retryable=False,
                     locale=request.preferred_language,
                 ) from exc
@@ -210,6 +246,11 @@ class OpenAICompatibleSupportProvider:
             SupportErrorCode.PROVIDER_TIMEOUT
             if isinstance(last_exc, httpx.TimeoutException)
             else SupportErrorCode.PROVIDER_UNAVAILABLE,
+            detail=(
+                f"{self.provider_label} timed out after waiting for a response."
+                if isinstance(last_exc, httpx.TimeoutException)
+                else str(last_exc)
+            ),
             retryable=True,
             locale=request.preferred_language,
         )
@@ -337,7 +378,7 @@ class OllamaSupportProvider:
                     "messages": _build_chat_messages(request),
                     "stream": False,
                     "format": "json",
-                    "options": {"temperature": 0.2, "num_predict": 350},
+                    "options": {"temperature": 0.2, "num_predict": 800},
                 }
                 resp = await client.post(f"{base}/api/chat", json=payload)
         except httpx.TimeoutException as exc:

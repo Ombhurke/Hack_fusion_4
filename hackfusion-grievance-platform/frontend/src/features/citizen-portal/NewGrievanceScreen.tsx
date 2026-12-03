@@ -159,12 +159,69 @@ export const NewGrievanceScreen: React.FC<NewGrievanceScreenProps> = ({
       !hasUserEditedRef.current
     ) {
       autoResumedRef.current = true
-      const timer = window.setTimeout(() => {
-        applyDraftFields(existingDraft)
-      }, 0)
-      return () => window.clearTimeout(timer)
+      applyDraftFields(existingDraft)
     }
   }, [applyDraftFields, autoResumeDraft, existingDraft])
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return
+    const applyAiPrefill = (rawDetail?: {
+      title?: string
+      description?: string
+      category_hint?: string
+      locality?: string
+    }) => {
+      let draft = rawDetail
+      if (!draft) {
+        const stored = window.sessionStorage.getItem('loksuno_ai_prefill_grievance_v1')
+        if (!stored) return
+        try {
+          draft = JSON.parse(stored) as {
+            title?: string
+            description?: string
+            category_hint?: string
+            locality?: string
+          }
+        } catch {
+          return
+        }
+      }
+      if (!draft?.title && !draft?.description) return
+      if (draft.title) setTitle(draft.title)
+      if (draft.description) setDescription(draft.description)
+      if (draft.locality) setLocality(draft.locality)
+      if (draft.category_hint && categories.length > 0) {
+        const hint = draft.category_hint.toLowerCase()
+        const match =
+          categories.find((c) => c.name.toLowerCase().includes(hint)) ??
+          categories.find((c) => hint.includes(c.name.toLowerCase()))
+        if (match) {
+          setSelectedCategoryId(match.id)
+          setSelectedCategoryName(match.name)
+        }
+      }
+      hasUserEditedRef.current = true
+      setDraftAnnouncement(
+        'AI assistant prefilled your grievance draft. Review details and click Submit.',
+      )
+      if (categories.length > 0) {
+        window.sessionStorage.removeItem('loksuno_ai_prefill_grievance_v1')
+      }
+    }
+
+    applyAiPrefill()
+    const onPrefill = (ev: Event) => {
+      const ce = ev as CustomEvent<{
+        title?: string
+        description?: string
+        category_hint?: string
+        locality?: string
+      }>
+      applyAiPrefill(ce.detail)
+    }
+    window.addEventListener('loksuno:ai-prefill-grievance', onPrefill)
+    return () => window.removeEventListener('loksuno:ai-prefill-grievance', onPrefill)
+  }, [categories])
 
   const queueDraftSave = (next: OfflineDraftFields) => {
     hasUserEditedRef.current = true
@@ -875,6 +932,7 @@ export const NewGrievanceScreen: React.FC<NewGrievanceScreenProps> = ({
             </button>
             <button
               type="submit"
+              data-support-target="citizen.grievance.submit"
               disabled={isSubmitting}
               aria-busy={isSubmitting}
               className="rounded-md bg-[var(--ls-brand-800)] px-5 py-2 text-sm font-semibold text-white hover:bg-[var(--ls-brand-700)] disabled:opacity-50"

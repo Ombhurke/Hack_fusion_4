@@ -79,6 +79,20 @@ const CitizenPortalContent: React.FC<PortalBridgeCallbacks> = ({
     }
     return 'dashboard'
   })
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return
+    const syncViewFromUrl = () => {
+      const view = new URLSearchParams(window.location.search).get('view')
+      if (view === 'new_grievance' || view === 'my_grievances' || view === 'profile') {
+        setRoute(view)
+      } else {
+        setRoute('dashboard')
+      }
+    }
+    window.addEventListener('popstate', syncViewFromUrl)
+    return () => window.removeEventListener('popstate', syncViewFromUrl)
+  }, [])
   const [routeChangeCount, setRouteChangeCount] = useState(0)
   const [routeAnnouncement, setRouteAnnouncement] = useState('')
   const [profile, setProfile] = useState<CitizenProfile | null>(null)
@@ -121,6 +135,19 @@ const CitizenPortalContent: React.FC<PortalBridgeCallbacks> = ({
   const navigateTo = useCallback(
     (nextRoute: PortalRoute) => {
       setRoute(nextRoute)
+      if (typeof window !== 'undefined' && window.history?.replaceState) {
+        const url = new URL(window.location.href)
+        if (nextRoute === 'dashboard') {
+          url.searchParams.delete('view')
+        } else if (
+          nextRoute === 'new_grievance' ||
+          nextRoute === 'my_grievances' ||
+          nextRoute === 'profile'
+        ) {
+          url.searchParams.set('view', nextRoute)
+        }
+        window.history.replaceState({}, '', `${url.pathname}${url.search}${url.hash}`)
+      }
       setRouteChangeCount((prev) => prev + 1)
       setRouteAnnouncement(
         tRef.current('accessibility.announcements.routeChanged', {

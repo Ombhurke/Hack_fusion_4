@@ -127,6 +127,61 @@ _ORDINAL_WORDS: dict[str, int] = {
     "3rd": 2,
 }
 
+_QUERY_STOPWORDS: frozenset[str] = frozenset(
+    {
+        "how",
+        "can",
+        "you",
+        "me",
+        "my",
+        "the",
+        "for",
+        "to",
+        "do",
+        "on",
+        "in",
+        "is",
+        "are",
+        "where",
+        "what",
+        "which",
+        "guide",
+        "show",
+        "help",
+        "please",
+        "want",
+        "need",
+        "click",
+        "here",
+        "continue",
+        "website",
+        "page",
+        "step",
+        "steps",
+        "portal",
+        "citizen",
+        "button",
+        "link",
+        "option",
+        "section",
+        "view",
+        "loksuno",
+        "this",
+        "that",
+        "with",
+        "from",
+        "and",
+        "or",
+        "could",
+        "would",
+        "find",
+        "locate",
+    }
+)
+_GENERIC_ID_TOKENS: frozenset[str] = frozenset(
+    {"citizen", "dom", "nav", "button", "link", "input", "select", "status", "heading"}
+)
+
 
 @dataclass(frozen=True)
 class ElementMatchResult:
@@ -148,7 +203,9 @@ def score_and_find_elements(
         return ElementMatchResult(matches=[], ambiguous=False)
 
     q_lower = query.lower().strip()
-    q_tokens = {t for t in re.findall(r"[\w\u0900-\u097F]+", q_lower) if len(t) > 1}
+    raw_q_tokens = {t for t in re.findall(r"[\w\u0900-\u097F]+", q_lower) if len(t) > 1}
+    filtered_q_tokens = raw_q_tokens - _QUERY_STOPWORDS
+    q_tokens = filtered_q_tokens if filtered_q_tokens else raw_q_tokens
 
     inferred_region = position_region
     if not inferred_region:
@@ -179,25 +236,49 @@ def score_and_find_elements(
             continue
 
         score = 0.0
-        haystack = (
-            f"{el.element_id} {el.label} {el.purpose} {el.nearby_heading} {el.element_type}"
-        ).lower()
-        hay_tokens = set(re.findall(r"[\w\u0900-\u097F]+", haystack))
+        id_parts = {
+            t
+            for t in re.findall(r"[\w\u0900-\u097F]+", el.element_id.lower())
+            if len(t) > 1 and t not in _GENERIC_ID_TOKENS
+        }
+        haystack = f"{el.label} {el.purpose} {el.nearby_heading}".lower()
+        hay_tokens = (
+            set(re.findall(r"[\w\u0900-\u097F]+", haystack)) | id_parts
+        ) - _GENERIC_ID_TOKENS
         overlap = len(q_tokens & hay_tokens)
         score += overlap * 2.0
 
+        # Prefix/stem matching handles singular/plural & inflected variants
+        stem_hits = sum(
+            1
+            for qt in q_tokens
+            if len(qt) >= 4
+            and qt not in hay_tokens
+            and any(
+                ht.startswith(qt[:4]) or qt.startswith(ht[:4])
+                for ht in hay_tokens
+                if len(ht) >= 4
+            )
+        )
+        score += stem_hits * 1.25
+
         if el.element_id.lower() == q_lower or el.label.lower() == q_lower:
             score += 8.0
+        interactive = {"button", "link", "input", "select", "tab", "checkbox"}
+        if el.element_type in interactive and score > 0:
+            score += 1.0
+        if el.element_type in {"heading", "text", "status"} and score > 0:
+            score -= 1.0
         if inferred_region and el.position_region == inferred_region:
             score += 3.5
         if inferred_tone and el.tone_hint == inferred_tone:
             score += 3.5
         if wants_disabled and not el.enabled:
             score += 3.0
-        if el.element_type in q_tokens:
+        if el.element_type in raw_q_tokens:
             score += 1.5
 
-        if score > 0.0:
+        if score >= 2.0:
             scored.append((score, el))
 
     if not scored:
@@ -220,7 +301,7 @@ def score_and_find_elements(
 
 
 def search_application_features(query: str) -> list[dict[str, Any]]:
-    """Search structured application feature facts dynamically by tokens."""
+    """Search structured application feature facts dynamically by tokens & stems."""
     q_tokens = {t for t in re.findall(r"[a-z0-9]+", query.lower()) if len(t) > 1}
     results: list[tuple[int, dict[str, Any]]] = []
     for feat in APP_FEATURE_FACTS:
@@ -228,11 +309,31 @@ def search_application_features(query: str) -> list[dict[str, Any]]:
             f"{feat['feature_id']} {feat['title']} {feat['route']} "
             f"{' '.join(feat['controls'])} {feat['expected_outcome']}"
         ).lower()
-        hits = sum(1 for tok in q_tokens if tok in text)
+        hits = sum(
+            1 for tok in q_tokens if tok in text or (len(tok) >= 4 and tok[:4] in text)
+        )
         if hits > 0:
             results.append((hits, feat))
     results.sort(key=lambda x: x[0], reverse=True)
     return [f for _, f in results[:5]]
+
+
+def resolve_bridging_element(
+    observation: SafePageObservationPayload,
+    goal: str,
+    completed_milestones: set[str],
+) -> ObservedElementPayload | None:
+    """When a multi-step goal starts on another screen, resolve the visible entry/next control."""
+    feats = search_application_features(goal)
+    by_id = {el.element_id: el for el in observation.elements}
+    for feat in feats:
+        for ctrl_id in feat.get("controls", []):
+            if ctrl_id in by_id and ctrl_id not in completed_milestones:
+                return by_id[ctrl_id]
+        entry_id = str(feat.get("entry_target_id") or "")
+        if entry_id and entry_id in by_id and entry_id not in completed_milestones:
+            return by_id[entry_id]
+    return None
 
 
 def evaluate_guidance_progress(

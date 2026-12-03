@@ -32,10 +32,60 @@ function buildHeaders(
   return headers
 }
 
+async function fetchWithLatencyTolerance(
+  input: string,
+  init: RequestInit,
+  timeoutMs = 45000,
+): Promise<Response> {
+  const transientStatuses = new Set([502, 503, 504])
+  let lastError: unknown = null
+
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const controller = typeof AbortController !== 'undefined' ? new AbortController() : null
+    const timer = controller ? window.setTimeout(() => controller.abort(), timeoutMs) : null
+    try {
+      const res = await fetch(input, controller ? { ...init, signal: controller.signal } : init)
+      if (transientStatuses.has(res.status) && attempt === 0) {
+        await new Promise((r) => window.setTimeout(r, 600))
+        continue
+      }
+      return res
+    } catch (err) {
+      lastError = err
+      if (attempt === 0) {
+        await new Promise((r) => window.setTimeout(r, 600))
+        continue
+      }
+    } finally {
+      if (timer !== null) window.clearTimeout(timer)
+    }
+  }
+  throw lastError instanceof Error
+    ? lastError
+    : new Error('Network request timed out waiting for the support service.')
+}
+
 async function parseJsonOrThrow<T>(res: Response): Promise<T> {
   if (!res.ok) {
     const text = await res.text().catch(() => '')
-    throw new Error(text || `Support request failed (${res.status})`)
+    if (text) {
+      try {
+        const parsed = JSON.parse(text) as {
+          detail?: string | { user_message?: string; error_code?: string }
+        }
+        if (typeof parsed.detail === 'string' && parsed.detail.trim()) {
+          throw new Error(parsed.detail)
+        }
+        if (parsed.detail && typeof parsed.detail === 'object' && parsed.detail.user_message) {
+          throw new Error(parsed.detail.user_message)
+        }
+      } catch (inner) {
+        if (inner instanceof Error && !inner.message.includes('JSON')) {
+          throw inner
+        }
+      }
+    }
+    throw new Error(text || `Support service error (HTTP ${res.status}).`)
   }
   return (await res.json()) as T
 }
@@ -73,16 +123,20 @@ export async function sendSupportMessage(
   anonToken?: string | null,
   pageObservation?: SafePageObservation | null,
 ): Promise<SupportMessageResponse> {
-  const res = await fetch(`${API_BASE}/api/v1/ai/support/sessions/${sessionId}/messages`, {
-    method: 'POST',
-    headers: buildHeaders(authToken, anonToken),
-    body: JSON.stringify({
-      content,
-      language_hint: languageHint,
-      page_context: pageContext,
-      ...(pageObservation ? { page_observation: pageObservation } : {}),
-    }),
-  })
+  const res = await fetchWithLatencyTolerance(
+    `${API_BASE}/api/v1/ai/support/sessions/${sessionId}/messages`,
+    {
+      method: 'POST',
+      headers: buildHeaders(authToken, anonToken),
+      body: JSON.stringify({
+        content,
+        language_hint: languageHint,
+        page_context: pageContext,
+        ...(pageObservation ? { page_observation: pageObservation } : {}),
+      }),
+    },
+    45000,
+  )
   return parseJsonOrThrow<SupportMessageResponse>(res)
 }
 
@@ -91,18 +145,23 @@ export async function observeGuidanceProgress(
   pageObservation: SafePageObservation,
   authToken?: string | null,
   anonToken?: string | null,
+  userActionHint?: string,
 ): Promise<{
   guidance_state: GuidanceSessionState
   dynamic_guide_action?: DynamicGuideAction | null
   replan_needed: boolean
 }> {
-  const res = await fetch(
+  const res = await fetchWithLatencyTolerance(
     `${API_BASE}/api/v1/ai/support/sessions/${sessionId}/guidance/observe`,
     {
       method: 'POST',
       headers: buildHeaders(authToken, anonToken),
-      body: JSON.stringify({ page_observation: pageObservation }),
+      body: JSON.stringify({
+        page_observation: pageObservation,
+        ...(userActionHint ? { user_action_hint: userActionHint } : {}),
+      }),
     },
+    25000,
   )
   return parseJsonOrThrow(res)
 }
@@ -179,21 +238,33 @@ export async function cancelHandoffTicket(
 
 export async function sendVoiceTurn(
   sessionId: string,
-  options: { audioBlob?: Blob; confirmedTranscript?: string },
+  options: {
+    audioBlob?: Blob
+    confirmedTranscript?: string
+    pageObservation?: SafePageObservation | null
+  },
   authToken?: string | null,
   anonToken?: string | null,
 ): Promise<VoiceTurnResponse> {
   const form = new FormData()
   if (options.audioBlob) {
-    form.append('audio', options.audioBlob, 'recording.webm')
+    const ext = options.audioBlob.type.includes('wav') ? 'wav' : 'webm'
+    form.append('audio', options.audioBlob, `speech.${ext}`)
   }
   if (options.confirmedTranscript) {
     form.append('confirmed_transcript', options.confirmedTranscript)
   }
-  const res = await fetch(`${API_BASE}/api/v1/ai/support/sessions/${sessionId}/voice/turn`, {
-    method: 'POST',
-    headers: buildHeaders(authToken, anonToken, false),
-    body: form,
-  })
+  if (options.pageObservation) {
+    form.append('page_observation_json', JSON.stringify(options.pageObservation))
+  }
+  const res = await fetchWithLatencyTolerance(
+    `${API_BASE}/api/v1/ai/support/sessions/${sessionId}/voice/turn`,
+    {
+      method: 'POST',
+      headers: buildHeaders(authToken, anonToken, false),
+      body: form,
+    },
+    60000,
+  )
   return parseJsonOrThrow<VoiceTurnResponse>(res)
 }

@@ -5,6 +5,14 @@ import type { SupportedLocale } from './supportTypes'
 
 const ACTIVE_TOUR_STORAGE_KEY = 'loksuno_active_tour_v1'
 
+export function navigateSpa(route: string): void {
+  if (typeof window === 'undefined' || !route.startsWith('/')) return
+  const current = `${window.location.pathname}${window.location.search}`
+  if (current === route) return
+  window.history.pushState({}, '', route)
+  window.dispatchEvent(new PopStateEvent('popstate'))
+}
+
 export interface TourValidationResult {
   allowed: boolean
   reason?: string
@@ -93,10 +101,9 @@ export async function startApprovedTour(
     )
     if (options.onNavigate) {
       options.onNavigate(step.route)
-    } else {
-      window.location.assign(step.route)
+      return true
     }
-    return true
+    navigateSpa(step.route)
   }
 
   const targetEl = await waitForSupportTarget(step.targetId, 2500)

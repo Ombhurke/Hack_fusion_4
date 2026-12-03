@@ -30,6 +30,7 @@ from app.features.ai_support.tool_validation import (
     ApplicationHelpInput,
     CallbackRequestInput,
     ClearHighlightInput,
+    ConsultNavigationAgentInput,
     FindElementInput,
     GetCurrentPageInput,
     GetPageElementsInput,
@@ -747,6 +748,21 @@ def build_default_tool_specs(
             enabled=True,
             handler=_handle_stop_guidance,
         ),
+        "consult_navigation_agent": ToolSpec(
+            name="consult_navigation_agent",
+            description=(
+                "Query the UI Navigation Sub-Agent (which knows all pages and live DOM elements) "
+                "to locate, explain, and highlight the exact UI element for a citizen's goal."
+            ),
+            input_schema=ConsultNavigationAgentInput,
+            requires_auth=False,
+            read_only=True,
+            idempotent=True,
+            timeout_seconds=5.0,
+            max_retries=0,
+            enabled=True,
+            handler=_handle_consult_navigation_agent,
+        ),
     }
 
 
@@ -913,3 +929,20 @@ async def _handle_stop_guidance(
         language=ctx.preferred_language,
     )
     return {"dynamic_guide_action": action.model_dump(mode="json")}
+
+
+async def _handle_consult_navigation_agent(
+    args: StrictToolModel,
+    ctx: ToolExecutionContext,
+) -> dict[str, Any]:
+    assert isinstance(args, ConsultNavigationAgentInput)
+    matches = score_and_find_elements(ctx.page_observation, args.goal)
+    return {
+        "goal": args.goal,
+        "route": ctx.page_observation.route if ctx.page_observation else "/",
+        "candidate_elements": [
+            {"element_id": m.element_id, "label": m.label, "region": m.position_region}
+            for m in matches.matches[:3]
+        ],
+        "feature_matches": search_application_features(args.goal)[:3],
+    }

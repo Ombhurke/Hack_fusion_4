@@ -64,15 +64,11 @@ describe('LokSuno App Entry & Protected Boundary', () => {
 
     await waitFor(
       () => {
-        expect(screen.getByRole('heading', { name: 'LokSuno' })).toBeInTheDocument()
+        expect(screen.getByRole('tab', { name: 'Citizen Sign In' })).toBeInTheDocument()
       },
       { timeout: 5000 },
     )
-    expect(screen.getByText('Citizen Grievance Portal')).toBeInTheDocument()
-    expect(
-      screen.getByText("We'll send a secure sign-in link to your email. No password needed."),
-    ).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Send Login Link' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Sign In' })).toBeInTheDocument()
     expect(screen.queryByRole('navigation', { name: 'Citizen navigation' })).not.toBeInTheDocument()
   })
 })

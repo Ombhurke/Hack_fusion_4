@@ -2,6 +2,8 @@ import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { clearActiveHighlight, executeDynamicGuideAction } from './dynamicGuideEngine'
 import { resolveCurrentPageMetadata } from './pageContext'
 import { captureSafePageObservation, observeLivePage } from './pageObserver'
+import { navigateSpa } from './tourEngine'
+import { createHandsFreeVoiceAgent, type HandsFreeVoiceHandle } from './voiceAgent'
 import {
   cancelHandoffTicket,
   controlGuidanceSession,
@@ -17,6 +19,7 @@ import type {
   CitationItem,
   GuidanceSessionState,
   HandoffTicketResponse,
+  PrefilledGrievanceDraft,
   SuggestedAction,
   SupportedLocale,
 } from './supportTypes'
@@ -28,7 +31,7 @@ interface ChatEntry {
   intent?: string
   citations?: CitationItem[]
   suggestedActions?: SuggestedAction[]
-  tourId?: string
+  grievanceDraft?: PrefilledGrievanceDraft | null
   errorRetryText?: string
   providerLabel?: string
 }
@@ -45,7 +48,6 @@ const SESSION_STORAGE_KEY = 'loksuno_ai_support_session_v1'
 export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = ({
   authToken = null,
   initialLocale = 'en',
-  onStartTour,
   onNavigateRoute,
 }) => {
   const [isOpen, setIsOpen] = useState(false)
@@ -71,14 +73,32 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
 
   const mediaRecorderRef = useRef<MediaRecorder | null>(null)
   const chunksRef = useRef<Blob[]>([])
+  const voiceHandleRef = useRef<HandsFreeVoiceHandle | null>(null)
+  const audioPlayerRef = useRef<HTMLAudioElement | null>(null)
+  const [voiceStatus, setVoiceStatus] = useState<'idle' | 'initializing' | 'listening' | 'speaking'>(
+    'idle',
+  )
   const idCounterRef = useRef(0)
   const nextId = (prefix: string) => {
     idCounterRef.current += 1
     return `${prefix}-${idCounterRef.current}`
   }
 
-  const pathname = typeof window !== 'undefined' ? window.location.pathname : '/'
-  const search = typeof window !== 'undefined' ? window.location.search : ''
+  const [locationState, setLocationState] = useState(() => ({
+    pathname: typeof window !== 'undefined' ? window.location.pathname : '/',
+    search: typeof window !== 'undefined' ? window.location.search : '',
+  }))
+  useEffect(() => {
+    if (typeof window === 'undefined') return
+    const sync = () =>
+      setLocationState({
+        pathname: window.location.pathname,
+        search: window.location.search,
+      })
+    window.addEventListener('popstate', sync)
+    return () => window.removeEventListener('popstate', sync)
+  }, [])
+  const { pathname, search } = locationState
   const pageMeta = useMemo(
     () => resolveCurrentPageMetadata(pathname, search, locale),
     [pathname, search, locale],
@@ -99,6 +119,13 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
           setSessionId(res.session_id)
           setAnonToken(saved.anonToken ?? null)
           setLocale(res.preferred_language)
+          const savedGuidance = res.conversation_state?.guidance_state
+          if (
+            savedGuidance &&
+            ['GUIDING', 'WAITING_FOR_USER', 'REPLANNING', 'PAUSED'].includes(savedGuidance.status)
+          ) {
+            setGuidanceState(savedGuidance)
+          }
           setMessages(
             res.messages.map((m) => ({
               id: m.message_id,
@@ -119,8 +146,10 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
     }
   }, [authToken])
 
-  const ensureSession = async (): Promise<{ sid: string; tok: string | null }> => {
-    if (sessionId) {
+  const ensureSession = async (
+    forceNew = false,
+  ): Promise<{ sid: string; tok: string | null }> => {
+    if (sessionId && !forceNew) {
       return { sid: sessionId, tok: anonToken }
     }
     const created = await createSupportSession(locale, authToken)
@@ -136,7 +165,137 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
     return { sid: created.session_id, tok }
   }
 
-  const handleSend = async (textToSend?: string, tourHint?: string) => {
+  const handleGuidanceControl = React.useCallback(
+    async (action: 'pause' | 'resume' | 'cancel' | 'clear') => {
+      if (action === 'clear' || action === 'cancel') {
+        clearActiveHighlight()
+      }
+      if (!sessionId) {
+        setGuidanceState(null)
+        return
+      }
+      try {
+        const next = await controlGuidanceSession(sessionId, action, authToken, anonToken)
+        setGuidanceState(next)
+      } catch {
+        setGuidanceState(null)
+      }
+    },
+    [sessionId, authToken, anonToken],
+  )
+
+  const activeHighlightedTargetRef = useRef<string | null>(null)
+  const pendingClickSyncRef = useRef(false)
+  const runGuideActionRef = useRef<
+    (
+      action: NonNullable<Awaited<ReturnType<typeof sendSupportMessage>>['dynamic_guide_action']>,
+      activeSid: string | null,
+      activeTok: string | null,
+    ) => void
+  >(() => {})
+
+  const speakStepHint = React.useCallback(
+    (text: string) => {
+      if (!recording || typeof window === 'undefined' || !('speechSynthesis' in window)) return
+      try {
+        window.speechSynthesis.cancel()
+        const utter = new SpeechSynthesisUtterance(text)
+        utter.lang = locale === 'hi' ? 'hi-IN' : locale === 'mr' ? 'mr-IN' : 'en-IN'
+        window.speechSynthesis.speak(utter)
+      } catch {
+        // Ignore TTS fallback errors
+      }
+    },
+    [recording, locale],
+  )
+
+  const runGuideAction = React.useCallback(
+    (
+      action: NonNullable<Awaited<ReturnType<typeof sendSupportMessage>>['dynamic_guide_action']>,
+      activeSid: string | null,
+      activeTok: string | null,
+    ) => {
+      if (
+        action.action === 'clear_highlight' ||
+        action.action === 'stop' ||
+        action.action === 'complete'
+      ) {
+        activeHighlightedTargetRef.current = null
+      } else if (action.target_id) {
+        activeHighlightedTargetRef.current = action.target_id
+      }
+      void executeDynamicGuideAction(action, {
+        onClear: () => {
+          activeHighlightedTargetRef.current = null
+          setGuidanceState(null)
+        },
+        onExitGuideMode: () => {
+          activeHighlightedTargetRef.current = null
+          void handleGuidanceControl('cancel')
+        },
+        onTargetClick: (targetId) => {
+          if (!activeSid) return
+          pendingClickSyncRef.current = true
+          activeHighlightedTargetRef.current = null
+          setGuidanceState((prev) =>
+            prev ? { ...prev, status: 'GUIDING', highlighted_target: null } : prev,
+          )
+          window.setTimeout(() => {
+            const obs = captureSafePageObservation()
+            void observeGuidanceProgress(
+              activeSid,
+              obs,
+              authToken,
+              activeTok,
+              `clicked:${targetId}`,
+            )
+              .then((res) => {
+                setGuidanceState(res.guidance_state)
+                if (res.dynamic_guide_action) {
+                  if (res.dynamic_guide_action.action === 'complete') {
+                    const doneMsg = res.dynamic_guide_action.explanation || 'Guided steps completed.'
+                    setMessages((prev) => [
+                      ...prev,
+                      {
+                        id: nextId('gdone'),
+                        role: 'assistant',
+                        content: doneMsg,
+                      },
+                    ])
+                    speakStepHint(doneMsg)
+                  } else if (res.dynamic_guide_action.action !== 'stop') {
+                    const msgText = `Good! Next: ${res.dynamic_guide_action.explanation}`
+                    setMessages((prev) => [
+                      ...prev,
+                      {
+                        id: nextId('gstep'),
+                        role: 'assistant',
+                        content: msgText,
+                      },
+                    ])
+                    speakStepHint(msgText)
+                  }
+                  runGuideActionRef.current(res.dynamic_guide_action, activeSid, activeTok)
+                }
+              })
+              .catch(() => {
+                // Keep state ready for observer sync on next DOM frame
+              })
+              .finally(() => {
+                pendingClickSyncRef.current = false
+              })
+          }, 450)
+        },
+      })
+    },
+    [authToken, handleGuidanceControl, speakStepHint],
+  )
+
+  useEffect(() => {
+    runGuideActionRef.current = runGuideAction
+  }, [runGuideAction])
+
+  const handleSend = async (textToSend?: string) => {
     const trimmed = (textToSend ?? input).trim()
     if (!trimmed || loading) return
     if (!textToSend) setInput('')
@@ -147,31 +306,45 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
 
     try {
       const { sid, tok } = await ensureSession()
+      let activeSid = sid
+      let activeTok = tok
       const liveObs = captureSafePageObservation()
-      const resp = await sendSupportMessage(
-        sid,
-        trimmed,
-        locale,
-        pageMeta.context,
-        authToken,
-        tok,
-        liveObs,
-      )
+      let resp: Awaited<ReturnType<typeof sendSupportMessage>>
+      try {
+        resp = await sendSupportMessage(
+          sid,
+          trimmed,
+          locale,
+          pageMeta.context,
+          authToken,
+          tok,
+          liveObs,
+        )
+      } catch (err) {
+        const msg = err instanceof Error ? err.message.toLowerCase() : ''
+        if (msg.includes('404') || msg.includes('not found') || msg.includes('session_not_found')) {
+          const fresh = await ensureSession(true)
+          activeSid = fresh.sid
+          activeTok = fresh.tok
+          resp = await sendSupportMessage(
+            fresh.sid,
+            trimmed,
+            locale,
+            pageMeta.context,
+            authToken,
+            fresh.tok,
+            liveObs,
+          )
+        } else {
+          throw err
+        }
+      }
       if (resp.guidance_state) {
         setGuidanceState(resp.guidance_state)
       }
       if (resp.dynamic_guide_action) {
-        void executeDynamicGuideAction(resp.dynamic_guide_action, {
-          onClear: () => setGuidanceState(null),
-        })
+        runGuideAction(resp.dynamic_guide_action, activeSid, activeTok)
       }
-      const detectedTour =
-        resp.guide_instruction?.tour_id ??
-        tourHint ??
-        (resp.intent === 'support.app_navigation' || resp.intent === 'support.submission_guidance'
-          ? pageMeta.quickActions.find((q) => q.tourId)?.tourId
-          : undefined)
-
       setMessages((prev) => [
         ...prev,
         {
@@ -181,21 +354,21 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
           intent: resp.intent,
           citations: resp.citations,
           suggestedActions: resp.suggested_actions,
-          tourId: detectedTour,
+          grievanceDraft: resp.grievance_draft,
           errorRetryText: resp.error?.retryable ? trimmed : undefined,
           providerLabel: resp.provider_used
             ? `${resp.provider_used}${resp.fallback_used ? ' (local fallback)' : ''}`
             : undefined,
         },
       ])
-    } catch {
+    } catch (err) {
+      const detail = err instanceof Error && err.message.trim() ? ` (${err.message.trim()})` : ''
       setMessages((prev) => [
         ...prev,
         {
           id: nextId('err'),
           role: 'assistant',
-          content:
-            'Unable to reach the support service right now. You can retry or use the standard LokSuno navigation links.',
+          content: `Unable to reach the support service right now${detail}. Please retry or use the navigation menu.`,
           errorRetryText: trimmed,
         },
       ])
@@ -216,10 +389,129 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
     }
   }
 
+  const processVoiceBlob = async (blob: Blob) => {
+    setLoading(true)
+    try {
+      const { sid, tok } = await ensureSession()
+      let activeSid = sid
+      let activeTok = tok
+      const liveObs = captureSafePageObservation()
+      let voiceRes: Awaited<ReturnType<typeof sendVoiceTurn>>
+      try {
+        voiceRes = await sendVoiceTurn(
+          sid,
+          { audioBlob: blob, pageObservation: liveObs },
+          authToken,
+          tok,
+        )
+      } catch (err) {
+        const msg = err instanceof Error ? err.message.toLowerCase() : ''
+        if (msg.includes('404') || msg.includes('not found') || msg.includes('session_not_found')) {
+          const fresh = await ensureSession(true)
+          activeSid = fresh.sid
+          activeTok = fresh.tok
+          voiceRes = await sendVoiceTurn(
+            fresh.sid,
+            { audioBlob: blob, pageObservation: liveObs },
+            authToken,
+            fresh.tok,
+          )
+        } else {
+          throw err
+        }
+      }
+      if (!voiceRes.transcript && !voiceRes.assistant_reply) {
+        return
+      }
+      if (voiceRes.needs_confirmation && voiceRes.transcript) {
+        setInput(voiceRes.transcript)
+      }
+      if (voiceRes.transcript) {
+        setMessages((prev) => [
+          ...prev,
+          { id: nextId('vu'), role: 'citizen', content: voiceRes.transcript },
+        ])
+      }
+      if (voiceRes.guidance_state) {
+        setGuidanceState(voiceRes.guidance_state)
+      }
+      if (voiceRes.dynamic_guide_action) {
+        runGuideAction(voiceRes.dynamic_guide_action, activeSid, activeTok)
+      }
+      if (voiceRes.assistant_reply) {
+        setMessages((prev) => [
+          ...prev,
+          {
+            id: nextId('va'),
+            role: 'assistant',
+            content: voiceRes.assistant_reply,
+            intent: voiceRes.intent,
+            suggestedActions: voiceRes.suggested_actions,
+            grievanceDraft: voiceRes.grievance_draft,
+          },
+        ])
+      }
+      if (voiceRes.audio_base64 && voiceRes.audio_content_type) {
+        setAudioUrl(`data:${voiceRes.audio_content_type};base64,${voiceRes.audio_base64}`)
+      } else if (
+        voiceRes.assistant_reply &&
+        typeof window !== 'undefined' &&
+        'speechSynthesis' in window
+      ) {
+        try {
+          window.speechSynthesis.cancel()
+          const utter = new SpeechSynthesisUtterance(voiceRes.assistant_reply)
+          utter.lang = locale === 'hi' ? 'hi-IN' : locale === 'mr' ? 'mr-IN' : 'en-IN'
+          window.speechSynthesis.speak(utter)
+        } catch {
+          // Ignore speechSynthesis fallback errors
+        }
+      }
+    } catch (err) {
+      const detail = err instanceof Error && err.message.trim() ? ` (${err.message.trim()})` : ''
+      setMessages((prev) => [
+        ...prev,
+        {
+          id: nextId('verr'),
+          role: 'assistant',
+          content: `Voice request could not be completed${detail}. You can continue typing below.`,
+        },
+      ])
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  useEffect(() => {
+    if (!audioUrl || !audioPlayerRef.current) return
+    audioPlayerRef.current.load()
+    void audioPlayerRef.current.play().catch(() => {
+      // Autoplay may be blocked if user hasn't interacted yet
+    })
+  }, [audioUrl])
+
+  useEffect(() => {
+    return () => {
+      if (voiceHandleRef.current) {
+        void voiceHandleRef.current.destroy()
+        voiceHandleRef.current = null
+      }
+    }
+  }, [])
+
   const handleToggleVoice = async () => {
+    if (voiceHandleRef.current) {
+      await voiceHandleRef.current.destroy()
+      voiceHandleRef.current = null
+      setRecording(false)
+      setVoiceStatus('idle')
+      audioPlayerRef.current?.pause()
+      return
+    }
     if (recording && mediaRecorderRef.current) {
       mediaRecorderRef.current.stop()
       setRecording(false)
+      setVoiceStatus('idle')
       return
     }
     if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
@@ -234,58 +526,51 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
       return
     }
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true })
-      const recorder = new MediaRecorder(stream)
-      chunksRef.current = []
-      recorder.ondataavailable = (e) => {
-        if (e.data.size > 0) chunksRef.current.push(e.data)
-      }
-      recorder.onstop = async () => {
-        stream.getTracks().forEach((t) => t.stop())
-        const blob = new Blob(chunksRef.current, { type: 'audio/webm' })
-        setLoading(true)
-        try {
-          const { sid, tok } = await ensureSession()
-          const voiceRes = await sendVoiceTurn(sid, { audioBlob: blob }, authToken, tok)
-          if (voiceRes.transcript) {
-            setMessages((prev) => [
-              ...prev,
-              { id: nextId('vu'), role: 'citizen', content: voiceRes.transcript },
-            ])
-          }
-          setMessages((prev) => [
-            ...prev,
-            { id: nextId('va'), role: 'assistant', content: voiceRes.assistant_reply },
-          ])
-          if (voiceRes.audio_base64 && voiceRes.audio_content_type) {
-            setAudioUrl(`data:${voiceRes.audio_content_type};base64,${voiceRes.audio_base64}`)
-          }
-        } catch {
-          setMessages((prev) => [
-            ...prev,
-            {
-              id: nextId('verr'),
-              role: 'assistant',
-              content:
-                'Voice transcription is pending ElevenLabs activation or unavailable. Text support remains active.',
-            },
-          ])
-        } finally {
-          setLoading(false)
-        }
-      }
-      mediaRecorderRef.current = recorder
-      recorder.start()
-      setRecording(true)
-    } catch {
-      setMessages((prev) => [
-        ...prev,
-        {
-          id: nextId('mic-deny'),
-          role: 'assistant',
-          content: 'Microphone permission was declined. You can continue using text chat.',
+      const handle = await createHandsFreeVoiceAgent({
+        onStatusChange: (st) => {
+          setVoiceStatus(st === 'error' ? 'idle' : st)
         },
-      ])
+        onUserSpeechStart: () => {
+          if (audioPlayerRef.current && !audioPlayerRef.current.paused) {
+            audioPlayerRef.current.pause()
+          }
+        },
+        onUserUtterance: async (wavBlob) => {
+          await processVoiceBlob(wavBlob)
+        },
+      })
+      voiceHandleRef.current = handle
+      setRecording(true)
+      return
+    } catch {
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({
+          audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+        })
+        const recorder = new MediaRecorder(stream)
+        chunksRef.current = []
+        recorder.ondataavailable = (e) => {
+          if (e.data.size > 0) chunksRef.current.push(e.data)
+        }
+        recorder.onstop = async () => {
+          stream.getTracks().forEach((t) => t.stop())
+          const blob = new Blob(chunksRef.current, { type: 'audio/webm' })
+          await processVoiceBlob(blob)
+        }
+        mediaRecorderRef.current = recorder
+        recorder.start()
+        setRecording(true)
+        setVoiceStatus('listening')
+      } catch {
+        setMessages((prev) => [
+          ...prev,
+          {
+            id: nextId('mic-deny'),
+            role: 'assistant',
+            content: 'Microphone permission was declined. You can continue using text chat.',
+          },
+        ])
+      }
     }
   }
 
@@ -358,48 +643,84 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
       onNavigateRoute(route)
       return
     }
-    if (typeof window !== 'undefined') {
-      window.location.assign(route)
-    }
+    navigateSpa(route)
   }
 
+  const guidanceStatus = guidanceState?.status ?? null
   useEffect(() => {
     if (
       !sessionId ||
-      !guidanceState ||
-      !['GUIDING', 'WAITING_FOR_USER', 'REPLANNING'].includes(guidanceState.status)
+      !guidanceStatus ||
+      !['GUIDING', 'WAITING_FOR_USER', 'REPLANNING'].includes(guidanceStatus)
     ) {
       return
     }
-    return observeLivePage((obs) => {
+    const handleObservationResult = (res: Awaited<ReturnType<typeof observeGuidanceProgress>>) => {
+      setGuidanceState(res.guidance_state)
+      const nextAct = res.dynamic_guide_action
+      if (!nextAct) return
+      const isTerminal =
+        nextAct.action === 'complete' ||
+        nextAct.action === 'stop' ||
+        nextAct.action === 'clear_highlight'
+      if (!isTerminal && nextAct.target_id && nextAct.target_id === activeHighlightedTargetRef.current) {
+        return
+      }
+      if (nextAct.action === 'complete') {
+        const doneMsg = nextAct.explanation || 'Guided steps completed.'
+        setMessages((prev) => [
+          ...prev,
+          {
+            id: nextId('gdone'),
+            role: 'assistant',
+            content: doneMsg,
+          },
+        ])
+        speakStepHint(doneMsg)
+      } else if (!isTerminal && nextAct.target_id) {
+        const msgText = `Next: ${nextAct.explanation}`
+        setMessages((prev) => [
+          ...prev,
+          {
+            id: nextId('gstep'),
+            role: 'assistant',
+            content: msgText,
+          },
+        ])
+        speakStepHint(msgText)
+      }
+      runGuideActionRef.current(nextAct, sessionId, anonToken)
+    }
+    const syncGuidance = () => {
+      if (pendingClickSyncRef.current) return
+      const obs = captureSafePageObservation()
       void observeGuidanceProgress(sessionId, obs, authToken, anonToken)
-        .then((res) => {
-          setGuidanceState(res.guidance_state)
-          if (res.dynamic_guide_action) {
-            void executeDynamicGuideAction(res.dynamic_guide_action)
-          }
-        })
+        .then(handleObservationResult)
         .catch(() => {
           // Ignore transient observer sync failures
         })
-    }, 250)
-  }, [sessionId, guidanceState, authToken, anonToken])
-
-  const handleGuidanceControl = async (action: 'pause' | 'resume' | 'cancel' | 'clear') => {
-    if (action === 'clear' || action === 'cancel') {
-      clearActiveHighlight()
     }
-    if (!sessionId) {
-      setGuidanceState(null)
-      return
+    const routeTimer = window.setTimeout(syncGuidance, 500)
+    const replanPoll =
+      guidanceStatus === 'REPLANNING'
+        ? window.setInterval(() => {
+            if (!pendingClickSyncRef.current) syncGuidance()
+          }, 750)
+        : null
+    const stopObserver = observeLivePage((obs) => {
+      if (pendingClickSyncRef.current) return
+      void observeGuidanceProgress(sessionId, obs, authToken, anonToken)
+        .then(handleObservationResult)
+        .catch(() => {
+          // Ignore transient observer sync failures
+        })
+    }, 300)
+    return () => {
+      window.clearTimeout(routeTimer)
+      if (replanPoll !== null) window.clearInterval(replanPoll)
+      stopObserver()
     }
-    try {
-      const next = await controlGuidanceSession(sessionId, action, authToken, anonToken)
-      setGuidanceState(next)
-    } catch {
-      // Ignore control errors
-    }
-  }
+  }, [sessionId, guidanceStatus, authToken, anonToken, pathname, search, speakStepHint])
 
   return (
     <div
@@ -562,7 +883,7 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
                   <button
                     key={qa.id}
                     type="button"
-                    onClick={() => void handleSend(qa.prompt, qa.tourId)}
+                    onClick={() => void handleSend(qa.prompt)}
                     className="rounded-full border border-[#166534]/25 bg-white px-2.5 py-1 text-[11px] font-medium text-[#14532d] hover:bg-[#dcfce7]"
                   >
                     {qa.label}
@@ -575,7 +896,9 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
                   guidanceState.status,
                 ) && (
                   <div className="flex items-center justify-between border-b border-[var(--ls-border)] bg-emerald-50 px-3 py-1.5 text-[11px] text-[#14532d]">
-                    <span>Guide: {guidanceState.status}</span>
+                    <span className="font-semibold">
+                      Guide Mode ({guidanceState.status.toLowerCase().replace(/_/g, ' ')})
+                    </span>
                     <div className="flex items-center gap-1.5">
                       {guidanceState.status === 'PAUSED' ? (
                         <button
@@ -597,9 +920,9 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
                       <button
                         type="button"
                         onClick={() => void handleGuidanceControl('cancel')}
-                        className="rounded border border-red-300 bg-white px-2 py-0.5 font-medium text-red-700"
+                        className="rounded border border-red-300 bg-white px-2 py-0.5 font-semibold text-red-700 hover:bg-red-50"
                       >
-                        Stop
+                        Exit Guide Mode
                       </button>
                     </div>
                   </div>
@@ -658,27 +981,35 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
                       </div>
                     )}
 
-                    {m.tourId && onStartTour && (
+                    {m.grievanceDraft && (
                       <button
                         type="button"
-                        onClick={() => onStartTour(m.tourId!, locale)}
-                        className="rounded border border-[#15803d] bg-[#f0fdf4] px-2.5 py-1 text-[11px] font-semibold text-[#14532d] hover:bg-[#dcfce7]"
+                        onClick={() => {
+                          if (typeof window !== 'undefined') {
+                            window.sessionStorage.setItem(
+                              'loksuno_ai_prefill_grievance_v1',
+                              JSON.stringify(m.grievanceDraft),
+                            )
+                            window.dispatchEvent(
+                              new CustomEvent('loksuno:ai-prefill-grievance', {
+                                detail: m.grievanceDraft,
+                              }),
+                            )
+                          }
+                          navigateSafe('/portal?view=new_grievance')
+                          void executeDynamicGuideAction({
+                            action: 'highlight_element',
+                            target_id: 'citizen.grievance.submit',
+                            explanation:
+                              'Your grievance details are prefilled. Review them, confirm location if needed, and click Submit.',
+                            expected_outcome: 'Grievance is submitted.',
+                            language: locale,
+                            candidate_targets: [],
+                          })
+                        }}
+                        className="rounded border border-[#15803d] bg-[#15803d] px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-[#166534]"
                       >
-                        Start Interactive Guide
-                      </button>
-                    )}
-
-                    {m.intent === 'support.submission_guidance' && (
-                      <button
-                        type="button"
-                        onClick={() =>
-                          void handleSend(
-                            'Please draft a clear grievance title, description, and suggested department for this issue so I can review and submit it.',
-                          )
-                        }
-                        className="rounded border border-[#15803d]/40 bg-white px-2.5 py-1 text-[11px] font-medium text-[#14532d] hover:bg-[#f0fdf4]"
-                      >
-                        Draft grievance for this issue
+                        Open Prefilled Grievance Form
                       </button>
                     )}
 
@@ -707,9 +1038,19 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
                 )}
 
                 {audioUrl && (
-                  <audio controls src={audioUrl} className="w-full h-8">
+                  <audio ref={audioPlayerRef} autoPlay controls src={audioUrl} className="w-full h-8">
                     <track kind="captions" />
                   </audio>
+                )}
+
+                {voiceStatus !== 'idle' && (
+                  <p className="text-[11px] font-medium text-[#15803d]">
+                    {voiceStatus === 'initializing'
+                      ? 'Loading human-voice noise filter...'
+                      : voiceStatus === 'speaking'
+                        ? 'Human voice detected — listening...'
+                        : 'Hands-free Voice Agent active (listening for human voice)...'}
+                  </p>
                 )}
               </div>
 
@@ -732,14 +1073,14 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
                   <button
                     type="button"
                     onClick={() => void handleToggleVoice()}
-                    aria-label={recording ? 'Stop recording' : 'Voice input'}
+                    aria-label={recording ? 'Stop voice agent' : 'Start hands-free voice agent'}
                     className={`rounded-md border px-2.5 py-1.5 text-xs font-medium ${
                       recording
                         ? 'border-red-600 bg-red-600 text-white'
                         : 'border-[var(--ls-border)] bg-white text-[var(--ls-ink)] hover:bg-stone-50'
                     }`}
                   >
-                    {recording ? 'Stop' : 'Mic'}
+                    {recording ? 'Stop Voice' : 'Voice'}
                   </button>
                   <button
                     type="submit"

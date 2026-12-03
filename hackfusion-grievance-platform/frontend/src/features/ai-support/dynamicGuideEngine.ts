@@ -2,16 +2,29 @@ import { driver, type Driver } from 'driver.js'
 import 'driver.js/dist/driver.css'
 import { getRegisteredAppElement } from './appIntelligence'
 import type { DynamicGuideAction } from './supportTypes'
-import { waitForSupportTarget } from './tourEngine'
+import { navigateSpa, waitForSupportTarget } from './tourEngine'
 
 let activeDriver: Driver | null = null
+let activeLockCleanup: (() => void) | null = null
+let suppressingExitCallback = false
 
 export function clearActiveHighlight(): void {
+  if (activeLockCleanup) {
+    try {
+      activeLockCleanup()
+    } catch {
+      // Ignore listener cleanup errors
+    }
+    activeLockCleanup = null
+  }
   if (activeDriver) {
+    suppressingExitCallback = true
     try {
       activeDriver.destroy()
     } catch {
       // Ignore cleanup errors
+    } finally {
+      suppressingExitCallback = false
     }
     activeDriver = null
   }
@@ -50,6 +63,8 @@ export async function executeDynamicGuideAction(
   options: {
     onMissingTarget?: (targetId: string) => void
     onClear?: () => void
+    onTargetClick?: (targetId: string) => void
+    onExitGuideMode?: () => void
   } = {},
 ): Promise<boolean> {
   if (action.action === 'clear_highlight' || action.action === 'stop' || action.action === 'complete') {
@@ -60,7 +75,7 @@ export async function executeDynamicGuideAction(
 
   if (action.action === 'navigate' && action.route) {
     if (action.route.startsWith('/') && typeof window !== 'undefined') {
-      window.location.assign(action.route)
+      navigateSpa(action.route)
       return true
     }
     return false
@@ -73,7 +88,7 @@ export async function executeDynamicGuideAction(
 
   let el = findElementSafely(action.target_id)
   if (!el) {
-    el = await waitForSupportTarget(action.target_id, 2000)
+    el = (await waitForSupportTarget(action.target_id, 4000)) ?? findElementSafely(action.target_id)
   }
   if (!el) {
     options.onMissingTarget?.(action.target_id)
@@ -90,15 +105,48 @@ export async function executeDynamicGuideAction(
 
   clearActiveHighlight()
   const reg = getRegisteredAppElement(action.target_id)
-  const title = reg?.accessible_name ?? action.target_id
+  const domLabel = (el.getAttribute('aria-label') || el.textContent || '').trim()
+  const title = reg?.accessible_name ?? (domLabel ? domLabel.slice(0, 60) : action.target_id)
   const desc = action.expected_outcome
     ? `${action.explanation} (Next: ${action.expected_outcome})`
     : action.explanation
+
+  const targetId = action.target_id
+  let completedClick = false
+  const lockClickHandler = (ev: MouseEvent) => {
+    const clickedNode = ev.target as Node | null
+    if (!clickedNode) return
+    const clickedEl = clickedNode instanceof Element ? clickedNode : clickedNode.parentElement
+    if (
+      clickedEl?.closest('[data-support-companion-root="true"]') ||
+      clickedEl?.closest('.driver-popover')
+    ) {
+      return
+    }
+    if (el.contains(clickedNode)) {
+      completedClick = true
+      clearActiveHighlight()
+      options.onTargetClick?.(targetId)
+      return
+    }
+    ev.preventDefault()
+    ev.stopPropagation()
+    ev.stopImmediatePropagation()
+  }
+
+  document.addEventListener('click', lockClickHandler, true)
+  activeLockCleanup = () => {
+    document.removeEventListener('click', lockClickHandler, true)
+  }
 
   activeDriver = driver({
     showProgress: false,
     allowClose: true,
     allowKeyboardControl: true,
+    overlayColor: '#0f172a',
+    overlayOpacity: 0.58,
+    stagePadding: 6,
+    disableActiveInteraction: false,
     steps: [
       {
         element: el,
@@ -109,7 +157,14 @@ export async function executeDynamicGuideAction(
       },
     ],
     onDestroyed: () => {
+      if (activeLockCleanup) {
+        activeLockCleanup()
+        activeLockCleanup = null
+      }
       activeDriver = null
+      if (!completedClick && !suppressingExitCallback) {
+        options.onExitGuideMode?.()
+      }
     },
   })
   activeDriver.drive()

@@ -1,6 +1,6 @@
-import { Suspense, lazy, useEffect } from 'react'
+import { Suspense, lazy, useEffect, useState } from 'react'
 import { OfficerRouteGuard } from './features/officer-portal/OfficerRouteGuard'
-import { resumePendingTour, startApprovedTour } from './features/ai-support/tourEngine'
+import { navigateSpa, resumePendingTour, startApprovedTour } from './features/ai-support/tourEngine'
 
 const OfficerAiWorkbenchPage = lazy(() =>
   import('./features/ai-case/OfficerAiWorkbenchPage').then((m) => ({
@@ -145,7 +145,55 @@ const RouteLoadingFallback = () => (
 )
 
 export function App() {
-  const pathname = typeof window !== 'undefined' ? window.location.pathname : '/'
+  const [locationUrl, setLocationUrl] = useState(() =>
+    typeof window !== 'undefined' ? `${window.location.pathname}${window.location.search}` : '/',
+  )
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return
+    const syncLocation = () => {
+      setLocationUrl(`${window.location.pathname}${window.location.search}`)
+    }
+    const handleInternalLinkClick = (ev: MouseEvent) => {
+      if (
+        ev.defaultPrevented ||
+        ev.button !== 0 ||
+        ev.metaKey ||
+        ev.ctrlKey ||
+        ev.shiftKey ||
+        ev.altKey
+      ) {
+        return
+      }
+      const target = ev.target as HTMLElement | null
+      const anchor = target?.closest('a[href]') as HTMLAnchorElement | null
+      if (!anchor) return
+      if (anchor.target && anchor.target !== '_self') return
+      if (anchor.hasAttribute('download')) return
+      const hrefAttr = anchor.getAttribute('href')
+      if (!hrefAttr || hrefAttr.startsWith('#') || hrefAttr.startsWith('mailto:') || hrefAttr.startsWith('tel:')) {
+        return
+      }
+      try {
+        const parsed = new URL(anchor.href, window.location.origin)
+        if (parsed.origin !== window.location.origin) return
+        if (parsed.pathname.startsWith('/api/')) return
+        ev.preventDefault()
+        navigateSpa(`${parsed.pathname}${parsed.search}${parsed.hash}`)
+      } catch {
+        // Allow browser default for malformed URLs
+      }
+    }
+    window.addEventListener('popstate', syncLocation)
+    document.addEventListener('click', handleInternalLinkClick)
+    return () => {
+      window.removeEventListener('popstate', syncLocation)
+      document.removeEventListener('click', handleInternalLinkClick)
+    }
+  }, [])
+
+  const pathname =
+    typeof window !== 'undefined' ? window.location.pathname : locationUrl.split('?')[0] || '/'
   const showCitizenCompanion =
     !pathname.startsWith('/admin') && !pathname.startsWith('/officer')
 
@@ -153,7 +201,7 @@ export function App() {
     if (showCitizenCompanion) {
       void resumePendingTour(true)
     }
-  }, [showCitizenCompanion])
+  }, [showCitizenCompanion, locationUrl])
 
   const renderPage = () => {
     // Admin Portal
@@ -270,8 +318,12 @@ export function App() {
       {showCitizenCompanion && (
         <Suspense fallback={null}>
           <CitizenSupportCompanion
+            onNavigateRoute={navigateSpa}
             onStartTour={(tourId, lang) => {
-              void startApprovedTour(tourId, lang, { isAuthenticated: true })
+              void startApprovedTour(tourId, lang, {
+                isAuthenticated: true,
+                onNavigate: navigateSpa,
+              })
             }}
           />
         </Suspense>

@@ -209,6 +209,10 @@ class ClearHighlightInput(StrictToolModel):
     pass
 
 
+class ConsultNavigationAgentInput(StrictToolModel):
+    goal: str = Field(..., min_length=2, max_length=400)
+
+
 class StopGuidanceInput(StrictToolModel):
     reason: str | None = Field(default=None, max_length=200)
 
