@@ -29,7 +29,9 @@ class RollbackRevisionRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     target_revision_id: UUID
-    note: str = Field(default="Operator rollback to verified revision", min_length=3, max_length=500)
+    note: str = Field(
+        default="Operator rollback to verified revision", min_length=3, max_length=500
+    )
     expected_draft_version: int | None = Field(default=None, ge=1)
 
 
@@ -149,6 +151,7 @@ class ConnectorHealthSummary(BaseModel):
     verified_connectors: int = 0
     failed_connectors: int = 0
     unverified_connectors: int = 0
+    non_operational_connectors: int = 0
     mailboxes_connected: int = 0
     mailboxes_error: int = 0
 
@@ -200,7 +203,9 @@ class CreateCategoryPolicySpec(BaseModel):
     category_id: str = Field(min_length=3, max_length=64, pattern=r"^CAT-[A-Z0-9_-]+$")
     category_name: str = Field(min_length=2, max_length=120)
     subcategory: str = Field(min_length=2, max_length=120)
-    default_assignee_label: str = Field(default="Department Inspector", min_length=2, max_length=120)
+    default_assignee_label: str = Field(
+        default="Department Inspector", min_length=2, max_length=120
+    )
     sla_days: int = Field(default=7, ge=1, le=90)
     sensitive: bool = False
     identity_hiding: bool = False
@@ -212,9 +217,7 @@ class CreateCategoryPolicySpec(BaseModel):
 class CreateDepartmentRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    source_department_id: str = Field(
-        min_length=3, max_length=64, pattern=r"^DEPT-[A-Z0-9_-]+$"
-    )
+    source_department_id: str = Field(min_length=3, max_length=64, pattern=r"^DEPT-[A-Z0-9_-]+$")
     department_name: str = Field(min_length=2, max_length=160)
     service_scope: str = Field(min_length=4, max_length=500)
     jurisdiction_type: str = Field(default="WARD", min_length=2, max_length=40)
@@ -239,9 +242,7 @@ class CreateDepartmentResponse(BaseModel):
 class SplitSuccessorSpec(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    source_department_id: str = Field(
-        min_length=3, max_length=64, pattern=r"^DEPT-[A-Z0-9_-]+$"
-    )
+    source_department_id: str = Field(min_length=3, max_length=64, pattern=r"^DEPT-[A-Z0-9_-]+$")
     department_name: str = Field(min_length=2, max_length=160)
     service_scope: str = Field(min_length=4, max_length=500)
     jurisdiction_ids: list[UUID] = Field(default_factory=list)
@@ -292,7 +293,7 @@ class DepartmentSplitPlanView(BaseModel):
     source_department_code: str | None = None
     source_department_name: str | None = None
     effective_at: datetime
-    plan_status: Literal["DRAFT", "VALIDATED", "APPLIED", "FAILED", "CANCELLED"]
+    plan_status: Literal["DRAFT", "VALIDATED", "SCHEDULED", "APPLIED", "FAILED", "CANCELLED"]
     plan_version: int
     successors: list[SplitSuccessorSpec] = Field(default_factory=list)
     routing_rules: list[SplitCategoryRoutingRule] = Field(default_factory=list)

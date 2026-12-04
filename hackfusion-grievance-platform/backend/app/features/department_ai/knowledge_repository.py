@@ -85,6 +85,8 @@ class KnowledgeRepository(Protocol):
         chunks: list[dict[str, Any]],
         error_code: str | None = None,
         error_detail: str | None = None,
+        expected_version: int | None = None,
+        expected_content_sha256: str | None = None,
     ) -> DepartmentKnowledgeSourceRecord: ...
 
     def mark_mismatched_sources_stale(
@@ -117,12 +119,15 @@ class PostgresKnowledgeRepository:
         self._settings = settings or get_settings()
 
     _SOURCE_SELECT = """
-        SELECT s.id, s.department_id, d.source_department_id, d.department_name, s.jurisdiction_id, j.name,
+        SELECT s.id, s.department_id, d.source_department_id, d.department_name, s.jurisdiction_id,
+            j.name,
                s.source_key, s.title, s.source_type, s.content_body, s.content_sha256,
                s.version, s.effective_from, s.effective_to, s.retention_until,
                s.access_classification, s.cross_department_readable, s.ingestion_status,
                s.embedding_model, s.embedding_version, s.embedding_dimensions,
-               (SELECT count(*) FROM app.department_knowledge_chunks c WHERE c.source_id = s.id) AS chunk_count,
+               (
+                   SELECT count(*) FROM app.department_knowledge_chunks c WHERE c.source_id = s.id
+               ) AS chunk_count,
                s.is_active, s.revoked_at, s.deleted_at, s.last_indexed_at,
                s.last_error_code, s.last_error_detail, s.created_at, s.updated_at
         FROM app.department_knowledge_sources s
@@ -278,15 +283,21 @@ class PostgresKnowledgeRepository:
 
         with open_backend_service_transaction(self._settings) as conn:
             cur = conn.execute(
-                "SELECT version, deleted_at FROM app.department_knowledge_sources WHERE id = %s FOR UPDATE",
+                "SELECT version, deleted_at FROM app.department_knowledge_sources WHERE id = %s "
+                "FOR UPDATE",
                 (str(source_id),),
             ).fetchone()
             if not cur or cur[1] is not None:
-                raise HTTPException(status_code=404, detail="Knowledge source not found or deleted.")
+                raise HTTPException(
+                    status_code=404, detail="Knowledge source not found or deleted."
+                )
             if int(cur[0]) != expected_version:
                 raise HTTPException(
                     status_code=status.HTTP_409_CONFLICT,
-                    detail=f"Knowledge source version conflict: expected {expected_version}, current {cur[0]}.",
+                    detail=(
+                        f"Knowledge source version conflict: expected {expected_version}, current "
+                        f"{cur[0]}."
+                    ),
                 )
 
             conn.execute(
@@ -303,7 +314,9 @@ class PostgresKnowledgeRepository:
                     access_classification = COALESCE(%s, access_classification),
                     cross_department_readable = COALESCE(%s, cross_department_readable),
                     version = version + 1,
-                    ingestion_status = CASE WHEN %s IS NOT NULL THEN 'stale' ELSE ingestion_status END,
+                    ingestion_status = (
+                        CASE WHEN %s IS NOT NULL THEN 'stale' ELSE ingestion_status END
+                    ),
                     updated_by_user_id = %s,
                     updated_at = now()
                 WHERE id = %s
@@ -325,7 +338,9 @@ class PostgresKnowledgeRepository:
                     str(source_id),
                 ),
             )
-            row = conn.execute(self._SOURCE_SELECT + " WHERE s.id = %s", (str(source_id),)).fetchone()
+            row = conn.execute(
+                self._SOURCE_SELECT + " WHERE s.id = %s", (str(source_id),)
+            ).fetchone()
             assert row is not None
             return self._row_to_source(row)
 
@@ -352,7 +367,9 @@ class PostgresKnowledgeRepository:
                 """,
                 (str(actor_user_id), str(source_id)),
             )
-            row = conn.execute(self._SOURCE_SELECT + " WHERE s.id = %s", (str(source_id),)).fetchone()
+            row = conn.execute(
+                self._SOURCE_SELECT + " WHERE s.id = %s", (str(source_id),)
+            ).fetchone()
             if not row:
                 raise HTTPException(status_code=404, detail="Knowledge source not found.")
             return self._row_to_source(row)
@@ -380,7 +397,9 @@ class PostgresKnowledgeRepository:
                 """,
                 (str(actor_user_id), str(source_id)),
             )
-            row = conn.execute(self._SOURCE_SELECT + " WHERE s.id = %s", (str(source_id),)).fetchone()
+            row = conn.execute(
+                self._SOURCE_SELECT + " WHERE s.id = %s", (str(source_id),)
+            ).fetchone()
             if not row:
                 raise HTTPException(status_code=404, detail="Knowledge source not found.")
             return self._row_to_source(row)
@@ -396,20 +415,46 @@ class PostgresKnowledgeRepository:
         chunks: list[dict[str, Any]],
         error_code: str | None = None,
         error_detail: str | None = None,
+        expected_version: int | None = None,
+        expected_content_sha256: str | None = None,
     ) -> DepartmentKnowledgeSourceRecord:
         with open_backend_service_transaction(self._settings) as conn:
             src = conn.execute(
-                "SELECT department_id, jurisdiction_id, is_active, deleted_at, revoked_at FROM app.department_knowledge_sources WHERE id = %s FOR UPDATE",
+                """
+                SELECT department_id, jurisdiction_id, is_active, deleted_at, revoked_at,
+                       version, content_sha256
+                FROM app.department_knowledge_sources
+                WHERE id = %s
+                FOR UPDATE
+                """,
                 (str(source_id),),
             ).fetchone()
             if not src:
                 raise HTTPException(status_code=404, detail="Knowledge source not found.")
-            dept_id, jur_id, is_active, deleted_at, revoked_at = src
+            dept_id, jur_id, is_active, deleted_at, revoked_at, cur_ver, cur_sha = src
+            if expected_version is not None and int(cur_ver) != expected_version:
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail=(
+                        f"Knowledge source changed concurrently during indexing "
+                        f"(expected v{expected_version}, found v{cur_ver})."
+                    ),
+                )
+            if expected_content_sha256 is not None and str(cur_sha) != expected_content_sha256:
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail="Knowledge source content changed concurrently during indexing.",
+                )
             conn.execute(
                 "DELETE FROM app.department_knowledge_chunks WHERE source_id = %s",
                 (str(source_id),),
             )
-            if is_active and deleted_at is None and revoked_at is None and ingestion_status == "indexed":
+            if (
+                is_active
+                and deleted_at is None
+                and revoked_at is None
+                and ingestion_status == "indexed"
+            ):
                 for ch in chunks:
                     vec = ch.get("embedding_values")
                     vec_literal = "[" + ",".join(str(float(x)) for x in vec) + "]" if vec else None
@@ -439,7 +484,9 @@ class PostgresKnowledgeRepository:
             conn.execute(
                 """
                 UPDATE app.department_knowledge_sources
-                SET ingestion_status = CASE WHEN is_active = false THEN ingestion_status ELSE %s END,
+                SET ingestion_status = (
+                    CASE WHEN is_active = false THEN ingestion_status ELSE %s END
+                ),
                     embedding_model = %s,
                     embedding_version = %s,
                     embedding_dimensions = %s,
@@ -460,7 +507,9 @@ class PostgresKnowledgeRepository:
                     str(source_id),
                 ),
             )
-            row = conn.execute(self._SOURCE_SELECT + " WHERE s.id = %s", (str(source_id),)).fetchone()
+            row = conn.execute(
+                self._SOURCE_SELECT + " WHERE s.id = %s", (str(source_id),)
+            ).fetchone()
             assert row is not None
             return self._row_to_source(row)
 
@@ -528,7 +577,9 @@ class PostgresKnowledgeRepository:
             if scope_mode == "selected_jurisdictions" and allowed_jurisdiction_ids is not None:
                 allowed_set = set(allowed_jurisdiction_ids)
                 sources = [
-                    s for s in sources if s.jurisdiction_id is None or s.jurisdiction_id in allowed_set
+                    s
+                    for s in sources
+                    if s.jurisdiction_id is None or s.jurisdiction_id in allowed_set
                 ]
             src_ids = [str(s.id) for s in sources]
             if not src_ids:

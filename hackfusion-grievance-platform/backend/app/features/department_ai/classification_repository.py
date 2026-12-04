@@ -16,6 +16,7 @@ from app.features.department_ai.classification_schemas import (
     CatalogueCategoryEntry,
     CatalogueDepartmentEntry,
     CatalogueJurisdictionEntry,
+    CatalogueRoutingOverride,
     ClassificationCatalogue,
     ConfirmOrCorrectRoutingRequest,
     ConfirmOrCorrectRoutingResponse,
@@ -244,11 +245,33 @@ def _load_catalogue_in_conn(conn: Any) -> ClassificationCatalogue:
         for r in cat_rows
     ]
 
+    routing_overrides: list[CatalogueRoutingOverride] = []
+    if has_split_tables:
+        ov_rows = conn.execute(
+            """
+            SELECT category_id, jurisdiction_id, target_department_id, effective_from
+            FROM app.department_routing_overrides
+            WHERE is_active = true
+              AND effective_from <= now()
+            ORDER BY effective_from DESC
+            """
+        ).fetchall()
+        routing_overrides = [
+            CatalogueRoutingOverride(
+                category_id=str(orow[0]),
+                jurisdiction_id=orow[1],
+                target_department_id=orow[2],
+                effective_from=orow[3],
+            )
+            for orow in ov_rows
+        ]
+
     return ClassificationCatalogue(
         catalogue_version=compute_catalogue_version(categories, departments, jurisdictions),
         categories=categories,
         departments=departments,
         jurisdictions=jurisdictions,
+        routing_overrides=routing_overrides,
     )
 
 

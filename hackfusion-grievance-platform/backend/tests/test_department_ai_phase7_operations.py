@@ -232,7 +232,9 @@ class FakeOperationsRepository(OperationsRepository):
             self.employees[ROADS_DEPT_ID] = roads_emp
             self.revisions[ROADS_DEPT_ID] = roads_revs
 
-    def _audit(self, actor_kind: str, action: str, target_table: str, target_id: str, meta: dict[str, Any]) -> None:
+    def _audit(
+        self, actor_kind: str, action: str, target_table: str, target_id: str, meta: dict[str, Any]
+    ) -> None:
         self.audit_events.insert(
             0,
             RecentAuditItem(
@@ -251,12 +253,16 @@ class FakeOperationsRepository(OperationsRepository):
         if actor_user_id not in self.admins:
             raise HTTPException(status_code=403, detail="Platform admin privilege required.")
 
-    def _resolve_scope(self, actor_user_id: UUID, requested_dept: UUID | None) -> tuple[bool, list[UUID]]:
+    def _resolve_scope(
+        self, actor_user_id: UUID, requested_dept: UUID | None
+    ) -> tuple[bool, list[UUID]]:
         if actor_user_id in self.admins:
             return True, ([requested_dept] if requested_dept else [])
         assigned = self.staff_departments.get(actor_user_id, [])
         if not assigned:
-            raise HTTPException(status_code=403, detail="Active department staff assignment required.")
+            raise HTTPException(
+                status_code=403, detail="Active department staff assignment required."
+            )
         if requested_dept is not None and requested_dept not in assigned:
             raise HTTPException(status_code=403, detail="Unauthorized department operations scope.")
         return False, ([requested_dept] if requested_dept else assigned)
@@ -275,11 +281,19 @@ class FakeOperationsRepository(OperationsRepository):
         if not emp:
             raise HTTPException(status_code=404, detail="Department AI employee not found.")
         if expected_draft_version is not None and emp.draft_version != expected_draft_version:
-            raise HTTPException(status_code=409, detail="Employee configuration changed concurrently.")
+            raise HTTPException(
+                status_code=409, detail="Employee configuration changed concurrently."
+            )
         emp.status = target_status  # type: ignore[assignment]
         emp.draft_version += 1
         emp.updated_at = _now()
-        self._audit("admin", f"department_ai.employee_{target_status}", "app.department_agents", str(emp.id), {"reason": reason})
+        self._audit(
+            "admin",
+            f"department_ai.employee_{target_status}",
+            "app.department_agents",
+            str(emp.id),
+            {"reason": reason},
+        )
         return emp.model_copy(deep=True)
 
     def rollback_employee_revision(
@@ -314,7 +328,9 @@ class FakeOperationsRepository(OperationsRepository):
         )
         return emp.model_copy(deep=True)
 
-    def cancel_run(self, actor_user_id: UUID, run_id: UUID, *, reason: str) -> ActiveRunOperationsView:
+    def cancel_run(
+        self, actor_user_id: UUID, run_id: UUID, *, reason: str
+    ) -> ActiveRunOperationsView:
         is_admin, scoped = self._resolve_scope(actor_user_id, None)
         run = self.runs.get(run_id)
         if not run:
@@ -326,7 +342,13 @@ class FakeOperationsRepository(OperationsRepository):
         run.status = "CANCELLED"
         run.error_code = "CANCELLED_BY_OPERATOR"
         run.error_detail = reason
-        self._audit("admin" if is_admin else "staff", "department_ai.run_cancelled", "app.department_ai_runs", str(run_id), {"reason": reason})
+        self._audit(
+            "admin" if is_admin else "staff",
+            "department_ai.run_cancelled",
+            "app.department_ai_runs",
+            str(run_id),
+            {"reason": reason},
+        )
         return run.model_copy(deep=True)
 
     def retry_workflow_job(
@@ -343,17 +365,29 @@ class FakeOperationsRepository(OperationsRepository):
                 status_code=409,
                 detail="Job is in DEAD_LETTER state. Pass force=true to re-queue.",
             )
-        if job.status not in {"FAILED", "DEAD_LETTER"} and not (job.status == "LEASED" and job.is_stale_lease):
-            raise HTTPException(status_code=409, detail=f"Job in status {job.status} cannot be retried.")
+        if job.status not in {"FAILED", "DEAD_LETTER"} and not (
+            job.status == "LEASED" and job.is_stale_lease
+        ):
+            raise HTTPException(
+                status_code=409, detail=f"Job in status {job.status} cannot be retried."
+            )
         job.status = "PENDING"
         job.attempt_count = 0 if job.last_error_code and force else job.attempt_count
         job.lease_until = None
         job.is_stale_lease = False
         job.updated_at = _now()
-        self._audit("admin" if is_admin else "staff", "workflow_job.retried", "app.workflow_jobs", str(job_id), {"force": force, "reason": reason})
+        self._audit(
+            "admin" if is_admin else "staff",
+            "workflow_job.retried",
+            "app.workflow_jobs",
+            str(job_id),
+            {"force": force, "reason": reason},
+        )
         return job.model_copy(deep=True)
 
-    def move_job_to_dead_letter(self, actor_user_id: UUID, job_id: UUID, *, reason: str) -> WorkflowJobView:
+    def move_job_to_dead_letter(
+        self, actor_user_id: UUID, job_id: UUID, *, reason: str
+    ) -> WorkflowJobView:
         is_admin, scoped = self._resolve_scope(actor_user_id, None)
         job = self.jobs.get(job_id)
         if not job:
@@ -363,7 +397,13 @@ class FakeOperationsRepository(OperationsRepository):
         job.status = "DEAD_LETTER"
         job.last_error_code = reason[:64]
         job.updated_at = _now()
-        self._audit("admin" if is_admin else "staff", "workflow_job.dead_lettered", "app.workflow_jobs", str(job_id), {"reason": reason})
+        self._audit(
+            "admin" if is_admin else "staff",
+            "workflow_job.dead_lettered",
+            "app.workflow_jobs",
+            str(job_id),
+            {"reason": reason},
+        )
         return job.model_copy(deep=True)
 
     def get_operations_dashboard(
@@ -371,16 +411,8 @@ class FakeOperationsRepository(OperationsRepository):
     ) -> OperationsDashboardResponse:
         is_admin, scoped = self._resolve_scope(actor_user_id, department_id)
         scoped_set = set(scoped)
-        jobs = [
-            j
-            for j in self.jobs.values()
-            if (not scoped_set or j.department_id in scoped_set)
-        ]
-        runs = [
-            r
-            for r in self.runs.values()
-            if (not scoped_set or r.department_id in scoped_set)
-        ]
+        jobs = [j for j in self.jobs.values() if (not scoped_set or j.department_id in scoped_set)]
+        runs = [r for r in self.runs.values() if (not scoped_set or r.department_id in scoped_set)]
         emps = [
             EmployeeOperationsItem(
                 department_id=d.id,
@@ -388,11 +420,17 @@ class FakeOperationsRepository(OperationsRepository):
                 department_name=d.department_name,
                 lifecycle_status=self.dept_lifecycle.get(d.id, "active"),
                 employee_id=self.employees[d.id].id if d.id in self.employees else None,
-                employee_name=self.employees[d.id].employee_name if d.id in self.employees else None,
+                employee_name=self.employees[d.id].employee_name
+                if d.id in self.employees
+                else None,
                 status=self.employees[d.id].status if d.id in self.employees else "unconfigured",
-                draft_version=self.employees[d.id].draft_version if d.id in self.employees else None,
+                draft_version=self.employees[d.id].draft_version
+                if d.id in self.employees
+                else None,
                 active_published_revision_id=(
-                    self.employees[d.id].active_published_revision_id if d.id in self.employees else None
+                    self.employees[d.id].active_published_revision_id
+                    if d.id in self.employees
+                    else None
                 ),
                 active_published_revision_number=(
                     self.employees[d.id].active_published_revision.revision_number
@@ -401,16 +439,24 @@ class FakeOperationsRepository(OperationsRepository):
                 ),
                 daily_runs_used=sum(1 for r in self.runs.values() if r.department_id == d.id),
                 max_daily_runs=(
-                    self.employees[d.id].operational_limits.max_daily_runs if d.id in self.employees else None
+                    self.employees[d.id].operational_limits.max_daily_runs
+                    if d.id in self.employees
+                    else None
                 ),
                 max_steps_per_run=(
-                    self.employees[d.id].operational_limits.max_steps_per_run if d.id in self.employees else None
+                    self.employees[d.id].operational_limits.max_steps_per_run
+                    if d.id in self.employees
+                    else None
                 ),
                 max_tool_calls_per_run=(
-                    self.employees[d.id].operational_limits.max_tool_calls_per_run if d.id in self.employees else None
+                    self.employees[d.id].operational_limits.max_tool_calls_per_run
+                    if d.id in self.employees
+                    else None
                 ),
                 timeout_seconds=(
-                    self.employees[d.id].operational_limits.timeout_seconds if d.id in self.employees else None
+                    self.employees[d.id].operational_limits.timeout_seconds
+                    if d.id in self.employees
+                    else None
                 ),
             )
             for d in self.departments.values()
@@ -456,7 +502,10 @@ class FakeOperationsRepository(OperationsRepository):
             if cat.sensitive and cat.auto_resolution_allowed:
                 raise HTTPException(
                     status_code=422,
-                    detail=f"Category {cat.category_id} cannot enable auto_resolution_allowed when sensitive=true.",
+                    detail=(
+                        f"Category {cat.category_id} cannot enable auto_resolution_allowed when "
+                        "sensitive=true."
+                    ),
                 )
         dept_id = uuid4()
         linked_jurs: list[JurisdictionReferenceOption] = []
@@ -507,7 +556,13 @@ class FakeOperationsRepository(OperationsRepository):
                 self.revisions[dept_id] = revs
             self.employees[dept_id] = provisioned_emp
 
-        self._audit("admin", "department.provisioned", "app.departments", str(dept_id), {"source_department_id": code})
+        self._audit(
+            "admin",
+            "department.provisioned",
+            "app.departments",
+            str(dept_id),
+            {"source_department_id": code},
+        )
         return CreateDepartmentResponse(
             department=dept,
             jurisdictions=linked_jurs,
@@ -515,7 +570,9 @@ class FakeOperationsRepository(OperationsRepository):
             provisioned_employee=provisioned_emp,
         )
 
-    def _compute_conflicts(self, source_department_id: UUID, payload: PreviewDepartmentSplitRequest) -> tuple[dict[str, Any], list[SplitConflictItem]]:
+    def _compute_conflicts(
+        self, source_department_id: UUID, payload: PreviewDepartmentSplitRequest
+    ) -> tuple[dict[str, Any], list[SplitConflictItem]]:
         successor_codes = {s.source_department_id.strip().upper() for s in payload.successors}
         mapped_cats = {r.category_id for r in payload.routing_rules}
         conflicts: list[SplitConflictItem] = []
@@ -537,7 +594,10 @@ class FakeOperationsRepository(OperationsRepository):
                         code="UNKNOWN_RULE_TARGET",
                         severity="error",
                         entity_id=rule.category_id,
-                        message=f"Routing target {rule.target_source_department_id} is not listed as a successor.",
+                        message=(
+                            f"Routing target {rule.target_source_department_id} is not listed as a "
+                            "successor."
+                        ),
                     )
                 )
 
@@ -545,7 +605,13 @@ class FakeOperationsRepository(OperationsRepository):
             wi
             for wi in self.work_items.values()
             if wi["department_id"] == source_department_id
-            and wi["status"] in {"QUEUED_FOR_EMPLOYEE", "RUNNING", "WAITING_FOR_REVIEW", "BLOCKED_EMPLOYEE_UNAVAILABLE"}
+            and wi["status"]
+            in {
+                "QUEUED_FOR_EMPLOYEE",
+                "RUNNING",
+                "WAITING_FOR_REVIEW",
+                "BLOCKED_EMPLOYEE_UNAVAILABLE",
+            }
         ]
         for wi in open_items:
             if wi["is_running"]:
@@ -554,21 +620,28 @@ class FakeOperationsRepository(OperationsRepository):
                         code="RUNNING_WORK_CANNOT_MIGRATE_MID_RUN",
                         severity="warning",
                         entity_id=str(wi["work_item_id"]),
-                        message=f"Work item {wi['work_item_id']} is mid-execution and must remain pinned on source revision.",
+                        message=(
+                            f"Work item {wi['work_item_id']} is mid-execution and must remain "
+                            "pinned on source revision."
+                        ),
                     )
                 )
         inventory = {
             "open_count": len(open_items),
             "queued_count": sum(1 for w in open_items if w["status"] == "QUEUED_FOR_EMPLOYEE"),
             "running_count": sum(1 for w in open_items if w["is_running"]),
-            "waiting_approval_count": sum(1 for w in open_items if w["status"] == "WAITING_FOR_REVIEW"),
+            "waiting_approval_count": sum(
+                1 for w in open_items if w["status"] == "WAITING_FOR_REVIEW"
+            ),
             "items": [
                 {
                     "work_item_id": str(w["work_item_id"]),
                     "grievance_id": str(w["grievance_id"]),
                     "status": w["status"],
                     "jurisdiction_id": str(w["jurisdiction_id"]) if w["jurisdiction_id"] else None,
-                    "pinned_revision_id": str(w["pinned_revision_id"]) if w["pinned_revision_id"] else None,
+                    "pinned_revision_id": str(w["pinned_revision_id"])
+                    if w["pinned_revision_id"]
+                    else None,
                     "is_running": w["is_running"],
                 }
                 for w in open_items
@@ -623,7 +696,9 @@ class FakeOperationsRepository(OperationsRepository):
         self._require_admin(actor_user_id)
         _ = actor_email
         if (split_plan_id, payload.idempotency_key) in self.split_idempotency:
-            return self.split_idempotency[(split_plan_id, payload.idempotency_key)].model_copy(deep=True)
+            return self.split_idempotency[(split_plan_id, payload.idempotency_key)].model_copy(
+                deep=True
+            )
 
         plan = self.split_plans.get(split_plan_id)
         if not plan:
@@ -631,7 +706,9 @@ class FakeOperationsRepository(OperationsRepository):
         if plan.plan_version != payload.expected_plan_version:
             raise HTTPException(status_code=409, detail="Split plan version conflict.")
         if any(c.severity == "error" for c in plan.conflicts):
-            raise HTTPException(status_code=422, detail="Split plan has unresolved error conflicts.")
+            raise HTTPException(
+                status_code=422, detail="Split plan has unresolved error conflicts."
+            )
 
         decision_map = {d.work_item_id: d for d in payload.work_decisions}
         for raw_item in plan.open_work_inventory.get("items", []):
@@ -703,8 +780,16 @@ class FakeOperationsRepository(OperationsRepository):
             "pinned_work_items": pinned,
             "retired_source_department": payload.retire_source_department,
         }
-        self.split_idempotency[(split_plan_id, payload.idempotency_key)] = plan.model_copy(deep=True)
-        self._audit("admin", "department.split_applied", "app.department_split_plans", str(plan.id), plan.applied_summary)
+        self.split_idempotency[(split_plan_id, payload.idempotency_key)] = plan.model_copy(
+            deep=True
+        )
+        self._audit(
+            "admin",
+            "department.split_applied",
+            "app.department_split_plans",
+            str(plan.id),
+            plan.applied_summary,
+        )
         return plan.model_copy(deep=True)
 
 
@@ -712,12 +797,16 @@ def _build_client(repo: FakeOperationsRepository, actor: AuthenticatedCitizen) -
     app = FastAPI()
     app.include_router(router, prefix="/api/v1")
     app.dependency_overrides[get_current_citizen] = lambda: actor
-    app.dependency_overrides[get_department_operations_service] = lambda: DepartmentOperationsService(repo)
+    app.dependency_overrides[get_department_operations_service] = lambda: (
+        DepartmentOperationsService(repo)
+    )
     return TestClient(app)
 
 
 def test_provider_health_reports_honest_configured_vs_unconfigured_state() -> None:
-    empty_settings = Settings(gemini_api_key="", llm_api_key="", openai_api_key="", embedding_api_key="")
+    empty_settings = Settings(
+        gemini_api_key="", llm_api_key="", openai_api_key="", embedding_api_key=""
+    )
     unconfigured = _compute_provider_health(empty_settings)
     by_id = {p.provider_id: p for p in unconfigured}
     assert by_id["google_gemini"].configured is False
@@ -862,7 +951,11 @@ def test_pause_resume_and_immutable_rollback_preserve_inflight_runs() -> None:
 
     rb_resp = admin_client.post(
         f"/api/v1/admin/ai/employees/{ROADS_DEPT_ID}/rollback",
-        json={"target_revision_id": str(rev1_id), "note": "Revert prompt change", "expected_draft_version": 4},
+        json={
+            "target_revision_id": str(rev1_id),
+            "note": "Revert prompt change",
+            "expected_draft_version": 4,
+        },
     )
     assert rb_resp.status_code == 200
     assert rb_resp.json()["active_published_revision_id"] == str(rev1_id)
@@ -912,11 +1005,16 @@ def test_operations_dashboard_dlq_retry_and_run_cancel_authorization() -> None:
 
     # Cross-department officer cannot cancel or retry Roads work
     assert (
-        water_client.post(f"/api/v1/officer/ai/jobs/{dlq_job_id}/retry", json={"force": True, "reason": "cross dept"}).status_code
+        water_client.post(
+            f"/api/v1/officer/ai/jobs/{dlq_job_id}/retry",
+            json={"force": True, "reason": "cross dept"},
+        ).status_code
         == 403
     )
     assert (
-        water_client.post(f"/api/v1/officer/ai/runs/{run_id}/cancel", json={"reason": "cross dept"}).status_code
+        water_client.post(
+            f"/api/v1/officer/ai/runs/{run_id}/cancel", json={"reason": "cross dept"}
+        ).status_code
         == 403
     )
 
@@ -951,12 +1049,16 @@ def test_operations_dashboard_dlq_retry_and_run_cancel_authorization() -> None:
     assert cancelled.status_code == 200
     assert cancelled.json()["status"] == "CANCELLED"
     assert (
-        roads_client.post(f"/api/v1/officer/ai/runs/{run_id}/cancel", json={"reason": "Again"}).status_code
+        roads_client.post(
+            f"/api/v1/officer/ai/runs/{run_id}/cancel", json={"reason": "Again"}
+        ).status_code
         == 409
     )
 
 
-def test_reviewed_department_split_preserves_history_blocks_midrun_migration_and_applies_idempotently() -> None:
+def test_reviewed_department_split_preserves_history_and_midrun_pinning() -> (
+    None
+):
     repo = FakeOperationsRepository()
     queued_work_id = uuid4()
     running_work_id = uuid4()
@@ -1125,7 +1227,8 @@ def test_reviewed_department_split_preserves_history_blocks_midrun_migration_and
     assert applied_body["applied_summary"]["pinned_work_items"] == 1
     assert repo.dept_lifecycle[ROADS_DEPT_ID] == "retired"
     north_id = UUID(applied_body["applied_summary"]["successors"]["DEPT-ROADS-NORTH"])
-    # Queued item moved, running item stayed on source, historical grievance SLA & attribution preserved
+    # Queued item moved, running item stayed on source, historical grievance SLA & attribution
+    # preserved
     assert repo.work_items[queued_work_id]["department_id"] == north_id
     assert repo.work_items[running_work_id]["department_id"] == ROADS_DEPT_ID
     assert repo.grievances[historical_grievance_id]["assigned_department_id"] == ROADS_DEPT_ID

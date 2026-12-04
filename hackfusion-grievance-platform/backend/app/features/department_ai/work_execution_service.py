@@ -30,6 +30,7 @@ from app.features.department_ai.model_client import (
     ModelToolCall,
     ModelTurnMessage,
     ToolSchemaSpec,
+    estimate_turn_tokens,
 )
 from app.features.department_ai.phase4_repository import PostgresPhase4Repository
 from app.features.department_ai.phase4_schemas import (
@@ -37,6 +38,7 @@ from app.features.department_ai.phase4_schemas import (
 )
 from app.features.department_ai.tools import (
     PHASE2_READ_TOOLS,
+    PHASE6_PROPOSE_TOOLS,
     Phase2ToolExecutor,
     PostgresDepartmentCaseDataReader,
     list_permitted_tool_schemas,
@@ -59,6 +61,7 @@ class WorkExecutionGraphState(TypedDict):
     max_steps: int
     max_tool_calls: int
     max_tokens: int
+    tokens_used: int
     timeout_seconds: float
     elapsed_active_ms: int
     steps_used: int
@@ -147,6 +150,7 @@ class DepartmentWorkExecutionService:
         force_retry: bool = False,
         objective_override: str | None = None,
         assignment_id: UUID | None = None,
+        is_system_worker: bool = False,
     ) -> DepartmentWorkExecutionRecord:
         resolved_key = idempotency_key.strip() if idempotency_key else f"exec:{work_item_id}:v1"
         claim = self._repo.claim_work_item_execution(
@@ -154,6 +158,7 @@ class DepartmentWorkExecutionService:
             work_item_id,
             idempotency_key=resolved_key,
             force_retry=force_retry,
+            is_system_worker=is_system_worker,
         )
         if not claim.claimed or claim.employee_run_id is None or claim.tool_context is None:
             return claim.work_item
@@ -164,6 +169,7 @@ class DepartmentWorkExecutionService:
             objective_override=objective_override,
             assignment_id=assignment_id,
             resume_from_checkpoint=False,
+            is_system_worker=is_system_worker,
         )
 
     def _execute_claimed_work_item(
@@ -174,6 +180,7 @@ class DepartmentWorkExecutionService:
         objective_override: str | None,
         assignment_id: UUID | None,
         resume_from_checkpoint: bool,
+        is_system_worker: bool = False,
     ) -> DepartmentWorkExecutionRecord:
         assert claim.employee_run_id is not None
         assert claim.tool_context is not None
@@ -204,12 +211,44 @@ class DepartmentWorkExecutionService:
         def _elapsed_ms(base: int = 0) -> int:
             return base + max(0, int((time.monotonic() - started_mono) * 1000))
 
+        def _check_execution_active() -> tuple[bool, str | None]:
+            if tool_ctx.employee_status != "active":
+                return False, "Department AI employee is not active."
+            checker = getattr(self._repo, "is_work_execution_active", None)
+            if callable(checker):
+                return checker(
+                    actor.user_id,
+                    work_item_id=claim.work_item.work_item.id,
+                    run_id=run_id,
+                    is_system_worker=is_system_worker,
+                )
+            return True, None
+
         def call_model_node(state: WorkExecutionGraphState) -> dict[str, Any]:
+            active_ok, block_detail = _check_execution_active()
+            if not active_ok:
+                return {
+                    "elapsed_active_ms": _elapsed_ms(),
+                    "run_status": "failed",
+                    "error_code": "RUN_REVOKED_OR_CANCELLED",
+                    "error_detail": block_detail or "Work execution cancelled or employee paused.",
+                    "pending_tool_calls": [],
+                }
             if state["steps_used"] >= state["max_steps"]:
                 return {
                     "run_status": "failed",
                     "error_code": "BUDGET_EXHAUSTED",
                     "error_detail": f"Max steps ({state['max_steps']}) reached.",
+                    "pending_tool_calls": [],
+                }
+            tokens_used = int(state.get("tokens_used", 0))
+            remaining_tokens = int(state["max_tokens"]) - tokens_used
+            if remaining_tokens <= 0:
+                return {
+                    "elapsed_active_ms": _elapsed_ms(),
+                    "run_status": "failed",
+                    "error_code": "BUDGET_EXHAUSTED",
+                    "error_detail": f"Token budget ({state['max_tokens']}) exhausted.",
                     "pending_tool_calls": [],
                 }
             elapsed = _elapsed_ms()
@@ -224,15 +263,16 @@ class DepartmentWorkExecutionService:
                 }
 
             next_step = state["steps_used"] + 1
+            msgs = _deserialize_msgs(state["messages"])
             try:
                 resp = self._transport.complete_turn(
                     provider=state["model_provider"],
                     model=state["model_name"],
                     temperature=state["temperature"],
-                    messages=_deserialize_msgs(state["messages"]),
+                    messages=msgs,
                     tools=all_tools,
                     timeout_seconds=remaining,
-                    max_tokens=state["max_tokens"],
+                    max_tokens=remaining_tokens,
                 )
             except ModelRuntimeError as exc:
                 return {
@@ -244,6 +284,7 @@ class DepartmentWorkExecutionService:
                     "pending_tool_calls": [],
                 }
 
+            new_tokens_used = tokens_used + estimate_turn_tokens(msgs, resp)
             assistant_msg = ModelTurnMessage(
                 role="assistant",
                 content=resp.text or "",
@@ -253,6 +294,7 @@ class DepartmentWorkExecutionService:
             if resp.tool_calls:
                 return {
                     "steps_used": next_step,
+                    "tokens_used": new_tokens_used,
                     "elapsed_active_ms": _elapsed_ms(),
                     "messages": new_msgs,
                     "pending_tool_calls": [
@@ -271,6 +313,7 @@ class DepartmentWorkExecutionService:
             if not summary:
                 return {
                     "steps_used": next_step,
+                    "tokens_used": new_tokens_used,
                     "elapsed_active_ms": _elapsed_ms(),
                     "run_status": "failed",
                     "error_code": "MALFORMED_MODEL_RESPONSE",
@@ -279,6 +322,7 @@ class DepartmentWorkExecutionService:
                 }
             return {
                 "steps_used": next_step,
+                "tokens_used": new_tokens_used,
                 "elapsed_active_ms": _elapsed_ms(),
                 "messages": new_msgs,
                 "pending_tool_calls": [],
@@ -293,6 +337,20 @@ class DepartmentWorkExecutionService:
             seen_ids = {r["call_id"] for r in receipts}
 
             for tc in state["pending_tool_calls"]:
+                active_ok, block_detail = _check_execution_active()
+                if not active_ok:
+                    return {
+                        "elapsed_active_ms": _elapsed_ms(),
+                        "tool_calls_used": used,
+                        "messages": new_msgs,
+                        "tool_receipts": receipts,
+                        "run_status": "failed",
+                        "error_code": "RUN_REVOKED_OR_CANCELLED",
+                        "error_detail": (
+                            block_detail or "Work execution cancelled or employee paused."
+                        ),
+                        "pending_tool_calls": [],
+                    }
                 c_id = str(tc["call_id"])
                 t_name = str(tc["tool_name"])
                 args = dict(tc.get("arguments") or {})
@@ -365,6 +423,40 @@ class DepartmentWorkExecutionService:
                         c_id,
                         t_name,
                         True,
+                        "succeeded" if outcome.allowed else "denied",
+                        receipt_json=rec,
+                        result_json=outcome.result_payload,
+                    )
+                    receipts.append(rec)
+                    new_msgs.append(
+                        _serialize_msg(
+                            ModelTurnMessage(
+                                role="tool",
+                                content=json.dumps(outcome.result_payload, default=str),
+                                tool_call_id=c_id,
+                                tool_name=t_name,
+                            )
+                        )
+                    )
+                    continue
+
+                if t_name in PHASE6_PROPOSE_TOOLS:
+                    store.record_tool_invocation(run_id, c_id, t_name, False, "started")
+                    outcome = self._tool_executor.execute_gated_call(tool_ctx, t_name, args)
+                    used += 1
+                    rec = {
+                        "call_id": c_id,
+                        "tool_name": t_name,
+                        "allowed": outcome.allowed,
+                        "policy_outcome": outcome.policy_outcome,
+                        "summary": outcome.safe_summary,
+                        "output_preview": outcome.result_payload,
+                    }
+                    store.record_tool_invocation(
+                        run_id,
+                        c_id,
+                        t_name,
+                        False,
                         "succeeded" if outcome.allowed else "denied",
                         receipt_json=rec,
                         result_json=outcome.result_payload,
@@ -459,6 +551,7 @@ class DepartmentWorkExecutionService:
                             or decision.reason
                         ),
                         execution_idempotency_key=f"approval:{run_id}:{c_id}",
+                        is_system_worker=is_system_worker,
                     )
                     pause_payload = {
                         "allowed": True,
@@ -593,6 +686,7 @@ class DepartmentWorkExecutionService:
                 "max_steps": max_steps,
                 "max_tool_calls": max_tool_calls,
                 "max_tokens": max_tokens,
+                "tokens_used": 0,
                 "timeout_seconds": timeout_seconds,
                 "elapsed_active_ms": 0,
                 "steps_used": 0,
@@ -633,8 +727,10 @@ class DepartmentWorkExecutionService:
                 "run_id": str(run_id),
                 "pinned_revision_id": str(claim.published_revision_id),
                 "pinned_revision_number": claim.published_revision_number,
+                "tokens_used": int(final_state.get("tokens_used", 0)),
                 "status": final_status,
             },
+            is_system_worker=is_system_worker,
         )
 
     @staticmethod

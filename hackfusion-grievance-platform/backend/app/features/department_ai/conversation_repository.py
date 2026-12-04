@@ -13,7 +13,7 @@ import psycopg
 from fastapi import HTTPException, status
 
 from app.core.config import Settings, get_settings
-from app.core.database import open_rls_transaction
+from app.core.database import open_backend_service_transaction, open_rls_transaction
 from app.features.ai_case.guardrails import redact_secrets
 from app.features.department_ai.agent_runtime import DurableCheckpointStore, RunExecutionResult
 from app.features.department_ai.model_client import ModelTurnMessage
@@ -114,9 +114,23 @@ class DepartmentAiConversationRepository(Protocol):
 class PostgresCheckpointStore:
     """Actor-authorized PostgreSQL store for LangGraph checkpoints and tool idempotency."""
 
-    def __init__(self, actor_user_id: UUID, settings: Settings) -> None:
+    def __init__(
+        self,
+        actor_user_id: UUID,
+        settings: Settings,
+        *,
+        is_system_worker: bool = False,
+    ) -> None:
         self._actor_user_id = actor_user_id
         self._settings = settings
+        self._is_system_worker = is_system_worker
+
+    def _open_tx(self) -> Any:
+        if self._is_system_worker:
+            return open_backend_service_transaction(
+                self._settings, actor_user_id=self._actor_user_id
+            )
+        return open_rls_transaction(self._actor_user_id, self._settings)
 
     def save_checkpoint(
         self,
@@ -130,7 +144,7 @@ class PostgresCheckpointStore:
         metadata_b64: str,
         blobs: list[dict[str, Any]],
     ) -> None:
-        with open_rls_transaction(self._actor_user_id, self._settings) as conn:
+        with self._open_tx() as conn:
             conn.execute(
                 """
                 SELECT app.put_department_ai_checkpoint(
@@ -159,7 +173,7 @@ class PostgresCheckpointStore:
         task_path: str,
         writes: list[dict[str, Any]],
     ) -> None:
-        with open_rls_transaction(self._actor_user_id, self._settings) as conn:
+        with self._open_tx() as conn:
             conn.execute(
                 """
                 SELECT app.put_department_ai_checkpoint_writes(
@@ -177,7 +191,7 @@ class PostgresCheckpointStore:
             )
 
     def load_checkpoint_bundle(self, run_id: UUID, checkpoint_ns: str = "") -> dict[str, Any]:
-        with open_rls_transaction(self._actor_user_id, self._settings) as conn:
+        with self._open_tx() as conn:
             row = conn.execute(
                 "SELECT app.load_department_ai_checkpoint_bundle(%s, %s)",
                 (str(run_id), checkpoint_ns),
@@ -187,7 +201,7 @@ class PostgresCheckpointStore:
             return row[0] if isinstance(row[0], dict) else json.loads(row[0])
 
     def get_tool_invocation(self, run_id: UUID, call_id: str) -> dict[str, Any] | None:
-        with open_rls_transaction(self._actor_user_id, self._settings) as conn:
+        with self._open_tx() as conn:
             row = conn.execute(
                 "SELECT app.get_department_ai_tool_invocation(%s, %s)",
                 (str(run_id), call_id),
@@ -206,7 +220,7 @@ class PostgresCheckpointStore:
         receipt_json: dict[str, Any] | None = None,
         result_json: dict[str, Any] | None = None,
     ) -> None:
-        with open_rls_transaction(self._actor_user_id, self._settings) as conn:
+        with self._open_tx() as conn:
             conn.execute(
                 """
                 SELECT app.record_department_ai_tool_invocation(
@@ -790,6 +804,10 @@ class PostgresDepartmentAiConversationRepository:
             str(g["tool_name"]): list(g.get("scope_patterns") or [])
             for g in snapshot.get("tool_grants", [])
         }
+        constraints_map = {
+            str(g["tool_name"]): dict(g.get("constraints") or {})
+            for g in snapshot.get("tool_grants", [])
+        }
         return PinnedToolExecutionContext(
             actor_user_id=actor_user_id,
             department_id=dept_id,
@@ -799,6 +817,7 @@ class PostgresDepartmentAiConversationRepository:
             employee_status=emp_status,
             granted_tools=granted_tools,
             tool_scope_patterns=scope_patterns,
+            tool_constraints=constraints_map,
         )
 
     def _reauthorize_live_scope(

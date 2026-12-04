@@ -28,7 +28,9 @@ from app.features.department_ai.schemas import DepartmentAgentRecord
 
 
 class DepartmentOperationsService:
-    """Coordinates employee pause/resume, immutable rollback, queue recovery, and department splits."""
+    """Coordinates employee pause/resume, immutable rollback, queue recovery, and department
+    splits.
+    """
 
     def __init__(self, repo: OperationsRepository) -> None:
         self._repo = repo

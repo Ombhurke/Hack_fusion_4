@@ -55,6 +55,7 @@ class ToolCatalogEntry:
     requires_human_approval: bool
     supports_scope_patterns: bool
     description: str
+    is_read_only: bool = True
 
 
 PROVIDER_CATALOG: dict[ModelProviderId, ProviderCatalogEntry] = {
@@ -223,6 +224,7 @@ TOOL_CATALOG: dict[str, ToolCatalogEntry] = {
         requires_human_approval=True,
         supports_scope_patterns=True,
         description="Review closure readiness against department evidence requirements.",
+        is_read_only=False,
     ),
     CaseDomainToolName.COPILOT_DRAFT_REPLY.value: ToolCatalogEntry(
         tool_name=CaseDomainToolName.COPILOT_DRAFT_REPLY.value,
@@ -232,6 +234,7 @@ TOOL_CATALOG: dict[str, ToolCatalogEntry] = {
         requires_human_approval=True,
         supports_scope_patterns=True,
         description="Compose citizen response drafts; dispatch requires human approval.",
+        is_read_only=False,
     ),
     "assignment.propose": ToolCatalogEntry(
         tool_name="assignment.propose",
@@ -241,6 +244,7 @@ TOOL_CATALOG: dict[str, ToolCatalogEntry] = {
         requires_human_approval=True,
         supports_scope_patterns=True,
         description="Recommend officer routing within jurisdiction for approval.",
+        is_read_only=False,
     ),
     "status.propose": ToolCatalogEntry(
         tool_name="status.propose",
@@ -250,6 +254,7 @@ TOOL_CATALOG: dict[str, ToolCatalogEntry] = {
         requires_human_approval=True,
         supports_scope_patterns=True,
         description="Recommend workflow status changes; never auto-closes sensitive cases.",
+        is_read_only=False,
     ),
     "supervisor.delegate": ToolCatalogEntry(
         tool_name="supervisor.delegate",
@@ -259,6 +264,7 @@ TOOL_CATALOG: dict[str, ToolCatalogEntry] = {
         requires_human_approval=False,
         supports_scope_patterns=False,
         description="Flag blocked or cross-department cases for supervisor intervention.",
+        is_read_only=False,
     ),
     "knowledge.retrieve": ToolCatalogEntry(
         tool_name="knowledge.retrieve",
@@ -267,7 +273,10 @@ TOOL_CATALOG: dict[str, ToolCatalogEntry] = {
         risk_tier="low",
         requires_human_approval=False,
         supports_scope_patterns=True,
-        description="Retrieve ACL-filtered, versioned department procedures and policies with citations.",
+        description=(
+            "Retrieve ACL-filtered, versioned department procedures and policies with citations."
+        ),
+        is_read_only=True,
     ),
     "incident.propose_link": ToolCatalogEntry(
         tool_name="incident.propose_link",
@@ -276,6 +285,10 @@ TOOL_CATALOG: dict[str, ToolCatalogEntry] = {
         risk_tier="medium",
         requires_human_approval=True,
         supports_scope_patterns=True,
-        description="Stage a suggested incident link between related grievances for human review without merging cases.",
+        description=(
+            "Stage a suggested incident link between related grievances for human review without "
+            "merging cases."
+        ),
+        is_read_only=False,
     ),
 }

@@ -330,6 +330,53 @@ def validate_tool_grants(
                     )
                 )
 
+        if grant.constraints:
+            supported_constraints = {
+                "max_limit",
+                "allowed_statuses",
+                "allowed_priorities",
+                "allowed_categories",
+            }
+            for c_key, c_val in grant.constraints.items():
+                if c_key not in supported_constraints:
+                    issues.append(
+                        ValidationIssue(
+                            field=f"{field_prefix}.constraints.{c_key}",
+                            code="UNSUPPORTED_TOOL_CONSTRAINT",
+                            message=(
+                                f"Constraint '{c_key}' on tool '{grant.tool_name}' is not "
+                                "enforced by runtime; supported constraints are: "
+                                f"{', '.join(sorted(supported_constraints))}."
+                            ),
+                        )
+                    )
+                elif c_key == "max_limit":
+                    if (
+                        isinstance(c_val, bool)
+                        or not isinstance(c_val, int)
+                        or c_val < 1
+                        or c_val > 50
+                    ):
+                        issues.append(
+                            ValidationIssue(
+                                field=f"{field_prefix}.constraints.max_limit",
+                                code="INVALID_TOOL_CONSTRAINT",
+                                message=(
+                                    "Constraint 'max_limit' must be an integer between 1 and 50."
+                                ),
+                            )
+                        )
+                elif not isinstance(c_val, list) or not all(
+                    isinstance(item, str) and bool(item.strip()) for item in c_val
+                ):
+                    issues.append(
+                        ValidationIssue(
+                            field=f"{field_prefix}.constraints.{c_key}",
+                            code="INVALID_TOOL_CONSTRAINT",
+                            message=f"Constraint '{c_key}' must be a non-empty list of strings.",
+                        )
+                    )
+
     if "external_connector_read" in enabled_capabilities and not any(
         g.tool_name in {"copilot_retrieve_sop", "case.search", "case.get"}
         and g.permission_mode != "deny"
@@ -411,6 +458,20 @@ def validate_connector_bindings(
                             ),
                         )
                     )
+
+        if binding.connector_type in {"mcp", "webhook", "database"}:
+            issues.append(
+                ValidationIssue(
+                    field=f"{prefix}.connector_type",
+                    code="CONNECTOR_TYPE_NOT_EXECUTABLE",
+                    message=(
+                        f"Connector '{binding.display_name}' ({binding.connector_type}) is stored "
+                        "as non-operational metadata: only native 'gmail' and 'knowledge_base' "
+                        "connectors execute in the current runtime."
+                    ),
+                    severity="warning",
+                )
+            )
 
         if binding.is_enabled:
             issues.append(
@@ -552,7 +613,11 @@ def build_effective_prompt_preview(
     connector_lines = [
         f"- {c.display_name} ({c.connector_type}): "
         f"{getattr(c, 'verification_status', 'unverified')} "
-        f"[enabled={'yes' if c.is_enabled else 'no'}]"
+        + (
+            "[metadata-only / NOT executable at runtime]"
+            if c.connector_type in {"mcp", "webhook", "database"}
+            else f"[enabled={'yes' if c.is_enabled else 'no'}]"
+        )
         for c in connector_bindings
     ]
     sensitive_cats = [
@@ -866,11 +931,19 @@ def derive_staff_runtime_health(
             checked_at=None,
         )
     if not checked:
+        has_non_exec = any(
+            c.is_enabled and c.connector_type in {"mcp", "webhook", "database"} for c in connectors
+        )
+        suffix = (
+            " External MCP/webhook/database connectors are metadata-only without a runtime client."
+            if has_non_exec
+            else ""
+        )
         return StaffRuntimeHealthSummary(
             status="unverified",
             detail=(
                 f"{len(connectors)} connector binding(s) configured but none have "
-                "passed a backend verification check."
+                f"passed a backend verification check.{suffix}"
             ),
             source="unverified_configuration",
             checked_at=None,

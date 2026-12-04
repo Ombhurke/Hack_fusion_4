@@ -609,169 +609,180 @@ class PostgresDepartmentAiRepository:
     ) -> DepartmentAgentRecord:
         with open_rls_transaction(actor_user_id, self._settings) as conn:
             _require_active_platform_admin(conn, actor_user_id)
-            depts, jurs, cats = self._load_reference_data_in_conn(conn)
-            dept_map = {d.id: d for d in depts}
-            jur_map = {j.id: j for j in jurs}
+            return self._upsert_employee_draft_in_conn(conn, actor_user_id, draft)
 
-            preview = validate_department_employee_draft(
-                draft,
-                department=dept_map.get(draft.department_id),
-                all_jurisdictions=jur_map,
-                category_policies=cats,
+    def _upsert_employee_draft_in_conn(
+        self, conn: Any, actor_user_id: UUID, draft: DepartmentEmployeeDraftInput
+    ) -> DepartmentAgentRecord:
+        depts, jurs, cats = self._load_reference_data_in_conn(conn)
+        dept_map = {d.id: d for d in depts}
+        jur_map = {j.id: j for j in jurs}
+
+        preview = validate_department_employee_draft(
+            draft,
+            department=dept_map.get(draft.department_id),
+            all_jurisdictions=jur_map,
+            category_policies=cats,
+        )
+        if not preview.valid:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail={
+                    "message": "Department AI configuration failed validation.",
+                    "errors": [e.model_dump(mode="json") for e in preview.errors],
+                },
             )
-            if not preview.valid:
-                raise HTTPException(
-                    status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-                    detail={
-                        "message": "Department AI configuration failed validation.",
-                        "errors": [e.model_dump(mode="json") for e in preview.errors],
-                    },
-                )
 
-            with conn.cursor() as cur:
-                cur.execute(
-                    """
-                    SELECT draft_version
-                    FROM app.department_agents
-                    WHERE department_id = %s
-                    FOR UPDATE
-                    """,
-                    (str(draft.department_id),),
-                )
-                locked_existing = cur.fetchone()
-                if draft.expected_draft_version is not None:
-                    current_ver = int(locked_existing[0]) if locked_existing else None
-                    if current_ver != draft.expected_draft_version:
-                        raise HTTPException(
-                            status_code=status.HTTP_409_CONFLICT,
-                            detail=(
-                                f"Draft changed concurrently (expected draft_version "
-                                f"{draft.expected_draft_version}, found {current_ver})."
-                            ),
-                        )
-
-                cur.execute(
-                    """
-                    INSERT INTO app.department_agents (
-                        department_id, template_id, template_version_id,
-                        employee_name, purpose, instructions, model_provider,
-                        model_name, temperature, scope_mode, jurisdiction_ids,
-                        enabled_capabilities, operational_limits, escalation_policy,
-                        status, draft_version, updated_by
-                    ) VALUES (
-                        %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s::uuid[], %s,
-                        %s::jsonb, %s::jsonb, %s, 1, %s
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT draft_version
+                FROM app.department_agents
+                WHERE department_id = %s
+                FOR UPDATE
+                """,
+                (str(draft.department_id),),
+            )
+            locked_existing = cur.fetchone()
+            if draft.expected_draft_version is not None:
+                current_ver = int(locked_existing[0]) if locked_existing else None
+                if current_ver != draft.expected_draft_version:
+                    raise HTTPException(
+                        status_code=status.HTTP_409_CONFLICT,
+                        detail=(
+                            f"Draft changed concurrently (expected draft_version "
+                            f"{draft.expected_draft_version}, found {current_ver})."
+                        ),
                     )
-                    ON CONFLICT (department_id) DO UPDATE SET
-                        template_id = EXCLUDED.template_id,
-                        template_version_id = EXCLUDED.template_version_id,
-                        employee_name = EXCLUDED.employee_name,
-                        purpose = EXCLUDED.purpose,
-                        instructions = EXCLUDED.instructions,
-                        model_provider = EXCLUDED.model_provider,
-                        model_name = EXCLUDED.model_name,
-                        temperature = EXCLUDED.temperature,
-                        scope_mode = EXCLUDED.scope_mode,
-                        jurisdiction_ids = EXCLUDED.jurisdiction_ids,
-                        enabled_capabilities = EXCLUDED.enabled_capabilities,
-                        operational_limits = EXCLUDED.operational_limits,
-                        escalation_policy = EXCLUDED.escalation_policy,
-                        status = EXCLUDED.status,
-                        draft_version = app.department_agents.draft_version + 1,
-                        updated_by = EXCLUDED.updated_by
-                    RETURNING id, department_id, template_id, template_version_id,
-                              employee_name, purpose, instructions, model_provider,
-                              model_name, scope_mode, jurisdiction_ids, temperature,
-                              enabled_capabilities, operational_limits, escalation_policy,
-                              status, active_published_revision_id, draft_version,
-                              updated_by, created_at, updated_at
+
+            cur.execute(
+                """
+                INSERT INTO app.department_agents (
+                    department_id, template_id, template_version_id,
+                    employee_name, purpose, instructions, model_provider,
+                    model_name, temperature, scope_mode, jurisdiction_ids,
+                    enabled_capabilities, operational_limits, escalation_policy,
+                    status, draft_version, updated_by
+                ) VALUES (
+                    %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s::uuid[], %s,
+                    %s::jsonb, %s::jsonb, %s, 1, %s
+                )
+                ON CONFLICT (department_id) DO UPDATE SET
+                    template_id = EXCLUDED.template_id,
+                    template_version_id = EXCLUDED.template_version_id,
+                    employee_name = EXCLUDED.employee_name,
+                    purpose = EXCLUDED.purpose,
+                    instructions = EXCLUDED.instructions,
+                    model_provider = EXCLUDED.model_provider,
+                    model_name = EXCLUDED.model_name,
+                    temperature = EXCLUDED.temperature,
+                    scope_mode = EXCLUDED.scope_mode,
+                    jurisdiction_ids = EXCLUDED.jurisdiction_ids,
+                    enabled_capabilities = EXCLUDED.enabled_capabilities,
+                    operational_limits = EXCLUDED.operational_limits,
+                    escalation_policy = EXCLUDED.escalation_policy,
+                    status = EXCLUDED.status,
+                    draft_version = app.department_agents.draft_version + 1,
+                    updated_by = EXCLUDED.updated_by
+                RETURNING id, department_id, template_id, template_version_id,
+                          employee_name, purpose, instructions, model_provider,
+                          model_name, scope_mode, jurisdiction_ids, temperature,
+                          enabled_capabilities, operational_limits, escalation_policy,
+                          status, active_published_revision_id, draft_version,
+                          updated_by, created_at, updated_at
+                """,
+                (
+                    str(draft.department_id),
+                    str(draft.template_id) if draft.template_id else None,
+                    str(draft.template_version_id) if draft.template_version_id else None,
+                    draft.employee_name.strip(),
+                    draft.purpose.strip(),
+                    draft.instructions,
+                    draft.model_provider,
+                    draft.model_name.strip(),
+                    draft.temperature,
+                    draft.scope_mode,
+                    [str(j) for j in draft.jurisdiction_ids],
+                    list(draft.enabled_capabilities),
+                    draft.operational_limits.model_dump_json(),
+                    draft.escalation_policy.model_dump_json(),
+                    draft.status,
+                    str(actor_user_id),
+                ),
+            )
+            agent_row = cur.fetchone()
+            agent_id = agent_row[0]
+
+            cur.execute(
+                "DELETE FROM app.agent_tool_grants WHERE department_agent_id = %s",
+                (str(agent_id),),
+            )
+            for grant in draft.tool_grants:
+                cur.execute(
+                    """
+                    INSERT INTO app.agent_tool_grants (
+                        department_agent_id, tool_name, permission_mode,
+                        scope_patterns, constraints
+                    ) VALUES (%s, %s, %s, %s, %s::jsonb)
                     """,
                     (
-                        str(draft.department_id),
-                        str(draft.template_id) if draft.template_id else None,
-                        str(draft.template_version_id) if draft.template_version_id else None,
-                        draft.employee_name.strip(),
-                        draft.purpose.strip(),
-                        draft.instructions,
-                        draft.model_provider,
-                        draft.model_name.strip(),
-                        draft.temperature,
-                        draft.scope_mode,
-                        [str(j) for j in draft.jurisdiction_ids],
-                        list(draft.enabled_capabilities),
-                        draft.operational_limits.model_dump_json(),
-                        draft.escalation_policy.model_dump_json(),
-                        draft.status,
-                        str(actor_user_id),
+                        str(agent_id),
+                        grant.tool_name,
+                        grant.permission_mode,
+                        list(grant.scope_patterns),
+                        json.dumps(grant.constraints),
                     ),
                 )
-                agent_row = cur.fetchone()
-                agent_id = agent_row[0]
 
+            cur.execute(
+                "DELETE FROM app.agent_connector_bindings WHERE department_agent_id = %s",
+                (str(agent_id),),
+            )
+            for conn_binding in draft.connector_bindings:
+                detail_msg = (
+                    f"External {conn_binding.connector_type} client runtime is not mounted; "
+                    "configuration stored as non-operational metadata."
+                    if conn_binding.connector_type in {"mcp", "webhook", "database"}
+                    else "Saved configuration has not been verified by a backend health check."
+                )
                 cur.execute(
-                    "DELETE FROM app.agent_tool_grants WHERE department_agent_id = %s",
-                    (str(agent_id),),
-                )
-                for grant in draft.tool_grants:
-                    cur.execute(
-                        """
-                        INSERT INTO app.agent_tool_grants (
-                            department_agent_id, tool_name, permission_mode,
-                            scope_patterns, constraints
-                        ) VALUES (%s, %s, %s, %s, %s::jsonb)
-                        """,
-                        (
-                            str(agent_id),
-                            grant.tool_name,
-                            grant.permission_mode,
-                            list(grant.scope_patterns),
-                            json.dumps(grant.constraints),
-                        ),
+                    """
+                    INSERT INTO app.agent_connector_bindings (
+                        department_agent_id, connector_key, connector_type,
+                        display_name, endpoint_ref, secret_ref, scopes,
+                        is_enabled, verification_status, last_health_check_at,
+                        last_health_detail
+                    ) VALUES (
+                        %s, %s, %s, %s, %s, %s, %s, %s, 'unverified', NULL,
+                        %s
                     )
-
-                # Reset verification_status whenever bindings are saved via draft config
-                cur.execute(
-                    "DELETE FROM app.agent_connector_bindings WHERE department_agent_id = %s",
-                    (str(agent_id),),
+                    """,
+                    (
+                        str(agent_id),
+                        conn_binding.connector_key.strip(),
+                        conn_binding.connector_type,
+                        conn_binding.display_name.strip(),
+                        conn_binding.endpoint_ref.strip(),
+                        conn_binding.secret_ref.strip() if conn_binding.secret_ref else None,
+                        list(conn_binding.scopes),
+                        conn_binding.is_enabled,
+                        detail_msg,
+                    ),
                 )
-                for conn_binding in draft.connector_bindings:
-                    cur.execute(
-                        """
-                        INSERT INTO app.agent_connector_bindings (
-                            department_agent_id, connector_key, connector_type,
-                            display_name, endpoint_ref, secret_ref, scopes,
-                            is_enabled, verification_status, last_health_check_at,
-                            last_health_detail
-                        ) VALUES (
-                            %s, %s, %s, %s, %s, %s, %s, %s, 'unverified', NULL,
-                            'Saved configuration has not been verified by a backend health check.'
-                        )
-                        """,
-                        (
-                            str(agent_id),
-                            conn_binding.connector_key.strip(),
-                            conn_binding.connector_type,
-                            conn_binding.display_name.strip(),
-                            conn_binding.endpoint_ref.strip(),
-                            conn_binding.secret_ref.strip() if conn_binding.secret_ref else None,
-                            list(conn_binding.scopes),
-                            conn_binding.is_enabled,
-                        ),
-                    )
 
-                self._audit(
-                    conn,
-                    action="department_ai.draft_saved",
-                    target_table="app.department_agents",
-                    target_id=str(agent_id),
-                    metadata={
-                        "department_id": str(draft.department_id),
-                        "draft_version": int(agent_row[17]),
-                        "tool_count": len(draft.tool_grants),
-                        "connector_count": len(draft.connector_bindings),
-                    },
-                )
-            return self._hydrate_employee_in_conn(conn, agent_row, dept_map, jur_map)
+            self._audit(
+                conn,
+                action="department_ai.draft_saved",
+                target_table="app.department_agents",
+                target_id=str(agent_id),
+                metadata={
+                    "department_id": str(draft.department_id),
+                    "draft_version": int(agent_row[17]),
+                    "tool_count": len(draft.tool_grants),
+                    "connector_count": len(draft.connector_bindings),
+                },
+            )
+        return self._hydrate_employee_in_conn(conn, agent_row, dept_map, jur_map)
 
     def publish_employee_revision(
         self,
@@ -783,137 +794,155 @@ class PostgresDepartmentAiRepository:
     ) -> tuple[DepartmentAgentRecord, DepartmentAgentRevisionRecord]:
         with open_rls_transaction(actor_user_id, self._settings) as conn:
             _require_active_platform_admin(conn, actor_user_id)
-            depts, jurs, cats = self._load_reference_data_in_conn(conn)
-            dept_map = {d.id: d for d in depts}
-            jur_map = {j.id: j for j in jurs}
+            return self._publish_employee_revision_in_conn(
+                conn,
+                actor_user_id,
+                actor_email,
+                department_id,
+                expected_draft_version,
+                publish_note,
+            )
 
-            with conn.cursor() as cur:
-                cur.execute(
-                    """
-                    SELECT id, department_id, template_id, template_version_id,
-                           employee_name, purpose, instructions, model_provider,
-                           model_name, scope_mode, jurisdiction_ids, temperature,
-                           enabled_capabilities, operational_limits, escalation_policy,
-                           status, active_published_revision_id, draft_version,
-                           updated_by, created_at, updated_at
-                    FROM app.department_agents
-                    WHERE department_id = %s
-                    FOR UPDATE
-                    """,
-                    (str(department_id),),
+    def _publish_employee_revision_in_conn(
+        self,
+        conn: Any,
+        actor_user_id: UUID,
+        actor_email: str | None,
+        department_id: UUID,
+        expected_draft_version: int | None,
+        publish_note: str,
+    ) -> tuple[DepartmentAgentRecord, DepartmentAgentRevisionRecord]:
+        depts, jurs, cats = self._load_reference_data_in_conn(conn)
+        dept_map = {d.id: d for d in depts}
+        jur_map = {j.id: j for j in jurs}
+
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT id, department_id, template_id, template_version_id,
+                       employee_name, purpose, instructions, model_provider,
+                       model_name, scope_mode, jurisdiction_ids, temperature,
+                       enabled_capabilities, operational_limits, escalation_policy,
+                       status, active_published_revision_id, draft_version,
+                       updated_by, created_at, updated_at
+                FROM app.department_agents
+                WHERE department_id = %s
+                FOR UPDATE
+                """,
+                (str(department_id),),
+            )
+            locked_row = cur.fetchone()
+            if locked_row is None:
+                raise HTTPException(
+                    status_code=status.HTTP_404_NOT_FOUND,
+                    detail="Save a valid draft before publishing this department AI employee.",
                 )
-                locked_row = cur.fetchone()
-                if locked_row is None:
-                    raise HTTPException(
-                        status_code=status.HTTP_404_NOT_FOUND,
-                        detail="Save a valid draft before publishing this department AI employee.",
-                    )
 
-                agent_id = locked_row[0]
-                locked_draft_version = int(locked_row[17])
-                if (
-                    expected_draft_version is not None
-                    and locked_draft_version != expected_draft_version
-                ):
-                    raise HTTPException(
-                        status_code=status.HTTP_409_CONFLICT,
-                        detail=(
-                            f"Draft changed concurrently (expected draft_version "
-                            f"{expected_draft_version}, found {locked_draft_version}). "
-                            "Re-validate the latest draft before publishing."
-                        ),
-                    )
-
-                locked_employee = self._hydrate_employee_in_conn(
-                    conn, locked_row, dept_map, jur_map
-                )
-                try:
-                    snapshot, content_sha256 = build_and_validate_publish_snapshot(
-                        locked_employee,
-                        department=dept_map.get(department_id),
-                        all_jurisdictions=jur_map,
-                        category_policies=cats,
-                    )
-                except ValueError as exc:
-                    raise HTTPException(
-                        status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-                        detail={
-                            "message": (
-                                "Draft cannot be published because validation errors remain."
-                            ),
-                            "errors": json.loads(str(exc)),
-                        },
-                    ) from exc
-
-                cur.execute(
-                    """
-                    SELECT COALESCE(MAX(revision_number), 0) + 1
-                    FROM app.department_agent_revisions
-                    WHERE department_agent_id = %s
-                    """,
-                    (str(agent_id),),
-                )
-                next_rev = int(cur.fetchone()[0])
-
-                cur.execute(
-                    """
-                    INSERT INTO app.department_agent_revisions (
-                        department_agent_id, department_id, revision_number,
-                        source_draft_version, config_snapshot, content_sha256,
-                        publish_note, published_by, published_by_email
-                    ) VALUES (%s, %s, %s, %s, %s::jsonb, %s, %s, %s, %s)
-                    RETURNING id, department_agent_id, department_id, revision_number,
-                              source_draft_version, config_snapshot, content_sha256,
-                              publish_note, published_by, published_by_email, published_at
-                    """,
-                    (
-                        str(agent_id),
-                        str(department_id),
-                        next_rev,
-                        locked_draft_version,
-                        json.dumps(snapshot, default=str),
-                        content_sha256,
-                        publish_note.strip(),
-                        str(actor_user_id),
-                        actor_email,
+            agent_id = locked_row[0]
+            locked_draft_version = int(locked_row[17])
+            if (
+                expected_draft_version is not None
+                and locked_draft_version != expected_draft_version
+            ):
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail=(
+                        f"Draft changed concurrently (expected draft_version "
+                        f"{expected_draft_version}, found {locked_draft_version}). "
+                        "Re-validate the latest draft before publishing."
                     ),
                 )
-                rev_row = cur.fetchone()
 
-                cur.execute(
-                    """
-                    UPDATE app.department_agents
-                    SET active_published_revision_id = %s,
-                        status = CASE WHEN status = 'draft' THEN 'active' ELSE status END,
-                        updated_by = %s
-                    WHERE id = %s
-                    RETURNING id, department_id, template_id, template_version_id,
-                              employee_name, purpose, instructions, model_provider,
-                              model_name, scope_mode, jurisdiction_ids, temperature,
-                              enabled_capabilities, operational_limits, escalation_policy,
-                              status, active_published_revision_id, draft_version,
-                              updated_by, created_at, updated_at
-                    """,
-                    (str(rev_row[0]), str(actor_user_id), str(agent_id)),
-                )
-                agent_row = cur.fetchone()
-
-                self._audit(
-                    conn,
-                    action="department_ai.revision_published",
-                    target_table="app.department_agent_revisions",
-                    target_id=str(rev_row[0]),
-                    metadata={
-                        "department_id": str(department_id),
-                        "revision_number": next_rev,
-                        "source_draft_version": locked_draft_version,
-                        "content_sha256": content_sha256,
-                    },
-                )
-            return (
-                self._hydrate_employee_in_conn(conn, agent_row, dept_map, jur_map),
-                _row_to_revision(rev_row),
+            locked_employee = self._hydrate_employee_in_conn(
+                conn, locked_row, dept_map, jur_map
             )
+            try:
+                snapshot, content_sha256 = build_and_validate_publish_snapshot(
+                    locked_employee,
+                    department=dept_map.get(department_id),
+                    all_jurisdictions=jur_map,
+                    category_policies=cats,
+                )
+            except ValueError as exc:
+                raise HTTPException(
+                    status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                    detail={
+                        "message": (
+                            "Draft cannot be published because validation errors remain."
+                        ),
+                        "errors": json.loads(str(exc)),
+                    },
+                ) from exc
+
+            cur.execute(
+                """
+                SELECT COALESCE(MAX(revision_number), 0) + 1
+                FROM app.department_agent_revisions
+                WHERE department_agent_id = %s
+                """,
+                (str(agent_id),),
+            )
+            next_rev = int(cur.fetchone()[0])
+
+            cur.execute(
+                """
+                INSERT INTO app.department_agent_revisions (
+                    department_agent_id, department_id, revision_number,
+                    source_draft_version, config_snapshot, content_sha256,
+                    publish_note, published_by, published_by_email
+                ) VALUES (%s, %s, %s, %s, %s::jsonb, %s, %s, %s, %s)
+                RETURNING id, department_agent_id, department_id, revision_number,
+                          source_draft_version, config_snapshot, content_sha256,
+                          publish_note, published_by, published_by_email, published_at
+                """,
+                (
+                    str(agent_id),
+                    str(department_id),
+                    next_rev,
+                    locked_draft_version,
+                    json.dumps(snapshot, default=str),
+                    content_sha256,
+                    publish_note.strip(),
+                    str(actor_user_id),
+                    actor_email,
+                ),
+            )
+            rev_row = cur.fetchone()
+
+            cur.execute(
+                """
+                UPDATE app.department_agents
+                SET active_published_revision_id = %s,
+                    status = CASE WHEN status = 'draft' THEN 'active' ELSE status END,
+                    updated_by = %s
+                WHERE id = %s
+                RETURNING id, department_id, template_id, template_version_id,
+                          employee_name, purpose, instructions, model_provider,
+                          model_name, scope_mode, jurisdiction_ids, temperature,
+                          enabled_capabilities, operational_limits, escalation_policy,
+                          status, active_published_revision_id, draft_version,
+                          updated_by, created_at, updated_at
+                """,
+                (str(rev_row[0]), str(actor_user_id), str(agent_id)),
+            )
+            agent_row = cur.fetchone()
+
+            self._audit(
+                conn,
+                action="department_ai.revision_published",
+                target_table="app.department_agent_revisions",
+                target_id=str(rev_row[0]),
+                metadata={
+                    "department_id": str(department_id),
+                    "revision_number": next_rev,
+                    "source_draft_version": locked_draft_version,
+                    "content_sha256": content_sha256,
+                },
+            )
+        return (
+            self._hydrate_employee_in_conn(conn, agent_row, dept_map, jur_map),
+            _row_to_revision(rev_row),
+        )
 
     def list_revisions(
         self, actor_user_id: UUID, department_id: UUID

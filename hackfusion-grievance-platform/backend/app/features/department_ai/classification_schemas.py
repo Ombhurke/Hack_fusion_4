@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import math
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Any, Literal
 from uuid import UUID
 
@@ -67,6 +67,15 @@ class CatalogueJurisdictionEntry(BaseModel):
     jurisdiction_level: str
 
 
+class CatalogueRoutingOverride(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    category_id: str
+    jurisdiction_id: UUID | None = None
+    target_department_id: UUID
+    effective_from: datetime
+
+
 class ClassificationCatalogue(BaseModel):
     """Authoritative live catalogue loaded from PostgreSQL reference tables."""
 
@@ -76,6 +85,7 @@ class ClassificationCatalogue(BaseModel):
     categories: list[CatalogueCategoryEntry]
     departments: list[CatalogueDepartmentEntry]
     jurisdictions: list[CatalogueJurisdictionEntry]
+    routing_overrides: list[CatalogueRoutingOverride] = Field(default_factory=list)
 
     def category_map(self) -> dict[str, CatalogueCategoryEntry]:
         return {c.category_id: c for c in self.categories}
@@ -83,11 +93,52 @@ class ClassificationCatalogue(BaseModel):
     def department_by_code(self) -> dict[str, CatalogueDepartmentEntry]:
         return {d.source_department_id: d for d in self.departments}
 
+    def department_by_id(self) -> dict[UUID, CatalogueDepartmentEntry]:
+        return {d.department_id: d for d in self.departments}
+
     def jurisdiction_by_code(self) -> dict[str, CatalogueJurisdictionEntry]:
         return {j.jurisdiction_code: j for j in self.jurisdictions}
 
     def jurisdiction_by_id(self) -> dict[UUID, CatalogueJurisdictionEntry]:
         return {j.id: j for j in self.jurisdictions}
+
+    def resolve_department_id(
+        self, category_id: str, jurisdiction_id: UUID | None = None
+    ) -> UUID | None:
+        now_ts = datetime.now(UTC)
+        if jurisdiction_id is not None:
+            jur_matches = [
+                ov
+                for ov in self.routing_overrides
+                if ov.category_id == category_id
+                and ov.jurisdiction_id == jurisdiction_id
+                and (
+                    ov.effective_from
+                    if ov.effective_from.tzinfo
+                    else ov.effective_from.replace(tzinfo=UTC)
+                )
+                <= now_ts
+            ]
+            if jur_matches:
+                jur_matches.sort(key=lambda ov: ov.effective_from, reverse=True)
+                return jur_matches[0].target_department_id
+        cat_matches = [
+            ov
+            for ov in self.routing_overrides
+            if ov.category_id == category_id
+            and ov.jurisdiction_id is None
+            and (
+                ov.effective_from
+                if ov.effective_from.tzinfo
+                else ov.effective_from.replace(tzinfo=UTC)
+            )
+            <= now_ts
+        ]
+        if cat_matches:
+            cat_matches.sort(key=lambda ov: ov.effective_from, reverse=True)
+            return cat_matches[0].target_department_id
+        cat = self.category_map().get(category_id)
+        return cat.responsible_department_id if cat else None
 
 
 class GrievanceClassificationInput(BaseModel):
@@ -213,6 +264,10 @@ class DepartmentWorkItemRecord(BaseModel):
         "ACKNOWLEDGED_BY_STAFF",
         "HANDLED",
         "BLOCKED_EMPLOYEE_UNAVAILABLE",
+        "RUNNING",
+        "WAITING_FOR_REVIEW",
+        "COMPLETED",
+        "FAILED",
     ]
     blocked_reason: str | None = None
     safe_summary: str = ""

@@ -152,7 +152,9 @@ class HttpxEmbeddingTransport:
                         body["outputDimensionality"] = self.dimensions
                     resp = client.post(url, headers={"x-goog-api-key": api_key}, json=body)
                     if resp.status_code == 429:
-                        raise ModelRuntimeError("RATE_LIMITED", "Embedding quota exceeded.", retryable=True)
+                        raise ModelRuntimeError(
+                            "RATE_LIMITED", "Embedding quota exceeded.", retryable=True
+                        )
                     if resp.status_code >= 500:
                         raise ModelRuntimeError(
                             "MODEL_UNAVAILABLE",
@@ -183,7 +185,9 @@ class HttpxEmbeddingTransport:
                         )
                     )
         except httpx.TimeoutException as exc:
-            raise ModelRuntimeError("MODEL_TIMEOUT", "Embedding request timed out.", retryable=True) from exc
+            raise ModelRuntimeError(
+                "MODEL_TIMEOUT", "Embedding request timed out.", retryable=True
+            ) from exc
         except httpx.HTTPError as exc:
             raise ModelRuntimeError(
                 "MODEL_UNAVAILABLE",
@@ -209,7 +213,9 @@ class HttpxEmbeddingTransport:
                     json={"model": self.model_name, "input": [t[:6000] for t in texts]},
                 )
         except httpx.TimeoutException as exc:
-            raise ModelRuntimeError("MODEL_TIMEOUT", "OpenAI embedding request timed out.", retryable=True) from exc
+            raise ModelRuntimeError(
+                "MODEL_TIMEOUT", "OpenAI embedding request timed out.", retryable=True
+            ) from exc
         except httpx.HTTPError as exc:
             raise ModelRuntimeError(
                 "MODEL_UNAVAILABLE",
@@ -218,15 +224,23 @@ class HttpxEmbeddingTransport:
             ) from exc
 
         if resp.status_code == 429:
-            raise ModelRuntimeError("RATE_LIMITED", "OpenAI embedding quota exceeded.", retryable=True)
+            raise ModelRuntimeError(
+                "RATE_LIMITED", "OpenAI embedding quota exceeded.", retryable=True
+            )
         if resp.status_code >= 500:
-            raise ModelRuntimeError("MODEL_UNAVAILABLE", "OpenAI embedding service unavailable.", retryable=True)
+            raise ModelRuntimeError(
+                "MODEL_UNAVAILABLE", "OpenAI embedding service unavailable.", retryable=True
+            )
         if resp.status_code >= 400:
-            raise ModelRuntimeError("INVALID_MODEL_RESPONSE", f"OpenAI embedding failed (HTTP {resp.status_code}).")
+            raise ModelRuntimeError(
+                "INVALID_MODEL_RESPONSE", f"OpenAI embedding failed (HTTP {resp.status_code})."
+            )
 
         data = resp.json().get("data") or []
         if len(data) != len(texts):
-            raise ModelRuntimeError("INVALID_MODEL_RESPONSE", "Embedding count mismatch in OpenAI response.")
+            raise ModelRuntimeError(
+                "INVALID_MODEL_RESPONSE", "Embedding count mismatch in OpenAI response."
+            )
         out: list[EmbeddingVector] = []
         for entry in sorted(data, key=lambda x: int(x.get("index", 0))):
             values = entry.get("embedding")
@@ -255,11 +269,8 @@ class ConfiguredImageEmbeddingTransport:
         self.model_version = "v1"
 
     def is_configured(self) -> bool:
-        if not self._settings.enable_cnn_image_similarity:
-            return False
-        if self._provider == "gemini_multimodal" and self.model_name:
-            key = (self._settings.embedding_api_key or self._settings.gemini_api_key or "").strip()
-            return bool(key)
+        # Truthfully report False until a concrete image embedding backend is wired in
+        # embed_image_bytes.
         return False
 
     def embed_image_bytes(self, image_bytes: bytes, *, mime_type: str) -> list[float]:

@@ -250,6 +250,7 @@ def validate_classifier_output(
     """Deterministically validate LLM recommendations against live DB policy & jurisdictions."""
     cat_map = catalogue.category_map()
     dept_map = catalogue.department_by_code()
+    dept_by_id = catalogue.department_by_id()
     jur_map = catalogue.jurisdiction_by_code()
 
     validation_errors: list[str] = []
@@ -262,6 +263,7 @@ def validate_classifier_output(
     cat_entry = cat_map.get(raw_cat_id) if raw_cat_id else None
     dept_entry = None
     jur_entry = jur_map.get(raw_jur_code) if raw_jur_code else None
+    eff_jur_id = jur_entry.id if jur_entry else grievance.submitted_jurisdiction_id
 
     if cat_entry is None:
         validation_errors.append(
@@ -269,24 +271,31 @@ def validate_classifier_output(
         )
         review_reasons.append("INVALID_CATEGORY_MAPPING")
     else:
-        dept_entry = dept_map.get(cat_entry.source_department_id)
+        resolved_dept_id = (
+            catalogue.resolve_department_id(cat_entry.category_id, eff_jur_id)
+            or cat_entry.responsible_department_id
+        )
+        dept_entry = dept_by_id.get(resolved_dept_id) or dept_map.get(
+            cat_entry.source_department_id
+        )
+        expected_dept_code = (
+            dept_entry.source_department_id if dept_entry else cat_entry.source_department_id
+        )
         if raw_dept_code is None:
             validation_errors.append(
                 f"Model omitted department code for category '{cat_entry.category_id}' "
-                f"(expected '{cat_entry.source_department_id}')."
+                f"(expected '{expected_dept_code}')."
             )
             review_reasons.append("INVALID_DEPARTMENT_MAPPING")
-        elif raw_dept_code != cat_entry.source_department_id:
+        elif raw_dept_code != expected_dept_code:
             validation_errors.append(
                 f"Department mismatch: model selected '{raw_dept_code}', "
                 f"but category '{cat_entry.category_id}' belongs to "
-                f"'{cat_entry.source_department_id}'."
+                f"'{expected_dept_code}'."
             )
             review_reasons.append("INVALID_DEPARTMENT_MAPPING")
         elif dept_entry is None:
-            validation_errors.append(
-                f"Authoritative department '{cat_entry.source_department_id}' not found."
-            )
+            validation_errors.append(f"Authoritative department '{expected_dept_code}' not found.")
             review_reasons.append("INVALID_DEPARTMENT_MAPPING")
 
     if raw_jur_code is None:
@@ -337,6 +346,11 @@ def validate_classifier_output(
         review_reasons.append("MODEL_FLAGGED_AMBIGUITY")
 
     # Cross-department or category override requires staff confirmation rather than silent mutation.
+    eff_expected_dept_id = (
+        dept_entry.department_id
+        if dept_entry is not None
+        else (cat_entry.responsible_department_id if cat_entry is not None else None)
+    )
     if (
         cat_entry is not None
         and grievance.submitted_category_id
@@ -344,7 +358,8 @@ def validate_classifier_output(
     ):
         if (
             grievance.submitted_department_id
-            and cat_entry.responsible_department_id != grievance.submitted_department_id
+            and eff_expected_dept_id is not None
+            and eff_expected_dept_id != grievance.submitted_department_id
         ):
             review_reasons.append("CROSS_DEPARTMENT_REROUTE_REQUIRES_CONFIRMATION")
         else:
@@ -672,9 +687,8 @@ class GrievanceClassificationService:
         idempotency_key = f"classify:{grievance_id}:v1"
         try:
             catalogue = self._repo.load_catalogue(actor.user_id)
-            cat_entry = catalogue.category_map().get(submitted_category_id)
-            resolved_dept_id = submitted_department_id or (
-                cat_entry.responsible_department_id if cat_entry else None
+            resolved_dept_id = submitted_department_id or catalogue.resolve_department_id(
+                submitted_category_id, submitted_jurisdiction_id
             )
             g_input = GrievanceClassificationInput(
                 grievance_id=grievance_id,
@@ -777,6 +791,6 @@ def build_grievance_classification_service(
         transport=HttpxDepartmentModelTransport(cfg),
         settings=cfg,
         on_work_item_dispatched=lambda actor, work_item_id: executor.execute_work_item(
-            actor, work_item_id
+            actor, work_item_id, is_system_worker=True
         ),
     )

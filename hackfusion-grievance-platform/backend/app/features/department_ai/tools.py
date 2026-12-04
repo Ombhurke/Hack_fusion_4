@@ -10,9 +10,10 @@ under Apache License 2.0 (Copyright 2026 Milind Soni and OpenMausBot contributor
 
 from __future__ import annotations
 
+import fnmatch
 import json
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any, Protocol
 
 from fastapi import HTTPException
@@ -20,7 +21,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from app.core.auth import AuthenticatedCitizen
 from app.core.config import Settings
-from app.core.database import open_rls_transaction
+from app.core.database import open_backend_service_transaction, open_rls_transaction
 from app.features.ai_case.copilot_service import retrieve_officer_sops
 from app.features.ai_case.guardrails import redact_secrets
 from app.features.department_ai.model_client import ToolSchemaSpec
@@ -150,6 +151,9 @@ PHASE2_READ_TOOLS: dict[str, Phase2ReadToolSpec] = {
         ),
         args_model=DetectRelatedArgs,
     ),
+}
+
+PHASE6_PROPOSE_TOOLS: dict[str, Phase2ReadToolSpec] = {
     "incident.propose_link": Phase2ReadToolSpec(
         tool_name="incident.propose_link",
         description=(
@@ -159,6 +163,74 @@ PHASE2_READ_TOOLS: dict[str, Phase2ReadToolSpec] = {
         args_model=ProposeIncidentLinkArgs,
     ),
 }
+
+GATED_TOOL_SPECS: dict[str, Phase2ReadToolSpec] = {
+    **PHASE2_READ_TOOLS,
+    **PHASE6_PROPOSE_TOOLS,
+}
+
+
+def _normalize_record_scope_tokens(record: dict[str, Any]) -> set[str]:
+    tokens: set[str] = set()
+    ref = str(record.get("tracking_ref") or "").strip()
+    gid = str(record.get("grievance_id") or "").strip()
+    cat = str(record.get("category_id") or "").strip()
+    jur = str(record.get("jurisdiction_id") or "").strip()
+    jur_name = str(record.get("jurisdiction_name") or "").strip()
+    taluka = str(record.get("broad_taluka") or "").strip()
+    if ref:
+        tokens.update({ref.lower(), f"ref:{ref.lower()}"})
+    if gid:
+        tokens.update({gid.lower(), f"id:{gid.lower()}"})
+    if cat:
+        tokens.update({cat.lower(), f"category:{cat.lower()}"})
+    if jur:
+        tokens.update({jur.lower(), f"jurisdiction:{jur.lower()}"})
+    if jur_name:
+        tokens.update(
+            {
+                jur_name.lower(),
+                f"ward:{jur_name.lower()}",
+                f"jurisdiction:{jur_name.lower()}",
+            }
+        )
+    if taluka:
+        tokens.update({taluka.lower(), f"taluka:{taluka.lower()}", f"ward:{taluka.lower()}"})
+    return tokens
+
+
+def _matches_any_scope_pattern(candidates: set[str], patterns: list[str]) -> bool:
+    cleaned = [p.strip().lower() for p in patterns if p and p.strip()]
+    if not cleaned:
+        return True
+    return any(fnmatch.fnmatchcase(cand, pat) for cand in candidates for pat in cleaned)
+
+
+def _record_satisfies_constraints(
+    record: dict[str, Any], constraints: dict[str, Any]
+) -> str | None:
+    allowed_statuses = constraints.get("allowed_statuses")
+    if allowed_statuses is not None:
+        allowed_set = {str(x).strip().upper() for x in allowed_statuses if str(x).strip()}
+        cur_status = str(record.get("canonical_status") or "").strip().upper()
+        if cur_status not in allowed_set:
+            return f"Case status '{cur_status}' violates allowed_statuses constraint."
+
+    allowed_priorities = constraints.get("allowed_priorities")
+    if allowed_priorities is not None:
+        allowed_set = {str(x).strip().upper() for x in allowed_priorities if str(x).strip()}
+        cur_prio = str(record.get("priority") or "").strip().upper()
+        if cur_prio not in allowed_set:
+            return f"Case priority '{cur_prio}' violates allowed_priorities constraint."
+
+    allowed_categories = constraints.get("allowed_categories")
+    if allowed_categories is not None:
+        allowed_set = {str(x).strip().lower() for x in allowed_categories if str(x).strip()}
+        cur_cat = str(record.get("category_id") or "").strip().lower()
+        if cur_cat not in allowed_set:
+            return f"Case category '{cur_cat}' violates allowed_categories constraint."
+
+    return None
 
 
 @dataclass(frozen=True)
@@ -171,6 +243,8 @@ class PinnedToolExecutionContext:
     employee_status: str
     granted_tools: dict[str, str]
     tool_scope_patterns: dict[str, list[str]]
+    is_system_worker: bool = False
+    tool_constraints: dict[str, dict[str, Any]] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -214,6 +288,11 @@ class PostgresDepartmentCaseDataReader:
     def __init__(self, settings: Settings) -> None:
         self._settings = settings
 
+    def _open_tx(self, ctx: PinnedToolExecutionContext) -> Any:
+        if ctx.is_system_worker:
+            return open_backend_service_transaction(self._settings, actor_user_id=ctx.actor_user_id)
+        return open_rls_transaction(ctx.actor_user_id, self._settings)
+
     @staticmethod
     def _effective_jurisdictions_clause(
         ctx: PinnedToolExecutionContext,
@@ -235,7 +314,7 @@ class PostgresDepartmentCaseDataReader:
             ref_param = cleaned
 
         jur_sql, jur_params = self._effective_jurisdictions_clause(ctx)
-        with open_rls_transaction(ctx.actor_user_id, self._settings) as conn:
+        with self._open_tx(ctx) as conn:
             row = conn.execute(
                 f"""
                 SELECT
@@ -338,7 +417,7 @@ class PostgresDepartmentCaseDataReader:
             params.extend([like, like, like])
 
         params.append(limit)
-        with open_rls_transaction(ctx.actor_user_id, self._settings) as conn:
+        with self._open_tx(ctx) as conn:
             rows = conn.execute(
                 f"""
                 SELECT g.id, g.tracking_ref, g.title, g.status, g.priority,
@@ -371,7 +450,7 @@ class PostgresDepartmentCaseDataReader:
     def get_department_sops(
         self, ctx: PinnedToolExecutionContext, topic: str | None
     ) -> list[dict[str, Any]]:
-        with open_rls_transaction(ctx.actor_user_id, self._settings) as conn:
+        with self._open_tx(ctx) as conn:
             cat_rows = conn.execute(
                 """
                 SELECT cm.category_id, cm.category_name, cm.subcategory, cm.sla_days,
@@ -417,17 +496,18 @@ class PostgresDepartmentCaseDataReader:
             AuthenticatedCitizen(user_id=ctx.actor_user_id, email=None),
             str(grievance["grievance_id"]),
             self._settings,
+            is_system_worker=ctx.is_system_worker,
         )
         return breakdown.model_dump(mode="json")
 
 
 def list_permitted_tool_schemas(ctx: PinnedToolExecutionContext) -> list[ToolSchemaSpec]:
-    """Filter registered Phase 2 read tools strictly by published employee allow grants."""
+    """Filter registered Phase 2 read & propose tools strictly by allow grants."""
     specs: list[ToolSchemaSpec] = []
     for tool_name, mode in sorted(ctx.granted_tools.items()):
         if mode != "allow":
             continue
-        spec = PHASE2_READ_TOOLS.get(tool_name)
+        spec = GATED_TOOL_SPECS.get(tool_name)
         if spec is None:
             continue
         specs.append(
@@ -509,20 +589,35 @@ class Phase2ToolExecutor:
                 },
             )
 
-        spec = PHASE2_READ_TOOLS.get(tool_name)
+        spec = GATED_TOOL_SPECS.get(tool_name)
         if spec is None:
             return ToolGateOutcome(
                 allowed=False,
                 policy_outcome="DENIED",
-                safe_summary=f"Denied unregistered or non-Phase-2 tool '{tool_name}'.",
+                safe_summary=f"Denied unregistered or non-gated tool '{tool_name}'.",
                 result_payload={
                     "allowed": False,
                     "error_code": "TOOL_NOT_AVAILABLE",
-                    "message": f"Tool '{tool_name}' is unavailable in Phase 2 read-only mode.",
+                    "message": f"Tool '{tool_name}' is not executable via this tool gate.",
                 },
             )
 
         grant_mode = ctx.granted_tools.get(tool_name)
+        if grant_mode == "require_approval":
+            return ToolGateOutcome(
+                allowed=False,
+                policy_outcome="APPROVAL_REQUIRED",
+                safe_summary=f"Tool '{tool_name}' requires human approval before execution.",
+                result_payload={
+                    "allowed": False,
+                    "requires_approval": True,
+                    "error_code": "APPROVAL_REQUIRED",
+                    "message": (
+                        f"Published employee configuration requires human approval before "
+                        f"executing '{tool_name}'."
+                    ),
+                },
+            )
         if grant_mode != "allow":
             return ToolGateOutcome(
                 allowed=False,
@@ -554,9 +649,104 @@ class Phase2ToolExecutor:
                 },
             )
 
+        patterns = [p.strip() for p in ctx.tool_scope_patterns.get(tool_name, []) if p.strip()]
+        constraints = dict(ctx.tool_constraints.get(tool_name) or {})
+        supported_constraints = {
+            "max_limit",
+            "allowed_statuses",
+            "allowed_priorities",
+            "allowed_categories",
+        }
+        unknown_constraints = sorted(set(constraints.keys()) - supported_constraints)
+        if unknown_constraints:
+            return ToolGateOutcome(
+                allowed=False,
+                policy_outcome="DENIED",
+                safe_summary=f"Denied '{tool_name}': unsupported runtime constraint(s).",
+                result_payload={
+                    "allowed": False,
+                    "error_code": "UNSUPPORTED_TOOL_CONSTRAINT",
+                    "message": (
+                        f"Unsupported runtime constraint(s): {', '.join(unknown_constraints)}"
+                    ),
+                },
+            )
+
+        if "max_limit" in constraints:
+            max_lim = int(constraints["max_limit"])
+            req_lim = getattr(validated_args, "limit", None)
+            if req_lim is None:
+                req_lim = getattr(validated_args, "top_k", None)
+            if req_lim is not None and int(req_lim) > max_lim:
+                return ToolGateOutcome(
+                    allowed=False,
+                    policy_outcome="DENIED",
+                    safe_summary=(
+                        f"Denied '{tool_name}': limit {req_lim} exceeds max_limit={max_lim}."
+                    ),
+                    result_payload={
+                        "allowed": False,
+                        "error_code": "TOOL_CONSTRAINT_VIOLATED",
+                        "message": (
+                            f"Requested limit {req_lim} exceeds configured max_limit ({max_lim})."
+                        ),
+                    },
+                )
+
+        if tool_name in {"knowledge.retrieve", "copilot_retrieve_sop"} and patterns:
+            has_non_query_prefix = any(
+                p.lower().startswith(("category:", "source:", "ward:", "dept:")) for p in patterns
+            )
+            query_val = (
+                getattr(validated_args, "query", None)
+                or getattr(validated_args, "topic", None)
+                or ""
+            ).strip()
+            if not has_non_query_prefix:
+                tokens = {
+                    query_val.lower(),
+                    f"query:{query_val.lower()}",
+                    f"topic:{query_val.lower()}",
+                }
+                if not _matches_any_scope_pattern(tokens, patterns):
+                    return ToolGateOutcome(
+                        allowed=False,
+                        policy_outcome="DENIED",
+                        safe_summary=f"Denied '{tool_name}': topic/query outside scope_patterns.",
+                        result_payload={
+                            "allowed": False,
+                            "error_code": "TOOL_SCOPE_PATTERN_DENIED",
+                            "message": (
+                                f"Query/topic '{query_val}' does not match "
+                                "published scope_patterns."
+                            ),
+                        },
+                    )
+
         try:
             if tool_name == "case.get":
                 args = validated_args  # type: ignore[assignment]
+                if patterns and not any(":" in p for p in patterns):
+                    ref_cand = {
+                        args.ref_or_id.strip().lower(),
+                        f"ref:{args.ref_or_id.strip().lower()}",
+                    }
+                    if not _matches_any_scope_pattern(ref_cand, patterns):
+                        return ToolGateOutcome(
+                            allowed=False,
+                            policy_outcome="DENIED",
+                            safe_summary=(
+                                f"Denied '{tool_name}': '{args.ref_or_id}' outside scope_patterns."
+                            ),
+                            result_payload={
+                                "allowed": False,
+                                "error_code": "TOOL_SCOPE_PATTERN_DENIED",
+                                "message": (
+                                    f"Reference '{args.ref_or_id}' does not match "
+                                    "published scope_patterns."
+                                ),
+                            },
+                        )
                 record = self._reader.get_scoped_grievance(ctx, args.ref_or_id)
                 if record is None:
                     return ToolGateOutcome(
@@ -576,6 +766,33 @@ class Phase2ToolExecutor:
                             ),
                         },
                     )
+                if patterns and not _matches_any_scope_pattern(
+                    _normalize_record_scope_tokens(record), patterns
+                ):
+                    return ToolGateOutcome(
+                        allowed=False,
+                        policy_outcome="DENIED",
+                        safe_summary=(
+                            f"Denied '{tool_name}': grievance outside tool scope_patterns."
+                        ),
+                        result_payload={
+                            "allowed": False,
+                            "error_code": "TOOL_SCOPE_PATTERN_DENIED",
+                            "message": "Grievance record does not match tool grant scope_patterns.",
+                        },
+                    )
+                c_err = _record_satisfies_constraints(record, constraints)
+                if c_err:
+                    return ToolGateOutcome(
+                        allowed=False,
+                        policy_outcome="DENIED",
+                        safe_summary=f"Denied '{tool_name}': {c_err}",
+                        result_payload={
+                            "allowed": False,
+                            "error_code": "TOOL_CONSTRAINT_VIOLATED",
+                            "message": c_err,
+                        },
+                    )
                 g_id = uuid.UUID(record["grievance_id"])
                 return ToolGateOutcome(
                     allowed=True,
@@ -590,6 +807,46 @@ class Phase2ToolExecutor:
 
             if tool_name == "case.search":
                 s_args = validated_args  # type: ignore[assignment]
+                if "allowed_statuses" in constraints and s_args.status:
+                    allowed_s = {
+                        str(x).strip().upper()
+                        for x in constraints["allowed_statuses"]
+                        if str(x).strip()
+                    }
+                    if s_args.status.strip().upper() not in allowed_s:
+                        return ToolGateOutcome(
+                            allowed=False,
+                            policy_outcome="DENIED",
+                            safe_summary=(
+                                f"Denied '{tool_name}': status filter violates constraints."
+                            ),
+                            result_payload={
+                                "allowed": False,
+                                "error_code": "TOOL_CONSTRAINT_VIOLATED",
+                                "message": f"Status '{s_args.status}' is not in allowed_statuses.",
+                            },
+                        )
+                if "allowed_priorities" in constraints and s_args.priority:
+                    allowed_p = {
+                        str(x).strip().upper()
+                        for x in constraints["allowed_priorities"]
+                        if str(x).strip()
+                    }
+                    if s_args.priority.strip().upper() not in allowed_p:
+                        return ToolGateOutcome(
+                            allowed=False,
+                            policy_outcome="DENIED",
+                            safe_summary=(
+                                f"Denied '{tool_name}': priority filter violates constraints."
+                            ),
+                            result_payload={
+                                "allowed": False,
+                                "error_code": "TOOL_CONSTRAINT_VIOLATED",
+                                "message": (
+                                    f"Priority '{s_args.priority}' is not in allowed_priorities."
+                                ),
+                            },
+                        )
                 items = self._reader.search_scoped_grievances(
                     ctx,
                     status_filter=s_args.status,
@@ -597,6 +854,17 @@ class Phase2ToolExecutor:
                     query_text=s_args.query_text,
                     limit=s_args.limit,
                 )
+                if patterns or constraints:
+                    filtered_items = []
+                    for it in items:
+                        if patterns and not _matches_any_scope_pattern(
+                            _normalize_record_scope_tokens(it), patterns
+                        ):
+                            continue
+                        if _record_satisfies_constraints(it, constraints) is not None:
+                            continue
+                        filtered_items.append(it)
+                    items = filtered_items
                 return ToolGateOutcome(
                     allowed=True,
                     policy_outcome="SUCCEEDED",
@@ -613,7 +881,8 @@ class Phase2ToolExecutor:
                     rag = k_svc.retrieve_for_department(
                         ctx.actor_user_id,
                         department_id=ctx.department_id,
-                        query=r_args.topic or f"{ctx.source_department_id} standard operating procedure",
+                        query=r_args.topic
+                        or f"{ctx.source_department_id} standard operating procedure",
                         allowed_jurisdiction_ids=ctx.allowed_jurisdiction_ids,
                         scope_mode=ctx.scope_mode,
                         top_k=3,
@@ -662,13 +931,19 @@ class Phase2ToolExecutor:
                         allowed=False,
                         policy_outcome="ERROR",
                         safe_summary="Related-incident service is unconfigured for this reader.",
-                        result_payload={"allowed": False, "error_code": "INCIDENT_SERVICE_UNAVAILABLE"},
+                        result_payload={
+                            "allowed": False,
+                            "error_code": "INCIDENT_SERVICE_UNAVAILABLE",
+                        },
                     )
                 actor_obj = AuthenticatedCitizen(user_id=ctx.actor_user_id, email=None)
                 res = i_svc.find_related_incidents(
                     actor_obj,
                     grievance_ref_or_id=d_args.ref_or_id,
                     limit=d_args.limit,
+                    pinned_department_id=ctx.department_id,
+                    allowed_jurisdiction_ids=ctx.allowed_jurisdiction_ids,
+                    scope_mode=ctx.scope_mode,
                 )
                 return ToolGateOutcome(
                     allowed=True,
@@ -689,7 +964,10 @@ class Phase2ToolExecutor:
                         allowed=False,
                         policy_outcome="ERROR",
                         safe_summary="Incident linking service is unconfigured.",
-                        result_payload={"allowed": False, "error_code": "INCIDENT_SERVICE_UNAVAILABLE"},
+                        result_payload={
+                            "allowed": False,
+                            "error_code": "INCIDENT_SERVICE_UNAVAILABLE",
+                        },
                     )
                 actor_obj = AuthenticatedCitizen(user_id=ctx.actor_user_id, email=None)
                 from app.features.department_ai.knowledge_and_incident_schemas import (
@@ -706,6 +984,9 @@ class Phase2ToolExecutor:
                         similarity_score=p_args.similarity_score,
                         explanation=p_args.explanation,
                     ),
+                    pinned_department_id=ctx.department_id,
+                    allowed_jurisdiction_ids=ctx.allowed_jurisdiction_ids,
+                    scope_mode=ctx.scope_mode,
                 )
                 return ToolGateOutcome(
                     allowed=True,
@@ -719,6 +1000,28 @@ class Phase2ToolExecutor:
 
             if tool_name == "copilot_summarise_case":
                 c_args = validated_args  # type: ignore[assignment]
+                if patterns and not any(":" in p for p in patterns):
+                    ref_cand = {
+                        c_args.ref_or_id.strip().lower(),
+                        f"ref:{c_args.ref_or_id.strip().lower()}",
+                    }
+                    if not _matches_any_scope_pattern(ref_cand, patterns):
+                        return ToolGateOutcome(
+                            allowed=False,
+                            policy_outcome="DENIED",
+                            safe_summary=(
+                                f"Denied '{tool_name}': '{c_args.ref_or_id}' "
+                                "outside scope_patterns."
+                            ),
+                            result_payload={
+                                "allowed": False,
+                                "error_code": "TOOL_SCOPE_PATTERN_DENIED",
+                                "message": (
+                                    f"Reference '{c_args.ref_or_id}' does not match "
+                                    "published scope_patterns."
+                                ),
+                            },
+                        )
                 record = self._reader.get_scoped_grievance(ctx, c_args.ref_or_id)
                 if record is None:
                     return ToolGateOutcome(
@@ -733,6 +1036,31 @@ class Phase2ToolExecutor:
                             "allowed": False,
                             "error_code": "OUT_OF_SCOPE_OR_NOT_FOUND",
                             "message": "Grievance not found within authorized scope.",
+                        },
+                    )
+                if patterns and not _matches_any_scope_pattern(
+                    _normalize_record_scope_tokens(record), patterns
+                ):
+                    return ToolGateOutcome(
+                        allowed=False,
+                        policy_outcome="DENIED",
+                        safe_summary=f"Denied '{tool_name}': grievance outside scope_patterns.",
+                        result_payload={
+                            "allowed": False,
+                            "error_code": "TOOL_SCOPE_PATTERN_DENIED",
+                            "message": "Grievance record does not match tool grant scope_patterns.",
+                        },
+                    )
+                c_err = _record_satisfies_constraints(record, constraints)
+                if c_err:
+                    return ToolGateOutcome(
+                        allowed=False,
+                        policy_outcome="DENIED",
+                        safe_summary=f"Denied '{tool_name}': {c_err}",
+                        result_payload={
+                            "allowed": False,
+                            "error_code": "TOOL_CONSTRAINT_VIOLATED",
+                            "message": c_err,
                         },
                     )
                 g_id = uuid.UUID(record["grievance_id"])

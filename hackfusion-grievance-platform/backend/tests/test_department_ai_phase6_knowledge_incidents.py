@@ -82,7 +82,9 @@ class FakeMultilingualEmbedder:
             raise ModelRuntimeError("MODEL_UNAVAILABLE", "Simulated embedding API timeout.")
         if self.malformed_next:
             self.malformed_next = False
-            raise ModelRuntimeError("INVALID_MODEL_RESPONSE", "Empty vector returned by embedding API.")
+            raise ModelRuntimeError(
+                "INVALID_MODEL_RESPONSE", "Empty vector returned by embedding API."
+            )
         return [
             EmbeddingVector(
                 values=self._vectorize(t),
@@ -200,12 +202,18 @@ class InMemoryKnowledgeRepo:
             update={
                 "title": title or cur.title,
                 "source_type": source_type or cur.source_type,
-                "jurisdiction_id": None if clear_jurisdiction else (jurisdiction_id or cur.jurisdiction_id),
+                "jurisdiction_id": None
+                if clear_jurisdiction
+                else (jurisdiction_id or cur.jurisdiction_id),
                 "content_body": content_body or cur.content_body,
                 "content_sha256": content_sha256 or cur.content_sha256,
-                "effective_from": effective_from if effective_from is not None else cur.effective_from,
+                "effective_from": effective_from
+                if effective_from is not None
+                else cur.effective_from,
                 "effective_to": effective_to if effective_to is not None else cur.effective_to,
-                "retention_until": retention_until if retention_until is not None else cur.retention_until,
+                "retention_until": retention_until
+                if retention_until is not None
+                else cur.retention_until,
                 "access_classification": access_classification or cur.access_classification,
                 "cross_department_readable": (
                     cross_department_readable
@@ -267,9 +275,29 @@ class InMemoryKnowledgeRepo:
         chunks: list[dict[str, Any]],
         error_code: str | None = None,
         error_detail: str | None = None,
+        expected_version: int | None = None,
+        expected_content_sha256: str | None = None,
     ) -> DepartmentKnowledgeSourceRecord:
         cur = self.sources[source_id]
-        if cur.is_active and cur.deleted_at is None and cur.revoked_at is None and ingestion_status == "indexed":
+        if expected_version is not None and cur.version != expected_version:
+            raise HTTPException(
+                status_code=409,
+                detail=(
+                    f"Knowledge version conflict during indexing (expected v{expected_version}, "
+                    f"found v{cur.version})."
+                ),
+            )
+        if expected_content_sha256 is not None and cur.content_sha256 != expected_content_sha256:
+            raise HTTPException(
+                status_code=409,
+                detail="Knowledge source content changed concurrently during indexing.",
+            )
+        if (
+            cur.is_active
+            and cur.deleted_at is None
+            and cur.revoked_at is None
+            and ingestion_status == "indexed"
+        ):
             built = [
                 KnowledgeChunkRecord(
                     id=uuid4(),
@@ -297,7 +325,9 @@ class InMemoryKnowledgeRepo:
                 "embedding_version": embedding_version,
                 "embedding_dimensions": embedding_dimensions,
                 "chunk_count": len(built),
-                "last_indexed_at": datetime.now(UTC) if ingestion_status == "indexed" else cur.last_indexed_at,
+                "last_indexed_at": datetime.now(UTC)
+                if ingestion_status == "indexed"
+                else cur.last_indexed_at,
                 "last_error_code": error_code,
                 "last_error_detail": error_detail,
                 "updated_at": datetime.now(UTC),
@@ -397,7 +427,14 @@ class InMemoryIncidentRepo:
             raise HTTPException(status_code=403, detail="Unauthorized department staff.")
 
     def load_source_and_candidates(
-        self, actor_user_id: UUID, *, ref_or_id: str, limit: int = 40
+        self,
+        actor_user_id: UUID,
+        *,
+        ref_or_id: str,
+        limit: int = 40,
+        pinned_department_id: UUID | None = None,
+        allowed_jurisdiction_ids: tuple[UUID, ...] | None = None,
+        scope_mode: str = "department_all",
     ) -> tuple[ServerIncidentCandidate, list[ServerIncidentCandidate]]:
         cleaned = ref_or_id.strip()
         src = next(
@@ -411,10 +448,17 @@ class InMemoryIncidentRepo:
         if not src:
             raise HTTPException(status_code=404, detail="Source grievance not found.")
         self._require_staff(actor_user_id, src.department_id)
+        if pinned_department_id is not None and src.department_id != pinned_department_id:
+            raise HTTPException(status_code=403, detail="Outside pinned department scope.")
+        allowed_jurs = set(allowed_jurisdiction_ids or ())
+        if scope_mode == "selected_jurisdictions" and src.jurisdiction_id not in allowed_jurs:
+            raise HTTPException(status_code=403, detail="Outside pinned jurisdiction scope.")
         cands = [
             g
             for g in self.grievances.values()
-            if g.grievance_id != src.grievance_id and g.department_id == src.department_id
+            if g.grievance_id != src.grievance_id
+            and g.department_id == src.department_id
+            and (scope_mode != "selected_jurisdictions" or g.jurisdiction_id in allowed_jurs)
         ][:limit]
         return src, cands
 
@@ -442,7 +486,11 @@ class InMemoryIncidentRepo:
         return [
             lk
             for lk in self.links.values()
-            if (not grievance_id or lk.grievance_id == grievance_id or lk.source_grievance_id == grievance_id)
+            if (
+                not grievance_id
+                or lk.grievance_id == grievance_id
+                or lk.source_grievance_id == grievance_id
+            )
             and (not department_id or lk.department_id == department_id)
         ]
 
@@ -460,10 +508,21 @@ class InMemoryIncidentRepo:
         explanation: str,
         model_provider: str | None,
         model_name: str | None,
+        pinned_department_id: UUID | None = None,
+        allowed_jurisdiction_ids: tuple[UUID, ...] | None = None,
+        scope_mode: str = "department_all",
     ) -> IncidentLinkRecordView:
         src = self.grievances[source_grievance_id]
         tgt = self.grievances[target_grievance_id]
         self._require_staff(actor_user_id, src.department_id)
+        if pinned_department_id is not None and (
+            src.department_id != pinned_department_id or tgt.department_id != pinned_department_id
+        ):
+            raise HTTPException(status_code=403, detail="Outside pinned department scope.")
+        if scope_mode == "selected_jurisdictions":
+            allowed_jurs = set(allowed_jurisdiction_ids or ())
+            if src.jurisdiction_id not in allowed_jurs or tgt.jurisdiction_id not in allowed_jurs:
+                raise HTTPException(status_code=403, detail="Outside pinned jurisdiction scope.")
         now = datetime.now(UTC)
         lk = IncidentLinkRecordView(
             id=uuid4(),
@@ -644,7 +703,9 @@ def test_cross_department_knowledge_isolation_versioning_revocation_and_cache() 
         f"/api/v1/admin/ai/knowledge/{water_doc['id']}",
         json={
             "expected_version": 1,
-            "content_body": "Close Sector water pipe isolation valve within 2 hours and test pressure.",
+            "content_body": (
+                "Close Sector water pipe isolation valve within 2 hours and test pressure."
+            ),
         },
     ).json()
     assert updated["version"] == 2
@@ -680,7 +741,9 @@ def test_cross_department_knowledge_isolation_versioning_revocation_and_cache() 
 
     # Reindex when model version changes recovers failed doc and upgrades stale space
     embedder.model_version = "v2beta"
-    reindexed = client.post(f"/api/v1/admin/ai/knowledge/reindex?department_id={WATER_DEPT_ID}").json()
+    reindexed = client.post(
+        f"/api/v1/admin/ai/knowledge/reindex?department_id={WATER_DEPT_ID}"
+    ).json()
     assert reindexed["indexed_sources"] == 1
     assert reindexed["embedding_version"] == "v2beta"
 
@@ -732,7 +795,8 @@ def test_multilingual_incident_detection_same_location_separation_and_tool_execu
         sla_due_at=sla_2,
         created_at=now - timedelta(hours=3),
     )
-    # Different incident at the EXACT same location (Station Road): Streetlight electrical pole issue
+    # Different incident at the EXACT same location (Station Road): Streetlight electrical pole
+    # issue
     i_repo.grievances[g_diff_issue_same_loc] = ServerIncidentCandidate(
         grievance_id=g_diff_issue_same_loc,
         tracking_ref="LS-2026-ELC999",
@@ -763,7 +827,8 @@ def test_multilingual_incident_detection_same_location_separation_and_tool_execu
     assert body["image_similarity_enabled"] is False
     assert body["preserve_individual_references"] is True
 
-    # English email water leak matches Marathi portal complaint; streetlight at SAME spot is excluded!
+    # English email water leak matches Marathi portal complaint; streetlight at SAME spot is
+    # excluded!
     matched_refs = {s["target_tracking_ref"]: s for s in body["suggestions"]}
     assert "LS-2026-WTR102" in matched_refs
     assert "LS-2026-ELC999" not in matched_refs
@@ -822,9 +887,12 @@ def test_multilingual_incident_detection_same_location_separation_and_tool_execu
         granted_tools={"knowledge.retrieve": "deny"},
         tool_scope_patterns={},
     )
-    assert executor.execute_gated_call(
-        denied_ctx, "knowledge.retrieve", {"query": "water pipe burst", "top_k": 3}
-    ).allowed is False
+    assert (
+        executor.execute_gated_call(
+            denied_ctx, "knowledge.retrieve", {"query": "water pipe burst", "top_k": 3}
+        ).allowed
+        is False
+    )
 
     # Employee proposes incident link -> officer approves -> unlinks -> individual SLAs preserved!
     prop_out = executor.execute_gated_call(

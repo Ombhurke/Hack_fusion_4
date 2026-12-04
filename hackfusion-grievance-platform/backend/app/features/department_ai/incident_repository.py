@@ -26,7 +26,14 @@ class IncidentMatchingRepository(Protocol):
     """Repository loading authorized server-side candidates and managing incident links."""
 
     def load_source_and_candidates(
-        self, actor_user_id: UUID, *, ref_or_id: str, limit: int = 40
+        self,
+        actor_user_id: UUID,
+        *,
+        ref_or_id: str,
+        limit: int = 40,
+        pinned_department_id: UUID | None = None,
+        allowed_jurisdiction_ids: tuple[UUID, ...] | None = None,
+        scope_mode: str = "department_all",
     ) -> tuple[ServerIncidentCandidate, list[ServerIncidentCandidate]]: ...
 
     def upsert_grievance_embedding(
@@ -55,6 +62,9 @@ class IncidentMatchingRepository(Protocol):
         explanation: str,
         model_provider: str | None,
         model_name: str | None,
+        pinned_department_id: UUID | None = None,
+        allowed_jurisdiction_ids: tuple[UUID, ...] | None = None,
+        scope_mode: str = "department_all",
     ) -> IncidentLinkRecordView: ...
 
     def decide_incident_link(
@@ -73,7 +83,9 @@ class PostgresIncidentRepository:
     def __init__(self, settings: Settings | None = None) -> None:
         self._settings = settings or get_settings()
 
-    def _require_staff(self, conn: Any, actor_user_id: UUID, department_id: UUID | None = None) -> None:
+    def _require_staff(
+        self, conn: Any, actor_user_id: UUID, department_id: UUID | None = None
+    ) -> None:
         row = conn.execute("SELECT app.is_platform_admin(%s)", (str(actor_user_id),)).fetchone()
         if row and bool(row[0]):
             return
@@ -145,7 +157,14 @@ class PostgresIncidentRepository:
     """
 
     def load_source_and_candidates(
-        self, actor_user_id: UUID, *, ref_or_id: str, limit: int = 40
+        self,
+        actor_user_id: UUID,
+        *,
+        ref_or_id: str,
+        limit: int = 40,
+        pinned_department_id: UUID | None = None,
+        allowed_jurisdiction_ids: tuple[UUID, ...] | None = None,
+        scope_mode: str = "department_all",
     ) -> tuple[ServerIncidentCandidate, list[ServerIncidentCandidate]]:
         cleaned = ref_or_id.strip()
         try:
@@ -157,7 +176,9 @@ class PostgresIncidentRepository:
             ref_param = cleaned
 
         with open_rls_transaction(actor_user_id, self._settings) as conn:
-            src_row = conn.execute(self._CAND_SELECT + f" WHERE {where_ref} LIMIT 1", (ref_param,)).fetchone()
+            src_row = conn.execute(
+                self._CAND_SELECT + f" WHERE {where_ref} LIMIT 1", (ref_param,)
+            ).fetchone()
             if not src_row:
                 raise HTTPException(
                     status_code=404,
@@ -165,16 +186,40 @@ class PostgresIncidentRepository:
                 )
             src = self._row_to_candidate(src_row)
             self._require_staff(conn, actor_user_id, src.department_id)
+            if pinned_department_id is not None and src.department_id != pinned_department_id:
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail=(
+                        "Source grievance belongs to another department outside pinned employee "
+                        "scope."
+                    ),
+                )
+            jur_filter = ""
+            params: list[Any] = [str(src.grievance_id), str(src.department_id)]
+            if scope_mode == "selected_jurisdictions":
+                allowed_list = [str(j) for j in (allowed_jurisdiction_ids or ())]
+                if src.jurisdiction_id is None or str(src.jurisdiction_id) not in allowed_list:
+                    raise HTTPException(
+                        status_code=status.HTTP_403_FORBIDDEN,
+                        detail=(
+                            "Source grievance is outside the AI employee's pinned jurisdiction "
+                            "scope."
+                        ),
+                    )
+                jur_filter = " AND g.jurisdiction_id = ANY(%s::uuid[])"
+                params.append(allowed_list)
+            params.append(limit)
 
             cand_rows = conn.execute(
                 self._CAND_SELECT
-                + """
+                + f"""
                 WHERE g.id <> %s
                   AND g.department_id = %s
+                  {jur_filter}
                 ORDER BY g.created_at DESC
                 LIMIT %s
                 """,
-                (str(src.grievance_id), str(src.department_id), limit),
+                tuple(params),
             ).fetchall()
             candidates = [self._row_to_candidate(r) for r in cand_rows]
             return src, candidates
@@ -288,31 +333,54 @@ class PostgresIncidentRepository:
         explanation: str,
         model_provider: str | None,
         model_name: str | None,
+        pinned_department_id: UUID | None = None,
+        allowed_jurisdiction_ids: tuple[UUID, ...] | None = None,
+        scope_mode: str = "department_all",
     ) -> IncidentLinkRecordView:
         with open_rls_transaction(actor_user_id, self._settings) as conn:
             src_row = conn.execute(
-                "SELECT department_id, jurisdiction_id, title, priority FROM app.grievances WHERE id = %s",
+                "SELECT department_id, jurisdiction_id, title, priority FROM app.grievances WHERE "
+                "id = %s",
                 (str(source_grievance_id),),
             ).fetchone()
             tgt_row = conn.execute(
-                "SELECT department_id FROM app.grievances WHERE id = %s",
+                "SELECT department_id, jurisdiction_id FROM app.grievances WHERE id = %s",
                 (str(target_grievance_id),),
             ).fetchone()
             if not src_row or not tgt_row:
                 raise HTTPException(status_code=404, detail="Source or target grievance not found.")
             dept_id = src_row[0]
             self._require_staff(conn, actor_user_id, dept_id)
+            if pinned_department_id is not None and dept_id != pinned_department_id:
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="Incident linking denied outside pinned AI employee department scope.",
+                )
             if tgt_row[0] != dept_id:
                 raise HTTPException(
                     status_code=status.HTTP_403_FORBIDDEN,
-                    detail="Cross-department incident linking requires explicit supervisor coordination.",
+                    detail=(
+                        "Cross-department incident linking requires explicit supervisor "
+                        "coordination."
+                    ),
                 )
+            if scope_mode == "selected_jurisdictions":
+                allowed_jurs = set(allowed_jurisdiction_ids or ())
+                if src_row[1] not in allowed_jurs or tgt_row[1] not in allowed_jurs:
+                    raise HTTPException(
+                        status_code=status.HTTP_403_FORBIDDEN,
+                        detail=(
+                            "Incident linking denied outside pinned AI employee jurisdiction "
+                            "scope."
+                        ),
+                    )
 
         with open_backend_service_transaction(self._settings) as conn:
             resolved_inc_id = incident_id
             if resolved_inc_id is None:
                 existing_inc = conn.execute(
-                    "SELECT incident_id FROM app.incident_grievance_links WHERE grievance_id = %s AND link_status IN ('LINKED', 'PROPOSED') LIMIT 1",
+                    "SELECT incident_id FROM app.incident_grievance_links WHERE grievance_id = %s "
+                    "AND link_status IN ('LINKED', 'PROPOSED') LIMIT 1",
                     (str(source_grievance_id),),
                 ).fetchone()
                 if existing_inc:
@@ -322,7 +390,8 @@ class PostgresIncidentRepository:
                 ins_inc = conn.execute(
                     """
                     INSERT INTO app.incidents (
-                        incident_ref, title, department_id, jurisdiction_id, status, severity, created_by_user_id
+                        incident_ref, title, department_id, jurisdiction_id, status, severity,
+                        created_by_user_id
                     )
                     VALUES (%s, %s, %s, %s, 'OPEN', %s, %s)
                     RETURNING id
@@ -332,7 +401,9 @@ class PostgresIncidentRepository:
                         (incident_title or src_row[2] or "Clustered Incident")[:200],
                         str(dept_id),
                         str(src_row[1]) if src_row[1] else None,
-                        src_row[3] if src_row[3] in {"CRITICAL", "HIGH", "MEDIUM", "LOW"} else "MEDIUM",
+                        src_row[3]
+                        if src_row[3] in {"CRITICAL", "HIGH", "MEDIUM", "LOW"}
+                        else "MEDIUM",
                         str(actor_user_id),
                     ),
                 ).fetchone()
@@ -381,7 +452,9 @@ class PostgresIncidentRepository:
                 ),
             ).fetchone()
             assert link_ins is not None
-            row = conn.execute(self._LINK_SELECT + " WHERE l.id = %s", (str(link_ins[0]),)).fetchone()
+            row = conn.execute(
+                self._LINK_SELECT + " WHERE l.id = %s", (str(link_ins[0]),)
+            ).fetchone()
             assert row is not None
             return self._row_to_link(row)
 
@@ -446,7 +519,9 @@ class PostgresIncidentRepository:
                     str(row_meta[1]),
                     f"incident_link.{decision}",
                     str(link_id),
-                    json.dumps({"decision": decision, "new_status": target_status, "note": note[:200]}),
+                    json.dumps(
+                        {"decision": decision, "new_status": target_status, "note": note[:200]}
+                    ),
                 ),
             )
             row = conn.execute(self._LINK_SELECT + " WHERE l.id = %s", (str(link_id),)).fetchone()

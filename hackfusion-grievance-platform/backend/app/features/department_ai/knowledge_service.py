@@ -42,7 +42,8 @@ from app.features.department_ai.knowledge_repository import (
 from app.features.department_ai.model_client import ModelRuntimeError
 
 _SECRET_LEAK_RE = re.compile(
-    r"(?:AIza[0-9A-Za-z\-_]{20,}|sk-[A-Za-z0-9]{20,}|-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----)",
+    r"(?:AIza[0-9A-Za-z\-_]{20,}|sk-[A-Za-z0-9]{20,}|"
+    r"-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----)",
     re.IGNORECASE,
 )
 _MIN_RELIABLE_SIMILARITY = 0.22
@@ -62,14 +63,21 @@ class DepartmentKnowledgeService:
         self._embedder = embedder
         self._settings = settings or get_settings()
         self._cache_lock = Lock()
-        self._query_cache: OrderedDict[tuple[Any, ...], DepartmentKnowledgeSearchResult] = OrderedDict()
+        self._query_cache: OrderedDict[tuple[Any, ...], DepartmentKnowledgeSearchResult] = (
+            OrderedDict()
+        )
 
     def _invalidate_cache(self, department_id: UUID | None = None) -> None:
         with self._cache_lock:
             if department_id is None:
                 self._query_cache.clear()
                 return
-            keys_to_drop = [k for k in self._query_cache if k[0] == str(department_id) or k[4]]
+            keys_to_drop = [
+                k
+                for k in self._query_cache
+                if k[0] == str(department_id)
+                or (len(k) > 7 and any(s[0] == str(department_id) for s in k[7]))
+            ]
             for k in keys_to_drop:
                 self._query_cache.pop(k, None)
 
@@ -78,14 +86,19 @@ class DepartmentKnowledgeService:
         if _SECRET_LEAK_RE.search(content_body):
             raise HTTPException(
                 status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-                detail="Knowledge documents must not contain raw API keys, tokens, or private keys.",
+                detail=(
+                    "Knowledge documents must not contain raw API keys, tokens, or private keys."
+                ),
             )
         if access_classification == "public_policy" and re.search(
             r"\bLS-\d{4}-[A-F0-9]{6,}\b|\bcitizen_user_id\b", content_body, re.IGNORECASE
         ):
             raise HTTPException(
                 status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-                detail="Citizen-private grievance records must not be mixed into public_policy knowledge.",
+                detail=(
+                    "Citizen-private grievance records must not be mixed into public_policy "
+                    "knowledge."
+                ),
             )
         return redact_secrets(content_body).strip()
 
@@ -189,9 +202,7 @@ class DepartmentKnowledgeService:
             )
         sources = self._repo.list_sources_for_admin(actor.user_id, department_id=department_id)
         active_sources = [
-            s
-            for s in sources
-            if s.is_active and s.deleted_at is None and s.revoked_at is None
+            s for s in sources if s.is_active and s.deleted_at is None and s.revoked_at is None
         ]
         results: list[DepartmentKnowledgeSourceRecord] = []
         indexed = 0
@@ -209,7 +220,9 @@ class DepartmentKnowledgeService:
             indexed_sources=indexed,
             failed_sources=failed,
             embedding_model=self._embedder.model_name if self._embedder.is_configured() else None,
-            embedding_version=self._embedder.model_version if self._embedder.is_configured() else None,
+            embedding_version=self._embedder.model_version
+            if self._embedder.is_configured()
+            else None,
             sources=results,
         )
 
@@ -229,6 +242,8 @@ class DepartmentKnowledgeService:
                 chunks=[],
                 error_code="EMPTY_CONTENT",
                 error_detail="Knowledge source produced no indexable text chunks.",
+                expected_version=src.version,
+                expected_content_sha256=src.content_sha256,
             )
         try:
             vectors = self._embedder.embed_texts(pieces, task_type="RETRIEVAL_DOCUMENT")
@@ -248,6 +263,8 @@ class DepartmentKnowledgeService:
                 chunks=[],
                 error_code=exc.code,
                 error_detail=exc.detail,
+                expected_version=src.version,
+                expected_content_sha256=src.content_sha256,
             )
 
         first = vectors[0]
@@ -267,6 +284,8 @@ class DepartmentKnowledgeService:
             embedding_version=first.model_version,
             embedding_dimensions=first.dimensions,
             chunks=chunk_rows,
+            expected_version=src.version,
+            expected_content_sha256=src.content_sha256,
         )
 
     def retrieve_for_department(
@@ -293,10 +312,24 @@ class DepartmentKnowledgeService:
                 query=clean_query,
                 retrieval_mode="no_indexed_sources",
                 reliable=False,
-                notice="No active indexed policy or procedure sources are available for your scope.",
+                notice=(
+                    "No active indexed policy or procedure sources are available for your scope."
+                ),
                 citations=[],
             )
 
+        source_snapshot = tuple(
+            sorted(
+                (
+                    str(s.id),
+                    int(s.version),
+                    s.content_sha256,
+                    s.embedding_version or "",
+                    s.ingestion_status,
+                )
+                for s in sources
+            )
+        )
         cache_key = (
             str(department_id),
             scope_mode,
@@ -305,6 +338,7 @@ class DepartmentKnowledgeService:
             self._embedder.model_version,
             self._content_hash(clean_query),
             top_k,
+            source_snapshot,
         )
         with self._cache_lock:
             cached = self._query_cache.get(cache_key)
@@ -406,7 +440,9 @@ class DepartmentKnowledgeService:
             notice=notice,
             embedding_model=qvec.model_name,
             embedding_version=qvec.model_version,
-            degraded_reason="STALE_EMBEDDING_SPACE" if (not reliable and stale_skipped > 0) else None,
+            degraded_reason="STALE_EMBEDDING_SPACE"
+            if (not reliable and stale_skipped > 0)
+            else None,
             cache_hit=False,
             citations=deduped,
         )
@@ -417,7 +453,9 @@ class DepartmentKnowledgeService:
         return result
 
 
-def build_department_knowledge_service(settings: Settings | None = None) -> DepartmentKnowledgeService:
+def build_department_knowledge_service(
+    settings: Settings | None = None,
+) -> DepartmentKnowledgeService:
     cfg = settings or get_settings()
     return DepartmentKnowledgeService(
         repo=PostgresKnowledgeRepository(cfg),

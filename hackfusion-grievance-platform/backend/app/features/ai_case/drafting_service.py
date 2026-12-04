@@ -9,6 +9,8 @@ from typing import Any, Literal
 from fastapi import HTTPException, status
 from pydantic import BaseModel, Field
 
+from app.core.config import Settings
+from app.core.database import open_rls_transaction
 from app.features.ai_case.contracts import (
     CaseDomainToolName,
     CaseGrievanceDraftDTO,
@@ -25,6 +27,10 @@ from app.features.ai_case.runtime import (
     CaseIntelligenceOrchestrator,
     CasePromptRegistry,
     RegisteredTool,
+)
+from app.services.grievance_intake_service import (
+    create_grievance_record_in_tx,
+    load_category_policy,
 )
 
 
@@ -65,9 +71,10 @@ class UpdateDraftFieldRequest(BaseModel):
 
 
 class DraftSubmitResponse(BaseModel):
-    """Result of explicit citizen submission confirmation."""
+    """Result of explicit citizen submission confirmation backed by persistent DB intake."""
 
     draft_id: str
+    grievance_id: uuid.UUID
     grievance_reference: str
     status: Literal["SUBMITTED"] = "SUBMITTED"
     explicit_user_confirmed: Literal[True] = True
@@ -290,7 +297,9 @@ def submit_draft_with_explicit_confirmation(
     draft_id: str,
     citizen_user_id: str,
     confirmation: ExplicitSubmissionConfirmation,
+    settings: Settings | None = None,
 ) -> DraftSubmitResponse:
+    """Persist an explicitly confirmed AI grievance draft via canonical intake in Postgres."""
     if confirmation.draft_id != draft_id:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -312,8 +321,141 @@ def submit_draft_with_explicit_confirmation(
                 detail="Draft has already been submitted.",
             )
 
-        submitted_draft = draft.model_copy(update={"is_submitted": True})
-        _DRAFT_STORE[draft_id] = submitted_draft
+    chosen_cat = (confirmation.category_id or draft.suggested_category_id or "").strip()
+    if not chosen_cat:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="Please confirm a valid grievance category before submitting.",
+        )
 
-    ref = f"LS-AI-{uuid.uuid4().hex[:8].upper()}"
-    return DraftSubmitResponse(draft_id=draft_id, grievance_reference=ref)
+    try:
+        citizen_uuid = uuid.UUID(citizen_user_id)
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Valid authenticated citizen UUID is required to submit a grievance.",
+        ) from exc
+
+    locality = (
+        confirmation.locality
+        or draft.location.broad_locality
+        or draft.location.address_text
+        or "Nanded"
+    ).strip()[:200]
+    if len(locality) < 2:
+        locality = "Nanded"
+
+    with open_rls_transaction(citizen_uuid, settings=settings) as conn:
+        profile = conn.execute(
+            """
+            SELECT display_name, preferred_language
+            FROM app.user_profiles
+            WHERE id = %s;
+            """,
+            (citizen_uuid,),
+        ).fetchone()
+        if profile is None or not (profile[0] and str(profile[0]).strip()):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Please complete your citizen profile before raising a grievance.",
+            )
+        reporter_name = str(profile[0]).strip()
+        preferred_language = str(profile[1] or draft.language_code or "en")
+
+        category = load_category_policy(
+            conn,
+            category_id=chosen_cat,
+            subcategory=confirmation.subcategory,
+            jurisdiction_id=confirmation.jurisdiction_id,
+        )
+
+        jurisdiction_id: uuid.UUID | None = None
+        taluka_name = (draft.location.broad_taluka or "").strip()
+        if confirmation.jurisdiction_id is not None:
+            j_row = conn.execute(
+                """
+                SELECT id, name
+                FROM app.jurisdictions
+                WHERE id = %s AND jurisdiction_level = 'TALUKA';
+                """,
+                (confirmation.jurisdiction_id,),
+            ).fetchone()
+            if j_row is None:
+                raise HTTPException(
+                    status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                    detail="Selected taluka is invalid.",
+                )
+            jurisdiction_id, taluka_name = j_row[0], str(j_row[1])
+        else:
+            if confirmation.jurisdiction_code and confirmation.jurisdiction_code.strip():
+                j_row = conn.execute(
+                    """
+                    SELECT id, name
+                    FROM app.jurisdictions
+                    WHERE jurisdiction_code = %s AND jurisdiction_level = 'TALUKA'
+                    LIMIT 1;
+                    """,
+                    (confirmation.jurisdiction_code.strip(),),
+                ).fetchone()
+                if j_row is not None:
+                    jurisdiction_id, taluka_name = j_row[0], str(j_row[1])
+            if jurisdiction_id is None and taluka_name:
+                j_row = conn.execute(
+                    """
+                    SELECT id, name
+                    FROM app.jurisdictions
+                    WHERE jurisdiction_level = 'TALUKA' AND LOWER(name) = LOWER(%s)
+                    LIMIT 1;
+                    """,
+                    (taluka_name,),
+                ).fetchone()
+                if j_row is not None:
+                    jurisdiction_id, taluka_name = j_row[0], str(j_row[1])
+            if jurisdiction_id is None:
+                j_row = conn.execute(
+                    """
+                    SELECT j.id, j.name
+                    FROM app.department_jurisdictions dj
+                    JOIN app.jurisdictions j ON j.id = dj.jurisdiction_id
+                    WHERE dj.department_id = %s AND j.jurisdiction_level = 'TALUKA'
+                    ORDER BY j.name ASC
+                    LIMIT 1;
+                    """,
+                    (category.department_id,),
+                ).fetchone()
+                if j_row is not None:
+                    jurisdiction_id, taluka_name = j_row[0], str(j_row[1])
+
+        created = create_grievance_record_in_tx(
+            conn,
+            citizen_user_id=citizen_uuid,
+            actor_user_id=citizen_uuid,
+            actor_kind="citizen",
+            category=category,
+            jurisdiction_id=jurisdiction_id,
+            taluka_name=taluka_name or "Nanded",
+            title=draft.title,
+            description=draft.description,
+            locality=locality,
+            preferred_language=preferred_language,
+            reporter_name=reporter_name,
+            latitude=draft.location.latitude if draft.location.citizen_confirmed else None,
+            longitude=draft.location.longitude if draft.location.citizen_confirmed else None,
+            priority_override=draft.suggested_priority,
+            status_reason_code="AI_DRAFT_CONFIRMED_SUBMITTED",
+            status_safe_note="Grievance submitted after explicit citizen confirmation of AI draft.",
+            audit_action="GRIEVANCE_AI_DRAFT_SUBMITTED",
+            audit_extra_metadata={"draft_id": draft_id},
+            idempotency_key=f"ai-draft:{draft_id}",
+        )
+
+    with _DRAFT_STORE_LOCK:
+        current = _DRAFT_STORE.get(draft_id)
+        if current is not None:
+            _DRAFT_STORE[draft_id] = current.model_copy(update={"is_submitted": True})
+
+    return DraftSubmitResponse(
+        draft_id=draft_id,
+        grievance_id=created.grievance_id,
+        grievance_reference=created.tracking_ref,
+    )

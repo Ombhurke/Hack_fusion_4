@@ -103,23 +103,34 @@ class DepartmentIncidentMatchingService:
         *,
         grievance_ref_or_id: str,
         limit: int = 6,
+        pinned_department_id: UUID | None = None,
+        allowed_jurisdiction_ids: tuple[UUID, ...] | None = None,
+        scope_mode: str = "department_all",
     ) -> ServerRelatedIncidentSearchResult:
         src, candidates = self._repo.load_source_and_candidates(
-            actor.user_id, ref_or_id=grievance_ref_or_id, limit=40
+            actor.user_id,
+            ref_or_id=grievance_ref_or_id,
+            limit=40,
+            pinned_department_id=pinned_department_id,
+            allowed_jurisdiction_ids=allowed_jurisdiction_ids,
+            scope_mode=scope_mode,
         )
         all_items = [src, *candidates]
         vectors, embed_error = self._resolve_vectors(all_items)
         semantic_mode: Literal["embedding_vector", "provider_unavailable"] = (
-            "embedding_vector" if src.grievance_id in vectors and not embed_error else "provider_unavailable"
+            "embedding_vector"
+            if src.grievance_id in vectors and not embed_error
+            else "provider_unavailable"
         )
 
-        img_enabled = self._image_embedder.is_configured()
+        # Visual similarity is only active if the image embedder reports configured AND visual
+        # scoring runs.
+        img_enabled = False
         img_reason = (
-            f"Active visual model: {self._image_embedder.model_name}"
-            if img_enabled
-            else (
-                "CNN/visual similarity disabled in runtime configuration pending pretrained backbone & labeled dataset evaluation."
-            )
+            "CNN/visual similarity disabled: candidate evidence image scoring is not active in "
+            "this runtime."
+            if not self._image_embedder.is_configured()
+            else "CNN/visual similarity backend configured without live evidence pair scoring."
         )
 
         suggestions: list[RelatedIncidentSuggestionView] = []
@@ -136,13 +147,20 @@ class DepartmentIncidentMatchingService:
             sem_sim: float | None = None
             if src.grievance_id in vectors and cand.grievance_id in vectors:
                 sem_sim = round(
-                    max(0.0, cosine_similarity(vectors[src.grievance_id], vectors[cand.grievance_id])),
+                    max(
+                        0.0,
+                        cosine_similarity(vectors[src.grievance_id], vectors[cand.grievance_id]),
+                    ),
                     4,
                 )
 
-            same_category = bool(src.category_id and cand.category_id and src.category_id == cand.category_id)
+            same_category = bool(
+                src.category_id and cand.category_id and src.category_id == cand.category_id
+            )
             same_jurisdiction = bool(
-                src.jurisdiction_id and cand.jurisdiction_id and src.jurisdiction_id == cand.jurisdiction_id
+                src.jurisdiction_id
+                and cand.jurisdiction_id
+                and src.jurisdiction_id == cand.jurisdiction_id
             )
             same_locality = bool(
                 src.broad_locality
@@ -159,7 +177,9 @@ class DepartmentIncidentMatchingService:
                 and cand.latitude is not None
                 and cand.longitude is not None
             ):
-                dist_m = round(_haversine_meters(src.latitude, src.longitude, cand.latitude, cand.longitude), 1)
+                dist_m = round(
+                    _haversine_meters(src.latitude, src.longitude, cand.latitude, cand.longitude), 1
+                )
                 if dist_m <= 250.0:
                     geo_close = True
                 elif dist_m > 1500.0:
@@ -186,7 +206,8 @@ class DepartmentIncidentMatchingService:
                 signals.append("temporal_proximity_48h")
 
             # Prevent collapsing distinct incidents at the same location:
-            # Require meaningful semantic/text similarity before location/time can push above threshold!
+            # Require meaningful semantic/text similarity before location/time can push above
+            # threshold!
             if text_signal < 0.25 and not (same_category and text_signal >= 0.18):
                 continue
 
@@ -206,13 +227,19 @@ class DepartmentIncidentMatchingService:
 
             if src.citizen_user_id == cand.citizen_user_id and clamped >= 0.58:
                 match_type = RelatedIncidentMatchType.SAME_CITIZEN_DUPLICATE
-                explanation = (
-                    "Same citizen reported closely matching issue text and category; review for duplicate link."
+                explanation=(
+                    "Same citizen reported closely matching issue text and category; review for "
+                    "duplicate link."
                 )
-            elif (geo_close or same_locality or same_jurisdiction) and not geo_far and (time_close or same_category):
+            elif (
+                (geo_close or same_locality or same_jurisdiction)
+                and not geo_far
+                and (time_close or same_category)
+            ):
                 match_type = RelatedIncidentMatchType.MULTI_CITIZEN_SAME_INCIDENT
-                explanation = (
-                    "Multiple reports with matching semantic topic near the same location/window suggest one incident."
+                explanation=(
+                    "Multiple reports with matching semantic topic near the same location/window "
+                    "suggest one incident."
                 )
             elif geo_far or (not same_locality and text_signal >= 0.40):
                 match_type = RelatedIncidentMatchType.SIMILAR_DIFFERENT_LOCATION
@@ -250,8 +277,12 @@ class DepartmentIncidentMatchingService:
             source_sla_due_at=src.sla_due_at,
             candidate_pool_size=len(candidates),
             semantic_mode=semantic_mode,
-            embedding_model=self._embedder.model_name if semantic_mode == "embedding_vector" else None,
-            embedding_version=self._embedder.model_version if semantic_mode == "embedding_vector" else None,
+            embedding_model=self._embedder.model_name
+            if semantic_mode == "embedding_vector"
+            else None,
+            embedding_version=self._embedder.model_version
+            if semantic_mode == "embedding_vector"
+            else None,
             image_similarity_enabled=img_enabled,
             image_similarity_reason=img_reason,
             degraded_reason=embed_error,
@@ -259,7 +290,13 @@ class DepartmentIncidentMatchingService:
         )
 
     def propose_link(
-        self, actor: AuthenticatedCitizen, payload: IncidentLinkProposalRequest
+        self,
+        actor: AuthenticatedCitizen,
+        payload: IncidentLinkProposalRequest,
+        *,
+        pinned_department_id: UUID | None = None,
+        allowed_jurisdiction_ids: tuple[UUID, ...] | None = None,
+        scope_mode: str = "department_all",
     ) -> IncidentLinkRecordView:
         return self._repo.propose_incident_link(
             actor.user_id,
@@ -273,6 +310,9 @@ class DepartmentIncidentMatchingService:
             explanation=payload.explanation,
             model_provider=self._embedder.provider_name if self._embedder.is_configured() else None,
             model_name=self._embedder.model_name if self._embedder.is_configured() else None,
+            pinned_department_id=pinned_department_id,
+            allowed_jurisdiction_ids=allowed_jurisdiction_ids,
+            scope_mode=scope_mode,
         )
 
     def decide_link(
