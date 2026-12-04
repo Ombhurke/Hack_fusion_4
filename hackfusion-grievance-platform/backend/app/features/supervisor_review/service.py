@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 import uuid
 from datetime import UTC, datetime
 from typing import Any
@@ -13,6 +12,12 @@ from psycopg import Connection, errors
 from app.core.auth import AuthenticatedCitizen
 from app.core.config import Settings
 from app.core.database import open_rls_transaction
+from app.features.audit.schemas import AuditEventInput
+from app.features.audit.service import (
+    AuditPersistenceError,
+    record_audit_event,
+    staff_actor_kind,
+)
 from app.features.supervisor_review.schemas import (
     ReviewQueueFilterMode,
     SupervisorDecisionKind,
@@ -241,34 +246,24 @@ def apply_supervisor_decision(
                 hist_row = cur.fetchone()
                 history_id = hist_row[0] if hist_row else uuid.uuid4()
 
-                cur.execute(
-                    """
-                    INSERT INTO app.audit_events (
-                        actor_user_id,
-                        actor_role,
-                        action,
-                        target_table,
-                        target_id,
-                        metadata
-                    )
-                    VALUES (%s, %s, %s, %s, %s, %s::jsonb)
-                    """,
-                    (
-                        actor.user_id,
-                        actor_role,
-                        "supervisor.review_decision",
-                        "app.grievances",
-                        str(grievance_id),
-                        json.dumps(
-                            {
-                                "decision": payload.decision,
-                                "from_status": from_status,
-                                "to_status": target_status,
-                            }
-                        ),
-                    ),
-                )
-        except errors.InsufficientPrivilege as exc:
+            record_audit_event(
+                conn,
+                AuditEventInput(
+                    grievance_id=grievance_id,
+                    actor_user_id=actor.user_id,
+                    actor_kind=staff_actor_kind(actor_role),
+                    action="supervisor.review_decision",
+                    target_table="app.grievances",
+                    target_id=str(grievance_id),
+                    safe_metadata={
+                        "decision": payload.decision,
+                        "from_status": from_status,
+                        "to_status": target_status,
+                    },
+                ),
+                allow_unprovisioned_fallback=False,
+            )
+        except (errors.InsufficientPrivilege, AuditPersistenceError) as exc:
             raise HTTPException(
                 status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
                 detail=(

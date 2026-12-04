@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 import uuid
 from datetime import UTC, datetime
 from typing import Any
@@ -13,6 +12,12 @@ from psycopg import Connection, errors
 from app.core.auth import AuthenticatedCitizen
 from app.core.config import Settings
 from app.core.database import open_rls_transaction
+from app.features.audit.schemas import AuditEventInput
+from app.features.audit.service import (
+    AuditPersistenceError,
+    record_audit_event,
+    staff_actor_kind,
+)
 from app.features.status_transitions.schemas import (
     ALLOWED_TRANSITIONS,
     REASON_REQUIRED_TARGETS,
@@ -265,34 +270,29 @@ def apply_status_transition_in_tx(
             history_row = cur.fetchone()
             history_id = history_row[0] if history_row else uuid.uuid4()
 
-            cur.execute(
-                """
-                INSERT INTO app.audit_events (
-                    actor_user_id,
-                    actor_role,
-                    action,
-                    target_table,
-                    target_id,
-                    metadata
-                )
-                VALUES (%s, %s, %s, %s, %s, %s::jsonb)
-                """,
-                (
-                    actor_user_id,
-                    actor_kind,
-                    "grievance.status_transition",
-                    "app.grievances",
-                    str(grievance_id),
-                    json.dumps(
-                        {
-                            "from_status": from_status,
-                            "to_status": payload.to_status,
-                            "reason_code": reason_code,
-                        }
-                    ),
-                ),
-            )
-    except errors.InsufficientPrivilege as exc:
+        resolved_actor_kind = (
+            staff_actor_kind(actor_kind)
+            if actor_kind in {"officer", "supervisor", "admin"}
+            else actor_kind
+        )
+        record_audit_event(
+            conn,
+            AuditEventInput(
+                grievance_id=grievance_id,
+                actor_user_id=actor_user_id,
+                actor_kind=resolved_actor_kind,  # type: ignore[arg-type]
+                action="grievance.status_transition",
+                target_table="app.grievances",
+                target_id=str(grievance_id),
+                safe_metadata={
+                    "from_status": from_status,
+                    "to_status": payload.to_status,
+                    "reason_code": reason_code,
+                },
+            ),
+            allow_unprovisioned_fallback=False,
+        )
+    except (errors.InsufficientPrivilege, AuditPersistenceError) as exc:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail=(

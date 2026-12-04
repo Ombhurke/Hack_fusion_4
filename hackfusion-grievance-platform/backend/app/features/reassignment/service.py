@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 import uuid
 from datetime import UTC, datetime
 from typing import Any
@@ -13,6 +12,12 @@ from psycopg import Connection, errors
 from app.core.auth import AuthenticatedCitizen
 from app.core.config import Settings
 from app.core.database import open_rls_transaction
+from app.features.audit.schemas import AuditEventInput
+from app.features.audit.service import (
+    AuditPersistenceError,
+    record_audit_event,
+    staff_actor_kind,
+)
 from app.features.reassignment.schemas import (
     ReassignGrievanceRequest,
     ReassignGrievanceResponse,
@@ -180,37 +185,26 @@ def reassign_grievance(
                 inserted = cur.fetchone()
                 assignment_id = inserted[0] if inserted else uuid.uuid4()
 
-                cur.execute(
-                    """
-                    INSERT INTO app.audit_events (
-                        actor_user_id,
-                        actor_role,
-                        action,
-                        target_table,
-                        target_id,
-                        metadata
-                    )
-                    VALUES (%s, %s, %s, %s, %s, %s::jsonb)
-                    """,
-                    (
-                        actor.user_id,
-                        actor_role,
-                        "grievance.reassigned",
-                        "app.grievance_assignments",
-                        str(assignment_id),
-                        json.dumps(
-                            {
-                                "grievance_id": str(grievance_id),
-                                "previous_officer_id": (
-                                    str(previous_officer_id) if previous_officer_id else None
-                                ),
-                                "new_officer_id": str(payload.new_officer_id),
-                                "reassignment_reason": payload.reassignment_reason,
-                            }
+            record_audit_event(
+                conn,
+                AuditEventInput(
+                    grievance_id=grievance_id,
+                    actor_user_id=actor.user_id,
+                    actor_kind=staff_actor_kind(actor_role),
+                    action="grievance.reassigned",
+                    target_table="app.grievance_assignments",
+                    target_id=str(assignment_id),
+                    safe_metadata={
+                        "previous_officer_id": (
+                            str(previous_officer_id) if previous_officer_id else None
                         ),
-                    ),
-                )
-        except errors.InsufficientPrivilege as exc:
+                        "new_officer_id": str(payload.new_officer_id),
+                        "reassignment_reason": payload.reassignment_reason,
+                    },
+                ),
+                allow_unprovisioned_fallback=False,
+            )
+        except (errors.InsufficientPrivilege, AuditPersistenceError) as exc:
             raise HTTPException(
                 status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
                 detail="Database migration required for supervisor reassignment permissions.",

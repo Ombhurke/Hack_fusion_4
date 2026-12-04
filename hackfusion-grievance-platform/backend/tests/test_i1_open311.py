@@ -53,9 +53,19 @@ def test_i1_unauthenticated_request_creation_rejected_401() -> None:
 
 def test_i1_create_request_success() -> None:
     user_id = uuid.uuid4()
+    dept_id = uuid.uuid4()
+    jur_id = uuid.uuid4()
+    gid = uuid.uuid4()
+    hist_id = uuid.uuid4()
+    now = datetime.now(UTC)
     client = _make_client(user_id)
+    executed_sql: list[str] = []
 
     class _FakeCursor:
+        def __init__(self, row=None, rows=None) -> None:
+            self._row = row
+            self._rows = rows or []
+
         def __enter__(self) -> _FakeCursor:
             return self
 
@@ -63,11 +73,55 @@ def test_i1_create_request_success() -> None:
             return None
 
         def execute(self, sql: str, params: object = None) -> None:
-            return None
+            executed_sql.append(" ".join(sql.split()))
+
+        def fetchone(self):
+            return self._row
+
+        def fetchall(self):
+            return self._rows
 
     class _FakeConn:
         def cursor(self) -> _FakeCursor:
             return _FakeCursor()
+
+        def execute(self, sql: str, params: object = None) -> _FakeCursor:
+            executed_sql.append(" ".join(sql.split()))
+            if "FROM app.open311_services" in sql or "FROM app.category_master" in sql:
+                return _FakeCursor(
+                    row=(
+                        "CAT-WATER-01",
+                        "Water Supply",
+                        "Main Pipe Leak",
+                        dept_id,
+                        "Water Supply Dept",
+                        True,
+                        2,
+                        False,
+                        False,
+                        "HIGH",
+                        True,
+                    )
+                )
+            if "FROM app.jurisdictions" in sql or "FROM app.department_jurisdictions" in sql:
+                return _FakeCursor(row=(jur_id, "Nanded"))
+            if "FROM app.department_sla_calendars" in sql:
+                return _FakeCursor(
+                    row=("MAHARASHTRA-24X7-V1", "Asia/Kolkata", [1, 2, 3, 4, 5, 6, 7], True)
+                )
+            if "FROM app.holiday_calendars" in sql:
+                return _FakeCursor(rows=[])
+            if "INSERT INTO app.grievances" in sql:
+                return _FakeCursor(row=(gid, str(params[0]), now, now))
+            if "INSERT INTO app.grievance_status_history" in sql:
+                return _FakeCursor(row=(hist_id, now))
+            if "app.append_audit_event" in sql:
+                return _FakeCursor(row=(uuid.uuid4(),))
+            return _FakeCursor()
+
+        @contextmanager
+        def transaction(self) -> Iterator[None]:
+            yield
 
     @contextmanager
     def _fake_rls(_uid: uuid.UUID, settings: Settings | None = None) -> Iterator[_FakeConn]:
@@ -77,8 +131,8 @@ def test_i1_create_request_success() -> None:
         res = client.post(
             "/api/v1/open311/requests.json",
             json={
-                "service_code": "ROAD_POTHOLE",
-                "description": "Deep asphalt trench near railway crossing",
+                "service_code": "WATER_LEAK",
+                "description": "Main water supply pipe leaking near railway crossing",
                 "address_string": "Railway Station Road, Nanded",
                 "lat": 19.155,
                 "long": 77.315,
@@ -91,6 +145,9 @@ def test_i1_create_request_success() -> None:
     assert len(data) == 1
     assert data[0]["service_request_id"].startswith("311-")
     assert "accepted" in data[0]["service_notice"].lower()
+    assert any("INSERT INTO app.grievance_private_details" in q for q in executed_sql)
+    assert any("INSERT INTO app.grievance_status_history" in q for q in executed_sql)
+    assert not any("CAT-ROADS-01" in q for q in executed_sql)
 
 
 def test_i1_unknown_service_code_rejected_400() -> None:
@@ -124,6 +181,7 @@ def test_i1_get_request_status_open_and_closed() -> None:
         "Public Works Department",
         now,
         now,
+        "ROAD_POTHOLE",
     )
 
     class _FakeCursor:

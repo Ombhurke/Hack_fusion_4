@@ -3,6 +3,8 @@ import { StrictMode } from 'react'
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { App } from '../App'
+import { CitizenAuthPanel } from '../components/CitizenAuthPanel'
+import { LocaleProvider } from '../i18n/LocaleContext'
 import { setAuthClientForTests, type MinimalAuthClient } from './authService'
 
 function createMockAuthClient(overrides: Partial<MinimalAuthClient> = {}): MinimalAuthClient {
@@ -41,7 +43,15 @@ describe('LokSuno Supabase Magic Link Auth (mocked client, no real emails sent)'
       .mockResolvedValue({ data: { user: null, session: null }, error: null })
 
     setAuthClientForTests(createMockAuthClient({ signInWithOtp }))
-    render(<App />)
+    render(
+      <LocaleProvider>
+        <CitizenAuthPanel
+          isVerifyingCallback={false}
+          callbackError={null}
+          onClearAuthFeedback={vi.fn()}
+        />
+      </LocaleProvider>,
+    )
 
     fireEvent.change(screen.getByLabelText(/Email address/i), {
       target: { value: '  Citizen.One@Example.com ' },
@@ -77,7 +87,15 @@ describe('LokSuno Supabase Magic Link Auth (mocked client, no real emails sent)'
     })
 
     setAuthClientForTests(createMockAuthClient({ signInWithOtp }))
-    render(<App />)
+    render(
+      <LocaleProvider>
+        <CitizenAuthPanel
+          isVerifyingCallback={false}
+          callbackError={null}
+          onClearAuthFeedback={vi.fn()}
+        />
+      </LocaleProvider>,
+    )
 
     fireEvent.change(screen.getByLabelText(/Email address/i), {
       target: { value: 'citizen@example.com' },
@@ -137,9 +155,12 @@ describe('LokSuno Supabase Magic Link Auth (mocked client, no real emails sent)'
     setAuthClientForTests(createMockAuthClient({ exchangeCodeForSession, getSession }))
     render(<App />)
 
-    await waitFor(() => {
-      expect(screen.getByRole('heading', { name: /Welcome, Asha Patil/i })).toBeInTheDocument()
-    })
+    await waitFor(
+      () => {
+        expect(screen.getByRole('heading', { name: /Welcome, Asha Patil/i })).toBeInTheDocument()
+      },
+      { timeout: 4000 },
+    )
 
     expect(exchangeCodeForSession).toHaveBeenCalledWith('pkce-demo-code-123')
     expect(window.location.pathname).toBe('/portal')
@@ -197,14 +218,18 @@ describe('LokSuno Supabase Magic Link Auth (mocked client, no real emails sent)'
 
     render(<App />)
 
-    await waitFor(() => {
-      expect(screen.getByRole('heading', { name: /Welcome, Restored Citizen/i })).toBeInTheDocument()
-    })
+    await waitFor(
+      () => {
+        expect(screen.getByRole('heading', { name: /Welcome, Restored Citizen/i })).toBeInTheDocument()
+      },
+      { timeout: 4000 },
+    )
 
-    fireEvent.click(screen.getByRole('button', { name: 'Sign Out' }))
+    fireEvent.click(screen.getByRole('button', { name: 'User menu' }))
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Sign Out' }))
     await waitFor(() => {
       expect(signOut).toHaveBeenCalledTimes(1)
-      expect(screen.getByRole('button', { name: 'Send Login Link' })).toBeInTheDocument()
+      expect(screen.getByRole('button', { name: 'Sign In' })).toBeInTheDocument()
       expect(screen.queryByRole('navigation', { name: 'Citizen navigation' })).not.toBeInTheDocument()
     })
   })

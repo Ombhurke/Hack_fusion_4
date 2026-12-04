@@ -166,6 +166,11 @@ class ExplicitSubmissionConfirmation(BaseModel):
     draft_id: str = Field(..., min_length=1, max_length=128)
     explicit_user_confirmed: bool
     confirmed_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
+    category_id: str | None = Field(default=None, max_length=64)
+    subcategory: str | None = Field(default=None, max_length=160)
+    jurisdiction_id: uuid.UUID | None = None
+    jurisdiction_code: str | None = Field(default=None, max_length=64)
+    locality: str | None = Field(default=None, max_length=200)
 
     @field_validator("explicit_user_confirmed")
     @classmethod

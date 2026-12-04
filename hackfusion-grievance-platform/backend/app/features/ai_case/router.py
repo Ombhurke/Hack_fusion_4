@@ -180,9 +180,15 @@ def submit_draft_endpoint(
     draft_id: str,
     payload: ExplicitSubmissionConfirmation,
     actor: AuthenticatedCitizen = Depends(get_current_citizen),
+    settings: Settings = Depends(get_settings),
 ) -> DraftSubmitResponse:
     """Submit a reviewed draft only after explicit citizen confirmation (B03)."""
-    return submit_draft_with_explicit_confirmation(draft_id, str(actor.user_id), payload)
+    return submit_draft_with_explicit_confirmation(
+        draft_id,
+        str(actor.user_id),
+        payload,
+        settings=settings,
+    )
 
 
 @router.post("/triage/recommend", response_model=TriageRecommendationResult)

@@ -16,9 +16,12 @@ from app.main import create_app
 
 
 class _FakeCursor:
-    def __init__(self, responses: list[object]) -> None:
+    def __init__(
+        self, responses: list[object], executed: list[tuple[str, object]] | None = None
+    ) -> None:
         self._responses = responses
         self._current: object = None
+        self._executed = executed if executed is not None else []
 
     def __enter__(self) -> _FakeCursor:
         return self
@@ -26,8 +29,15 @@ class _FakeCursor:
     def __exit__(self, *_args: object) -> None:
         return None
 
-    def execute(self, _sql: str, _params: object = None) -> None:
-        self._current = self._responses.pop(0) if self._responses else []
+    def execute(self, sql: str, params: object = None) -> None:
+        self._executed.append((sql, params))
+        if self._responses:
+            nxt = self._responses.pop(0)
+            if isinstance(nxt, Exception):
+                raise nxt
+            self._current = nxt
+        else:
+            self._current = []
 
     def fetchall(self) -> list[tuple[object, ...]]:
         return self._current if isinstance(self._current, list) else []
@@ -39,9 +49,19 @@ class _FakeCursor:
 class _FakeConnection:
     def __init__(self, responses: list[object]) -> None:
         self._responses = list(responses)
+        self.executed: list[tuple[str, object]] = []
 
     def cursor(self) -> _FakeCursor:
-        return _FakeCursor(self._responses)
+        return _FakeCursor(self._responses, self.executed)
+
+    def execute(self, sql: str, params: object = None) -> _FakeCursor:
+        cur = self.cursor()
+        cur.execute(sql, params)
+        return cur
+
+    @contextmanager
+    def transaction(self) -> Iterator[None]:
+        yield
 
 
 def _client(actor_id: uuid.UUID) -> TestClient:
@@ -107,11 +127,13 @@ def test_o11_reassign_rejects_duplicate_target_and_commits_handoff() -> None:
         )
     assert res_dup.status_code == 422
 
+    recorded: list[_FakeConnection] = []
+
     @contextmanager
     def _handoff_rls(
         _uid: uuid.UUID, settings: Settings | None = None
     ) -> Iterator[_FakeConnection]:
-        yield _FakeConnection(
+        conn = _FakeConnection(
             [
                 [("officer",)],
                 (gid, "LS-2026-O11", uuid.uuid4(), uuid.uuid4(), old_officer, "IN_PROGRESS", 2),
@@ -120,9 +142,11 @@ def test_o11_reassign_rejects_duplicate_target_and_commits_handoff() -> None:
                 (),
                 (),
                 (assign_id,),
-                (),
+                (uuid.uuid4(),),
             ]
         )
+        recorded.append(conn)
+        yield conn
 
     with patch("app.features.reassignment.service.open_rls_transaction", _handoff_rls):
         res_ok = client.post(
@@ -137,6 +161,15 @@ def test_o11_reassign_rejects_duplicate_target_and_commits_handoff() -> None:
     body = res_ok.json()
     assert body["previous_officer_id"] == str(old_officer)
     assert body["new_officer_id"] == str(new_officer)
+    audit_calls = [call for call in recorded[0].executed if "app.append_audit_event" in call[0]]
+    assert len(audit_calls) == 1
+    assert audit_calls[0][1][:5] == (
+        gid,
+        "officer",
+        "grievance.reassigned",
+        "app.grievance_assignments",
+        str(assign_id),
+    )
 
 
 def test_o11_reassignment_history_reconstructs_handoff_chain() -> None:

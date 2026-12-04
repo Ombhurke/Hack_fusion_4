@@ -6,7 +6,18 @@ import uuid
 from typing import Literal
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, File, HTTPException, Query, Response, UploadFile, status
+from fastapi import (
+    APIRouter,
+    BackgroundTasks,
+    Depends,
+    File,
+    Header,
+    HTTPException,
+    Query,
+    Response,
+    UploadFile,
+    status,
+)
 
 from app.core.auth import AuthenticatedCitizen, get_citizen_bearer_token, get_current_citizen
 from app.core.config import Settings, get_settings
@@ -56,6 +67,7 @@ from app.services import (
     evidence_service,
     feedback_dispute_service,
     geocoding_service,
+    grievance_intake_service,
     receipt_service,
 )
 from app.services.evidence_service import StorageGateway, get_storage_gateway
@@ -119,26 +131,42 @@ def get_intake_classifier(
 )
 def submit_grievance(
     payload: CreateGrievanceRequest,
+    background_tasks: BackgroundTasks,
+    idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
     citizen: AuthenticatedCitizen = Depends(get_current_citizen),
     settings: Settings = Depends(get_settings),
     classifier: GrievanceClassificationService = Depends(get_intake_classifier),
 ) -> GrievanceDetailResponse:
-    """Submit a validated manual citizen grievance with database-enforced policy & AI triage."""
-    detail = citizen_service.create_manual_grievance(citizen, payload, settings)
-    classifier.classify_grievance_after_intake(
-        actor=citizen,
-        grievance_id=detail.id,
-        tracking_ref=detail.tracking_ref,
-        title=detail.title,
-        description=payload.description,
-        broad_taluka=detail.taluka_name,
-        broad_locality=payload.locality,
-        submitted_category_id=detail.category_id,
-        submitted_jurisdiction_id=payload.jurisdiction_id,
-        is_sensitive=detail.is_sensitive,
-        identity_hiding=detail.identity_hiding,
-        preferred_language="en",
-    )
+    """Submit a validated manual citizen grievance with database-enforced policy & queued AI
+    triage.
+    """
+    if idempotency_key:
+        detail, was_created = grievance_intake_service.create_manual_grievance_idempotent(
+            citizen,
+            payload,
+            settings,
+            idempotency_key=idempotency_key,
+        )
+    else:
+        detail = citizen_service.create_manual_grievance(citizen, payload, settings)
+        was_created = True
+
+    if was_created:
+        background_tasks.add_task(
+            classifier.classify_grievance_after_intake,
+            actor=citizen,
+            grievance_id=detail.id,
+            tracking_ref=detail.tracking_ref,
+            title=detail.title,
+            description=payload.description,
+            broad_taluka=detail.taluka_name,
+            broad_locality=payload.locality,
+            submitted_category_id=detail.category_id,
+            submitted_jurisdiction_id=payload.jurisdiction_id,
+            is_sensitive=detail.is_sensitive,
+            identity_hiding=detail.identity_hiding,
+            preferred_language="en",
+        )
     return detail
 
 

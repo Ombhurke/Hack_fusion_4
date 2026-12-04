@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 import uuid
 from datetime import UTC, datetime
 from typing import Any
@@ -20,6 +19,12 @@ from app.features.assignments.schemas import (
     DepartmentStaffDirectoryResponse,
     GrievanceAssignmentHistoryItem,
     GrievanceAssignmentHistoryResponse,
+)
+from app.features.audit.schemas import AuditEventInput
+from app.features.audit.service import (
+    AuditPersistenceError,
+    record_audit_event,
+    staff_actor_kind,
 )
 
 _ROLE_PRIORITY: dict[str, int] = {"admin": 3, "supervisor": 2, "officer": 1}
@@ -268,33 +273,23 @@ def assign_grievance(
                         ),
                     )
 
-                cur.execute(
-                    """
-                    INSERT INTO app.audit_events (
-                        actor_user_id,
-                        actor_role,
-                        action,
-                        target_table,
-                        target_id,
-                        metadata
-                    )
-                    VALUES (%s, %s, %s, %s, %s, %s::jsonb)
-                    """,
-                    (
-                        actor.user_id,
-                        actor_kind,
-                        "grievance.assigned",
-                        "app.grievances",
-                        str(grievance_id),
-                        json.dumps(
-                            {
-                                "assigned_officer_id": str(payload.assigned_officer_id),
-                                "assignment_reason": reason,
-                            }
-                        ),
-                    ),
-                )
-        except errors.InsufficientPrivilege as exc:
+            record_audit_event(
+                conn,
+                AuditEventInput(
+                    grievance_id=grievance_id,
+                    actor_user_id=actor.user_id,
+                    actor_kind=staff_actor_kind(actor_role),
+                    action="grievance.assigned",
+                    target_table="app.grievances",
+                    target_id=str(grievance_id),
+                    safe_metadata={
+                        "assigned_officer_id": str(payload.assigned_officer_id),
+                        "assignment_reason": reason,
+                    },
+                ),
+                allow_unprovisioned_fallback=False,
+            )
+        except (errors.InsufficientPrivilege, AuditPersistenceError) as exc:
             raise HTTPException(
                 status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
                 detail=(
