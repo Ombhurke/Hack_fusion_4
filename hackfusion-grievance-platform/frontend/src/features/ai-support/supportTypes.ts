@@ -56,6 +56,9 @@ export interface SupportSessionResponse {
   anonymous_session_token?: string | null
   expires_at: string
   messages: SupportMessageRecord[]
+  conversation_state?: {
+    guidance_state?: GuidanceSessionState | null
+  } | null
 }
 
 export interface GuideInstruction {
@@ -111,6 +114,11 @@ export interface PrefilledGrievanceDraft {
   description: string
   category_hint?: string
   locality?: string
+  category_id?: string
+  category_name?: string
+  subcategory?: string
+  department_name?: string
+  taluka_hint?: string
 }
 
 export interface SupportMessageResponse {

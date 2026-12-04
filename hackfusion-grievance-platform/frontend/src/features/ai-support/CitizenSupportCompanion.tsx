@@ -409,6 +409,23 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
     setDraftFlow(INITIAL_DRAFT_FLOW)
     setIsOpen(false)
     requestCitizenPortalNewGrievance(onNavigateRoute)
+    if (typeof window !== 'undefined') {
+      window.setTimeout(() => {
+        runGuideActionRef.current(
+          {
+            action: 'highlight_element',
+            target_id: 'citizen.grievance.submit',
+            explanation:
+              'All grievance details are pre-filled. Please review them and click Submit Grievance.',
+            expected_outcome: 'Your grievance is submitted.',
+            language: locale,
+            candidate_targets: [],
+          },
+          sessionId,
+          anonToken,
+        )
+      }, 150)
+    }
   }
 
   const advanceDraftWizard = (nextFlow: AgentDraftFlowState) => {
@@ -471,8 +488,13 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
   const runAutoDraftWithIssue = async (
     issueOverride?: string,
     messagesSnapshot?: ChatEntry[],
+    seedDraft?: PrefilledGrievanceDraft | null,
   ) => {
     const activeMessages = messagesSnapshot ?? messages
+    const resolvedSeed =
+      seedDraft ??
+      [...activeMessages].reverse().find((m) => Boolean(m.grievanceDraft))?.grievanceDraft ??
+      null
     const issueText = (issueOverride ?? extractCitizenIssueText(activeMessages)).trim()
     if (!issueText) {
       setDraftFlow({ ...INITIAL_DRAFT_FLOW, step: 'collecting_issue' })
@@ -494,8 +516,14 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
       const hasToken = Boolean(token)
 
       const existingAiDraft = extractAiDraftFromMessages(activeMessages)
+      const hasLangGraphSeed = Boolean(
+        resolvedSeed?.title &&
+          resolvedSeed.title.trim().length >= 5 &&
+          resolvedSeed?.description &&
+          resolvedSeed.description.trim().length >= 40,
+      )
       const fetchAiDraftPromise =
-        existingAiDraft.title && existingAiDraft.description
+        hasLangGraphSeed || (existingAiDraft.title && existingAiDraft.description)
           ? Promise.resolve<string | null>(null)
           : ensureSession()
               .then(({ sid, tok }) =>
@@ -522,24 +550,29 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
       const memory = loadCitizenDraftMemory()
       const locality =
         detected.addressText?.trim() ||
+        resolvedSeed?.locality?.trim() ||
         memory?.locality?.trim() ||
         ''
 
-      const matchedJurisdiction =
-        matchJurisdictionFromText(
-          `${detected.fullDisplayAddress ?? ''} ${locality} ${issueText}`,
-          jurisdictions,
-        ) ??
-        (memory?.jurisdictionId
-          ? jurisdictions.find((j) => j.id === memory.jurisdictionId) ?? null
-          : null) ??
-        (memory?.talukaName
-          ? matchJurisdictionFromText(memory.talukaName, jurisdictions)
-          : null)
+      const talukaSearchCorpus = [
+        detected.fullDisplayAddress ?? '',
+        locality,
+        resolvedSeed?.taluka_hint ?? '',
+        issueText,
+      ]
+        .filter(Boolean)
+        .join(' ')
+      let matchedJurisdiction = matchJurisdictionFromText(talukaSearchCorpus, jurisdictions)
+      if (!matchedJurisdiction && memory?.jurisdictionId) {
+        matchedJurisdiction = jurisdictions.find((j) => j.id === memory.jurisdictionId) ?? null
+      }
+      if (!matchedJurisdiction && memory?.talukaName) {
+        matchedJurisdiction = matchJurisdictionFromText(memory.talukaName, jurisdictions)
+      }
 
       const resolvedTalukaName =
         matchedJurisdiction?.name ??
-        (memory?.talukaName?.trim() || '')
+        (resolvedSeed?.taluka_hint?.trim() || memory?.talukaName?.trim() || '')
       const resolvedJurisdictionId =
         matchedJurisdiction?.id ??
         (memory?.jurisdictionId?.trim() || '')
@@ -551,22 +584,33 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
         language: locale,
         hasAuthToken: hasToken,
         aiDraftReplyText,
+        langGraphDraft: resolvedSeed,
       })
 
-      const matchedCategory = matchCategoryFromCatalog(issueText, categories, {
-        categoryHint: structured.categoryHint,
-        departmentHint: structured.departmentHint,
-      })
+      const matchedCategory =
+        (resolvedSeed?.category_id
+          ? categories.find((c) => c.category_id === resolvedSeed.category_id)
+          : undefined) ??
+        matchCategoryFromCatalog(issueText, categories, {
+          categoryHint:
+            structured.categoryHint ??
+            resolvedSeed?.subcategory ??
+            resolvedSeed?.category_name ??
+            resolvedSeed?.category_hint,
+          departmentHint: structured.departmentHint ?? resolvedSeed?.department_name,
+        })
 
       advanceDraftWizard({
         step: 'idle',
         title: structured.title,
         description: structured.description,
-        categoryName: matchedCategory?.category_name ?? '',
-        categoryId: matchedCategory?.category_id ?? '',
+        categoryName: matchedCategory?.category_name ?? resolvedSeed?.category_name ?? '',
+        categoryId: matchedCategory?.category_id ?? resolvedSeed?.category_id ?? '',
         categoryHint: structured.categoryHint ?? matchedCategory?.subcategory,
         departmentHint:
-          structured.departmentHint ?? matchedCategory?.responsible_department_name,
+          structured.departmentHint ??
+          matchedCategory?.responsible_department_name ??
+          resolvedSeed?.department_name,
         jurisdictionId: resolvedJurisdictionId,
         talukaName: resolvedTalukaName,
         locality,
@@ -701,7 +745,7 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
         const errCode = validateClientEvidenceFile(file)
         if (errCode) {
           errMsg =
-            errCode === 'fileTooLarge'
+            errCode === 'too_large'
               ? `${file.name} exceeds 10 MB.`
               : `${file.name} is not a supported JPG/PNG/WEBP/PDF file.`
           continue
@@ -712,7 +756,7 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
     })
   }
 
-  const triggerDraftWorkflowFromButton = () => {
+  const triggerDraftWorkflowFromButton = (seedDraft?: PrefilledGrievanceDraft | null) => {
     if (loading) return
     const entry: ChatEntry = {
       id: nextId('u-draft'),
@@ -721,7 +765,7 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
     }
     const snapshot = [...messages, entry]
     setMessages(snapshot)
-    void runAutoDraftWithIssue(undefined, snapshot)
+    void runAutoDraftWithIssue(undefined, snapshot, seedDraft)
   }
 
   const handleSend = async (textToSend?: string, tourHint?: string) => {
@@ -859,7 +903,8 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
       const canOfferDraft =
         resp.intent !== 'support.personal_grievance_status' &&
         resp.intent !== 'support.emergency' &&
-        (resp.intent === 'support.submission_guidance' ||
+        (Boolean(resp.grievance_draft) ||
+          resp.intent === 'support.submission_guidance' ||
           resp.suggested_actions?.some((a) => a.topic_id === 'submit_grievance') ||
           looksLikeDraftOfferReply(resp.reply) ||
           looksLikeCivicProblem(trimmed))
@@ -961,6 +1006,14 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
         runGuideAction(voiceRes.dynamic_guide_action, activeSid, activeTok)
       }
       if (voiceRes.assistant_reply) {
+        const canOfferVoiceDraft =
+          voiceRes.intent !== 'support.personal_grievance_status' &&
+          voiceRes.intent !== 'support.emergency' &&
+          (Boolean(voiceRes.grievance_draft) ||
+            voiceRes.intent === 'support.submission_guidance' ||
+            voiceRes.suggested_actions?.some((a) => a.topic_id === 'submit_grievance') ||
+            looksLikeDraftOfferReply(voiceRes.assistant_reply) ||
+            looksLikeCivicProblem(voiceRes.transcript))
         setMessages((prev) => [
           ...prev,
           {
@@ -970,6 +1023,7 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
             intent: voiceRes.intent,
             suggestedActions: voiceRes.suggested_actions,
             grievanceDraft: voiceRes.grievance_draft,
+            canDraftGrievance: canOfferVoiceDraft,
           },
         ])
       }
@@ -1415,7 +1469,7 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
                 ))}
                 <button
                   type="button"
-                  onClick={triggerDraftWorkflowFromButton}
+                  onClick={() => triggerDraftWorkflowFromButton()}
                   className="rounded-full border border-[#15803d]/40 bg-[#f0fdf4] px-2.5 py-1 text-[11px] font-semibold text-[#14532d] transition hover:bg-[#dcfce7]"
                 >
                   Draft grievance for me
@@ -1512,46 +1566,15 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
                       </div>
                     )}
 
-                    {m.grievanceDraft && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          if (typeof window !== 'undefined') {
-                            window.sessionStorage.setItem(
-                              'loksuno_ai_prefill_grievance_v1',
-                              JSON.stringify(m.grievanceDraft),
-                            )
-                            window.dispatchEvent(
-                              new CustomEvent('loksuno:ai-prefill-grievance', {
-                                detail: m.grievanceDraft,
-                              }),
-                            )
-                          }
-                          navigateSafe('/portal?view=new_grievance')
-                          void executeDynamicGuideAction({
-                            action: 'highlight_element',
-                            target_id: 'citizen.grievance.submit',
-                            explanation:
-                              'Your grievance details are prefilled. Review them, confirm location if needed, and click Submit.',
-                            expected_outcome: 'Grievance is submitted.',
-                            language: locale,
-                            candidate_targets: [],
-                          })
-                        }}
-                        className="rounded border border-[#15803d] bg-[#15803d] px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-[#166534]"
-                      >
-                        Open Prefilled Grievance Form
-                      </button>
-                    )}
-
                     {!m.draftPromptKind &&
-                      (m.canDraftGrievance ||
+                      (Boolean(m.grievanceDraft) ||
+                        m.canDraftGrievance ||
                         m.intent === 'support.submission_guidance' ||
                         (m.intent === 'support.general_help' &&
                           m.suggestedActions?.some((a) => a.topic_id === 'submit_grievance'))) && (
                         <button
                           type="button"
-                          onClick={triggerDraftWorkflowFromButton}
+                          onClick={() => triggerDraftWorkflowFromButton(m.grievanceDraft)}
                           className="rounded border border-[#15803d] bg-[#f0fdf4] px-2.5 py-1 text-[11px] font-semibold text-[#14532d] hover:bg-[#dcfce7]"
                         >
                           Draft the grievance for me

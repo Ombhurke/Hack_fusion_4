@@ -2,6 +2,7 @@ import { prepareCaseDraft } from '../ai-case/api'
 import { reverseGeocodeCoordinates } from '../../services/loksunoApi'
 import type { CategoryMasterItem, JurisdictionItem, LanguageCode } from '../../types/citizen'
 import type { AgentGpsPayload } from './grievanceDraftBridge'
+import type { PrefilledGrievanceDraft } from './supportTypes'
 
 export interface ConversationSnippet {
   role: 'citizen' | 'assistant'
@@ -336,6 +337,7 @@ export async function generateStructuredDraftText(params: {
   language: LanguageCode
   hasAuthToken: boolean
   aiDraftReplyText?: string | null
+  langGraphDraft?: PrefilledGrievanceDraft | null
 }): Promise<{
   title: string
   description: string
@@ -349,28 +351,40 @@ export async function generateStructuredDraftText(params: {
     ? [...params.messages, { role: 'assistant', content: params.aiDraftReplyText }]
     : params.messages
   const fromChat = extractAiDraftFromMessages(combinedMessages)
+  const lgDraft = params.langGraphDraft ?? null
+  const lgTitle = lgDraft?.title?.trim() ?? ''
+  const lgDesc = lgDraft?.description?.trim() ?? ''
 
   let title =
-    fromChat.title &&
-    fromChat.title.length >= 5 &&
-    !GENERIC_PLACEHOLDER_TITLES.has(fromChat.title.toLowerCase())
-      ? fromChat.title
-      : buildSmartTitle(cleanedIssue)
+    lgTitle.length >= 5 && !GENERIC_PLACEHOLDER_TITLES.has(lgTitle.toLowerCase())
+      ? lgTitle
+      : fromChat.title &&
+          fromChat.title.length >= 5 &&
+          !GENERIC_PLACEHOLDER_TITLES.has(fromChat.title.toLowerCase())
+        ? fromChat.title
+        : buildSmartTitle(cleanedIssue)
 
   let description =
-    fromChat.description && fromChat.description.length >= 25
-      ? fromChat.description
-      : buildDetailedDescription(cleanedIssue, params.addressHint)
+    lgDesc.length >= 40
+      ? lgDesc
+      : fromChat.description && fromChat.description.length >= 25
+        ? fromChat.description
+        : buildDetailedDescription(cleanedIssue, params.addressHint)
 
-  let categoryHint: string | undefined
-  let departmentHint = fromChat.departmentHint
+  let categoryHint: string | undefined =
+    lgDraft?.subcategory?.trim() ||
+    lgDraft?.category_name?.trim() ||
+    lgDraft?.category_hint?.trim() ||
+    undefined
+  let departmentHint = lgDraft?.department_name?.trim() || fromChat.departmentHint
 
-  // If AI reply draft already gave both a detailed description & specific title, skip noisy deterministic override
+  // If LangGraph or AI reply draft already gave a detailed description & specific title, skip noisy override
   const hasGoodAiDraft = Boolean(
-    fromChat.title &&
-      !GENERIC_PLACEHOLDER_TITLES.has(fromChat.title.toLowerCase()) &&
-      fromChat.description &&
-      fromChat.description.length >= 40,
+    (lgTitle.length >= 5 && !GENERIC_PLACEHOLDER_TITLES.has(lgTitle.toLowerCase()) && lgDesc.length >= 40) ||
+      (fromChat.title &&
+        !GENERIC_PLACEHOLDER_TITLES.has(fromChat.title.toLowerCase()) &&
+        fromChat.description &&
+        fromChat.description.length >= 40),
   )
 
   if (!hasGoodAiDraft && params.hasAuthToken && cleanedIssue.length >= 5) {
@@ -380,7 +394,7 @@ export async function generateStructuredDraftText(params: {
         citizen_message: cleanedIssue,
         location: params.addressHint
           ? { broad_locality: params.addressHint, citizen_confirmed: true }
-          : null,
+          : undefined,
       })
       const prepTitle = prepared.title?.trim() ?? ''
       const prepDesc = prepared.description?.trim() ?? ''
