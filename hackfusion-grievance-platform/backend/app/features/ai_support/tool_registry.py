@@ -8,6 +8,7 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Any
 
+from app.features.ai_support.catalog_drafting import lookup_grievance_categories
 from app.features.ai_support.errors import SupportErrorCode, SupportRuntimeError
 from app.features.ai_support.guidance_planner import (
     score_and_find_elements,
@@ -29,6 +30,7 @@ from app.features.ai_support.tool_validation import (
     APPROVED_NAVIGATION_REGISTRY,
     ApplicationHelpInput,
     CallbackRequestInput,
+    CatalogLookupInput,
     ClearHighlightInput,
     ConsultNavigationAgentInput,
     FindElementInput,
@@ -580,6 +582,21 @@ def build_default_tool_specs(
             enabled=True,
             handler=_handle_application_help,
         ),
+        "lookup_grievance_categories": ToolSpec(
+            name="lookup_grievance_categories",
+            description=(
+                "Lookup official grievance categories, subcategories, responsible departments, "
+                "and target SLAs from the Nanded LokSuno database catalog."
+            ),
+            input_schema=CatalogLookupInput,
+            requires_auth=False,
+            read_only=True,
+            idempotent=True,
+            timeout_seconds=2.0,
+            max_retries=1,
+            enabled=True,
+            handler=_handle_lookup_grievance_categories,
+        ),
         "language_selection": ToolSpec(
             name="language_selection",
             description="Resolve or update preferred portal language.",
@@ -946,3 +963,12 @@ async def _handle_consult_navigation_agent(
         ],
         "feature_matches": search_application_features(args.goal)[:3],
     }
+
+
+async def _handle_lookup_grievance_categories(
+    args: StrictToolModel,
+    _ctx: ToolExecutionContext,
+) -> dict[str, Any]:
+    assert isinstance(args, CatalogLookupInput)
+    matches = lookup_grievance_categories(args.query, limit=args.limit)
+    return {"query": args.query, "matches": matches, "count": len(matches)}

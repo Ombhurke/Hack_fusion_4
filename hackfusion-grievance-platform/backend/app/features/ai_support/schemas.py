@@ -87,6 +87,7 @@ class SupportSessionResponse(StrictSupportModel):
     expires_at: datetime
     anonymous_session_token: str | None = None
     messages: list[SupportMessageRecord] = Field(default_factory=list)
+    conversation_state: ConversationState | None = None
 
 
 class ObservedElementRect(StrictSupportModel):
@@ -180,6 +181,11 @@ class PrefilledGrievanceDraft(StrictSupportModel):
     description: str = Field(..., min_length=1, max_length=2000)
     category_hint: str = Field(default="", max_length=80)
     locality: str = Field(default="", max_length=120)
+    category_id: str = Field(default="", max_length=32)
+    category_name: str = Field(default="", max_length=120)
+    subcategory: str = Field(default="", max_length=120)
+    department_name: str = Field(default="", max_length=120)
+    taluka_hint: str = Field(default="", max_length=80)
 
 
 GuidanceStatus = Literal[
@@ -300,6 +306,9 @@ class ConversationState(StrictSupportModel):
     preferred_language: SupportedLocale = "en"
     active_grievance_ref: str | None = Field(default=None, max_length=32)
     guidance_state: GuidanceSessionState = Field(default_factory=GuidanceSessionState)
+
+
+SupportSessionResponse.model_rebuild()
 
 
 class ConversationContextWindow(StrictSupportModel):

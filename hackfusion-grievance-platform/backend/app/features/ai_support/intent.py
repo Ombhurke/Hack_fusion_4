@@ -36,7 +36,12 @@ INTENT_REGISTRY: dict[str, IntentDefinition] = {
         intent_id="support.general_help",
         description="General questions about LokSuno capabilities and civic grievance support.",
         requires_auth=False,
-        allowed_tools=("knowledge_search", "application_help", *_DYNAMIC_UI_TOOLS),
+        allowed_tools=(
+            "knowledge_search",
+            "application_help",
+            "lookup_grievance_categories",
+            *_DYNAMIC_UI_TOOLS,
+        ),
     ),
     "support.app_navigation": IntentDefinition(
         intent_id="support.app_navigation",
@@ -48,7 +53,12 @@ INTENT_REGISTRY: dict[str, IntentDefinition] = {
         intent_id="support.submission_guidance",
         description="Guidance on how to report a grievance, evidence rules, and drafts.",
         requires_auth=False,
-        allowed_tools=("application_help", "knowledge_search", *_DYNAMIC_UI_TOOLS),
+        allowed_tools=(
+            "application_help",
+            "knowledge_search",
+            "lookup_grievance_categories",
+            *_DYNAMIC_UI_TOOLS,
+        ),
     ),
     "support.personal_grievance_status": IntentDefinition(
         intent_id="support.personal_grievance_status",
@@ -60,7 +70,11 @@ INTENT_REGISTRY: dict[str, IntentDefinition] = {
         intent_id="support.department_service_info",
         description="Department responsibilities, service categories, and target SLA standards.",
         requires_auth=False,
-        allowed_tools=("knowledge_search", "application_help"),
+        allowed_tools=(
+            "knowledge_search",
+            "application_help",
+            "lookup_grievance_categories",
+        ),
     ),
     "support.policy_procedure": IntentDefinition(
         intent_id="support.policy_procedure",

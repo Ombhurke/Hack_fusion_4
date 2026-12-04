@@ -21,6 +21,10 @@ from langgraph.graph import END, START, StateGraph
 
 from app.core.auth import AuthenticatedCitizen
 from app.features.ai_support.app_navigator_agent import NavigationResolution, NavigationSubAgent
+from app.features.ai_support.catalog_drafting import (
+    is_civic_problem_text,
+    synthesize_unified_grievance_draft,
+)
 from app.features.ai_support.config import AiSupportSettings
 from app.features.ai_support.errors import (
     SupportErrorCode,
@@ -69,42 +73,8 @@ logger = logging.getLogger(__name__)
 
 
 def _synthesize_grievance_draft(raw_text: str) -> PrefilledGrievanceDraft | None:
-    """Build a structured prefilled draft when a citizen describes a real civic problem."""
-    lower = raw_text.lower()
-    if any(
-        phrase in lower
-        for phrase in (
-            "how do i submit",
-            "how to submit",
-            "how do i file",
-            "which form",
-            "कौन सा फॉर्म",
-            "कशी तक्रार",
-        )
-    ):
-        return None
-    category_hint = "Municipal Services"
-    if any(k in lower for k in ("water", "पानी", "पाणी", "pipe", "tap", "supply")):
-        category_hint = "Water Supply"
-    elif any(k in lower for k in ("road", "pothole", "street", "सड़क", "रस्ता")):
-        category_hint = "Roads"
-    elif any(k in lower for k in ("garbage", "waste", "drain", "sewer", "sanitation", "कचरा")):
-        category_hint = "Sanitation"
-    elif any(k in lower for k in ("light", "electricity", "power", "बिजली", "वीज")):
-        category_hint = "Electricity"
-    elif any(k in lower for k in ("corrupt", "bribe", "रिश्वत", "लाच")):
-        category_hint = "Corruption / Vigilance"
-    cleaned = raw_text.strip().rstrip(".!")
-    title = cleaned[:80] if len(cleaned) <= 80 else f"{cleaned[:77]}..."
-    return PrefilledGrievanceDraft(
-        title=title[0].upper() + title[1:] if title else "Civic Grievance",
-        description=(
-            f"Citizen reported issue: {raw_text.strip()}\n\n"
-            "Requesting urgent inspection and resolution from the concerned department."
-        ),
-        category_hint=category_hint,
-        locality="",
-    )
+    """Build a structured prefilled draft grounded in Category Master when describing an issue."""
+    return synthesize_unified_grievance_draft(raw_text)
 
 
 def _format_live_elements_prompt(obs: SafePageObservationPayload) -> str:
@@ -677,8 +647,32 @@ class SupportTurnLangGraphRunner:
                 )
 
         grievance_draft = llm_response.grievance_draft
-        if grievance_draft is None and intent_id == "support.submission_guidance":
-            grievance_draft = _synthesize_grievance_draft(payload.content)
+        issue_source = payload.content
+        prior_citizen = [
+            m["content"]
+            for m in state.get("outbound_context", [])
+            if m.get("role") == "user" and m.get("content")
+        ]
+        if not is_civic_problem_text(issue_source) and prior_citizen:
+            for candidate in reversed(prior_citizen):
+                if is_civic_problem_text(candidate):
+                    issue_source = candidate
+                    break
+        should_synthesize = (
+            grievance_draft is not None
+            or intent_id == "support.submission_guidance"
+            or (
+                intent_id in {"support.general_help", "support.ambiguous"}
+                and is_civic_problem_text(issue_source)
+            )
+        )
+        if should_synthesize:
+            enriched = synthesize_unified_grievance_draft(
+                issue_source,
+                existing_draft=grievance_draft,
+            )
+            if enriched is not None:
+                grievance_draft = enriched
 
         return {
             "final_reply": final_reply,

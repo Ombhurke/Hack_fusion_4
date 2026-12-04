@@ -163,6 +163,7 @@ def get_support_session(
         preferred_language=rec.preferred_language,
         expires_at=rec.expires_at,
         messages=rec.messages,
+        conversation_state=rec.conversation_state,
     )
 
 

@@ -224,6 +224,11 @@ class KnowledgeSearchInput(StrictToolModel):
     limit: int = Field(default=4, ge=1, le=8)
 
 
+class CatalogLookupInput(StrictToolModel):
+    query: str = Field(default="", max_length=200)
+    limit: int = Field(default=5, ge=1, le=12)
+
+
 class PersonalGrievanceLookupInput(StrictToolModel):
     lookup_mode: str = Field(
         default="list_recent",
