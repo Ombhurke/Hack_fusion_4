@@ -39,3 +39,17 @@ def open_rls_transaction(
                 (role,),
             )
             yield conn
+
+
+@contextmanager
+def open_backend_service_transaction(
+    settings: Settings | None = None,
+) -> Iterator[psycopg.Connection]:
+    """Open a server-only transaction for trusted backend tasks (webhooks & secret storage)."""
+    cfg = settings or get_settings()
+    if not cfg.database_url:
+        raise RuntimeError("DATABASE_URL is not configured for runtime database access.")
+
+    with psycopg.connect(cfg.database_url) as conn:
+        with conn.transaction():
+            yield conn

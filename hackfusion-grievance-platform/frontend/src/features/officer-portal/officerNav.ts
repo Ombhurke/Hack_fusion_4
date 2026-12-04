@@ -117,6 +117,20 @@ export function getOfficerNavItems(activePath: string): WorkspaceNavItem[] {
       icon: React.createElement(NavIconMapPin),
     },
     {
+      id: 'officer_ai_capabilities',
+      label: 'AI Capabilities',
+      href: '/officer/ai-capabilities',
+      active: activePath === '/officer/ai-capabilities',
+      icon: React.createElement(NavIconScorecard),
+    },
+    {
+      id: 'officer_ai_supervisor',
+      label: 'Supervisor AI & Approvals',
+      href: '/officer/ai-supervisor',
+      active: activePath === '/officer/ai-supervisor',
+      icon: React.createElement(NavIconPriority),
+    },
+    {
       id: 'officer_governance',
       label: 'Governance & Integrations',
       href: '/officer/governance',

@@ -12,6 +12,10 @@ from app.core.auth import AuthenticatedCitizen, get_citizen_bearer_token, get_cu
 from app.core.config import Settings, get_settings
 from app.features.audit.schemas import AuditEventInput
 from app.features.audit.service import record_citizen_audit_event
+from app.features.department_ai.classification_service import (
+    GrievanceClassificationService,
+    build_grievance_classification_service,
+)
 from app.schemas.citizen import (
     ALLOWED_RADIUS_SEARCH_PRESETS,
     AreaSearchRequest,
@@ -101,6 +105,13 @@ def read_jurisdictions(
     return citizen_service.list_taluka_jurisdictions(citizen, settings)
 
 
+def get_intake_classifier(
+    settings: Settings = Depends(get_settings),
+) -> GrievanceClassificationService:
+    """Provide the Phase 3 database-backed classifier for post-intake triage."""
+    return build_grievance_classification_service(settings)
+
+
 @router.post(
     "/grievances",
     response_model=GrievanceDetailResponse,
@@ -110,9 +121,25 @@ def submit_grievance(
     payload: CreateGrievanceRequest,
     citizen: AuthenticatedCitizen = Depends(get_current_citizen),
     settings: Settings = Depends(get_settings),
+    classifier: GrievanceClassificationService = Depends(get_intake_classifier),
 ) -> GrievanceDetailResponse:
-    """Submit a validated manual citizen grievance with database-enforced policy."""
-    return citizen_service.create_manual_grievance(citizen, payload, settings)
+    """Submit a validated manual citizen grievance with database-enforced policy & AI triage."""
+    detail = citizen_service.create_manual_grievance(citizen, payload, settings)
+    classifier.classify_grievance_after_intake(
+        actor=citizen,
+        grievance_id=detail.id,
+        tracking_ref=detail.tracking_ref,
+        title=detail.title,
+        description=payload.description,
+        broad_taluka=detail.taluka_name,
+        broad_locality=payload.locality,
+        submitted_category_id=detail.category_id,
+        submitted_jurisdiction_id=payload.jurisdiction_id,
+        is_sensitive=detail.is_sensitive,
+        identity_hiding=detail.identity_hiding,
+        preferred_language="en",
+    )
+    return detail
 
 
 @router.get("/grievances", response_model=GrievanceListResponse)

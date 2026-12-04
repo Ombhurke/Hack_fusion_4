@@ -109,8 +109,7 @@ def ensure_b08_tool_registered(orchestrator: CaseIntelligenceOrchestrator) -> No
                 output_schema=ResolutionVerificationResult,
                 handler=lambda inp, ctx: _handle_verify_resolution(inp, ctx, orchestrator),
                 description=(
-                    "Compare officer resolution against original grievance "
-                    "without changing status."
+                    "Compare officer resolution against original grievance without changing status."
                 ),
             )
         )

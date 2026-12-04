@@ -2,17 +2,57 @@
 
 from __future__ import annotations
 
+import json
 import uuid
 
 from fastapi.testclient import TestClient
 
 from app.core.auth import AuthenticatedCitizen, get_current_citizen
 from app.core.config import Settings
+from app.features.ai_case.provider import CaseProviderAdapter
+from app.features.ai_case.runtime import get_case_orchestrator, reset_case_orchestrator
 from app.main import create_app
 
 
-def _make_client(user_id: uuid.UUID | None = None) -> TestClient:
-    app = create_app(Settings())
+class _DraftModelTransport:
+    def complete(self, system_prompt: str, user_payload: str, timeout_seconds: float) -> str:
+        payload = json.loads(user_payload)
+        msg = payload["citizen_message"].lower()
+        if "water" in msg or "pipe" in msg:
+            return json.dumps(
+                {
+                    "title": "Water supply pipeline leakage",
+                    "description": payload["citizen_message"],
+                    "suggested_category_id": "CAT-WATER-01",
+                    "suggested_subcategory": "Pipeline Leakage",
+                    "suggested_department_code": "DEPT-WATER",
+                    "suggested_priority": "HIGH",
+                }
+            )
+        return json.dumps(
+            {
+                "title": "Road surface pothole report",
+                "description": payload["citizen_message"],
+                "suggested_category_id": "CAT-ROADS-01",
+                "suggested_subcategory": "Road Surface Damage",
+                "suggested_department_code": "DEPT-ROADS",
+                "suggested_priority": "HIGH",
+            }
+        )
+
+
+def _make_client(user_id: uuid.UUID | None = None, *, live_configured: bool = True) -> TestClient:
+    reset_case_orchestrator()
+    settings = Settings(
+        llm_provider="gemini" if live_configured else "",
+        llm_api_key="test-key" if live_configured else None,
+        _env_file=None,
+    )
+    app = create_app(settings)
+    if live_configured:
+        get_case_orchestrator(settings).provider = CaseProviderAdapter(
+            settings, transport=_DraftModelTransport()
+        )
     citizen = AuthenticatedCitizen(user_id=user_id or uuid.uuid4(), email="cit@example.com")
     app.dependency_overrides[get_current_citizen] = lambda: citizen
     return TestClient(app)
@@ -103,3 +143,13 @@ def test_b03_voice_transcribe_endpoint() -> None:
     data = resp.json()
     assert data["language_code"] == "hi"
     assert "नाली" in data["transcript_text"]
+
+    missing_hint = client.post(
+        "/api/v1/ai/case/drafts/voice-transcribe",
+        json={
+            "language_code": "hi",
+            "audio_filename": "intake.webm",
+        },
+    )
+    assert missing_hint.status_code == 503
+    assert "PROVIDER_UNCONFIGURED" in missing_hint.json()["detail"]

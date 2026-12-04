@@ -22,7 +22,7 @@ from app.features.ai_case.contracts import (
     CaseMetricsEvent,
 )
 from app.features.ai_case.guardrails import inspect_untrusted_text, redact_secrets
-from app.features.ai_case.provider import CaseProviderAdapter
+from app.features.ai_case.provider import CaseProviderAdapter, CaseProviderError
 
 
 class ActorScope(StrEnum):
@@ -234,8 +234,27 @@ class CaseIntelligenceOrchestrator:
                     )
 
         validated_input = tool.input_schema.model_validate(raw_input)
-        raw_output = tool.handler(validated_input, context)
-        validated_output = tool.output_schema.model_validate(raw_output)
+        try:
+            raw_output = tool.handler(validated_input, context)
+            validated_output = tool.output_schema.model_validate(raw_output)
+        except CaseProviderError as exc:
+            latency_ms = max(1, int((datetime.now(UTC) - start).total_seconds() * 1000))
+            self.record_audit_and_metric(
+                context=context,
+                tool_name=tool.name,
+                outcome=CaseEventOutcome.ERROR,
+                latency_ms=latency_ms,
+                blocked_reason=exc.code,
+                safe_dimensions={
+                    "actor_scope": context.actor_scope.value,
+                    "tool": tool.name.value,
+                    "error_code": exc.code,
+                },
+            )
+            raise HTTPException(
+                status_code=exc.status_code,
+                detail=f"[{exc.code}] {exc.detail}",
+            ) from exc
 
         latency_ms = max(1, int((datetime.now(UTC) - start).total_seconds() * 1000))
         self.record_audit_and_metric(
@@ -270,7 +289,7 @@ class CaseIntelligenceOrchestrator:
             trace_id=context.trace_id,
             model_version=self.settings.llm_model
             if self.provider.is_live_configured
-            else "deterministic-fallback-v1",
+            else "unconfigured",
             latency_ms=latency_ms,
             safe_dimensions=safe_dimensions or {"tool": tool_name.value},
         )
@@ -318,3 +337,10 @@ def get_case_orchestrator(settings: Settings) -> CaseIntelligenceOrchestrator:
         if _SHARED_ORCHESTRATOR is None:
             _SHARED_ORCHESTRATOR = CaseIntelligenceOrchestrator(settings)
         return _SHARED_ORCHESTRATOR
+
+
+def reset_case_orchestrator() -> None:
+    """Reset the shared B-domain orchestrator (intended for isolated test setup)."""
+    global _SHARED_ORCHESTRATOR
+    with _ORCHESTRATOR_LOCK:
+        _SHARED_ORCHESTRATOR = None

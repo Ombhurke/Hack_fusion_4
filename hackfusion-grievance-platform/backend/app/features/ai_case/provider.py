@@ -1,4 +1,4 @@
-"""B01: B-owned LLM provider adapter with timeout, retry, and deterministic fallback."""
+"""B01: B-owned LLM provider adapter with timeout, bounded retry, and typed errors."""
 
 from __future__ import annotations
 
@@ -12,11 +12,28 @@ import httpx
 from app.core.config import Settings
 
 
+class CaseProviderError(RuntimeError):
+    """Typed failure raised when a configured AI case provider cannot complete a request."""
+
+    def __init__(
+        self,
+        code: str,
+        detail: str,
+        status_code: int = 503,
+        retryable: bool = False,
+    ) -> None:
+        super().__init__(detail)
+        self.code = code
+        self.detail = detail
+        self.status_code = status_code
+        self.retryable = retryable
+
+
 @dataclass(frozen=True)
 class ProviderCompletionResult:
     content: str
+    parsed: dict[str, Any]
     model_version: str
-    used_fallback: bool
     latency_ms: int
     attempts: int
 
@@ -27,8 +44,48 @@ class CaseLLMTransport(Protocol):
     def complete(self, system_prompt: str, user_payload: str, timeout_seconds: float) -> str: ...
 
 
+def _strip_json_fences(raw: str) -> str:
+    text = raw.strip()
+    if text.startswith("```"):
+        lines = text.splitlines()
+        if lines and lines[0].startswith("```"):
+            lines = lines[1:]
+        if lines and lines[-1].strip() == "```":
+            lines = lines[:-1]
+        text = "\n".join(lines).strip()
+    return text
+
+
+def _parse_json_object(raw: str) -> dict[str, Any]:
+    cleaned = _strip_json_fences(raw)
+    if not cleaned:
+        raise CaseProviderError(
+            code="MALFORMED_MODEL_RESPONSE",
+            detail="Configured model returned an empty response.",
+            status_code=502,
+            retryable=False,
+        )
+    try:
+        parsed = json.loads(cleaned)
+    except json.JSONDecodeError as exc:
+        raise CaseProviderError(
+            code="MALFORMED_MODEL_RESPONSE",
+            detail="Configured model returned invalid JSON output.",
+            status_code=502,
+            retryable=False,
+        ) from exc
+    if not isinstance(parsed, dict):
+        raise CaseProviderError(
+            code="MALFORMED_MODEL_RESPONSE",
+            detail="Configured model output must be a JSON object.",
+            status_code=502,
+            retryable=False,
+        )
+    return parsed
+
+
 class CaseProviderAdapter:
-    """B-owned model adapter supporting Gemini/OpenAI HTTP APIs and deterministic fallback."""
+    """B-owned model adapter supporting live Gemini/OpenAI HTTP APIs without fake fallbacks."""
 
     def __init__(
         self,
@@ -49,25 +106,21 @@ class CaseProviderAdapter:
         self,
         system_prompt: str,
         user_payload: dict[str, Any],
-        fallback_factory: Any,
     ) -> ProviderCompletionResult:
-        """Execute a structured JSON completion with bounded retries and fallback."""
+        """Execute a structured JSON completion with bounded retries and strict validation."""
         start = time.perf_counter()
+        if not self.is_live_configured:
+            raise CaseProviderError(
+                code="PROVIDER_UNCONFIGURED",
+                detail="No live AI model provider or API key is configured for case operations.",
+                status_code=503,
+                retryable=False,
+            )
+
         max_attempts = max(1, self._settings.llm_max_retries + 1)
         payload_str = json.dumps(user_payload, ensure_ascii=False, default=str)
 
-        if not self.is_live_configured:
-            fallback_data = fallback_factory()
-            latency_ms = max(1, int((time.perf_counter() - start) * 1000))
-            return ProviderCompletionResult(
-                content=json.dumps(fallback_data, ensure_ascii=False, default=str),
-                model_version="deterministic-fallback-v1",
-                used_fallback=True,
-                latency_ms=latency_ms,
-                attempts=1,
-            )
-
-        last_error: Exception | None = None
+        last_error: CaseProviderError | None = None
         for attempt in range(1, max_attempts + 1):
             try:
                 if self._transport is not None:
@@ -78,28 +131,56 @@ class CaseProviderAdapter:
                     )
                 else:
                     raw = self._call_configured_provider(system_prompt, payload_str)
+                parsed = _parse_json_object(raw)
                 latency_ms = max(1, int((time.perf_counter() - start) * 1000))
                 return ProviderCompletionResult(
                     content=raw,
+                    parsed=parsed,
                     model_version=self._settings.llm_model or "configured-llm",
-                    used_fallback=False,
                     latency_ms=latency_ms,
                     attempts=attempt,
                 )
-            except (httpx.HTTPError, TimeoutError, ValueError, RuntimeError) as exc:
+            except CaseProviderError as exc:
                 last_error = exc
-                if attempt < max_attempts:
-                    time.sleep(min(0.05 * attempt, 0.2))
+                if not exc.retryable or attempt >= max_attempts:
+                    raise
+            except (httpx.TimeoutException, TimeoutError) as exc:
+                last_error = CaseProviderError(
+                    code="PROVIDER_TIMEOUT",
+                    detail="AI model provider request timed out.",
+                    status_code=504,
+                    retryable=True,
+                )
+                if attempt >= max_attempts:
+                    raise last_error from exc
+            except httpx.HTTPStatusError as exc:
+                status_code = exc.response.status_code
+                retryable = status_code == 429 or status_code >= 500
+                last_error = CaseProviderError(
+                    code="PROVIDER_UNAVAILABLE",
+                    detail=f"AI model provider returned HTTP {status_code}.",
+                    status_code=503,
+                    retryable=retryable,
+                )
+                if not retryable or attempt >= max_attempts:
+                    raise last_error from exc
+            except (httpx.HTTPError, RuntimeError, ValueError) as exc:
+                last_error = CaseProviderError(
+                    code="PROVIDER_UNAVAILABLE",
+                    detail="AI model provider call failed.",
+                    status_code=503,
+                    retryable=True,
+                )
+                if attempt >= max_attempts:
+                    raise last_error from exc
 
-        _ = last_error
-        fallback_data = fallback_factory()
-        latency_ms = max(1, int((time.perf_counter() - start) * 1000))
-        return ProviderCompletionResult(
-            content=json.dumps(fallback_data, ensure_ascii=False, default=str),
-            model_version="deterministic-fallback-v1",
-            used_fallback=True,
-            latency_ms=latency_ms,
-            attempts=max_attempts,
+            time.sleep(min(0.05 * attempt, 0.2))
+
+        raise last_error or CaseProviderError(
+            code="PROVIDER_UNAVAILABLE",
+            detail="AI model provider call failed after retries.",
+            status_code=503,
+            retryable=False,
         )
 
     def _call_configured_provider(self, system_prompt: str, payload_str: str) -> str:
@@ -108,7 +189,7 @@ class CaseProviderAdapter:
         model = self._settings.llm_model or "gemini-2.5-flash"
         timeout = self._settings.llm_timeout_seconds
 
-        if provider == "gemini":
+        if provider in {"gemini", "google_gemini"}:
             url = (
                 f"https://generativelanguage.googleapis.com/v1beta/models/"
                 f"{model}:generateContent?key={api_key}"
@@ -124,9 +205,17 @@ class CaseProviderAdapter:
             )
             resp.raise_for_status()
             data = resp.json()
-            return data["candidates"][0]["content"]["parts"][0]["text"]
+            try:
+                return str(data["candidates"][0]["content"]["parts"][0]["text"])
+            except (KeyError, IndexError, TypeError) as exc:
+                raise CaseProviderError(
+                    code="MALFORMED_MODEL_RESPONSE",
+                    detail="Gemini response payload did not contain candidate text.",
+                    status_code=502,
+                    retryable=False,
+                ) from exc
 
-        if provider == "openai":
+        if provider in {"openai", "openai_compatible"}:
             resp = httpx.post(
                 "https://api.openai.com/v1/chat/completions",
                 headers={"Authorization": f"Bearer {api_key}"},
@@ -142,6 +231,19 @@ class CaseProviderAdapter:
             )
             resp.raise_for_status()
             data = resp.json()
-            return data["choices"][0]["message"]["content"]
+            try:
+                return str(data["choices"][0]["message"]["content"])
+            except (KeyError, IndexError, TypeError) as exc:
+                raise CaseProviderError(
+                    code="MALFORMED_MODEL_RESPONSE",
+                    detail="OpenAI response payload did not contain completion content.",
+                    status_code=502,
+                    retryable=False,
+                ) from exc
 
-        raise ValueError(f"Unsupported LLM_PROVIDER: {provider}")
+        raise CaseProviderError(
+            code="UNSUPPORTED_PROVIDER",
+            detail=f"Unsupported LLM_PROVIDER: {provider}",
+            status_code=503,
+            retryable=False,
+        )

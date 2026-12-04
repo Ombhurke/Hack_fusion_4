@@ -2,17 +2,63 @@
 
 from __future__ import annotations
 
+import json
 import uuid
 
 from fastapi.testclient import TestClient
 
 from app.core.auth import AuthenticatedCitizen, get_current_citizen
 from app.core.config import Settings
+from app.features.ai_case.provider import CaseProviderAdapter
+from app.features.ai_case.runtime import get_case_orchestrator, reset_case_orchestrator
 from app.main import create_app
 
 
-def _make_client() -> TestClient:
-    app = create_app(Settings())
+class _EvidenceModelTransport:
+    def complete(self, system_prompt: str, user_payload: str, timeout_seconds: float) -> str:
+        payload = json.loads(user_payload)
+        mime = payload["mime_type"].lower()
+        chars = (
+            ["supporting_document_pdf"] if mime == "application/pdf" else ["road_surface_damage"]
+        )
+        low_res = (payload.get("width_px") or 1024) < 320 or (payload.get("height_px") or 768) < 240
+        conf = 0.56 if low_res else 0.78
+        return json.dumps(
+            {
+                "evidence_id": payload["evidence_id"],
+                "mime_type": mime,
+                "visible_observations": [
+                    {
+                        "label": "Attachment observation",
+                        "detail": "Observed road damage context from attachment.",
+                        "confidence": conf,
+                    }
+                ],
+                "issue_characteristics": chars,
+                "relevance_hint": (
+                    "Attachment aligns with reported civic issue, subject to officer review."
+                ),
+                "quality_feedback": "Image resolution is low; upload a clearer image."
+                if low_res
+                else None,
+                "confidence": conf,
+                "uncertainty_notes": ["AI summary is advisory only."],
+            }
+        )
+
+
+def _make_client(*, live_configured: bool = True) -> TestClient:
+    reset_case_orchestrator()
+    settings = Settings(
+        llm_provider="gemini" if live_configured else "",
+        llm_api_key="test-key" if live_configured else None,
+        _env_file=None,
+    )
+    app = create_app(settings)
+    if live_configured:
+        get_case_orchestrator(settings).provider = CaseProviderAdapter(
+            settings, transport=_EvidenceModelTransport()
+        )
     citizen = AuthenticatedCitizen(user_id=uuid.uuid4(), email="cit@example.com")
     app.dependency_overrides[get_current_citizen] = lambda: citizen
     return TestClient(app)
@@ -95,3 +141,17 @@ def test_b02_blocks_prompt_injection_in_evidence_description() -> None:
         },
     )
     assert resp.status_code == 400
+
+
+def test_b02_fails_cleanly_when_provider_unconfigured() -> None:
+    client = _make_client(live_configured=False)
+    resp = client.post(
+        "/api/v1/ai/case/evidence/analyse",
+        json={
+            "evidence_id": "ev-no-llm",
+            "mime_type": "image/jpeg",
+            "citizen_description": "Broken pipe on Station Road",
+        },
+    )
+    assert resp.status_code == 503
+    assert "PROVIDER_UNCONFIGURED" in resp.json()["detail"]

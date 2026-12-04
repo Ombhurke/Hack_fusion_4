@@ -314,6 +314,12 @@ export const AdminDashboardPage: React.FC = () => {
           href: '/admin',
           active: true,
         },
+        {
+          id: 'admin_ai_employees',
+          label: 'AI Employees',
+          href: '/admin/ai-employees',
+          active: false,
+        },
       ]}
       userLabel={adminEmail}
       showLanguageAndA11y={false}

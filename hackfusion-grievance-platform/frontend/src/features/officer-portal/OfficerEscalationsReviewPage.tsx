@@ -2,6 +2,7 @@ import React from 'react'
 import { AccessibilityProvider } from '../../accessibility/AccessibilityContext'
 import { WorkspaceShell } from '../../components/WorkspaceShell'
 import { LocaleProvider } from '../../i18n/LocaleContext'
+import { StaffTriageQueueSection } from '../department-ai/components/StaffTriageQueueSection'
 import { SlaEscalationPanel } from '../sla-escalation'
 import { SupervisorReviewQueue } from '../supervisor-review'
 import { getOfficerNavItems } from './officerNav'
@@ -19,6 +20,7 @@ const OfficerEscalationsReviewContent: React.FC = () => {
       showEmergencyCall={false}
     >
       <div className="space-y-6">
+        <StaffTriageQueueSection />
         <SlaEscalationPanel />
         <SupervisorReviewQueue />
       </div>

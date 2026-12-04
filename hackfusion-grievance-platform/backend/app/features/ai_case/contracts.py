@@ -70,8 +70,10 @@ class CaseEventOutcome(StrEnum):
     ERROR = "error"
 
 
-def classify_confidence_band(confidence: float) -> ConfidenceBand:
+def classify_confidence_band(confidence: float | None) -> ConfidenceBand:
     """Map a 0.0-1.0 confidence score into a qualitative band."""
+    if confidence is None:
+        return ConfidenceBand.LOW
     if confidence >= 0.85:
         return ConfidenceBand.HIGH
     if confidence >= HUMAN_REVIEW_CONFIDENCE_THRESHOLD:
@@ -79,9 +81,9 @@ def classify_confidence_band(confidence: float) -> ConfidenceBand:
     return ConfidenceBand.LOW
 
 
-def requires_human_review(confidence: float, is_sensitive: bool = False) -> bool:
+def requires_human_review(confidence: float | None, is_sensitive: bool = False) -> bool:
     """Determine whether an AI recommendation must be flagged for human review."""
-    return is_sensitive or confidence < HUMAN_REVIEW_CONFIDENCE_THRESHOLD
+    return is_sensitive or confidence is None or confidence < HUMAN_REVIEW_CONFIDENCE_THRESHOLD
 
 
 # ---------------------------------------------------------------------------
@@ -192,7 +194,7 @@ class TriageRecommendationResult(BaseModel):
     urgency_rationale: str = Field(..., min_length=1, max_length=600)
     missing_details: list[str] = Field(default_factory=list)
     service_guidelines: list[str] = Field(default_factory=list)
-    confidence: float = Field(..., ge=0.0, le=1.0)
+    confidence: float | None = Field(default=None, ge=0.0, le=1.0)
     confidence_band: ConfidenceBand
     catalogue_validated: bool = False
     requires_human_review: bool = True
@@ -297,7 +299,7 @@ class CaseMetricsEvent(BaseModel):
     occurred_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
     outcome: CaseEventOutcome
     trace_id: str = Field(..., min_length=1, max_length=128)
-    model_version: str = Field(default="deterministic-fallback-v1", max_length=100)
+    model_version: str = Field(default="gemini-2.5-flash", max_length=100)
     latency_ms: int = Field(..., ge=0)
     safe_dimensions: dict[str, str | int | float | bool] = Field(default_factory=dict)
 

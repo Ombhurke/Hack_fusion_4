@@ -47,7 +47,10 @@ export const TriageRecommendationPanel: React.FC<TriageRecommendationPanelProps>
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-2">
         <h3 className="text-sm font-semibold text-slate-900">{t('aiCase.triageHeading')}</h3>
         <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-medium text-slate-700">
-          {t('aiCase.confidenceLabel')}: {Math.round(recommendation.confidence * 100)}%
+          {t('aiCase.confidenceLabel')}:{' '}
+          {recommendation.confidence != null
+            ? `${Math.round(recommendation.confidence * 100)}%`
+            : 'Not provided'}
         </span>
       </div>
 

@@ -494,6 +494,17 @@ def create_manual_grievance(
             allow_unprovisioned_fallback=True,
         )
 
+        # Enqueue Phase 3 classification workflow run/job inside intake tx.
+        try:
+            conn.execute("SAVEPOINT sp_enqueue_classification")
+            conn.execute(
+                "SELECT app.enqueue_grievance_classification_job(%s, %s)",
+                (str(grievance_id), f"classify:{grievance_id}:v1"),
+            )
+            conn.execute("RELEASE SAVEPOINT sp_enqueue_classification")
+        except psycopg.errors.UndefinedFunction:
+            conn.execute("ROLLBACK TO SAVEPOINT sp_enqueue_classification")
+
     return GrievanceDetailResponse(
         id=grievance_id,
         tracking_ref=tracking_ref,
@@ -932,9 +943,7 @@ def get_citizen_map_layers(
             id="department_service_areas",
             available=len(department_service_areas) > 0,
             unavailable_reason=(
-                None
-                if len(department_service_areas) > 0
-                else "NO_VERIFIED_SERVICE_AREA_GEOMETRY"
+                None if len(department_service_areas) > 0 else "NO_VERIFIED_SERVICE_AREA_GEOMETRY"
             ),
             feature_count=len(department_service_areas),
         ),

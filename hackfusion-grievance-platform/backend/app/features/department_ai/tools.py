@@ -1,0 +1,803 @@
+"""Authorized Phase 2 read-only case tools and strict server-side gate.
+
+Ported from OpenMausBot / Ylar (`server/drivers/agents-mcp.ts` & `server/mcp-gate.ts`)
+under Apache License 2.0 (Copyright 2026 Milind Soni and OpenMausBot contributors):
+- Tools listed to the model are strictly filtered by the employee's published grants.
+- Every tool call re-checks actor identity, employee status, department, jurisdiction,
+  and tool grant before executing against RLS-enforced case services.
+- Tool outputs are capped and secret-redacted before returning to the model or logs.
+"""
+
+from __future__ import annotations
+
+import json
+import uuid
+from dataclasses import dataclass
+from typing import Any, Protocol
+
+from fastapi import HTTPException
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
+
+from app.core.auth import AuthenticatedCitizen
+from app.core.config import Settings
+from app.core.database import open_rls_transaction
+from app.features.ai_case.copilot_service import retrieve_officer_sops
+from app.features.ai_case.guardrails import redact_secrets
+from app.features.department_ai.model_client import ToolSchemaSpec
+from app.features.sla.service import get_grievance_sla_breakdown
+from app.schemas.citizen import status_to_label
+
+MAX_TOOL_RESULT_CHARS = 6000
+
+
+class GetGrievanceArgs(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    ref_or_id: str = Field(min_length=2, max_length=128)
+
+
+class SearchGrievancesArgs(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    status: str | None = Field(default=None, max_length=40)
+    priority: str | None = Field(default=None, max_length=20)
+    query_text: str | None = Field(default=None, max_length=120)
+    limit: int = Field(default=5, ge=1, le=10)
+
+
+class RetrieveSopArgs(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    topic: str | None = Field(default=None, max_length=120)
+
+
+class SummariseCaseArgs(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    ref_or_id: str = Field(min_length=2, max_length=128)
+
+
+class RetrieveKnowledgeArgs(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    query: str = Field(min_length=2, max_length=500)
+    top_k: int = Field(default=4, ge=1, le=8)
+
+
+class DetectRelatedArgs(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    ref_or_id: str = Field(min_length=2, max_length=128)
+    limit: int = Field(default=6, ge=1, le=12)
+
+
+class ProposeIncidentLinkArgs(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    source_grievance_id: uuid.UUID
+    target_grievance_id: uuid.UUID
+    incident_title: str | None = Field(default=None, max_length=200)
+    match_type: str = Field(default="multi_citizen_same_incident", max_length=64)
+    similarity_score: float | None = Field(default=None, ge=0.0, le=1.0)
+    explanation: str = Field(default="", max_length=500)
+
+
+class EvaluateSlaArgs(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    ref_or_id: str = Field(min_length=2, max_length=128)
+
+
+@dataclass(frozen=True)
+class Phase2ReadToolSpec:
+    tool_name: str
+    description: str
+    args_model: type[BaseModel]
+
+
+PHASE2_READ_TOOLS: dict[str, Phase2ReadToolSpec] = {
+    "case.get": Phase2ReadToolSpec(
+        tool_name="case.get",
+        description=(
+            "Retrieve current status, priority, category, department, jurisdiction, "
+            "SLA deadline, and recent status transitions for one authorized grievance "
+            "by tracking reference (e.g. GRV-...) or UUID."
+        ),
+        args_model=GetGrievanceArgs,
+    ),
+    "case.search": Phase2ReadToolSpec(
+        tool_name="case.search",
+        description=(
+            "Search grievances within this department and authorized jurisdictions by "
+            "optional status, priority, or keyword query."
+        ),
+        args_model=SearchGrievancesArgs,
+    ),
+    "copilot_retrieve_sop": Phase2ReadToolSpec(
+        tool_name="copilot_retrieve_sop",
+        description=("Retrieve official SOPs and category SLA guidelines for this department."),
+        args_model=RetrieveSopArgs,
+    ),
+    "copilot_summarise_case": Phase2ReadToolSpec(
+        tool_name="copilot_summarise_case",
+        description=(
+            "Return structured status progression and non-sensitive case summary for "
+            "one authorized grievance."
+        ),
+        args_model=SummariseCaseArgs,
+    ),
+    "evaluate_sla_followup": Phase2ReadToolSpec(
+        tool_name="evaluate_sla_followup",
+        description=(
+            "Compute authoritative SLA deadline, remaining hours, and SLA health for "
+            "an authorized grievance."
+        ),
+        args_model=EvaluateSlaArgs,
+    ),
+    "knowledge.retrieve": Phase2ReadToolSpec(
+        tool_name="knowledge.retrieve",
+        description=(
+            "Search versioned, ACL-filtered department knowledge and SOPs; returns source "
+            "citations or indicates when no reliable indexed source is available."
+        ),
+        args_model=RetrieveKnowledgeArgs,
+    ),
+    "detect_related_incidents": Phase2ReadToolSpec(
+        tool_name="detect_related_incidents",
+        description=(
+            "Search authorized server-side candidate grievances for related or duplicate "
+            "incidents using semantic, geo, time, and category signals without merging cases."
+        ),
+        args_model=DetectRelatedArgs,
+    ),
+    "incident.propose_link": Phase2ReadToolSpec(
+        tool_name="incident.propose_link",
+        description=(
+            "Create a PROPOSED incident link for human supervisor review while preserving "
+            "individual citizen references and SLA deadlines."
+        ),
+        args_model=ProposeIncidentLinkArgs,
+    ),
+}
+
+
+@dataclass(frozen=True)
+class PinnedToolExecutionContext:
+    actor_user_id: uuid.UUID
+    department_id: uuid.UUID
+    source_department_id: str
+    scope_mode: str
+    allowed_jurisdiction_ids: tuple[uuid.UUID, ...]
+    employee_status: str
+    granted_tools: dict[str, str]
+    tool_scope_patterns: dict[str, list[str]]
+
+
+@dataclass(frozen=True)
+class ToolGateOutcome:
+    allowed: bool
+    policy_outcome: str  # "SUCCEEDED" | "DENIED" | "ERROR"
+    safe_summary: str
+    result_payload: dict[str, Any]
+    grievance_id: uuid.UUID | None = None
+
+
+class DepartmentCaseDataReader(Protocol):
+    """Data access protocol for Phase 2 read-only tools (PostgreSQL RLS or isolated test store)."""
+
+    def get_scoped_grievance(
+        self, ctx: PinnedToolExecutionContext, ref_or_id: str
+    ) -> dict[str, Any] | None: ...
+
+    def search_scoped_grievances(
+        self,
+        ctx: PinnedToolExecutionContext,
+        *,
+        status_filter: str | None,
+        priority_filter: str | None,
+        query_text: str | None,
+        limit: int,
+    ) -> list[dict[str, Any]]: ...
+
+    def get_department_sops(
+        self, ctx: PinnedToolExecutionContext, topic: str | None
+    ) -> list[dict[str, Any]]: ...
+
+    def evaluate_scoped_sla(
+        self, ctx: PinnedToolExecutionContext, ref_or_id: str
+    ) -> dict[str, Any] | None: ...
+
+
+class PostgresDepartmentCaseDataReader:
+    """Authoritative PostgreSQL reader reusing open_rls_transaction and SLA service."""
+
+    def __init__(self, settings: Settings) -> None:
+        self._settings = settings
+
+    @staticmethod
+    def _effective_jurisdictions_clause(
+        ctx: PinnedToolExecutionContext,
+    ) -> tuple[str, list[Any]]:
+        if ctx.scope_mode == "selected_jurisdictions":
+            return "g.jurisdiction_id = ANY(%s)", [[str(j) for j in ctx.allowed_jurisdiction_ids]]
+        return "TRUE", []
+
+    def get_scoped_grievance(
+        self, ctx: PinnedToolExecutionContext, ref_or_id: str
+    ) -> dict[str, Any] | None:
+        cleaned = ref_or_id.strip()
+        try:
+            g_uuid = uuid.UUID(cleaned)
+            where_ref = "g.id = %s"
+            ref_param: Any = g_uuid
+        except ValueError:
+            where_ref = "UPPER(g.tracking_ref) = UPPER(%s)"
+            ref_param = cleaned
+
+        jur_sql, jur_params = self._effective_jurisdictions_clause(ctx)
+        with open_rls_transaction(ctx.actor_user_id, self._settings) as conn:
+            row = conn.execute(
+                f"""
+                SELECT
+                    g.id,
+                    g.tracking_ref,
+                    g.title,
+                    g.public_summary,
+                    g.status,
+                    g.priority,
+                    g.category_id,
+                    cm.category_name,
+                    d.department_name,
+                    j.name AS jurisdiction_name,
+                    g.jurisdiction_id,
+                    g.broad_locality,
+                    g.is_sensitive,
+                    g.sla_due_at,
+                    g.assigned_officer_id,
+                    g.created_at,
+                    g.updated_at
+                FROM app.grievances g
+                JOIN app.category_master cm ON cm.category_id = g.category_id
+                JOIN app.departments d ON d.id = g.department_id
+                LEFT JOIN app.jurisdictions j ON j.id = g.jurisdiction_id
+                WHERE {where_ref}
+                  AND g.department_id = %s
+                  AND {jur_sql}
+                LIMIT 1
+                """,
+                (ref_param, ctx.department_id, *jur_params),
+            ).fetchone()
+            if row is None:
+                return None
+
+            history_rows = conn.execute(
+                """
+                SELECT h.to_status, h.change_reason, h.created_at
+                FROM app.grievance_status_history h
+                WHERE h.grievance_id = %s
+                ORDER BY h.created_at DESC
+                LIMIT 5
+                """,
+                (row[0],),
+            ).fetchall()
+
+        return {
+            "grievance_id": str(row[0]),
+            "tracking_ref": row[1],
+            "title": row[2],
+            "public_summary": row[3],
+            "canonical_status": row[4],
+            "status_label": status_to_label(str(row[4])),
+            "priority": row[5],
+            "category_id": row[6],
+            "category_name": row[7],
+            "department_name": row[8],
+            "jurisdiction_name": row[9],
+            "jurisdiction_id": str(row[10]) if row[10] else None,
+            "broad_locality": row[11],
+            "is_sensitive": bool(row[12]),
+            "sla_due_at": row[13].isoformat() if row[13] else None,
+            "assigned_to_caller": (row[14] == ctx.actor_user_id),
+            "created_at": row[15].isoformat() if row[15] else None,
+            "updated_at": row[16].isoformat() if row[16] else None,
+            "recent_status_events": [
+                {
+                    "status": h[0],
+                    "status_label": status_to_label(str(h[0])),
+                    "reason": h[1] or "",
+                    "occurred_at": h[2].isoformat() if h[2] else None,
+                }
+                for h in history_rows
+            ],
+        }
+
+    def search_scoped_grievances(
+        self,
+        ctx: PinnedToolExecutionContext,
+        *,
+        status_filter: str | None,
+        priority_filter: str | None,
+        query_text: str | None,
+        limit: int,
+    ) -> list[dict[str, Any]]:
+        jur_sql, jur_params = self._effective_jurisdictions_clause(ctx)
+        clauses = ["g.department_id = %s", jur_sql]
+        params: list[Any] = [ctx.department_id, *jur_params]
+
+        if status_filter:
+            clauses.append("UPPER(g.status) = UPPER(%s)")
+            params.append(status_filter.strip())
+        if priority_filter:
+            clauses.append("UPPER(g.priority) = UPPER(%s)")
+            params.append(priority_filter.strip())
+        if query_text:
+            like = f"%{query_text.strip()}%"
+            clauses.append(
+                "(g.tracking_ref ILIKE %s OR g.title ILIKE %s OR g.public_summary ILIKE %s)"
+            )
+            params.extend([like, like, like])
+
+        params.append(limit)
+        with open_rls_transaction(ctx.actor_user_id, self._settings) as conn:
+            rows = conn.execute(
+                f"""
+                SELECT g.id, g.tracking_ref, g.title, g.status, g.priority,
+                       j.name AS jurisdiction_name, g.sla_due_at, g.is_sensitive, g.updated_at
+                FROM app.grievances g
+                LEFT JOIN app.jurisdictions j ON j.id = g.jurisdiction_id
+                WHERE {" AND ".join(clauses)}
+                ORDER BY g.updated_at DESC
+                LIMIT %s
+                """,
+                params,
+            ).fetchall()
+
+        return [
+            {
+                "grievance_id": str(r[0]),
+                "tracking_ref": r[1],
+                "title": r[2],
+                "canonical_status": r[3],
+                "status_label": status_to_label(str(r[3])),
+                "priority": r[4],
+                "jurisdiction_name": r[5],
+                "sla_due_at": r[6].isoformat() if r[6] else None,
+                "is_sensitive": bool(r[7]),
+                "updated_at": r[8].isoformat() if r[8] else None,
+            }
+            for r in rows
+        ]
+
+    def get_department_sops(
+        self, ctx: PinnedToolExecutionContext, topic: str | None
+    ) -> list[dict[str, Any]]:
+        with open_rls_transaction(ctx.actor_user_id, self._settings) as conn:
+            cat_rows = conn.execute(
+                """
+                SELECT cm.category_id, cm.category_name, cm.subcategory, cm.sla_days,
+                       cm.default_priority, cm.sensitive, cm.auto_resolution_allowed
+                FROM app.category_master cm
+                WHERE cm.responsible_department_id = %s
+                ORDER BY cm.category_id ASC
+                LIMIT 20
+                """,
+                (ctx.department_id,),
+            ).fetchall()
+        sops = [dict(s) for s in retrieve_officer_sops(ctx.source_department_id)]
+        categories = [
+            {
+                "category_id": r[0],
+                "category_name": r[1],
+                "subcategory": r[2],
+                "sla_days": r[3],
+                "default_priority": r[4],
+                "sensitive": bool(r[5]),
+                "auto_resolution_allowed": bool(r[6]),
+            }
+            for r in cat_rows
+        ]
+        if topic:
+            q = topic.strip().lower()
+            filtered_sops = [
+                s
+                for s in sops
+                if q in s.get("title", "").lower() or q in s.get("guidance", "").lower()
+            ]
+            if filtered_sops:
+                sops = filtered_sops
+        return [{"department_sops": sops, "category_sla_policies": categories}]
+
+    def evaluate_scoped_sla(
+        self, ctx: PinnedToolExecutionContext, ref_or_id: str
+    ) -> dict[str, Any] | None:
+        grievance = self.get_scoped_grievance(ctx, ref_or_id)
+        if grievance is None:
+            return None
+        breakdown = get_grievance_sla_breakdown(
+            AuthenticatedCitizen(user_id=ctx.actor_user_id, email=None),
+            str(grievance["grievance_id"]),
+            self._settings,
+        )
+        return breakdown.model_dump(mode="json")
+
+
+def list_permitted_tool_schemas(ctx: PinnedToolExecutionContext) -> list[ToolSchemaSpec]:
+    """Filter registered Phase 2 read tools strictly by published employee allow grants."""
+    specs: list[ToolSchemaSpec] = []
+    for tool_name, mode in sorted(ctx.granted_tools.items()):
+        if mode != "allow":
+            continue
+        spec = PHASE2_READ_TOOLS.get(tool_name)
+        if spec is None:
+            continue
+        specs.append(
+            ToolSchemaSpec(
+                name=spec.tool_name,
+                description=spec.description,
+                parameters_schema=spec.args_model.model_json_schema(),
+            )
+        )
+    return specs
+
+
+def _cap_and_sanitize_payload(payload: dict[str, Any]) -> dict[str, Any]:
+    serialized = json.dumps(payload, ensure_ascii=False, default=str)
+    redacted = redact_secrets(serialized)
+    if len(redacted) <= MAX_TOOL_RESULT_CHARS:
+        return json.loads(redacted)
+    return {
+        "truncated": True,
+        "preview": redacted[:MAX_TOOL_RESULT_CHARS],
+    }
+
+
+class Phase2ToolExecutor:
+    """Server-side policy gate executing only granted read-only case, RAG, & incident tools."""
+
+    def __init__(
+        self,
+        reader: DepartmentCaseDataReader,
+        *,
+        knowledge_service: Any = None,
+        incident_service: Any = None,
+    ) -> None:
+        self._reader = reader
+        self._knowledge_service = knowledge_service
+        self._incident_service = incident_service
+
+    def _resolve_knowledge_service(self) -> Any:
+        if self._knowledge_service is not None:
+            return self._knowledge_service
+        settings = getattr(self._reader, "_settings", None)
+        if settings is not None:
+            from app.features.department_ai.knowledge_service import (
+                build_department_knowledge_service,
+            )
+
+            self._knowledge_service = build_department_knowledge_service(settings)
+        return self._knowledge_service
+
+    def _resolve_incident_service(self) -> Any:
+        if self._incident_service is not None:
+            return self._incident_service
+        settings = getattr(self._reader, "_settings", None)
+        if settings is not None:
+            from app.features.department_ai.incident_service import (
+                build_department_incident_service,
+            )
+
+            self._incident_service = build_department_incident_service(settings)
+        return self._incident_service
+
+    def execute_gated_call(
+        self,
+        ctx: PinnedToolExecutionContext,
+        tool_name: str,
+        raw_arguments: dict[str, Any],
+    ) -> ToolGateOutcome:
+        if ctx.employee_status != "active":
+            return ToolGateOutcome(
+                allowed=False,
+                policy_outcome="DENIED",
+                safe_summary=(
+                    f"Denied tool '{tool_name}': employee status is '{ctx.employee_status}'."
+                ),
+                result_payload={
+                    "allowed": False,
+                    "error_code": "EMPLOYEE_NOT_ACTIVE",
+                    "message": "Department AI employee is not active.",
+                },
+            )
+
+        spec = PHASE2_READ_TOOLS.get(tool_name)
+        if spec is None:
+            return ToolGateOutcome(
+                allowed=False,
+                policy_outcome="DENIED",
+                safe_summary=f"Denied unregistered or non-Phase-2 tool '{tool_name}'.",
+                result_payload={
+                    "allowed": False,
+                    "error_code": "TOOL_NOT_AVAILABLE",
+                    "message": f"Tool '{tool_name}' is unavailable in Phase 2 read-only mode.",
+                },
+            )
+
+        grant_mode = ctx.granted_tools.get(tool_name)
+        if grant_mode != "allow":
+            return ToolGateOutcome(
+                allowed=False,
+                policy_outcome="DENIED",
+                safe_summary=(
+                    f"Denied tool '{tool_name}': published grant is '{grant_mode or 'ungranted'}'."
+                ),
+                result_payload={
+                    "allowed": False,
+                    "error_code": "TOOL_GRANT_DENIED",
+                    "message": (
+                        f"Published employee configuration does not allow '{tool_name}' "
+                        f"(grant={grant_mode or 'none'})."
+                    ),
+                },
+            )
+
+        try:
+            validated_args = spec.args_model.model_validate(raw_arguments)
+        except ValidationError as exc:
+            return ToolGateOutcome(
+                allowed=False,
+                policy_outcome="ERROR",
+                safe_summary=f"Invalid arguments for '{tool_name}'.",
+                result_payload={
+                    "allowed": False,
+                    "error_code": "INVALID_TOOL_ARGUMENTS",
+                    "message": str(exc),
+                },
+            )
+
+        try:
+            if tool_name == "case.get":
+                args = validated_args  # type: ignore[assignment]
+                record = self._reader.get_scoped_grievance(ctx, args.ref_or_id)
+                if record is None:
+                    return ToolGateOutcome(
+                        allowed=False,
+                        policy_outcome="DENIED",
+                        safe_summary=(
+                            f"Denied/not found grievance '{args.ref_or_id}' "
+                            "outside department or jurisdiction scope."
+                        ),
+                        result_payload={
+                            "found": False,
+                            "allowed": False,
+                            "error_code": "OUT_OF_SCOPE_OR_NOT_FOUND",
+                            "message": (
+                                "Grievance not found within your department and "
+                                "published employee jurisdiction scope."
+                            ),
+                        },
+                    )
+                g_id = uuid.UUID(record["grievance_id"])
+                return ToolGateOutcome(
+                    allowed=True,
+                    policy_outcome="SUCCEEDED",
+                    safe_summary=(
+                        f"Retrieved {record['tracking_ref']} ({record['canonical_status']}, "
+                        f"priority {record['priority']})."
+                    ),
+                    result_payload=_cap_and_sanitize_payload({"found": True, "grievance": record}),
+                    grievance_id=g_id,
+                )
+
+            if tool_name == "case.search":
+                s_args = validated_args  # type: ignore[assignment]
+                items = self._reader.search_scoped_grievances(
+                    ctx,
+                    status_filter=s_args.status,
+                    priority_filter=s_args.priority,
+                    query_text=s_args.query_text,
+                    limit=s_args.limit,
+                )
+                return ToolGateOutcome(
+                    allowed=True,
+                    policy_outcome="SUCCEEDED",
+                    safe_summary=f"Matched {len(items)} scoped grievance(s).",
+                    result_payload=_cap_and_sanitize_payload({"count": len(items), "items": items}),
+                )
+
+            if tool_name == "copilot_retrieve_sop":
+                r_args = validated_args  # type: ignore[assignment]
+                sops = self._reader.get_department_sops(ctx, r_args.topic)
+                rag_result: dict[str, Any] | None = None
+                k_svc = self._resolve_knowledge_service()
+                if k_svc is not None:
+                    rag = k_svc.retrieve_for_department(
+                        ctx.actor_user_id,
+                        department_id=ctx.department_id,
+                        query=r_args.topic or f"{ctx.source_department_id} standard operating procedure",
+                        allowed_jurisdiction_ids=ctx.allowed_jurisdiction_ids,
+                        scope_mode=ctx.scope_mode,
+                        top_k=3,
+                    )
+                    rag_result = rag.model_dump(mode="json")
+                payload = {"guidance": sops}
+                if rag_result is not None:
+                    payload["knowledge_rag"] = rag_result
+                return ToolGateOutcome(
+                    allowed=True,
+                    policy_outcome="SUCCEEDED",
+                    safe_summary=f"Loaded SOP & SLA guidance for {ctx.source_department_id}.",
+                    result_payload=_cap_and_sanitize_payload(payload),
+                )
+
+            if tool_name == "knowledge.retrieve":
+                k_args = validated_args  # type: ignore[assignment]
+                k_svc = self._resolve_knowledge_service()
+                if k_svc is None:
+                    return ToolGateOutcome(
+                        allowed=False,
+                        policy_outcome="ERROR",
+                        safe_summary="Knowledge RAG service is unconfigured for this reader.",
+                        result_payload={"allowed": False, "error_code": "KNOWLEDGE_UNAVAILABLE"},
+                    )
+                res = k_svc.retrieve_for_department(
+                    ctx.actor_user_id,
+                    department_id=ctx.department_id,
+                    query=k_args.query,
+                    allowed_jurisdiction_ids=ctx.allowed_jurisdiction_ids,
+                    scope_mode=ctx.scope_mode,
+                    top_k=k_args.top_k,
+                )
+                return ToolGateOutcome(
+                    allowed=True,
+                    policy_outcome="SUCCEEDED",
+                    safe_summary=res.notice,
+                    result_payload=_cap_and_sanitize_payload(res.model_dump(mode="json")),
+                )
+
+            if tool_name == "detect_related_incidents":
+                d_args = validated_args  # type: ignore[assignment]
+                i_svc = self._resolve_incident_service()
+                if i_svc is None:
+                    return ToolGateOutcome(
+                        allowed=False,
+                        policy_outcome="ERROR",
+                        safe_summary="Related-incident service is unconfigured for this reader.",
+                        result_payload={"allowed": False, "error_code": "INCIDENT_SERVICE_UNAVAILABLE"},
+                    )
+                actor_obj = AuthenticatedCitizen(user_id=ctx.actor_user_id, email=None)
+                res = i_svc.find_related_incidents(
+                    actor_obj,
+                    grievance_ref_or_id=d_args.ref_or_id,
+                    limit=d_args.limit,
+                )
+                return ToolGateOutcome(
+                    allowed=True,
+                    policy_outcome="SUCCEEDED",
+                    safe_summary=(
+                        f"Evaluated {res.candidate_pool_size} server-side candidate(s); "
+                        f"found {len(res.suggestions)} suggested relationship(s)."
+                    ),
+                    result_payload=_cap_and_sanitize_payload(res.model_dump(mode="json")),
+                    grievance_id=res.source_grievance_id,
+                )
+
+            if tool_name == "incident.propose_link":
+                p_args = validated_args  # type: ignore[assignment]
+                i_svc = self._resolve_incident_service()
+                if i_svc is None:
+                    return ToolGateOutcome(
+                        allowed=False,
+                        policy_outcome="ERROR",
+                        safe_summary="Incident linking service is unconfigured.",
+                        result_payload={"allowed": False, "error_code": "INCIDENT_SERVICE_UNAVAILABLE"},
+                    )
+                actor_obj = AuthenticatedCitizen(user_id=ctx.actor_user_id, email=None)
+                from app.features.department_ai.knowledge_and_incident_schemas import (
+                    IncidentLinkProposalRequest,
+                )
+
+                link = i_svc.propose_link(
+                    actor_obj,
+                    IncidentLinkProposalRequest(
+                        source_grievance_id=p_args.source_grievance_id,
+                        target_grievance_id=p_args.target_grievance_id,
+                        incident_title=p_args.incident_title,
+                        match_type=p_args.match_type,
+                        similarity_score=p_args.similarity_score,
+                        explanation=p_args.explanation,
+                    ),
+                )
+                return ToolGateOutcome(
+                    allowed=True,
+                    policy_outcome="SUCCEEDED",
+                    safe_summary=(
+                        f"Proposed link {link.id} under {link.incident_ref} for human review."
+                    ),
+                    result_payload=_cap_and_sanitize_payload(link.model_dump(mode="json")),
+                    grievance_id=p_args.source_grievance_id,
+                )
+
+            if tool_name == "copilot_summarise_case":
+                c_args = validated_args  # type: ignore[assignment]
+                record = self._reader.get_scoped_grievance(ctx, c_args.ref_or_id)
+                if record is None:
+                    return ToolGateOutcome(
+                        allowed=False,
+                        policy_outcome="DENIED",
+                        safe_summary=(
+                            f"Denied/not found grievance '{c_args.ref_or_id}' "
+                            "outside department or jurisdiction scope."
+                        ),
+                        result_payload={
+                            "found": False,
+                            "allowed": False,
+                            "error_code": "OUT_OF_SCOPE_OR_NOT_FOUND",
+                            "message": "Grievance not found within authorized scope.",
+                        },
+                    )
+                g_id = uuid.UUID(record["grievance_id"])
+                summary_obj = {
+                    "grievance_id": record["grievance_id"],
+                    "tracking_ref": record["tracking_ref"],
+                    "canonical_status": record["canonical_status"],
+                    "status_label": record["status_label"],
+                    "priority": record["priority"],
+                    "category_name": record["category_name"],
+                    "jurisdiction_name": record["jurisdiction_name"],
+                    "recent_status_events": record["recent_status_events"],
+                    "public_summary": record["public_summary"],
+                }
+                return ToolGateOutcome(
+                    allowed=True,
+                    policy_outcome="SUCCEEDED",
+                    safe_summary=(
+                        f"Summarised {record['tracking_ref']} ({record['canonical_status']})."
+                    ),
+                    result_payload=_cap_and_sanitize_payload(summary_obj),
+                    grievance_id=g_id,
+                )
+
+            if tool_name == "evaluate_sla_followup":
+                e_args = validated_args  # type: ignore[assignment]
+                sla_data = self._reader.evaluate_scoped_sla(ctx, e_args.ref_or_id)
+                if sla_data is None:
+                    return ToolGateOutcome(
+                        allowed=False,
+                        policy_outcome="DENIED",
+                        safe_summary=f"Denied SLA check for '{e_args.ref_or_id}': outside scope.",
+                        result_payload={
+                            "found": False,
+                            "allowed": False,
+                            "error_code": "OUT_OF_SCOPE_OR_NOT_FOUND",
+                            "message": "Grievance not found within authorized scope.",
+                        },
+                    )
+                g_id = uuid.UUID(str(sla_data["grievance_id"]))
+                return ToolGateOutcome(
+                    allowed=True,
+                    policy_outcome="SUCCEEDED",
+                    safe_summary=(
+                        f"Evaluated SLA ({sla_data.get('sla_health', 'UNKNOWN')}, "
+                        f"remaining {sla_data.get('remaining_hours', '?')}h)."
+                    ),
+                    result_payload=_cap_and_sanitize_payload({"sla": sla_data}),
+                    grievance_id=g_id,
+                )
+        except HTTPException as exc:
+            return ToolGateOutcome(
+                allowed=False,
+                policy_outcome="DENIED" if exc.status_code == 403 else "ERROR",
+                safe_summary=f"Tool '{tool_name}' refused ({exc.status_code}).",
+                result_payload={
+                    "allowed": False,
+                    "error_code": "HTTP_ERROR",
+                    "message": str(exc.detail),
+                },
+            )
+
+        return ToolGateOutcome(
+            allowed=False,
+            policy_outcome="ERROR",
+            safe_summary=f"Unhandled tool '{tool_name}'.",
+            result_payload={"allowed": False, "error_code": "UNHANDLED_TOOL"},
+        )

@@ -68,11 +68,20 @@ from app.features.ai_case.supervisor_service import (
     build_supervisor_dashboard,
 )
 from app.features.ai_case.triage_service import (
+    CatalogueLoader,
     TriageRecommendRequest,
     recommend_triage_for_actor,
 )
+from app.features.department_ai.classification_repository import PostgresClassificationRepository
 
 router = APIRouter(prefix="/ai/case", tags=["AI Case Intelligence (Dev B)"])
+
+
+def get_triage_catalogue_loader(
+    settings: Settings = Depends(get_settings),
+) -> CatalogueLoader:
+    repo = PostgresClassificationRepository(settings)
+    return repo.load_catalogue
 
 
 @router.get("/runtime/health")
@@ -83,9 +92,9 @@ def get_case_runtime_health(
     orchestrator = get_case_orchestrator(settings)
     return {
         "domain": "case_operations",
-        "status": "ready",
+        "status": "ready" if orchestrator.provider.is_live_configured else "unconfigured",
         "live_llm_configured": orchestrator.provider.is_live_configured,
-        "provider": settings.llm_provider or "deterministic-fallback",
+        "provider": settings.llm_provider.strip() or None,
         "registered_tools_count": len(orchestrator.registry.list_tools()),
     }
 
@@ -181,14 +190,20 @@ def recommend_triage_endpoint(
     payload: TriageRecommendRequest,
     actor: AuthenticatedCitizen = Depends(get_current_citizen),
     settings: Settings = Depends(get_settings),
+    catalogue_loader: CatalogueLoader = Depends(get_triage_catalogue_loader),
 ) -> TriageRecommendationResult:
-    """Recommend catalogue-validated classification, department, and priority (B04)."""
+    """Recommend live DB-catalogue-validated classification, department, and priority (B04)."""
     orchestrator = get_case_orchestrator(settings)
     context = CaseExecutionContext(
         actor_user_id=str(actor.user_id),
         actor_scope=ActorScope.CITIZEN,
     )
-    return recommend_triage_for_actor(orchestrator, payload, context)
+    return recommend_triage_for_actor(
+        orchestrator,
+        payload,
+        context,
+        catalogue_loader=catalogue_loader,
+    )
 
 
 @router.post("/related-incidents/detect", response_model=RelatedIncidentDetectionResult)
@@ -198,6 +213,30 @@ def detect_related_incidents_endpoint(
     settings: Settings = Depends(get_settings),
 ) -> RelatedIncidentDetectionResult:
     """Detect potential duplicate or related incidents without merging records (B05)."""
+    if not payload.candidates:
+        from app.features.ai_case.contracts import RelatedIncidentSuggestion
+        from app.features.department_ai.incident_service import build_department_incident_service
+
+        server_res = build_department_incident_service(settings).find_related_incidents(
+            actor, grievance_ref_or_id=payload.source_grievance_id
+        )
+        return RelatedIncidentDetectionResult(
+            source_grievance_id=str(server_res.source_grievance_id),
+            suggestions=[
+                RelatedIncidentSuggestion(
+                    target_grievance_id=str(s.target_grievance_id),
+                    target_reference=s.target_tracking_ref,
+                    match_type=s.match_type,
+                    similarity_score=s.similarity_score,
+                    matched_signals=s.matched_signals,
+                    explanation=s.explanation,
+                )
+                for s in server_res.suggestions
+            ],
+            preserve_individual_references=True,
+            auto_merged=False,
+        )
+
     orchestrator = get_case_orchestrator(settings)
     context = CaseExecutionContext(
         actor_user_id=str(actor.user_id),

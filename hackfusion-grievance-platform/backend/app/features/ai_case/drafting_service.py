@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 import threading
 import uuid
 from typing import Any, Literal
@@ -19,6 +18,7 @@ from app.features.ai_case.contracts import (
     ExplicitSubmissionConfirmation,
     VoiceIntakeTranscript,
 )
+from app.features.ai_case.provider import CaseProviderError
 from app.features.ai_case.runtime import (
     ActorScope,
     CaseExecutionContext,
@@ -77,58 +77,32 @@ _DRAFT_STORE_LOCK = threading.Lock()
 _DRAFT_STORE: dict[str, CaseGrievanceDraftDTO] = {}
 
 
-def _infer_draft_fields(
-    msg: str, evidence_summaries: list[EvidenceAnalysisResult]
-) -> dict[str, Any]:
-    lower = msg.lower()
-    if any(k in lower for k in ("water", "pipe", "leak", "tap", "पानी", "पाणी")):
-        cat, sub, dept, prio = "CAT-WATER-01", "Pipeline Leakage", "DEPT-WATER", "HIGH"
-        title = "Water supply or pipeline leakage issue"
-    elif any(k in lower for k in ("sewage", "drain", "gutter", "नाली", "गटार")):
-        cat, sub, dept, prio = "CAT-SANITATION-01", "Drainage Overflow", "DEPT-SANITATION", "HIGH"
-        title = "Drainage or sewage overflow complaint"
-    elif any(k in lower for k in ("light", "lamp", "dark", "बिजली", "दिवा")):
-        cat, sub, dept, prio = "CAT-LIGHT-01", "Streetlight Outage", "DEPT-ELECTRICAL", "MEDIUM"
-        title = "Street lighting outage complaint"
-    elif any(k in lower for k in ("pothole", "road", "crater", "सड़क", "खड्डा", "रस्ता")):
-        cat, sub, dept, prio = "CAT-ROADS-01", "Road Surface Damage", "DEPT-ROADS", "HIGH"
-        title = "Road damage or pothole complaint"
-    else:
-        cat, sub, dept, prio = "CAT-GENERAL-01", "Civic Service Request", "DEPT-GENERAL", "MEDIUM"
-        title = "Civic grievance draft"
-
-    for ev in evidence_summaries:
-        if "electrical_hazard" in ev.issue_characteristics:
-            prio = "CRITICAL"
-            break
-
-    return {
-        "title": title,
-        "description": msg.strip(),
-        "suggested_category_id": cat,
-        "suggested_subcategory": sub,
-        "suggested_department_code": dept,
-        "suggested_priority": prio,
-    }
-
-
 def _handle_voice_transcribe(
     inp: BaseModel,
     _context: CaseExecutionContext,
     orchestrator: CaseIntelligenceOrchestrator,
 ) -> VoiceIntakeTranscript:
     req = VoiceTranscribeRequest.model_validate(inp)
-    provider_name = orchestrator.settings.speech_provider.strip() or "deterministic-voice-fallback"
     transcript = (
         req.fallback_transcript_hint.strip()
         if req.fallback_transcript_hint and req.fallback_transcript_hint.strip()
-        else f"[Voice recording {req.audio_filename} received in {req.language_code}]"
+        else ""
     )
-    return VoiceIntakeTranscript(
-        language_code=req.language_code,
-        transcript_text=transcript,
-        provider=provider_name,
-        confidence=0.82 if req.fallback_transcript_hint else 0.65,
+    if transcript:
+        provider_name = orchestrator.settings.speech_provider.strip() or "client_transcript_hint"
+        return VoiceIntakeTranscript(
+            language_code=req.language_code,
+            transcript_text=transcript,
+            provider=provider_name,
+            confidence=0.82,
+        )
+    raise CaseProviderError(
+        code="PROVIDER_UNCONFIGURED",
+        detail=(
+            "No live speech-to-text provider is configured and no client transcript was supplied."
+        ),
+        status_code=503,
+        retryable=False,
     )
 
 
@@ -140,9 +114,6 @@ def _handle_prepare_draft(
     req = PrepareDraftRequest.model_validate(inp)
     _, system_prompt = CasePromptRegistry.get("grievance_drafting")
 
-    def _fallback() -> dict[str, Any]:
-        return _infer_draft_fields(req.citizen_message, req.evidence_summaries)
-
     completion = orchestrator.provider.complete_json(
         system_prompt=system_prompt,
         user_payload={
@@ -152,9 +123,17 @@ def _handle_prepare_draft(
                 tag for ev in req.evidence_summaries for tag in ev.issue_characteristics
             ],
         },
-        fallback_factory=_fallback,
     )
-    parsed = json.loads(completion.content)
+    parsed = dict(completion.parsed)
+    title_raw = parsed.get("title")
+    desc_raw = parsed.get("description")
+    if not isinstance(title_raw, str) or not title_raw.strip():
+        raise CaseProviderError(
+            code="MALFORMED_MODEL_RESPONSE",
+            detail="Model draft output did not provide a valid title.",
+            status_code=502,
+            retryable=False,
+        )
     loc = req.location or DraftLocationConfirmation()
     missing_prompts: list[str] = []
     if not loc.address_text and loc.latitude is None:
@@ -168,8 +147,12 @@ def _handle_prepare_draft(
         draft_id=draft_id,
         citizen_user_id=context.actor_user_id,
         language_code=req.language_code,
-        title=parsed.get("title", "Civic grievance draft")[:200],
-        description=parsed.get("description", req.citizen_message)[:5000],
+        title=title_raw.strip()[:200],
+        description=(
+            desc_raw.strip()
+            if isinstance(desc_raw, str) and desc_raw.strip()
+            else req.citizen_message
+        )[:5000],
         suggested_category_id=parsed.get("suggested_category_id"),
         suggested_subcategory=parsed.get("suggested_subcategory"),
         suggested_department_code=parsed.get("suggested_department_code"),

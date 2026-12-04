@@ -9,6 +9,9 @@ import {
 } from '../ai-case'
 import { AssignmentControlPanel } from '../assignments'
 import { fetchDepartmentStaff } from '../assignments/api'
+import { CaseApprovalsAndDelegationPanel } from '../department-ai/components/CaseApprovalsAndDelegationPanel'
+import { RelatedIncidentsReviewPanel } from '../department-ai/components/RelatedIncidentsReviewPanel'
+import { TriageRoutingReviewCard } from '../department-ai/components/TriageRoutingReviewCard'
 import { fetchOperationalTimeline } from '../event-replay/api'
 import { OperationalReplayStudio } from '../event-replay/OperationalReplayStudio'
 import type { OperationalReplayResponse } from '../event-replay/types'
@@ -262,6 +265,14 @@ export const OfficerCaseWorkspace: React.FC<OfficerCaseWorkspaceProps> = ({
             officerOptions={staffOptions}
             onReassigned={() => onCaseUpdated?.()}
           />
+          <TriageRoutingReviewCard
+            grievanceRefOrId={item.tracking_ref}
+            onRoutingUpdated={() => onCaseUpdated?.()}
+          />
+          <CaseApprovalsAndDelegationPanel
+            grievanceRefOrId={item.tracking_ref}
+            onActionExecuted={() => onCaseUpdated?.()}
+          />
         </div>
       )}
 
@@ -384,6 +395,12 @@ export const OfficerCaseWorkspace: React.FC<OfficerCaseWorkspaceProps> = ({
             </button>
           </div>
           <OfficerCopilotPanel brief={copilotBrief} isLoading={copilotBusy} />
+
+          <RelatedIncidentsReviewPanel
+            initialGrievanceRef={item.tracking_ref}
+            grievanceId={item.id}
+            departmentId={item.department_id}
+          />
 
           <OperationalReplayStudio timeline={replayTimeline} />
         </div>
