@@ -548,7 +548,12 @@ def build_default_tool_specs(
         ),
         "personal_grievance_lookup": ToolSpec(
             name="personal_grievance_lookup",
-            description="Read-only lookup of signed-in citizen's own grievances (A03).",
+            description=(
+                "Read-only lookup of signed-in citizen's own grievances (A03). "
+                "Supports lookup_mode ('summary_counts' for totals/how-many questions, "
+                "'list_recent', 'latest', 'by_reference', 'filtered') and "
+                "status_filter ('all', 'under_review', 'in_progress', 'resolved', 'closed')."
+            ),
             input_schema=PersonalGrievanceLookupInput,
             requires_auth=True,
             read_only=True,

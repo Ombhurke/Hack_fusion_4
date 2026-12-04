@@ -155,7 +155,9 @@ def build_system_prompt(preferred_language: SupportedLocale) -> str:
         "you to guide/highlight something on screen, call 'consult_navigation_agent' with their "
         "goal so the UI Navigation Sub-Agent can locate and highlight the exact element. "
         "Use 'personal_grievance_lookup' when a signed-in citizen asks about their submitted "
-        "grievances, counts, or tracking IDs, and use 'lookup_grievance_categories' to fetch "
+        "grievances, counts, or tracking IDs (for 'how many' / count questions, pass "
+        '{"lookup_mode": "summary_counts", "status_filter": "all"}), and use '
+        "'lookup_grievance_categories' to fetch "
         "official Nanded LokSuno categories, departments, and target SLAs from the catalog. "
         "Never invent government rules or grievance statuses. "
         "Help citizens even when they express anger, frustration, or report corruption or "

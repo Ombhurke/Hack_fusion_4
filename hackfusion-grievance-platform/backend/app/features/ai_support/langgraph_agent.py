@@ -77,6 +77,25 @@ def _synthesize_grievance_draft(raw_text: str) -> PrefilledGrievanceDraft | None
     return synthesize_unified_grievance_draft(raw_text)
 
 
+def _is_count_question(text: str) -> bool:
+    """Detect whether the citizen is asking for a count/total rather than a detailed list."""
+    lower = text.strip().lower()
+    count_phrases = (
+        "how many",
+        "count of",
+        "total number",
+        "total grievance",
+        "total complaint",
+        "कितने",
+        "कितनी",
+        "किती",
+    )
+    list_overrides = ("list all", "show all", "show details", "list them")
+    return any(p in lower for p in count_phrases) and not any(
+        ov in lower for ov in list_overrides
+    )
+
+
 def _format_live_elements_prompt(obs: SafePageObservationPayload) -> str:
     """Format up to 60 live DOM elements, putting main-content actions first so none get lost."""
     main_els = [e for e in obs.elements if e.position_region != "sidebar"]
@@ -525,7 +544,20 @@ class SupportTurnLangGraphRunner:
         tool_summaries = state.get("tool_summaries", [])
         tool_outputs = state.get("tool_outputs", [])
 
-        final_reply = self._compose_reply(llm_response, tool_summaries, tool_outputs, locale)
+        compose_outputs = tool_outputs
+        if _is_count_question(payload.content) and tool_outputs:
+            compose_outputs = [
+                {**out, "lookup_mode": "summary_counts"}
+                if (
+                    "grievances" in out
+                    and "counts_by_status" in out
+                    and out.get("lookup_mode") != "by_reference"
+                )
+                else out
+                for out in tool_outputs
+            ]
+
+        final_reply = self._compose_reply(llm_response, tool_summaries, compose_outputs, locale)
         final_reply, leak_triggered = sanitize_assistant_reply(
             final_reply, locale=llm_response.language
         )
