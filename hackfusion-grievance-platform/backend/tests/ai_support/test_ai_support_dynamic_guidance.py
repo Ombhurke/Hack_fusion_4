@@ -665,3 +665,138 @@ def test_langgraph_two_step_receipt_workflow_persists_and_survives_async_load() 
     assert ob3.status_code == 200
     assert ob3.json()["guidance_state"]["status"] == "COMPLETED"
     assert ob3.json()["dynamic_guide_action"]["action"] == "complete"
+
+
+def test_unified_langgraph_agent_drafts_catalog_grounded_grievance_and_navigates() -> None:
+    """Unified LangGraph agent combines catalog lookup, interactive DOM highlight, and drafting."""
+    app = FastAPI()
+    app.include_router(ai_support_router, prefix="/api/v1")
+    settings = AiSupportSettings(_env_file=None, provider="fake", model="fake-a08")
+    repo = InMemorySupportSessionRepository()
+    sessions = SupportSessionManager(repo, settings)
+    telemetry = InMemoryTelemetryEmitter()
+    tools = SupportToolRegistry()
+
+    def unified_responder(req):
+        if "ALL APPLICATION PAGES:" in req.system_prompt:
+            return SupportLLMResponse(
+                intent="support.submission_guidance",
+                confidence_band="high",
+                reply="Click New Grievance in the sidebar to submit.",
+                language=req.preferred_language,
+                proposed_tool_calls=[
+                    ProposedToolCall(
+                        call_id="nav_hl",
+                        tool_name="highlight_element",
+                        arguments={
+                            "element_id": "citizen.nav.new_grievance",
+                            "explanation": "Click New Grievance to open your pre-filled form.",
+                            "expected_outcome": "Grievance submission form opens.",
+                        },
+                    )
+                ],
+            )
+        lower = req.user_message.lower()
+        if "lookup" in lower or "category" in lower:
+            return SupportLLMResponse(
+                intent="support.department_service_info",
+                confidence_band="high",
+                reply=(
+                    "Street Lighting & Electricity falls under the "
+                    "Electricity Distribution Department."
+                ),
+                language=req.preferred_language,
+                proposed_tool_calls=[
+                    ProposedToolCall(
+                        call_id="cat1",
+                        tool_name="lookup_grievance_categories",
+                        arguments={"query": "fallen electric pole"},
+                    )
+                ],
+                suggested_topic_ids=["departments_catalog"],
+            )
+        return SupportLLMResponse(
+            intent="support.submission_guidance",
+            confidence_band="high",
+            reply=(
+                "I am sorry about the fallen electric pole hazard. I have prepared a draft "
+                "and highlighted New Grievance so you can review and submit it right away."
+            ),
+            language=req.preferred_language,
+            proposed_tool_calls=[
+                ProposedToolCall(
+                    call_id="nav1",
+                    tool_name="consult_navigation_agent",
+                    arguments={"goal": "submit new grievance"},
+                )
+            ],
+            suggested_topic_ids=["submit_grievance"],
+        )
+
+    provider = FakeSupportProvider(unified_responder)
+    orch = CitizenSupportOrchestrator(
+        settings=settings,
+        session_manager=sessions,
+        memory_manager=BoundedMemoryManager(),
+        provider=provider,
+        tool_registry=tools,
+        telemetry=telemetry,
+        rate_limiter=SupportRateLimiter(max_requests=30, window_seconds=60),
+    )
+    app.dependency_overrides[get_optional_citizen] = lambda: None
+    app.dependency_overrides[get_support_session_repository] = lambda: repo
+    app.dependency_overrides[get_support_session_manager] = lambda: sessions
+    app.dependency_overrides[get_support_telemetry] = lambda: telemetry
+    app.dependency_overrides[get_support_tool_registry] = lambda: tools
+    app.dependency_overrides[get_support_provider] = lambda: provider
+    app.dependency_overrides[get_support_orchestrator] = lambda: orch
+
+    client = TestClient(app)
+    ses = client.post("/api/v1/ai/support/sessions", json={})
+    sid = ses.json()["session_id"]
+    hdrs = {"X-Support-Session-Token": ses.json()["anonymous_session_token"]}
+
+    # 1. Database/catalog lookup tool works inside LangGraph
+    cat_res = client.post(
+        f"/api/v1/ai/support/sessions/{sid}/messages",
+        json={"content": "Which category covers a fallen electric pole?"},
+        headers=hdrs,
+    )
+    assert cat_res.status_code == 200
+    cat_tools = [t["tool_name"] for t in cat_res.json()["tool_executions"]]
+    assert "lookup_grievance_categories" in cat_tools
+
+    # 2. Civic hardship report produces BOTH catalog-grounded grievance_draft AND live spotlight
+    obs = _sample_observation(route="/portal").model_dump(mode="json")
+    obs["elements"].append(
+        ObservedElementPayload(
+            element_id="citizen.nav.new_grievance",
+            label="New Grievance",
+            element_type="link",
+            position_region="sidebar",
+            purpose="Open the form to file a new grievance.",
+        ).model_dump(mode="json")
+    )
+    draft_res = client.post(
+        f"/api/v1/ai/support/sessions/{sid}/messages",
+        json={
+            "content": "An electric pole has fallen in my street near Biloli",
+            "page_observation": obs,
+        },
+        headers=hdrs,
+    )
+    assert draft_res.status_code == 200
+    body = draft_res.json()
+    draft = body["grievance_draft"]
+    assert draft is not None
+    assert draft["category_id"] == "C010"
+    assert draft["category_name"] == "Street Lighting and Electricity"
+    assert draft["department_name"] == "Electricity Distribution Department"
+    assert draft["taluka_hint"] == "Biloli"
+    assert len(draft["description"]) > 50
+    assert body["dynamic_guide_action"]["target_id"] == "citizen.nav.new_grievance"
+
+    # 3. Session fetch exposes persisted conversation_state cleanly
+    get_ses = client.get(f"/api/v1/ai/support/sessions/{sid}", headers=hdrs)
+    assert get_ses.status_code == 200
+    assert get_ses.json()["conversation_state"] is not None
