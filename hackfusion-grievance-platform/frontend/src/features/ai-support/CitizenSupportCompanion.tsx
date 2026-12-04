@@ -178,6 +178,11 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
     [pathname, search, locale],
   )
 
+  const resolveAuthToken = React.useCallback(async (): Promise<string | null> => {
+    if (authToken) return authToken
+    return getCurrentAccessToken().catch(() => null)
+  }, [authToken])
+
   // Restore session on mount so minimize/reopen & page navigation preserve conversation
   useEffect(() => {
     let cancelled = false
@@ -187,8 +192,19 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
     try {
       const saved = JSON.parse(raw) as { sessionId: string; anonToken?: string | null }
       if (!saved.sessionId) return
-      void resumeSupportSession(saved.sessionId, authToken, saved.anonToken)
-        .then((res) => {
+      void (async () => {
+        const effectiveToken = await resolveAuthToken()
+        // If user signed in after an earlier anonymous session, don't restore the stale anonymous session
+        if (saved.anonToken && effectiveToken) {
+          window.sessionStorage.removeItem(SESSION_STORAGE_KEY)
+          return
+        }
+        try {
+          const res = await resumeSupportSession(
+            saved.sessionId,
+            effectiveToken,
+            saved.anonToken,
+          )
           if (cancelled) return
           setSessionId(res.session_id)
           setAnonToken(saved.anonToken ?? null)
@@ -208,25 +224,28 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
               citations: m.citations,
             })),
           )
-        })
-        .catch(() => {
+        } catch {
           window.sessionStorage.removeItem(SESSION_STORAGE_KEY)
-        })
+        }
+      })()
     } catch {
       // Ignore malformed local storage
     }
     return () => {
       cancelled = true
     }
-  }, [authToken])
+  }, [resolveAuthToken])
 
   const ensureSession = async (
     forceNew = false,
-  ): Promise<{ sid: string; tok: string | null }> => {
-    if (sessionId && !forceNew) {
-      return { sid: sessionId, tok: anonToken }
+  ): Promise<{ sid: string; tok: string | null; token: string | null }> => {
+    const effectiveToken = await resolveAuthToken()
+    // Upgrade cleanly to an authenticated citizen session if user signed in after an anon session started
+    const upgradedFromAnon = Boolean(sessionId && anonToken && effectiveToken)
+    if (sessionId && !forceNew && !upgradedFromAnon) {
+      return { sid: sessionId, tok: anonToken, token: effectiveToken }
     }
-    const created = await createSupportSession(locale, authToken)
+    const created = await createSupportSession(locale, effectiveToken)
     const tok = created.anonymous_session_token ?? null
     setSessionId(created.session_id)
     setAnonToken(tok)
@@ -236,7 +255,7 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
         JSON.stringify({ sessionId: created.session_id, anonToken: tok }),
       )
     }
-    return { sid: created.session_id, tok }
+    return { sid: created.session_id, tok, token: effectiveToken }
   }
 
   const handleGuidanceControl = React.useCallback(
@@ -249,13 +268,14 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
         return
       }
       try {
-        const next = await controlGuidanceSession(sessionId, action, authToken, anonToken)
+        const effectiveToken = await resolveAuthToken()
+        const next = await controlGuidanceSession(sessionId, action, effectiveToken, anonToken)
         setGuidanceState(next)
       } catch {
         setGuidanceState(null)
       }
     },
-    [sessionId, authToken, anonToken],
+    [sessionId, resolveAuthToken, anonToken],
   )
 
   const activeHighlightedTargetRef = useRef<string | null>(null)
@@ -316,13 +336,16 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
           )
           window.setTimeout(() => {
             const obs = captureSafePageObservation()
-            void observeGuidanceProgress(
-              activeSid,
-              obs,
-              authToken,
-              activeTok,
-              `clicked:${targetId}`,
-            )
+            void resolveAuthToken()
+              .then((effectiveToken) =>
+                observeGuidanceProgress(
+                  activeSid,
+                  obs,
+                  effectiveToken,
+                  activeTok,
+                  `clicked:${targetId}`,
+                ),
+              )
               .then((res) => {
                 setGuidanceState(res.guidance_state)
                 if (res.dynamic_guide_action) {
@@ -362,7 +385,7 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
         },
       })
     },
-    [authToken, handleGuidanceControl, speakStepHint],
+    [resolveAuthToken, handleGuidanceControl, speakStepHint],
   )
 
   useEffect(() => {
@@ -526,13 +549,13 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
         hasLangGraphSeed || (existingAiDraft.title && existingAiDraft.description)
           ? Promise.resolve<string | null>(null)
           : ensureSession()
-              .then(({ sid, tok }) =>
+              .then(({ sid, tok, token: sessToken }) =>
                 sendSupportMessage(
                   sid,
                   `Draft a formal grievance for this civic issue: "${issueText}". Format strictly with **Title:** <specific title>, **Description:** <detailed 2-3 sentence formal complaint describing safety/impact and urgent action requested>, and **Suggested Department:** <department name>.`,
                   locale,
                   pageMeta.context,
-                  authToken,
+                  sessToken ?? token,
                   tok,
                   captureSafePageObservation(),
                 ),
@@ -853,7 +876,7 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
     setLoading(true)
 
     try {
-      const { sid, tok } = await ensureSession()
+      const { sid, tok, token } = await ensureSession()
       let activeSid = sid
       let activeTok = tok
       const liveObs = captureSafePageObservation()
@@ -864,7 +887,7 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
           trimmed,
           locale,
           pageMeta.context,
-          authToken,
+          token,
           tok,
           liveObs,
         )
@@ -879,7 +902,7 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
             trimmed,
             locale,
             pageMeta.context,
-            authToken,
+            fresh.token,
             fresh.tok,
             liveObs,
           )
@@ -959,7 +982,7 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
   const processVoiceBlob = async (blob: Blob) => {
     setLoading(true)
     try {
-      const { sid, tok } = await ensureSession()
+      const { sid, tok, token } = await ensureSession()
       let activeSid = sid
       let activeTok = tok
       const liveObs = captureSafePageObservation()
@@ -968,7 +991,7 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
         voiceRes = await sendVoiceTurn(
           sid,
           { audioBlob: blob, pageObservation: liveObs },
-          authToken,
+          token,
           tok,
         )
       } catch (err) {
@@ -980,7 +1003,7 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
           voiceRes = await sendVoiceTurn(
             fresh.sid,
             { audioBlob: blob, pageObservation: liveObs },
-            authToken,
+            fresh.token,
             fresh.tok,
           )
         } else {
@@ -1157,7 +1180,7 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
       return
     }
     try {
-      const { sid, tok } = await ensureSession()
+      const { sid, tok, token } = await ensureSession()
       const ticket = await requestHumanHandoff(
         {
           session_id: sid,
@@ -1165,7 +1188,7 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
           preferred_language: locale,
           idempotency_key: nextId(`handoff-${sid}`),
         },
-        authToken,
+        token,
         tok,
       )
       setActiveTicket(ticket)
@@ -1185,7 +1208,7 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
       return
     }
     try {
-      const { sid, tok } = await ensureSession()
+      const { sid, tok, token } = await ensureSession()
       const ticket = await requestCallback(
         {
           session_id: sid,
@@ -1195,7 +1218,7 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
           preferred_language: locale,
           idempotency_key: nextId(`callback-${sid}`),
         },
-        authToken,
+        token,
         tok,
       )
       setActiveTicket(ticket)
@@ -1207,7 +1230,8 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
   const handleCancelTicket = async () => {
     if (!activeTicket) return
     try {
-      const updated = await cancelHandoffTicket(activeTicket.ticket_id, authToken, anonToken)
+      const token = await resolveAuthToken()
+      const updated = await cancelHandoffTicket(activeTicket.ticket_id, token, anonToken)
       setActiveTicket(updated)
     } catch {
       setHandoffError('Unable to cancel ticket right now.')
@@ -1270,7 +1294,8 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
     const syncGuidance = () => {
       if (pendingClickSyncRef.current) return
       const obs = captureSafePageObservation()
-      void observeGuidanceProgress(sessionId, obs, authToken, anonToken)
+      void resolveAuthToken()
+        .then((token) => observeGuidanceProgress(sessionId, obs, token, anonToken))
         .then(handleObservationResult)
         .catch(() => {
           // Ignore transient observer sync failures
@@ -1285,7 +1310,8 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
         : null
     const stopObserver = observeLivePage((obs) => {
       if (pendingClickSyncRef.current) return
-      void observeGuidanceProgress(sessionId, obs, authToken, anonToken)
+      void resolveAuthToken()
+        .then((token) => observeGuidanceProgress(sessionId, obs, token, anonToken))
         .then(handleObservationResult)
         .catch(() => {
           // Ignore transient observer sync failures
@@ -1296,7 +1322,7 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
       if (replanPoll !== null) window.clearInterval(replanPoll)
       stopObserver()
     }
-  }, [sessionId, guidanceStatus, authToken, anonToken, pathname, search, speakStepHint])
+  }, [sessionId, guidanceStatus, resolveAuthToken, anonToken, pathname, search, speakStepHint])
 
   return (
     <div

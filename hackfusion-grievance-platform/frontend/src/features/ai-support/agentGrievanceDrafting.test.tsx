@@ -505,16 +505,19 @@ describe('LokSuno Sahayak interactive grievance pre-filling', () => {
     })
 
     let supportMessageCalls = 0
+    const supportAuthHeaders: Array<string | null> = []
     vi.stubGlobal(
       'fetch',
       vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
         const url = String(input)
         const method = (init?.method ?? 'GET').toUpperCase()
         if (url.endsWith('/api/v1/ai/support/sessions')) {
+          const headers = new Headers(init?.headers)
+          supportAuthHeaders.push(headers.get('Authorization'))
           return new Response(
             JSON.stringify({
               session_id: '11111111-1111-1111-1111-111111111111',
-              owner_type: 'authenticated',
+              owner_type: 'citizen',
               preferred_language: 'en',
               expires_at: '2026-12-03T12:00:00Z',
               messages: [],
@@ -524,6 +527,8 @@ describe('LokSuno Sahayak interactive grievance pre-filling', () => {
         }
         if (url.endsWith('/messages')) {
           supportMessageCalls += 1
+          const headers = new Headers(init?.headers)
+          supportAuthHeaders.push(headers.get('Authorization'))
           return new Response(
             JSON.stringify({
               message_id: '33333333-3333-3333-3333-333333333333',
@@ -608,6 +613,10 @@ describe('LokSuno Sahayak interactive grievance pre-filling', () => {
       expect(screen.getByText(/Do you want to upload a photo\?/i)).toBeInTheDocument()
     })
     expect(supportMessageCalls).toBe(1)
+    expect(supportAuthHeaders).toEqual([
+      'Bearer mock-citizen-jwt',
+      'Bearer mock-citizen-jwt',
+    ])
 
     fireEvent.click(screen.getByRole('button', { name: 'No, fill form now' }))
     await waitFor(() => {
