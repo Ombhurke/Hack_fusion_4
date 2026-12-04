@@ -220,7 +220,7 @@ describe('LokSuno Phase 1 Citizen Portal End-to-End UI Flow', () => {
     fireEvent.change(screen.getByLabelText(/Full name/i), { target: { value: 'Rohan Kulkarni' } })
     fireEvent.click(screen.getByRole('button', { name: /Save & Continue to Dashboard/i }))
 
-    // 2. Dashboard with empty state and exactly 5 nav actions
+    // 2. Dashboard with empty state and primary citizen nav actions + user menu Profile/Sign Out
     await waitFor(() => {
       expect(screen.getByRole('heading', { name: /Welcome, Rohan Kulkarni/i })).toBeInTheDocument()
     })
@@ -230,9 +230,11 @@ describe('LokSuno Phase 1 Citizen Portal End-to-End UI Flow', () => {
       'Dashboard',
       'New Grievance',
       'My Grievances',
-      'Profile',
-      'Sign Out',
     ])
+    fireEvent.click(screen.getByRole('button', { name: 'User menu' }))
+    expect(screen.getByRole('menuitem', { name: 'Profile' })).toBeInTheDocument()
+    expect(screen.getByRole('menuitem', { name: 'Sign Out' })).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'User menu' }))
 
     // 3. Manual grievance form
     fireEvent.click(screen.getByRole('button', { name: /Raise a Grievance/i }))
@@ -274,6 +276,22 @@ describe('LokSuno Phase 1 Citizen Portal End-to-End UI Flow', () => {
     fireEvent.click(screen.getByRole('tab', { name: 'Submitted / Under Review' }))
     await waitFor(() => {
       expect(screen.getByText('LS-2026-A1B2C3D4')).toBeInTheDocument()
+    })
+
+    // 6. AI draft prefill matches CategoryMasterItem.category_name/category_id without runtime error
+    window.sessionStorage.setItem(
+      'loksuno_ai_prefill_grievance_v1',
+      JSON.stringify({
+        title: 'Leaking street pipeline near Ward 4',
+        description: 'Continuous water leakage reported along the main street feeder.',
+        category_hint: 'Water Supply',
+        locality: 'Shivaji Nagar',
+      }),
+    )
+    fireEvent.click(screen.getAllByRole('button', { name: 'New Grievance' })[0])
+    await waitFor(() => {
+      expect(screen.getByDisplayValue('Leaking street pipeline near Ward 4')).toBeInTheDocument()
+      expect((screen.getByLabelText(/Subcategory/i) as HTMLSelectElement).value).toBe('C003')
     })
   })
 })

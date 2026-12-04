@@ -464,7 +464,7 @@ const CitizenPortalContent: React.FC<PortalBridgeCallbacks> = ({
         <div
           role="status"
           aria-live="polite"
-          aria-label="Verifying sign-in"
+          aria-label={t('nav.verifyingSignIn')}
           className="min-h-screen flex items-center justify-center bg-[#f5f6f8] px-4"
         >
           <div className="w-full max-w-md border border-[#e5e5e5] bg-white p-7 shadow-sm space-y-5 animate-pulse">
@@ -474,7 +474,7 @@ const CitizenPortalContent: React.FC<PortalBridgeCallbacks> = ({
             <div className="h-10 w-full rounded bg-[#e5e5e5]" />
             <div className="h-10 w-full rounded bg-[#14213d]/20" />
           </div>
-          <span className="sr-only">Verifying sign-in</span>
+          <span className="sr-only">{t('nav.verifyingSignIn')}</span>
         </div>
       )
     }
@@ -505,7 +505,7 @@ const CitizenPortalContent: React.FC<PortalBridgeCallbacks> = ({
         <div
           role="status"
           aria-live="polite"
-          aria-label="Loading dashboard"
+          aria-label={t('nav.loadingDashboard')}
           className="space-y-6 animate-pulse"
         >
           <div className="rounded-xl border border-[#e5e5e5] bg-white p-6 shadow-xs space-y-3">
@@ -713,6 +713,7 @@ const CitizenPortalContent: React.FC<PortalBridgeCallbacks> = ({
           <ProfileScreen
             profile={profile}
             isFirstTimeSetup={false}
+            onBack={() => navigateTo('dashboard')}
             onSaved={(updated) => {
               setProfile(updated)
               applyProfilePreference(updated.preferred_language)
@@ -720,22 +721,6 @@ const CitizenPortalContent: React.FC<PortalBridgeCallbacks> = ({
           />
         )
     }
-  }
-
-  if (route === 'profile') {
-    return (
-      <main id="main-content" className="min-h-screen bg-[#f5f5f5] px-4 py-8 sm:px-8 lg:px-12">
-        <ProfileScreen
-          profile={profile}
-          isFirstTimeSetup={false}
-          onBack={() => navigateTo('dashboard')}
-          onSaved={(updated) => {
-            setProfile(updated)
-            applyProfilePreference(updated.preferred_language)
-          }}
-        />
-      </main>
-    )
   }
 
   return (

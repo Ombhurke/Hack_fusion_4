@@ -55,6 +55,7 @@ export const OfficerCaseWorkspace: React.FC<OfficerCaseWorkspaceProps> = ({
   const [audience, setAudience] = useState<DisclosureAudience>('PUBLIC')
   const [projection, setProjection] = useState<AnonymisedGrievanceProjection | null>(null)
   const [attachmentIdInput, setAttachmentIdInput] = useState('')
+  const [derivativeFile, setDerivativeFile] = useState<File | null>(null)
   const [derivativeRes, setDerivativeRes] = useState<EvidenceValidationResponse | null>(null)
   const [showRedactor, setShowRedactor] = useState(false)
 
@@ -71,7 +72,7 @@ export const OfficerCaseWorkspace: React.FC<OfficerCaseWorkspaceProps> = ({
         setStaffOptions(
           res.staff.map((s) => ({
             userId: s.user_id,
-            label: s.display_name || s.staff_ref || s.role,
+            label: s.display_name || s.role,
           })),
         )
       })
@@ -158,14 +159,22 @@ export const OfficerCaseWorkspace: React.FC<OfficerCaseWorkspaceProps> = ({
   }
 
   const handleValidateSampleDerivative = async () => {
-    if (!attachmentIdInput.trim()) return
+    if (!derivativeFile) return
     try {
+      const contentBase64 = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader()
+        reader.onload = () => {
+          const raw = typeof reader.result === 'string' ? reader.result : ''
+          resolve(raw.includes(',') ? raw.split(',')[1] : raw)
+        }
+        reader.onerror = () => reject(new Error('Failed to read selected file'))
+        reader.readAsDataURL(derivativeFile)
+      })
       const res = await validateAndDeriveEvidence({
-        attachment_id: attachmentIdInput.trim(),
-        mime_type: 'image/jpeg',
-        width_px: 1280,
-        height_px: 960,
-        size_bytes: 245000,
+        attachment_id: attachmentIdInput.trim() || null,
+        filename: derivativeFile.name,
+        declared_mime_type: derivativeFile.type || 'image/jpeg',
+        content_base64: contentBase64,
       })
       setDerivativeRes(res)
     } catch {
@@ -290,13 +299,13 @@ export const OfficerCaseWorkspace: React.FC<OfficerCaseWorkspaceProps> = ({
               </div>
             )}
             <div className="max-h-56 space-y-2 overflow-y-auto rounded border border-slate-100 bg-slate-50 p-3 text-xs">
-              {!messagesPage || messagesPage.messages.length === 0 ? (
+              {!messagesPage || messagesPage.items.length === 0 ? (
                 <p className="text-[var(--ls-muted)]">No messages recorded on this thread yet.</p>
               ) : (
-                messagesPage.messages.map((msg) => (
+                messagesPage.items.map((msg) => (
                   <div key={msg.id} className="rounded border border-slate-200 bg-white p-2.5">
                     <div className="flex justify-between text-[11px] font-semibold text-slate-600">
-                      <span>{msg.sender_role_label || msg.sender_role}</span>
+                      <span>{msg.sender_label || msg.sender_type}</span>
                       <span>{formatDateTime(msg.created_at)}</span>
                     </div>
                     <p className="mt-1 text-slate-800">{msg.message_body}</p>
@@ -336,7 +345,7 @@ export const OfficerCaseWorkspace: React.FC<OfficerCaseWorkspaceProps> = ({
               <h3 className="text-sm font-semibold text-[var(--ls-ink)]">
                 Evidence Derivatives (C2) &amp; Visual Redaction (P5)
               </h3>
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 <input
                   type="text"
                   value={attachmentIdInput}
@@ -344,10 +353,18 @@ export const OfficerCaseWorkspace: React.FC<OfficerCaseWorkspaceProps> = ({
                   placeholder="Attachment UUID..."
                   className="rounded border border-slate-300 bg-white px-2.5 py-1 text-xs"
                 />
+                <input
+                  type="file"
+                  accept="image/jpeg,image/png,image/webp"
+                  aria-label="Select image file for derivative generation"
+                  onChange={(e) => setDerivativeFile(e.target.files?.[0] ?? null)}
+                  className="text-xs text-slate-700"
+                />
                 <button
                   type="button"
+                  disabled={!derivativeFile}
                   onClick={() => void handleValidateSampleDerivative()}
-                  className="rounded bg-slate-800 px-3 py-1 text-xs font-semibold text-white"
+                  className="rounded bg-slate-800 px-3 py-1 text-xs font-semibold text-white disabled:opacity-50"
                 >
                   Generate Safe Derivatives
                 </button>

@@ -49,12 +49,22 @@ export interface SupportMessageRecord {
   created_at: string
 }
 
+export interface SupportSessionState {
+  active_intent?: string | null
+  clarification_pending?: boolean
+  clarification_attempts?: number
+  preferred_language?: SupportedLocale
+  active_grievance_ref?: string | null
+  guidance_state?: GuidanceSessionState | null
+}
+
 export interface SupportSessionResponse {
   session_id: string
   owner_type: 'authenticated' | 'anonymous'
   preferred_language: SupportedLocale
   anonymous_session_token?: string | null
   expires_at: string
+  conversation_state?: SupportSessionState | null
   messages: SupportMessageRecord[]
 }
 

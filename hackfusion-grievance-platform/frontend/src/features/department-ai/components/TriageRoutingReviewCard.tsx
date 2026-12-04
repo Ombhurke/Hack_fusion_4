@@ -53,8 +53,9 @@ export const TriageRoutingReviewCard: React.FC<TriageRoutingReviewCardProps> = (
   const syncFormFromDetail = useCallback((next: StaffTriageDetailResponse) => {
     const run = next.triage_run
     if (!run) {
-      if (next.catalogue.categories.length > 0) {
-        setSelectedCategoryId((prev) => prev || next.catalogue.categories[0].category_id)
+      const cats = next.catalogue?.categories ?? []
+      if (cats.length > 0) {
+        setSelectedCategoryId((prev) => prev || cats[0].category_id)
       }
       return
     }
@@ -103,7 +104,7 @@ export const TriageRoutingReviewCard: React.FC<TriageRoutingReviewCardProps> = (
   }, [grievanceRefOrId, syncFormFromDetail])
 
   const selectedCategory = useMemo(
-    () => detail?.catalogue.categories.find((c) => c.category_id === selectedCategoryId) ?? null,
+    () => detail?.catalogue?.categories?.find((c) => c.category_id === selectedCategoryId) ?? null,
     [detail, selectedCategoryId],
   )
 

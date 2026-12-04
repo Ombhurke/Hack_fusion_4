@@ -1,6 +1,9 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { AccessibilityProvider } from '../accessibility/AccessibilityContext'
+import { CitizenAuthPanel } from '../components/CitizenAuthPanel'
 import { CitizenPortal } from '../features/citizen-portal/CitizenPortal'
+import { LocaleProvider } from './LocaleContext'
 import { setAuthClientForTests } from '../services/authService'
 import {
   clearGoogleTranslation,
@@ -52,12 +55,23 @@ describe('LokSuno LS-201 Multilingual Citizen Experience', () => {
     window.localStorage.clear()
     document.cookie = 'googtrans=; path=/; max-age=0'
     document.documentElement.lang = 'en'
+    window.history.replaceState({}, '', '/')
     vi.restoreAllMocks()
   })
 
   it('switches login page seamlessly between English, Hindi, Marathi, and additional Indian languages', async () => {
     setAuthClientForTests(createSignedOutAuthMock())
-    render(<CitizenPortal />)
+    render(
+      <AccessibilityProvider>
+        <LocaleProvider>
+          <CitizenAuthPanel
+            isVerifyingCallback={false}
+            callbackError={null}
+            onClearAuthFeedback={vi.fn()}
+          />
+        </LocaleProvider>
+      </AccessibilityProvider>,
+    )
 
     await waitFor(() => {
       expect(screen.getByRole('button', { name: 'Send Login Link' })).toBeInTheDocument()
@@ -298,7 +312,8 @@ describe('LokSuno LS-201 Multilingual Citizen Experience', () => {
     expect(serverProfile.preferred_language).toBe('hi')
 
     // Check Profile screen renders in Hindi cleanly
-    fireEvent.click(screen.getByRole('button', { name: 'प्रोफ़ाइल' }))
+    fireEvent.click(screen.getByRole('button', { name: 'उपयोगकर्ता मेनू' }))
+    fireEvent.click(screen.getByRole('menuitem', { name: 'प्रोफ़ाइल' }))
     await waitFor(() => {
       expect(screen.getByRole('heading', { name: 'नागरिक प्रोफ़ाइल' })).toBeInTheDocument()
     })
@@ -346,10 +361,12 @@ describe('LokSuno LS-201 Multilingual Citizen Experience', () => {
     await waitFor(() => {
       expect(document.documentElement.lang).toBe('hi')
       expect(screen.getByRole('heading', { name: 'नागरिक प्रोफ़ाइल' })).toBeInTheDocument()
+      expect(serverProfile.preferred_language).toBe('hi')
     })
 
     // 5. Simulate browser refresh & re-login -> restores saved Hindi preference from Supabase profile
     unmount()
+    window.history.replaceState({}, '', '/portal')
     render(<CitizenPortal />)
     await waitFor(() => {
       expect(screen.getByRole('heading', { name: 'स्वागत है, Meera Deshmukh' })).toBeInTheDocument()

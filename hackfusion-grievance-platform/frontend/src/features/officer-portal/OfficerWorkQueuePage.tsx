@@ -244,7 +244,7 @@ export const OfficerWorkQueueContent: React.FC<OfficerWorkQueueContentProps> = (
           setBulkOfficers(
             res.staff.map((s) => ({
               userId: s.user_id,
-              label: s.display_name || s.staff_ref || s.role,
+              label: s.display_name || s.role,
             })),
           )
         })

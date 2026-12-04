@@ -95,7 +95,7 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
             className="inline-flex shrink-0 items-center gap-2 rounded-md border border-[#e5e5e5] bg-white px-4 py-2 text-sm font-medium text-[#14213d] shadow-2xs transition hover:border-[#fca311] hover:bg-[#fffbeb]"
           >
             <span aria-hidden="true">&larr;</span>
-            <span>Back to Dashboard</span>
+            <span>{t('common.backToDashboard')}</span>
           </button>
         ) : null}
       </div>

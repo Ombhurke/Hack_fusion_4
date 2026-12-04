@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useId, useState } from 'react'
+import React, { useCallback, useEffect, useId, useRef, useState } from 'react'
 import { useAutoRefresh } from '../hooks/useAutoRefresh'
 import { useLocale } from '../i18n/localeContextState'
 import {
@@ -53,6 +53,10 @@ export const GrievanceCommunicationThread: React.FC<GrievanceCommunicationThread
   const kindSelectId = useId()
 
   const [messages, setMessages] = useState<GrievanceMessageItem[]>(() => initialPage?.items ?? [])
+  const messagesLengthRef = useRef<number>(initialPage?.items.length ?? 0)
+  useEffect(() => {
+    messagesLengthRef.current = messages.length
+  }, [messages.length])
   const [totalCount, setTotalCount] = useState<number>(() => initialPage?.total_count ?? 0)
   const [unreadCount, setUnreadCount] = useState<number>(
     () => initialPage?.unread_for_citizen_count ?? 0,
@@ -80,7 +84,8 @@ export const GrievanceCommunicationThread: React.FC<GrievanceCommunicationThread
       }
 
       try {
-        const limit = !append && silent ? Math.max(PAGE_SIZE, messages.length) : PAGE_SIZE
+        const limit =
+          !append && silent ? Math.max(PAGE_SIZE, messagesLengthRef.current) : PAGE_SIZE
         const page = await fetchGrievanceMessages(grievanceRefOrId, {
           limit,
           offset,
@@ -109,7 +114,7 @@ export const GrievanceCommunicationThread: React.FC<GrievanceCommunicationThread
         }
       }
     },
-    [grievanceRefOrId, messages.length, t],
+    [grievanceRefOrId, t],
   )
 
   useEffect(() => {

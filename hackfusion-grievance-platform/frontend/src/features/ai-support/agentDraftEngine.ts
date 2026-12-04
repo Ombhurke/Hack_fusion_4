@@ -380,7 +380,7 @@ export async function generateStructuredDraftText(params: {
         citizen_message: cleanedIssue,
         location: params.addressHint
           ? { broad_locality: params.addressHint, citizen_confirmed: true }
-          : null,
+          : undefined,
       })
       const prepTitle = prepared.title?.trim() ?? ''
       const prepDesc = prepared.description?.trim() ?? ''

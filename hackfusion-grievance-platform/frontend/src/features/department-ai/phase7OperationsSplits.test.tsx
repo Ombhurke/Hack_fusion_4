@@ -33,7 +33,7 @@ describe('Phase 7 Operations Controls, Rollback & Department Split UI', () => {
           configured: false,
           model_name: 'gemini-2.5-flash',
           status: 'unconfigured',
-          detail: 'No GEMINI_API_KEY / LLM_API_KEY configured.',
+          detail: 'Gemini / LLM provider credentials not configured.',
         },
       ],
       queue_health: {

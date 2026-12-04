@@ -14,6 +14,10 @@
     "retry": "पुन्हा प्रयत्न करा",
     "cancel": "रद्द करा",
     "close": "बंद करा",
+    "backToDashboard": "डॅशबोर्डवर परत जा",
+    "userLabel": "वापरकर्ता",
+    "userMenuAria": "वापरकर्ता मेनू",
+    "userOptionsAria": "वापरकर्ता पर्याय",
     "required": "आवश्यक",
     "requiredMark": "*",
     "sessionExpired": "तुमचे सत्र कालबाह्य झाले आहे. कृपया पुन्हा साइन इन करा.",
@@ -70,7 +74,9 @@
     "newGrievance": "नवीन तक्रार",
     "myGrievances": "माझ्या तक्रारी",
     "profile": "प्रोफाइल",
-    "signOut": "साइन आउट"
+    "signOut": "साइन आउट",
+    "verifyingSignIn": "साइन-इन पडताळले जात आहे",
+    "loadingDashboard": "डॅशबोर्ड लोड होत आहे"
   },
   "auth": {
     "verifyingTitle": "साइन-इन पूर्ण केले जात आहे...",
@@ -1433,6 +1439,7 @@
   "assistant": {
     "heading": "लोकसुनो सहाय्यक",
     "inputPlaceholder": "येथे तुमची समस्या लिहा, किंवा मानक तक्रार फॉर्म वापरा...",
+    "localityPlaceholder": "उदा. स्टेशन रोड, वजिराबाद",
     "pendingAiTitle": "या वातावरणात AI बॅकएंड अद्याप जोडलेले नाही.",
     "draftPreviewHeading": "संरचित मसुदा पूर्वावलोकन",
     "emergencyHeading": "तात्काळ आणीबाणी"
@@ -1485,5 +1492,11 @@
     "metricCopilotCount": "कोपायलट संक्षिप्त",
     "geoProblemMapHeading": "21-दिवसीय भौगोलिक समस्या बुद्धिमत्ता",
     "suppressedPrivacyLabel": "गोपनीयतेसाठी लपवलेले (< 5 प्रकरणे)"
+  },
+  "photoCrop": {
+    "dialogAria": "प्रोफाइल फोटो क्रॉप करा",
+    "previewAlt": "क्रॉप पूर्वावलोकन",
+    "heading": "प्रोफाइल फोटो",
+    "uploadAria": "प्रोफाइल फोटो अपलोड करा"
   }
 }

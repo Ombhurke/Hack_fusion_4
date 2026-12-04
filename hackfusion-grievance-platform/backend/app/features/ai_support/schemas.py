@@ -77,6 +77,68 @@ class CreateSupportSessionRequest(StrictSupportModel):
     page_context: PageContext | None = None
 
 
+GuidanceStatus = Literal[
+    "IDLE",
+    "OBSERVING",
+    "PLANNING",
+    "GUIDING",
+    "WAITING_FOR_USER",
+    "VERIFYING",
+    "REPLANNING",
+    "PAUSED",
+    "COMPLETED",
+    "BLOCKED",
+    "CANCELLED",
+]
+
+
+class DynamicGuideAction(StrictSupportModel):
+    """Typed, validated dynamic UI guidance action (never arbitrary CSS/JS)."""
+
+    action: Literal[
+        "highlight_element",
+        "scroll_to_element",
+        "navigate",
+        "wait_for_user",
+        "clarify",
+        "clear_highlight",
+        "stop",
+        "complete",
+    ]
+    target_id: str | None = Field(default=None, max_length=100)
+    route: str | None = Field(default=None, max_length=160)
+    explanation: str = Field(..., min_length=1, max_length=600)
+    expected_outcome: str | None = Field(default=None, max_length=240)
+    language: SupportedLocale = "en"
+    candidate_targets: list[str] = Field(default_factory=list, max_length=6)
+
+
+class GuidanceSessionState(StrictSupportModel):
+    """Stateful multi-turn guidance session persisted on ConversationState."""
+
+    status: GuidanceStatus = "IDLE"
+    goal: str | None = Field(default=None, max_length=300)
+    current_route: str = Field(default="/", max_length=160)
+    page_state_revision: int = Field(default=0, ge=0)
+    highlighted_target: str | None = Field(default=None, max_length=100)
+    recommended_action: str | None = Field(default=None, max_length=240)
+    expected_outcome: str | None = Field(default=None, max_length=240)
+    observed_actions: list[str] = Field(default_factory=list, max_length=20)
+    completed_milestones: list[str] = Field(default_factory=list, max_length=20)
+    retry_count: int = Field(default=0, ge=0, le=12)
+
+
+class ConversationState(StrictSupportModel):
+    """Bounded, non-PII structured state retained across session turns."""
+
+    active_intent: str | None = None
+    clarification_pending: bool = False
+    clarification_attempts: int = Field(default=0, ge=0, le=5)
+    preferred_language: SupportedLocale = "en"
+    active_grievance_ref: str | None = Field(default=None, max_length=32)
+    guidance_state: GuidanceSessionState = Field(default_factory=GuidanceSessionState)
+
+
 class SupportSessionResponse(StrictSupportModel):
     """Public session descriptor returned on creation or resume."""
 
@@ -86,6 +148,7 @@ class SupportSessionResponse(StrictSupportModel):
     preferred_language: SupportedLocale
     expires_at: datetime
     anonymous_session_token: str | None = None
+    conversation_state: ConversationState | None = None
     messages: list[SupportMessageRecord] = Field(default_factory=list)
 
 
@@ -182,57 +245,6 @@ class PrefilledGrievanceDraft(StrictSupportModel):
     locality: str = Field(default="", max_length=120)
 
 
-GuidanceStatus = Literal[
-    "IDLE",
-    "OBSERVING",
-    "PLANNING",
-    "GUIDING",
-    "WAITING_FOR_USER",
-    "VERIFYING",
-    "REPLANNING",
-    "PAUSED",
-    "COMPLETED",
-    "BLOCKED",
-    "CANCELLED",
-]
-
-
-class DynamicGuideAction(StrictSupportModel):
-    """Typed, validated dynamic UI guidance action (never arbitrary CSS/JS)."""
-
-    action: Literal[
-        "highlight_element",
-        "scroll_to_element",
-        "navigate",
-        "wait_for_user",
-        "clarify",
-        "clear_highlight",
-        "stop",
-        "complete",
-    ]
-    target_id: str | None = Field(default=None, max_length=100)
-    route: str | None = Field(default=None, max_length=160)
-    explanation: str = Field(..., min_length=1, max_length=600)
-    expected_outcome: str | None = Field(default=None, max_length=240)
-    language: SupportedLocale = "en"
-    candidate_targets: list[str] = Field(default_factory=list, max_length=6)
-
-
-class GuidanceSessionState(StrictSupportModel):
-    """Stateful multi-turn guidance session persisted on ConversationState."""
-
-    status: GuidanceStatus = "IDLE"
-    goal: str | None = Field(default=None, max_length=300)
-    current_route: str = Field(default="/", max_length=160)
-    page_state_revision: int = Field(default=0, ge=0)
-    highlighted_target: str | None = Field(default=None, max_length=100)
-    recommended_action: str | None = Field(default=None, max_length=240)
-    expected_outcome: str | None = Field(default=None, max_length=240)
-    observed_actions: list[str] = Field(default_factory=list, max_length=20)
-    completed_milestones: list[str] = Field(default_factory=list, max_length=20)
-    retry_count: int = Field(default=0, ge=0, le=12)
-
-
 class GuidanceObserveRequest(StrictSupportModel):
     page_observation: SafePageObservationPayload
     user_action_hint: str | None = Field(default=None, max_length=120)
@@ -289,17 +301,6 @@ class SupportFeedbackResponse(StrictSupportModel):
     recorded: bool
     event_id: uuid.UUID
     trace_id: str
-
-
-class ConversationState(StrictSupportModel):
-    """Bounded, non-PII structured state retained across session turns."""
-
-    active_intent: str | None = None
-    clarification_pending: bool = False
-    clarification_attempts: int = Field(default=0, ge=0, le=5)
-    preferred_language: SupportedLocale = "en"
-    active_grievance_ref: str | None = Field(default=None, max_length=32)
-    guidance_state: GuidanceSessionState = Field(default_factory=GuidanceSessionState)
 
 
 class ConversationContextWindow(StrictSupportModel):

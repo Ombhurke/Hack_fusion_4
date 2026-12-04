@@ -247,8 +247,8 @@ describe('LokSuno Sahayak interactive grievance pre-filling', () => {
 
   it('auto-fills address from live GPS when location is ON, prompts photo upload, and pre-fills Raise Grievance completely', async () => {
     mockCitizenSession()
-    let submittedBody: Record<string, unknown> | null = null
-    vi.stubGlobal('fetch', buildApiFetchMock({ onCreateGrievance: (b) => { submittedBody = b } }))
+    const submissions: Array<Record<string, unknown>> = []
+    vi.stubGlobal('fetch', buildApiFetchMock({ onCreateGrievance: (b) => { submissions.push(b) } }))
 
     Object.defineProperty(navigator, 'geolocation', {
       configurable: true,
@@ -341,6 +341,7 @@ describe('LokSuno Sahayak interactive grievance pre-filling', () => {
     await waitFor(() => {
       expect(onCreated).toHaveBeenCalledTimes(1)
     })
+    const submittedBody = submissions[0]
     expect(submittedBody).toMatchObject({
       title: 'Dangerous fallen electric pole hazard blocking the street',
       category_id: 'C010',

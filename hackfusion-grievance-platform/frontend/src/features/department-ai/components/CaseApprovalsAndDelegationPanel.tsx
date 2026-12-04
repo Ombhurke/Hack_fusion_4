@@ -49,8 +49,9 @@ export const CaseApprovalsAndDelegationPanel: React.FC<CaseApprovalsAndDelegatio
     }
   }, [grievanceRefOrId])
 
-  const hasItems =
-    Boolean(data && (data.approvals.length > 0 || data.assignments.length > 0))
+  const hasItems = Boolean(
+    data && ((data.approvals?.length ?? 0) > 0 || (data.assignments?.length ?? 0) > 0),
+  )
 
   if (loading || error || !hasItems) {
     return null

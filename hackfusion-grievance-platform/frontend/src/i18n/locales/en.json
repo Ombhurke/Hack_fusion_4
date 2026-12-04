@@ -14,6 +14,10 @@
     "retry": "Retry",
     "cancel": "Cancel",
     "close": "Close",
+    "backToDashboard": "Back to Dashboard",
+    "userLabel": "User",
+    "userMenuAria": "User menu",
+    "userOptionsAria": "User options",
     "required": "required",
     "requiredMark": "*",
     "sessionExpired": "Your session has expired. Please sign in again.",
@@ -70,7 +74,9 @@
     "newGrievance": "New Grievance",
     "myGrievances": "My Grievances",
     "profile": "Profile",
-    "signOut": "Sign Out"
+    "signOut": "Sign Out",
+    "verifyingSignIn": "Verifying sign-in",
+    "loadingDashboard": "Loading dashboard"
   },
   "auth": {
     "verifyingTitle": "Completing sign-in...",
@@ -1433,6 +1439,7 @@
   "assistant": {
     "heading": "LokSuno Assistant",
     "inputPlaceholder": "Type your issue here, or use the Standard Grievance Form...",
+    "localityPlaceholder": "e.g. Station Road, Vazirabad",
     "pendingAiTitle": "AI backend orchestration is not yet connected in this environment.",
     "draftPreviewHeading": "Structured Draft Preview",
     "emergencyHeading": "Immediate Emergency"
@@ -1485,5 +1492,11 @@
     "metricCopilotCount": "Copilot Briefs",
     "geoProblemMapHeading": "21-Day Geographic Problem Intelligence",
     "suppressedPrivacyLabel": "Suppressed for privacy (< 5 cases)"
+  },
+  "photoCrop": {
+    "dialogAria": "Crop profile photo",
+    "previewAlt": "Crop preview",
+    "heading": "Profile Photo",
+    "uploadAria": "Upload profile photo"
   }
 }
