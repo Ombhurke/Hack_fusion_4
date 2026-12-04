@@ -28,8 +28,8 @@ const OfficerFieldCaptureContent: React.FC = () => {
     void fetchOfficerContext()
       .then((ctx) => {
         if (!active) return
-        setActorId(ctx.actor_user_id)
-        return storage.listItems(ctx.actor_user_id)
+        setActorId(ctx.user_id)
+        return storage.listItems(ctx.user_id)
       })
       .then((list) => {
         if (active && list) setItems(list)

@@ -303,7 +303,7 @@ export const GrievanceDetailScreen: React.FC<GrievanceDetailScreenProps> = ({
                     original_title: detail.title,
                     original_description: detail.description,
                     officer_resolution_notes:
-                      initialResolutionOverview?.resolution_summary ??
+                      initialResolutionOverview?.feedback?.feedback_comment ||
                       `Status: ${detail.canonical_status}`,
                     resolution_evidence_attached: currentAttachments.length > 0,
                   })

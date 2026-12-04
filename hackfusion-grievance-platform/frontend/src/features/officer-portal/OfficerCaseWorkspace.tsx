@@ -68,7 +68,7 @@ export const OfficerCaseWorkspace: React.FC<OfficerCaseWorkspaceProps> = ({
         setStaffOptions(
           res.staff.map((s) => ({
             userId: s.user_id,
-            label: s.display_name || s.staff_ref || s.role,
+            label: s.display_name || s.role,
           })),
         )
       })
@@ -159,10 +159,9 @@ export const OfficerCaseWorkspace: React.FC<OfficerCaseWorkspaceProps> = ({
     try {
       const res = await validateAndDeriveEvidence({
         attachment_id: attachmentIdInput.trim(),
-        mime_type: 'image/jpeg',
-        width_px: 1280,
-        height_px: 960,
-        size_bytes: 245000,
+        filename: `${attachmentIdInput.trim()}.jpg`,
+        declared_mime_type: 'image/jpeg',
+        content_base64: 'AAAA',
       })
       setDerivativeRes(res)
     } catch {
@@ -279,13 +278,13 @@ export const OfficerCaseWorkspace: React.FC<OfficerCaseWorkspaceProps> = ({
               </div>
             )}
             <div className="max-h-56 space-y-2 overflow-y-auto rounded border border-slate-100 bg-slate-50 p-3 text-xs">
-              {!messagesPage || messagesPage.messages.length === 0 ? (
+              {!messagesPage || messagesPage.items.length === 0 ? (
                 <p className="text-[var(--ls-muted)]">No messages recorded on this thread yet.</p>
               ) : (
-                messagesPage.messages.map((msg) => (
+                messagesPage.items.map((msg) => (
                   <div key={msg.id} className="rounded border border-slate-200 bg-white p-2.5">
                     <div className="flex justify-between text-[11px] font-semibold text-slate-600">
-                      <span>{msg.sender_role_label || msg.sender_role}</span>
+                      <span>{msg.sender_label || msg.sender_type}</span>
                       <span>{formatDateTime(msg.created_at)}</span>
                     </div>
                     <p className="mt-1 text-slate-800">{msg.message_body}</p>
