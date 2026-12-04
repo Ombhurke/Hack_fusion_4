@@ -19,6 +19,8 @@ class EnqueueNotificationRequest(BaseModel):
     body_text: str = Field(..., min_length=1)
     body_html: str | None = None
     idempotency_key: str = Field(..., min_length=5, max_length=128)
+    department_id: uuid.UUID | None = None
+    grievance_id: uuid.UUID | None = None
 
 
 class OutboxNotificationItem(BaseModel):

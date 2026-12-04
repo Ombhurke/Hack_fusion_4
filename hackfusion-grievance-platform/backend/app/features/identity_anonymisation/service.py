@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import re
 import uuid
 from datetime import datetime
 from typing import Any
@@ -18,6 +19,21 @@ from app.features.identity_anonymisation.schemas import (
     BatchSafeExportResponse,
     DisclosureAudience,
 )
+
+_FREE_TEXT_EMAIL_RE = re.compile(r"\b[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}\b")
+_FREE_TEXT_PHONE_RE = re.compile(r"(?:\+?91[\s\-]*)?(?:[6-9]\d{9}|\d{5}[\s\-]\d{5})\b")
+_FREE_TEXT_AADHAAR_RE = re.compile(r"\b\d{4}[\s\-]?\d{4}[\s\-]?\d{4}\b")
+
+
+def redact_public_free_text(raw: str | None) -> str:
+    """Scrub personal emails, phone numbers, and 12-digit IDs from public-projected text."""
+    text = (raw or "").strip()
+    if not text:
+        return ""
+    text = _FREE_TEXT_EMAIL_RE.sub("[REDACTED_EMAIL]", text)
+    text = _FREE_TEXT_PHONE_RE.sub("[REDACTED_PHONE]", text)
+    text = _FREE_TEXT_AADHAAR_RE.sub("[REDACTED_ID]", text)
+    return text
 
 
 def mask_contact(raw_contact: str | None) -> str | None:
@@ -74,13 +90,13 @@ def log_disclosure_audit(
             return "migration_pending"
 
 
-def get_anonymised_grievance(
+def _project_anonymised_grievance_with_audit(
     ref_or_id: str,
     actor_id: uuid.UUID,
     audience: DisclosureAudience,
     settings: Settings,
-) -> AnonymisedGrievanceProjection:
-    """Fetch grievance and return privacy-safe projection with PII stripped."""
+) -> tuple[AnonymisedGrievanceProjection, str]:
+    """Fetch grievance and return privacy-safe projection along with disclosure audit status."""
     with open_rls_transaction(actor_id, settings=settings) as conn:
         with conn.cursor() as cur:
             cur.execute(
@@ -123,10 +139,18 @@ def get_anonymised_grievance(
             "raw_complaint_text",
         ]
 
-        title = f"[Protected Redaction - {cat_name}]" if is_sensitive else raw_title
+        if is_sensitive or identity_hiding:
+            title = f"[Protected Redaction - {cat_name}]"
+            redacted_fields.append("raw_title")
+        else:
+            title = redact_public_free_text(str(raw_title or ""))
+            if title != str(raw_title or "").strip():
+                redacted_fields.append("title_pii")
+
+        safe_locality = redact_public_free_text(str(locality or "")) or None
         pseudonym = generate_pseudonym(ref, bool(is_sensitive), bool(identity_hiding))
 
-        log_disclosure_audit(
+        audit_status = log_disclosure_audit(
             conn=conn,
             grievance_id=g_id,
             user_id=actor_id,
@@ -135,14 +159,14 @@ def get_anonymised_grievance(
             rule="DPDP_SENSITIVE_PII_REDACTION_V1",
         )
 
-    return AnonymisedGrievanceProjection(
+    projection = AnonymisedGrievanceProjection(
         id=g_id,
         tracking_ref=ref,
         title=title,
         canonical_status=g_status,
         priority=priority,
         category_name=cat_name,
-        broad_locality=locality,
+        broad_locality=safe_locality,
         broad_taluka=taluka,
         pseudonym_reporter=pseudonym,
         masked_contact=None,
@@ -152,6 +176,20 @@ def get_anonymised_grievance(
         created_at=created_at or datetime.now(),
         updated_at=updated_at or datetime.now(),
     )
+    return projection, audit_status
+
+
+def get_anonymised_grievance(
+    ref_or_id: str,
+    actor_id: uuid.UUID,
+    audience: DisclosureAudience,
+    settings: Settings,
+) -> AnonymisedGrievanceProjection:
+    """Fetch grievance and return privacy-safe projection with PII stripped."""
+    projection, _audit_status = _project_anonymised_grievance_with_audit(
+        ref_or_id, actor_id, audience, settings
+    )
+    return projection
 
 
 def batch_safe_export(
@@ -165,7 +203,11 @@ def batch_safe_export(
 
     for g_id in payload.grievance_ids:
         try:
-            proj = get_anonymised_grievance(str(g_id), actor_id, payload.audience, settings)
+            proj, item_audit = _project_anonymised_grievance_with_audit(
+                str(g_id), actor_id, payload.audience, settings
+            )
+            if item_audit != "persisted":
+                audit_mode = "migration_pending"
             items.append(proj)
         except HTTPException:
             continue

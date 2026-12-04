@@ -10,6 +10,7 @@ from fastapi import HTTPException, Request, status
 
 from app.core.config import Settings
 from app.core.database import open_rls_transaction
+from app.features.identity_anonymisation.service import redact_public_free_text
 from app.schemas.citizen import CANONICAL_STATUS_LABELS
 from app.schemas.public_grievance import (
     PublicGrievanceListResponse,
@@ -125,13 +126,13 @@ def _row_to_public_projection(row: tuple[object, ...]) -> PublicGrievanceProject
     filed_at: datetime = row[10]  # type: ignore[assignment]
     return PublicGrievanceProjection(
         public_reference=str(row[0]),
-        public_title=str(row[1]),
+        public_title=redact_public_free_text(str(row[1])),
         category_id=str(row[2]),
         category_name=str(row[3]),
         subcategory=str(row[4]),
         department_code=str(row[5]),
         department_name=str(row[6]),
-        broad_taluka=str(row[7]),
+        broad_taluka=redact_public_free_text(str(row[7])),
         canonical_status=status_code,
         status_label=CANONICAL_STATUS_LABELS.get(status_code, status_code),
         priority=str(row[9]),

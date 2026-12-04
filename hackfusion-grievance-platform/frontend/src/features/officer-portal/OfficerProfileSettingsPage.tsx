@@ -16,20 +16,24 @@ interface OfficerWorkspacePrefs {
   emailDigestEnabled: boolean
 }
 
-const PREFS_STORAGE_KEY = 'loksuno_officer_workspace_prefs_v1'
+const PREFS_STORAGE_KEY_PREFIX = 'loksuno_officer_workspace_prefs_v2'
 
 const DEFAULT_PREFS: OfficerWorkspacePrefs = {
   defaultQueue: 'work_queue',
   pageSize: 20,
   density: 'comfortable',
   slaCountdownAlerts: true,
-  emailDigestEnabled: true,
+  emailDigestEnabled: false,
 }
 
-function loadPrefs(): OfficerWorkspacePrefs {
+function prefsStorageKey(userId?: string | null): string {
+  return userId ? `${PREFS_STORAGE_KEY_PREFIX}:${userId}` : `${PREFS_STORAGE_KEY_PREFIX}:anon`
+}
+
+function loadPrefs(userId?: string | null): OfficerWorkspacePrefs {
   if (typeof window === 'undefined') return DEFAULT_PREFS
   try {
-    const raw = window.localStorage.getItem(PREFS_STORAGE_KEY)
+    const raw = window.localStorage.getItem(prefsStorageKey(userId))
     if (!raw) return DEFAULT_PREFS
     return { ...DEFAULT_PREFS, ...(JSON.parse(raw) as Partial<OfficerWorkspacePrefs>) }
   } catch {
@@ -43,14 +47,16 @@ export const OfficerProfileSettingsPage: React.FC<{ mode?: 'profile' | 'settings
   const [context, setContext] = useState<OfficerContextResponse | null>(null)
   const [loading, setLoading] = useState(true)
   const [errorCode, setErrorCode] = useState<401 | 403 | 500 | null>(null)
-  const [prefs, setPrefs] = useState<OfficerWorkspacePrefs>(() => loadPrefs())
+  const [prefs, setPrefs] = useState<OfficerWorkspacePrefs>(() => loadPrefs(null))
   const [savedNotice, setSavedNotice] = useState<string | null>(null)
 
   useEffect(() => {
     let active = true
     fetchOfficerContext()
       .then((res) => {
-        if (active) setContext(res)
+        if (!active) return
+        setContext(res)
+        setPrefs(loadPrefs(res.user_id))
       })
       .catch((err) => {
         if (!active) return
@@ -74,11 +80,11 @@ export const OfficerProfileSettingsPage: React.FC<{ mode?: 'profile' | 'settings
     setPrefs((prev) => {
       const next = { ...prev, [key]: value }
       if (typeof window !== 'undefined') {
-        window.localStorage.setItem(PREFS_STORAGE_KEY, JSON.stringify(next))
+        window.localStorage.setItem(prefsStorageKey(context?.user_id), JSON.stringify(next))
       }
       return next
     })
-    setSavedNotice('Workspace preferences saved on this device.')
+    setSavedNotice('Device-local workspace display preference saved for this officer account.')
   }
 
   const isOnline = typeof navigator !== 'undefined' ? navigator.onLine : true
@@ -292,22 +298,19 @@ export const OfficerProfileSettingsPage: React.FC<{ mode?: 'profile' | 'settings
                       />
                     </label>
 
-                    <label className="flex items-start justify-between gap-3 cursor-pointer">
+                    <div className="flex items-start justify-between gap-3 rounded-md border border-[var(--ls-border)] bg-[var(--ls-surface-paper)] p-3">
                       <div>
                         <span className="font-medium text-[var(--ls-ink)]">
-                          Daily SLA digest preference
+                          Department email digest
                         </span>
                         <p className="text-xs text-[var(--ls-muted)]">
-                          Opt in to department SLA summary notifications when outbox dispatch is active.
+                          Not enabled: scheduled officer SLA email digests require administrator outbox scheduling rather than device-local toggles.
                         </p>
                       </div>
-                      <input
-                        type="checkbox"
-                        checked={prefs.emailDigestEnabled}
-                        onChange={(e) => updatePref('emailDigestEnabled', e.target.checked)}
-                        className="mt-1 h-4 w-4 accent-[var(--ls-brand-700)]"
-                      />
-                    </label>
+                      <span className="rounded bg-neutral-200 px-2 py-0.5 text-[11px] font-medium text-neutral-700">
+                        Unavailable
+                      </span>
+                    </div>
 
                     <div className="flex items-center justify-between border-t border-[var(--ls-border)] pt-3 text-xs">
                       <span className="text-[var(--ls-muted)]">Device Connectivity</span>

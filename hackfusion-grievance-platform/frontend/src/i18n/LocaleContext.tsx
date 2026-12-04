@@ -129,6 +129,13 @@ export const LocaleProvider: React.FC<LocaleProviderProps> = ({
   const resetOnSignOut = useCallback(() => {
     setPreferenceError(null)
     setIsUpdatingPreference(false)
+    writeLocalStorageSafe(GOOGLE_LANG_STORAGE_KEY, null)
+    if (googleLanguageRef.current !== null) {
+      setDomResetEpoch((prev) => prev + 1)
+    }
+    setGoogleLanguage(null)
+    setGoogleTranslateUnavailable(false)
+    clearGoogleTranslation()
     const preauth = readLocalStorageSafe(PREAUTH_LANG_STORAGE_KEY)
     const restoredNative: LanguageCode = isNativeLanguageCode(preauth) ? preauth : 'en'
     committedNativeRef.current = restoredNative
