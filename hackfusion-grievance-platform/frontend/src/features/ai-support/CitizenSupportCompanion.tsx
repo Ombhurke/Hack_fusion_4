@@ -3,7 +3,6 @@ import { getCurrentAccessToken } from '../../services/authService'
 import { fetchCategoryCatalog, fetchJurisdictionCatalog } from '../../services/loksunoApi'
 import type { CategoryMasterItem, JurisdictionItem } from '../../types/citizen'
 import {
-  EVIDENCE_INPUT_ACCEPT,
   MAX_EVIDENCE_FILES_PER_GRIEVANCE,
   validateClientEvidenceFile,
 } from '../evidence/evidence-utils'
@@ -22,9 +21,16 @@ import {
   publishAgentPrefillDraft,
   requestCitizenPortalNewGrievance,
   saveCitizenDraftMemory,
-  type AgentGpsPayload,
 } from './grievanceDraftBridge'
 import { MiniBotLauncher } from './MiniBotLauncher'
+import { SupportHandoffPanel } from './SupportHandoffPanel'
+import { SupportMessageBubbleList } from './SupportMessageBubbleList'
+import {
+  type AgentDraftFlowState,
+  type ChatEntry,
+  INITIAL_DRAFT_FLOW,
+  SESSION_STORAGE_KEY,
+} from './supportCompanionTypes'
 import { clearActiveHighlight, executeDynamicGuideAction } from './dynamicGuideEngine'
 import { resolveCurrentPageMetadata } from './pageContext'
 import { captureSafePageObservation, observeLivePage } from './pageObserver'
@@ -42,71 +48,10 @@ import {
   sendVoiceTurn,
 } from './supportApi'
 import type {
-  CitationItem,
   GuidanceSessionState,
   HandoffTicketResponse,
-  PrefilledGrievanceDraft,
-  SuggestedAction,
   SupportedLocale,
 } from './supportTypes'
-
-interface ChatEntry {
-  id: string
-  role: 'citizen' | 'assistant'
-  content: string
-  intent?: string
-  citations?: CitationItem[]
-  suggestedActions?: SuggestedAction[]
-  grievanceDraft?: PrefilledGrievanceDraft | null
-  errorRetryText?: string
-  providerLabel?: string
-  canDraftGrievance?: boolean
-  draftPromptKind?: 'taluka' | 'address' | 'photo_choice' | 'upload_photo'
-}
-
-type DraftWizardStep =
-  | 'idle'
-  | 'collecting_issue'
-  | 'asking_taluka'
-  | 'asking_address'
-  | 'asking_photo_choice'
-  | 'uploading_photo'
-
-interface AgentDraftFlowState {
-  step: DraftWizardStep
-  title: string
-  description: string
-  categoryName: string
-  categoryId: string
-  categoryHint?: string
-  departmentHint?: string
-  jurisdictionId: string
-  talukaName: string
-  locality: string
-  gpsLocation: AgentGpsPayload | null
-  stagedFiles: File[]
-  photoError: string | null
-  categories: CategoryMasterItem[]
-  jurisdictions: JurisdictionItem[]
-}
-
-const INITIAL_DRAFT_FLOW: AgentDraftFlowState = {
-  step: 'idle',
-  title: '',
-  description: '',
-  categoryName: '',
-  categoryId: '',
-  jurisdictionId: '',
-  talukaName: '',
-  locality: '',
-  gpsLocation: null,
-  stagedFiles: [],
-  photoError: null,
-  categories: [],
-  jurisdictions: [],
-}
-
-const FALLBACK_TALUKA_OPTIONS = ['Nanded', 'Mudkhed', 'Hadgaon', 'Kinwat', 'Degloor', 'Bhokar']
 
 export interface CitizenSupportCompanionProps {
   authToken?: string | null
@@ -114,8 +59,6 @@ export interface CitizenSupportCompanionProps {
   onStartTour?: (tourId: string, locale: SupportedLocale) => void
   onNavigateRoute?: (route: string) => void
 }
-
-const SESSION_STORAGE_KEY = 'loksuno_ai_support_session_v1'
 
 export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = ({
   authToken = null,
@@ -513,8 +456,12 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
               .catch(() => null)
 
       const [categories, jurisdictions, detected, aiDraftReplyText] = await Promise.all([
-        hasToken ? fetchCategoryCatalog().catch(() => []) : Promise.resolve([]),
-        hasToken ? fetchJurisdictionCatalog().catch(() => []) : Promise.resolve([]),
+        hasToken
+          ? fetchCategoryCatalog().catch(() => [] as CategoryMasterItem[])
+          : Promise.resolve([] as CategoryMasterItem[]),
+        hasToken
+          ? fetchJurisdictionCatalog().catch(() => [] as JurisdictionItem[])
+          : Promise.resolve([] as JurisdictionItem[]),
         tryAutoDetectCurrentAddress(locale, hasToken),
         fetchAiDraftPromise,
       ])
@@ -525,17 +472,16 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
         memory?.locality?.trim() ||
         ''
 
-      const matchedJurisdiction =
-        matchJurisdictionFromText(
-          `${detected.fullDisplayAddress ?? ''} ${locality} ${issueText}`,
-          jurisdictions,
-        ) ??
-        (memory?.jurisdictionId
-          ? jurisdictions.find((j) => j.id === memory.jurisdictionId) ?? null
-          : null) ??
-        (memory?.talukaName
-          ? matchJurisdictionFromText(memory.talukaName, jurisdictions)
-          : null)
+      let matchedJurisdiction = matchJurisdictionFromText(
+        `${detected.fullDisplayAddress ?? ''} ${locality} ${issueText}`,
+        jurisdictions,
+      )
+      if (!matchedJurisdiction && memory?.jurisdictionId) {
+        matchedJurisdiction = jurisdictions.find((j) => j.id === memory.jurisdictionId) ?? null
+      }
+      if (!matchedJurisdiction && memory?.talukaName) {
+        matchedJurisdiction = matchJurisdictionFromText(memory.talukaName, jurisdictions)
+      }
 
       const resolvedTalukaName =
         matchedJurisdiction?.name ??
@@ -701,7 +647,7 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
         const errCode = validateClientEvidenceFile(file)
         if (errCode) {
           errMsg =
-            errCode === 'fileTooLarge'
+            errCode === 'too_large'
               ? `${file.name} exceeds 10 MB.`
               : `${file.name} is not a supported JPG/PNG/WEBP/PDF file.`
           continue
@@ -1304,101 +1250,20 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
 
           {/* Body: either Human Support view or Chat view */}
           {showHandoff ? (
-            <div className="flex-1 space-y-3 overflow-y-auto p-4 text-xs text-[var(--ls-ink)]">
-              <div className="flex items-center justify-between">
-                <h3 className="text-sm font-semibold text-[#14532d]">Human Support & Callback</h3>
-                <button
-                  type="button"
-                  onClick={() => setShowHandoff(false)}
-                  className="rounded border border-[var(--ls-border)] px-2 py-1 text-xs hover:bg-stone-100"
-                >
-                  Back to AI
-                </button>
-              </div>
-
-              {activeTicket ? (
-                <div className="space-y-2 rounded-lg border border-[#166534]/25 bg-[#f0fdf4] p-3">
-                  <p className="font-semibold text-[#14532d]">
-                    Status: {activeTicket.status}
-                  </p>
-                  <p className="text-[var(--ls-muted)]">{activeTicket.honest_status_note}</p>
-                  <p className="text-[11px] text-[var(--ls-muted)]">
-                    Ticket: {activeTicket.ticket_id}
-                  </p>
-                  {activeTicket.status !== 'CANCELLED' && (
-                    <button
-                      type="button"
-                      onClick={handleCancelTicket}
-                      className="rounded border border-red-300 bg-white px-2.5 py-1 text-xs font-medium text-red-700 hover:bg-red-50"
-                    >
-                      Cancel Request
-                    </button>
-                  )}
-                </div>
-              ) : (
-                <div className="space-y-3">
-                  <label className="flex items-start gap-2 rounded border border-[var(--ls-border)] bg-stone-50 p-2.5">
-                    <input
-                      type="checkbox"
-                      checked={consentChecked}
-                      onChange={(e) => setConsentChecked(e.target.checked)}
-                      className="mt-0.5"
-                    />
-                    <span>
-                      I consent to sharing a non-sensitive summary of this conversation with an
-                      authorised LokSuno support representative.
-                    </span>
-                  </label>
-
-                  <button
-                    type="button"
-                    onClick={handleJoinHumanQueue}
-                    className="w-full rounded-md bg-[#15803d] px-3 py-2 text-xs font-semibold text-white hover:bg-[#166534]"
-                  >
-                    Join Human Support Queue
-                  </button>
-
-                  <div className="border-t border-[var(--ls-border)] pt-3 space-y-2">
-                    <p className="font-semibold">Or request a callback</p>
-                    <input
-                      type="tel"
-                      value={callbackPhone}
-                      onChange={(e) => setCallbackPhone(e.target.value)}
-                      placeholder="Phone number (7-20 digits)"
-                      className="w-full rounded border border-[var(--ls-border)] px-2.5 py-1.5 text-xs"
-                    />
-                    <select
-                      aria-label="Preferred callback window"
-                      value={callbackWindow}
-                      onChange={(e) =>
-                        setCallbackWindow(
-                          e.target.value as
-                            | 'MORNING_9_12'
-                            | 'AFTERNOON_12_16'
-                            | 'EVENING_16_19'
-                            | 'ANYTIME',
-                        )
-                      }
-                      className="w-full rounded border border-[var(--ls-border)] px-2.5 py-1.5 text-xs"
-                    >
-                      <option value="ANYTIME">Anytime</option>
-                      <option value="MORNING_9_12">Morning (9 AM - 12 PM)</option>
-                      <option value="AFTERNOON_12_16">Afternoon (12 PM - 4 PM)</option>
-                      <option value="EVENING_16_19">Evening (4 PM - 7 PM)</option>
-                    </select>
-                    <button
-                      type="button"
-                      onClick={handleScheduleCallback}
-                      className="w-full rounded-md border border-[#15803d] bg-white px-3 py-2 text-xs font-semibold text-[#15803d] hover:bg-[#f0fdf4]"
-                    >
-                      Request Callback
-                    </button>
-                  </div>
-
-                  {handoffError && <p className="text-xs text-red-700">{handoffError}</p>}
-                </div>
-              )}
-            </div>
+            <SupportHandoffPanel
+              activeTicket={activeTicket}
+              consentChecked={consentChecked}
+              setConsentChecked={setConsentChecked}
+              callbackPhone={callbackPhone}
+              setCallbackPhone={setCallbackPhone}
+              callbackWindow={callbackWindow}
+              setCallbackWindow={setCallbackWindow}
+              handoffError={handoffError}
+              onBackToAi={() => setShowHandoff(false)}
+              onCancelTicket={handleCancelTicket}
+              onJoinHumanQueue={handleJoinHumanQueue}
+              onScheduleCallback={handleScheduleCallback}
+            />
           ) : (
             <>
               {/* Contextual quick actions */}
@@ -1459,253 +1324,25 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
                   </div>
                 )}
 
-              {/* Messages */}
-              <div className="flex-1 space-y-3 overflow-y-auto p-3 text-xs">
-                {messages.length === 0 && (
-                  <p className="rounded-lg border border-[var(--ls-border)] bg-stone-50 p-3 text-[var(--ls-muted)]">
-                    Ask in English, Hindi, or Marathi about filing a grievance, checking status,
-                    departments, or navigating LokSuno.
-                  </p>
-                )}
-                {messages.map((m) => (
-                  <div
-                    key={m.id}
-                    className={`flex flex-col gap-1 ${
-                      m.role === 'citizen' ? 'items-end' : 'items-start'
-                    }`}
-                  >
-                    <div
-                      className={`max-w-[88%] whitespace-pre-wrap rounded-lg px-3 py-2 leading-relaxed ${
-                        m.role === 'citizen'
-                          ? 'bg-[#15803d] text-white'
-                          : 'border border-[var(--ls-border)] bg-stone-50 text-[var(--ls-ink)]'
-                      }`}
-                    >
-                      {m.content}
-                    </div>
-
-                    {m.citations && m.citations.length > 0 && (
-                      <div className="flex flex-wrap gap-1">
-                        {m.citations.map((c) => (
-                          <span
-                            key={c.document_id}
-                            className="rounded bg-emerald-50 px-2 py-0.5 text-[10px] text-[#166534] border border-emerald-200"
-                          >
-                            Source: {c.title}
-                          </span>
-                        ))}
-                      </div>
-                    )}
-
-                    {m.suggestedActions && m.suggestedActions.length > 0 && (
-                      <div className="flex flex-wrap gap-1">
-                        {m.suggestedActions.map((act) => (
-                          <button
-                            key={act.topic_id}
-                            type="button"
-                            onClick={() => navigateSafe(act.route)}
-                            className="rounded border border-[#166534]/30 bg-white px-2 py-0.5 text-[11px] font-medium text-[#14532d] hover:bg-[#f0fdf4]"
-                          >
-                            {act.label}
-                          </button>
-                        ))}
-                      </div>
-                    )}
-
-                    {m.grievanceDraft && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          if (typeof window !== 'undefined') {
-                            window.sessionStorage.setItem(
-                              'loksuno_ai_prefill_grievance_v1',
-                              JSON.stringify(m.grievanceDraft),
-                            )
-                            window.dispatchEvent(
-                              new CustomEvent('loksuno:ai-prefill-grievance', {
-                                detail: m.grievanceDraft,
-                              }),
-                            )
-                          }
-                          navigateSafe('/portal?view=new_grievance')
-                          void executeDynamicGuideAction({
-                            action: 'highlight_element',
-                            target_id: 'citizen.grievance.submit',
-                            explanation:
-                              'Your grievance details are prefilled. Review them, confirm location if needed, and click Submit.',
-                            expected_outcome: 'Grievance is submitted.',
-                            language: locale,
-                            candidate_targets: [],
-                          })
-                        }}
-                        className="rounded border border-[#15803d] bg-[#15803d] px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-[#166534]"
-                      >
-                        Open Prefilled Grievance Form
-                      </button>
-                    )}
-
-                    {!m.draftPromptKind &&
-                      (m.canDraftGrievance ||
-                        m.intent === 'support.submission_guidance' ||
-                        (m.intent === 'support.general_help' &&
-                          m.suggestedActions?.some((a) => a.topic_id === 'submit_grievance'))) && (
-                        <button
-                          type="button"
-                          onClick={triggerDraftWorkflowFromButton}
-                          className="rounded border border-[#15803d] bg-[#f0fdf4] px-2.5 py-1 text-[11px] font-semibold text-[#14532d] hover:bg-[#dcfce7]"
-                        >
-                          Draft the grievance for me
-                        </button>
-                      )}
-
-                    {m.draftPromptKind === 'taluka' && draftFlow.step === 'asking_taluka' && (
-                      <div className="flex flex-wrap gap-1">
-                        {(draftFlow.jurisdictions.length > 0
-                          ? draftFlow.jurisdictions.map((j) => j.name)
-                          : FALLBACK_TALUKA_OPTIONS
-                        ).map((talukaOption) => (
-                          <button
-                            key={talukaOption}
-                            type="button"
-                            onClick={() => handleSelectTalukaAnswer(talukaOption)}
-                            className="rounded border border-[#14213d]/30 bg-white px-2 py-0.5 text-[11px] font-medium text-[#14213d] hover:bg-[#fffbeb]"
-                          >
-                            {talukaOption}
-                          </button>
-                        ))}
-                      </div>
-                    )}
-
-                    {m.draftPromptKind === 'address' && draftFlow.step === 'asking_address' && (
-                      <button
-                        type="button"
-                        onClick={() => void handleRetryLocationForAddress()}
-                        className="rounded border border-[#15803d] bg-[#f0fdf4] px-2.5 py-1 text-[11px] font-semibold text-[#14532d] hover:bg-[#dcfce7]"
-                      >
-                        Use Current Location
-                      </button>
-                    )}
-
-                    {m.draftPromptKind === 'photo_choice' &&
-                      draftFlow.step === 'asking_photo_choice' && (
-                        <div className="flex flex-wrap gap-1.5">
-                          <button
-                            type="button"
-                            onClick={() => void handlePhotoChoice(true)}
-                            className="rounded border border-[#15803d] bg-[#15803d] px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-[#166534]"
-                          >
-                            Yes, upload photo
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => void handlePhotoChoice(false)}
-                            className="rounded border border-[#14213d]/30 bg-white px-2.5 py-1 text-[11px] font-medium text-[#14213d] hover:bg-stone-100"
-                          >
-                            No, fill form now
-                          </button>
-                        </div>
-                      )}
-
-                    {m.draftPromptKind === 'upload_photo' &&
-                      draftFlow.step === 'uploading_photo' && (
-                        <div className="w-full max-w-[92%] space-y-2 rounded-lg border border-[#15803d]/35 bg-[#f0fdf4]/70 p-2.5">
-                          <input
-                            ref={draftFileInputRef}
-                            type="file"
-                            accept={EVIDENCE_INPUT_ACCEPT}
-                            multiple
-                            aria-label="Upload grievance evidence photo"
-                            onChange={handleDraftPhotoSelected}
-                            className="hidden"
-                          />
-                          <div className="flex flex-wrap items-center gap-2">
-                            <button
-                              type="button"
-                              onClick={() => draftFileInputRef.current?.click()}
-                              className="rounded border border-[#14213d] bg-white px-2.5 py-1 text-[11px] font-semibold text-[#14213d] hover:bg-[#fffbeb]"
-                            >
-                              Choose Photo(s)
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => void finalizeAndFillRaiseGrievance(draftFlow)}
-                              className="rounded bg-[#15803d] px-3 py-1 text-[11px] font-semibold text-white hover:bg-[#166534]"
-                            >
-                              {draftFlow.stagedFiles.length > 0
-                                ? `Fill Grievance Form (${draftFlow.stagedFiles.length})`
-                                : 'Skip & Fill Grievance Form'}
-                            </button>
-                          </div>
-                          {draftFlow.photoError && (
-                            <p className="text-[11px] text-red-700">{draftFlow.photoError}</p>
-                          )}
-                          {draftFlow.stagedFiles.length > 0 && (
-                            <ul className="space-y-1">
-                              {draftFlow.stagedFiles.map((f, idx) => (
-                                <li
-                                  key={`${f.name}-${idx}`}
-                                  className="flex items-center justify-between gap-2 rounded bg-white px-2 py-1 text-[11px]"
-                                >
-                                  <span className="truncate">{f.name}</span>
-                                  <button
-                                    type="button"
-                                    onClick={() =>
-                                      setDraftFlow((prev) => ({
-                                        ...prev,
-                                        stagedFiles: prev.stagedFiles.filter((_, i) => i !== idx),
-                                      }))
-                                    }
-                                    className="text-red-700 hover:underline"
-                                  >
-                                    Remove
-                                  </button>
-                                </li>
-                              ))}
-                            </ul>
-                          )}
-                        </div>
-                      )}
-
-                    {m.errorRetryText && (
-                      <button
-                        type="button"
-                        onClick={() => void handleSend(m.errorRetryText)}
-                        className="text-[11px] font-medium text-[#15803d] underline"
-                      >
-                        Retry
-                      </button>
-                    )}
-
-                    {m.providerLabel && (
-                      <span className="text-[10px] text-[var(--ls-muted)]">
-                        {m.providerLabel}
-                      </span>
-                    )}
-                  </div>
-                ))}
-
-                {loading && (
-                  <p className="text-[11px] italic text-[var(--ls-muted)]">
-                    Processing your request...
-                  </p>
-                )}
-
-                {audioUrl && (
-                  <audio ref={audioPlayerRef} autoPlay controls src={audioUrl} className="w-full h-8">
-                    <track kind="captions" />
-                  </audio>
-                )}
-
-                {voiceStatus !== 'idle' && (
-                  <p className="text-[11px] font-medium text-[#15803d]">
-                    {voiceStatus === 'initializing'
-                      ? 'Loading human-voice noise filter...'
-                      : voiceStatus === 'speaking'
-                        ? 'Human voice detected — listening...'
-                        : 'Hands-free Voice Agent active (listening for human voice)...'}
-                  </p>
-                )}
-              </div>
+              <SupportMessageBubbleList
+                messages={messages}
+                draftFlow={draftFlow}
+                setDraftFlow={setDraftFlow}
+                draftFileInputRef={draftFileInputRef}
+                locale={locale}
+                loading={loading}
+                audioUrl={audioUrl}
+                audioPlayerRef={audioPlayerRef}
+                voiceStatus={voiceStatus}
+                onNavigateSafe={navigateSafe}
+                onTriggerDraftWorkflow={triggerDraftWorkflowFromButton}
+                onSelectTaluka={handleSelectTalukaAnswer}
+                onRetryLocationForAddress={handleRetryLocationForAddress}
+                onPhotoChoice={handlePhotoChoice}
+                onDraftPhotoSelected={handleDraftPhotoSelected}
+                onFinalizeAndFillRaiseGrievance={finalizeAndFillRaiseGrievance}
+                onSendMessage={handleSend}
+              />
 
               {/* Footer input */}
               <div className="border-t border-[var(--ls-border)] bg-white p-2.5 space-y-2">

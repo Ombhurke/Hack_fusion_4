@@ -39,10 +39,12 @@ from app.services import (
     officer_trends_scorecards_service,
 )
 from app.services.disclosure_contracts import P6_UNAVAILABLE_DETAIL
+from app.services.evidence_service import StorageGateway, SupabaseStorageGateway
 from app.services.officer_performance_service import DepartmentPerformanceQuery
 from app.services.officer_pivot_service import PivotQuery
 from app.services.officer_queue_service import _load_active_staff_scope
 from app.services.officer_trends_scorecards_service import HistoricalTrendsQuery
+from app.services.public_rate_limiter import emit_public_security_event
 
 _FORMULA_PREFIXES = ("=", "+", "-", "@", "\t", "\r")
 
@@ -119,6 +121,7 @@ class StoredExportArtifact:
     correlation_id: str
     created_at: datetime
     expires_at: datetime
+    storage_object_key: str | None = None
 
 
 _EXPORT_STORE: dict[uuid.UUID, StoredExportArtifact] = {}
@@ -134,6 +137,65 @@ def _cleanup_expired_exports(now: datetime | None = None) -> None:
 def clear_export_store_for_tests() -> None:
     """Test helper to reset ephemeral export artifacts."""
     _EXPORT_STORE.clear()
+
+
+def _resolve_export_storage(
+    settings: Settings,
+    storage_gateway: StorageGateway | None,
+    access_token: str | None,
+) -> StorageGateway | None:
+    if storage_gateway is not None:
+        return storage_gateway
+    if access_token and settings.supabase_url and settings.supabase_publishable_key:
+        return SupabaseStorageGateway(settings)
+    return None
+
+
+def _persist_export_job_if_available(
+    actor_user_id: uuid.UUID,
+    artifact: StoredExportArtifact,
+    settings: Settings,
+) -> None:
+    try:
+        with open_rls_transaction(actor_user_id, settings) as conn:
+            with conn.cursor() as cur:
+                cur.execute("SAVEPOINT p7_export_job_sp;")
+                cur.execute(
+                    """
+                    INSERT INTO app.report_export_jobs (
+                        id, owner_user_id, report_id, export_format, data_source,
+                        row_count, sha256, p1_audit_event_id, correlation_id,
+                        created_at, expires_at, filename, mime_type, byte_size,
+                        selected_fields, storage_object_key
+                    ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                    """,
+                    (
+                        artifact.export_id,
+                        artifact.owner_user_id,
+                        artifact.report_id,
+                        artifact.export_format,
+                        artifact.data_source,
+                        artifact.row_count,
+                        artifact.sha256,
+                        artifact.p1_audit_event_id,
+                        uuid.UUID(artifact.correlation_id),
+                        artifact.created_at,
+                        artifact.expires_at,
+                        artifact.filename,
+                        artifact.mime_type,
+                        len(artifact.content),
+                        artifact.selected_fields,
+                        artifact.storage_object_key,
+                    ),
+                )
+                cur.execute("RELEASE SAVEPOINT p7_export_job_sp;")
+    except Exception:
+        emit_public_security_event(
+            "EXPORT_DB_METADATA_PENDING",
+            endpoint="/api/v1/reports/exports",
+            client_fingerprint="backend-export-store",
+            detail=f"export_id={artifact.export_id}",
+        )
 
 
 def neutralize_formula_injection(value: Any) -> str:
@@ -504,6 +566,9 @@ def create_authorised_export(
     actor: AuthenticatedCitizen,
     req: CreateReportExportRequest,
     settings: Settings,
+    *,
+    storage_gateway: StorageGateway | None = None,
+    access_token: str | None = None,
 ) -> ReportExportMetadataResponse:
     """Authorize, generate, P1-audit, and stage a bounded report export."""
     _cleanup_expired_exports()
@@ -606,6 +671,19 @@ def create_authorised_export(
             detail="Export aborted: P1 immutable audit writer failed or is unavailable.",
         ) from exc
 
+    object_key = f"exports/{actor.user_id}/{export_id}/{safe_filename}"
+    gateway = _resolve_export_storage(settings, storage_gateway, access_token)
+    stored_key: str | None = None
+    if gateway is not None:
+        gateway.upload_object(
+            bucket=settings.evidence_storage_bucket,
+            object_key=object_key,
+            data=content,
+            content_type=_MIME_TYPES[req.export_format],
+            citizen_token=access_token or "service-export",
+        )
+        stored_key = object_key
+
     artifact = StoredExportArtifact(
         export_id=export_id,
         owner_user_id=actor.user_id,
@@ -622,7 +700,9 @@ def create_authorised_export(
         correlation_id=correlation_id,
         created_at=now,
         expires_at=expires_at,
+        storage_object_key=stored_key,
     )
+    _persist_export_job_if_available(actor.user_id, artifact, settings)
     _EXPORT_STORE[export_id] = artifact
     return _artifact_to_metadata(artifact)
 
@@ -631,6 +711,9 @@ def _get_owned_artifact(
     actor: AuthenticatedCitizen,
     export_id: uuid.UUID,
     settings: Settings,
+    *,
+    storage_gateway: StorageGateway | None = None,
+    access_token: str | None = None,
 ) -> StoredExportArtifact:
     if not settings.p6_export_policy_enabled:
         raise HTTPException(
@@ -643,6 +726,71 @@ def _get_owned_artifact(
         _load_active_staff_scope(conn, actor.user_id)
 
     artifact = _EXPORT_STORE.get(export_id)
+    if artifact is None:
+        try:
+            with open_rls_transaction(actor.user_id, settings) as conn:
+                row = conn.execute(
+                    """
+                    SELECT owner_user_id, report_id, export_format, data_source,
+                           row_count, sha256, p1_audit_event_id, correlation_id,
+                           created_at, expires_at, filename, mime_type,
+                           selected_fields, storage_object_key
+                    FROM app.report_export_jobs
+                    WHERE id = %s
+                    LIMIT 1
+                    """,
+                    (export_id,),
+                ).fetchone()
+        except Exception:
+            row = None
+
+        if row is not None:
+            if row[0] != actor.user_id:
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="You are not authorised to access this export artifact.",
+                )
+            if row[9] <= datetime.now(UTC):
+                raise HTTPException(
+                    status_code=status.HTTP_410_GONE,
+                    detail="Export download link has expired. Please generate a fresh export.",
+                )
+            gateway = _resolve_export_storage(settings, storage_gateway, access_token)
+            obj_key = row[13]
+            if gateway is None or not obj_key:
+                raise HTTPException(
+                    status_code=status.HTTP_404_NOT_FOUND,
+                    detail="Export bytes are no longer available in storage.",
+                )
+            content = gateway.download_object(
+                bucket=settings.evidence_storage_bucket,
+                object_key=str(obj_key),
+                citizen_token=access_token or "service-export",
+            )
+            if hashlib.sha256(content).hexdigest() != str(row[5]):
+                raise HTTPException(
+                    status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                    detail="Export artifact integrity check failed (SHA-256 mismatch).",
+                )
+            artifact = StoredExportArtifact(
+                export_id=export_id,
+                owner_user_id=row[0],
+                report_id=row[1],
+                export_format=row[2],
+                data_source=row[3],
+                filename=str(row[10] or f"loksuno-{row[1]}.{row[2]}"),
+                mime_type=str(row[11] or _MIME_TYPES[row[2]]),
+                content=content,
+                row_count=int(row[4]),
+                sha256=str(row[5]),
+                selected_fields=list(row[12] or []),
+                p1_audit_event_id=row[6],
+                correlation_id=str(row[7]),
+                created_at=row[8],
+                expires_at=row[9],
+                storage_object_key=str(obj_key),
+            )
+
     if artifact is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -669,15 +817,35 @@ def get_export_metadata(
     actor: AuthenticatedCitizen,
     export_id: uuid.UUID,
     settings: Settings,
+    *,
+    storage_gateway: StorageGateway | None = None,
+    access_token: str | None = None,
 ) -> ReportExportMetadataResponse:
     """Return metadata for an owned, non-expired export artifact."""
-    return _artifact_to_metadata(_get_owned_artifact(actor, export_id, settings))
+    return _artifact_to_metadata(
+        _get_owned_artifact(
+            actor,
+            export_id,
+            settings,
+            storage_gateway=storage_gateway,
+            access_token=access_token,
+        )
+    )
 
 
 def download_export_artifact(
     actor: AuthenticatedCitizen,
     export_id: uuid.UUID,
     settings: Settings,
+    *,
+    storage_gateway: StorageGateway | None = None,
+    access_token: str | None = None,
 ) -> StoredExportArtifact:
     """Return owned, non-expired export artifact bytes after re-checking permissions."""
-    return _get_owned_artifact(actor, export_id, settings)
+    return _get_owned_artifact(
+        actor,
+        export_id,
+        settings,
+        storage_gateway=storage_gateway,
+        access_token=access_token,
+    )

@@ -10,11 +10,9 @@ import {
 } from '../evidence/evidence-utils'
 import {
   resolveCategoryLabel,
-  resolveDepartmentLabel,
   resolveJurisdictionLabel,
   resolveSubcategoryLabel,
 } from '../../i18n/controlledCatalog'
-import { translatePriorityLevel } from '../../i18n/i18n'
 import { useLocale } from '../../i18n/localeContextState'
 import {
   createGrievance,
@@ -47,6 +45,11 @@ import {
   peekAgentPrefillDraft,
   type AgentFilledGrievanceDraft,
 } from '../ai-support/grievanceDraftBridge'
+import {
+  ConfirmRoutingLabel,
+  GrievancePolicySummaryCard,
+} from './GrievancePolicySummaryCard'
+import { stageAcceptedEvidenceFiles, type ValidationField } from './newGrievanceHelpers'
 
 interface NewGrievanceScreenProps {
   citizenUserId?: string | null
@@ -61,17 +64,6 @@ interface NewGrievanceScreenProps {
   onCancel: () => void
 }
 
-type ValidationField =
-  | 'title'
-  | 'category'
-  | 'subcategory'
-  | 'description'
-  | 'taluka'
-  | 'locality'
-  | 'locationPin'
-  | 'confirm'
-  | null
-
 export const NewGrievanceScreen: React.FC<NewGrievanceScreenProps> = ({
   citizenUserId = null,
   autoResumeDraft = false,
@@ -84,7 +76,7 @@ export const NewGrievanceScreen: React.FC<NewGrievanceScreenProps> = ({
   onCreated,
   onCancel,
 }) => {
-  const { t, tDynamic, nativeLanguage, formatDateTime } = useLocale()
+  const { t, nativeLanguage, formatDateTime } = useLocale()
   const [title, setTitle] = useState('')
   const [selectedCategoryName, setSelectedCategoryName] = useState('')
   const [selectedCategoryId, setSelectedCategoryId] = useState('')
@@ -206,11 +198,11 @@ export const NewGrievanceScreen: React.FC<NewGrievanceScreenProps> = ({
       if (draft.category_hint && categories.length > 0) {
         const hint = draft.category_hint.toLowerCase()
         const match =
-          categories.find((c) => c.name.toLowerCase().includes(hint)) ??
-          categories.find((c) => hint.includes(c.name.toLowerCase()))
+          categories.find((c) => c.category_name.toLowerCase().includes(hint)) ??
+          categories.find((c) => hint.includes(c.category_name.toLowerCase()))
         if (match) {
-          setSelectedCategoryId(match.id)
-          setSelectedCategoryName(match.name)
+          setSelectedCategoryId(match.category_id)
+          setSelectedCategoryName(match.category_name)
         }
       }
       hasUserEditedRef.current = true
@@ -573,35 +565,8 @@ export const NewGrievanceScreen: React.FC<NewGrievanceScreenProps> = ({
 
   const handleAddStagedFiles = (files: File[]) => {
     setEvidenceValidationMsg(null)
-    const remaining = Math.max(0, MAX_EVIDENCE_FILES_PER_GRIEVANCE - stagedEvidence.length)
-    if (remaining <= 0) {
-      setEvidenceValidationMsg(
-        t('evidence.errors.maxFilesExceeded', { maxFiles: MAX_EVIDENCE_FILES_PER_GRIEVANCE }),
-      )
-      return
-    }
-    const accepted: StagedEvidenceItem[] = []
-    for (const file of files) {
-      if (accepted.length >= remaining) {
-        setEvidenceValidationMsg(
-          t('evidence.errors.maxFilesExceeded', { maxFiles: MAX_EVIDENCE_FILES_PER_GRIEVANCE }),
-        )
-        break
-      }
-      const errCode = validateClientEvidenceFile(file)
-      if (errCode) {
-        setEvidenceValidationMsg(
-          t(`evidence.errors.${errCode}`, { name: file.name, maxSizeMb: 10 }),
-        )
-        continue
-      }
-      accepted.push({
-        localId: `${file.name}-${file.size}-${Date.now()}-${Math.random()}`,
-        file,
-        status: 'queued',
-        progress: 0,
-      })
-    }
+    const { accepted, error } = stageAcceptedEvidenceFiles(files, stagedEvidence.length, t)
+    if (error) setEvidenceValidationMsg(error)
     if (accepted.length > 0) {
       setStagedEvidence((prev) => [...prev, ...accepted])
     }
@@ -610,47 +575,6 @@ export const NewGrievanceScreen: React.FC<NewGrievanceScreenProps> = ({
   const handleRemoveStagedFile = (localId: string) => {
     setStagedEvidence((prev) => prev.filter((item) => item.localId !== localId))
     setEvidenceValidationMsg(null)
-  }
-
-  const renderConfirmRoutingLabel = (entry: CategoryMasterItem) => {
-    const categoryDisplay = resolveCategoryLabel(
-      entry.category_id,
-      entry.category_name,
-      nativeLanguage,
-    )
-    const subcategoryDisplay = resolveSubcategoryLabel(
-      entry.category_id,
-      entry.subcategory,
-      nativeLanguage,
-    )
-    const departmentDisplay = resolveDepartmentLabel(
-      entry.responsible_department_code,
-      entry.responsible_department_name,
-      nativeLanguage,
-    )
-
-    const template = t('newGrievance.confirmRoutingPrompt', {
-      category: '__CATEGORY__',
-      department: '__DEPARTMENT__',
-    })
-    const segments = template.split(/(__CATEGORY__|__DEPARTMENT__)/)
-    return segments.map((part, idx) => {
-      if (part === '__CATEGORY__') {
-        return (
-          <strong key={`cat-${idx}`} translate="no" className="notranslate">
-            {categoryDisplay} — {subcategoryDisplay}
-          </strong>
-        )
-      }
-      if (part === '__DEPARTMENT__') {
-        return (
-          <strong key={`dept-${idx}`} translate="no" className="notranslate">
-            {departmentDisplay}
-          </strong>
-        )
-      }
-      return <React.Fragment key={`txt-${idx}`}>{part}</React.Fragment>
-    })
   }
 
   return (
@@ -834,51 +758,7 @@ export const NewGrievanceScreen: React.FC<NewGrievanceScreenProps> = ({
             </div>
           </div>
 
-          {selectedEntry ? (
-            <div
-              role="region"
-              aria-live="polite"
-              aria-label={t('newGrievance.derivedPolicyAriaLabel')}
-              className="rounded-lg border border-[var(--ls-border)] bg-[var(--ls-surface-paper)] p-4 text-xs"
-            >
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-                <div>
-                  <span className="block text-[var(--ls-muted)]">
-                    {t('newGrievance.responsibleDepartment')}
-                  </span>
-                  <span
-                    translate="no"
-                    className="notranslate mt-0.5 block font-medium text-[var(--ls-ink)]"
-                  >
-                    {resolveDepartmentLabel(
-                      selectedEntry.responsible_department_code,
-                      selectedEntry.responsible_department_name,
-                      nativeLanguage,
-                    )}
-                  </span>
-                </div>
-                <div>
-                  <span className="block text-[var(--ls-muted)]">
-                    {t('newGrievance.defaultPriority')}
-                  </span>
-                  <span className="mt-0.5 block font-medium text-[var(--ls-ink)]">
-                    {translatePriorityLevel(tDynamic, selectedEntry.default_priority)}
-                  </span>
-                </div>
-                <div>
-                  <span className="block text-[var(--ls-muted)]">{t('newGrievance.targetSla')}</span>
-                  <span className="mt-0.5 block font-medium text-[var(--ls-ink)]">
-                    {t('newGrievance.workingDays', { days: selectedEntry.sla_days })}
-                  </span>
-                </div>
-              </div>
-              {selectedEntry.sensitive ? (
-                <p className="mt-3 rounded border border-amber-200 bg-amber-50 px-2.5 py-1.5 text-amber-950">
-                  {t('newGrievance.sensitiveNotice')}
-                </p>
-              ) : null}
-            </div>
-          ) : null}
+          {selectedEntry ? <GrievancePolicySummaryCard entry={selectedEntry} /> : null}
 
           <div>
             <label htmlFor={descriptionId} className="block text-sm font-medium text-[var(--ls-ink)]">
@@ -1036,7 +916,7 @@ export const NewGrievanceScreen: React.FC<NewGrievanceScreenProps> = ({
                 className="mt-0.5 h-4 w-4 shrink-0 accent-[var(--ls-brand-800)]"
               />
               <label htmlFor={confirmId} className="cursor-pointer">
-                {renderConfirmRoutingLabel(selectedEntry)}
+                <ConfirmRoutingLabel entry={selectedEntry} />
               </label>
             </div>
           ) : null}

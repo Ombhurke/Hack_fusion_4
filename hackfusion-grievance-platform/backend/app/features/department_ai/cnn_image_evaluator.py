@@ -49,7 +49,10 @@ class CnnEvaluationReport(BaseModel):
 
 
 def extract_conv_patch_descriptor(raw_bytes: bytes, *, grid_size: int = 32) -> list[float]:
-    """Compute a 2D convolutional filter-bank descriptor (Sobel edges + RGB spatial grid) via Pillow + NumPy."""
+    """
+    Compute a 2D convolutional filter-bank descriptor (Sobel edges + RGB spatial grid) via Pillow +
+    NumPy.
+    """
     with Image.open(io.BytesIO(raw_bytes)) as img:
         rgb = img.convert("RGB").resize((grid_size, grid_size), Image.Resampling.BILINEAR)
         arr = np.asarray(rgb, dtype=np.float32) / 255.0
@@ -229,12 +232,16 @@ def evaluate_cnn_image_similarity(
         recall=recall,
         f1_score=f1,
         model_requirements=[
-            "Pretrained deep visual backbone (MobileNetV3-Large / ResNet-50 via torch+torchvision, or configured multimodal gemini-embedding-2 endpoint).",
-            "Minimum 200 labeled real-world duplicate vs distinct-hazard civic evidence image pairs across daylight, night, rain, and angle changes.",
-            "Target F1 >= 0.85 with false-positive link rate <= 0.05 before auto-activating in production candidate scoring.",
+            "Pretrained deep visual backbone (MobileNetV3-Large / ResNet-50 via torch+torchvision, "
+            "or configured multimodal gemini-embedding-2 endpoint).",
+            "Minimum 200 labeled real-world duplicate vs distinct-hazard civic evidence image "
+            "pairs across daylight, night, rain, and angle changes.",
+            "Target F1 >= 0.85 with false-positive link rate <= 0.05 before auto-activating in "
+            "production candidate scoring.",
         ],
         observed_limitations=[
-            "Local environment has Pillow 13 + NumPy 2.5 but no torch/torchvision pretrained CNN weights installed.",
+            "Local environment has Pillow 13 + NumPy 2.5 but no torch/torchvision pretrained CNN "
+            "weights installed.",
             "Day-to-dusk illumination shifts degrade non-pretrained spatial RGB cosine similarity.",
         ],
         pair_results=cases,

@@ -1,0 +1,284 @@
+import React from 'react'
+import { EVIDENCE_INPUT_ACCEPT } from '../evidence/evidence-utils'
+import { executeDynamicGuideAction } from './dynamicGuideEngine'
+import {
+  type AgentDraftFlowState,
+  type ChatEntry,
+  FALLBACK_TALUKA_OPTIONS,
+} from './supportCompanionTypes'
+import type { SupportedLocale } from './supportTypes'
+
+interface SupportMessageBubbleListProps {
+  messages: ChatEntry[]
+  draftFlow: AgentDraftFlowState
+  setDraftFlow: React.Dispatch<React.SetStateAction<AgentDraftFlowState>>
+  draftFileInputRef: React.RefObject<HTMLInputElement | null>
+  locale: SupportedLocale
+  loading: boolean
+  audioUrl: string | null
+  audioPlayerRef: React.RefObject<HTMLAudioElement | null>
+  voiceStatus: 'idle' | 'initializing' | 'listening' | 'speaking'
+  onNavigateSafe: (route: string) => void
+  onTriggerDraftWorkflow: () => void
+  onSelectTaluka: (taluka: string) => void
+  onRetryLocationForAddress: () => Promise<void>
+  onPhotoChoice: (wantPhoto: boolean) => Promise<void>
+  onDraftPhotoSelected: (e: React.ChangeEvent<HTMLInputElement>) => void
+  onFinalizeAndFillRaiseGrievance: (flow: AgentDraftFlowState) => Promise<void>
+  onSendMessage: (overrideText?: string) => Promise<void>
+}
+
+export const SupportMessageBubbleList: React.FC<SupportMessageBubbleListProps> = ({
+  messages,
+  draftFlow,
+  setDraftFlow,
+  draftFileInputRef,
+  locale,
+  loading,
+  audioUrl,
+  audioPlayerRef,
+  voiceStatus,
+  onNavigateSafe,
+  onTriggerDraftWorkflow,
+  onSelectTaluka,
+  onRetryLocationForAddress,
+  onPhotoChoice,
+  onDraftPhotoSelected,
+  onFinalizeAndFillRaiseGrievance,
+  onSendMessage,
+}) => (
+  <div className="flex-1 space-y-3 overflow-y-auto p-3 text-xs">
+    {messages.length === 0 && (
+      <p className="rounded-lg border border-[var(--ls-border)] bg-stone-50 p-3 text-[var(--ls-muted)]">
+        Ask in English, Hindi, or Marathi about filing a grievance, checking status, departments, or
+        navigating LokSuno.
+      </p>
+    )}
+    {messages.map((m) => (
+      <div
+        key={m.id}
+        className={`flex flex-col gap-1 ${m.role === 'citizen' ? 'items-end' : 'items-start'}`}
+      >
+        <div
+          className={`max-w-[88%] whitespace-pre-wrap rounded-lg px-3 py-2 leading-relaxed ${
+            m.role === 'citizen'
+              ? 'bg-[#15803d] text-white'
+              : 'border border-[var(--ls-border)] bg-stone-50 text-[var(--ls-ink)]'
+          }`}
+        >
+          {m.content}
+        </div>
+
+        {m.citations && m.citations.length > 0 && (
+          <div className="flex flex-wrap gap-1">
+            {m.citations.map((c) => (
+              <span
+                key={c.document_id}
+                className="rounded border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[10px] text-[#166534]"
+              >
+                Source: {c.title}
+              </span>
+            ))}
+          </div>
+        )}
+
+        {m.suggestedActions && m.suggestedActions.length > 0 && (
+          <div className="flex flex-wrap gap-1">
+            {m.suggestedActions.map((act) => (
+              <button
+                key={act.topic_id}
+                type="button"
+                onClick={() => onNavigateSafe(act.route)}
+                className="rounded border border-[#166534]/30 bg-white px-2 py-0.5 text-[11px] font-medium text-[#14532d] hover:bg-[#f0fdf4]"
+              >
+                {act.label}
+              </button>
+            ))}
+          </div>
+        )}
+
+        {m.grievanceDraft && (
+          <button
+            type="button"
+            onClick={() => {
+              if (typeof window !== 'undefined') {
+                window.sessionStorage.setItem(
+                  'loksuno_ai_prefill_grievance_v1',
+                  JSON.stringify(m.grievanceDraft),
+                )
+                window.dispatchEvent(
+                  new CustomEvent('loksuno:ai-prefill-grievance', {
+                    detail: m.grievanceDraft,
+                  }),
+                )
+              }
+              onNavigateSafe('/portal?view=new_grievance')
+              void executeDynamicGuideAction({
+                action: 'highlight_element',
+                target_id: 'citizen.grievance.submit',
+                explanation:
+                  'Your grievance details are prefilled. Review them, confirm location if needed, and click Submit.',
+                expected_outcome: 'Grievance is submitted.',
+                language: locale,
+                candidate_targets: [],
+              })
+            }}
+            className="rounded border border-[#15803d] bg-[#15803d] px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-[#166534]"
+          >
+            Open Prefilled Grievance Form
+          </button>
+        )}
+
+        {!m.draftPromptKind &&
+          (m.canDraftGrievance ||
+            m.intent === 'support.submission_guidance' ||
+            (m.intent === 'support.general_help' &&
+              m.suggestedActions?.some((a) => a.topic_id === 'submit_grievance'))) && (
+            <button
+              type="button"
+              onClick={onTriggerDraftWorkflow}
+              className="rounded border border-[#15803d] bg-[#f0fdf4] px-2.5 py-1 text-[11px] font-semibold text-[#14532d] hover:bg-[#dcfce7]"
+            >
+              Draft the grievance for me
+            </button>
+          )}
+
+        {m.draftPromptKind === 'taluka' && draftFlow.step === 'asking_taluka' && (
+          <div className="flex flex-wrap gap-1">
+            {(draftFlow.jurisdictions.length > 0
+              ? draftFlow.jurisdictions.map((j) => j.name)
+              : FALLBACK_TALUKA_OPTIONS
+            ).map((talukaOption) => (
+              <button
+                key={talukaOption}
+                type="button"
+                onClick={() => onSelectTaluka(talukaOption)}
+                className="rounded border border-[#14213d]/30 bg-white px-2 py-0.5 text-[11px] font-medium text-[#14213d] hover:bg-[#fffbeb]"
+              >
+                {talukaOption}
+              </button>
+            ))}
+          </div>
+        )}
+
+        {m.draftPromptKind === 'address' && draftFlow.step === 'asking_address' && (
+          <button
+            type="button"
+            onClick={() => void onRetryLocationForAddress()}
+            className="rounded border border-[#15803d] bg-[#f0fdf4] px-2.5 py-1 text-[11px] font-semibold text-[#14532d] hover:bg-[#dcfce7]"
+          >
+            Use Current Location
+          </button>
+        )}
+
+        {m.draftPromptKind === 'photo_choice' && draftFlow.step === 'asking_photo_choice' && (
+          <div className="flex flex-wrap gap-1.5">
+            <button
+              type="button"
+              onClick={() => void onPhotoChoice(true)}
+              className="rounded border border-[#15803d] bg-[#15803d] px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-[#166534]"
+            >
+              Yes, upload photo
+            </button>
+            <button
+              type="button"
+              onClick={() => void onPhotoChoice(false)}
+              className="rounded border border-[#14213d]/30 bg-white px-2.5 py-1 text-[11px] font-medium text-[#14213d] hover:bg-stone-100"
+            >
+              No, fill form now
+            </button>
+          </div>
+        )}
+
+        {m.draftPromptKind === 'upload_photo' && draftFlow.step === 'uploading_photo' && (
+          <div className="w-full max-w-[92%] space-y-2 rounded-lg border border-[#15803d]/35 bg-[#f0fdf4]/70 p-2.5">
+            <input
+              ref={draftFileInputRef}
+              type="file"
+              accept={EVIDENCE_INPUT_ACCEPT}
+              multiple
+              aria-label="Upload grievance evidence photo"
+              onChange={onDraftPhotoSelected}
+              className="hidden"
+            />
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => draftFileInputRef.current?.click()}
+                className="rounded border border-[#14213d] bg-white px-2.5 py-1 text-[11px] font-semibold text-[#14213d] hover:bg-[#fffbeb]"
+              >
+                Choose Photo(s)
+              </button>
+              <button
+                type="button"
+                onClick={() => void onFinalizeAndFillRaiseGrievance(draftFlow)}
+                className="rounded bg-[#15803d] px-3 py-1 text-[11px] font-semibold text-white hover:bg-[#166534]"
+              >
+                {draftFlow.stagedFiles.length > 0
+                  ? `Fill Grievance Form (${draftFlow.stagedFiles.length})`
+                  : 'Skip & Fill Grievance Form'}
+              </button>
+            </div>
+            {draftFlow.photoError && <p className="text-[11px] text-red-700">{draftFlow.photoError}</p>}
+            {draftFlow.stagedFiles.length > 0 && (
+              <ul className="space-y-1">
+                {draftFlow.stagedFiles.map((f, idx) => (
+                  <li
+                    key={`${f.name}-${idx}`}
+                    className="flex items-center justify-between gap-2 rounded bg-white px-2 py-1 text-[11px]"
+                  >
+                    <span className="truncate">{f.name}</span>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setDraftFlow((prev) => ({
+                          ...prev,
+                          stagedFiles: prev.stagedFiles.filter((_, i) => i !== idx),
+                        }))
+                      }
+                      className="text-red-700 hover:underline"
+                    >
+                      Remove
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        )}
+
+        {m.errorRetryText && (
+          <button
+            type="button"
+            onClick={() => void onSendMessage(m.errorRetryText)}
+            className="text-[11px] font-medium text-[#15803d] underline"
+          >
+            Retry
+          </button>
+        )}
+
+        {m.providerLabel && (
+          <span className="text-[10px] text-[var(--ls-muted)]">{m.providerLabel}</span>
+        )}
+      </div>
+    ))}
+
+    {loading && <p className="text-[11px] italic text-[var(--ls-muted)]">Processing your request...</p>}
+
+    {audioUrl && (
+      <audio ref={audioPlayerRef} autoPlay controls src={audioUrl} className="h-8 w-full">
+        <track kind="captions" />
+      </audio>
+    )}
+
+    {voiceStatus !== 'idle' && (
+      <p className="text-[11px] font-medium text-[#15803d]">
+        {voiceStatus === 'initializing'
+          ? 'Loading human-voice noise filter...'
+          : voiceStatus === 'speaking'
+            ? 'Human voice detected — listening...'
+            : 'Hands-free Voice Agent active (listening for human voice)...'}
+      </p>
+    )}
+  </div>
+)
