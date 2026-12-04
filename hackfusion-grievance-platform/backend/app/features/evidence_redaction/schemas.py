@@ -21,13 +21,13 @@ class BoundingBox(BaseModel):
 
 
 class EvidenceRedactionRequest(BaseModel):
-    """Request to redact sensitive visual features from evidence."""
+    """Request to redact sensitive visual features from an authoritative stored attachment."""
 
     attachment_id: uuid.UUID
     reason: str = Field(..., min_length=3, max_length=500)
     redaction_style: RedactionStyle = "SOLID_BLACK"
     bounding_boxes: list[BoundingBox] = Field(..., min_length=1)
-    image_base64: str = Field(..., min_length=1)
+    image_base64: str | None = Field(default=None, min_length=1)
 
 
 class EvidenceRedactionResponse(BaseModel):
@@ -38,6 +38,8 @@ class EvidenceRedactionResponse(BaseModel):
     redacted_image_base64: str
     boxes_applied: int
     redacted_sha256: str
+    source_sha256: str | None = None
+    redacted_storage_object_key: str | None = None
     storage_mode: Literal["persisted", "in_memory", "migration_pending"] = "in_memory"
 
 
@@ -50,6 +52,7 @@ class RedactionEventRecord(BaseModel):
     reason: str
     redaction_style: str
     boxes_count: int
+    source_sha256: str | None = None
     created_at: datetime
 
 

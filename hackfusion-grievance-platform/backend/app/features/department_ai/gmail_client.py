@@ -1,6 +1,7 @@
 """Gmail OAuth + REST API client, RFC 2822 builder, loop/spoof checks, and token sealing.
 
-Ported safety patterns from OpenMausBot / Ylar (`server/email/client.ts` & `server/email/service.ts`)
+Ported safety patterns from OpenMausBot / Ylar
+(`server/email/client.ts` & `server/email/service.ts`)
 under Apache License 2.0 (Copyright 2026 Milind Soni and OpenMausBot contributors):
 - Secret-redacting EmailError taxonomy without raw upstream error leakage.
 - Bounded attachment names & text payloads (MAX_TEXT_CHARS, send byte budget).
@@ -357,7 +358,8 @@ class HttpxGmailTransport:
         if not cid or not csec or not redir:
             raise EmailError(
                 "oauth_not_configured",
-                "Gmail OAuth client ID, client secret, and redirect URI must be configured on the server.",
+                "Gmail OAuth client ID, client secret, and redirect URI must be configured on the "
+                "server.",
             )
         return cid, csec, redir
 
@@ -427,7 +429,8 @@ class HttpxGmailTransport:
             with httpx.Client(timeout=self._timeout) as client:
                 client.post("https://oauth2.googleapis.com/revoke", data={"token": token})
         except httpx.HTTPError:
-            # Local disconnect still revokes stored tokens safely even if Google's revoke endpoint times out.
+            # Local disconnect still revokes stored tokens safely even if Google's revoke endpoint
+            # times out.
             return
 
     def get_profile_email(self, *, access_token: str) -> str:
@@ -507,6 +510,30 @@ class HttpxGmailTransport:
             profile = self._gmail_request("GET", "/users/me/profile", access_token=access_token)
             profile_hid = str(profile.get("historyId")) if profile.get("historyId") else None
         return mids, profile_hid
+
+    def list_recent_message_ids_paged(
+        self,
+        *,
+        access_token: str,
+        max_results: int = 100,
+        page_token: str | None = None,
+    ) -> GmailHistoryResult:
+        params: dict[str, Any] = {"maxResults": max_results, "labelIds": "INBOX"}
+        if page_token:
+            params["pageToken"] = page_token
+        payload = self._gmail_request(
+            "GET", "/users/me/messages", access_token=access_token, params=params
+        )
+        mids = [str(m["id"]) for m in (payload.get("messages") or []) if m.get("id")]
+        profile_hid: str | None = None
+        if not page_token:
+            profile = self._gmail_request("GET", "/users/me/profile", access_token=access_token)
+            profile_hid = str(profile.get("historyId")) if profile.get("historyId") else None
+        return GmailHistoryResult(
+            history_id=profile_hid or "",
+            added_message_ids=mids,
+            next_page_token=payload.get("nextPageToken"),
+        )
 
     def get_message(self, *, access_token: str, message_id: str) -> GmailMessageDetail:
         raw = self._gmail_request(
@@ -657,7 +684,9 @@ class HttpxGmailTransport:
 
 
 def parse_gmail_message_resource(raw: dict[str, Any]) -> GmailMessageDetail:
-    """Parse a Gmail `messages.get?format=full` JSON resource into clean headers, body, and attachments."""
+    """Parse a Gmail `messages.get?format=full` JSON resource into clean headers, body, and
+    attachments.
+    """
     payload = raw.get("payload") or {}
     headers: dict[str, str] = {}
     for h in payload.get("headers") or []:

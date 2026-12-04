@@ -20,6 +20,7 @@ from app.features.evidence_derivatives.schemas import (
     DerivativeSpec,
     EvidenceValidationResponse,
 )
+from app.services.evidence_service import StorageGateway, SupabaseStorageGateway
 
 _CONTROL_CHARS_RE = re.compile(r"[\x00-\x1f\x7f]")
 _ALLOWED_EXTENSIONS = {"jpg", "jpeg", "png", "webp", "pdf"}
@@ -201,13 +202,19 @@ def persist_derivatives_if_possible(
     conn: Connection[Any],
     attachment_id: uuid.UUID,
     derivatives: list[DerivativeSpec],
+    *,
+    bucket: str = "evidence_derivatives",
 ) -> str:
-    """Save derivatives to app.grievance_attachment_derivatives if table exists."""
+    """Save uploaded derivatives to app.grievance_attachment_derivatives if table exists."""
     with conn.cursor() as cur:
         try:
             cur.execute("SAVEPOINT c2_derivatives_sp;")
             for d in derivatives:
-                obj_key = d.storage_object_key or f"derivatives/{attachment_id}/{uuid.uuid4()}.webp"
+                if not d.storage_object_key:
+                    raise HTTPException(
+                        status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                        detail="Derivative binary must be stored before persisting DB metadata.",
+                    )
                 cur.execute(
                     """
                     INSERT INTO app.grievance_attachment_derivatives (
@@ -219,8 +226,8 @@ def persist_derivatives_if_possible(
                     (
                         attachment_id,
                         d.derivative_type,
-                        "evidence_derivatives",
-                        obj_key,
+                        bucket,
+                        d.storage_object_key,
                         d.mime_type,
                         d.width,
                         d.height,
@@ -232,6 +239,9 @@ def persist_derivatives_if_possible(
                 )
             cur.execute("RELEASE SAVEPOINT c2_derivatives_sp;")
             return "persisted"
+        except HTTPException:
+            cur.execute("ROLLBACK TO SAVEPOINT c2_derivatives_sp;")
+            raise
         except Exception:
             cur.execute("ROLLBACK TO SAVEPOINT c2_derivatives_sp;")
             return "migration_pending"
@@ -244,8 +254,11 @@ def validate_and_generate_derivatives(
     content_base64: str,
     attachment_id: uuid.UUID | None,
     settings: Settings,
+    *,
+    actor_token: str | None = None,
+    storage_gateway: StorageGateway | None = None,
 ) -> EvidenceValidationResponse:
-    """Validate uploaded file bytes, sanitize metadata, auto-orient and build derivatives."""
+    """Validate uploaded file bytes, sanitize metadata, upload binaries & persist derivatives."""
     _, ext = sanitize_filename(filename)
     try:
         raw_bytes = base64.b64decode(content_base64)
@@ -268,8 +281,60 @@ def validate_and_generate_derivatives(
 
     storage_mode: Any = "in_memory"
     if attachment_id is not None:
-        with open_rls_transaction(user_id, settings=settings) as conn:
-            storage_mode = persist_derivatives_if_possible(conn, attachment_id, derivatives)
+        gateway: StorageGateway | None = storage_gateway
+        if (
+            gateway is None
+            and (settings.supabase_url or "").strip()
+            and (settings.supabase_publishable_key or "").strip()
+        ):
+            gateway = SupabaseStorageGateway(settings)
+
+        token = actor_token or (settings.supabase_secret_key or "").strip() or None
+        bucket = settings.evidence_storage_bucket
+        if gateway is None or not token:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail=(
+                    "Evidence storage gateway is not configured to persist attachment "
+                    "derivatives."
+                ),
+            )
+
+        uploaded_keys: list[str] = []
+        stored_derivatives: list[DerivativeSpec] = []
+        try:
+            for d in derivatives:
+                obj_key = (
+                    f"derivatives/{attachment_id}/{d.derivative_type.lower()}_{d.sha256[:12]}.webp"
+                )
+                raw_deriv = base64.b64decode(d.content_base64 or "")
+                gateway.upload_object(
+                    bucket=bucket,
+                    object_key=obj_key,
+                    data=raw_deriv,
+                    content_type=d.mime_type,
+                    citizen_token=token,
+                )
+                uploaded_keys.append(obj_key)
+                stored_derivatives.append(d.model_copy(update={"storage_object_key": obj_key}))
+            with open_rls_transaction(user_id, settings=settings) as conn:
+                storage_mode = persist_derivatives_if_possible(
+                    conn, attachment_id, stored_derivatives, bucket=bucket
+                )
+            if storage_mode != "persisted":
+                for k in uploaded_keys:
+                    try:
+                        gateway.delete_object(bucket=bucket, object_key=k, citizen_token=token)
+                    except Exception:
+                        pass
+            derivatives = stored_derivatives
+        except Exception:
+            for k in uploaded_keys:
+                try:
+                    gateway.delete_object(bucket=bucket, object_key=k, citizen_token=token)
+                except Exception:
+                    pass
+            raise
 
     return EvidenceValidationResponse(
         is_valid=True,

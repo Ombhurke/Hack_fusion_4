@@ -1,4 +1,6 @@
-"""Phase 5 Department Gmail OAuth, Pub/Sub sync, intake staging, claim flow, & send reconciliation tests."""
+"""Phase 5 Department Gmail OAuth, Pub/Sub sync, intake staging, claim flow, & send reconciliation
+tests.
+"""
 
 from __future__ import annotations
 
@@ -741,7 +743,9 @@ class FakeModelTransport:
             text=json.dumps(
                 {
                     "is_complaint": True,
-                    "safe_summary": "Main water supply pipe burst near Sector 4 market, flooding street.",
+                    "safe_summary": (
+                        "Main water supply pipe burst near Sector 4 market, flooding street."
+                    ),
                     "privacy_risk": "LOW",
                     "recommended_priority": "HIGH",
                     "complaint_topic": "Pipe burst",
@@ -1023,7 +1027,8 @@ def test_spoof_guard_provider_outage_citizen_claim_and_outbound_reconcile() -> N
         == 404
     )
 
-    # Valid authenticated citizen claims -> converts to grievance + classifies + dispatches work item
+    # Valid authenticated citizen claims -> converts to grievance + classifies + dispatches work
+    # item
     actor["uid"] = CITIZEN_ID
     claimed = client.post(
         "/api/v1/citizen/email-intake/claim",
@@ -1054,8 +1059,10 @@ def test_spoof_guard_provider_outage_citizen_claim_and_outbound_reconcile() -> N
     # Attempting to send before approval refused (409)
     assert client.post(f"/api/v1/officer/ai/email-outbound/{out_id}/send").status_code == 409
 
-    # Simulate supervisor approval transitioning outbound record to APPROVED, then timeout DURING send
-    # where Gmail actually delivered it -> transitions UNCERTAIN -> reconcile prevents duplicate send!
+    # Simulate supervisor approval transitioning outbound record to APPROVED, then timeout DURING
+    # send
+    # where Gmail actually delivered it -> transitions UNCERTAIN -> reconcile prevents duplicate
+    # send!
     repo_item = client.app  # type: ignore[attr-defined]
     _ = repo_item
     service = get_department_email_service

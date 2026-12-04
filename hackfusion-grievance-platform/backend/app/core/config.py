@@ -132,6 +132,16 @@ class Settings(BaseSettings):
     department_secret_master_key: str | None = None
     department_email_send_budget_bytes: int = 10 * 1024 * 1024
     department_email_claim_ttl_hours: int = 72
+    mailbox_full_sync_max_messages: int = 500
+
+    # I3 Outbound Notification SMTP Transport
+    smtp_host: str | None = None
+    smtp_port: int = 587
+    smtp_username: str | None = None
+    smtp_password: str | None = None
+    smtp_from_email: str | None = None
+    smtp_use_tls: bool = True
+    smtp_timeout_seconds: float = 10.0
 
     # Phase 6 Department Knowledge RAG & Related-Incident Matching
     embedding_provider: str = ""

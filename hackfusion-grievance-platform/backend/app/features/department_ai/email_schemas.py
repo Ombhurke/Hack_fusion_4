@@ -37,7 +37,7 @@ OutboundSendStatus = Literal[
     "RECONCILED_ALREADY_SENT",
     "REJECTED",
 ]
-AttachmentValidationStatus = Literal["VALIDATED", "REJECTED", "FAILED_FETCH"]
+AttachmentValidationStatus = Literal["VALIDATED", "REJECTED", "FAILED_FETCH", "FAILED_UPLOAD"]
 
 
 class MailboxConnectionView(BaseModel):
@@ -258,7 +258,9 @@ class DraftOutboundEmailRequest(BaseModel):
     recipient_email: str | None = Field(default=None, max_length=320)
     subject: str = Field(min_length=2, max_length=240)
     body_text: str = Field(min_length=5, max_length=8000)
-    rationale: str = Field(default="Department response to citizen intake.", min_length=3, max_length=500)
+    rationale: str = Field(
+        default="Department response to citizen intake.", min_length=3, max_length=500
+    )
     propose_for_approval: bool = True
 
 
@@ -283,6 +285,8 @@ class OutboundEmailView(BaseModel):
     send_status: OutboundSendStatus
     error_code: str | None = None
     error_detail: str | None = None
+    reconcile_attempt_count: int = 0
+    last_reconcile_at: datetime | None = None
     sent_at: datetime | None = None
     created_at: datetime
 
