@@ -279,7 +279,9 @@ def evaluate_propose_action_policy(
             permitted=True,
             requires_human_approval=True,
             action_type="SEND_DEPARTMENT_EMAIL",
-            reason="Outbound citizen email replies require human supervisor approval before sending.",
+            reason=(
+                "Outbound citizen email replies require human supervisor approval before sending."
+            ),
         )
 
     return ActionPolicyDecision(
@@ -343,6 +345,7 @@ class Phase4Repository(Protocol):
         *,
         idempotency_key: str,
         force_retry: bool = False,
+        is_system_worker: bool = False,
     ) -> ClaimedWorkItemExecution: ...
 
     def finish_work_item_execution(
@@ -361,6 +364,7 @@ class Phase4Repository(Protocol):
         duration_ms: int,
         tool_receipts: list[dict[str, Any]],
         checkpoint_state: dict[str, Any],
+        is_system_worker: bool = False,
     ) -> DepartmentWorkExecutionRecord: ...
 
     def request_action_approval(
@@ -384,6 +388,7 @@ class Phase4Repository(Protocol):
         rationale: str,
         execution_idempotency_key: str,
         ttl_minutes: int = 120,
+        is_system_worker: bool = False,
     ) -> AiActionApprovalRecord: ...
 
     def list_approvals(

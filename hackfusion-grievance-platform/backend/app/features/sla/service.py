@@ -11,10 +11,11 @@ from psycopg import Connection
 
 from app.core.auth import AuthenticatedCitizen
 from app.core.config import Settings
-from app.core.database import open_rls_transaction
+from app.core.database import open_backend_service_transaction, open_rls_transaction
 from app.features.sla.calculator import (
     DEFAULT_TIMEZONE,
     DEFAULT_WORKING_DAYS,
+    SlaComputationResult,
     compute_sla_deadlines,
     evaluate_sla_health,
 )
@@ -97,6 +98,8 @@ def get_grievance_sla_breakdown(
     actor: AuthenticatedCitizen,
     ref_or_id: str,
     settings: Settings,
+    *,
+    is_system_worker: bool = False,
 ) -> SlaBreakdownResponse:
     """Compute live SLA breakdown and countdown for an authorized grievance."""
     cleaned = ref_or_id.strip()
@@ -106,8 +109,14 @@ def get_grievance_sla_breakdown(
         where_sql, lookup_val = "UPPER(g.tracking_ref) = UPPER(%s)", cleaned
 
     now = datetime.now(UTC)
-    with open_rls_transaction(actor.user_id, settings=settings) as conn:
-        _ensure_staff(conn, actor.user_id)
+    tx_ctx = (
+        open_backend_service_transaction(settings=settings, actor_user_id=actor.user_id)
+        if is_system_worker
+        else open_rls_transaction(actor.user_id, settings=settings)
+    )
+    with tx_ctx as conn:
+        if not is_system_worker:
+            _ensure_staff(conn, actor.user_id)
         with conn.cursor() as cur:
             cur.execute(
                 f"""
@@ -186,6 +195,74 @@ def get_grievance_sla_breakdown(
         critical_ack_due_at=effective_ack,
         sla_health=health,
         remaining_hours=remaining_hours,
+    )
+
+
+def compute_intake_sla(
+    conn: Connection[Any],
+    *,
+    department_id: uuid.UUID,
+    sla_days: int,
+    priority: str,
+    fallback_is_exempt_24x7: bool = False,
+    submitted_at: datetime | None = None,
+) -> SlaComputationResult:
+    """Compute calendar- and holiday-aware SLA deadlines inside an active DB transaction.
+
+    Shared single source of truth across citizen intake, AI draft submission, offline field
+    capture, Open311, and email-to-grievance conversion.
+    """
+    ref_time = submitted_at or datetime.now(UTC)
+    cal_row = conn.execute(
+        """
+        SELECT
+            c.calendar_version,
+            c.timezone,
+            c.working_days,
+            (c.is_24x7_exempt OR COALESCE(d.is_exempt_24x7, false)) AS exempt_24x7
+        FROM app.departments d
+        LEFT JOIN app.department_sla_calendars c
+          ON c.department_id = d.id AND c.is_active = true
+        WHERE d.id = %s
+        ORDER BY c.effective_from DESC NULLS LAST
+        LIMIT 1
+        """,
+        (department_id,),
+    ).fetchone()
+
+    if cal_row is not None and len(cal_row) >= 4:
+        calendar_version = str(cal_row[0] or "MAHARASHTRA-DEFAULT-V1")
+        timezone_name = str(cal_row[1] or DEFAULT_TIMEZONE)
+        raw_days = cal_row[2] or list(DEFAULT_WORKING_DAYS)
+        working_days = tuple(int(day) for day in raw_days)
+        is_24x7 = bool(cal_row[3])
+    else:
+        calendar_version = "MAHARASHTRA-DEFAULT-V1"
+        timezone_name = DEFAULT_TIMEZONE
+        working_days = DEFAULT_WORKING_DAYS
+        is_24x7 = bool(fallback_is_exempt_24x7)
+
+    hol_cur = conn.execute(
+        """
+        SELECT holiday_date
+        FROM app.holiday_calendars
+        WHERE calendar_scope = 'MAHARASHTRA_STATE'
+          AND holiday_date >= %s
+        """,
+        (ref_time.date(),),
+    )
+    hol_rows = hol_cur.fetchall() if hol_cur is not None and hasattr(hol_cur, "fetchall") else []
+    holidays = frozenset(row[0] for row in hol_rows if row and row[0] is not None)
+
+    return compute_sla_deadlines(
+        ref_time,
+        max(1, int(sla_days or 1)),
+        priority,
+        working_days=working_days,
+        is_24x7_exempt=is_24x7,
+        holidays=holidays,
+        timezone_name=timezone_name,
+        calendar_version=calendar_version,
     )
 
 

@@ -70,6 +70,29 @@ class ModelTurnResponse:
     tool_calls: list[ModelToolCall] = field(default_factory=list)
     needs_user_input: bool = False
     finish_reason: str | None = None
+    prompt_tokens: int = 0
+    completion_tokens: int = 0
+    total_tokens: int = 0
+
+
+def estimate_turn_tokens(
+    messages: list[ModelTurnMessage], response: ModelTurnResponse
+) -> int:
+    """Return provider-reported total tokens, or a conservative char/4 estimate when omitted."""
+    reported = int(getattr(response, "total_tokens", 0) or 0)
+    if reported > 0:
+        return reported
+    reported_sum = int(getattr(response, "prompt_tokens", 0) or 0) + int(
+        getattr(response, "completion_tokens", 0) or 0
+    )
+    if reported_sum > 0:
+        return reported_sum
+    in_chars = sum(len(m.content or "") for m in messages)
+    out_chars = len(response.text or "") + sum(
+        len(tc.tool_name) + len(json.dumps(tc.arguments, default=str))
+        for tc in response.tool_calls
+    )
+    return max(1, (in_chars + out_chars + 3) // 4)
 
 
 class DepartmentModelTransport(Protocol):
@@ -458,10 +481,17 @@ class HttpxDepartmentModelTransport:
                 "Google Gemini returned neither assistant text nor a tool call.",
                 status_code=502,
             )
+        usage = data.get("usageMetadata") if isinstance(data.get("usageMetadata"), dict) else {}
+        prompt_tokens = int(usage.get("promptTokenCount") or 0)
+        completion_tokens = int(usage.get("candidatesTokenCount") or 0)
+        total_tokens = int(usage.get("totalTokenCount") or (prompt_tokens + completion_tokens))
         return ModelTurnResponse(
             text=combined_text,
             tool_calls=tool_calls,
             finish_reason=candidate.get("finishReason"),
+            prompt_tokens=prompt_tokens,
+            completion_tokens=completion_tokens,
+            total_tokens=total_tokens,
         )
 
     def _call_openai_compatible(
@@ -576,10 +606,17 @@ class HttpxDepartmentModelTransport:
                 "Model returned neither content nor tool calls.",
                 status_code=502,
             )
+        usage = data.get("usage") if isinstance(data.get("usage"), dict) else {}
+        prompt_tokens = int(usage.get("prompt_tokens") or 0)
+        completion_tokens = int(usage.get("completion_tokens") or 0)
+        total_tokens = int(usage.get("total_tokens") or (prompt_tokens + completion_tokens))
         return ModelTurnResponse(
             text=cleaned_text,
             tool_calls=tool_calls,
             finish_reason=choice.get("finish_reason"),
+            prompt_tokens=prompt_tokens,
+            completion_tokens=completion_tokens,
+            total_tokens=total_tokens,
         )
 
     def _call_anthropic(
@@ -694,8 +731,15 @@ class HttpxDepartmentModelTransport:
                 "Anthropic returned neither text nor tool_use.",
                 status_code=502,
             )
+        usage = data.get("usage") if isinstance(data.get("usage"), dict) else {}
+        prompt_tokens = int(usage.get("input_tokens") or 0)
+        completion_tokens = int(usage.get("output_tokens") or 0)
+        total_tokens = prompt_tokens + completion_tokens
         return ModelTurnResponse(
             text=cleaned,
             tool_calls=tool_calls,
             finish_reason=data.get("stop_reason"),
+            prompt_tokens=prompt_tokens,
+            completion_tokens=completion_tokens,
+            total_tokens=total_tokens,
         )

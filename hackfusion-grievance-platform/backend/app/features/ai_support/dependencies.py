@@ -17,7 +17,9 @@ from app.features.ai_support.handoff import (
 from app.features.ai_support.memory import BoundedMemoryManager
 from app.features.ai_support.orchestrator import CitizenSupportOrchestrator, SupportRateLimiter
 from app.features.ai_support.postgres_sessions import (
+    PostgresHandoffTicketRepository,
     PostgresSupportSessionRepository,
+    is_postgres_handoff_schema_ready,
     is_postgres_support_schema_ready,
 )
 from app.features.ai_support.provider import SupportLLMProvider, create_support_provider
@@ -54,7 +56,7 @@ def get_support_session_repository() -> SupportSessionRepository:
     core_settings = get_settings()
     ai_settings = get_ai_support_settings()
     if core_settings.database_url and is_postgres_support_schema_ready(core_settings):
-        return PostgresSupportSessionRepository(core_settings.database_url)
+        return PostgresSupportSessionRepository(settings=core_settings)
     if ai_settings.require_persistent_db or core_settings.app_env == "production":
         raise RuntimeError(
             "PostgreSQL support session schema (app.support_sessions) is required but not deployed."
@@ -68,13 +70,22 @@ def get_support_telemetry() -> InMemoryTelemetryEmitter:
 
 
 @lru_cache(maxsize=1)
-def get_support_tool_registry() -> SupportToolRegistry:
-    return SupportToolRegistry()
+def get_handoff_repository() -> HandoffTicketRepository:
+    core_settings = get_settings()
+    ai_settings = get_ai_support_settings()
+    if core_settings.database_url and is_postgres_handoff_schema_ready(core_settings):
+        return PostgresHandoffTicketRepository(settings=core_settings)
+    if ai_settings.require_persistent_db or core_settings.app_env == "production":
+        raise RuntimeError(
+            "PostgreSQL support handoff schema (app.support_handoff_tickets) is required "
+            "but not deployed."
+        )
+    return InMemoryHandoffTicketRepository()
 
 
 @lru_cache(maxsize=1)
-def get_handoff_repository() -> HandoffTicketRepository:
-    return InMemoryHandoffTicketRepository()
+def get_support_tool_registry() -> SupportToolRegistry:
+    return SupportToolRegistry(handoff_repo=get_handoff_repository())
 
 
 def require_support_representative(

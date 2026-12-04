@@ -64,6 +64,8 @@ class AiApprovalService:
             self._on_email_approval_executed(actor, approval.id)
             approval = self._repo.get_approval(actor.user_id, approval.id)
             executed = approval.status == "EXECUTED"
+            if approval.work_item_id is not None:
+                work_item = self._repo.get_work_item_detail(actor.user_id, approval.work_item_id)
         events = self._repo.list_execution_events(actor.user_id, grievance_id=approval.grievance_id)
         return ApprovalDecisionResponse(
             approval=approval,

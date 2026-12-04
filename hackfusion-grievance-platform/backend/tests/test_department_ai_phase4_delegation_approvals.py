@@ -264,6 +264,7 @@ class _StatefulPhase4Repo:
         *,
         idempotency_key: str,
         force_retry: bool = False,
+        is_system_worker: bool = False,
     ) -> ClaimedWorkItemExecution:
         with self._lock:
             self._sync_p3_work_items()
@@ -425,6 +426,7 @@ class _StatefulPhase4Repo:
         duration_ms: int,
         tool_receipts: list[dict[str, Any]],
         checkpoint_state: dict[str, Any],
+        is_system_worker: bool = False,
     ) -> DepartmentWorkExecutionRecord:
         with self._lock:
             rec = self.work_executions[work_item_id]
@@ -475,6 +477,7 @@ class _StatefulPhase4Repo:
         rationale: str,
         execution_idempotency_key: str,
         ttl_minutes: int = 120,
+        is_system_worker: bool = False,
     ) -> AiActionApprovalRecord:
         with self._lock:
             for a in self.approvals:
