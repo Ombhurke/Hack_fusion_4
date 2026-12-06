@@ -108,6 +108,11 @@ const CitizenPortalContent: React.FC<PortalBridgeCallbacks> = ({
   const [profile, setProfile] = useState<CitizenProfile | null>(null)
   const [profileLoading, setProfileLoading] = useState(false)
   const [profileError, setProfileError] = useState<string | null>(null)
+  const [signOutError, setSignOutError] = useState<string | null>(null)
+  const sessionEpochRef = useRef(0)
+  const activeUserIdRef = useRef<string | null>(null)
+  const listReqSeqRef = useRef(0)
+  const detailReqSeqRef = useRef(0)
 
   const [grievanceFilter, setGrievanceFilter] = useState<GrievanceFilterGroup>('all')
   const [grievanceList, setGrievanceList] = useState<GrievanceListResponse | null>(null)
@@ -208,8 +213,12 @@ const CitizenPortalContent: React.FC<PortalBridgeCallbacks> = ({
   }, [authSession?.isAuthenticated, profile, persistRef])
 
   const resetAuthenticatedData = useCallback(() => {
+    sessionEpochRef.current += 1
+    listReqSeqRef.current += 1
+    detailReqSeqRef.current += 1
     setProfile(null)
     setProfileError(null)
+    setSignOutError(null)
     setGrievanceList(null)
     setListError(null)
     setCategories([])
@@ -229,7 +238,12 @@ const CitizenPortalContent: React.FC<PortalBridgeCallbacks> = ({
     (err: unknown, fallbackMessage: string): string => {
       if (err instanceof LokSunoApiError) {
         if (err.status === 401) {
-          void signOutCitizenSession().finally(() => {
+          void signOutCitizenSession().then((res) => {
+            if (!res.ok) {
+              setSignOutError(res.error?.message || 'Session expired, but local sign-out did not complete.')
+              return
+            }
+            activeUserIdRef.current = null
             setAuthSession(null)
             resetAuthenticatedData()
             resetOnSignOut()
@@ -247,34 +261,66 @@ const CitizenPortalContent: React.FC<PortalBridgeCallbacks> = ({
   )
 
   const loadProfile = useCallback(async () => {
+    const startEpoch = sessionEpochRef.current
+    const startUserId = activeUserIdRef.current
     setProfileLoading(true)
     setProfileError(null)
     try {
       const loaded = await fetchMyProfile()
+      if (startEpoch !== sessionEpochRef.current || activeUserIdRef.current !== startUserId) {
+        return
+      }
       setProfile(loaded)
       applyProfilePreference(loaded.preferred_language)
     } catch (err) {
+      if (startEpoch !== sessionEpochRef.current || activeUserIdRef.current !== startUserId) {
+        return
+      }
       setProfileError(handleApiFailure(err, tRef.current('portal.loadProfileError')))
     } finally {
-      setProfileLoading(false)
+      if (startEpoch === sessionEpochRef.current && activeUserIdRef.current === startUserId) {
+        setProfileLoading(false)
+      }
     }
   }, [applyProfilePreference, handleApiFailure])
 
   const loadGrievances = useCallback(
     async (filterValue: GrievanceFilterGroup, silent = false) => {
+      const startEpoch = sessionEpochRef.current
+      const startUserId = activeUserIdRef.current
+      const reqSeq = ++listReqSeqRef.current
       if (!silent) {
         setListLoading(true)
         setListError(null)
       }
       try {
         const res = await fetchMyGrievances(filterValue)
+        if (
+          startEpoch !== sessionEpochRef.current ||
+          activeUserIdRef.current !== startUserId ||
+          reqSeq !== listReqSeqRef.current
+        ) {
+          return
+        }
         setGrievanceList(res)
       } catch (err) {
+        if (
+          startEpoch !== sessionEpochRef.current ||
+          activeUserIdRef.current !== startUserId ||
+          reqSeq !== listReqSeqRef.current
+        ) {
+          return
+        }
         if (!silent) {
           setListError(handleApiFailure(err, tRef.current('portal.loadGrievancesError')))
         }
       } finally {
-        if (!silent) {
+        if (
+          !silent &&
+          startEpoch === sessionEpochRef.current &&
+          activeUserIdRef.current === startUserId &&
+          reqSeq === listReqSeqRef.current
+        ) {
           setListLoading(false)
         }
       }
@@ -283,6 +329,8 @@ const CitizenPortalContent: React.FC<PortalBridgeCallbacks> = ({
   )
 
   const loadCatalogs = useCallback(async () => {
+    const startEpoch = sessionEpochRef.current
+    const startUserId = activeUserIdRef.current
     setCatalogLoading(true)
     setCatalogError(null)
     try {
@@ -290,30 +338,60 @@ const CitizenPortalContent: React.FC<PortalBridgeCallbacks> = ({
         fetchCategoryCatalog(),
         fetchJurisdictionCatalog(),
       ])
+      if (startEpoch !== sessionEpochRef.current || activeUserIdRef.current !== startUserId) {
+        return
+      }
       setCategories(cats)
       setJurisdictions(juris)
     } catch (err) {
+      if (startEpoch !== sessionEpochRef.current || activeUserIdRef.current !== startUserId) {
+        return
+      }
       setCatalogError(handleApiFailure(err, tRef.current('portal.loadCatalogError')))
     } finally {
-      setCatalogLoading(false)
+      if (startEpoch === sessionEpochRef.current && activeUserIdRef.current === startUserId) {
+        setCatalogLoading(false)
+      }
     }
   }, [handleApiFailure])
 
   const loadDetail = useCallback(
     async (refOrId: string, silent = false) => {
+      const startEpoch = sessionEpochRef.current
+      const startUserId = activeUserIdRef.current
+      const reqSeq = ++detailReqSeqRef.current
       if (!silent) {
         setDetailLoading(true)
         setDetailError(null)
       }
       try {
         const loaded = await fetchGrievanceDetail(refOrId)
+        if (
+          startEpoch !== sessionEpochRef.current ||
+          activeUserIdRef.current !== startUserId ||
+          reqSeq !== detailReqSeqRef.current
+        ) {
+          return
+        }
         setDetail(loaded)
       } catch (err) {
+        if (
+          startEpoch !== sessionEpochRef.current ||
+          activeUserIdRef.current !== startUserId ||
+          reqSeq !== detailReqSeqRef.current
+        ) {
+          return
+        }
         if (!silent) {
           setDetailError(handleApiFailure(err, tRef.current('portal.loadDetailError')))
         }
       } finally {
-        if (!silent) {
+        if (
+          !silent &&
+          startEpoch === sessionEpochRef.current &&
+          activeUserIdRef.current === startUserId &&
+          reqSeq === detailReqSeqRef.current
+        ) {
           setDetailLoading(false)
         }
       }
@@ -357,6 +435,7 @@ const CitizenPortalContent: React.FC<PortalBridgeCallbacks> = ({
         if (!active) return
         setIsVerifyingCallback(false)
         if (res.session) {
+          activeUserIdRef.current = res.session.userId
           setAuthSession(res.session)
         }
         if (res.callbackOutcome === 'signed_in' && res.session) {
@@ -381,11 +460,16 @@ const CitizenPortalContent: React.FC<PortalBridgeCallbacks> = ({
 
     const unsubscribe = subscribeCitizenAuthState((nextSession) => {
       if (!active || callbackPending) return
-      setAuthSession(nextSession)
-      if (!nextSession) {
+      const nextUid = nextSession?.userId ?? null
+      const prevUid = activeUserIdRef.current
+      if (!nextSession || (prevUid && nextUid && prevUid !== nextUid) || (!prevUid && nextUid)) {
+        activeUserIdRef.current = nextUid
         resetAuthenticatedData()
-        resetOnSignOut()
+        if (!nextSession) {
+          resetOnSignOut()
+        }
       }
+      setAuthSession(nextSession)
     })
 
     return () => {
@@ -444,7 +528,15 @@ const CitizenPortalContent: React.FC<PortalBridgeCallbacks> = ({
   ])
 
   const handleSignOut = async () => {
-    await signOutCitizenSession()
+    setSignOutError(null)
+    const res = await signOutCitizenSession()
+    if (!res.ok) {
+      setSignOutError(
+        res.error?.message || 'Sign-out failed on this browser session. Please retry.',
+      )
+      return
+    }
+    activeUserIdRef.current = null
     setAuthSession(null)
     setAuthCallbackError(null)
     resetAuthenticatedData()
@@ -737,6 +829,21 @@ const CitizenPortalContent: React.FC<PortalBridgeCallbacks> = ({
       }}
       onSignOut={() => void handleSignOut()}
     >
+      {signOutError ? (
+        <div
+          role="alert"
+          className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-red-200 bg-red-50 px-4 py-2.5 text-xs text-red-900"
+        >
+          <span>{signOutError}</span>
+          <button
+            type="button"
+            onClick={() => void handleSignOut()}
+            className="rounded border border-red-300 bg-white px-2.5 py-1 text-[11px] font-medium text-red-900 hover:bg-red-100"
+          >
+            {t('common.retry')}
+          </button>
+        </div>
+      ) : null}
       {renderMain()}
     </PortalLayout>
   )

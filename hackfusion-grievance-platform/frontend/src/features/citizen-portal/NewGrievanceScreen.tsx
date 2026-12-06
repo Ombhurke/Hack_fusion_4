@@ -37,6 +37,7 @@ import {
 import {
   matchCategoryFromCatalog,
   matchJurisdictionFromText,
+  sanitizeLocalityText,
 } from '../ai-support/agentDraftEngine'
 import {
   AGENT_DRAFT_READY_EVENT,
@@ -85,12 +86,14 @@ export const NewGrievanceScreen: React.FC<NewGrievanceScreenProps> = ({
   const [locality, setLocality] = useState('')
   const [confirmedRouting, setConfirmedRouting] = useState(false)
   const [isSubmitting, setIsSubmitting] = useState(false)
+  const submitIdempotencyKeyRef = useRef<string | null>(null)
   const [errorMessage, setErrorMessage] = useState<string | null>(null)
   const [invalidField, setInvalidField] = useState<ValidationField>(null)
   const [stagedEvidence, setStagedEvidence] = useState<StagedEvidenceItem[]>([])
   const [evidenceValidationMsg, setEvidenceValidationMsg] = useState<string | null>(null)
   const [draftAnnouncement, setDraftAnnouncement] = useState('')
   const [agentPrefilledApplied, setAgentPrefilledApplied] = useState(false)
+  const [agentPrefilledLocationMissing, setAgentPrefilledLocationMissing] = useState(false)
   const appliedAgentDraftRef = useRef<string | null>(null)
 
   const {
@@ -278,12 +281,14 @@ export const NewGrievanceScreen: React.FC<NewGrievanceScreenProps> = ({
 
       const resolvedJurisdictionId = matchedJurisdiction?.id ?? draft.jurisdictionId
 
+      const sanitizedLocality = sanitizeLocalityText(draft.locality)
       setTitle(draft.title)
       setSelectedCategoryName(resolvedCategoryName)
       setSelectedCategoryId(resolvedCategoryId)
       setDescription(draft.description)
       setJurisdictionId(resolvedJurisdictionId)
-      setLocality(draft.locality)
+      setLocality(sanitizedLocality)
+      setAgentPrefilledLocationMissing(!sanitizedLocality)
       setConfirmedRouting(Boolean(resolvedCategoryId && draft.confirmedRouting))
       setErrorMessage(null)
       setInvalidField(null)
@@ -301,16 +306,26 @@ export const NewGrievanceScreen: React.FC<NewGrievanceScreenProps> = ({
       }
 
       const prefilledFiles = consumeAgentPrefillFiles(draft)
+      const failedAttachNames: string[] = []
       if (prefilledFiles.length > 0) {
-        const queued: StagedEvidenceItem[] = prefilledFiles
-          .slice(0, MAX_EVIDENCE_FILES_PER_GRIEVANCE)
-          .filter((file) => !validateClientEvidenceFile(file))
-          .map((file, index) => ({
+        const queued: StagedEvidenceItem[] = []
+        prefilledFiles.forEach((file, index) => {
+          if (index >= MAX_EVIDENCE_FILES_PER_GRIEVANCE) {
+            failedAttachNames.push(`${file.name} (max ${MAX_EVIDENCE_FILES_PER_GRIEVANCE} files limit)`)
+            return
+          }
+          const validationErr = validateClientEvidenceFile(file)
+          if (validationErr) {
+            failedAttachNames.push(`${file.name} (${validationErr})`)
+            return
+          }
+          queued.push({
             localId: `agent-${file.name}-${file.size}-${Date.now()}-${index}`,
             file,
             status: 'queued',
             progress: 0,
-          }))
+          })
+        })
         if (queued.length > 0) {
           setStagedEvidence(queued)
         }
@@ -319,7 +334,11 @@ export const NewGrievanceScreen: React.FC<NewGrievanceScreenProps> = ({
       hasUserEditedRef.current = true
       dismissExistingDraftBanner()
       setAgentPrefilledApplied(true)
-      setDraftAnnouncement(t('newGrievance.agentPrefilledNotice'))
+      setDraftAnnouncement(
+        failedAttachNames.length > 0
+          ? `${t('newGrievance.agentPrefilledNotice')} Please manually upload: ${failedAttachNames.join('; ')}.`
+          : t('newGrievance.agentPrefilledNotice'),
+      )
       if (citizenUserId) {
         scheduleSave({
           title: draft.title,
@@ -497,16 +516,26 @@ export const NewGrievanceScreen: React.FC<NewGrievanceScreenProps> = ({
     const locationPayload = buildGrievanceLocationSubmission(geolocation.state)
 
     setIsSubmitting(true)
+    if (!submitIdempotencyKeyRef.current) {
+      submitIdempotencyKeyRef.current =
+        typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+          ? crypto.randomUUID()
+          : `griev-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`
+    }
     try {
-      const created = await createGrievance({
-        title: cleanTitle,
-        category_id: selectedEntry.category_id,
-        subcategory: selectedEntry.subcategory,
-        description: cleanDesc,
-        jurisdiction_id: jurisdictionId,
-        locality: cleanLocality,
-        ...(locationPayload ? { location: locationPayload } : {}),
-      })
+      const created = await createGrievance(
+        {
+          title: cleanTitle,
+          category_id: selectedEntry.category_id,
+          subcategory: selectedEntry.subcategory,
+          description: cleanDesc,
+          jurisdiction_id: jurisdictionId,
+          locality: cleanLocality,
+          ...(locationPayload ? { location: locationPayload } : {}),
+        },
+        submitIdempotencyKeyRef.current,
+      )
+      submitIdempotencyKeyRef.current = null
       submittedRef.current = true
       await clearDraft()
 
@@ -591,9 +620,15 @@ export const NewGrievanceScreen: React.FC<NewGrievanceScreenProps> = ({
       {agentPrefilledApplied ? (
         <div
           role="status"
-          className="mt-4 rounded-md border border-emerald-300 bg-emerald-50 px-3.5 py-2.5 text-xs font-medium text-emerald-950"
+          className="mt-4 space-y-1 rounded-md border border-emerald-300 bg-emerald-50 px-3.5 py-2.5 text-xs font-medium text-emerald-950"
         >
-          {t('newGrievance.agentPrefilledNotice')}
+          <p>{t('newGrievance.agentPrefilledNotice')}</p>
+          {agentPrefilledLocationMissing && !locality.trim() ? (
+            <p className="font-semibold text-amber-900">
+              Location access was not granted or address was not provided, so Locality / Area was
+              not filled automatically — please fill it manually.
+            </p>
+          ) : null}
         </div>
       ) : null}
 

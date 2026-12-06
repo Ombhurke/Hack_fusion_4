@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import threading
 import uuid
 from typing import Any, Literal
@@ -29,8 +30,10 @@ from app.features.ai_case.runtime import (
     RegisteredTool,
 )
 from app.services.grievance_intake_service import (
+    acquire_intake_idempotency_lock,
     create_grievance_record_in_tx,
     load_category_policy,
+    lookup_intake_idempotency,
 )
 
 
@@ -345,7 +348,30 @@ def submit_draft_with_explicit_confirmation(
     if len(locality) < 2:
         locality = "Nanded"
 
+    draft_idem_key = f"ai-draft:{draft_id}"
+    draft_digest = hashlib.sha256(
+        f"{draft_id}:{draft.title}:{draft.description}:{locality}".encode()
+    ).hexdigest()
+
     with open_rls_transaction(citizen_uuid, settings=settings) as conn:
+        acquire_intake_idempotency_lock(
+            conn,
+            actor_user_id=citizen_uuid,
+            idempotency_key=draft_idem_key,
+        )
+        replay = lookup_intake_idempotency(
+            conn,
+            actor_user_id=citizen_uuid,
+            idempotency_key=draft_idem_key,
+            payload_sha256=draft_digest,
+        )
+        if replay is not None:
+            existing_gid, existing_ref = replay
+            return DraftSubmitResponse(
+                draft_id=draft_id,
+                grievance_id=existing_gid,
+                grievance_reference=existing_ref,
+            )
         profile = conn.execute(
             """
             SELECT display_name, preferred_language
@@ -446,7 +472,8 @@ def submit_draft_with_explicit_confirmation(
             status_safe_note="Grievance submitted after explicit citizen confirmation of AI draft.",
             audit_action="GRIEVANCE_AI_DRAFT_SUBMITTED",
             audit_extra_metadata={"draft_id": draft_id},
-            idempotency_key=f"ai-draft:{draft_id}",
+            idempotency_key=draft_idem_key,
+            payload_sha256=draft_digest,
         )
 
     with _DRAFT_STORE_LOCK:

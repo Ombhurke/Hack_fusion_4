@@ -444,8 +444,12 @@ def create_grievance_record_in_tx(
                 (actor_user_id, idempotency_key, payload_sha256, grievance_id, tracking_ref),
             )
             conn.execute("RELEASE SAVEPOINT sp_intake_idempotency")
-        except psycopg.errors.UndefinedTable, psycopg.errors.InsufficientPrivilege:
+        except (psycopg.errors.UndefinedTable, psycopg.errors.InsufficientPrivilege) as exc:
             conn.execute("ROLLBACK TO SAVEPOINT sp_intake_idempotency")
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="Durable intake idempotency store is unavailable.",
+            ) from exc
 
     try:
         conn.execute("SAVEPOINT sp_enqueue_classification")
@@ -493,6 +497,24 @@ def create_grievance_record_in_tx(
     )
 
 
+def acquire_intake_idempotency_lock(
+    conn: psycopg.Connection[Any],
+    *,
+    actor_user_id: uuid.UUID,
+    idempotency_key: str,
+) -> None:
+    """Serialize concurrent first-requests for the same `(actor_user_id, idempotency_key)`."""
+    try:
+        conn.execute("SAVEPOINT sp_idem_lock")
+        conn.execute(
+            "SELECT pg_advisory_xact_lock(hashtext(%s), hashtext(%s));",
+            (str(actor_user_id), idempotency_key),
+        )
+        conn.execute("RELEASE SAVEPOINT sp_idem_lock")
+    except psycopg.errors.UndefinedFunction:
+        conn.execute("ROLLBACK TO SAVEPOINT sp_idem_lock")
+
+
 def lookup_intake_idempotency(
     conn: psycopg.Connection[Any],
     *,
@@ -514,9 +536,12 @@ def lookup_intake_idempotency(
             (actor_user_id, idempotency_key),
         ).fetchone()
         conn.execute("RELEASE SAVEPOINT sp_lookup_idem")
-    except psycopg.errors.UndefinedTable, psycopg.errors.InsufficientPrivilege:
+    except (psycopg.errors.UndefinedTable, psycopg.errors.InsufficientPrivilege) as exc:
         conn.execute("ROLLBACK TO SAVEPOINT sp_lookup_idem")
-        return None
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Durable intake idempotency store is unavailable.",
+        ) from exc
 
     if row is None or len(row) < 3:
         return None
@@ -546,6 +571,11 @@ def create_manual_grievance_idempotent(
 
     with effective_conn_factory(citizen.user_id, settings=settings) as conn:
         if cleaned_key and digest:
+            acquire_intake_idempotency_lock(
+                conn,
+                actor_user_id=citizen.user_id,
+                idempotency_key=cleaned_key,
+            )
             replay = lookup_intake_idempotency(
                 conn,
                 actor_user_id=citizen.user_id,

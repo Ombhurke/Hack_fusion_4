@@ -145,9 +145,18 @@ export async function fetchJurisdictionCatalog(): Promise<JurisdictionItem[]> {
   return apiRequest<JurisdictionItem[]>('/api/v1/catalog/jurisdictions')
 }
 
-export async function createGrievance(payload: CreateGrievancePayload): Promise<GrievanceDetail> {
+export async function createGrievance(
+  payload: CreateGrievancePayload,
+  idempotencyKey?: string,
+): Promise<GrievanceDetail> {
+  const key =
+    idempotencyKey?.trim() ||
+    (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+      ? crypto.randomUUID()
+      : `web-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`)
   return apiRequest<GrievanceDetail>('/api/v1/grievances', {
     method: 'POST',
+    headers: { 'Idempotency-Key': key },
     body: JSON.stringify(payload),
   })
 }

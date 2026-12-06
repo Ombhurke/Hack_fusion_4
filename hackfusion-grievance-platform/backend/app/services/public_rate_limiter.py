@@ -127,6 +127,78 @@ class InMemorySlidingWindowRateLimiter:
         )
 
 
+class PostgresSharedRateLimiter:
+    """Shared PostgreSQL sliding/fixed-minute rate limiter failing closed if DB is unavailable."""
+
+    backend_id = "postgres"
+
+    def __init__(
+        self,
+        settings: Settings,
+        *,
+        limit_per_minute: int = 30,
+        window_seconds: int = 60,
+    ) -> None:
+        self._settings = settings
+        self._limit = max(1, limit_per_minute)
+        self._window = max(1, window_seconds)
+
+    def check_and_consume(self, client_key: str, endpoint_key: str) -> RateLimitDecision:
+        from app.core.database import open_backend_service_transaction
+
+        now_epoch = int(time.time())
+        window_bucket = now_epoch // self._window
+        retry_after = max(1, (window_bucket + 1) * self._window - now_epoch)
+        try:
+            with open_backend_service_transaction(self._settings) as conn:
+                row = conn.execute(
+                    """
+                    INSERT INTO app.public_rate_limit_windows (
+                        client_key,
+                        endpoint_key,
+                        window_epoch,
+                        request_count
+                    )
+                    VALUES (%s, %s, %s, 1)
+                    ON CONFLICT (client_key, endpoint_key, window_epoch)
+                    DO UPDATE SET request_count = app.public_rate_limit_windows.request_count + 1
+                    RETURNING request_count;
+                    """,
+                    (client_key, endpoint_key, window_bucket),
+                ).fetchone()
+        except Exception as exc:
+            emit_public_security_event(
+                "RATE_LIMITER_UNAVAILABLE",
+                endpoint=endpoint_key,
+                client_fingerprint=client_key,
+                detail=f"Postgres shared limiter unavailable: {type(exc).__name__}",
+            )
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail=RATE_LIMITER_UNAVAILABLE_DETAIL,
+            ) from exc
+
+        count = int(row[0]) if row else 1
+        if count > self._limit:
+            emit_public_security_event(
+                "RATE_LIMIT_EXCEEDED",
+                endpoint=endpoint_key,
+                client_fingerprint=client_key,
+                detail=f"limit={self._limit} retry_after={retry_after}s",
+            )
+            raise HTTPException(
+                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                detail="Public API rate limit exceeded. Please wait before retrying.",
+                headers={"Retry-After": str(retry_after)},
+            )
+        return RateLimitDecision(
+            allowed=True,
+            limit=self._limit,
+            remaining=max(0, self._limit - count),
+            retry_after_seconds=0,
+        )
+
+
 _TEST_LIMITERS: dict[int, InMemorySlidingWindowRateLimiter] = {}
 
 
@@ -134,12 +206,17 @@ def get_public_rate_limiter(settings: Settings) -> PublicRateLimitProvider:
     """Resolve the configured rate-limiter.
 
     In-memory limiting is permitted only in test mode (`app_env == 'test'` and
-    `public_rate_limiter_backend == 'memory'`). Otherwise fails closed unless a shared
-    backend is configured.
+    `public_rate_limiter_backend == 'memory'`). Production/staging can select `'postgres'`
+    backed by `app.public_rate_limit_windows`; otherwise fails closed (`503`).
     """
     if settings.public_rate_limiter_backend == "memory" and settings.app_env == "test":
         limit = settings.public_rate_limit_requests_per_minute
         if limit not in _TEST_LIMITERS:
             _TEST_LIMITERS[limit] = InMemorySlidingWindowRateLimiter(limit_per_minute=limit)
         return _TEST_LIMITERS[limit]
+    if settings.public_rate_limiter_backend == "postgres":
+        return PostgresSharedRateLimiter(
+            settings,
+            limit_per_minute=settings.public_rate_limit_requests_per_minute,
+        )
     return UnavailableSharedRateLimiter()

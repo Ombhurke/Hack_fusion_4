@@ -1,4 +1,5 @@
 import type { AuthError, Session, SupabaseClient } from '@supabase/supabase-js'
+import { clearGoogleTranslation } from '../i18n/googleTranslate'
 import {
   getMagicLinkRedirectUrl,
   getSupabaseClient,
@@ -118,6 +119,21 @@ export function mapFriendlyAuthError(
   }
 
   if (
+    code.includes('email_address_invalid') ||
+    code.includes('invalid_email') ||
+    ((code.includes('email') || rawMessage.includes('email')) &&
+      rawMessage.includes('invalid') &&
+      !rawMessage.includes('link') &&
+      !rawMessage.includes('token') &&
+      !rawMessage.includes('otp'))
+  ) {
+    return {
+      code: 'invalid_email',
+      message: 'Please enter a valid email address to receive your sign-in link.',
+    }
+  }
+
+  if (
     code.includes('otp_expired') ||
     code.includes('bad_oauth_callback') ||
     code.includes('flow_state') ||
@@ -130,13 +146,6 @@ export function mapFriendlyAuthError(
       code: 'expired_or_invalid',
       message:
         'This sign-in link has expired or has already been used. Please request a fresh Magic Link below.',
-    }
-  }
-
-  if (code.includes('email') && rawMessage.includes('invalid')) {
-    return {
-      code: 'invalid_email',
-      message: 'Please enter a valid email address to receive your sign-in link.',
     }
   }
 
@@ -617,13 +626,7 @@ export async function signOutCitizenSession(): Promise<{ ok: boolean; error?: Au
   const auth = resolveAuthClient()
   inFlightCallbackKey = null
   inFlightCallbackPromise = null
-  if (typeof window !== 'undefined') {
-    try {
-      window.localStorage.removeItem('loksuno.google_indian_language')
-    } catch {
-      // Ignore restricted storage
-    }
-  }
+  clearGoogleTranslation()
   if (!auth) return { ok: true }
   try {
     const { error } = await auth.signOut({ scope: 'local' })

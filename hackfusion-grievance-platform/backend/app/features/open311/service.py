@@ -21,6 +21,7 @@ from app.features.open311.schemas import (
 )
 from app.services.grievance_intake_service import (
     CategoryPolicySnapshot,
+    acquire_intake_idempotency_lock,
     create_grievance_record_in_tx,
     lookup_intake_idempotency,
 )
@@ -268,6 +269,11 @@ def ingest_service_request(
 
     with open_rls_transaction(actor_id, settings=settings) as conn:
         if idem_key and digest:
+            acquire_intake_idempotency_lock(
+                conn,
+                actor_user_id=actor_id,
+                idempotency_key=idem_key,
+            )
             replay = lookup_intake_idempotency(
                 conn,
                 actor_user_id=actor_id,
