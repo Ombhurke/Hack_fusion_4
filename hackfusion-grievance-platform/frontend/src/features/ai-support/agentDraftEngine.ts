@@ -10,9 +10,34 @@ export interface ConversationSnippet {
 
 export interface DetectedLocationResult {
   locationOn: boolean
+  permissionState?: 'granted' | 'denied' | 'unavailable'
   gpsLocation?: AgentGpsPayload
   addressText?: string
   fullDisplayAddress?: string
+}
+
+const PLACEHOLDER_LOCALITIES = new Set([
+  'current gps location',
+  'gps location',
+  'current location',
+  'live location',
+  'user location',
+  'my location',
+  'location',
+  'unknown',
+  'not provided',
+  'not specified',
+  'n/a',
+  'na',
+  'none',
+  'null',
+])
+
+export function sanitizeLocalityText(raw: string | null | undefined): string {
+  const clean = (raw ?? '').trim()
+  if (!clean) return ''
+  const normalized = clean.replace(/\s+/g, ' ').toLowerCase()
+  return PLACEHOLDER_LOCALITIES.has(normalized) ? '' : clean
 }
 
 const META_CHAT_PATTERNS = [
@@ -508,26 +533,30 @@ export async function tryAutoDetectCurrentAddress(
   canCallReverseApi: boolean,
 ): Promise<DetectedLocationResult> {
   if (typeof navigator === 'undefined' || !('geolocation' in navigator)) {
-    return { locationOn: false }
+    return { locationOn: false, permissionState: 'unavailable' }
   }
 
   if ('permissions' in navigator && typeof navigator.permissions?.query === 'function') {
     try {
       const perm = await navigator.permissions.query({ name: 'geolocation' })
       if (perm.state === 'denied') {
-        return { locationOn: false }
+        return { locationOn: false, permissionState: 'denied' }
       }
     } catch {
       // Continue with getCurrentPosition if permissions.query is unsupported
     }
   }
 
+  let errorCode: number | null = null
   const pos = await new Promise<GeolocationPosition | null>((resolve) => {
     try {
       navigator.geolocation.getCurrentPosition(
         (position) => resolve(position),
-        () => resolve(null),
-        { enableHighAccuracy: true, timeout: 6000, maximumAge: 30000 },
+        (err) => {
+          errorCode = err?.code ?? null
+          resolve(null)
+        },
+        { enableHighAccuracy: true, timeout: 10000, maximumAge: 30000 },
       )
     } catch {
       resolve(null)
@@ -535,7 +564,10 @@ export async function tryAutoDetectCurrentAddress(
   })
 
   if (!pos) {
-    return { locationOn: false }
+    return {
+      locationOn: false,
+      permissionState: errorCode === 1 ? 'denied' : 'unavailable',
+    }
   }
 
   const latitude = Math.round(pos.coords.latitude * 1_000_000) / 1_000_000
@@ -600,6 +632,7 @@ export async function tryAutoDetectCurrentAddress(
 
   return {
     locationOn: true,
+    permissionState: 'granted',
     gpsLocation: {
       latitude,
       longitude,
