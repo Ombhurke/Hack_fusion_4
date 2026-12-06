@@ -759,6 +759,7 @@ def _build_env() -> tuple[
     TestClient, InMemoryEmailRepo, FakeGmailTransport, FakeModelTransport, dict[str, UUID]
 ]:
     settings = Settings(
+        _env_file=None,  # type: ignore[call-arg]
         app_env="development",
         gmail_oauth_client_id="cid-test",
         gmail_oauth_client_secret="csec-test",
@@ -1175,3 +1176,75 @@ def test_rfc2822_header_injection_and_budget_guard() -> None:
     decoded = base64.urlsafe_b64decode(raw + "=" * (-len(raw) % 4)).decode()
     assert "\nX-Injected:" not in decoded
     assert "Subject: Update X-Injected: yes" in decoded
+
+
+def test_a03_batch_sync_isolates_failures_and_flags_failed_attachments() -> None:
+    """Batch sync isolates single-message ingestion errors and surfaces FAILED_ATTACHMENT."""
+    from unittest.mock import patch
+
+    client, repo, gmail, _model, _actor = _build_env()
+    mb_id = _connect_water_mailbox(client)
+
+    msg_good = GmailMessageDetail(
+        provider_message_id="msg-good-att-fail",
+        provider_thread_id="thr-1",
+        rfc822_message_id="<good@example.com>",
+        in_reply_to=None,
+        references=None,
+        sender_email="res@example.com",
+        sender_name="Resident",
+        reply_to_email=None,
+        subject="Blocked drainage near school",
+        body_text="Water logged since yesterday.",
+        history_id="hist-102",
+        attachments=[
+            GmailAttachmentMeta(
+                provider_attachment_id="att-missing",
+                filename="photo.jpg",
+                declared_mime_type="image/jpeg",
+                size_bytes=512,
+            )
+        ],
+    )
+    msg_bad_ingest = GmailMessageDetail(
+        provider_message_id="msg-bad-ingest",
+        provider_thread_id="thr-2",
+        rfc822_message_id="<bad@example.com>",
+        in_reply_to=None,
+        references=None,
+        sender_email="res2@example.com",
+        sender_name="Resident 2",
+        reply_to_email=None,
+        subject="Valid looking email",
+        body_text="Broken pipeline.",
+        history_id="hist-103",
+    )
+    gmail.messages["msg-good-att-fail"] = msg_good
+    gmail.messages["msg-bad-ingest"] = msg_bad_ingest
+
+    orig_stage = repo.upsert_staged_intake_system
+
+    def _stage_with_fault(**kwargs):
+        if kwargs.get("provider_message_id") == "msg-bad-ingest":
+            raise RuntimeError("Simulated DB constraint error on one message")
+        return orig_stage(**kwargs)
+
+    def _failing_attachment(*, access_token: str, message_id: str, attachment_id: str) -> bytes:
+        raise EmailError("attachment_fetch_failed", "Simulated missing attachment 404")
+
+    with (
+        patch.object(repo, "upsert_staged_intake_system", side_effect=_stage_with_fault),
+        patch.object(gmail, "get_attachment", side_effect=_failing_attachment),
+    ):
+        sync_res = client.post(f"/api/v1/officer/ai/mailboxes/{mb_id}/sync")
+    assert sync_res.status_code == 200, sync_res.text
+    data = sync_res.json()
+    assert data["staged_count"] >= 1
+    assert data["failed_count"] >= 2
+    assert data["mailbox"]["history_id"] == "1005"
+
+    items_res = client.get(f"/api/v1/officer/ai/mailboxes/overview?department_id={WATER_DEPT_ID}")
+    assert items_res.status_code == 200
+    items = items_res.json()["intake_items"]
+    failed_att = next(i for i in items if i["provider_message_id"] == "msg-good-att-fail")
+    assert failed_att["processing_status"] == "FAILED_ATTACHMENT"
