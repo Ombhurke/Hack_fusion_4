@@ -11,8 +11,10 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from app.core.auth import AuthenticatedCitizen
 from app.features.ai_support.errors import SupportErrorCode, SupportRuntimeError
 from app.features.ai_support.schemas import (
+    ClientSupportContext,
     GuidanceSessionState,
     SafePageObservationPayload,
+    SessionAttachmentSummary,
     SuggestedAction,
     SupportedLocale,
 )
@@ -146,6 +148,8 @@ class ToolExecutionContext:
     trace_id: str
     page_observation: SafePageObservationPayload | None = None
     guidance_state: GuidanceSessionState | None = None
+    client_context: ClientSupportContext | None = None
+    attachments: tuple[SessionAttachmentSummary, ...] = ()
 
     @property
     def is_authenticated(self) -> bool:
@@ -270,6 +274,29 @@ class ApplicationHelpInput(StrictToolModel):
 class LanguageSelectionInput(StrictToolModel):
     language_code: str = Field(..., min_length=2, max_length=10)
     persist_to_profile: bool = False
+
+
+class LookupGrievanceCatalogInput(StrictToolModel):
+    query: str = Field(default="", max_length=200)
+    include_jurisdictions: bool = True
+
+
+class RequestUserLocationInput(StrictToolModel):
+    reason: str = Field(
+        default="Identify grievance street locality and Taluka jurisdiction",
+        max_length=200,
+    )
+
+
+class LookupLandmarkAddressInput(StrictToolModel):
+    query: str = Field(..., min_length=2, max_length=160)
+    local_name: str = Field(default="", max_length=120)
+    taluka_hint: str = Field(default="", max_length=80)
+
+
+class InspectSessionAttachmentsInput(StrictToolModel):
+    target_filename: str | None = Field(default=None, max_length=180)
+    include_text_excerpt: bool = True
 
 
 class HumanHandoffInput(StrictToolModel):

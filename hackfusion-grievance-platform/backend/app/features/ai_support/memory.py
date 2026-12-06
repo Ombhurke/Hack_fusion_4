@@ -3,11 +3,14 @@
 from __future__ import annotations
 
 import re
+from typing import Literal
 
 from app.features.ai_support.schemas import (
     ConversationContextWindow,
     ConversationState,
+    GrievanceDraftProgressState,
     GuidanceSessionState,
+    SessionAttachmentSummary,
     SupportedLocale,
     SupportMessageRecord,
 )
@@ -79,6 +82,9 @@ class BoundedMemoryManager:
         language: SupportedLocale,
         active_grievance_ref: str | None = None,
         guidance_state: GuidanceSessionState | None = None,
+        active_task: Literal["none", "grievance_drafting", "ui_guidance"] | None = None,
+        draft_state: GrievanceDraftProgressState | None = None,
+        session_attachments: list[SessionAttachmentSummary] | None = None,
     ) -> ConversationState:
         """Return updated bounded non-PII ConversationState."""
         safe_ref = current.active_grievance_ref
@@ -88,9 +94,16 @@ class BoundedMemoryManager:
         attempts = (current.clarification_attempts + 1) if clarification_needed else 0
         return ConversationState(
             active_intent=intent,
+            active_task=active_task if active_task is not None else current.active_task,
             clarification_pending=clarification_needed,
             clarification_attempts=min(attempts, 5),
             preferred_language=language,
             active_grievance_ref=safe_ref,
             guidance_state=guidance_state or current.guidance_state,
+            draft_state=draft_state if draft_state is not None else current.draft_state,
+            session_attachments=(
+                session_attachments[-10:]
+                if session_attachments is not None
+                else current.session_attachments
+            ),
         )

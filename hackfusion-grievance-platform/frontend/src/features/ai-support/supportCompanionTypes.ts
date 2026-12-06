@@ -2,6 +2,13 @@ import type { CategoryMasterItem, JurisdictionItem } from '../../types/citizen'
 import type { AgentGpsPayload } from './grievanceDraftBridge'
 import type { CitationItem, PrefilledGrievanceDraft, SuggestedAction } from './supportTypes'
 
+export interface ChatAttachmentChip {
+  filename: string
+  fileKind: 'image' | 'pdf'
+  status?: string
+  errorReason?: string | null
+}
+
 export interface ChatEntry {
   id: string
   role: 'citizen' | 'assistant'
@@ -10,9 +17,13 @@ export interface ChatEntry {
   citations?: CitationItem[]
   suggestedActions?: SuggestedAction[]
   grievanceDraft?: PrefilledGrievanceDraft | null
+  attachments?: ChatAttachmentChip[]
+  attachmentWarning?: string
   errorRetryText?: string
   providerLabel?: string
   canDraftGrievance?: boolean
+  draftActiveQa?: boolean
+  draftOfferLiveLocation?: boolean
   draftPromptKind?: 'taluka' | 'address' | 'photo_choice' | 'upload_photo'
 }
 
@@ -68,3 +79,21 @@ export const FALLBACK_TALUKA_OPTIONS = [
 ]
 
 export const SESSION_STORAGE_KEY = 'loksuno_ai_support_session_v1'
+
+export interface VoiceAudioPlaybackState {
+  messageKey: string
+  url: string
+  currentTime: number
+  duration: number
+  hasUnspoken: boolean
+  completed: boolean
+}
+
+export interface SpeechFallbackPlaybackState {
+  messageKey: string
+  fullText: string
+  spokenCharOffset: number
+  lang: string
+  hasUnspoken: boolean
+  completed: boolean
+}

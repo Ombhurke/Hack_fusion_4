@@ -36,6 +36,23 @@ export interface SupportErrorEnvelope {
   trace_id: string
 }
 
+export interface SessionAttachmentSummary {
+  attachment_id: string
+  filename: string
+  mime_type: string
+  size_bytes: number
+  file_kind: 'image' | 'pdf'
+  analysis_status: 'analyzed' | 'partial' | 'failed' | 'rejected'
+  attachment_purpose: 'receipt_status' | 'complaint_evidence' | 'document' | 'unknown'
+  attachable_to_form: boolean
+  extracted_tracking_refs: string[]
+  summary_text: string
+  extracted_text_excerpt?: string
+  suspected_category?: string | null
+  suspected_severity?: string | null
+  error_reason?: string | null
+}
+
 export interface SupportMessageRecord {
   message_id: string
   session_id: string
@@ -46,16 +63,52 @@ export interface SupportMessageRecord {
   intent?: string | null
   citations: CitationItem[]
   tool_calls_summary: ToolExecutionSummary[]
+  attachments?: SessionAttachmentSummary[]
   created_at: string
 }
 
+export interface GrievanceDraftProgressState {
+  active: boolean
+  stage: 'idle' | 'gathering_info' | 'ready_to_prefill'
+  qa_rounds: number
+  category_id: string
+  category_name: string
+  subcategory: string
+  department_name: string
+  jurisdiction_id: string
+  taluka_name: string
+  locality: string
+  missing_fields: string[]
+  known_facts: Record<string, string>
+}
+
+export interface ClientSupportContext {
+  saved_jurisdiction_id?: string | null
+  saved_taluka_name?: string | null
+  saved_locality?: string | null
+  gps_available?: boolean | null
+  gps_latitude?: number | null
+  gps_longitude?: number | null
+  gps_address?: string | null
+  has_staged_evidence?: boolean
+}
+
+export type SupportClientAction =
+  | 'none'
+  | 'request_live_location'
+  | 'prompt_evidence_upload'
+  | 'prefill_grievance_form'
+
 export interface SupportSessionState {
   active_intent?: string | null
+  active_task?: 'none' | 'grievance_drafting' | 'ui_guidance'
   clarification_pending?: boolean
   clarification_attempts?: number
   preferred_language?: SupportedLocale
   active_grievance_ref?: string | null
   guidance_state?: GuidanceSessionState | null
+  draft_state?: GrievanceDraftProgressState | null
+  session_attachments?: SessionAttachmentSummary[]
 }
 
 export interface SupportSessionResponse {
@@ -120,7 +173,14 @@ export interface PrefilledGrievanceDraft {
   title: string
   description: string
   category_hint?: string
+  category_id?: string
+  category_name?: string
+  subcategory?: string
+  department_name?: string
+  jurisdiction_id?: string
+  taluka_name?: string
   locality?: string
+  ready_to_prefill?: boolean
 }
 
 export interface SupportMessageResponse {
@@ -138,6 +198,10 @@ export interface SupportMessageResponse {
   dynamic_guide_action?: DynamicGuideAction | null
   guidance_state?: GuidanceSessionState | null
   grievance_draft?: PrefilledGrievanceDraft | null
+  draft_state?: GrievanceDraftProgressState | null
+  client_action?: SupportClientAction
+  attach_uploaded_files_to_form?: boolean
+  attachments?: SessionAttachmentSummary[]
   emergency_bypass_triggered: boolean
   handoff_recommended: boolean
   provider_used?: string | null
@@ -173,4 +237,6 @@ export interface VoiceTurnResponse {
   dynamic_guide_action?: DynamicGuideAction | null
   guidance_state?: GuidanceSessionState | null
   grievance_draft?: PrefilledGrievanceDraft | null
+  draft_state?: GrievanceDraftProgressState | null
+  client_action?: SupportClientAction
 }

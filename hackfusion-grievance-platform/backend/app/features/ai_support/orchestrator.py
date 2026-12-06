@@ -10,6 +10,10 @@ from typing import Any
 
 from app.core.auth import AuthenticatedCitizen
 from app.features.ai_support.app_navigator_agent import NavigationSubAgent
+from app.features.ai_support.attachment_intelligence import (
+    AttachmentAnalysisSubAgent,
+    RawAttachmentUpload,
+)
 from app.features.ai_support.config import AiSupportSettings
 from app.features.ai_support.errors import (
     SupportErrorCode,
@@ -96,6 +100,7 @@ class CitizenSupportOrchestrator:
             navigator_agent=self._navigator_agent,
             compose_reply_fn=self._compose_reply,
         )
+        self._attachment_agent = AttachmentAnalysisSubAgent(provider)
 
     async def handle_message(
         self,
@@ -104,6 +109,7 @@ class CitizenSupportOrchestrator:
         *,
         citizen: AuthenticatedCitizen | None,
         anon_token: str | None,
+        raw_attachments: list[RawAttachmentUpload] | None = None,
     ) -> SupportMessageResponse:
         trace_id = f"tr_{uuid.uuid4().hex[:16]}"
         now = datetime.now(UTC)
@@ -125,6 +131,15 @@ class CitizenSupportOrchestrator:
         actor_key = str(citizen.user_id) if citizen is not None else f"anon:{session.session_id}"
         self._rate_limiter.check_and_record(actor_key)
 
+        attachment_batch = None
+        if raw_attachments:
+            attachment_batch = await self._attachment_agent.analyze_uploads(
+                uploads=raw_attachments,
+                citizen_note=payload.content,
+                preferred_language=locale,
+                trace_id=trace_id,
+            )
+
         user_msg_record = SupportMessageRecord(
             message_id=uuid.uuid4(),
             session_id=session.session_id,
@@ -132,6 +147,7 @@ class CitizenSupportOrchestrator:
             role="citizen",
             content=payload.content,
             language=locale,
+            attachments=list(attachment_batch.attachments) if attachment_batch else [],
             created_at=now,
         )
 
@@ -144,6 +160,7 @@ class CitizenSupportOrchestrator:
             trace_id=trace_id,
             now=now,
             user_msg_record=user_msg_record,
+            attachment_batch=attachment_batch,
         )
 
     def _compose_reply(

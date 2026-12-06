@@ -128,15 +128,69 @@ class GuidanceSessionState(StrictSupportModel):
     retry_count: int = Field(default=0, ge=0, le=12)
 
 
+class GrievanceDraftProgressState(StrictSupportModel):
+    """Multi-turn drafting progress tracked cleanly on ConversationState."""
+
+    active: bool = False
+    stage: Literal["idle", "gathering_info", "ready_to_prefill"] = "idle"
+    qa_rounds: int = Field(default=0, ge=0, le=20)
+    category_id: str = Field(default="", max_length=64)
+    category_name: str = Field(default="", max_length=120)
+    subcategory: str = Field(default="", max_length=160)
+    department_name: str = Field(default="", max_length=160)
+    jurisdiction_id: str = Field(default="", max_length=64)
+    taluka_name: str = Field(default="", max_length=120)
+    locality: str = Field(default="", max_length=200)
+    missing_fields: list[str] = Field(default_factory=list, max_length=12)
+    known_facts: dict[str, str] = Field(default_factory=dict)
+
+
+class ClientSupportContext(StrictSupportModel):
+    """Optional non-secret device/saved context passed by the companion UI."""
+
+    saved_jurisdiction_id: str | None = Field(default=None, max_length=64)
+    saved_taluka_name: str | None = Field(default=None, max_length=120)
+    saved_locality: str | None = Field(default=None, max_length=200)
+    gps_available: bool | None = None
+    gps_latitude: float | None = None
+    gps_longitude: float | None = None
+    gps_address: str | None = Field(default=None, max_length=300)
+    has_staged_evidence: bool = False
+
+
+class SessionAttachmentSummary(StrictSupportModel):
+    """Safe server-side summary of an uploaded citizen attachment (image or PDF)."""
+
+    attachment_id: str = Field(..., min_length=1, max_length=64)
+    filename: str = Field(..., min_length=1, max_length=180)
+    mime_type: str = Field(..., min_length=1, max_length=64)
+    size_bytes: int = Field(default=0, ge=0)
+    file_kind: Literal["image", "pdf"]
+    analysis_status: Literal["analyzed", "partial", "failed", "rejected"]
+    attachment_purpose: Literal[
+        "receipt_status", "complaint_evidence", "document", "unknown"
+    ] = "unknown"
+    attachable_to_form: bool = True
+    extracted_tracking_refs: list[str] = Field(default_factory=list, max_length=10)
+    summary_text: str = Field(default="", max_length=1200)
+    extracted_text_excerpt: str = Field(default="", max_length=2000)
+    suspected_category: str | None = Field(default=None, max_length=120)
+    suspected_severity: str | None = Field(default=None, max_length=40)
+    error_reason: str | None = Field(default=None, max_length=300)
+
+
 class ConversationState(StrictSupportModel):
     """Bounded, non-PII structured state retained across session turns."""
 
     active_intent: str | None = None
+    active_task: Literal["none", "grievance_drafting", "ui_guidance"] = "none"
     clarification_pending: bool = False
     clarification_attempts: int = Field(default=0, ge=0, le=5)
     preferred_language: SupportedLocale = "en"
     active_grievance_ref: str | None = Field(default=None, max_length=32)
     guidance_state: GuidanceSessionState = Field(default_factory=GuidanceSessionState)
+    draft_state: GrievanceDraftProgressState = Field(default_factory=GrievanceDraftProgressState)
+    session_attachments: list[SessionAttachmentSummary] = Field(default_factory=list, max_length=10)
 
 
 class SupportSessionResponse(StrictSupportModel):
@@ -203,6 +257,7 @@ class SendSupportMessageRequest(StrictSupportModel):
     language_hint: SupportedLocale | None = None
     page_context: PageContext | None = None
     page_observation: SafePageObservationPayload | None = None
+    client_context: ClientSupportContext | None = None
 
     @field_validator("content")
     @classmethod
@@ -225,6 +280,7 @@ class SupportMessageRecord(StrictSupportModel):
     intent: str | None = None
     citations: list[CitationItem] = Field(default_factory=list)
     tool_calls_summary: list[ToolExecutionSummary] = Field(default_factory=list)
+    attachments: list[SessionAttachmentSummary] = Field(default_factory=list, max_length=10)
     created_at: datetime
 
 
@@ -239,10 +295,17 @@ class GuideInstruction(StrictSupportModel):
 class PrefilledGrievanceDraft(StrictSupportModel):
     """Agentic prefilled grievance draft ready for citizen review and single-click submit."""
 
-    title: str = Field(..., min_length=1, max_length=160)
-    description: str = Field(..., min_length=1, max_length=2000)
+    title: str = Field(..., min_length=1, max_length=200)
+    description: str = Field(..., min_length=1, max_length=5000)
     category_hint: str = Field(default="", max_length=80)
-    locality: str = Field(default="", max_length=120)
+    category_id: str = Field(default="", max_length=64)
+    category_name: str = Field(default="", max_length=120)
+    subcategory: str = Field(default="", max_length=160)
+    department_name: str = Field(default="", max_length=160)
+    jurisdiction_id: str = Field(default="", max_length=64)
+    taluka_name: str = Field(default="", max_length=120)
+    locality: str = Field(default="", max_length=200)
+    ready_to_prefill: bool = False
 
 
 class GuidanceObserveRequest(StrictSupportModel):
@@ -277,6 +340,12 @@ class SupportMessageResponse(StrictSupportModel):
     dynamic_guide_action: DynamicGuideAction | None = None
     guidance_state: GuidanceSessionState | None = None
     grievance_draft: PrefilledGrievanceDraft | None = None
+    draft_state: GrievanceDraftProgressState | None = None
+    client_action: Literal[
+        "none", "request_live_location", "prompt_evidence_upload", "prefill_grievance_form"
+    ] = "none"
+    attach_uploaded_files_to_form: bool = False
+    attachments: list[SessionAttachmentSummary] = Field(default_factory=list, max_length=10)
     emergency_bypass_triggered: bool = False
     handoff_recommended: bool = False
     provider_used: str | None = None

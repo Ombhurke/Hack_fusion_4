@@ -1,25 +1,28 @@
 import React from 'react'
 import { EVIDENCE_INPUT_ACCEPT } from '../evidence/evidence-utils'
-import { executeDynamicGuideAction } from './dynamicGuideEngine'
 import {
   type AgentDraftFlowState,
   type ChatEntry,
   FALLBACK_TALUKA_OPTIONS,
 } from './supportCompanionTypes'
-import type { SupportedLocale } from './supportTypes'
+import type { PrefilledGrievanceDraft } from './supportTypes'
 
 interface SupportMessageBubbleListProps {
   messages: ChatEntry[]
   draftFlow: AgentDraftFlowState
   setDraftFlow: React.Dispatch<React.SetStateAction<AgentDraftFlowState>>
   draftFileInputRef: React.RefObject<HTMLInputElement | null>
-  locale: SupportedLocale
   loading: boolean
   audioUrl: string | null
   audioPlayerRef: React.RefObject<HTMLAudioElement | null>
+  onAudioLoadedMetadata?: (e: React.SyntheticEvent<HTMLAudioElement>) => void
+  onAudioTimeUpdate?: (e: React.SyntheticEvent<HTMLAudioElement>) => void
+  onAudioEnded?: (e: React.SyntheticEvent<HTMLAudioElement>) => void
   voiceStatus: 'idle' | 'initializing' | 'listening' | 'speaking'
   onNavigateSafe: (route: string) => void
   onTriggerDraftWorkflow: () => void
+  onOpenPrefilledDraft?: (draft: PrefilledGrievanceDraft) => Promise<void>
+  onShareLiveLocation?: () => Promise<void>
   onSelectTaluka: (taluka: string) => void
   onRetryLocationForAddress: () => Promise<void>
   onPhotoChoice: (wantPhoto: boolean) => Promise<void>
@@ -33,13 +36,17 @@ export const SupportMessageBubbleList: React.FC<SupportMessageBubbleListProps> =
   draftFlow,
   setDraftFlow,
   draftFileInputRef,
-  locale,
   loading,
   audioUrl,
   audioPlayerRef,
+  onAudioLoadedMetadata,
+  onAudioTimeUpdate,
+  onAudioEnded,
   voiceStatus,
   onNavigateSafe,
   onTriggerDraftWorkflow,
+  onOpenPrefilledDraft,
+  onShareLiveLocation,
   onSelectTaluka,
   onRetryLocationForAddress,
   onPhotoChoice,
@@ -68,6 +75,30 @@ export const SupportMessageBubbleList: React.FC<SupportMessageBubbleListProps> =
         >
           {m.content}
         </div>
+
+        {m.attachments && m.attachments.length > 0 && (
+          <div
+            className={`flex flex-wrap gap-1 ${
+              m.role === 'citizen' ? 'justify-end' : 'justify-start'
+            }`}
+          >
+            {m.attachments.map((att, idx) => (
+              <span
+                key={`${att.filename}-${idx}`}
+                className="inline-flex items-center gap-1 rounded border border-[#d6d3d1] bg-white px-2 py-0.5 text-[10px] font-medium text-[#1c1917]"
+              >
+                <span>{att.fileKind === 'pdf' ? 'PDF' : 'IMG'}</span>
+                <span className="max-w-[140px] truncate">{att.filename}</span>
+              </span>
+            ))}
+          </div>
+        )}
+
+        {m.attachmentWarning && (
+          <div className="max-w-[88%] rounded border border-amber-300 bg-amber-50 px-2.5 py-1.5 text-[11px] text-amber-900">
+            {m.attachmentWarning}
+          </div>
+        )}
 
         {m.citations && m.citations.length > 0 && (
           <div className="flex flex-wrap gap-1">
@@ -101,6 +132,10 @@ export const SupportMessageBubbleList: React.FC<SupportMessageBubbleListProps> =
           <button
             type="button"
             onClick={() => {
+              if (onOpenPrefilledDraft) {
+                void onOpenPrefilledDraft(m.grievanceDraft!)
+                return
+              }
               if (typeof window !== 'undefined') {
                 window.sessionStorage.setItem(
                   'loksuno_ai_prefill_grievance_v1',
@@ -113,15 +148,6 @@ export const SupportMessageBubbleList: React.FC<SupportMessageBubbleListProps> =
                 )
               }
               onNavigateSafe('/portal?view=new_grievance')
-              void executeDynamicGuideAction({
-                action: 'highlight_element',
-                target_id: 'citizen.grievance.submit',
-                explanation:
-                  'Your grievance details are prefilled. Review them, confirm location if needed, and click Submit.',
-                expected_outcome: 'Grievance is submitted.',
-                language: locale,
-                candidate_targets: [],
-              })
             }}
             className="rounded border border-[#15803d] bg-[#15803d] px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-[#166534]"
           >
@@ -129,7 +155,19 @@ export const SupportMessageBubbleList: React.FC<SupportMessageBubbleListProps> =
           </button>
         )}
 
+        {m.draftOfferLiveLocation && onShareLiveLocation && (
+          <button
+            type="button"
+            onClick={() => void onShareLiveLocation()}
+            className="rounded border border-[#15803d] bg-[#f0fdf4] px-2.5 py-1 text-[11px] font-semibold text-[#14532d] hover:bg-[#dcfce7]"
+          >
+            Use Live Location
+          </button>
+        )}
+
         {!m.draftPromptKind &&
+          !m.draftActiveQa &&
+          !m.grievanceDraft &&
           (m.canDraftGrievance ||
             m.intent === 'support.submission_guidance' ||
             (m.intent === 'support.general_help' &&
@@ -266,7 +304,15 @@ export const SupportMessageBubbleList: React.FC<SupportMessageBubbleListProps> =
     {loading && <p className="text-[11px] italic text-[var(--ls-muted)]">Processing your request...</p>}
 
     {audioUrl && (
-      <audio ref={audioPlayerRef} autoPlay controls src={audioUrl} className="h-8 w-full">
+      <audio
+        ref={audioPlayerRef}
+        controls
+        src={audioUrl}
+        onLoadedMetadata={onAudioLoadedMetadata}
+        onTimeUpdate={onAudioTimeUpdate}
+        onEnded={onAudioEnded}
+        className="h-8 w-full"
+      >
         <track kind="captions" />
       </audio>
     )}

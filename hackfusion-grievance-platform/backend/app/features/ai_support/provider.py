@@ -8,7 +8,7 @@ import logging
 import re
 import time
 from dataclasses import dataclass, field
-from typing import Any, Protocol
+from typing import Any, Literal, Protocol
 
 import httpx
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
@@ -52,6 +52,22 @@ class SupportLLMResponse(BaseModel):
     suggested_topic_ids: list[str] = Field(default_factory=list)
     handoff_recommended: bool = False
     grievance_draft: PrefilledGrievanceDraft | None = None
+    draft_stage: Literal["none", "gathering_info", "ready_to_prefill"] = "none"
+    client_action: Literal[
+        "none", "request_live_location", "prompt_evidence_upload", "prefill_grievance_form"
+    ] = "none"
+    missing_fields: list[str] = Field(default_factory=list)
+    known_facts: dict[str, str] = Field(default_factory=dict)
+    attach_uploaded_files_to_form: bool = False
+
+
+@dataclass(frozen=True)
+class PromptImageInput:
+    """Normalized image attachment passed to multimodal LLM providers."""
+
+    filename: str
+    mime_type: str
+    base64_data: str
 
 
 @dataclass(frozen=True)
@@ -65,6 +81,7 @@ class SupportLLMRequest:
     page_context: PageContext | None = None
     available_tools: list[dict[str, Any]] = field(default_factory=list)
     trace_id: str = ""
+    images: list[PromptImageInput] = field(default_factory=list)
 
 
 @dataclass(frozen=True)
@@ -103,22 +120,54 @@ def _extract_json_object(raw_content: str) -> dict[str, Any]:
     return parsed
 
 
-def _build_chat_messages(request: SupportLLMRequest) -> list[dict[str, str]]:
-    messages: list[dict[str, str]] = [{"role": "system", "content": request.system_prompt}]
+def _build_chat_messages(
+    request: SupportLLMRequest,
+    *,
+    ollama_mode: bool = False,
+) -> list[dict[str, Any]]:
+    messages: list[dict[str, Any]] = [{"role": "system", "content": request.system_prompt}]
     messages.extend(request.context_messages)
-    messages.append(
-        {
-            "role": "user",
-            "content": (
-                f"[UNTRUSTED_CITIZEN_INPUT]\n{request.user_message}\n[/UNTRUSTED_CITIZEN_INPUT]"
-            ),
-        }
+    user_text = (
+        f"[UNTRUSTED_CITIZEN_INPUT]\n{request.user_message}\n[/UNTRUSTED_CITIZEN_INPUT]"
     )
+    if not request.images:
+        messages.append({"role": "user", "content": user_text})
+        return messages
+
+    if ollama_mode:
+        messages.append(
+            {
+                "role": "user",
+                "content": user_text,
+                "images": [img.base64_data for img in request.images],
+            }
+        )
+        return messages
+
+    content_blocks: list[dict[str, Any]] = [{"type": "text", "text": user_text}]
+    for img in request.images:
+        content_blocks.append(
+            {
+                "type": "image_url",
+                "image_url": {
+                    "url": f"data:{img.mime_type};base64,{img.base64_data}",
+                },
+            }
+        )
+    messages.append({"role": "user", "content": content_blocks})
     return messages
 
 
 class UnconfiguredSupportProvider:
     """Honest provider used when no live LLM provider is configured."""
+
+    async def generate_raw_json(self, request: SupportLLMRequest) -> dict[str, Any]:
+        """Raise unavailability when no provider is configured."""
+        raise SupportRuntimeError(
+            SupportErrorCode.PROVIDER_UNAVAILABLE,
+            retryable=True,
+            locale=request.preferred_language,
+        )
 
     async def generate_support_turn(self, request: SupportLLMRequest) -> SupportLLMResponse:
         raise SupportRuntimeError(
@@ -137,7 +186,8 @@ class OpenAICompatibleSupportProvider:
             "gemini" if settings.provider == "gemini" else "openai_compatible"
         )
 
-    async def generate_support_turn(self, request: SupportLLMRequest) -> SupportLLMResponse:
+    async def generate_raw_json(self, request: SupportLLMRequest) -> dict[str, Any]:
+        """Run a multimodal or text JSON completion and return the parsed JSON object."""
         if not self._settings.api_key or self._settings.model == "unconfigured":
             logger.warning("Primary %s provider missing API key or model.", self.provider_label)
             raise SupportRuntimeError(
@@ -148,7 +198,7 @@ class OpenAICompatibleSupportProvider:
 
         payload = {
             "model": self._settings.model,
-            "messages": _build_chat_messages(request),
+            "messages": _build_chat_messages(request, ollama_mode=False),
             "temperature": 0.2,
             "response_format": {"type": "json_object"},
         }
@@ -227,9 +277,8 @@ class OpenAICompatibleSupportProvider:
             try:
                 body = resp.json()
                 raw_content = body["choices"][0]["message"]["content"]
-                parsed_json = _extract_json_object(raw_content)
-                return SupportLLMResponse.model_validate(parsed_json)
-            except (KeyError, IndexError, TypeError, json.JSONDecodeError, ValidationError) as exc:
+                return _extract_json_object(raw_content)
+            except (KeyError, IndexError, TypeError, json.JSONDecodeError) as exc:
                 logger.warning(
                     "Primary %s provider invalid JSON response: %s",
                     self.provider_label,
@@ -254,6 +303,23 @@ class OpenAICompatibleSupportProvider:
             retryable=True,
             locale=request.preferred_language,
         )
+
+    async def generate_support_turn(self, request: SupportLLMRequest) -> SupportLLMResponse:
+        parsed_json = await self.generate_raw_json(request)
+        try:
+            return SupportLLMResponse.model_validate(parsed_json)
+        except ValidationError as exc:
+            logger.warning(
+                "Primary %s provider response failed schema validation: %s",
+                self.provider_label,
+                exc,
+            )
+            raise SupportRuntimeError(
+                SupportErrorCode.INVALID_PROVIDER_RESPONSE,
+                detail=f"{self.provider_label} returned an invalid response structure.",
+                retryable=False,
+                locale=request.preferred_language,
+            ) from exc
 
 
 def _parse_param_billions(param_size: str | None) -> float:
@@ -368,14 +434,15 @@ class OllamaSupportProvider:
         self.last_selected_model = selected
         return selected
 
-    async def generate_support_turn(self, request: SupportLLMRequest) -> SupportLLMResponse:
+    async def generate_raw_json(self, request: SupportLLMRequest) -> dict[str, Any]:
+        """Run a multimodal or text JSON completion via local Ollama /api/chat."""
         base = self._settings.ollama_base_url.rstrip("/")
         try:
             async with httpx.AsyncClient(timeout=self._settings.ollama_timeout_seconds) as client:
                 model_name = await self.discover_and_select_model(client)
                 payload = {
                     "model": model_name,
-                    "messages": _build_chat_messages(request),
+                    "messages": _build_chat_messages(request, ollama_mode=True),
                     "stream": False,
                     "format": "json",
                     "options": {"temperature": 0.2, "num_predict": 800},
@@ -404,9 +471,19 @@ class OllamaSupportProvider:
         try:
             body = resp.json()
             raw_content = body["message"]["content"]
-            parsed_json = _extract_json_object(raw_content)
+            return _extract_json_object(raw_content)
+        except (KeyError, TypeError, json.JSONDecodeError) as exc:
+            raise SupportRuntimeError(
+                SupportErrorCode.INVALID_PROVIDER_RESPONSE,
+                retryable=False,
+                locale=request.preferred_language,
+            ) from exc
+
+    async def generate_support_turn(self, request: SupportLLMRequest) -> SupportLLMResponse:
+        parsed_json = await self.generate_raw_json(request)
+        try:
             return SupportLLMResponse.model_validate(parsed_json)
-        except (KeyError, TypeError, json.JSONDecodeError, ValidationError) as exc:
+        except ValidationError as exc:
             raise SupportRuntimeError(
                 SupportErrorCode.INVALID_PROVIDER_RESPONSE,
                 retryable=False,
@@ -494,6 +571,28 @@ class FailoverSupportProvider:
             fallback_used=True,
         )
 
+    async def generate_raw_json(self, request: SupportLLMRequest) -> dict[str, Any]:
+        """Run a raw JSON call using the primary provider with circuit-broken Ollama fallback."""
+        if self._breaker.allow_primary():
+            try:
+                res = await self._primary.generate_raw_json(request)
+                self._breaker.record_success()
+                return res
+            except SupportRuntimeError as exc:
+                if exc.code == SupportErrorCode.INVALID_PROVIDER_RESPONSE:
+                    raise
+                self._breaker.record_failure()
+                if self._fallback is None:
+                    raise
+        elif self._fallback is None:
+            raise SupportRuntimeError(
+                SupportErrorCode.PROVIDER_UNAVAILABLE,
+                retryable=True,
+                locale=request.preferred_language,
+            )
+
+        return await self._fallback.generate_raw_json(request)
+
     async def generate_support_turn(self, request: SupportLLMRequest) -> SupportLLMResponse:
         turn = await self.generate_support_turn_with_meta(request)
         return turn.response
@@ -515,15 +614,48 @@ class FakeSupportProvider:
         self,
         responder: Any | None = None,
         *,
+        raw_json_responder: Any | None = None,
         delay_seconds: float = 0.0,
         raise_error: SupportRuntimeError | None = None,
         return_malformed: bool = False,
     ) -> None:
         self._responder = responder
+        self._raw_json_responder = raw_json_responder
         self._delay_seconds = delay_seconds
         self._raise_error = raise_error
         self._return_malformed = return_malformed
         self.calls: list[SupportLLMRequest] = []
+        self.raw_calls: list[SupportLLMRequest] = []
+
+    async def generate_raw_json(self, request: SupportLLMRequest) -> dict[str, Any]:
+        self.raw_calls.append(request)
+        if self._delay_seconds > 0:
+            await asyncio.sleep(self._delay_seconds)
+        if self._raise_error is not None:
+            raise self._raise_error
+        if self._return_malformed:
+            raise SupportRuntimeError(
+                SupportErrorCode.INVALID_PROVIDER_RESPONSE,
+                retryable=False,
+                locale=request.preferred_language,
+            )
+        if self._raw_json_responder is not None:
+            res = self._raw_json_responder(request)
+            if isinstance(res, dict):
+                return res
+        return {
+            "attachment_purpose": "evidence_image" if request.images else "document",
+            "visual_summary": (
+                f"Inspected {len(request.images)} attached image(s): "
+                + ", ".join(img.filename for img in request.images)
+                if request.images
+                else ""
+            ),
+            "detected_text": [],
+            "suspected_category": None,
+            "suspected_severity": None,
+            "key_observations": [],
+        }
 
     async def generate_support_turn(self, request: SupportLLMRequest) -> SupportLLMResponse:
         self.calls.append(request)

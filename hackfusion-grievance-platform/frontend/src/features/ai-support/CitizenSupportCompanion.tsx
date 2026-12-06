@@ -3,6 +3,7 @@ import { getCurrentAccessToken } from '../../services/authService'
 import { fetchCategoryCatalog, fetchJurisdictionCatalog } from '../../services/loksunoApi'
 import type { CategoryMasterItem, JurisdictionItem } from '../../types/citizen'
 import {
+  EVIDENCE_INPUT_ACCEPT,
   MAX_EVIDENCE_FILES_PER_GRIEVANCE,
   validateClientEvidenceFile,
 } from '../evidence/evidence-utils'
@@ -14,9 +15,11 @@ import {
   looksLikeDraftOfferReply,
   matchCategoryFromCatalog,
   matchJurisdictionFromText,
+  sanitizeLocalityText,
   tryAutoDetectCurrentAddress,
 } from './agentDraftEngine'
 import {
+  type AgentGpsPayload,
   loadCitizenDraftMemory,
   publishAgentPrefillDraft,
   requestCitizenPortalNewGrievance,
@@ -30,6 +33,8 @@ import {
   type ChatEntry,
   INITIAL_DRAFT_FLOW,
   SESSION_STORAGE_KEY,
+  type SpeechFallbackPlaybackState,
+  type VoiceAudioPlaybackState,
 } from './supportCompanionTypes'
 import { clearActiveHighlight, executeDynamicGuideAction } from './dynamicGuideEngine'
 import { resolveCurrentPageMetadata } from './pageContext'
@@ -45,11 +50,18 @@ import {
   requestHumanHandoff,
   resumeSupportSession,
   sendSupportMessage,
+  sendSupportMessageWithAttachments,
   sendVoiceTurn,
 } from './supportApi'
 import type {
+  ClientSupportContext,
+  DynamicGuideAction,
+  GrievanceDraftProgressState,
   GuidanceSessionState,
   HandoffTicketResponse,
+  PrefilledGrievanceDraft,
+  SessionAttachmentSummary,
+  SupportClientAction,
   SupportedLocale,
 } from './supportTypes'
 
@@ -71,9 +83,15 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
   const [anonToken, setAnonToken] = useState<string | null>(null)
   const [messages, setMessages] = useState<ChatEntry[]>([])
   const [input, setInput] = useState('')
+  const [pendingAttachments, setPendingAttachments] = useState<File[]>([])
+  const [attachmentInputError, setAttachmentInputError] = useState<string | null>(null)
   const [loading, setLoading] = useState(false)
   const [recording, setRecording] = useState(false)
+  useEffect(() => {
+    recordingRef.current = recording
+  }, [recording])
   const [audioUrl, setAudioUrl] = useState<string | null>(null)
+  const [audioTurnId, setAudioTurnId] = useState(0)
 
   // A06 Human Support / Callback state
   const [showHandoff, setShowHandoff] = useState(false)
@@ -88,10 +106,22 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
   const [draftFlow, setDraftFlow] = useState<AgentDraftFlowState>(INITIAL_DRAFT_FLOW)
 
   const draftFileInputRef = useRef<HTMLInputElement | null>(null)
+  const latestGpsRef = useRef<AgentGpsPayload | null>(null)
+  const gpsRejectedRef = useRef<boolean | null>(null)
+  const pinnedSpeechVoiceNameRef = useRef<string | null>(null)
+  const micResumeTimerRef = useRef<number | null>(null)
+  const recordingRef = useRef(false)
   const mediaRecorderRef = useRef<MediaRecorder | null>(null)
   const chunksRef = useRef<Blob[]>([])
   const voiceHandleRef = useRef<HandsFreeVoiceHandle | null>(null)
   const audioPlayerRef = useRef<HTMLAudioElement | null>(null)
+  const audioPlaybackRef = useRef<VoiceAudioPlaybackState | null>(null)
+  const speechPlaybackRef = useRef<SpeechFallbackPlaybackState | null>(null)
+  const activeUtteranceTokenRef = useRef<{ cancelled: boolean } | null>(null)
+  const prevAudioTurnIdRef = useRef(0)
+  const prevPanelVisibleRef = useRef(false)
+  const chatAttachmentInputRef = useRef<HTMLInputElement | null>(null)
+  const sessionAttachableFilesRef = useRef<File[]>([])
   const [voiceStatus, setVoiceStatus] = useState<'idle' | 'initializing' | 'listening' | 'speaking'>(
     'idle',
   )
@@ -121,6 +151,34 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
     [pathname, search, locale],
   )
 
+  const resolveActiveAuthToken = React.useCallback(async (): Promise<string | null> => {
+    if (authToken) return authToken
+    return getCurrentAccessToken().catch(() => null)
+  }, [authToken])
+
+  const pauseVoiceMic = React.useCallback(() => {
+    if (typeof window !== 'undefined' && micResumeTimerRef.current !== null) {
+      window.clearTimeout(micResumeTimerRef.current)
+      micResumeTimerRef.current = null
+    }
+    if (voiceHandleRef.current) {
+      void voiceHandleRef.current.pause()
+    }
+  }, [])
+
+  const scheduleResumeVoiceMic = React.useCallback(() => {
+    if (typeof window === 'undefined') return
+    if (micResumeTimerRef.current !== null) {
+      window.clearTimeout(micResumeTimerRef.current)
+    }
+    micResumeTimerRef.current = window.setTimeout(() => {
+      micResumeTimerRef.current = null
+      if (voiceHandleRef.current && recordingRef.current) {
+        void voiceHandleRef.current.resume()
+      }
+    }, 220)
+  }, [])
+
   // Restore session on mount so minimize/reopen & page navigation preserve conversation
   useEffect(() => {
     let cancelled = false
@@ -130,7 +188,8 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
     try {
       const saved = JSON.parse(raw) as { sessionId: string; anonToken?: string | null }
       if (!saved.sessionId) return
-      void resumeSupportSession(saved.sessionId, authToken, saved.anonToken)
+      void resolveActiveAuthToken()
+        .then((jwt) => resumeSupportSession(saved.sessionId, jwt, saved.anonToken))
         .then((res) => {
           if (cancelled) return
           setSessionId(res.session_id)
@@ -149,6 +208,12 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
               role: m.role === 'citizen' ? 'citizen' : 'assistant',
               content: m.content,
               citations: m.citations,
+              attachments: m.attachments?.map((att) => ({
+                filename: att.filename,
+                fileKind: att.file_kind,
+                status: att.analysis_status,
+                errorReason: att.error_reason,
+              })),
             })),
           )
         })
@@ -161,15 +226,17 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
     return () => {
       cancelled = true
     }
-  }, [authToken])
+  }, [resolveActiveAuthToken])
 
   const ensureSession = async (
     forceNew = false,
-  ): Promise<{ sid: string; tok: string | null }> => {
-    if (sessionId && !forceNew) {
-      return { sid: sessionId, tok: anonToken }
+  ): Promise<{ sid: string; tok: string | null; jwt: string | null }> => {
+    const jwt = await resolveActiveAuthToken()
+    // Upgrade anonymous support session to an authenticated session once signed in
+    if (sessionId && !forceNew && !(anonToken && jwt)) {
+      return { sid: sessionId, tok: anonToken, jwt }
     }
-    const created = await createSupportSession(locale, authToken)
+    const created = await createSupportSession(locale, jwt)
     const tok = created.anonymous_session_token ?? null
     setSessionId(created.session_id)
     setAnonToken(tok)
@@ -179,7 +246,7 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
         JSON.stringify({ sessionId: created.session_id, anonToken: tok }),
       )
     }
-    return { sid: created.session_id, tok }
+    return { sid: created.session_id, tok, jwt }
   }
 
   const handleGuidanceControl = React.useCallback(
@@ -192,13 +259,14 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
         return
       }
       try {
-        const next = await controlGuidanceSession(sessionId, action, authToken, anonToken)
+        const jwt = await resolveActiveAuthToken()
+        const next = await controlGuidanceSession(sessionId, action, jwt, anonToken)
         setGuidanceState(next)
       } catch {
         setGuidanceState(null)
       }
     },
-    [sessionId, authToken, anonToken],
+    [sessionId, resolveActiveAuthToken, anonToken],
   )
 
   const activeHighlightedTargetRef = useRef<string | null>(null)
@@ -211,19 +279,157 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
     ) => void
   >(() => {})
 
-  const speakStepHint = React.useCallback(
-    (text: string) => {
-      if (!recording || typeof window === 'undefined' || !('speechSynthesis' in window)) return
+  const cancelSpeechWithState = React.useCallback((markCompleted: boolean) => {
+    if (activeUtteranceTokenRef.current) {
+      activeUtteranceTokenRef.current.cancelled = true
+      activeUtteranceTokenRef.current = null
+    }
+    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
       try {
         window.speechSynthesis.cancel()
-        const utter = new SpeechSynthesisUtterance(text)
-        utter.lang = locale === 'hi' ? 'hi-IN' : locale === 'mr' ? 'mr-IN' : 'en-IN'
+      } catch {
+        // Ignore TTS cancel errors
+      }
+    }
+    if (markCompleted && speechPlaybackRef.current) {
+      speechPlaybackRef.current.completed = true
+      speechPlaybackRef.current.hasUnspoken = false
+    }
+  }, [])
+
+  const speakTextWithProgress = React.useCallback(
+    (fullText: string, lang: string, startOffset = 0, existingKey?: string) => {
+      if (typeof window === 'undefined' || !('speechSynthesis' in window)) return
+      const cleanFull = fullText.trim()
+      if (!cleanFull) return
+      const safeOffset = Math.max(0, Math.min(startOffset, cleanFull.length))
+      const slice = cleanFull.slice(safeOffset).trimStart()
+      const trimDelta = cleanFull.slice(safeOffset).length - slice.length
+      const effectiveOffset = safeOffset + trimDelta
+      if (!slice) {
+        if (speechPlaybackRef.current && speechPlaybackRef.current.messageKey === existingKey) {
+          speechPlaybackRef.current.completed = true
+          speechPlaybackRef.current.hasUnspoken = false
+          speechPlaybackRef.current.spokenCharOffset = cleanFull.length
+        }
+        return
+      }
+      cancelSpeechWithState(false)
+      const messageKey = existingKey ?? `tts-${Date.now()}-${Math.random()}`
+      speechPlaybackRef.current = {
+        messageKey,
+        fullText: cleanFull,
+        spokenCharOffset: effectiveOffset,
+        lang,
+        hasUnspoken: true,
+        completed: false,
+      }
+      const token = { cancelled: false }
+      activeUtteranceTokenRef.current = token
+      try {
+        pauseVoiceMic()
+        const utter = new SpeechSynthesisUtterance(slice)
+        utter.lang = lang
+        if (typeof window.speechSynthesis.getVoices === 'function') {
+          const voices = window.speechSynthesis.getVoices()
+          if (voices.length > 0) {
+            const langPrefix = lang.split('-')[0].toLowerCase()
+            const pinned = pinnedSpeechVoiceNameRef.current
+              ? voices.find((v) => v.name === pinnedSpeechVoiceNameRef.current)
+              : undefined
+            const localeMatches = voices.filter((v) =>
+              v.lang.toLowerCase().startsWith(langPrefix),
+            )
+            const pool = localeMatches.length > 0 ? localeMatches : voices
+            const consistentPersona =
+              pinned && pinned.lang.toLowerCase().startsWith(langPrefix)
+                ? pinned
+                : pool.find((v) =>
+                    /heera|swara|neerja|zira|aria|jenny|samantha|female|woman/i.test(v.name),
+                  ) ?? pool[0]
+            if (consistentPersona) {
+              utter.voice = consistentPersona
+              pinnedSpeechVoiceNameRef.current = consistentPersona.name
+            }
+          }
+        }
+        utter.onboundary = (ev) => {
+          if (token.cancelled) return
+          const cur = speechPlaybackRef.current
+          if (cur && cur.messageKey === messageKey && typeof ev.charIndex === 'number') {
+            cur.spokenCharOffset = Math.min(
+              cleanFull.length,
+              Math.max(cur.spokenCharOffset, effectiveOffset + ev.charIndex),
+            )
+          }
+        }
+        utter.onend = () => {
+          if (token.cancelled) return
+          if (activeUtteranceTokenRef.current === token) {
+            activeUtteranceTokenRef.current = null
+          }
+          const cur = speechPlaybackRef.current
+          if (cur && cur.messageKey === messageKey) {
+            cur.spokenCharOffset = cleanFull.length
+            cur.completed = true
+            cur.hasUnspoken = false
+          }
+          scheduleResumeVoiceMic()
+        }
+        utter.onerror = () => {
+          if (token.cancelled) return
+          if (activeUtteranceTokenRef.current === token) {
+            activeUtteranceTokenRef.current = null
+          }
+          const cur = speechPlaybackRef.current
+          if (cur && cur.messageKey === messageKey) {
+            cur.completed = true
+            cur.hasUnspoken = false
+          }
+          scheduleResumeVoiceMic()
+        }
         window.speechSynthesis.speak(utter)
       } catch {
-        // Ignore TTS fallback errors
+        speechPlaybackRef.current = null
+        scheduleResumeVoiceMic()
       }
     },
-    [recording, locale],
+    [cancelSpeechWithState, pauseVoiceMic, scheduleResumeVoiceMic],
+  )
+
+  const snapshotVoicePlaybackBeforeHide = React.useCallback(() => {
+    const el = audioPlayerRef.current
+    const st = audioPlaybackRef.current
+    if (el && st) {
+      const cur = Number.isFinite(el.currentTime) ? el.currentTime : st.currentTime
+      const dur = Number.isFinite(el.duration) && el.duration > 0 ? el.duration : st.duration
+      st.currentTime = cur
+      st.duration = dur
+      if (el.ended || (dur > 0 && cur >= dur - 0.05)) {
+        st.completed = true
+        st.hasUnspoken = false
+      } else {
+        st.completed = false
+        st.hasUnspoken = true
+      }
+      try {
+        el.pause()
+      } catch {
+        // Ignore pause errors in non-media environments
+      }
+    }
+    if (speechPlaybackRef.current && speechPlaybackRef.current.hasUnspoken && !speechPlaybackRef.current.completed) {
+      cancelSpeechWithState(false)
+    }
+  }, [cancelSpeechWithState])
+
+  const speakStepHint = React.useCallback(
+    (text: string) => {
+      if (!recording) return
+      const lang = locale === 'hi' ? 'hi-IN' : locale === 'mr' ? 'mr-IN' : 'en-IN'
+      speakTextWithProgress(text, lang, 0)
+    },
+    [recording, locale, speakTextWithProgress],
   )
 
   const runGuideAction = React.useCallback(
@@ -259,13 +465,16 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
           )
           window.setTimeout(() => {
             const obs = captureSafePageObservation()
-            void observeGuidanceProgress(
-              activeSid,
-              obs,
-              authToken,
-              activeTok,
-              `clicked:${targetId}`,
-            )
+            void resolveActiveAuthToken()
+              .then((jwt) =>
+                observeGuidanceProgress(
+                  activeSid,
+                  obs,
+                  jwt,
+                  activeTok,
+                  `clicked:${targetId}`,
+                ),
+              )
               .then((res) => {
                 setGuidanceState(res.guidance_state)
                 if (res.dynamic_guide_action) {
@@ -305,7 +514,7 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
         },
       })
     },
-    [authToken, handleGuidanceControl, speakStepHint],
+    [handleGuidanceControl, resolveActiveAuthToken, speakStepHint],
   )
 
   useEffect(() => {
@@ -313,6 +522,31 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
   }, [runGuideAction])
 
   const finalizeAndFillRaiseGrievance = async (flow: AgentDraftFlowState) => {
+    clearActiveHighlight()
+    setGuidanceState(null)
+
+    const validFiles: File[] = []
+    const rejectedFiles: { name: string; reason: string }[] = []
+    const seenKeys = new Set<string>()
+    for (const file of flow.stagedFiles) {
+      const key = `${file.name}:${file.size}:${file.lastModified}`
+      if (seenKeys.has(key)) continue
+      seenKeys.add(key)
+      if (validFiles.length >= MAX_EVIDENCE_FILES_PER_GRIEVANCE) {
+        rejectedFiles.push({
+          name: file.name,
+          reason: `Exceeds the ${MAX_EVIDENCE_FILES_PER_GRIEVANCE}-file evidence limit`,
+        })
+        continue
+      }
+      const err = validateClientEvidenceFile(file)
+      if (err) {
+        rejectedFiles.push({ name: file.name, reason: err })
+        continue
+      }
+      validFiles.push(file)
+    }
+
     saveCitizenDraftMemory({
       ...(flow.jurisdictionId ? { jurisdictionId: flow.jurisdictionId } : {}),
       ...(flow.talukaName ? { talukaName: flow.talukaName } : {}),
@@ -320,7 +554,7 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
       ...(flow.gpsLocation?.displayAddress ? { lastAddress: flow.gpsLocation.displayAddress } : {}),
     })
 
-    await publishAgentPrefillDraft(
+    const publishRes = await publishAgentPrefillDraft(
       {
         createdAt: new Date().toISOString(),
         source: 'sahayak_agent',
@@ -336,22 +570,391 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
         confirmedRouting: true,
         gpsLocation: flow.gpsLocation,
       },
-      flow.stagedFiles,
+      validFiles,
     )
+    const allFailed = [...rejectedFiles, ...publishRes.failedFiles]
+
+    const liveObs = captureSafePageObservation()
+    const liveSearch = typeof window !== 'undefined' ? window.location.search : search
+    const onNewGrievancePage =
+      new URLSearchParams(liveSearch).get('view') === 'new_grievance' ||
+      liveObs?.workflow_stage === 'grievance_submission_form'
 
     const photoNote =
-      flow.stagedFiles.length > 0 ? ` and ${flow.stagedFiles.length} photo(s)` : ''
+      validFiles.length > 0
+        ? ` and automatically attached ${validFiles.length} file(s) (${validFiles.map((f) => f.name).join(', ')}) to Evidence Attachments`
+        : ''
+    const cleanLocality = sanitizeLocalityText(flow.locality)
+    const locationPart = cleanLocality
+      ? `address (${cleanLocality})`
+      : 'Locality / Area left blank (please fill your street/area manually)'
+    const failureNote =
+      allFailed.length > 0
+        ? ` Note: Could not auto-attach ${allFailed.map((f) => `${f.name} (${f.reason})`).join('; ')}. Please upload those file(s) manually in the Evidence Attachments section.`
+        : ''
     setMessages((prev) => [
       ...prev,
       {
         id: nextId('draft-done'),
         role: 'assistant',
-        content: `I have pre-filled the Raise Grievance form with your title, category, description, Taluka (${flow.talukaName || 'matched'}), address (${flow.locality})${photoNote}. Please review and click Submit Grievance.`,
+        content: onNewGrievancePage
+          ? `I have pre-filled the Raise Grievance form right here with your title, category, description, Taluka (${flow.talukaName || 'matched'}), ${locationPart}${photoNote}.${failureNote} Please review and click Submit Grievance.`
+          : `I have pre-filled the Raise Grievance form with your title, category, description, Taluka (${flow.talukaName || 'matched'}), ${locationPart}${photoNote}.${failureNote} Please review and click Submit Grievance.`,
+        attachmentWarning:
+          allFailed.length > 0
+            ? `Manual upload needed for: ${allFailed.map((f) => f.name).join(', ')}`
+            : undefined,
       },
     ])
+    latestGpsRef.current = null
+    gpsRejectedRef.current = null
+    sessionAttachableFilesRef.current = []
     setDraftFlow(INITIAL_DRAFT_FLOW)
-    setIsOpen(false)
-    requestCitizenPortalNewGrievance(onNavigateRoute)
+    if (!onNewGrievancePage) {
+      requestCitizenPortalNewGrievance(onNavigateRoute)
+    }
+  }
+
+  const buildClientSupportContext = (): ClientSupportContext => {
+    const memory = loadCitizenDraftMemory()
+    const activeGps = latestGpsRef.current ?? draftFlow.gpsLocation
+    return {
+      saved_jurisdiction_id: memory?.jurisdictionId ?? null,
+      saved_taluka_name: memory?.talukaName ?? null,
+      saved_locality: sanitizeLocalityText(memory?.locality) || null,
+      gps_available: activeGps ? true : gpsRejectedRef.current ? false : null,
+      gps_latitude: activeGps?.latitude ?? null,
+      gps_longitude: activeGps?.longitude ?? null,
+      gps_address: activeGps?.displayAddress ?? null,
+      has_staged_evidence:
+        draftFlow.stagedFiles.length > 0 || sessionAttachableFilesRef.current.length > 0,
+    }
+  }
+
+  const mergeUniqueFiles = (primary: File[], extra: File[]): File[] => {
+    const combined: File[] = []
+    const seen = new Set<string>()
+    for (const file of [...primary, ...extra]) {
+      const key = `${file.name}:${file.size}:${file.lastModified}`
+      if (seen.has(key)) continue
+      seen.add(key)
+      combined.push(file)
+    }
+    return combined.slice(0, MAX_EVIDENCE_FILES_PER_GRIEVANCE)
+  }
+
+  const buildFlowFromBackendDraft = async (
+    draft: PrefilledGrievanceDraft,
+    gpsOverride?: AgentGpsPayload | null,
+    attachSessionFiles = true,
+  ): Promise<AgentDraftFlowState> => {
+    const token = await resolveActiveAuthToken()
+    const hasToken = Boolean(token)
+    let categories = draftFlow.categories
+    let jurisdictions = draftFlow.jurisdictions
+    if (hasToken && (categories.length === 0 || jurisdictions.length === 0)) {
+      const [loadedCats, loadedJurs] = await Promise.all([
+        categories.length > 0 ? Promise.resolve(categories) : fetchCategoryCatalog().catch(() => [] as CategoryMasterItem[]),
+        jurisdictions.length > 0 ? Promise.resolve(jurisdictions) : fetchJurisdictionCatalog().catch(() => [] as JurisdictionItem[]),
+      ])
+      categories = loadedCats
+      jurisdictions = loadedJurs
+    }
+
+    const matchedCategory =
+      (draft.category_id ? categories.find((c) => c.category_id === draft.category_id) : null) ??
+      matchCategoryFromCatalog(`${draft.title} ${draft.description}`, categories, {
+        categoryHint: draft.category_name || draft.category_hint || draft.subcategory,
+        departmentHint: draft.department_name,
+      })
+
+    const activeGps = gpsOverride ?? latestGpsRef.current ?? draftFlow.gpsLocation
+    const memory = loadCitizenDraftMemory()
+    const resolvedLocality =
+      sanitizeLocalityText(draft.locality) ||
+      sanitizeLocalityText(activeGps?.displayAddress) ||
+      sanitizeLocalityText(draftFlow.locality) ||
+      sanitizeLocalityText(memory?.locality) ||
+      ''
+
+    const matchedJurisdiction =
+      (draft.jurisdiction_id ? jurisdictions.find((j) => j.id === draft.jurisdiction_id) : null) ??
+      matchJurisdictionFromText(
+        `${draft.taluka_name ?? ''} ${resolvedLocality} ${activeGps?.displayAddress ?? ''}`,
+        jurisdictions,
+      ) ??
+      (memory?.jurisdictionId
+        ? jurisdictions.find((j) => j.id === memory.jurisdictionId) ?? null
+        : null)
+
+    const mergedFiles = attachSessionFiles
+      ? mergeUniqueFiles(draftFlow.stagedFiles, sessionAttachableFilesRef.current)
+      : draftFlow.stagedFiles
+
+    return {
+      step: 'idle',
+      title: draft.title,
+      description: draft.description,
+      categoryName: matchedCategory?.category_name ?? draft.category_name ?? draft.category_hint ?? '',
+      categoryId: matchedCategory?.category_id ?? draft.category_id ?? '',
+      categoryHint: draft.subcategory || draft.category_hint || matchedCategory?.subcategory,
+      departmentHint: draft.department_name || matchedCategory?.responsible_department_name,
+      jurisdictionId: matchedJurisdiction?.id ?? draft.jurisdiction_id ?? memory?.jurisdictionId ?? '',
+      talukaName: matchedJurisdiction?.name ?? draft.taluka_name ?? memory?.talukaName ?? '',
+      locality: resolvedLocality,
+      gpsLocation: activeGps ?? null,
+      stagedFiles: mergedFiles,
+      photoError: null,
+      categories,
+      jurisdictions,
+    }
+  }
+
+  const handleOpenPrefilledDraft = async (draft: PrefilledGrievanceDraft) => {
+    const flow = await buildFlowFromBackendDraft(draft)
+    await finalizeAndFillRaiseGrievance(flow)
+  }
+
+  const handleShareLiveLocation = async () => {
+    if (loading) return
+    setLoading(true)
+    let followUpPrompt: string | null = null
+    try {
+      const token = await resolveActiveAuthToken()
+      const detected = await tryAutoDetectCurrentAddress(locale, Boolean(token))
+      if (detected.locationOn && (detected.addressText || detected.gpsLocation)) {
+        gpsRejectedRef.current = false
+        const autoLocality =
+          detected.addressText ||
+          `${detected.gpsLocation!.latitude.toFixed(5)}, ${detected.gpsLocation!.longitude.toFixed(5)}`
+        saveCitizenDraftMemory({ locality: autoLocality })
+        latestGpsRef.current = detected.gpsLocation ?? latestGpsRef.current
+        setDraftFlow((prev) => ({
+          ...prev,
+          locality: autoLocality,
+          gpsLocation: detected.gpsLocation ?? prev.gpsLocation,
+        }))
+        followUpPrompt = `Use my live GPS location: ${detected.fullDisplayAddress || autoLocality}`
+      } else {
+        gpsRejectedRef.current = true
+        latestGpsRef.current = null
+        setMessages((prev) => [
+          ...prev,
+          {
+            id: nextId('gps-off'),
+            role: 'assistant',
+            content:
+              detected.permissionState === 'denied'
+                ? 'You denied location access, so I could not fill your location automatically. Please allow browser location access or enter your Taluka and Locality manually (I will leave Locality blank for you).'
+                : 'Live device location is unavailable. Please type your Taluka and street/landmark, or fill the Locality / Area field manually on the form.',
+          },
+        ])
+      }
+    } finally {
+      setLoading(false)
+    }
+    if (followUpPrompt) {
+      await handleSend(followUpPrompt)
+    }
+  }
+
+  const handleAgentResponseArbitration = async (
+    outcome: {
+      intent: string
+      replyText: string
+      dynamicGuideAction?: DynamicGuideAction | null
+      guidanceState?: GuidanceSessionState | null
+      grievanceDraft?: PrefilledGrievanceDraft | null
+      draftState?: GrievanceDraftProgressState | null
+      clientAction?: SupportClientAction
+      attachUploadedFilesToForm?: boolean
+    },
+    activeSid: string,
+    activeTok: string | null,
+    suppressUiSideEffects = false,
+  ): Promise<{ draftPromptKind?: ChatEntry['draftPromptKind'] }> => {
+    const isDraftMode = Boolean(
+      outcome.draftState?.active ||
+        outcome.grievanceDraft?.ready_to_prefill ||
+        (outcome.clientAction && outcome.clientAction !== 'none'),
+    )
+
+    if (isDraftMode) {
+      clearActiveHighlight()
+      setGuidanceState(null)
+    } else {
+      if (outcome.guidanceState) {
+        setGuidanceState(outcome.guidanceState)
+      }
+      if (outcome.dynamicGuideAction) {
+        runGuideAction(outcome.dynamicGuideAction, activeSid, activeTok)
+      }
+    }
+
+    if (suppressUiSideEffects) {
+      return {}
+    }
+
+    if (outcome.clientAction === 'request_live_location') {
+      const token = await resolveActiveAuthToken()
+      const detected = await tryAutoDetectCurrentAddress(locale, Boolean(token))
+      if (detected.locationOn && (detected.addressText || detected.gpsLocation)) {
+        gpsRejectedRef.current = false
+        const autoLocality =
+          detected.addressText ||
+          `${detected.gpsLocation!.latitude.toFixed(5)}, ${detected.gpsLocation!.longitude.toFixed(5)}`
+        saveCitizenDraftMemory({ locality: autoLocality })
+        latestGpsRef.current = detected.gpsLocation ?? latestGpsRef.current
+        setDraftFlow((prev) => ({
+          ...prev,
+          locality: autoLocality,
+          gpsLocation: detected.gpsLocation ?? prev.gpsLocation,
+        }))
+        const liveObs = captureSafePageObservation()
+        const ctxUpdate: ClientSupportContext = {
+          ...buildClientSupportContext(),
+          saved_locality: autoLocality,
+          gps_available: true,
+          gps_latitude: detected.gpsLocation?.latitude ?? null,
+          gps_longitude: detected.gpsLocation?.longitude ?? null,
+          gps_address: detected.fullDisplayAddress ?? autoLocality,
+        }
+        try {
+          const nextResp = await sendSupportMessage(
+            activeSid,
+            `Detected live GPS location: ${detected.fullDisplayAddress || autoLocality}`,
+            locale,
+            pageMeta.context,
+            token,
+            activeTok,
+            liveObs,
+            ctxUpdate,
+          )
+          setMessages((prev) => [
+            ...prev,
+            {
+              id: nextResp.message_id,
+              role: 'assistant',
+              content: nextResp.reply,
+              intent: nextResp.intent,
+              citations: nextResp.citations,
+              suggestedActions: nextResp.suggested_actions,
+              grievanceDraft: nextResp.grievance_draft,
+              draftActiveQa: Boolean(
+                nextResp.draft_state?.active && nextResp.draft_state.stage === 'gathering_info',
+              ),
+              providerLabel: nextResp.provider_used
+                ? `${nextResp.provider_used}${nextResp.fallback_used ? ' (local fallback)' : ''}`
+                : undefined,
+            },
+          ])
+          if (nextResp.grievance_draft?.ready_to_prefill) {
+            return handleAgentResponseArbitration(
+              {
+                intent: nextResp.intent,
+                replyText: nextResp.reply,
+                grievanceDraft: nextResp.grievance_draft,
+                draftState: nextResp.draft_state,
+                clientAction: nextResp.client_action,
+              },
+              activeSid,
+              activeTok,
+              true,
+            ).then(async () => {
+              const readyFlow = await buildFlowFromBackendDraft(
+                nextResp.grievance_draft!,
+                detected.gpsLocation,
+                nextResp.attach_uploaded_files_to_form ?? true,
+              )
+              if (
+                nextResp.client_action === 'prompt_evidence_upload' &&
+                readyFlow.stagedFiles.length === 0
+              ) {
+                setDraftFlow({ ...readyFlow, step: 'asking_photo_choice' })
+                return { draftPromptKind: 'photo_choice' }
+              }
+              await finalizeAndFillRaiseGrievance(readyFlow)
+              return {}
+            })
+          }
+        } catch {
+          // Keep user message state cleanly usable if follow-up failed
+        }
+      } else {
+        gpsRejectedRef.current = true
+        latestGpsRef.current = null
+        const liveObs = captureSafePageObservation()
+        const deniedCtx: ClientSupportContext = {
+          ...buildClientSupportContext(),
+          gps_available: false,
+          gps_latitude: null,
+          gps_longitude: null,
+          gps_address: null,
+        }
+        try {
+          const deniedResp = await sendSupportMessage(
+            activeSid,
+            detected.permissionState === 'denied'
+              ? 'User rejected browser location permission.'
+              : 'Device location is unavailable.',
+            locale,
+            pageMeta.context,
+            token,
+            activeTok,
+            liveObs,
+            deniedCtx,
+          )
+          const reminderText = /manual|blank|allow|access/i.test(deniedResp.reply)
+            ? deniedResp.reply
+            : `${deniedResp.reply} You need to grant location access for auto-location, so I kept Locality / Area blank for you to fill manually.`
+          setMessages((prev) => [
+            ...prev,
+            {
+              id: deniedResp.message_id,
+              role: 'assistant',
+              content: reminderText,
+              intent: deniedResp.intent,
+              grievanceDraft: deniedResp.grievance_draft,
+            },
+          ])
+          if (deniedResp.grievance_draft?.ready_to_prefill && deniedResp.client_action === 'prefill_grievance_form') {
+            const readyFlow = await buildFlowFromBackendDraft(deniedResp.grievance_draft, null)
+            await finalizeAndFillRaiseGrievance(readyFlow)
+          }
+        } catch {
+          setMessages((prev) => [
+            ...prev,
+            {
+              id: nextId('gps-deny'),
+              role: 'assistant',
+              content:
+                'You need to give browser location permission to auto-fill your location. Since location access was declined, I have left Locality / Area blank so you can fill it manually.',
+            },
+          ])
+        }
+      }
+      return {}
+    }
+
+    if (outcome.grievanceDraft?.ready_to_prefill) {
+      const readyFlow = await buildFlowFromBackendDraft(
+        outcome.grievanceDraft,
+        undefined,
+        outcome.attachUploadedFilesToForm ?? true,
+      )
+      if (
+        outcome.clientAction === 'prompt_evidence_upload' &&
+        readyFlow.stagedFiles.length === 0
+      ) {
+        setDraftFlow({ ...readyFlow, step: 'asking_photo_choice' })
+        return { draftPromptKind: 'photo_choice' }
+      }
+      if (outcome.clientAction === 'prefill_grievance_form' || outcome.grievanceDraft.ready_to_prefill) {
+        await finalizeAndFillRaiseGrievance(readyFlow)
+      }
+    }
+
+    return {}
   }
 
   const advanceDraftWizard = (nextFlow: AgentDraftFlowState) => {
@@ -670,131 +1273,217 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
     void runAutoDraftWithIssue(undefined, snapshot)
   }
 
+  const handleChatFilesSelected = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const picked = Array.from(e.target.files ?? [])
+    e.target.value = ''
+    if (picked.length === 0) return
+
+    const accepted: File[] = [...pendingAttachments]
+    const errors: string[] = []
+    for (const file of picked) {
+      if (accepted.length >= MAX_EVIDENCE_FILES_PER_GRIEVANCE) {
+        errors.push(`${file.name}: max ${MAX_EVIDENCE_FILES_PER_GRIEVANCE} files allowed per message.`)
+        continue
+      }
+      const err = validateClientEvidenceFile(file)
+      if (err) {
+        errors.push(`${file.name}: ${err}`)
+        continue
+      }
+      const dup = accepted.some(
+        (existing) => existing.name === file.name && existing.size === file.size,
+      )
+      if (!dup) {
+        accepted.push(file)
+      }
+    }
+    setPendingAttachments(accepted)
+    setAttachmentInputError(
+      errors.length > 0
+        ? `${errors.join(' ')} You can still upload valid evidence manually on the grievance form.`
+        : null,
+    )
+  }
+
+  const handleRemovePendingAttachment = (index: number) => {
+    setPendingAttachments((prev) => prev.filter((_, idx) => idx !== index))
+    setAttachmentInputError(null)
+  }
+
   const handleSend = async (textToSend?: string, tourHint?: string) => {
     const trimmed = (textToSend ?? input).trim()
-    if (!trimmed || loading) return
-    if (!textToSend) setInput('')
+    const filesToSend = textToSend ? [] : pendingAttachments
+    if ((!trimmed && filesToSend.length === 0) || loading) return
+    if (!textToSend) {
+      setInput('')
+      if (filesToSend.length > 0) {
+        setPendingAttachments([])
+        setAttachmentInputError(null)
+      }
+    }
 
-    const userEntry: ChatEntry = { id: nextId('u'), role: 'citizen', content: trimmed }
+    const displayMessage =
+      trimmed || `Uploaded ${filesToSend.length} attachment(s) for review.`
+    const userEntry: ChatEntry = {
+      id: nextId('u'),
+      role: 'citizen',
+      content: displayMessage,
+      attachments:
+        filesToSend.length > 0
+          ? filesToSend.map((file) => ({
+              filename: file.name,
+              fileKind:
+                file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf')
+                  ? 'pdf'
+                  : 'image',
+            }))
+          : undefined,
+    }
     const snapshot = [...messages, userEntry]
     setMessages(snapshot)
 
-    if (draftFlow.step === 'collecting_issue') {
-      await runAutoDraftWithIssue(trimmed, snapshot)
-      return
-    }
-    if (draftFlow.step === 'asking_taluka') {
-      const matched = matchJurisdictionFromText(trimmed, draftFlow.jurisdictions)
-      const jurisdictionId = matched?.id ?? ''
-      const talukaName = matched?.name ?? trimmed
-      saveCitizenDraftMemory({
-        ...(jurisdictionId ? { jurisdictionId } : {}),
-        talukaName,
-      })
-      advanceDraftWizard({ ...draftFlow, jurisdictionId, talukaName })
-      return
-    }
-    if (draftFlow.step === 'asking_address') {
-      handleAddressAnswer(trimmed)
-      return
-    }
-    if (draftFlow.step === 'asking_photo_choice') {
-      if (/\b(yes|yeah|yep|sure|ok|okay|haan|ha|ho|upload|photo|image|pic)\b/i.test(trimmed)) {
-        if (!textToSend) {
-          // Already appended citizen bubble in snapshot; transition straight to upload prompt
-          setDraftFlow((prev) => ({ ...prev, step: 'uploading_photo', photoError: null }))
-          setMessages((prev) => [
-            ...prev,
-            {
-              id: nextId('prompt-upload'),
-              role: 'assistant',
-              content:
-                'Please upload your photo(s) below (JPG, PNG, or WEBP up to 10 MB). When ready, click "Fill Grievance Form".',
-              draftPromptKind: 'upload_photo',
-            },
-          ])
-        } else {
-          await handlePhotoChoice(true)
+    if (filesToSend.length === 0) {
+      if (draftFlow.step === 'collecting_issue') {
+        await runAutoDraftWithIssue(trimmed, snapshot)
+        return
+      }
+      if (draftFlow.step === 'asking_taluka') {
+        const matched = matchJurisdictionFromText(trimmed, draftFlow.jurisdictions)
+        const jurisdictionId = matched?.id ?? ''
+        const talukaName = matched?.name ?? trimmed
+        saveCitizenDraftMemory({
+          ...(jurisdictionId ? { jurisdictionId } : {}),
+          talukaName,
+        })
+        advanceDraftWizard({ ...draftFlow, jurisdictionId, talukaName })
+        return
+      }
+      if (draftFlow.step === 'asking_address') {
+        handleAddressAnswer(trimmed)
+        return
+      }
+      if (draftFlow.step === 'asking_photo_choice') {
+        if (/\b(yes|yeah|yep|sure|ok|okay|haan|ha|ho|upload|photo|image|pic)\b/i.test(trimmed)) {
+          if (!textToSend) {
+            // Already appended citizen bubble in snapshot; transition straight to upload prompt
+            setDraftFlow((prev) => ({ ...prev, step: 'uploading_photo', photoError: null }))
+            setMessages((prev) => [
+              ...prev,
+              {
+                id: nextId('prompt-upload'),
+                role: 'assistant',
+                content:
+                  'Please upload your photo(s) below (JPG, PNG, or WEBP up to 10 MB). When ready, click "Fill Grievance Form".',
+                draftPromptKind: 'upload_photo',
+              },
+            ])
+          } else {
+            await handlePhotoChoice(true)
+          }
+          return
         }
+        if (/\b(no|nope|nahi|nako|skip|without|fill|proceed)\b/i.test(trimmed)) {
+          await finalizeAndFillRaiseGrievance(draftFlow)
+          return
+        }
+        setMessages((prev) => [
+          ...prev,
+          {
+            id: nextId('clarify-photo'),
+            role: 'assistant',
+            content: 'Would you like to upload a photo? Please reply Yes or No, or use the buttons below.',
+            draftPromptKind: 'photo_choice',
+          },
+        ])
         return
       }
-      if (/\b(no|nope|nahi|nako|skip|without|fill|proceed)\b/i.test(trimmed)) {
-        await finalizeAndFillRaiseGrievance(draftFlow)
+      if (draftFlow.step === 'uploading_photo') {
+        if (/\b(done|fill|submit|ready|finish|skip|proceed)\b/i.test(trimmed)) {
+          await finalizeAndFillRaiseGrievance(draftFlow)
+          return
+        }
+      }
+      if (/^(please )?(draft|fill)( the)? grievance/i.test(trimmed)) {
+        await runAutoDraftWithIssue(undefined, snapshot)
         return
       }
-      setMessages((prev) => [
-        ...prev,
-        {
-          id: nextId('clarify-photo'),
-          role: 'assistant',
-          content: 'Would you like to upload a photo? Please reply Yes or No, or use the buttons below.',
-          draftPromptKind: 'photo_choice',
-        },
-      ])
-      return
-    }
-    if (draftFlow.step === 'uploading_photo') {
-      if (/\b(done|fill|submit|ready|finish|skip|proceed)\b/i.test(trimmed)) {
-        await finalizeAndFillRaiseGrievance(draftFlow)
+      const lastAssistant = [...messages].reverse().find((m) => m.role === 'assistant')
+      if (
+        lastAssistant?.canDraftGrievance &&
+        /^(yes|yeah|yep|sure|ok|okay|haan|ha|ho|please do|draft it|yes please)\b/i.test(trimmed)
+      ) {
+        await runAutoDraftWithIssue(undefined, snapshot)
         return
       }
-    }
-    if (/^(please )?(draft|fill)( the)? grievance/i.test(trimmed)) {
-      await runAutoDraftWithIssue(undefined, snapshot)
-      return
-    }
-    const lastAssistant = [...messages].reverse().find((m) => m.role === 'assistant')
-    if (
-      lastAssistant?.canDraftGrievance &&
-      /^(yes|yeah|yep|sure|ok|okay|haan|ha|ho|please do|draft it|yes please)\b/i.test(trimmed)
-    ) {
-      await runAutoDraftWithIssue(undefined, snapshot)
-      return
     }
 
     setLoading(true)
 
     try {
-      const { sid, tok } = await ensureSession()
+      const { sid, tok, jwt } = await ensureSession()
       let activeSid = sid
       let activeTok = tok
       const liveObs = captureSafePageObservation()
       let resp: Awaited<ReturnType<typeof sendSupportMessage>>
+      const clientCtx = buildClientSupportContext()
+      const sendRequest = (targetSid: string, targetJwt: string | null, targetTok: string | null) =>
+        filesToSend.length > 0
+          ? sendSupportMessageWithAttachments(
+              targetSid,
+              trimmed,
+              filesToSend,
+              locale,
+              pageMeta.context,
+              targetJwt,
+              targetTok,
+              liveObs,
+              clientCtx,
+            )
+          : sendSupportMessage(
+              targetSid,
+              trimmed,
+              locale,
+              pageMeta.context,
+              targetJwt,
+              targetTok,
+              liveObs,
+              clientCtx,
+            )
+
       try {
-        resp = await sendSupportMessage(
-          sid,
-          trimmed,
-          locale,
-          pageMeta.context,
-          authToken,
-          tok,
-          liveObs,
-        )
+        resp = await sendRequest(sid, jwt, tok)
       } catch (err) {
         const msg = err instanceof Error ? err.message.toLowerCase() : ''
         if (msg.includes('404') || msg.includes('not found') || msg.includes('session_not_found')) {
           const fresh = await ensureSession(true)
           activeSid = fresh.sid
           activeTok = fresh.tok
-          resp = await sendSupportMessage(
-            fresh.sid,
-            trimmed,
-            locale,
-            pageMeta.context,
-            authToken,
-            fresh.tok,
-            liveObs,
-          )
+          resp = await sendRequest(fresh.sid, fresh.jwt, fresh.tok)
         } else {
           throw err
         }
       }
-      if (resp.guidance_state) {
-        setGuidanceState(resp.guidance_state)
+
+      if (filesToSend.length > 0) {
+        const attMetaByName = new Map<string, SessionAttachmentSummary>(
+          (resp.attachments ?? []).map((att) => [att.filename, att]),
+        )
+        const attachableLocal = filesToSend.filter((file) => {
+          const meta = attMetaByName.get(file.name)
+          if (!meta) return !validateClientEvidenceFile(file)
+          return meta.attachable_to_form && meta.attachment_purpose !== 'receipt_status'
+        })
+        if (attachableLocal.length > 0) {
+          sessionAttachableFilesRef.current = mergeUniqueFiles(
+            sessionAttachableFilesRef.current,
+            attachableLocal,
+          )
+        }
       }
-      if (resp.dynamic_guide_action) {
-        runGuideAction(resp.dynamic_guide_action, activeSid, activeTok)
-      }
+
+      const failedAttachmentNotices = (resp.attachments ?? [])
+        .filter((att) => att.analysis_status === 'failed' || att.analysis_status === 'rejected')
+        .map((att) => `${att.filename}: ${att.error_reason || 'could not be processed'}`)
       const detectedTour =
         resp.guide_instruction?.tour_id ??
         tourHint ??
@@ -802,17 +1491,28 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
           ? pageMeta.quickActions.find((q) => q.tourId)?.tourId
           : undefined)
 
+      const isActiveQa = Boolean(
+        resp.draft_state?.active && resp.draft_state.stage === 'gathering_info',
+      )
+      const offersLocation = Boolean(
+        isActiveQa &&
+          !draftFlow.gpsLocation &&
+          resp.draft_state?.missing_fields?.some((f) => /loc|gps|address|taluka/i.test(f)),
+      )
       const canOfferDraft =
+        !isActiveQa &&
+        !resp.grievance_draft?.ready_to_prefill &&
         resp.intent !== 'support.personal_grievance_status' &&
         resp.intent !== 'support.emergency' &&
         (resp.intent === 'support.submission_guidance' ||
           resp.suggested_actions?.some((a) => a.topic_id === 'submit_grievance') ||
           looksLikeDraftOfferReply(resp.reply) ||
           looksLikeCivicProblem(trimmed))
+      const entryId = resp.message_id
       setMessages((prev) => [
         ...prev,
         {
-          id: resp.message_id,
+          id: entryId,
           role: 'assistant',
           content: resp.reply,
           intent: resp.intent,
@@ -821,12 +1521,37 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
           grievanceDraft: resp.grievance_draft,
           tourId: detectedTour,
           canDraftGrievance: canOfferDraft,
+          draftActiveQa: isActiveQa,
+          draftOfferLiveLocation: offersLocation,
+          attachmentWarning:
+            failedAttachmentNotices.length > 0
+              ? `Could not attach/process: ${failedAttachmentNotices.join('; ')}. Please upload manually on the grievance form.`
+              : undefined,
+          draftPromptKind:
+            resp.client_action === 'prompt_evidence_upload' && resp.grievance_draft?.ready_to_prefill
+              ? 'photo_choice'
+              : undefined,
           errorRetryText: resp.error?.retryable ? trimmed : undefined,
           providerLabel: resp.provider_used
             ? `${resp.provider_used}${resp.fallback_used ? ' (local fallback)' : ''}`
             : undefined,
         },
       ])
+
+      await handleAgentResponseArbitration(
+        {
+          intent: resp.intent,
+          replyText: resp.reply,
+          dynamicGuideAction: resp.dynamic_guide_action,
+          guidanceState: resp.guidance_state,
+          grievanceDraft: resp.grievance_draft,
+          draftState: resp.draft_state,
+          clientAction: resp.client_action,
+          attachUploadedFilesToForm: resp.attach_uploaded_files_to_form,
+        },
+        activeSid,
+        activeTok,
+      )
     } catch (err) {
       const detail = err instanceof Error && err.message.trim() ? ` (${err.message.trim()})` : ''
       setMessages((prev) => [
@@ -845,12 +1570,19 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
   }
 
   const handleNewConversation = () => {
+    cancelSpeechWithState(true)
+    speechPlaybackRef.current = null
+    audioPlaybackRef.current = null
     setSessionId(null)
     setAnonToken(null)
     setMessages([])
     setActiveTicket(null)
     setShowHandoff(false)
     setAudioUrl(null)
+    latestGpsRef.current = null
+    sessionAttachableFilesRef.current = []
+    setPendingAttachments([])
+    setAttachmentInputError(null)
     setDraftFlow(INITIAL_DRAFT_FLOW)
     if (typeof window !== 'undefined') {
       window.sessionStorage.removeItem(SESSION_STORAGE_KEY)
@@ -859,17 +1591,20 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
 
   const processVoiceBlob = async (blob: Blob) => {
     setLoading(true)
+    pauseVoiceMic()
+    let startedSpeech = false
     try {
-      const { sid, tok } = await ensureSession()
+      const { sid, tok, jwt } = await ensureSession()
       let activeSid = sid
       let activeTok = tok
       const liveObs = captureSafePageObservation()
       let voiceRes: Awaited<ReturnType<typeof sendVoiceTurn>>
+      const clientCtx = buildClientSupportContext()
       try {
         voiceRes = await sendVoiceTurn(
           sid,
-          { audioBlob: blob, pageObservation: liveObs },
-          authToken,
+          { audioBlob: blob, pageObservation: liveObs, clientContext: clientCtx },
+          jwt,
           tok,
         )
       } catch (err) {
@@ -880,8 +1615,8 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
           activeTok = fresh.tok
           voiceRes = await sendVoiceTurn(
             fresh.sid,
-            { audioBlob: blob, pageObservation: liveObs },
-            authToken,
+            { audioBlob: blob, pageObservation: liveObs, clientContext: clientCtx },
+            fresh.jwt,
             fresh.tok,
           )
         } else {
@@ -899,13 +1634,35 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
           ...prev,
           { id: nextId('vu'), role: 'citizen', content: voiceRes.transcript },
         ])
+        // Handle voice confirmation during local photo prompt without re-triggering spotlight tours
+        if (draftFlow.step === 'asking_photo_choice') {
+          const spoken = voiceRes.transcript.toLowerCase()
+          if (/\b(yes|yeah|yep|sure|ok|okay|haan|ha|ho|upload|photo|image)\b/i.test(spoken)) {
+            await handlePhotoChoice(true)
+            return
+          }
+          if (/\b(no|nope|nahi|nako|skip|without|fill|proceed)\b/i.test(spoken)) {
+            await finalizeAndFillRaiseGrievance(draftFlow)
+            return
+          }
+        }
+        if (
+          draftFlow.step === 'uploading_photo' &&
+          /\b(done|fill|submit|ready|finish|skip|proceed)\b/i.test(voiceRes.transcript)
+        ) {
+          await finalizeAndFillRaiseGrievance(draftFlow)
+          return
+        }
       }
-      if (voiceRes.guidance_state) {
-        setGuidanceState(voiceRes.guidance_state)
-      }
-      if (voiceRes.dynamic_guide_action) {
-        runGuideAction(voiceRes.dynamic_guide_action, activeSid, activeTok)
-      }
+
+      const isActiveVoiceQa = Boolean(
+        voiceRes.draft_state?.active && voiceRes.draft_state.stage === 'gathering_info',
+      )
+      const offersVoiceLocation = Boolean(
+        isActiveVoiceQa &&
+          !draftFlow.gpsLocation &&
+          voiceRes.draft_state?.missing_fields?.some((f) => /loc|gps|address|taluka/i.test(f)),
+      )
       if (voiceRes.assistant_reply) {
         setMessages((prev) => [
           ...prev,
@@ -916,25 +1673,50 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
             intent: voiceRes.intent,
             suggestedActions: voiceRes.suggested_actions,
             grievanceDraft: voiceRes.grievance_draft,
+            draftActiveQa: isActiveVoiceQa,
+            draftOfferLiveLocation: offersVoiceLocation,
+            draftPromptKind:
+              voiceRes.client_action === 'prompt_evidence_upload' &&
+              voiceRes.grievance_draft?.ready_to_prefill
+                ? 'photo_choice'
+                : undefined,
           },
         ])
       }
       if (voiceRes.audio_base64 && voiceRes.audio_content_type) {
-        setAudioUrl(`data:${voiceRes.audio_content_type};base64,${voiceRes.audio_base64}`)
-      } else if (
-        voiceRes.assistant_reply &&
-        typeof window !== 'undefined' &&
-        'speechSynthesis' in window
-      ) {
-        try {
-          window.speechSynthesis.cancel()
-          const utter = new SpeechSynthesisUtterance(voiceRes.assistant_reply)
-          utter.lang = locale === 'hi' ? 'hi-IN' : locale === 'mr' ? 'mr-IN' : 'en-IN'
-          window.speechSynthesis.speak(utter)
-        } catch {
-          // Ignore speechSynthesis fallback errors
+        cancelSpeechWithState(true)
+        const nextUrl = `data:${voiceRes.audio_content_type};base64,${voiceRes.audio_base64}`
+        audioPlaybackRef.current = {
+          messageKey: nextId('vaud'),
+          url: nextUrl,
+          currentTime: 0,
+          duration: 0,
+          hasUnspoken: true,
+          completed: false,
         }
+        startedSpeech = true
+        setAudioUrl(nextUrl)
+        setAudioTurnId((prev) => prev + 1)
+      } else if (voiceRes.assistant_reply) {
+        audioPlaybackRef.current = null
+        const lang = locale === 'hi' ? 'hi-IN' : locale === 'mr' ? 'mr-IN' : 'en-IN'
+        startedSpeech = true
+        speakTextWithProgress(voiceRes.assistant_reply, lang, 0, nextId('vtts'))
       }
+
+      await handleAgentResponseArbitration(
+        {
+          intent: voiceRes.intent,
+          replyText: voiceRes.assistant_reply,
+          dynamicGuideAction: voiceRes.dynamic_guide_action,
+          guidanceState: voiceRes.guidance_state,
+          grievanceDraft: voiceRes.grievance_draft,
+          draftState: voiceRes.draft_state,
+          clientAction: voiceRes.client_action,
+        },
+        activeSid,
+        activeTok,
+      )
     } catch (err) {
       const detail = err instanceof Error && err.message.trim() ? ` (${err.message.trim()})` : ''
       setMessages((prev) => [
@@ -947,25 +1729,128 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
       ])
     } finally {
       setLoading(false)
+      if (!startedSpeech) {
+        scheduleResumeVoiceMic()
+      }
     }
   }
 
+  const handleAudioLoadedMetadata = (e: React.SyntheticEvent<HTMLAudioElement>) => {
+    const el = e.currentTarget
+    const st = audioPlaybackRef.current
+    if (!st || !audioUrl || st.url !== audioUrl) return
+    if (Number.isFinite(el.duration) && el.duration > 0) {
+      st.duration = el.duration
+    }
+    if (st.hasUnspoken && !st.completed && st.currentTime > 0 && Math.abs(el.currentTime - st.currentTime) > 0.15) {
+      try {
+        el.currentTime = st.currentTime
+      } catch {
+        // Ignore seek failures before buffer ready
+      }
+    }
+  }
+
+  const handleAudioTimeUpdate = (e: React.SyntheticEvent<HTMLAudioElement>) => {
+    const el = e.currentTarget
+    const st = audioPlaybackRef.current
+    if (!st || !audioUrl || st.url !== audioUrl) return
+    const cur = Number.isFinite(el.currentTime) ? el.currentTime : st.currentTime
+    const dur = Number.isFinite(el.duration) && el.duration > 0 ? el.duration : st.duration
+    st.currentTime = cur
+    st.duration = dur
+    if (dur > 0 && cur >= dur - 0.05) {
+      st.completed = true
+      st.hasUnspoken = false
+    }
+  }
+
+  const handleAudioEnded = (e: React.SyntheticEvent<HTMLAudioElement>) => {
+    const el = e.currentTarget
+    const st = audioPlaybackRef.current
+    if (!st || !audioUrl || st.url !== audioUrl) return
+    const dur = Number.isFinite(el.duration) && el.duration > 0 ? el.duration : st.duration
+    st.duration = dur
+    st.currentTime = dur || el.currentTime || st.currentTime
+    st.completed = true
+    st.hasUnspoken = false
+    scheduleResumeVoiceMic()
+  }
+
   useEffect(() => {
-    if (!audioUrl || !audioPlayerRef.current) return
-    audioPlayerRef.current.load()
-    void audioPlayerRef.current.play().catch(() => {
-      // Autoplay may be blocked if user hasn't interacted yet
-    })
-  }, [audioUrl])
+    const panelVisible = isOpen && !showHandoff
+    const panelJustOpened = panelVisible && !prevPanelVisibleRef.current
+    const newAudioArrived = audioTurnId !== prevAudioTurnIdRef.current
+    prevPanelVisibleRef.current = panelVisible
+    prevAudioTurnIdRef.current = audioTurnId
+
+    if (!panelVisible) return
+
+    const el = audioPlayerRef.current
+    const st = audioPlaybackRef.current
+    if (el && audioUrl && st && st.url === audioUrl && st.hasUnspoken && !st.completed) {
+      if (newAudioArrived) {
+        if (typeof el.load === 'function') {
+          el.load()
+        }
+        try {
+          el.currentTime = 0
+        } catch {
+          // Ignore seek errors on initial load
+        }
+        pauseVoiceMic()
+        void el.play?.().catch(() => {
+          scheduleResumeVoiceMic()
+        })
+      } else if (panelJustOpened) {
+        if (st.currentTime > 0 && el.readyState >= 1) {
+          try {
+            el.currentTime = st.currentTime
+          } catch {
+            // Will sync in loadedmetadata
+          }
+        }
+        pauseVoiceMic()
+        void el.play?.().catch(() => {
+          scheduleResumeVoiceMic()
+        })
+      }
+    }
+
+    if (panelJustOpened) {
+      const sp = speechPlaybackRef.current
+      if (sp && sp.hasUnspoken && !sp.completed) {
+        speakTextWithProgress(sp.fullText, sp.lang, sp.spokenCharOffset, sp.messageKey)
+      }
+    }
+  }, [
+    isOpen,
+    showHandoff,
+    audioUrl,
+    audioTurnId,
+    speakTextWithProgress,
+    pauseVoiceMic,
+    scheduleResumeVoiceMic,
+  ])
 
   useEffect(() => {
     return () => {
+      cancelSpeechWithState(false)
       if (voiceHandleRef.current) {
         void voiceHandleRef.current.destroy()
         voiceHandleRef.current = null
       }
     }
-  }, [])
+  }, [cancelSpeechWithState])
+
+  const handleToggleOpen = () => {
+    if (isOpen) {
+      snapshotVoicePlaybackBeforeHide()
+      setIsOpen(false)
+    } else {
+      setIsOpen(true)
+    }
+  }
 
   const handleToggleVoice = async () => {
     if (voiceHandleRef.current) {
@@ -974,6 +1859,10 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
       setRecording(false)
       setVoiceStatus('idle')
       audioPlayerRef.current?.pause()
+      if (audioPlaybackRef.current) {
+        audioPlaybackRef.current.hasUnspoken = false
+      }
+      cancelSpeechWithState(true)
       return
     }
     if (recording && mediaRecorderRef.current) {
@@ -1049,7 +1938,7 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
       return
     }
     try {
-      const { sid, tok } = await ensureSession()
+      const { sid, tok, jwt } = await ensureSession()
       const ticket = await requestHumanHandoff(
         {
           session_id: sid,
@@ -1057,7 +1946,7 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
           preferred_language: locale,
           idempotency_key: nextId(`handoff-${sid}`),
         },
-        authToken,
+        jwt,
         tok,
       )
       setActiveTicket(ticket)
@@ -1077,7 +1966,7 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
       return
     }
     try {
-      const { sid, tok } = await ensureSession()
+      const { sid, tok, jwt } = await ensureSession()
       const ticket = await requestCallback(
         {
           session_id: sid,
@@ -1087,7 +1976,7 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
           preferred_language: locale,
           idempotency_key: nextId(`callback-${sid}`),
         },
-        authToken,
+        jwt,
         tok,
       )
       setActiveTicket(ticket)
@@ -1099,7 +1988,8 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
   const handleCancelTicket = async () => {
     if (!activeTicket) return
     try {
-      const updated = await cancelHandoffTicket(activeTicket.ticket_id, authToken, anonToken)
+      const jwt = await resolveActiveAuthToken()
+      const updated = await cancelHandoffTicket(activeTicket.ticket_id, jwt, anonToken)
       setActiveTicket(updated)
     } catch {
       setHandoffError('Unable to cancel ticket right now.')
@@ -1162,7 +2052,8 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
     const syncGuidance = () => {
       if (pendingClickSyncRef.current) return
       const obs = captureSafePageObservation()
-      void observeGuidanceProgress(sessionId, obs, authToken, anonToken)
+      void resolveActiveAuthToken()
+        .then((jwt) => observeGuidanceProgress(sessionId, obs, jwt, anonToken))
         .then(handleObservationResult)
         .catch(() => {
           // Ignore transient observer sync failures
@@ -1177,7 +2068,8 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
         : null
     const stopObserver = observeLivePage((obs) => {
       if (pendingClickSyncRef.current) return
-      void observeGuidanceProgress(sessionId, obs, authToken, anonToken)
+      void resolveActiveAuthToken()
+        .then((jwt) => observeGuidanceProgress(sessionId, obs, jwt, anonToken))
         .then(handleObservationResult)
         .catch(() => {
           // Ignore transient observer sync failures
@@ -1188,7 +2080,7 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
       if (replanPoll !== null) window.clearInterval(replanPoll)
       stopObserver()
     }
-  }, [sessionId, guidanceStatus, authToken, anonToken, pathname, search, speakStepHint])
+  }, [sessionId, guidanceStatus, resolveActiveAuthToken, anonToken, pathname, search, speakStepHint])
 
   return (
     <div
@@ -1237,7 +2129,7 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
               </button>
               <button
                 type="button"
-                onClick={() => setIsOpen(false)}
+                onClick={handleToggleOpen}
                 aria-label="Minimise assistant"
                 className="inline-flex h-7 w-7 items-center justify-center rounded-md text-[#e5e5e5] hover:bg-white/10 hover:text-white transition"
               >
@@ -1329,13 +2221,17 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
                 draftFlow={draftFlow}
                 setDraftFlow={setDraftFlow}
                 draftFileInputRef={draftFileInputRef}
-                locale={locale}
                 loading={loading}
                 audioUrl={audioUrl}
                 audioPlayerRef={audioPlayerRef}
+                onAudioLoadedMetadata={handleAudioLoadedMetadata}
+                onAudioTimeUpdate={handleAudioTimeUpdate}
+                onAudioEnded={handleAudioEnded}
                 voiceStatus={voiceStatus}
                 onNavigateSafe={navigateSafe}
                 onTriggerDraftWorkflow={triggerDraftWorkflowFromButton}
+                onOpenPrefilledDraft={handleOpenPrefilledDraft}
+                onShareLiveLocation={handleShareLiveLocation}
                 onSelectTaluka={handleSelectTalukaAnswer}
                 onRetryLocationForAddress={handleRetryLocationForAddress}
                 onPhotoChoice={handlePhotoChoice}
@@ -1346,6 +2242,36 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
 
               {/* Footer input */}
               <div className="border-t border-[var(--ls-border)] bg-white p-2.5 space-y-2">
+                {(pendingAttachments.length > 0 || attachmentInputError) && (
+                  <div className="space-y-1.5">
+                    {pendingAttachments.length > 0 && (
+                      <div className="flex flex-wrap gap-1.5" aria-label="Selected attachments">
+                        {pendingAttachments.map((file, idx) => (
+                          <span
+                            key={`${file.name}-${file.size}-${idx}`}
+                            className="inline-flex items-center gap-1 rounded border border-[#d6d3d1] bg-[#f5f5f5] px-2 py-0.5 text-[11px] text-[#14213d]"
+                          >
+                            <span className="max-w-[140px] truncate">{file.name}</span>
+                            <button
+                              type="button"
+                              onClick={() => handleRemovePendingAttachment(idx)}
+                              aria-label={`Remove ${file.name}`}
+                              className="ml-0.5 text-[#57534e] hover:text-red-700"
+                            >
+                              ×
+                            </button>
+                          </span>
+                        ))}
+                      </div>
+                    )}
+                    {attachmentInputError && (
+                      <p role="alert" className="text-[11px] text-amber-800">
+                        {attachmentInputError}
+                      </p>
+                    )}
+                  </div>
+                )}
+
                 <form
                   onSubmit={(e) => {
                     e.preventDefault()
@@ -1353,6 +2279,31 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
                   }}
                   className="flex items-center gap-1.5"
                 >
+                  <input
+                    ref={chatAttachmentInputRef}
+                    type="file"
+                    multiple
+                    accept={EVIDENCE_INPUT_ACCEPT}
+                    aria-label="Attach photos or PDF documents"
+                    onChange={handleChatFilesSelected}
+                    className="hidden"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => chatAttachmentInputRef.current?.click()}
+                    disabled={loading}
+                    aria-label="Attach photos or PDF"
+                    title="Attach photos or PDF receipt (up to 5 files, 10 MB each)"
+                    className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-[#e5e5e5] bg-white text-[#14213d] transition hover:border-[#fca311] hover:bg-[#fffbeb] disabled:opacity-45"
+                  >
+                    <svg viewBox="0 0 20 20" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="1.75" aria-hidden="true">
+                      <path
+                        d="M14.5 9.5 8.8 15.2a3.2 3.2 0 1 1-4.5-4.5l6.4-6.4a2.2 2.2 0 1 1 3.1 3.1l-6.4 6.4a1.1 1.1 0 1 1-1.6-1.6l5.7-5.7"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                      />
+                    </svg>
+                  </button>
                   <input
                     type="text"
                     value={input}
@@ -1383,7 +2334,7 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
                   </button>
                   <button
                     type="submit"
-                    disabled={loading || !input.trim()}
+                    disabled={loading || (!input.trim() && pendingAttachments.length === 0)}
                     className="rounded-lg bg-[#14213d] px-3.5 py-2 text-xs font-semibold text-white transition hover:bg-[#1f325c] disabled:opacity-45"
                   >
                     Send
@@ -1393,7 +2344,10 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
                 <div className="flex items-center justify-between text-[11px] text-[#4b5563]">
                   <button
                     type="button"
-                    onClick={() => setShowHandoff(true)}
+                    onClick={() => {
+                      snapshotVoicePlaybackBeforeHide()
+                      setShowHandoff(true)
+                    }}
                     className="font-medium text-[#14213d] underline decoration-[#fca311] underline-offset-2 hover:text-[#000000]"
                   >
                     Talk to a person / Callback
@@ -1407,7 +2361,7 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
       )}
 
       {/* Floating 3D Bot Launcher */}
-      <MiniBotLauncher isOpen={isOpen} onClick={() => setIsOpen((prev) => !prev)} />
+      <MiniBotLauncher isOpen={isOpen} onClick={handleToggleOpen} />
     </div>
   )
 }
