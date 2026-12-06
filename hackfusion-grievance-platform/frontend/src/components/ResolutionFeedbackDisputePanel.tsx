@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useId, useState } from 'react'
+import React, { useCallback, useEffect, useId, useRef, useState } from 'react'
 import { useLocale } from '../i18n/localeContextState'
 import {
   fetchResolutionFeedbackOverview,
@@ -19,6 +19,7 @@ const RATING_VALUES = [1, 2, 3, 4, 5] as const
 export interface ResolutionFeedbackDisputePanelProps {
   grievanceRefOrId: string
   initialOverview?: ResolutionFeedbackOverviewResponse | null
+  onOverviewChange?: (overview: ResolutionFeedbackOverviewResponse | null) => void
 }
 
 function disputeStatusBadgeClasses(status: DisputeReviewStatus): string {
@@ -37,6 +38,7 @@ function disputeStatusBadgeClasses(status: DisputeReviewStatus): string {
 export const ResolutionFeedbackDisputePanel: React.FC<ResolutionFeedbackDisputePanelProps> = ({
   grievanceRefOrId,
   initialOverview = null,
+  onOverviewChange,
 }) => {
   const { t, formatDateTime } = useLocale()
   const baseId = useId()
@@ -61,12 +63,18 @@ export const ResolutionFeedbackDisputePanel: React.FC<ResolutionFeedbackDisputeP
   const [disputeSuccess, setDisputeSuccess] = useState<string | null>(null)
   const [isSubmittingDispute, setIsSubmittingDispute] = useState<boolean>(false)
 
+  const onOverviewChangeRef = useRef(onOverviewChange)
+  useEffect(() => {
+    onOverviewChangeRef.current = onOverviewChange
+  }, [onOverviewChange])
+
   const loadOverview = useCallback(async () => {
     setIsLoading(true)
     setLoadError(null)
     try {
       const data = await fetchResolutionFeedbackOverview(grievanceRefOrId)
       setOverview(data)
+      onOverviewChangeRef.current?.(data)
     } catch (err) {
       if (err instanceof LokSunoApiError && err.message) {
         setLoadError(err.message)
@@ -115,15 +123,17 @@ export const ResolutionFeedbackDisputePanel: React.FC<ResolutionFeedbackDisputeP
         resolution_confirmed: resolutionConfirmed,
         feedback_comment: trimmedComment,
       })
-      setOverview((prev) =>
-        prev
+      setOverview((prev) => {
+        const next = prev
           ? {
               ...prev,
               eligible_for_feedback: false,
               feedback: created,
             }
-          : prev,
-      )
+          : prev
+        onOverviewChange?.(next)
+        return next
+      })
       setComment('')
       setFeedbackSuccess(t('resolutionFeedback.submittedSuccess'))
     } catch (err) {
@@ -166,16 +176,18 @@ export const ResolutionFeedbackDisputePanel: React.FC<ResolutionFeedbackDisputeP
         dispute_reason: trimmedReason,
         supporting_explanation: trimmedExplanation || null,
       })
-      setOverview((prev) =>
-        prev
+      setOverview((prev) => {
+        const next = prev
           ? {
               ...prev,
               eligible_for_dispute: false,
               has_active_dispute: true,
               disputes: [created, ...prev.disputes],
             }
-          : prev,
-      )
+          : prev
+        onOverviewChange?.(next)
+        return next
+      })
       setDisputeReason('')
       setSupportingExplanation('')
       setIsDisputeOpen(false)

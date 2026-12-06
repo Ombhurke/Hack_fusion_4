@@ -51,8 +51,16 @@ export const GrievanceDetailScreen: React.FC<GrievanceDetailScreenProps> = ({
     trackingRef: string
     message: string
   } | null>(null)
-  const [aiVerification, setAiVerification] = useState<ResolutionVerificationResult | null>(null)
+  const [aiVerificationState, setAiVerificationState] = useState<{
+    trackingRef: string
+    result: ResolutionVerificationResult | null
+    error: string | null
+  } | null>(null)
   const [aiVerifying, setAiVerifying] = useState(false)
+  const [resolutionOverviewOverride, setResolutionOverviewOverride] = useState<{
+    trackingRef: string
+    overview: ResolutionFeedbackOverviewResponse
+  } | null>(null)
   const [attachmentOverrides, setAttachmentOverrides] = useState<{
     grievanceId: string
     items: GrievanceAttachmentItem[]
@@ -62,6 +70,20 @@ export const GrievanceDetailScreen: React.FC<GrievanceDetailScreenProps> = ({
     detail && attachmentOverrides && attachmentOverrides.grievanceId === detail.id
       ? attachmentOverrides.items
       : (detail?.attachments ?? [])
+
+  const activeResolutionOverview =
+    detail && resolutionOverviewOverride && resolutionOverviewOverride.trackingRef === detail.tracking_ref
+      ? resolutionOverviewOverride.overview
+      : initialResolutionOverview
+
+  const aiVerification =
+    detail && aiVerificationState && aiVerificationState.trackingRef === detail.tracking_ref
+      ? aiVerificationState.result
+      : null
+  const aiVerifyError =
+    detail && aiVerificationState && aiVerificationState.trackingRef === detail.tracking_ref
+      ? aiVerificationState.error
+      : null
 
   const receiptError =
     receiptErrorState && detail && receiptErrorState.trackingRef === detail.tracking_ref
@@ -251,6 +273,7 @@ export const GrievanceDetailScreen: React.FC<GrievanceDetailScreenProps> = ({
           </h2>
           <p
             translate="no"
+            data-private-content="true"
             className="notranslate mt-1.5 whitespace-pre-wrap text-sm leading-relaxed text-[var(--ls-ink)]"
           >
             {detail.description}
@@ -287,40 +310,121 @@ export const GrievanceDetailScreen: React.FC<GrievanceDetailScreenProps> = ({
             key={detail.tracking_ref}
             grievanceRefOrId={detail.tracking_ref}
             initialOverview={initialResolutionOverview}
+            onOverviewChange={(next) => {
+              if (next) {
+                setResolutionOverviewOverride({
+                  trackingRef: detail.tracking_ref,
+                  overview: next,
+                })
+              }
+            }}
           />
-          <div className="rounded-lg border border-slate-200 bg-white p-4 space-y-3">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <span className="text-xs font-semibold text-slate-800">
-                AI Resolution Verification (B08)
-              </span>
-              <button
-                type="button"
-                disabled={aiVerifying}
-                onClick={() => {
-                  setAiVerifying(true)
-                  void verifyResolutionWithAi({
-                    grievance_id: detail.id,
-                    original_title: detail.title,
-                    original_description: detail.description,
-                    officer_resolution_notes:
-                      initialResolutionOverview?.feedback?.feedback_comment ||
-                      detail.status_history
-                        ?.slice()
-                        .reverse()
-                        .find((h) => h.to_status === detail.canonical_status)?.safe_note ||
-                      `Status: ${detail.canonical_status}`,
-                    resolution_evidence_attached: currentAttachments.length > 0,
+          {(() => {
+            const triggerVerify = () => {
+              const history = detail.status_history ?? []
+              const resolutionEntry = history
+                .slice()
+                .reverse()
+                .find(
+                  (h) =>
+                    h.to_status === 'RESOLVED' ||
+                    h.to_status === 'RESOLUTION_PENDING_REVIEW' ||
+                    h.to_status === 'CLOSED',
+                )
+              const resolutionTimestamp = resolutionEntry
+                ? Date.parse(resolutionEntry.created_at)
+                : Number.NaN
+              const hasPostResolutionAttachment =
+                Number.isFinite(resolutionTimestamp) &&
+                currentAttachments.some((att) => {
+                  const createdMs = Date.parse(att.created_at)
+                  return Number.isFinite(createdMs) && createdMs >= resolutionTimestamp
+                })
+
+              const authoritativeOfficerNote =
+                history
+                  .slice()
+                  .reverse()
+                  .find(
+                    (h) =>
+                      (h.actor_kind === 'officer' || h.actor_kind === 'supervisor') &&
+                      (h.to_status === 'RESOLVED' ||
+                        h.to_status === 'RESOLUTION_PENDING_REVIEW' ||
+                        h.to_status === 'CLOSED') &&
+                      Boolean(h.safe_note?.trim()),
+                  )?.safe_note?.trim() ??
+                history
+                  .slice()
+                  .reverse()
+                  .find(
+                    (h) =>
+                      (h.actor_kind === 'officer' || h.actor_kind === 'supervisor') &&
+                      Boolean(h.safe_note?.trim()),
+                  )?.safe_note?.trim() ??
+                ''
+
+              const trackingRef = detail.tracking_ref
+              setAiVerifying(true)
+              setAiVerificationState({ trackingRef, result: null, error: null })
+              void verifyResolutionWithAi({
+                grievance_id: detail.id,
+                original_title: detail.title,
+                original_description: detail.description,
+                officer_resolution_notes: authoritativeOfficerNote,
+                resolution_evidence_attached: hasPostResolutionAttachment,
+                citizen_feedback_note:
+                  activeResolutionOverview?.feedback?.feedback_comment ?? undefined,
+              })
+                .then((result) => {
+                  setAiVerificationState({ trackingRef, result, error: null })
+                })
+                .catch((err: unknown) => {
+                  setAiVerificationState({
+                    trackingRef,
+                    result: null,
+                    error:
+                      err instanceof Error && err.message.trim()
+                        ? err.message
+                        : 'Resolution verification check failed. Please retry.',
                   })
-                    .then(setAiVerification)
-                    .finally(() => setAiVerifying(false))
-                }}
-                className="rounded-md bg-[var(--ls-brand-800)] px-3 py-1.5 text-xs font-semibold text-white disabled:opacity-50"
-              >
-                {aiVerifying ? 'Verifying...' : 'Check Resolution with AI'}
-              </button>
-            </div>
-            <ResolutionVerificationCard verification={aiVerification} />
-          </div>
+                })
+                .finally(() => setAiVerifying(false))
+            }
+
+            return (
+              <div className="rounded-lg border border-slate-200 bg-white p-4 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-xs font-semibold text-slate-800">
+                    Resolution Comparison Checklist (B08)
+                  </span>
+                  <button
+                    type="button"
+                    disabled={aiVerifying}
+                    onClick={triggerVerify}
+                    className="rounded-md bg-[var(--ls-brand-800)] px-3 py-1.5 text-xs font-semibold text-white disabled:opacity-50"
+                  >
+                    {aiVerifying ? 'Verifying...' : 'Check Resolution with AI'}
+                  </button>
+                </div>
+                {aiVerifyError ? (
+                  <div
+                    role="alert"
+                    className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-900"
+                  >
+                    <span>{aiVerifyError}</span>
+                    <button
+                      type="button"
+                      onClick={triggerVerify}
+                      className="rounded border border-red-300 bg-white px-2.5 py-1 text-[11px] font-medium text-red-900 hover:bg-red-100"
+                    >
+                      Retry Verification
+                    </button>
+                  </div>
+                ) : null}
+                <ResolutionVerificationCard verification={aiVerification} />
+              </div>
+            )
+          })()}
         </div>
       ) : null}
 

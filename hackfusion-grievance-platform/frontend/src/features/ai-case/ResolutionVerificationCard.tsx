@@ -17,11 +17,16 @@ export const ResolutionVerificationCard: React.FC<ResolutionVerificationCardProp
       aria-label={t('aiCase.resolutionHeading')}
       className="space-y-3 rounded-lg border border-slate-200 bg-white p-4 shadow-2xs"
     >
-      <div className="flex items-center justify-between border-b border-slate-100 pb-2">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-2">
         <h3 className="text-sm font-semibold text-slate-900">{t('aiCase.resolutionHeading')}</h3>
-        <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-medium text-slate-700">
-          {t('aiCase.confidenceLabel')}: {Math.round(verification.confidence * 100)}%
-        </span>
+        <div className="flex items-center gap-1.5">
+          <span className="rounded-full bg-amber-50 px-2 py-0.5 text-[11px] font-medium text-amber-900 border border-amber-200">
+            Non-binding deterministic check
+          </span>
+          <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-medium text-slate-700">
+            {t('aiCase.confidenceLabel')}: {Math.round(verification.confidence * 100)}%
+          </span>
+        </div>
       </div>
 
       <p className="text-xs text-slate-700">{verification.citizen_explanation}</p>

@@ -23,7 +23,7 @@ class ResolutionVerifyRequest(BaseModel):
     grievance_id: str = Field(..., min_length=1, max_length=128)
     original_title: str = Field(..., min_length=3, max_length=200)
     original_description: str = Field(..., min_length=5, max_length=5000)
-    officer_resolution_notes: str = Field(..., min_length=5, max_length=5000)
+    officer_resolution_notes: str = Field(default="", max_length=5000)
     resolution_evidence_attached: bool = False
     citizen_feedback_note: str | None = Field(default=None, max_length=2000)
 
@@ -33,23 +33,45 @@ def _tokenize(text: str) -> set[str]:
     return {tok for tok in cleaned.split() if len(tok) > 3}
 
 
+def _contains_non_ascii_script(text: str) -> bool:
+    return any(ord(ch) > 127 for ch in text)
+
+
 def _handle_verify_resolution(
     inp: BaseModel,
     _context: CaseExecutionContext,
     _orchestrator: CaseIntelligenceOrchestrator,
 ) -> ResolutionVerificationResult:
     req = ResolutionVerifyRequest.model_validate(inp)
+    officer_note = req.officer_resolution_notes.strip()
+    has_officer_notes = len(officer_note) >= 5
 
     orig_tokens = _tokenize(f"{req.original_title} {req.original_description}")
-    res_tokens = _tokenize(req.officer_resolution_notes)
+    res_tokens = _tokenize(officer_note) if has_officer_notes else set()
     overlap = orig_tokens & res_tokens
+    cross_script = (
+        has_officer_notes
+        and len(overlap) == 0
+        and (
+            _contains_non_ascii_script(f"{req.original_title} {req.original_description}")
+            or _contains_non_ascii_script(officer_note)
+        )
+    )
 
     addressed: list[str] = []
     unresolved: list[str] = []
 
-    if overlap:
+    if not has_officer_notes:
+        unresolved.append("Official officer resolution notes are missing from the status history.")
+    elif cross_script:
+        unresolved.append(
+            "Cross-language or non-Latin wording cannot be verified reliably by lexical overlap "
+            "alone; human confirmation is recommended."
+        )
+    elif overlap:
         addressed.append(
-            f"Officer resolution references core complaint terms: {', '.join(sorted(overlap)[:5])}."
+            f"Officer resolution note shares issue terms ({', '.join(sorted(overlap)[:5])}); "
+            "this deterministic overlap check is non-binding."
         )
     else:
         unresolved.append(
@@ -57,7 +79,10 @@ def _handle_verify_resolution(
         )
 
     if req.resolution_evidence_attached:
-        addressed.append("Post-resolution evidence attachment is present for citizen review.")
+        addressed.append(
+            "Post-resolution attachment timestamp is present, though file content and visual "
+            "proof were not automatically inspected."
+        )
     else:
         unresolved.append("No post-resolution photo or inspection proof attached.")
 
@@ -71,20 +96,40 @@ def _handle_verify_resolution(
     if citizen_unhappy:
         unresolved.append(f"Citizen feedback indicates ongoing issue: {req.citizen_feedback_note}")
 
-    recommends_reopen = bool(citizen_unhappy or len(overlap) == 0)
-    confidence = 0.82 if not unresolved else 0.58
+    recommends_reopen = bool(
+        citizen_unhappy or not has_officer_notes or cross_script or len(overlap) == 0
+    )
+    if not has_officer_notes or cross_script:
+        confidence = 0.35
+    elif not unresolved:
+        # Honest ceiling for deterministic keyword + attachment-metadata checks (no media AI)
+        confidence = 0.65
+    else:
+        confidence = 0.45
 
-    citizen_explanation = f"Officer reported: '{req.officer_resolution_notes[:200]}'. " + (
-        "Some points remain unverified; you may submit feedback or request a reopen "
-        "through the official workflow."
-        if recommends_reopen
-        else "The resolution notes appear to address your reported issue. "
-        "Please confirm or share feedback."
+    note_excerpt = (
+        f"Official officer note: '{officer_note[:200]}'."
+        if has_officer_notes
+        else "Official officer resolution notes were not recorded in the status timeline."
+    )
+    citizen_explanation = (
+        f"Deterministic checklist comparison (not visual AI media inspection). {note_excerpt} "
+        + (
+            "Some points remain unverified or disputed; you may share feedback or submit a "
+            "formal dispute for human review."
+            if recommends_reopen
+            else "Keyword comparison found matching issue terms alongside a post-resolution "
+            "attachment entry. Please visually inspect the work before confirming."
+        )
     )
 
     return ResolutionVerificationResult(
         grievance_id=req.grievance_id,
-        resolution_summary=req.officer_resolution_notes[:400],
+        resolution_summary=(
+            officer_note[:400]
+            if has_officer_notes
+            else "No official officer resolution notes recorded."
+        ),
         addressed_points=addressed,
         unresolved_points=unresolved,
         citizen_explanation=citizen_explanation,
