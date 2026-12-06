@@ -17,17 +17,18 @@ from app.features.event_replay.schemas import (
 )
 
 
-def load_operational_events(
+def _load_operational_events_with_health(
     actor_id: uuid.UUID,
     grievance_id: uuid.UUID,
     settings: Settings,
-) -> tuple[str, list[OperationalEventItem]]:
-    """Aggregate, sanitize, and deterministically sort all operational events for a grievance."""
+) -> tuple[str, list[OperationalEventItem], bool]:
+    """Aggregate operational events from authoritative history without mutating historical state."""
     raw_events: list[tuple[datetime, str, str, str, dict[str, Any]]] = []
+    degraded = False
 
     with open_rls_transaction(actor_id, settings=settings) as conn:
         with conn.cursor() as cur:
-            # 1. Fetch tracking ref and initial creation
+            # 1. Fetch tracking ref & creation time without trusting mutable status/assignee
             cur.execute(
                 """
                 SELECT tracking_ref, created_at, status, department_id, assigned_officer_id
@@ -42,23 +43,10 @@ def load_operational_events(
                     status_code=status.HTTP_404_NOT_FOUND,
                     detail=f"Grievance '{grievance_id}' not found.",
                 )
-            tracking_ref, created_at, initial_status, init_dept, init_officer = g_row
-
-            raw_events.append(
-                (
-                    created_at,
-                    "STATUS_TRANSITION",
-                    "CITIZEN",
-                    f"Grievance registered in status '{initial_status}'",
-                    {
-                        "to_status": initial_status,
-                        "department_id": str(init_dept) if init_dept else None,
-                        "assigned_officer_id": str(init_officer) if init_officer else None,
-                    },
-                )
-            )
+            tracking_ref, created_at, current_g_status, init_dept, _ = g_row
 
             # 2. Status transitions
+            status_rows: list[tuple[Any, ...]] = []
             try:
                 cur.execute("SAVEPOINT v10_status_sp;")
                 cur.execute(
@@ -70,21 +58,14 @@ def load_operational_events(
                     """,
                     (grievance_id,),
                 )
-                for r in cur.fetchall():
-                    raw_events.append(
-                        (
-                            r[0],
-                            "STATUS_TRANSITION",
-                            r[3] or "OFFICER",
-                            f"Status changed from '{r[1]}' to '{r[2]}'",
-                            {"from_status": r[1], "to_status": r[2], "reason": r[4], "note": r[5]},
-                        )
-                    )
+                status_rows = list(cur.fetchall())
                 cur.execute("RELEASE SAVEPOINT v10_status_sp;")
             except Exception:
                 cur.execute("ROLLBACK TO SAVEPOINT v10_status_sp;")
+                degraded = True
 
             # 3. Assignments
+            assign_rows: list[tuple[Any, ...]] = []
             try:
                 cur.execute("SAVEPOINT v10_assign_sp;")
                 cur.execute(
@@ -96,23 +77,70 @@ def load_operational_events(
                     """,
                     (grievance_id,),
                 )
-                for r in cur.fetchall():
-                    raw_events.append(
-                        (
-                            r[0],
-                            "ASSIGNMENT",
-                            "SUPERVISOR",
-                            "Case assigned to department/officer",
-                            {
-                                "department_id": str(r[1]) if r[1] else None,
-                                "assigned_officer_id": str(r[2]) if r[2] else None,
-                                "reason": r[3],
-                            },
-                        )
-                    )
+                assign_rows = list(cur.fetchall())
                 cur.execute("RELEASE SAVEPOINT v10_assign_sp;")
             except Exception:
                 cur.execute("ROLLBACK TO SAVEPOINT v10_assign_sp;")
+                degraded = True
+
+    has_creation_history = any(r[1] is None for r in status_rows)
+    if not has_creation_history:
+        if status_rows and status_rows[0][1]:
+            inferred_initial_status = str(status_rows[0][1])
+            # Early transitions may start from intermediate statuses (e.g. ASSIGNED), so default
+            # registration itself to SUBMITTED unless the record is still a DRAFT.
+            if inferred_initial_status not in {"DRAFT", "SUBMITTED"}:
+                inferred_initial_status = "SUBMITTED"
+        else:
+            inferred_initial_status = (
+                str(current_g_status)
+                if str(current_g_status) in {"DRAFT", "SUBMITTED"}
+                else "SUBMITTED"
+            )
+        raw_events.append(
+            (
+                created_at,
+                "STATUS_TRANSITION",
+                "CITIZEN",
+                f"Grievance registered in status '{inferred_initial_status}'",
+                {
+                    "to_status": inferred_initial_status,
+                    "department_id": str(init_dept) if init_dept else None,
+                    "assigned_officer_id": None,
+                },
+            )
+        )
+
+    for r in status_rows:
+        summary = (
+            f"Grievance registered in status '{r[2]}'"
+            if r[1] is None
+            else f"Status changed from '{r[1]}' to '{r[2]}'"
+        )
+        raw_events.append(
+            (
+                r[0],
+                "STATUS_TRANSITION",
+                r[3] or "OFFICER",
+                summary,
+                {"from_status": r[1], "to_status": r[2], "reason": r[4], "note": r[5]},
+            )
+        )
+
+    for r in assign_rows:
+        raw_events.append(
+            (
+                r[0],
+                "ASSIGNMENT",
+                "SUPERVISOR",
+                "Case assigned to department/officer",
+                {
+                    "department_id": str(r[1]) if r[1] else None,
+                    "assigned_officer_id": str(r[2]) if r[2] else None,
+                    "reason": r[3],
+                },
+            )
+        )
 
     # Sort deterministically by timestamp ascending
     raw_events.sort(key=lambda x: x[0])
@@ -130,6 +158,16 @@ def load_operational_events(
         for idx, (t, etype, actor, summary, payload) in enumerate(raw_events)
     ]
 
+    return tracking_ref, items, degraded
+
+
+def load_operational_events(
+    actor_id: uuid.UUID,
+    grievance_id: uuid.UUID,
+    settings: Settings,
+) -> tuple[str, list[OperationalEventItem]]:
+    """Aggregate, sanitize, and deterministically sort all operational events for a grievance."""
+    tracking_ref, items, _ = _load_operational_events_with_health(actor_id, grievance_id, settings)
     return tracking_ref, items
 
 
@@ -139,13 +177,15 @@ def get_operational_timeline(
     settings: Settings,
 ) -> OperationalReplayResponse:
     """Retrieve full sorted operational event timeline."""
-    tracking_ref, events = load_operational_events(actor_id, grievance_id, settings)
+    tracking_ref, events, degraded = _load_operational_events_with_health(
+        actor_id, grievance_id, settings
+    )
     return OperationalReplayResponse(
         grievance_id=grievance_id,
         tracking_ref=tracking_ref,
         events=events,
         total_events=len(events),
-        storage_mode="persisted",
+        storage_mode="degraded" if degraded else "persisted",
     )
 
 
@@ -156,9 +196,9 @@ def reconstruct_historical_state(
     settings: Settings,
 ) -> HistoricalStateReconstruction:
     """Simulate state replay by advancing events until reaching `as_of`."""
-    _, events = load_operational_events(actor_id, grievance_id, settings)
+    _, events, _ = _load_operational_events_with_health(actor_id, grievance_id, settings)
 
-    current_status = "SUBMITTED"
+    current_status = "PRE_CREATION"
     assigned_officer: uuid.UUID | None = None
     department: uuid.UUID | None = None
     replayed = 0

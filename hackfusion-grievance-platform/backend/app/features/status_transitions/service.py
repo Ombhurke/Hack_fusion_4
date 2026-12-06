@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import uuid
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
 
@@ -31,11 +32,20 @@ from app.schemas.citizen import status_to_label
 _ROLE_PRIORITY: dict[str, int] = {"admin": 3, "supervisor": 2, "officer": 1}
 
 
-def _resolve_actor_role(conn: Connection[Any], user_id: uuid.UUID) -> str:
+@dataclass(frozen=True)
+class _StaffAssignmentRow:
+    role: str
+    department_id: uuid.UUID | None
+    jurisdiction_id: uuid.UUID | None
+
+
+def _fetch_actor_assignments(
+    conn: Connection[Any], user_id: uuid.UUID
+) -> list[_StaffAssignmentRow]:
     with conn.cursor() as cur:
         cur.execute(
             """
-            SELECT role
+            SELECT role, department_id, jurisdiction_id
             FROM app.staff_assignments
             WHERE user_id = %s
               AND is_active = true
@@ -49,8 +59,66 @@ def _resolve_actor_role(conn: Connection[Any], user_id: uuid.UUID) -> str:
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Active officer or supervisor role required to manage status.",
         )
-    roles = [str(row[0]) for row in rows]
-    return max(roles, key=lambda item: _ROLE_PRIORITY.get(item, 0))
+    assignments: list[_StaffAssignmentRow] = []
+    for row in rows:
+        role = str(row[0])
+        dept = row[1] if len(row) > 1 else None
+        jur = row[2] if len(row) > 2 else None
+        assignments.append(
+            _StaffAssignmentRow(
+                role=role,
+                department_id=dept if isinstance(dept, uuid.UUID) else None,
+                jurisdiction_id=jur if isinstance(jur, uuid.UUID) else None,
+            )
+        )
+    return assignments
+
+
+def _select_role_for_case(
+    assignments: list[_StaffAssignmentRow],
+    *,
+    department_id: uuid.UUID | None = None,
+    jurisdiction_id: uuid.UUID | None = None,
+) -> str:
+    if any(a.role == "admin" for a in assignments):
+        return "admin"
+    has_scoped_metadata = any(a.department_id is not None for a in assignments)
+    if department_id is not None and has_scoped_metadata:
+        scoped = [
+            a
+            for a in assignments
+            if a.department_id == department_id
+            and (
+                a.jurisdiction_id is None
+                or jurisdiction_id is None
+                or a.jurisdiction_id == jurisdiction_id
+            )
+        ]
+        if not scoped:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail=(
+                    "No active officer or supervisor assignment covers this grievance "
+                    "department/jurisdiction."
+                ),
+            )
+        return max((a.role for a in scoped), key=lambda item: _ROLE_PRIORITY.get(item, 0))
+    return max((a.role for a in assignments), key=lambda item: _ROLE_PRIORITY.get(item, 0))
+
+
+def _resolve_actor_role(
+    conn: Connection[Any],
+    user_id: uuid.UUID,
+    *,
+    department_id: uuid.UUID | None = None,
+    jurisdiction_id: uuid.UUID | None = None,
+) -> str:
+    assignments = _fetch_actor_assignments(conn, user_id)
+    return _select_role_for_case(
+        assignments,
+        department_id=department_id,
+        jurisdiction_id=jurisdiction_id,
+    )
 
 
 def _lookup_where(ref_or_id: str) -> tuple[str, Any]:
@@ -61,27 +129,83 @@ def _lookup_where(ref_or_id: str) -> tuple[str, Any]:
         return "UPPER(g.tracking_ref) = UPPER(%s)", cleaned
 
 
+def _check_transition_policy(
+    *,
+    current_status: str,
+    target_status: str,
+    actor_role: str,
+    auto_resolution_allowed: bool,
+    is_sensitive: bool = False,
+) -> tuple[bool, bool, str | None]:
+    """Single shared policy decision governing options and transition execution."""
+    is_reviewer = actor_role in {"supervisor", "admin"}
+    supervisor_only = False
+
+    if is_sensitive and target_status in {"RESOLVED", "CLOSED"}:
+        supervisor_only = True
+        if not is_reviewer:
+            return (
+                False,
+                True,
+                "Sensitive grievances require supervisor review before resolution or closure.",
+            )
+    elif target_status == "RESOLVED" and current_status == "IN_PROGRESS":
+        supervisor_only = not auto_resolution_allowed
+        if supervisor_only and not is_reviewer:
+            return (
+                False,
+                True,
+                "Supervisor approval is required before resolving this grievance category.",
+            )
+    elif target_status in {"RESOLVED", "CLOSED"} and current_status == "RESOLUTION_PENDING_REVIEW":
+        supervisor_only = not auto_resolution_allowed
+        if supervisor_only and not is_reviewer:
+            return (
+                False,
+                True,
+                f"Supervisor approval is required before transitioning to {target_status}.",
+            )
+    elif target_status == "CLOSED" and current_status == "NEEDS_CLARIFICATION":
+        supervisor_only = True
+        if not is_reviewer:
+            return (
+                False,
+                True,
+                "Supervisor approval is required before closing an unclarified grievance.",
+            )
+    elif target_status == "CLOSED" and current_status == "RESOLVED":
+        supervisor_only = not auto_resolution_allowed
+        if supervisor_only and not is_reviewer:
+            return (
+                False,
+                True,
+                "Supervisor approval is required before closing this grievance.",
+            )
+
+    return True, supervisor_only, None
+
+
 def compute_allowed_options(
     current_status: str,
     *,
     actor_role: str,
     auto_resolution_allowed: bool,
+    is_sensitive: bool = False,
 ) -> list[AllowedTransitionOption]:
     """Compute allowed target statuses given current status, role, and category policy."""
     candidates = ALLOWED_TRANSITIONS.get(current_status, ())
     options: list[AllowedTransitionOption] = []
-    is_reviewer = actor_role in {"supervisor", "admin"}
 
     for target in candidates:
-        supervisor_only = (
-            target == "RESOLVED" and current_status == "IN_PROGRESS" and not auto_resolution_allowed
+        allowed, supervisor_only, _ = _check_transition_policy(
+            current_status=current_status,
+            target_status=target,
+            actor_role=actor_role,
+            auto_resolution_allowed=auto_resolution_allowed,
+            is_sensitive=is_sensitive,
         )
-        if supervisor_only and not is_reviewer:
+        if not allowed:
             continue
-        if target in {"RESOLVED", "CLOSED"} and current_status == "RESOLUTION_PENDING_REVIEW":
-            if not is_reviewer and not auto_resolution_allowed:
-                continue
-            supervisor_only = not auto_resolution_allowed
 
         options.append(
             AllowedTransitionOption(
@@ -102,11 +226,19 @@ def get_allowed_transitions(
     """Return allowed canonical status transitions for the grievance."""
     where_clause, lookup_val = _lookup_where(ref_or_id)
     with open_rls_transaction(actor.user_id, settings=settings) as conn:
-        actor_role = _resolve_actor_role(conn, actor.user_id)
+        assignments = _fetch_actor_assignments(conn, actor.user_id)
         with conn.cursor() as cur:
             cur.execute(
                 f"""
-                SELECT g.id, g.tracking_ref, g.status, g.version, g.auto_resolution_allowed
+                SELECT
+                    g.id,
+                    g.tracking_ref,
+                    g.status,
+                    g.version,
+                    g.auto_resolution_allowed,
+                    g.department_id,
+                    g.jurisdiction_id,
+                    g.is_sensitive
                 FROM app.grievances g
                 WHERE {where_clause}
                 """,
@@ -118,6 +250,14 @@ def get_allowed_transitions(
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail="Grievance not found or outside your operational scope.",
             )
+        case_dept = row[5] if len(row) > 5 and isinstance(row[5], uuid.UUID) else None
+        case_jur = row[6] if len(row) > 6 and isinstance(row[6], uuid.UUID) else None
+        is_sensitive = bool(row[7]) if len(row) > 7 else False
+        actor_role = _select_role_for_case(
+            assignments,
+            department_id=case_dept,
+            jurisdiction_id=case_jur,
+        )
 
     current_status = str(row[2])
     auto_resolution_allowed = bool(row[4])
@@ -125,6 +265,7 @@ def get_allowed_transitions(
         current_status,
         actor_role=actor_role,
         auto_resolution_allowed=auto_resolution_allowed,
+        is_sensitive=is_sensitive,
     )
     return AllowedTransitionsResponse(
         grievance_id=row[0],
@@ -143,8 +284,9 @@ def apply_status_transition_in_tx(
     grievance_lookup_sql: str,
     grievance_lookup_val: Any,
     actor_user_id: uuid.UUID,
-    actor_role: str,
-    actor_kind: str,
+    actor_role: str | None = None,
+    actor_kind: str | None = None,
+    actor_assignments: list[_StaffAssignmentRow] | None = None,
     payload: TransitionRequest,
 ) -> TransitionResponse:
     """Validate and apply a canonical status transition inside an active RLS transaction."""
@@ -158,7 +300,10 @@ def apply_status_transition_in_tx(
                 g.version,
                 g.auto_resolution_allowed,
                 g.resolved_at,
-                g.closed_at
+                g.closed_at,
+                g.department_id,
+                g.jurisdiction_id,
+                g.is_sensitive
             FROM app.grievances g
             WHERE {grievance_lookup_sql}
             FOR UPDATE
@@ -180,6 +325,20 @@ def apply_status_transition_in_tx(
     auto_resolution_allowed = bool(row[4])
     resolved_at = row[5]
     closed_at = row[6]
+    case_dept = row[7] if len(row) > 7 and isinstance(row[7], uuid.UUID) else None
+    case_jur = row[8] if len(row) > 8 and isinstance(row[8], uuid.UUID) else None
+    is_sensitive = bool(row[9]) if len(row) > 9 else False
+
+    effective_role = actor_role or "officer"
+    if actor_assignments is not None:
+        effective_role = _select_role_for_case(
+            actor_assignments,
+            department_id=case_dept,
+            jurisdiction_id=case_jur,
+        )
+    effective_kind = actor_kind or (
+        "supervisor" if effective_role in {"supervisor", "admin"} else "officer"
+    )
 
     if payload.expected_version is not None and payload.expected_version != current_version:
         raise HTTPException(
@@ -197,14 +356,17 @@ def apply_status_transition_in_tx(
             detail=f"Transition from {from_status} to {payload.to_status} is not permitted.",
         )
 
-    if (
-        payload.to_status == "RESOLVED"
-        and not auto_resolution_allowed
-        and actor_role not in {"supervisor", "admin"}
-    ):
+    allowed, _, deny_detail = _check_transition_policy(
+        current_status=from_status,
+        target_status=payload.to_status,
+        actor_role=effective_role,
+        auto_resolution_allowed=auto_resolution_allowed,
+        is_sensitive=is_sensitive,
+    )
+    if not allowed:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Supervisor approval is required before resolving this grievance category.",
+            detail=deny_detail or "Insufficient privileges for requested transition.",
         )
 
     reason_code = (payload.reason_code or "").strip() or None
@@ -217,7 +379,11 @@ def apply_status_transition_in_tx(
 
     now = datetime.now(UTC)
     next_resolved_at = now if payload.to_status == "RESOLVED" else resolved_at
-    next_closed_at = now if payload.to_status == "CLOSED" else closed_at
+    next_closed_at = (
+        None
+        if payload.to_status == "REOPENED"
+        else (now if payload.to_status == "CLOSED" else closed_at)
+    )
 
     try:
         with conn.cursor() as cur:
@@ -262,7 +428,7 @@ def apply_status_transition_in_tx(
                     from_status,
                     payload.to_status,
                     actor_user_id,
-                    actor_kind,
+                    effective_kind,
                     reason_code,
                     safe_note,
                 ),
@@ -271,9 +437,9 @@ def apply_status_transition_in_tx(
             history_id = history_row[0] if history_row else uuid.uuid4()
 
         resolved_actor_kind = (
-            staff_actor_kind(actor_kind)
-            if actor_kind in {"officer", "supervisor", "admin"}
-            else actor_kind
+            staff_actor_kind(effective_kind)
+            if effective_kind in {"officer", "supervisor", "admin"}
+            else effective_kind
         )
         record_audit_event(
             conn,
@@ -324,14 +490,12 @@ def transition_grievance_status(
     """Open an RLS transaction and execute a staff-initiated grievance status transition."""
     where_clause, lookup_val = _lookup_where(ref_or_id)
     with open_rls_transaction(actor.user_id, settings=settings) as conn:
-        actor_role = _resolve_actor_role(conn, actor.user_id)
-        actor_kind = "supervisor" if actor_role in {"supervisor", "admin"} else "officer"
+        assignments = _fetch_actor_assignments(conn, actor.user_id)
         return apply_status_transition_in_tx(
             conn,
             grievance_lookup_sql=where_clause,
             grievance_lookup_val=lookup_val,
             actor_user_id=actor.user_id,
-            actor_role=actor_role,
-            actor_kind=actor_kind,
+            actor_assignments=assignments,
             payload=payload,
         )

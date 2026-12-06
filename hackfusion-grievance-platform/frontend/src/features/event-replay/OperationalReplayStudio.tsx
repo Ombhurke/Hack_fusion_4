@@ -25,8 +25,8 @@ export const OperationalReplayStudio: React.FC<OperationalReplayStudioProps> = (
   const events = timeline.events
   const currentEvent: OperationalEventItem = events[currentIndex] || events[0]
 
-  // Reconstruct effective status up to current index
-  let effectiveStatus = 'SUBMITTED'
+  // Reconstruct effective status up to current index from authoritative initial event
+  let effectiveStatus = String(events[0]?.payload?.to_status ?? 'SUBMITTED')
   let effectiveOfficer: string | null = null
   let effectiveDept: string | null = null
 
@@ -67,6 +67,14 @@ export const OperationalReplayStudio: React.FC<OperationalReplayStudioProps> = (
       </div>
 
       {/* Point-in-time Reconstructed State Banner */}
+      {timeline.storage_mode === 'degraded' && (
+        <div
+          role="alert"
+          className="rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900"
+        >
+          Partial timeline loaded: one or more historical event sources were unavailable.
+        </div>
+      )}
       <div className="p-4 bg-gradient-to-r from-blue-50 to-indigo-50 dark:from-blue-950 dark:to-indigo-950 rounded-lg border border-blue-100 dark:border-blue-900 space-y-2">
         <div className="flex items-center justify-between">
           <span className="text-[10px] font-mono uppercase tracking-wider text-[var(--ls-brand-800)] dark:text-blue-400 font-bold">

@@ -85,6 +85,15 @@ def simulate_retention_run(
     settings: Settings,
 ) -> RetentionSimulationResponse:
     """Compute dry-run metrics for records eligible for archival vs protected by hold."""
+    if payload.data_category != "EVIDENCE_ATTACHMENTS":
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail=(
+                f"Automated simulation is currently implemented only for 'EVIDENCE_ATTACHMENTS'; "
+                f"category '{payload.data_category}' requires manual evaluation."
+            ),
+        )
+
     policy = next((p for p in _DEFAULT_POLICIES if p.data_category == payload.data_category), None)
     retention_days = policy.retention_days if policy else 1095
 
@@ -96,46 +105,46 @@ def simulate_retention_run(
 
             try:
                 cur.execute("SAVEPOINT p8_sim_sp;")
-                if payload.data_category == "EVIDENCE_ATTACHMENTS":
-                    cur.execute(
-                        "SELECT COUNT(*) FROM app.grievance_attachments WHERE deleted_at IS NULL"
-                    )
-                    total_items = int((cur.fetchone() or (0,))[0])
+                cur.execute(
+                    "SELECT COUNT(*) FROM app.grievance_attachments WHERE deleted_at IS NULL"
+                )
+                total_items = int((cur.fetchone() or (0,))[0])
 
-                    cutoff = datetime.now(UTC) - timedelta(days=retention_days)
-                    cur.execute(
-                        """
-                        SELECT COUNT(*) FROM app.grievance_attachments a
-                        WHERE a.deleted_at IS NULL AND a.created_at < %s
-                          AND NOT EXISTS (
-                              SELECT 1 FROM app.retention_holds h
-                              WHERE (h.attachment_id = a.id OR h.grievance_id = a.grievance_id)
-                                AND h.is_active = true
-                          )
-                        """,
-                        (cutoff,),
-                    )
-                    eligible_items = int((cur.fetchone() or (0,))[0])
+                cutoff = datetime.now(UTC) - timedelta(days=retention_days)
+                cur.execute(
+                    """
+                    SELECT COUNT(*) FROM app.grievance_attachments a
+                    WHERE a.deleted_at IS NULL AND a.created_at < %s
+                      AND NOT EXISTS (
+                          SELECT 1 FROM app.retention_holds h
+                          WHERE (h.attachment_id = a.id OR h.grievance_id = a.grievance_id)
+                            AND h.is_active = true
+                      )
+                    """,
+                    (cutoff,),
+                )
+                eligible_items = int((cur.fetchone() or (0,))[0])
 
-                    cur.execute(
-                        """
-                        SELECT COUNT(*) FROM app.grievance_attachments a
-                        WHERE a.deleted_at IS NULL AND a.created_at < %s
-                          AND EXISTS (
-                              SELECT 1 FROM app.retention_holds h
-                              WHERE (h.attachment_id = a.id OR h.grievance_id = a.grievance_id)
-                                AND h.is_active = true
-                          )
-                        """,
-                        (cutoff,),
-                    )
-                    held_items = int((cur.fetchone() or (0,))[0])
+                cur.execute(
+                    """
+                    SELECT COUNT(*) FROM app.grievance_attachments a
+                    WHERE a.deleted_at IS NULL AND a.created_at < %s
+                      AND EXISTS (
+                          SELECT 1 FROM app.retention_holds h
+                          WHERE (h.attachment_id = a.id OR h.grievance_id = a.grievance_id)
+                            AND h.is_active = true
+                      )
+                    """,
+                    (cutoff,),
+                )
+                held_items = int((cur.fetchone() or (0,))[0])
                 cur.execute("RELEASE SAVEPOINT p8_sim_sp;")
-            except Exception:
+            except Exception as exc:
                 cur.execute("ROLLBACK TO SAVEPOINT p8_sim_sp;")
-                total_items = 0
-                eligible_items = 0
-                held_items = 0
+                raise HTTPException(
+                    status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                    detail="Unable to evaluate retention simulation against database policy state.",
+                ) from exc
 
     return RetentionSimulationResponse(
         data_category=payload.data_category,

@@ -8,8 +8,9 @@ import {
 } from './fieldCaptureTypes'
 
 export const FIELD_CAPTURE_DB_NAME = 'loksuno_field_capture_v1'
-export const FIELD_CAPTURE_DB_VERSION = 1
+export const FIELD_CAPTURE_DB_VERSION = 2
 export const FIELD_CAPTURE_STORE_NAME = 'field_capture_outbox'
+export const FIELD_CAPTURE_KEY_STORE_NAME = 'field_capture_keys'
 
 interface StoredOutboxRecord {
   idempotencyKey: string
@@ -62,6 +63,9 @@ function openOutboxDatabase(factory: IDBFactory): Promise<IDBDatabase> {
           keyPath: 'idempotencyKey',
         })
         store.createIndex('actorUserId', 'actorUserId', { unique: false })
+      }
+      if (!db.objectStoreNames.contains(FIELD_CAPTURE_KEY_STORE_NAME)) {
+        db.createObjectStore(FIELD_CAPTURE_KEY_STORE_NAME, { keyPath: 'keyId' })
       }
     }
 
@@ -125,10 +129,6 @@ export function createFieldCaptureStorage(options?: {
       : typeof window !== 'undefined' && 'indexedDB' in window
         ? window.indexedDB
         : null
-  const cryptoProvider = options?.cryptoProvider ?? createWebCryptoProvider()
-
-  const isAvailable = () => Boolean(idbFactory)
-
   const withDb = async <T>(fn: (db: IDBDatabase) => Promise<T>): Promise<T> => {
     if (!idbFactory) {
       throw new FieldCaptureStorageError('UNAVAILABLE', 'IndexedDB is unavailable in this browser.')
@@ -140,6 +140,36 @@ export function createFieldCaptureStorage(options?: {
       db.close()
     }
   }
+
+  const cryptoProvider =
+    options?.cryptoProvider ??
+    createWebCryptoProvider(
+      idbFactory
+        ? {
+            loadKey: async (keyId: string) =>
+              withDb(async (db) => {
+                if (!db.objectStoreNames.contains(FIELD_CAPTURE_KEY_STORE_NAME)) return null
+                const tx = db.transaction(FIELD_CAPTURE_KEY_STORE_NAME, 'readonly')
+                const store = tx.objectStore(FIELD_CAPTURE_KEY_STORE_NAME)
+                const entry = await runRequest<{ keyId: string; key: CryptoKey } | undefined>(
+                  store.get(keyId),
+                )
+                await awaitTx(tx)
+                return entry?.key ?? null
+              }),
+            saveKey: async (keyId: string, key: CryptoKey) =>
+              withDb(async (db) => {
+                if (!db.objectStoreNames.contains(FIELD_CAPTURE_KEY_STORE_NAME)) return
+                const tx = db.transaction(FIELD_CAPTURE_KEY_STORE_NAME, 'readwrite')
+                const store = tx.objectStore(FIELD_CAPTURE_KEY_STORE_NAME)
+                await runRequest(store.put({ keyId, key }))
+                await awaitTx(tx)
+              }),
+          }
+        : undefined,
+    )
+
+  const isAvailable = () => Boolean(idbFactory)
 
   const decodeRecord = async (
     raw: StoredOutboxRecord,
@@ -153,7 +183,7 @@ export function createFieldCaptureStorage(options?: {
       return null
     }
     if (raw.encrypted && raw.envelope) {
-      return cryptoProvider.decryptJson<FieldCaptureDraftItem>(raw.envelope)
+      return cryptoProvider.decryptJson<FieldCaptureDraftItem>(raw.envelope, expectedActorId)
     }
     return raw.plaintext ?? null
   }
@@ -170,8 +200,12 @@ export function createFieldCaptureStorage(options?: {
 
     const decoded: FieldCaptureDraftItem[] = []
     for (const rec of records) {
-      const item = await decodeRecord(rec, actorUserId)
-      if (item) decoded.push(item)
+      try {
+        const item = await decodeRecord(rec, actorUserId)
+        if (item) decoded.push(item)
+      } catch {
+        // Isolate individual unreadable/corrupt drafts so the remaining valid queue stays accessible
+      }
     }
     return decoded.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
   }
@@ -206,7 +240,7 @@ export function createFieldCaptureStorage(options?: {
       )
     }
 
-    const envelope = await cryptoProvider.encryptJson(item)
+    const envelope = await cryptoProvider.encryptJson(item, item.actorUserId)
     const record: StoredOutboxRecord = envelope
       ? {
           idempotencyKey: item.idempotencyKey,

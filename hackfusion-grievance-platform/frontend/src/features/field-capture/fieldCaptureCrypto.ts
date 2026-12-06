@@ -14,10 +14,15 @@ export interface EncryptedEnvelope {
   ciphertextBase64: string
 }
 
+export interface FieldCaptureKeyStore {
+  loadKey: (keyId: string) => Promise<CryptoKey | null>
+  saveKey: (keyId: string, key: CryptoKey) => Promise<void>
+}
+
 export interface FieldCaptureCryptoProvider {
   isSupported: () => boolean
-  encryptJson: (payload: unknown) => Promise<EncryptedEnvelope | null>
-  decryptJson: <T>(envelope: EncryptedEnvelope) => Promise<T>
+  encryptJson: (payload: unknown, scopeId?: string) => Promise<EncryptedEnvelope | null>
+  decryptJson: <T>(envelope: EncryptedEnvelope, scopeId?: string) => Promise<T>
 }
 
 function bytesToBase64(bytes: Uint8Array): string {
@@ -37,27 +42,55 @@ function base64ToBytes(b64: string): Uint8Array {
   return out
 }
 
-export function createWebCryptoProvider(): FieldCaptureCryptoProvider {
-  let cachedKey: CryptoKey | null = null
+export function createWebCryptoProvider(
+  keyStore?: FieldCaptureKeyStore,
+): FieldCaptureCryptoProvider {
+  const memoryKeys = new Map<string, CryptoKey>()
 
   const isSupported = (): boolean =>
     typeof globalThis !== 'undefined' &&
     Boolean(globalThis.crypto?.subtle) &&
     Boolean(globalThis.crypto?.getRandomValues)
 
-  const getOrCreateKey = async (): Promise<CryptoKey> => {
-    if (cachedKey) return cachedKey
-    cachedKey = await globalThis.crypto.subtle.generateKey(
+  const getOrCreateKey = async (scopeId = 'default'): Promise<CryptoKey> => {
+    const keyId = `field-capture-aes-v1:${scopeId}`
+    const cached = memoryKeys.get(keyId)
+    if (cached) return cached
+
+    if (keyStore) {
+      try {
+        const persisted = await keyStore.loadKey(keyId)
+        if (persisted) {
+          memoryKeys.set(keyId, persisted)
+          return persisted
+        }
+      } catch {
+        // Ignore keystore read errors cleanly and fall back to fresh key generation below
+      }
+    }
+
+    const generated = await globalThis.crypto.subtle.generateKey(
       { name: 'AES-GCM', length: 256 },
       false, // non-extractable
       ['encrypt', 'decrypt'],
     )
-    return cachedKey
+    memoryKeys.set(keyId, generated)
+    if (keyStore) {
+      try {
+        await keyStore.saveKey(keyId, generated)
+      } catch {
+        // Non-fatal: still usable in memory for active session
+      }
+    }
+    return generated
   }
 
-  const encryptJson = async (payload: unknown): Promise<EncryptedEnvelope | null> => {
+  const encryptJson = async (
+    payload: unknown,
+    scopeId = 'default',
+  ): Promise<EncryptedEnvelope | null> => {
     if (!isSupported()) return null
-    const key = await getOrCreateKey()
+    const key = await getOrCreateKey(scopeId)
     const iv = globalThis.crypto.getRandomValues(new Uint8Array(12))
     const encoded = new TextEncoder().encode(JSON.stringify(payload))
     const ciphertext = await globalThis.crypto.subtle.encrypt(
@@ -72,11 +105,14 @@ export function createWebCryptoProvider(): FieldCaptureCryptoProvider {
     }
   }
 
-  const decryptJson = async <T>(envelope: EncryptedEnvelope): Promise<T> => {
+  const decryptJson = async <T>(
+    envelope: EncryptedEnvelope,
+    scopeId = 'default',
+  ): Promise<T> => {
     if (!isSupported()) {
       throw new Error('Web Crypto is unavailable to decrypt local capture envelope.')
     }
-    const key = await getOrCreateKey()
+    const key = await getOrCreateKey(scopeId)
     const iv = base64ToBytes(envelope.ivBase64)
     const ciphertext = base64ToBytes(envelope.ciphertextBase64)
     const decrypted = await globalThis.crypto.subtle.decrypt(

@@ -45,6 +45,7 @@ from app.services.officer_pivot_service import PivotQuery
 from app.services.officer_queue_service import _load_active_staff_scope
 from app.services.officer_trends_scorecards_service import HistoricalTrendsQuery
 from app.services.public_rate_limiter import emit_public_security_event
+from app.services.receipt_service import resolve_receipt_fonts
 
 _FORMULA_PREFIXES = ("=", "+", "-", "@", "\t", "\r")
 
@@ -122,6 +123,7 @@ class StoredExportArtifact:
     created_at: datetime
     expires_at: datetime
     storage_object_key: str | None = None
+    is_cross_department: bool = False
 
 
 _EXPORT_STORE: dict[uuid.UUID, StoredExportArtifact] = {}
@@ -223,10 +225,11 @@ def sanitize_export_filename(
 
 
 def _safe_pdf_text(value: Any) -> str:
-    """Encode text safely for Helvetica PDF cells without control-char or Unicode crashes."""
+    """Sanitize text for UTF-8 PDF table cells without formula injection or control chars."""
     text = neutralize_formula_injection(value)
-    sanitized = "".join(ch if 32 <= ord(ch) <= 126 else "?" for ch in text)
-    return sanitized[:120]
+    normalized = text.replace("\r\n", "\n").replace("\r", "\n")
+    cleaned = "".join(ch for ch in normalized if ch in {"\n", "\t"} or ord(ch) >= 32)
+    return cleaned[:500]
 
 
 def render_csv_bytes(headers: list[str], rows: list[list[Any]]) -> bytes:
@@ -329,32 +332,65 @@ def render_pdf_bytes(
     headers: list[str],
     rows: list[list[Any]],
 ) -> bytes:
-    """Render an authorised tabular PDF report using fpdf2 with safe escaping."""
+    """Render an authorised tabular PDF report with Unicode fonts and wrapped table cells."""
     pdf = FPDF(orientation="L", unit="mm", format="A4")
     pdf.set_auto_page_break(auto=True, margin=12)
+
+    body_font = "Helvetica"
+    unicode_ready = False
+    try:
+        fonts = resolve_receipt_fonts()
+        pdf.add_font("LokSunoBody", "", str(fonts.latin_regular))
+        pdf.add_font("LokSunoBody", "B", str(fonts.latin_bold))
+        if fonts.devanagari_regular is not None and fonts.devanagari_bold is not None:
+            pdf.add_font("NotoDeva", "", str(fonts.devanagari_regular))
+            pdf.add_font("NotoDeva", "B", str(fonts.devanagari_bold))
+            pdf.set_fallback_fonts(["NotoDeva"])
+        body_font = "LokSunoBody"
+        unicode_ready = True
+    except Exception:
+        body_font = "Helvetica"
+
+    if unicode_ready:
+        try:
+            pdf.set_text_shaping(use_shaping_engine=True)
+        except Exception:
+            pass
+
+    def _pdf_cell_str(raw: Any) -> str:
+        safe = _safe_pdf_text(raw)
+        if unicode_ready:
+            return safe
+        return "".join(ch if ch in {"\n", "\t"} or 32 <= ord(ch) <= 126 else "?" for ch in safe)
+
     pdf.add_page()
-    pdf.set_font("Helvetica", style="B", size=13)
-    pdf.cell(0, 8, _safe_pdf_text(f"LokSuno Authorised Report: {report_id}"), ln=True)
-    pdf.set_font("Helvetica", size=9)
+    pdf.set_font(body_font, style="B", size=13)
+    pdf.cell(0, 8, _pdf_cell_str(f"LokSuno Authorised Report: {report_id}"), ln=True)
+    pdf.set_font(body_font, size=9)
     pdf.cell(
         0,
         6,
-        _safe_pdf_text(f"Data Source: {data_source} | Generated: {datetime.now(UTC).isoformat()}"),
+        _pdf_cell_str(f"Data Source: {data_source} | Generated: {datetime.now(UTC).isoformat()}"),
         ln=True,
     )
     pdf.ln(3)
 
-    col_w = max(22.0, min(55.0, 270.0 / max(1, len(headers))))
-    pdf.set_font("Helvetica", style="B", size=8)
-    for h in headers:
-        pdf.cell(col_w, 6, _safe_pdf_text(h)[:22], border=1)
-    pdf.ln()
-
-    pdf.set_font("Helvetica", size=8)
-    for row in rows:
-        for cell in row:
-            pdf.cell(col_w, 6, _safe_pdf_text(cell)[:22], border=1)
-        pdf.ln()
+    pdf.set_font(body_font, size=8)
+    col_count = max(1, len(headers))
+    col_width = 270.0 / col_count
+    with pdf.table(
+        width=270,
+        col_widths=[col_width] * col_count,
+        text_align="LEFT",
+        padding=1.5,
+    ) as table:
+        header_row = table.row()
+        for h in headers:
+            header_row.cell(_pdf_cell_str(h))
+        for row in rows:
+            data_row = table.row()
+            for cell in row:
+                data_row.cell(_pdf_cell_str(cell))
 
     return bytes(pdf.output())
 
@@ -582,17 +618,19 @@ def create_authorised_export(
     selected_fields = _resolve_selected_fields(req.report_id, req.selected_fields)
 
     # Verify active O1/O2 staff scope & cross-department permission
+    is_cross_department = (
+        req.report_id in _CROSS_DEPARTMENT_REPORTS and req.filters.department_id is None
+    )
     with open_rls_transaction(actor.user_id, settings) as conn:
         scopes = _load_active_staff_scope(conn, actor.user_id)
         is_supervisor = any(s.role in {"supervisor", "admin"} for s in scopes)
         primary_role = "supervisor" if is_supervisor else "officer"
 
-        if req.report_id in _CROSS_DEPARTMENT_REPORTS and req.filters.department_id is None:
-            if not is_supervisor:
-                raise HTTPException(
-                    status_code=status.HTTP_403_FORBIDDEN,
-                    detail="Cross-department report export requires supervisor authorization.",
-                )
+        if is_cross_department and not is_supervisor:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Cross-department report export requires supervisor authorization.",
+            )
 
     raw_rows = _extract_report_rows(actor, req, settings)
     if len(raw_rows) > settings.report_export_max_rows:
@@ -661,6 +699,7 @@ def create_authorised_export(
                         "correlation_id": correlation_id,
                         "has_date_from": req.filters.date_from is not None,
                         "has_date_to": req.filters.date_to is not None,
+                        "is_cross_department": is_cross_department,
                     },
                 ),
                 allow_unprovisioned_fallback=False,
@@ -701,6 +740,7 @@ def create_authorised_export(
         created_at=now,
         expires_at=expires_at,
         storage_object_key=stored_key,
+        is_cross_department=is_cross_department,
     )
     _persist_export_job_if_available(actor.user_id, artifact, settings)
     _EXPORT_STORE[export_id] = artifact
@@ -721,9 +761,10 @@ def _get_owned_artifact(
             detail=P6_UNAVAILABLE_DETAIL,
         )
 
-    # Re-verify active staff scope on every metadata/download request
+    # Re-verify active O1/O2 staff scope on every metadata/download request
     with open_rls_transaction(actor.user_id, settings) as conn:
-        _load_active_staff_scope(conn, actor.user_id)
+        scopes = _load_active_staff_scope(conn, actor.user_id)
+    is_supervisor = any(s.role in {"supervisor", "admin"} for s in scopes)
 
     artifact = _EXPORT_STORE.get(export_id)
     if artifact is None:
@@ -801,6 +842,12 @@ def _get_owned_artifact(
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="You are not authorised to access this export artifact.",
+        )
+
+    if artifact.is_cross_department and not is_supervisor:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Cross-department export access requires active supervisor authorization.",
         )
 
     if artifact.expires_at <= datetime.now(UTC):

@@ -30,7 +30,7 @@ class OperationalReplayResponse(BaseModel):
     tracking_ref: str
     events: list[OperationalEventItem]
     total_events: int
-    storage_mode: Literal["persisted", "in_memory", "migration_pending"] = "in_memory"
+    storage_mode: Literal["persisted", "degraded", "in_memory", "migration_pending"] = "in_memory"
 
 
 class HistoricalStateReconstruction(BaseModel):

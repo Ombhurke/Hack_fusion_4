@@ -20,7 +20,7 @@ export interface OperationalReplayResponse {
   tracking_ref: string
   events: OperationalEventItem[]
   total_events: number
-  storage_mode: 'persisted' | 'in_memory' | 'migration_pending'
+  storage_mode: 'persisted' | 'in_memory' | 'migration_pending' | 'degraded'
 }
 
 export interface HistoricalStateReconstruction {
