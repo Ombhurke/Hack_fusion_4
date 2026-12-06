@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import os
+import re
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
@@ -19,6 +20,7 @@ from app.features.ai_support.errors import SupportErrorCode, SupportRuntimeError
 from app.features.ai_support.language import detect_utterance_language
 from app.features.ai_support.schemas import (
     DynamicGuideAction,
+    GrievanceDraftProgressState,
     GuidanceSessionState,
     PrefilledGrievanceDraft,
     StrictSupportModel,
@@ -191,11 +193,24 @@ class UnconfiguredSpeechProvider:
         )
 
 
+_NON_SPEECH_ANNOTATION_RE = re.compile(r"\[[^\]]*\]|\([^)]*\)")
+
+
+def _clean_stt_transcript(raw_text: str) -> str:
+    """Strip non-speech STT annotations like [laughs] or [music] cleanly."""
+    cleaned = _NON_SPEECH_ANNOTATION_RE.sub(" ", raw_text or "")
+    cleaned = re.sub(r"\s+", " ", cleaned).strip()
+    if len(cleaned) < 2 or not re.search(r"[\w\u0900-\u097F]{2,}", cleaned):
+        return ""
+    return cleaned
+
+
 class ElevenLabsSpeechProvider:
     """Server-side ElevenLabs STT (scribe_v3) and TTS (eleven_v3) adapter."""
 
     def __init__(self, settings: AiSpeechSettings) -> None:
         self._settings = settings
+        self._pinned_voice: tuple[str, str] | None = None
 
     async def transcribe(
         self,
@@ -270,7 +285,16 @@ class ElevenLabsSpeechProvider:
             )
 
         body = resp.json()
-        transcript = str(body.get("text") or "").strip()
+        raw_transcript = str(body.get("text") or "").strip()
+        transcript = _clean_stt_transcript(raw_transcript)
+        if not transcript:
+            return TranscriptionResult(
+                transcript="",
+                detected_language=preferred_language,
+                confidence=0.0,
+                needs_confirmation=False,
+                provider_used="elevenlabs",
+            )
         raw_prob = body.get("language_probability")
         confidence = float(raw_prob) if raw_prob is not None else 0.9
         raw_lang = str(body.get("language_code") or "").lower()[:2]
@@ -314,15 +338,18 @@ class ElevenLabsSpeechProvider:
             "Content-Type": "application/json",
             "Accept": "audio/mpeg",
         }
-        attempts: list[tuple[str, str]] = [
-            (self._settings.default_voice_id, self._settings.tts_model_id),
-        ]
-        # Free-tier ElevenLabs accounts reject community library voices (HTTP 402);
-        # fall back to verified premade voice (Sarah) + eleven_multilingual_v2.
-        if self._settings.default_voice_id != "EXAVITQu4vr4xnSDxMaL":
-            attempts.append(("EXAVITQu4vr4xnSDxMaL", "eleven_multilingual_v2"))
+        if self._pinned_voice is not None:
+            attempts: list[tuple[str, str]] = [self._pinned_voice]
+        else:
+            attempts = [(self._settings.default_voice_id, self._settings.tts_model_id)]
+            # Free-tier ElevenLabs accounts reject community library voices (HTTP 402);
+            # fall back to verified premade voice (Sarah) + eleven_multilingual_v2 and pin it
+            # so subsequent turns never alternate male/female voices.
+            if self._settings.default_voice_id != "EXAVITQu4vr4xnSDxMaL":
+                attempts.append(("EXAVITQu4vr4xnSDxMaL", "eleven_multilingual_v2"))
 
         resp: httpx.Response | None = None
+        used_pair: tuple[str, str] | None = None
         for voice_id, model_id in attempts:
             url = f"{self._settings.base_url.rstrip('/')}/text-to-speech/{voice_id}"
             payload = {"text": text[:2000], "model_id": model_id}
@@ -355,9 +382,13 @@ class ElevenLabsSpeechProvider:
                     continue
                 break
             if resp is not None and resp.status_code == 200 and resp.content:
+                used_pair = (voice_id, model_id)
                 break
             if resp is not None and resp.status_code not in {400, 402, 404, 422}:
                 break
+
+        if used_pair is not None:
+            self._pinned_voice = used_pair
 
         if resp is None or resp.status_code != 200 or not resp.content:
             status_code = resp.status_code if resp is not None else 503
@@ -452,6 +483,10 @@ class VoiceTurnResponse(StrictSupportModel):
     dynamic_guide_action: DynamicGuideAction | None = None
     guidance_state: GuidanceSessionState | None = None
     grievance_draft: PrefilledGrievanceDraft | None = None
+    draft_state: GrievanceDraftProgressState | None = None
+    client_action: Literal[
+        "none", "request_live_location", "prompt_evidence_upload", "prefill_grievance_form"
+    ] = "none"
 
 
 def encode_audio_base64(audio_bytes: bytes) -> str:

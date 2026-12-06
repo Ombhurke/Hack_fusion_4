@@ -89,11 +89,11 @@ export async function createHandsFreeVoiceAgent(
 
   const highPass = audioCtx.createBiquadFilter()
   highPass.type = 'highpass'
-  highPass.frequency.value = 100
+  highPass.frequency.value = 140
 
   const lowPass = audioCtx.createBiquadFilter()
   lowPass.type = 'lowpass'
-  lowPass.frequency.value = 7500
+  lowPass.frequency.value = 4500
 
   const processor = audioCtx.createScriptProcessor(2048, 1, 1)
   const silentGain = audioCtx.createGain()
@@ -147,8 +147,9 @@ export async function createHandsFreeVoiceAgent(
 
     const totalLen = keptChunks.reduce((acc, c) => acc + c.length, 0)
     const durationMs = (totalLen / sampleRate) * 1000
-    if (durationMs < 320 || peakRms < Math.max(0.02, noiseFloor * 2.2)) {
-      return // Drop empty/noise-only segments
+    const voicedCount = keptFlags.filter(Boolean).length
+    if (durationMs < 480 || voicedCount < 4 || peakRms < Math.max(0.040, noiseFloor * 2.8)) {
+      return // Drop micro-bursts, clicks, and ambient noise
     }
     const merged = new Float32Array(totalLen)
     let pos = 0
@@ -178,8 +179,8 @@ export async function createHandsFreeVoiceAgent(
       noiseFloor = noiseFloor * 0.96 + Math.min(rms, 0.035) * 0.04
     }
 
-    const startThreshold = Math.max(0.022, noiseFloor * 2.5)
-    const keepThreshold = Math.max(0.015, noiseFloor * 1.7)
+    const startThreshold = Math.max(0.036, noiseFloor * 3.0)
+    const keepThreshold = Math.max(0.020, noiseFloor * 2.0)
 
     if (!isSpeaking) {
       preRoll.push(frameCopy)
@@ -187,7 +188,7 @@ export async function createHandsFreeVoiceAgent(
 
       if (rms >= startThreshold) {
         if (speechStartMs === 0) speechStartMs = now
-        if (now - speechStartMs >= 140) {
+        if (now - speechStartMs >= 220) {
           isSpeaking = true
           lastVoiceMs = now
           peakRms = rms
@@ -208,7 +209,7 @@ export async function createHandsFreeVoiceAgent(
 
       if (voiced) {
         lastVoiceMs = now
-      } else if (now - lastVoiceMs >= 550) {
+      } else if (now - lastVoiceMs >= 900) {
         isSpeaking = false
         speechStartMs = 0
         callbacks.onStatusChange?.('listening')
