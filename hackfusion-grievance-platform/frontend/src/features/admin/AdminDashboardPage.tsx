@@ -22,9 +22,11 @@ type FilterTab = 'all' | 'citizen' | 'officer' | 'active_officer' | 'inactive_of
 const PAGE_SIZE = 20
 
 export const AdminDashboardPage: React.FC = () => {
-  const [authState, setAuthState] = useState<'checking' | 'authorized' | 'unauthenticated' | 'forbidden'>(
-    'checking',
-  )
+  const [authState, setAuthState] = useState<
+    'checking' | 'authorized' | 'unauthenticated' | 'forbidden' | 'authError'
+  >('checking')
+  const [authErrorMsg, setAuthErrorMsg] = useState<string | null>(null)
+  const [authRetryNonce, setAuthRetryNonce] = useState(0)
   const [adminEmail, setAdminEmail] = useState<string | null>(null)
 
   const [summary, setSummary] = useState<AdminSummary>({
@@ -45,6 +47,7 @@ export const AdminDashboardPage: React.FC = () => {
 
   const [loading, setLoading] = useState(false)
   const [pageError, setPageError] = useState<string | null>(null)
+  const [optionsError, setOptionsError] = useState<string | null>(null)
   const [bannerMessage, setBannerMessage] = useState<string | null>(null)
 
   // Add Officer Modal state
@@ -107,16 +110,33 @@ export const AdminDashboardPage: React.FC = () => {
         if (!active) return
         setAdminEmail(me.email)
         setAuthState('authorized')
-        const opts = await fetchAdminOptions()
-        if (!active) return
-        setDepartments(opts.departments)
-        setJurisdictions(opts.jurisdictions)
+        setOptionsError(null)
+        try {
+          const opts = await fetchAdminOptions()
+          if (!active) return
+          setDepartments(opts.departments)
+          setJurisdictions(opts.jurisdictions)
+        } catch (optErr) {
+          if (!active) return
+          setOptionsError(
+            optErr instanceof Error
+              ? optErr.message
+              : 'Administrator options could not be loaded.',
+          )
+        }
       } catch (err) {
         if (!active) return
         if (err instanceof LokSunoApiError && err.status === 401) {
           setAuthState('unauthenticated')
-        } else {
+        } else if (err instanceof LokSunoApiError && err.status === 403) {
           setAuthState('forbidden')
+        } else {
+          setAuthErrorMsg(
+            err instanceof Error
+              ? err.message
+              : 'Unable to verify administrator session right now.',
+          )
+          setAuthState('authError')
         }
       }
     }
@@ -124,60 +144,24 @@ export const AdminDashboardPage: React.FC = () => {
     return () => {
       active = false
     }
-  }, [])
+  }, [authRetryNonce])
 
   useEffect(() => {
     if (authState !== 'authorized') return
-    let active = true
-    const userType =
-      activeTab === 'citizen'
-        ? 'citizen'
-        : activeTab === 'officer' ||
-            activeTab === 'active_officer' ||
-            activeTab === 'inactive_officer'
-          ? 'officer'
-          : 'all'
-    const officerStatus =
-      activeTab === 'active_officer'
-        ? 'active'
-        : activeTab === 'inactive_officer'
-          ? 'inactive'
-          : 'all'
-
-    Promise.all([
-      fetchAdminSummary(),
-      fetchAdminUsers({
-        user_type: userType,
-        officer_status: officerStatus,
-        department_id: departmentId || undefined,
-        jurisdiction_id: jurisdictionId || undefined,
-        search: search || undefined,
-        limit: PAGE_SIZE,
-        offset,
-      }),
-    ])
-      .then(([sumRes, listRes]) => {
-        if (!active) return
-        setSummary(sumRes)
-        setUsers(listRes.items)
-        setTotalUsersCount(listRes.total)
-        setPageError(null)
-      })
-      .catch((err) => {
-        if (!active) return
-        setPageError(err instanceof Error ? err.message : 'Failed to load user directory.')
-      })
-      .finally(() => {
-        if (active) setLoading(false)
-      })
-
+    const timer = window.setTimeout(() => {
+      void loadDirectory()
+    }, 0)
     return () => {
-      active = false
+      window.clearTimeout(timer)
     }
-  }, [authState, activeTab, departmentId, jurisdictionId, search, offset])
+  }, [authState, loadDirectory])
 
   const handleSignOut = async () => {
-    await signOutCitizenSession()
+    const res = await signOutCitizenSession()
+    if (!res.ok) {
+      setPageError(res.error?.message || 'Sign-out failed. Please retry before leaving.')
+      return
+    }
     if (typeof window !== 'undefined') {
       window.location.assign('/admin/login')
     }
@@ -260,6 +244,40 @@ export const AdminDashboardPage: React.FC = () => {
           >
             Go to Admin Login
           </a>
+        </div>
+      </div>
+    )
+  }
+
+  if (authState === 'authError') {
+    return (
+      <div className="min-h-screen bg-[var(--ls-canvas)] flex items-center justify-center p-6">
+        <div className="max-w-md w-full bg-[var(--ls-surface)] border border-amber-300 rounded-lg p-6 text-center space-y-4">
+          <h1 className="ls-serif text-xl font-bold text-[var(--ls-ink)]">
+            Unable to Verify Administrator Session
+          </h1>
+          <p className="text-sm text-[var(--ls-muted)]">
+            {authErrorMsg || 'A temporary server or network error interrupted verification.'}
+          </p>
+          <div className="flex justify-center gap-3">
+            <button
+              type="button"
+              onClick={() => {
+                setAuthState('checking')
+                setAuthErrorMsg(null)
+                setAuthRetryNonce((n) => n + 1)
+              }}
+              className="rounded-md bg-[var(--ls-brand-800)] px-4 py-2 text-sm font-semibold text-white hover:bg-[var(--ls-brand-700)]"
+            >
+              Retry
+            </button>
+            <a
+              href="/admin/login"
+              className="rounded-md border border-[var(--ls-border)] bg-white px-4 py-2 text-sm font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-brand-50)]"
+            >
+              Admin Login
+            </a>
+          </div>
         </div>
       </div>
     )
@@ -360,12 +378,12 @@ export const AdminDashboardPage: React.FC = () => {
           </div>
         )}
 
-        {pageError && (
+        {(pageError || optionsError) && (
           <div
             role="alert"
             className="rounded-md border border-red-300 bg-[#FDECEC] px-4 py-3 text-sm text-red-900"
           >
-            {pageError}
+            {pageError || optionsError}
           </div>
         )}
 

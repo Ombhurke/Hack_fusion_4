@@ -95,6 +95,11 @@ export const LocaleProvider: React.FC<LocaleProviderProps> = ({
 
   useEffect(() => {
     if (!googleLanguage) return
+    const pathname = typeof window !== 'undefined' ? window.location.pathname : ''
+    if (pathname.startsWith('/officer') || pathname.startsWith('/admin')) {
+      clearGoogleTranslation()
+      return
+    }
     let active = true
     void activateGoogleIndianTranslation(googleLanguage).then((ok) => {
       if (!active) return
@@ -147,6 +152,12 @@ export const LocaleProvider: React.FC<LocaleProviderProps> = ({
       setPreferenceError(null)
 
       if (isSupportedGoogleIndianLanguage(nextCode)) {
+        const pathname = typeof window !== 'undefined' ? window.location.pathname : ''
+        if (pathname.startsWith('/officer') || pathname.startsWith('/admin')) {
+          clearGoogleTranslation()
+          setGoogleTranslateUnavailable(true)
+          return
+        }
         writeLocalStorageSafe(GOOGLE_LANG_STORAGE_KEY, nextCode)
         setGoogleLanguage(nextCode)
         const ok = await activateGoogleIndianTranslation(nextCode)

@@ -2,7 +2,7 @@
 
 An agentic, multilingual grievance-redressal platform designed for the current HackFusion grievance problem statement. The system is intended to support citizen intake, evidence-backed case processing, policy-controlled actions, incident grouping, proactive SLA monitoring and human oversight.
 
-> **Project status: Planning and repository bootstrap.** Feature implementation has not started. Requirements, workflows, architecture and acceptance criteria must be reviewed and approved before implementation begins.
+> **Project status: Core Citizen, Officer, Supervisor, and Admin platform implemented across Phases A–G.** See [`docs/README.md`](docs/README.md) and [`docs/architecture/route-command-effect-recovery-map.md`](docs/architecture/route-command-effect-recovery-map.md) for active portals, FastAPI endpoints, LangGraph runtimes, migrations, and verification boundaries.
 
 ## Project principles
 
@@ -27,7 +27,7 @@ The backend is responsible for enforcing permissions, business rules and state t
 2. Clone it locally and copy this scaffold into the clone, or initialise Git in this directory and add the remote repository.
 3. Download the official files using `python scripts/setup/download_source_data.py` after reviewing the source-data notice.
 4. Review `AGENTS.md` before using an AI coding agent.
-5. Do not begin feature implementation until the planning stages and related acceptance criteria are approved.
+5. Review [`docs/README.md`](docs/README.md) and [`docs/architecture/route-command-effect-recovery-map.md`](docs/architecture/route-command-effect-recovery-map.md) for local backend/frontend startup and verification instructions.
 
 ## Source data
 
@@ -35,4 +35,4 @@ The supplied category master, grievance history and department directory are syn
 
 ## Development status
 
-The project is in the requirements and architecture planning phase. Technology choices in the eventual architecture baseline must be checked against current official documentation and recorded with their versions and rationale. Do not assume that a directory's existence means its implementation has been approved.
+All core citizen, officer, supervisor, and platform-admin portals are implemented across Phases A–G (`backend/app` FastAPI + LangGraph + PostgreSQL RLS + `frontend/src` React + Vite) alongside [`docs/architecture/route-command-effect-recovery-map.md`](docs/architecture/route-command-effect-recovery-map.md). Keep `AGENTS.md` and `docs/AGENTS.md` contracts intact when modifying services, RLS transactions, or AI guardrails.

@@ -15,6 +15,7 @@ from collections.abc import Iterable
 from typing import Any
 from uuid import UUID
 
+from app.features.department_ai.action_policy_and_execution import PHASE4_OPERATIONAL_TOOLS
 from app.features.department_ai.catalog import (
     CAPABILITY_CATALOG,
     PROVIDER_CATALOG,
@@ -291,6 +292,20 @@ def validate_tool_grants(
         seen.add(grant.tool_name)
 
         entry = TOOL_CATALOG[grant.tool_name]
+        if (
+            grant.permission_mode == "require_approval"
+            and grant.tool_name not in PHASE4_OPERATIONAL_TOOLS
+        ):
+            issues.append(
+                ValidationIssue(
+                    field=f"{field_prefix}.permission_mode",
+                    code="REQUIRE_APPROVAL_UNSUPPORTED_FOR_TOOL",
+                    message=(
+                        f"Tool '{grant.tool_name}' executes synchronously or read-only and does "
+                        "not support 'require_approval' human queue pausing."
+                    ),
+                )
+            )
         if grant.scope_patterns and not entry.supports_scope_patterns:
             issues.append(
                 ValidationIssue(

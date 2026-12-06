@@ -325,9 +325,7 @@ def invite_and_appoint_officer(
         try:
             err_json = resp.json()
             msg = (
-                err_json.get("msg")
-                or err_json.get("message")
-                or err_json.get("error_description")
+                err_json.get("msg") or err_json.get("message") or err_json.get("error_description")
             )
             if msg:
                 detail = str(msg)
@@ -347,7 +345,13 @@ def invite_and_appoint_officer(
             status_code=status.HTTP_502_BAD_GATEWAY,
             detail="Invitation succeeded but did not return a user ID.",
         )
-    invited_user_id = UUID(str(invited_id_raw))
+    try:
+        invited_user_id = UUID(str(invited_id_raw))
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail="Invitation returned an invalid non-UUID user ID.",
+        ) from exc
 
     with open_rls_transaction(actor.user_id, settings=settings) as conn:
         _require_active_platform_admin(conn, actor.user_id)
@@ -356,6 +360,21 @@ def invite_and_appoint_officer(
                 "SELECT app.admin_appoint_officer(%s, %s, %s);",
                 (invited_user_id, payload.source_department_id, payload.jurisdiction_code),
             ).fetchone()
+            assignment_id: UUID = row[0]
+            _record_admin_audit(
+                conn,
+                action="ADMIN_INVITE_AND_APPOINT_OFFICER",
+                target_table="app.staff_assignments",
+                target_id=str(assignment_id),
+                outcome="SUCCEEDED",
+                metadata={
+                    "admin_user_id": str(actor.user_id),
+                    "target_user_id": str(invited_user_id),
+                    "source_department_id": payload.source_department_id,
+                    "jurisdiction_code": payload.jurisdiction_code,
+                    "role": "officer",
+                },
+            )
         except errors.UniqueViolation as exc:
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT,
@@ -375,22 +394,17 @@ def invite_and_appoint_officer(
                     "Use Appoint Existing Officer with this user_id to complete setup."
                 ),
             ) from exc
-
-        assignment_id: UUID = row[0]
-        _record_admin_audit(
-            conn,
-            action="ADMIN_INVITE_AND_APPOINT_OFFICER",
-            target_table="app.staff_assignments",
-            target_id=str(assignment_id),
-            outcome="SUCCEEDED",
-            metadata={
-                "admin_user_id": str(actor.user_id),
-                "target_user_id": str(invited_user_id),
-                "source_department_id": payload.source_department_id,
-                "jurisdiction_code": payload.jurisdiction_code,
-                "role": "officer",
-            },
-        )
+        except HTTPException:
+            raise
+        except Exception as exc:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail=(
+                    f"Invitation succeeded for {normalized_email} (user_id={invited_user_id}), "
+                    "but local role/audit persistence failed cleanly and rolled back. "
+                    "Use Appoint Existing Officer with this user_id to complete setup."
+                ),
+            ) from exc
 
     return AdminOfficerActionResponse(
         assignment_id=assignment_id,

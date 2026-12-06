@@ -300,6 +300,64 @@ class DepartmentKnowledgeService:
     ) -> DepartmentKnowledgeSearchResult:
         """ACL-filtered semantic RAG retrieval over active indexed department knowledge."""
         clean_query = query.strip()
+        effective_top_k = max(1, top_k)
+
+        def _build_cache_key(
+            permitted_sources: list[DepartmentKnowledgeSourceRecord],
+        ) -> tuple[Any, ...]:
+            snapshot = tuple(
+                sorted(
+                    (
+                        str(s.id),
+                        int(s.version),
+                        s.content_sha256,
+                        s.embedding_version or "",
+                        s.ingestion_status,
+                    )
+                    for s in permitted_sources
+                )
+            )
+            return (
+                str(department_id),
+                scope_mode,
+                tuple(sorted(str(x) for x in (allowed_jurisdiction_ids or ()))),
+                self._embedder.model_name,
+                self._embedder.model_version,
+                self._content_hash(clean_query),
+                effective_top_k,
+                snapshot,
+            )
+
+        fast_sources_fn = getattr(self._repo, "list_permitted_indexed_sources_for_staff", None)
+        if callable(fast_sources_fn):
+            sources = fast_sources_fn(
+                actor_user_id,
+                target_department_id=department_id,
+                allowed_jurisdiction_ids=allowed_jurisdiction_ids,
+                scope_mode=scope_mode,
+            )
+            if not sources:
+                return DepartmentKnowledgeSearchResult(
+                    department_id=department_id,
+                    query=clean_query,
+                    retrieval_mode="no_indexed_sources",
+                    reliable=False,
+                    notice=(
+                        "No active indexed policy or procedure sources are available for your "
+                        "scope."
+                    ),
+                    citations=[],
+                )
+            cache_key = _build_cache_key(sources)
+            with self._cache_lock:
+                cached = self._query_cache.get(cache_key)
+                if cached is not None:
+                    permitted_ids = {s.id for s in sources}
+                    if all(c.source_id in permitted_ids for c in cached.citations):
+                        self._query_cache.move_to_end(cache_key)
+                        return cached.model_copy(update={"cache_hit": True})
+                    self._query_cache.pop(cache_key, None)
+
         sources, chunks = self._repo.list_permitted_indexed_chunks_for_staff(
             actor_user_id,
             target_department_id=department_id,
@@ -318,28 +376,7 @@ class DepartmentKnowledgeService:
                 citations=[],
             )
 
-        source_snapshot = tuple(
-            sorted(
-                (
-                    str(s.id),
-                    int(s.version),
-                    s.content_sha256,
-                    s.embedding_version or "",
-                    s.ingestion_status,
-                )
-                for s in sources
-            )
-        )
-        cache_key = (
-            str(department_id),
-            scope_mode,
-            tuple(sorted(str(x) for x in (allowed_jurisdiction_ids or ()))),
-            self._embedder.model_name,
-            self._embedder.model_version,
-            self._content_hash(clean_query),
-            top_k,
-            source_snapshot,
-        )
+        cache_key = _build_cache_key(sources)
         with self._cache_lock:
             cached = self._query_cache.get(cache_key)
             if cached is not None:
@@ -419,7 +456,7 @@ class DepartmentKnowledgeService:
                 continue
             seen_src.add(item.source_id)
             deduped.append(item)
-            if len(deduped) >= top_k:
+            if len(deduped) >= effective_top_k:
                 break
 
         reliable = len(deduped) > 0

@@ -692,29 +692,67 @@ class _Phase4ApprovalRepoMixin:
                             """,
                             (json.dumps(exec_res), str(approval_id)),
                         )
-                        if row[11] is not None:
-                            conn.execute(
+                        has_remaining_steps = False
+                        if row[12] is not None:
+                            rem_row = conn.execute(
                                 """
-                                UPDATE app.department_ai_work_items
-                                SET status = 'COMPLETED',
-                                    result_summary = %s,
-                                    completed_at = now()
+                                SELECT COALESCE(
+                                    (checkpoint_state->>'has_remaining_steps')::boolean,
+                                    false
+                                )
+                                FROM app.department_ai_runs
                                 WHERE id = %s
-                                  AND NOT EXISTS (
-                                      SELECT 1 FROM app.ai_action_approvals other
-                                      WHERE other.work_item_id = %s
-                                        AND other.id <> %s
-                                        AND other.status IN ('PENDING', 'APPROVED')
-                                  )
                                 """,
-                                (
-                                    f"Approved & executed: {action_type}",
-                                    str(row[11]),
-                                    str(row[11]),
-                                    str(approval_id),
-                                ),
-                            )
-                        if row[10] is not None:
+                                (str(row[12]),),
+                            ).fetchone()
+                            has_remaining_steps = bool(rem_row and rem_row[0])
+                        if row[11] is not None:
+                            if has_remaining_steps:
+                                conn.execute(
+                                    """
+                                    UPDATE app.department_ai_work_items
+                                    SET status = 'QUEUED_FOR_EMPLOYEE',
+                                        result_summary = %s,
+                                        completed_at = NULL
+                                    WHERE id = %s
+                                      AND NOT EXISTS (
+                                          SELECT 1 FROM app.ai_action_approvals other
+                                          WHERE other.work_item_id = %s
+                                            AND other.id <> %s
+                                            AND other.status IN ('PENDING', 'APPROVED')
+                                      )
+                                    """,
+                                    (
+                                        f"Approved & executed: {action_type}; "
+                                        "remaining steps queued.",
+                                        str(row[11]),
+                                        str(row[11]),
+                                        str(approval_id),
+                                    ),
+                                )
+                            else:
+                                conn.execute(
+                                    """
+                                    UPDATE app.department_ai_work_items
+                                    SET status = 'COMPLETED',
+                                        result_summary = %s,
+                                        completed_at = now()
+                                    WHERE id = %s
+                                      AND NOT EXISTS (
+                                          SELECT 1 FROM app.ai_action_approvals other
+                                          WHERE other.work_item_id = %s
+                                            AND other.id <> %s
+                                            AND other.status IN ('PENDING', 'APPROVED')
+                                      )
+                                    """,
+                                    (
+                                        f"Approved & executed: {action_type}",
+                                        str(row[11]),
+                                        str(row[11]),
+                                        str(approval_id),
+                                    ),
+                                )
+                        if row[10] is not None and not has_remaining_steps:
                             conn.execute(
                                 """
                                 UPDATE app.ai_task_assignments

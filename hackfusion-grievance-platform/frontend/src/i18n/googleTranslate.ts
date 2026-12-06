@@ -191,13 +191,22 @@ export function loadGoogleWebsiteTranslator(): Promise<boolean> {
   loadPromise = new Promise<boolean>((resolve) => {
     ensureHiddenMount()
 
-    const timeoutId = window.setTimeout(() => {
+    const cleanupOnFailure = () => {
+      loadPromise = null
+      const stale = document.getElementById(SCRIPT_ID)
+      stale?.remove()
       resolve(false)
-    }, 5000)
+    }
+
+    const timeoutId = window.setTimeout(cleanupOnFailure, 5000)
 
     window.__loksunoGoogleTranslateInit = () => {
       window.clearTimeout(timeoutId)
-      resolve(initTranslateElement())
+      const ok = initTranslateElement()
+      if (!ok) {
+        loadPromise = null
+      }
+      resolve(ok)
     }
 
     const existingScript = document.getElementById(SCRIPT_ID)
@@ -210,7 +219,7 @@ export function loadGoogleWebsiteTranslator(): Promise<boolean> {
     script.defer = true
     script.onerror = () => {
       window.clearTimeout(timeoutId)
-      resolve(false)
+      cleanupOnFailure()
     }
     document.head.appendChild(script)
   })

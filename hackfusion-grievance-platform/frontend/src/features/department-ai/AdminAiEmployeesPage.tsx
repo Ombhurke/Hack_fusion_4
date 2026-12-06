@@ -436,7 +436,11 @@ export function AdminAiEmployeesPage() {
   }
 
   const handleSignOut = async () => {
-    await signOutCitizenSession()
+    const res = await signOutCitizenSession()
+    if (!res.ok) {
+      setErrorMessage(res.error?.message || 'Sign-out failed. Please retry before leaving.')
+      return
+    }
     navigateSpa('/admin/login')
   }
 
@@ -483,6 +487,7 @@ export function AdminAiEmployeesPage() {
       breadcrumb="LOKSUNO / ADMINISTRATOR / AI EMPLOYEES"
       title="Department AI Employees"
       subtitle="Configure per-department AI employee identity, jurisdiction scope, tool grants, and immutable published revisions."
+      showLanguageAndA11y={false}
       navItems={[
         {
           id: 'admin_users',

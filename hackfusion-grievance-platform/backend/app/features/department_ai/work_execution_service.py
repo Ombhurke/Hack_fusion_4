@@ -151,6 +151,7 @@ class DepartmentWorkExecutionService:
         objective_override: str | None = None,
         assignment_id: UUID | None = None,
         is_system_worker: bool = False,
+        resume_from_checkpoint: bool = False,
     ) -> DepartmentWorkExecutionRecord:
         resolved_key = idempotency_key.strip() if idempotency_key else f"exec:{work_item_id}:v1"
         claim = self._repo.claim_work_item_execution(
@@ -168,7 +169,7 @@ class DepartmentWorkExecutionService:
             claim=claim,
             objective_override=objective_override,
             assignment_id=assignment_id,
-            resume_from_checkpoint=False,
+            resume_from_checkpoint=resume_from_checkpoint,
             is_system_worker=is_system_worker,
         )
 
@@ -335,8 +336,9 @@ class DepartmentWorkExecutionService:
             new_msgs = list(state["messages"])
             receipts = list(state["tool_receipts"])
             seen_ids = {r["call_id"] for r in receipts}
+            pending_calls = list(state["pending_tool_calls"])
 
-            for tc in state["pending_tool_calls"]:
+            for idx, tc in enumerate(pending_calls):
                 active_ok, block_detail = _check_execution_active()
                 if not active_ok:
                     return {
@@ -588,14 +590,21 @@ class DepartmentWorkExecutionService:
                             )
                         )
                     )
+                    remaining_calls = pending_calls[idx + 1 :]
+                    pause_suffix = (
+                        f" {len(remaining_calls)} queued tool step(s) retained for resume."
+                        if remaining_calls
+                        else ""
+                    )
                     return {
                         "elapsed_active_ms": _elapsed_ms(),
                         "tool_calls_used": used,
                         "messages": new_msgs,
                         "tool_receipts": receipts,
-                        "pending_tool_calls": [],
+                        "pending_tool_calls": remaining_calls,
                         "result_summary": (
                             f"Paused awaiting human supervisor approval ({approval.action_type})."
+                            f"{pause_suffix}"
                         ),
                         "run_status": "waiting_for_approval",
                     }
@@ -704,11 +713,22 @@ class DepartmentWorkExecutionService:
             "configurable": {"thread_id": f"work:{claim.work_item.work_item.id}:{run_id}"},
             "recursion_limit": max(8, (max_steps + 2) * 2),
         }
+        if resume_from_checkpoint:
+            snap = graph.get_state(graph_cfg)
+            snap_vals = dict(getattr(snap, "values", None) or {})
+            has_pending = bool(snap_vals.get("pending_tool_calls"))
+            if snap_vals:
+                graph.update_state(
+                    graph_cfg,
+                    {"run_status": "running", "error_code": None, "error_detail": None},
+                    as_node="call_model" if has_pending else "execute_tools",
+                )
         final_state = graph.invoke(init_state, config=graph_cfg)
         final_status = final_state["run_status"]
         if final_status == "running":
             final_status = "failed"
 
+        remaining_pending = list(final_state.get("pending_tool_calls") or [])
         return self._repo.finish_work_item_execution(
             actor.user_id,
             work_item_id=claim.work_item.work_item.id,
@@ -728,6 +748,9 @@ class DepartmentWorkExecutionService:
                 "pinned_revision_id": str(claim.published_revision_id),
                 "pinned_revision_number": claim.published_revision_number,
                 "tokens_used": int(final_state.get("tokens_used", 0)),
+                "has_remaining_steps": bool(remaining_pending),
+                "remaining_tool_call_count": len(remaining_pending),
+                "pending_tool_calls": remaining_pending,
                 "status": final_status,
             },
             is_system_worker=is_system_worker,

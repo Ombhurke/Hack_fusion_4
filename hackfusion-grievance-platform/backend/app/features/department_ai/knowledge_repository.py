@@ -135,6 +135,21 @@ class PostgresKnowledgeRepository:
         LEFT JOIN app.jurisdictions j ON j.id = s.jurisdiction_id
     """
 
+    _SOURCE_METADATA_SELECT = """
+        SELECT s.id, s.department_id, d.source_department_id, d.department_name, s.jurisdiction_id,
+            j.name,
+               s.source_key, s.title, s.source_type, ''::text AS content_body, s.content_sha256,
+               s.version, s.effective_from, s.effective_to, s.retention_until,
+               s.access_classification, s.cross_department_readable, s.ingestion_status,
+               s.embedding_model, s.embedding_version, s.embedding_dimensions,
+               0::bigint AS chunk_count,
+               s.is_active, s.revoked_at, s.deleted_at, s.last_indexed_at,
+               s.last_error_code, s.last_error_detail, s.created_at, s.updated_at
+        FROM app.department_knowledge_sources s
+        JOIN app.departments d ON d.id = s.department_id
+        LEFT JOIN app.jurisdictions j ON j.id = s.jurisdiction_id
+    """
+
     def _row_to_source(self, r: tuple[Any, ...]) -> DepartmentKnowledgeSourceRecord:
         return DepartmentKnowledgeSourceRecord(
             id=r[0],
@@ -545,6 +560,44 @@ class PostgresKnowledgeRepository:
             )
             return int(res.rowcount or 0)
 
+    def list_permitted_indexed_sources_for_staff(
+        self,
+        actor_user_id: UUID,
+        *,
+        target_department_id: UUID,
+        allowed_jurisdiction_ids: tuple[UUID, ...] | None = None,
+        scope_mode: str = "department_all",
+    ) -> list[DepartmentKnowledgeSourceRecord]:
+        now_ts = datetime.now(UTC)
+        with open_rls_transaction(actor_user_id, self._settings) as conn:
+            rows = conn.execute(
+                self._SOURCE_METADATA_SELECT
+                + """
+                WHERE s.is_active = true
+                  AND s.deleted_at IS NULL
+                  AND s.revoked_at IS NULL
+                  AND s.ingestion_status = 'indexed'
+                  AND (s.effective_from IS NULL OR s.effective_from <= %s)
+                  AND (s.effective_to IS NULL OR s.effective_to >= %s)
+                  AND (s.retention_until IS NULL OR s.retention_until > %s)
+                  AND (
+                      s.department_id = %s
+                      OR s.cross_department_readable = true
+                      OR s.access_classification = 'public_policy'
+                  )
+                """,
+                (now_ts, now_ts, now_ts, str(target_department_id)),
+            ).fetchall()
+            sources = [self._row_to_source(r) for r in rows]
+            if scope_mode == "selected_jurisdictions" and allowed_jurisdiction_ids is not None:
+                allowed_set = set(allowed_jurisdiction_ids)
+                sources = [
+                    s
+                    for s in sources
+                    if s.jurisdiction_id is None or s.jurisdiction_id in allowed_set
+                ]
+            return sources
+
     def list_permitted_indexed_chunks_for_staff(
         self,
         actor_user_id: UUID,
@@ -556,7 +609,7 @@ class PostgresKnowledgeRepository:
         now_ts = datetime.now(UTC)
         with open_rls_transaction(actor_user_id, self._settings) as conn:
             rows = conn.execute(
-                self._SOURCE_SELECT
+                self._SOURCE_METADATA_SELECT
                 + """
                 WHERE s.is_active = true
                   AND s.deleted_at IS NULL

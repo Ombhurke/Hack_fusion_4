@@ -203,10 +203,18 @@ export const OfficerCaseWorkspace: React.FC<OfficerCaseWorkspaceProps> = ({
               {formatDateTime(item.created_at)}
             </span>
           </div>
-          <h2 translate="no" className="notranslate mt-1.5 text-base font-bold text-[var(--ls-ink)]">
+          <h2
+            translate="no"
+            data-private-content="true"
+            className="notranslate mt-1.5 text-base font-bold text-[var(--ls-ink)]"
+          >
             {item.title}
           </h2>
-          <p translate="no" className="notranslate mt-1 text-xs text-[var(--ls-muted)]">
+          <p
+            translate="no"
+            data-private-content="true"
+            className="notranslate mt-1 text-xs text-[var(--ls-muted)]"
+          >
             {item.public_summary}
           </p>
         </div>

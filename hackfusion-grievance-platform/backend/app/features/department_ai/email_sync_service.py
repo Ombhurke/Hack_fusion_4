@@ -246,9 +246,15 @@ class _EmailSyncMixin:
                 last_err_msg = str(exc)
                 continue
 
-            item, inserted = self._ingest_single_message(
-                mailbox=mailbox, access_token=access_token, detail=detail
-            )
+            try:
+                item, inserted = self._ingest_single_message(
+                    mailbox=mailbox, access_token=access_token, detail=detail
+                )
+            except Exception as exc:
+                ingest_failed_count += 1
+                last_err_msg = f"Failed to ingest message {mid}: {exc}"
+                continue
+
             if not inserted:
                 deduplicated_count += 1
             elif item.is_auto_reply:
@@ -260,17 +266,26 @@ class _EmailSyncMixin:
                 staged_count += 1
 
         failed_count = fetch_failed_count + ingest_failed_count
-        if fetch_failed_count == 0 and not history_truncated:
+        can_advance_cursor = fetch_failed_count == 0 and (
+            not history_truncated or (cursor_reset_triggered and bool(new_history_id))
+        )
+        if can_advance_cursor:
+            sync_note: str | None = None
+            if ingest_failed_count > 0:
+                sync_note = (
+                    f"{ingest_failed_count} staged message(s) require AI or attachment retry."
+                )
+            elif history_truncated:
+                sync_note = (
+                    "Initial/reset backfill hit configured batch cap; cursor anchored at latest "
+                    "checkpoint for incremental sync."
+                )
             updated_mb = self._repo.update_mailbox_watch_and_cursor(
                 mailbox_connection_id=mailbox.id,
                 history_id=new_history_id,
                 status_override="connected",
-                clear_error=(ingest_failed_count == 0),
-                last_sync_error=(
-                    f"{ingest_failed_count} staged message(s) require AI or attachment retry."
-                    if ingest_failed_count > 0
-                    else None
-                ),
+                clear_error=(sync_note is None),
+                last_sync_error=sync_note,
             )
         else:
             partial_reason = last_err_msg or (
@@ -543,6 +558,23 @@ class _EmailSyncMixin:
                 "AWAITING_CLAIM" if item.identity_status == "CLAIM_TOKEN_ISSUED" else "TRIAGED"
             )
             next_ident = item.identity_status
+
+        has_attachment_failure = any(
+            att.validation_status in {"FAILED_FETCH", "FAILED_UPLOAD"} for att in item.attachments
+        )
+        if has_attachment_failure:
+            next_status = "FAILED_ATTACHMENT"
+            return self._repo.update_intake_triage_result_system(
+                intake_item_id=item.id,
+                safe_summary=safe_summary,
+                privacy_risk=privacy_risk,
+                is_complaint=True,
+                processing_status=next_status,
+                identity_status=next_ident,
+                classification_preview=preview,
+                error_code="ATTACHMENT_INGEST_FAILED",
+                error_detail="One or more email attachments failed fetch or storage upload.",
+            )
 
         return self._repo.update_intake_triage_result_system(
             intake_item_id=item.id,
