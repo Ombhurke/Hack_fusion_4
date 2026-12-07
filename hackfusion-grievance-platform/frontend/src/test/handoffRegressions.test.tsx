@@ -17,6 +17,7 @@ import {
 } from '../services/authService'
 import { LokSunoApiError } from '../services/loksunoApi'
 import * as loksunoApi from '../services/loksunoApi'
+import { SupervisorDisputesPanel } from '../features/supervisor-review'
 import type { CitizenProfile, GrievanceDetail, ResolutionFeedbackOverviewResponse } from '../types/citizen'
 
 function makeMockAuthClient(overrides: Partial<MinimalAuthClient> = {}): MinimalAuthClient {
@@ -305,7 +306,7 @@ describe('LokSuno Handoff Regressions (U/O/A)', () => {
       </LocaleProvider>,
     )
 
-    fireEvent.click(screen.getByRole('button', { name: /Check Resolution with AI/i }))
+    fireEvent.click(screen.getByRole('button', { name: /Compare Resolution Checklist/i }))
     expect(await screen.findByText(/AI verification endpoint temporarily overloaded/i)).toBeInTheDocument()
 
     const retryBtn = screen.getByRole('button', { name: /Retry Verification/i })
@@ -320,6 +321,7 @@ describe('LokSuno Handoff Regressions (U/O/A)', () => {
     )
     expect(secondCallArg.resolution_evidence_attached).toBe(true)
     expect(await screen.findByText(/Non-binding deterministic check/i)).toBeInTheDocument()
+    expect(screen.queryByText(/65%/i)).not.toBeInTheDocument()
   })
 
   it('U06 & U07: retains session + shows error when signOut fails and fences delayed profile responses across account switch', async () => {
@@ -455,6 +457,42 @@ describe('LokSuno Handoff Regressions (U/O/A)', () => {
     expect(items).toHaveLength(1)
     expect(items[0].idempotencyKey).toBe('draft-valid')
     expect(items[0].title).toBe('Valid Encrypted Draft')
+    expect(await storageAfterReload.countUnreadableItems?.('officer-1')).toBe(1)
+
+    // Corrupt/unreadable drafts can still be deleted explicitly without decrypting
+    await storageAfterReload.deleteItem('officer-1', 'draft-corrupt')
+    expect(await storageAfterReload.countUnreadableItems?.('officer-1')).toBe(0)
+
+    // Keystore load/save errors fail closed rather than generating silent replacement keys
+    const failingLoadStore: FieldCaptureKeyStore = {
+      loadKey: async () => {
+        throw new Error('IndexedDB key store locked')
+      },
+      saveKey: async () => undefined,
+    }
+    const cryptoFailLoad = createWebCryptoProvider(failingLoadStore)
+    await expect(cryptoFailLoad.encryptJson({ a: 1 }, 'officer-err')).rejects.toThrow(
+      /IndexedDB key store locked/i,
+    )
+
+    // Concurrent first encrypt calls share single key generation
+    const genSpy = vi.spyOn(globalThis.crypto.subtle, 'generateKey')
+    const concurrentStoreMap = new Map<string, CryptoKey>()
+    const slowStore: FieldCaptureKeyStore = {
+      loadKey: async (k) => {
+        await Promise.resolve()
+        return concurrentStoreMap.get(k) ?? null
+      },
+      saveKey: async (k, v) => {
+        concurrentStoreMap.set(k, v)
+      },
+    }
+    const cryptoConcurrent = createWebCryptoProvider(slowStore)
+    await Promise.all([
+      cryptoConcurrent.encryptJson({ n: 1 }, 'officer-concurrent'),
+      cryptoConcurrent.encryptJson({ n: 2 }, 'officer-concurrent'),
+    ])
+    expect(genSpy).toHaveBeenCalledTimes(1)
   })
 
   it('A01: distinguishes 503 retryable session check failure from 403 and keeps authorized state when options fail', async () => {
@@ -523,5 +561,88 @@ describe('LokSuno Handoff Regressions (U/O/A)', () => {
       expect(clearSpy).toHaveBeenCalled()
     })
     expect(activateSpy).not.toHaveBeenCalled()
+  })
+
+  it('U05: SupervisorDisputesPanel fetches disputes and adjudicates ACCEPT_REOPEN via backend endpoints', async () => {
+    setAuthClientForTests(
+      makeMockAuthClient({
+        getSession: vi.fn().mockResolvedValue({
+          data: { session: { access_token: 'sup-tok', user: { id: 'sup-1', email: 'sup@gov.in' } } },
+          error: null,
+        }),
+      }),
+    )
+
+    const fetchSpy = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            filter_mode: 'pending',
+            total: 1,
+            items: [
+              {
+                dispute_id: 'disp-1',
+                grievance_id: 'g-1',
+                tracking_ref: 'LS-2026-DISP9',
+                title: 'Leak continues near ward 4',
+                grievance_status: 'RESOLVED',
+                grievance_status_at_dispute: 'RESOLVED',
+                dispute_reason: 'WORK_NOT_DONE',
+                supporting_explanation: 'Water still pooling at gate.',
+                review_status: 'PENDING',
+                department_id: 'dept-water',
+                department_name: 'Water Supply',
+                taluka_name: 'Nanded',
+                review_decision_note: null,
+                related_status_history_id: null,
+                reviewed_at: null,
+                created_at: '2026-12-06T09:00:00Z',
+              },
+            ],
+          }),
+          { status: 200 },
+        ),
+      )
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            dispute_id: 'disp-1',
+            grievance_id: 'g-1',
+            tracking_ref: 'LS-2026-DISP9',
+            decision: 'ACCEPT_REOPEN',
+            review_status: 'ACCEPTED_REOPENED',
+            from_status: 'RESOLVED',
+            to_status: 'REOPENED',
+            status_label: 'Reopened',
+            status_history_id: 'hist-9',
+            reviewed_at: '2026-12-06T10:00:00Z',
+            updated_at: '2026-12-06T10:00:00Z',
+          }),
+          { status: 200 },
+        ),
+      )
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ filter_mode: 'pending', total: 0, items: [] }), {
+          status: 200,
+        }),
+      )
+
+    render(
+      <LocaleProvider isAuthenticated>
+        <SupervisorDisputesPanel />
+      </LocaleProvider>,
+    )
+
+    expect(await screen.findByText('Leak continues near ward 4')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: /Adjudicate dispute/i }))
+    fireEvent.change(screen.getByLabelText(/Decision rationale/i), {
+      target: { value: 'Verified recurring leakage during field call.' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: /Accept & reopen grievance/i }))
+
+    expect(await screen.findByRole('status')).toHaveTextContent(/LS-2026-DISP9/)
+    expect(String(fetchSpy.mock.calls[0][0])).toContain('/api/v1/supervisor/disputes')
+    expect(String(fetchSpy.mock.calls[1][0])).toContain('/api/v1/supervisor/disputes/disp-1/decision')
   })
 })

@@ -1,5 +1,7 @@
 export type SupervisorDecisionKind = 'APPROVE_RESOLUTION' | 'RETURN_TO_OFFICER' | 'CLOSE_CASE'
 export type ReviewQueueFilterMode = 'pending_review' | 'reopened' | 'escalated' | 'all'
+export type SupervisorDisputeDecisionKind = 'ACCEPT_REOPEN' | 'REJECT'
+export type DisputeQueueFilterMode = 'pending' | 'reviewed' | 'all'
 
 export interface SupervisorReviewQueueItem {
   id: string
@@ -33,5 +35,44 @@ export interface SupervisorDecisionResponse {
   status_history_id: string
   resolved_at: string | null
   closed_at: string | null
+  updated_at: string
+}
+
+export interface SupervisorDisputeQueueItem {
+  dispute_id: string
+  grievance_id: string
+  tracking_ref: string
+  title: string
+  grievance_status: string
+  grievance_status_at_dispute: string
+  dispute_reason: string
+  supporting_explanation: string | null
+  review_status: string
+  department_id: string | null
+  department_name: string | null
+  taluka_name: string | null
+  review_decision_note: string | null
+  related_status_history_id: string | null
+  reviewed_at: string | null
+  created_at: string
+}
+
+export interface SupervisorDisputeQueueResponse {
+  filter_mode: DisputeQueueFilterMode
+  total: number
+  items: SupervisorDisputeQueueItem[]
+}
+
+export interface SupervisorDisputeDecisionResponse {
+  dispute_id: string
+  grievance_id: string
+  tracking_ref: string
+  decision: SupervisorDisputeDecisionKind
+  review_status: string
+  from_status: string
+  to_status: string
+  status_label: string
+  status_history_id: string | null
+  reviewed_at: string
   updated_at: string
 }

@@ -48,6 +48,14 @@ _SECRET_LEAK_RE = re.compile(
 )
 _MIN_RELIABLE_SIMILARITY = 0.22
 _MAX_CACHE_ENTRIES = 256
+_SHARED_CACHE_LOCK = Lock()
+_SHARED_QUERY_CACHE: OrderedDict[tuple[Any, ...], DepartmentKnowledgeSearchResult] = OrderedDict()
+
+
+def clear_knowledge_query_cache_for_tests() -> None:
+    """Clear process-wide RAG query cache (test isolation helper)."""
+    with _SHARED_CACHE_LOCK:
+        _SHARED_QUERY_CACHE.clear()
 
 
 class DepartmentKnowledgeService:
@@ -62,10 +70,8 @@ class DepartmentKnowledgeService:
         self._repo = repo
         self._embedder = embedder
         self._settings = settings or get_settings()
-        self._cache_lock = Lock()
-        self._query_cache: OrderedDict[tuple[Any, ...], DepartmentKnowledgeSearchResult] = (
-            OrderedDict()
-        )
+        self._cache_lock = _SHARED_CACHE_LOCK
+        self._query_cache = _SHARED_QUERY_CACHE
 
     def _invalidate_cache(self, department_id: UUID | None = None) -> None:
         with self._cache_lock:

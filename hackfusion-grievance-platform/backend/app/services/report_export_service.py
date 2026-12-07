@@ -124,6 +124,8 @@ class StoredExportArtifact:
     expires_at: datetime
     storage_object_key: str | None = None
     is_cross_department: bool = False
+    filter_department_id: uuid.UUID | None = None
+    filter_jurisdiction_id: uuid.UUID | None = None
 
 
 _EXPORT_STORE: dict[uuid.UUID, StoredExportArtifact] = {}
@@ -168,8 +170,12 @@ def _persist_export_job_if_available(
                         id, owner_user_id, report_id, export_format, data_source,
                         row_count, sha256, p1_audit_event_id, correlation_id,
                         created_at, expires_at, filename, mime_type, byte_size,
-                        selected_fields, storage_object_key
-                    ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                        selected_fields, storage_object_key, is_cross_department,
+                        filter_department_id, filter_jurisdiction_id
+                    ) VALUES (
+                        %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,
+                        %s, %s, %s
+                    )
                     """,
                     (
                         artifact.export_id,
@@ -188,6 +194,9 @@ def _persist_export_job_if_available(
                         len(artifact.content),
                         artifact.selected_fields,
                         artifact.storage_object_key,
+                        artifact.is_cross_department,
+                        artifact.filter_department_id,
+                        artifact.filter_jurisdiction_id,
                     ),
                 )
                 cur.execute("RELEASE SAVEPOINT p7_export_job_sp;")
@@ -332,12 +341,10 @@ def render_pdf_bytes(
     headers: list[str],
     rows: list[list[Any]],
 ) -> bytes:
-    """Render an authorised tabular PDF report with Unicode fonts and wrapped table cells."""
+    """Render an authorised tabular PDF report with mandatory Unicode fonts & shaping."""
     pdf = FPDF(orientation="L", unit="mm", format="A4")
     pdf.set_auto_page_break(auto=True, margin=12)
 
-    body_font = "Helvetica"
-    unicode_ready = False
     try:
         fonts = resolve_receipt_fonts()
         pdf.add_font("LokSunoBody", "", str(fonts.latin_regular))
@@ -346,31 +353,22 @@ def render_pdf_bytes(
             pdf.add_font("NotoDeva", "", str(fonts.devanagari_regular))
             pdf.add_font("NotoDeva", "B", str(fonts.devanagari_bold))
             pdf.set_fallback_fonts(["NotoDeva"])
+        pdf.set_text_shaping(use_shaping_engine=True)
         body_font = "LokSunoBody"
-        unicode_ready = True
-    except Exception:
-        body_font = "Helvetica"
-
-    if unicode_ready:
-        try:
-            pdf.set_text_shaping(use_shaping_engine=True)
-        except Exception:
-            pass
-
-    def _pdf_cell_str(raw: Any) -> str:
-        safe = _safe_pdf_text(raw)
-        if unicode_ready:
-            return safe
-        return "".join(ch if ch in {"\n", "\t"} or 32 <= ord(ch) <= 126 else "?" for ch in safe)
+    except Exception as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="PDF export unavailable: Unicode font loading or text shaping failed.",
+        ) from exc
 
     pdf.add_page()
     pdf.set_font(body_font, style="B", size=13)
-    pdf.cell(0, 8, _pdf_cell_str(f"LokSuno Authorised Report: {report_id}"), ln=True)
+    pdf.cell(0, 8, _safe_pdf_text(f"LokSuno Authorised Report: {report_id}"), ln=True)
     pdf.set_font(body_font, size=9)
     pdf.cell(
         0,
         6,
-        _pdf_cell_str(f"Data Source: {data_source} | Generated: {datetime.now(UTC).isoformat()}"),
+        _safe_pdf_text(f"Data Source: {data_source} | Generated: {datetime.now(UTC).isoformat()}"),
         ln=True,
     )
     pdf.ln(3)
@@ -386,11 +384,11 @@ def render_pdf_bytes(
     ) as table:
         header_row = table.row()
         for h in headers:
-            header_row.cell(_pdf_cell_str(h))
+            header_row.cell(_safe_pdf_text(h))
         for row in rows:
             data_row = table.row()
             for cell in row:
-                data_row.cell(_pdf_cell_str(cell))
+                data_row.cell(_safe_pdf_text(cell))
 
     return bytes(pdf.output())
 
@@ -741,10 +739,49 @@ def create_authorised_export(
         expires_at=expires_at,
         storage_object_key=stored_key,
         is_cross_department=is_cross_department,
+        filter_department_id=req.filters.department_id,
+        filter_jurisdiction_id=req.filters.jurisdiction_id,
     )
     _persist_export_job_if_available(actor.user_id, artifact, settings)
     _EXPORT_STORE[export_id] = artifact
     return _artifact_to_metadata(artifact)
+
+
+def _authorize_artifact_scope(
+    scopes: list[Any],
+    *,
+    is_cross_department: bool,
+    filter_department_id: uuid.UUID | None,
+    filter_jurisdiction_id: uuid.UUID | None,
+) -> None:
+    is_supervisor = any(s.role in {"supervisor", "admin"} for s in scopes)
+    if is_cross_department and not is_supervisor:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Cross-department export access requires active supervisor authorization.",
+        )
+    if filter_department_id is not None and not any(
+        s.role == "admin" or s.department_id == filter_department_id for s in scopes
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Your current department assignment does not authorize this export artifact.",
+        )
+    if filter_jurisdiction_id is not None and not any(
+        s.role == "admin"
+        or (
+            (filter_department_id is None or s.department_id == filter_department_id)
+            and (
+                getattr(s, "jurisdiction_id", None) is None
+                or getattr(s, "jurisdiction_id", None) == filter_jurisdiction_id
+            )
+        )
+        for s in scopes
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Your current jurisdiction assignment does not authorize this export artifact.",
+        )
 
 
 def _get_owned_artifact(
@@ -764,7 +801,6 @@ def _get_owned_artifact(
     # Re-verify active O1/O2 staff scope on every metadata/download request
     with open_rls_transaction(actor.user_id, settings) as conn:
         scopes = _load_active_staff_scope(conn, actor.user_id)
-    is_supervisor = any(s.role in {"supervisor", "admin"} for s in scopes)
 
     artifact = _EXPORT_STORE.get(export_id)
     if artifact is None:
@@ -775,7 +811,8 @@ def _get_owned_artifact(
                     SELECT owner_user_id, report_id, export_format, data_source,
                            row_count, sha256, p1_audit_event_id, correlation_id,
                            created_at, expires_at, filename, mime_type,
-                           selected_fields, storage_object_key
+                           selected_fields, storage_object_key, is_cross_department,
+                           filter_department_id, filter_jurisdiction_id
                     FROM app.report_export_jobs
                     WHERE id = %s
                     LIMIT 1
@@ -791,6 +828,17 @@ def _get_owned_artifact(
                     status_code=status.HTTP_403_FORBIDDEN,
                     detail="You are not authorised to access this export artifact.",
                 )
+            restored_cross = (
+                bool(row[14]) if len(row) >= 17 else bool(row[1] in _CROSS_DEPARTMENT_REPORTS)
+            )
+            restored_dept_id = row[15] if len(row) >= 17 else None
+            restored_jur_id = row[16] if len(row) >= 17 else None
+            _authorize_artifact_scope(
+                scopes,
+                is_cross_department=restored_cross,
+                filter_department_id=restored_dept_id,
+                filter_jurisdiction_id=restored_jur_id,
+            )
             if row[9] <= datetime.now(UTC):
                 raise HTTPException(
                     status_code=status.HTTP_410_GONE,
@@ -830,6 +878,9 @@ def _get_owned_artifact(
                 created_at=row[8],
                 expires_at=row[9],
                 storage_object_key=str(obj_key),
+                is_cross_department=restored_cross,
+                filter_department_id=restored_dept_id,
+                filter_jurisdiction_id=restored_jur_id,
             )
 
     if artifact is None:
@@ -844,11 +895,12 @@ def _get_owned_artifact(
             detail="You are not authorised to access this export artifact.",
         )
 
-    if artifact.is_cross_department and not is_supervisor:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Cross-department export access requires active supervisor authorization.",
-        )
+    _authorize_artifact_scope(
+        scopes,
+        is_cross_department=artifact.is_cross_department,
+        filter_department_id=artifact.filter_department_id,
+        filter_jurisdiction_id=artifact.filter_jurisdiction_id,
+    )
 
     if artifact.expires_at <= datetime.now(UTC):
         _EXPORT_STORE.pop(export_id, None)

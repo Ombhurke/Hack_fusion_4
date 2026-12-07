@@ -43,3 +43,4 @@ class HistoricalStateReconstruction(BaseModel):
     department_id: uuid.UUID | None = None
     events_replayed: int
     last_event_applied: str | None = None
+    storage_mode: Literal["persisted", "degraded", "in_memory", "migration_pending"] = "persisted"

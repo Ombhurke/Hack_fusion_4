@@ -48,8 +48,12 @@ BEGIN
         GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE app.department_routing_overrides TO loksuno_service_worker;
         GRANT SELECT, INSERT, UPDATE ON TABLE app.department_agents TO loksuno_service_worker;
         GRANT SELECT, INSERT ON TABLE app.department_agent_revisions TO loksuno_service_worker;
-        GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE app.department_jurisdiction_scopes TO loksuno_service_worker;
-        GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE app.agent_capability_flags TO loksuno_service_worker;
+        IF to_regclass('app.department_jurisdictions') IS NOT NULL THEN
+            GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE app.department_jurisdictions TO loksuno_service_worker;
+        END IF;
+        IF to_regclass('app.agent_capability_flags') IS NOT NULL THEN
+            GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE app.agent_capability_flags TO loksuno_service_worker;
+        END IF;
         GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE app.agent_tool_grants TO loksuno_service_worker;
         GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE app.agent_connector_bindings TO loksuno_service_worker;
         GRANT SELECT, UPDATE ON TABLE app.grievances TO loksuno_service_worker;

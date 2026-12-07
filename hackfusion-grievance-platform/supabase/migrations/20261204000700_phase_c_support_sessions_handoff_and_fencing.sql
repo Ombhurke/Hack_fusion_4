@@ -219,5 +219,5 @@ GRANT EXECUTE ON FUNCTION app.record_department_ai_tool_invocation(
 ) TO loksuno_service_worker;
 GRANT EXECUTE ON FUNCTION app.record_grievance_triage_result(
     uuid, text, text, text, text, text, text, text, text, uuid, text, uuid, text, text,
-    double precision, text, text, jsonb, jsonb, text, jsonb, boolean, jsonb, boolean, text, text
+    numeric, text, text, jsonb, jsonb, text, jsonb, boolean, jsonb, boolean, text, text
 ) TO loksuno_service_worker;

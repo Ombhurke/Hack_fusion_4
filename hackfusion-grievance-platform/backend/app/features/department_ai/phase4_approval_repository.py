@@ -23,7 +23,10 @@ from app.features.department_ai.phase4_schemas import (
     DepartmentWorkExecutionRecord,
 )
 from app.features.status_transitions.schemas import ALLOWED_TRANSITIONS, TransitionRequest
-from app.features.status_transitions.service import apply_status_transition_in_tx
+from app.features.status_transitions.service import (
+    _fetch_actor_assignments,
+    apply_status_transition_in_tx,
+)
 
 
 class _Phase4ApprovalRepoMixin:
@@ -304,6 +307,7 @@ class _Phase4ApprovalRepoMixin:
                     exec_res: dict[str, Any]
                     if action_type == "PROPOSE_STATUS_TRANSITION":
                         to_status = str(action_payload.get("to_status") or "")
+                        actor_assignments = _fetch_actor_assignments(conn, actor_user_id)
                         tr = apply_status_transition_in_tx(
                             conn,
                             grievance_lookup_sql="g.id = %s",
@@ -311,6 +315,7 @@ class _Phase4ApprovalRepoMixin:
                             actor_user_id=actor_user_id,
                             actor_role=staff_role,
                             actor_kind="supervisor",
+                            actor_assignments=actor_assignments,
                             payload=TransitionRequest(
                                 to_status=to_status,  # type: ignore[arg-type]
                                 reason_code="AI_APPROVAL_EXECUTED",
@@ -392,6 +397,7 @@ class _Phase4ApprovalRepoMixin:
                                 "UPDATE app.grievances SET assigned_officer_id = %s WHERE id = %s",
                                 (str(target_officer_uuid), str(grievance_id)),
                             )
+                            actor_assignments = _fetch_actor_assignments(conn, actor_user_id)
                             apply_status_transition_in_tx(
                                 conn,
                                 grievance_lookup_sql="g.id = %s",
@@ -399,6 +405,7 @@ class _Phase4ApprovalRepoMixin:
                                 actor_user_id=actor_user_id,
                                 actor_role=staff_role,
                                 actor_kind="supervisor",
+                                actor_assignments=actor_assignments,
                                 payload=TransitionRequest(
                                     to_status="ASSIGNED",
                                     reason_code="AI_ASSIGNMENT_APPROVED",
@@ -473,6 +480,7 @@ class _Phase4ApprovalRepoMixin:
                             target_st = "RESOLUTION_PENDING_REVIEW"
 
                         if target_st is not None:
+                            actor_assignments = _fetch_actor_assignments(conn, actor_user_id)
                             tr = apply_status_transition_in_tx(
                                 conn,
                                 grievance_lookup_sql="g.id = %s",
@@ -480,6 +488,7 @@ class _Phase4ApprovalRepoMixin:
                                 actor_user_id=actor_user_id,
                                 actor_role=staff_role,
                                 actor_kind="supervisor",
+                                actor_assignments=actor_assignments,
                                 payload=TransitionRequest(
                                     to_status=target_st,  # type: ignore[arg-type]
                                     reason_code="AI_RESOLUTION_VERIFIED",
@@ -710,24 +719,14 @@ class _Phase4ApprovalRepoMixin:
                             if has_remaining_steps:
                                 conn.execute(
                                     """
-                                    UPDATE app.department_ai_work_items
-                                    SET status = 'QUEUED_FOR_EMPLOYEE',
-                                        result_summary = %s,
-                                        completed_at = NULL
-                                    WHERE id = %s
-                                      AND NOT EXISTS (
-                                          SELECT 1 FROM app.ai_action_approvals other
-                                          WHERE other.work_item_id = %s
-                                            AND other.id <> %s
-                                            AND other.status IN ('PENDING', 'APPROVED')
-                                      )
+                                    SELECT app.requeue_work_item_after_approval(%s, %s, %s, %s)
                                     """,
                                     (
-                                        f"Approved & executed: {action_type}; "
-                                        "remaining steps queued.",
-                                        str(row[11]),
                                         str(row[11]),
                                         str(approval_id),
+                                        str(grievance_id),
+                                        f"Approved & executed: {action_type}; "
+                                        "remaining steps queued.",
                                     ),
                                 )
                             else:

@@ -318,6 +318,20 @@ class _Phase4WorkRepoMixin:
                     is_system_worker=is_system_worker,
                     tool_constraints=constraints_map,
                 )
+                resumed_from_checkpoint = False
+                if bool(row[0]) and row[5] is not None:
+                    resumed_row = conn.execute(
+                        """
+                        SELECT COALESCE(
+                            (checkpoint_state->>'has_remaining_steps')::boolean,
+                            false
+                        )
+                        FROM app.department_ai_runs
+                        WHERE id = %s
+                        """,
+                        (str(row[5]),),
+                    ).fetchone()
+                    resumed_from_checkpoint = bool(resumed_row and resumed_row[0])
                 return ClaimedWorkItemExecution(
                     claimed=bool(row[0]),
                     block_reason=row[1],
@@ -344,6 +358,7 @@ class _Phase4WorkRepoMixin:
                         self._settings,
                         is_system_worker=is_system_worker,
                     ),
+                    resume_from_checkpoint=resumed_from_checkpoint,
                 )
         except (
             psycopg.errors.InsufficientPrivilege,

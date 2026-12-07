@@ -5,6 +5,7 @@ from __future__ import annotations
 import uuid
 from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import httpx
@@ -195,13 +196,30 @@ def test_u05_supervisor_dispute_queue_and_atomic_decision() -> None:
                     2,
                     dept_id,
                     now,
+                    None,
+                    False,
+                    None,
                 )
                 return self
-            if "FROM app.staff_assignments" in sql and "department_id" not in sql:
-                self._row = ("supervisor",)
-                self._rows = [("supervisor",)]
+            if "FROM app.grievances g" in sql and "FOR UPDATE" in sql:
+                self._row = (
+                    gid,
+                    "LS-2026-DISP1",
+                    "RESOLVED",
+                    2,
+                    False,
+                    now,
+                    None,
+                    dept_id,
+                    None,
+                    False,
+                )
                 return self
-            if "FROM app.staff_assignments" in sql and "department_id" in sql:
+            if "FROM app.staff_assignments" in sql and "department_id = %s::uuid" not in sql:
+                self._row = ("supervisor", dept_id, None)
+                self._rows = [("supervisor", dept_id, None)]
+                return self
+            if "FROM app.staff_assignments" in sql and "department_id = %s::uuid" in sql:
                 req_dept = params[1] if params and len(params) > 1 else None
                 self._rows = [("supervisor",)] if req_dept == dept_id else []
                 self._row = ("supervisor",) if req_dept == dept_id else None
@@ -210,7 +228,7 @@ def test_u05_supervisor_dispute_queue_and_atomic_decision() -> None:
                 self._row = (hist_id, now)
                 return self
             if "UPDATE app.grievances" in sql:
-                self._row = (now,)
+                self._row = (3, now)
                 return self
             if "UPDATE app.grievance_disputes" in sql:
                 self._row = (now,)
@@ -239,6 +257,7 @@ def test_u05_supervisor_dispute_queue_and_atomic_decision() -> None:
     with (
         patch("app.features.supervisor_review.service.open_rls_transaction", _fake_rls),
         patch("app.features.supervisor_review.service.record_audit_event"),
+        patch("app.features.status_transitions.service.record_audit_event"),
     ):
         listed = list_supervisor_disputes(actor, Settings())
         assert listed.total == 1
@@ -257,7 +276,7 @@ def test_u05_supervisor_dispute_queue_and_atomic_decision() -> None:
         assert decision.review_status == "ACCEPTED_REOPENED"
         assert decision.to_status == "REOPENED"
         assert decision.status_history_id == hist_id
-        assert any("closed_at = NULL" in q for q in queries)
+        assert any("closed_at = %s" in q or "closed_at = NULL" in q for q in queries)
 
         # Cross-department dispute rejects supervisor with 403
         class _CrossDeptCursor(_DisputeCursor):
@@ -297,6 +316,48 @@ def test_u05_supervisor_dispute_queue_and_atomic_decision() -> None:
                     Settings(),
                 )
             assert exc.value.status_code == 403
+
+        # Sensitive case dispute rejects non-admin unassigned supervisor (403)
+        class _SensitiveCursor(_DisputeCursor):
+            def execute(self, sql: str, params=None):
+                res = super().execute(sql, params)
+                if "FROM app.grievance_disputes gd" in sql and "FOR UPDATE" in sql:
+                    self._row = (
+                        dispute_id,
+                        gid,
+                        "PENDING",
+                        "WORK_NOT_DONE",
+                        "LS-2026-SENSDISP",
+                        "CLOSED",
+                        2,
+                        dept_id,
+                        now,
+                        None,
+                        True,
+                        uuid.uuid4(),
+                    )
+                return res
+
+        class _SensitiveConn:
+            def cursor(self):
+                return _SensitiveCursor()
+
+        @contextmanager
+        def _fake_sens_rls(_uid, settings=None):
+            yield _SensitiveConn()
+
+        with patch("app.features.supervisor_review.service.open_rls_transaction", _fake_sens_rls):
+            with pytest.raises(HTTPException) as exc_sens:
+                apply_supervisor_dispute_decision(
+                    actor,
+                    dispute_id,
+                    SupervisorDisputeDecisionRequest(
+                        decision="ACCEPT_REOPEN",
+                        decision_note="Should require admin or assigned supervisor.",
+                    ),
+                    Settings(),
+                )
+            assert exc_sens.value.status_code == 403
 
 
 # ---------------------------------------------------------------------------
@@ -657,6 +718,10 @@ def test_o04_event_replay_avoids_current_status_leak_and_marks_degraded() -> Non
     with patch("app.features.event_replay.service.open_rls_transaction", _degraded_rls):
         timeline = get_operational_timeline(actor_id, gid, Settings())
         assert timeline.storage_mode == "degraded"
+        assert timeline.events[0].payload["department_id"] is None
+        recon = reconstruct_historical_state(actor_id, gid, t1, Settings())
+        assert recon.storage_mode == "degraded"
+        assert recon.department_id is None
 
 
 def test_o09_retention_simulation_rejects_unsupported_category_and_db_errors() -> None:
@@ -997,12 +1062,13 @@ def test_o10_knowledge_cache_hit_skips_chunk_loading() -> None:
             return [src], [chunk]
 
     repo = _FastRepo()
-    svc = DepartmentKnowledgeService(repo=repo, embedder=embedder, settings=Settings())  # type: ignore[arg-type]
+    svc1 = DepartmentKnowledgeService(repo=repo, embedder=embedder, settings=Settings())  # type: ignore[arg-type]
+    svc2 = DepartmentKnowledgeService(repo=repo, embedder=embedder, settings=Settings())  # type: ignore[arg-type]
 
-    first = svc.retrieve_for_department(
+    first = svc1.retrieve_for_department(
         actor_id, department_id=dept_id, query="Replace leaking valve"
     )
-    second = svc.retrieve_for_department(
+    second = svc2.retrieve_for_department(
         actor_id, department_id=dept_id, query="Replace leaking valve"
     )
     assert first.cache_hit is False
@@ -1067,3 +1133,293 @@ def test_a02_admin_invite_reports_recovery_uid_on_partial_db_failure() -> None:
             )
     assert exc_503.value.status_code == 503
     assert str(invited_uid) in str(exc_503.value.detail)
+
+
+def test_u09_rate_limiter_migration_defines_worker_rls_policy() -> None:
+    sql_path = (
+        Path(__file__).resolve().parents[2]
+        / "supabase"
+        / "migrations"
+        / "20261206000100_public_rate_limit_windows.sql"
+    )
+    text = sql_path.read_text(encoding="utf-8")
+    assert "ENABLE ROW LEVEL SECURITY" in text
+    assert "CREATE POLICY backend_worker_rate_limit_access" in text
+    assert "TO loksuno_service_worker" in text
+
+
+def test_u01_resolution_explanation_avoids_contradiction_without_attachment() -> None:
+    res = _handle_verify_resolution(
+        ResolutionVerifyRequest(
+            grievance_id=str(uuid.uuid4()),
+            original_title="Broken water valve at market street",
+            original_description="Water valve leaking heavily since Monday.",
+            officer_resolution_notes="Replaced leaking water valve assembly at market street.",
+            resolution_evidence_attached=False,
+        ),
+        MagicMock(),
+        MagicMock(),
+    )
+    assert res.recommends_reopen_or_dispute is False
+    assert "alongside a post-resolution attachment entry" not in res.citizen_explanation
+    assert "no post-resolution attachment timestamp" in res.citizen_explanation.lower()
+
+
+def test_o05_o06_pdf_fails_closed_on_font_error_and_restores_persisted_export_scope() -> None:
+    with patch(
+        "app.services.report_export_service.resolve_receipt_fonts",
+        side_effect=RuntimeError("missing fonts"),
+    ):
+        with pytest.raises(HTTPException) as exc_pdf:
+            report_export_service.render_pdf_bytes(
+                report_id="o15_department_performance",
+                data_source="LIVE_OPERATIONAL",
+                headers=["department_code"],
+                rows=[["नगर"]],
+            )
+        assert exc_pdf.value.status_code == 503
+
+    report_export_service.clear_export_store_for_tests()
+    owner_id = uuid.uuid4()
+    dept_a = uuid.uuid4()
+    dept_b = uuid.uuid4()
+    export_id = uuid.uuid4()
+    actor = AuthenticatedCitizen(user_id=owner_id, email="sup@loksuno.gov")
+    now = datetime.now(UTC)
+
+    class _FakeStorage:
+        def __init__(self) -> None:
+            self.download_calls = 0
+
+        def download_object(self, **_kwargs):
+            self.download_calls += 1
+            return b"csv-bytes"
+
+    storage = _FakeStorage()
+    db_row = (
+        owner_id,
+        "v6_pivot_report",
+        "csv",
+        "LIVE_OPERATIONAL",
+        2,
+        "0" * 64,
+        uuid.uuid4(),
+        str(uuid.uuid4()),
+        now,
+        now + timedelta(minutes=15),
+        "loksuno-v6.csv",
+        "text/csv; charset=utf-8",
+        ["row_key", "value"],
+        "exports/test/v6.csv",
+        True,
+        dept_a,
+        None,
+    )
+
+    class _DbConn:
+        def execute(self, sql: str, params=None):
+            if "FROM app.report_export_jobs" in sql:
+                return _FakeResult(row=db_row)
+            return _FakeResult()
+
+    @contextmanager
+    def _fake_rls(_uid, settings=None):
+        yield _DbConn()
+
+    transferred_supervisor = [
+        MagicMock(role="supervisor", department_id=dept_b, jurisdiction_id=None)
+    ]
+    with (
+        patch("app.services.report_export_service.open_rls_transaction", _fake_rls),
+        patch(
+            "app.services.report_export_service._load_active_staff_scope",
+            return_value=transferred_supervisor,
+        ),
+    ):
+        with pytest.raises(HTTPException) as exc_scope:
+            report_export_service.download_export_artifact(
+                actor,
+                export_id,
+                Settings(p6_export_policy_enabled=True, evidence_storage_bucket="bucket"),
+                storage_gateway=storage,  # type: ignore[arg-type]
+            )
+        assert exc_scope.value.status_code == 403
+        assert storage.download_calls == 0
+
+
+def test_o07_single_tool_approval_resumes_from_checkpoint_to_completion() -> None:
+    from app.features.department_ai.action_policy_and_execution import ClaimedWorkItemExecution
+    from app.features.department_ai.checkpoint_store import _InProcessCheckpointStore
+    from app.features.department_ai.phase4_schemas import AiActionApprovalRecord
+    from app.features.department_ai.tools import PinnedToolExecutionContext
+
+    dept_id = uuid.uuid4()
+    gid = uuid.uuid4()
+    wi_id = uuid.uuid4()
+    run_id = uuid.uuid4()
+    actor = AuthenticatedCitizen(user_id=uuid.uuid4(), email="worker@loksuno.gov")
+    wi = DepartmentWorkItemRecord(
+        id=wi_id,
+        grievance_id=gid,
+        department_id=dept_id,
+        workflow_run_id=uuid.uuid4(),
+        priority="HIGH",
+        status="QUEUED_FOR_EMPLOYEE",
+        safe_summary="Propose status and summarize",
+        created_at=datetime.now(UTC),
+        updated_at=datetime.now(UTC),
+    )
+    store = _InProcessCheckpointStore()
+
+    def _make_claim(resuming: bool) -> ClaimedWorkItemExecution:
+        return ClaimedWorkItemExecution(
+            claimed=True,
+            block_reason=None,
+            work_item=DepartmentWorkExecutionRecord(
+                work_item=wi, tracking_ref="LS-2026-RES7", tool_receipts=[]
+            ),
+            grievance_id=gid,
+            grievance_version=1,
+            grievance_status="ASSIGNED",
+            is_sensitive=False,
+            identity_hiding=False,
+            auto_resolution_allowed=False,
+            department_id=dept_id,
+            source_department_id="WATER",
+            employee_run_id=run_id,
+            department_agent_id=uuid.uuid4(),
+            published_revision_id=uuid.uuid4(),
+            published_revision_number=1,
+            workflow_run_id=wi.workflow_run_id,
+            workflow_job_id=uuid.uuid4(),
+            correlation_id=uuid.uuid4(),
+            config_snapshot={
+                "employee_name": "Water Helper",
+                "tool_grants": [
+                    {"tool_name": "status.propose", "permission_mode": "require_approval"}
+                ],
+            },
+            tool_context=PinnedToolExecutionContext(
+                actor_user_id=actor.user_id,
+                department_id=dept_id,
+                source_department_id="WATER",
+                scope_mode="department_all",
+                allowed_jurisdiction_ids=(),
+                employee_status="active",
+                granted_tools={"status.propose": "require_approval"},
+                tool_scope_patterns={},
+            ),
+            checkpoint_store=store,
+            resume_from_checkpoint=resuming,
+        )
+
+    repo = MagicMock()
+    repo.claim_work_item_execution.side_effect = [_make_claim(False), _make_claim(True)]
+    repo.is_work_execution_active.return_value = (True, None)
+    repo.request_action_approval.return_value = AiActionApprovalRecord(
+        id=uuid.uuid4(),
+        work_item_id=wi_id,
+        run_id=run_id,
+        grievance_id=gid,
+        department_id=dept_id,
+        tool_name="status.propose",
+        action_type="PROPOSE_STATUS_TRANSITION",
+        target_id=str(gid),
+        action_digest="b" * 64,
+        action_payload={
+            "ref_or_id": "LS-2026-RES7",
+            "to_status": "IN_PROGRESS",
+            "rationale": "Start repair",
+        },
+        expected_case_version=1,
+        rationale="Start repair",
+        status="PENDING",
+        execution_idempotency_key="approval:res7",
+        expires_at=datetime.now(UTC) + timedelta(hours=1),
+        created_at=datetime.now(UTC),
+        updated_at=datetime.now(UTC),
+    )
+
+    checkpoints: list[dict[str, object]] = []
+
+    def _finish(_uid, **kwargs):
+        checkpoints.append(dict(kwargs["checkpoint_state"]))
+        wi.status = (
+            "WAITING_FOR_REVIEW" if kwargs["status"] == "waiting_for_approval" else "COMPLETED"
+        )
+        return DepartmentWorkExecutionRecord(
+            work_item=wi,
+            result_summary=kwargs["result_summary"],
+            tool_receipts=kwargs["tool_receipts"],
+        )
+
+    repo.finish_work_item_execution.side_effect = _finish
+
+    transport = MagicMock()
+    transport.complete_turn.side_effect = [
+        ModelTurnResponse(
+            text="",
+            tool_calls=[
+                ModelToolCall(
+                    call_id="c1",
+                    tool_name="status.propose",
+                    arguments={
+                        "ref_or_id": "LS-2026-RES7",
+                        "to_status": "IN_PROGRESS",
+                        "rationale": "Start repair",
+                    },
+                )
+            ],
+        ),
+        ModelTurnResponse(text="Approved status applied; inspection work item completed."),
+    ]
+
+    svc = DepartmentWorkExecutionService(
+        repo=repo,
+        transport=transport,
+        tool_executor=MagicMock(),
+        settings=Settings(),
+    )
+    first_out = svc.execute_work_item(actor, wi_id)
+    assert first_out.work_item.status == "WAITING_FOR_REVIEW"
+    # Even with zero trailing tool_calls, next model turn is still pending!
+    assert checkpoints[0]["has_remaining_steps"] is True
+
+    # Simulate supervisor approval re-queuing and worker claiming without explicit resume flag
+    wi.status = "QUEUED_FOR_EMPLOYEE"
+    resumed_out = svc.execute_work_item(actor, wi_id, is_system_worker=True)
+    assert resumed_out.work_item.status == "COMPLETED"
+    assert "completed" in (resumed_out.result_summary or "").lower()
+    # Second model call saw EXECUTED_AFTER_SUPERVISOR_APPROVAL
+    resumed_msgs = transport.complete_turn.call_args_list[1].kwargs["messages"]
+    assert any("EXECUTED_AFTER_SUPERVISOR_APPROVAL" in m.content for m in resumed_msgs)
+
+
+def test_cors_preflight_allows_idempotency_key_and_actor_scope_headers() -> None:
+    from fastapi.testclient import TestClient
+
+    from app.main import create_app
+
+    client = TestClient(create_app(Settings()))
+    resp = client.options(
+        "/api/v1/grievances",
+        headers={
+            "Origin": "http://127.0.0.1:5173",
+            "Access-Control-Request-Method": "POST",
+            "Access-Control-Request-Headers": "authorization,content-type,idempotency-key",
+        },
+    )
+    assert resp.status_code == 200
+    allowed = resp.headers.get("access-control-allow-headers", "").lower()
+    assert "idempotency-key" in allowed
+
+    resp_scope = client.options(
+        "/api/v1/grievances",
+        headers={
+            "Origin": "http://127.0.0.1:5173",
+            "Access-Control-Request-Method": "POST",
+            "Access-Control-Request-Headers": "authorization,content-type,x-actor-scope",
+        },
+    )
+    assert resp_scope.status_code == 200
+    assert "x-actor-scope" in resp_scope.headers.get("access-control-allow-headers", "").lower()

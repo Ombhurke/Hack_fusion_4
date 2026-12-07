@@ -24,6 +24,8 @@ BEGIN
     END IF;
     IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'loksuno_service_worker') THEN
         EXECUTE 'GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE app.public_rate_limit_windows TO loksuno_service_worker';
+        EXECUTE 'DROP POLICY IF EXISTS backend_worker_rate_limit_access ON app.public_rate_limit_windows';
+        EXECUTE 'CREATE POLICY backend_worker_rate_limit_access ON app.public_rate_limit_windows FOR ALL TO loksuno_service_worker USING (current_setting(''app.execution_context'', true) = ''backend_worker'') WITH CHECK (current_setting(''app.execution_context'', true) = ''backend_worker'')';
     END IF;
 END
 $$;

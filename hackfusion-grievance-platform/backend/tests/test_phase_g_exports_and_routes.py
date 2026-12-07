@@ -73,6 +73,9 @@ def test_durable_report_export_survives_process_store_clear_and_verifies_sha256(
                     params[12],  # mime_type
                     params[14],  # selected_fields
                     params[15],  # storage_object_key
+                    params[16],  # is_cross_department
+                    params[17],  # filter_department_id
+                    params[18],  # filter_jurisdiction_id
                 )
             elif "FROM app.report_export_jobs" in sql and params is not None:
                 self._one = persisted_jobs.get(params[0])

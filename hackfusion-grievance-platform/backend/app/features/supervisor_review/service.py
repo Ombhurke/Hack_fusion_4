@@ -18,6 +18,11 @@ from app.features.audit.service import (
     record_audit_event,
     staff_actor_kind,
 )
+from app.features.status_transitions.schemas import TransitionRequest
+from app.features.status_transitions.service import (
+    _fetch_actor_assignments,
+    apply_status_transition_in_tx,
+)
 from app.features.supervisor_review.schemas import (
     DisputeQueueFilterMode,
     ReviewQueueFilterMode,
@@ -296,9 +301,10 @@ def _require_supervisor_scope(
     user_id: uuid.UUID,
     *,
     department_id: uuid.UUID | None = None,
+    jurisdiction_id: uuid.UUID | None = None,
 ) -> str:
     with conn.cursor() as cur:
-        if department_id is None:
+        if department_id is None and jurisdiction_id is None:
             return _require_supervisor_role(conn, user_id)
         cur.execute(
             """
@@ -306,16 +312,29 @@ def _require_supervisor_scope(
             FROM app.staff_assignments
             WHERE user_id = %s
               AND is_active = true
-              AND (department_id = %s OR role = 'admin')
               AND role IN ('supervisor', 'admin')
+              AND (
+                  role = 'admin'
+                  OR (
+                      (%s::uuid IS NULL OR department_id = %s::uuid)
+                      AND (
+                          jurisdiction_id IS NULL
+                          OR %s::uuid IS NULL
+                          OR jurisdiction_id = %s::uuid
+                      )
+                  )
+              )
             """,
-            (user_id, department_id),
+            (user_id, department_id, department_id, jurisdiction_id, jurisdiction_id),
         )
         rows = cur.fetchall()
     if not rows:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Active supervisor or admin assignment in this department is required.",
+            detail=(
+                "Active supervisor or admin assignment in this department and jurisdiction "
+                "is required."
+            ),
         )
     roles = [str(row[0]) for row in rows]
     return "admin" if "admin" in roles else "supervisor"
@@ -329,13 +348,13 @@ def list_supervisor_disputes(
     limit: int = 25,
     offset: int = 0,
 ) -> SupervisorDisputeQueueResponse:
-    """List citizen disputes within supervisor scope (C9/O14)."""
-    clauses: list[str] = ["g.is_sensitive = false"]
+    """List citizen disputes within supervisor department & jurisdiction scope (C9/O14)."""
+    clauses: list[str] = []
     if filter_mode == "pending":
         clauses.append("gd.review_status IN ('PENDING', 'UNDER_REVIEW')")
     elif filter_mode == "reviewed":
         clauses.append("gd.review_status IN ('ACCEPTED_REOPENED', 'REJECTED')")
-    where_sql = " AND ".join(clauses)
+    where_sql = f"{' AND '.join(clauses)} AND " if clauses else ""
 
     with open_rls_transaction(actor.user_id, settings=settings) as conn:
         _require_supervisor_role(conn, actor.user_id)
@@ -345,17 +364,27 @@ def list_supervisor_disputes(
                 SELECT COUNT(*)
                 FROM app.grievance_disputes gd
                 JOIN app.grievances g ON g.id = gd.grievance_id
-                WHERE {where_sql}
-                  AND EXISTS (
+                WHERE {where_sql}EXISTS (
                       SELECT 1
                       FROM app.staff_assignments sa
                       WHERE sa.user_id = %s
                         AND sa.is_active = true
                         AND sa.role IN ('supervisor', 'admin')
-                        AND (sa.role = 'admin' OR sa.department_id = g.department_id)
+                        AND (
+                            sa.role = 'admin'
+                            OR (
+                                sa.department_id = g.department_id
+                                AND (
+                                    sa.jurisdiction_id IS NULL
+                                    OR g.jurisdiction_id IS NULL
+                                    OR sa.jurisdiction_id = g.jurisdiction_id
+                                )
+                                AND (g.is_sensitive = false OR g.assigned_officer_id = %s)
+                            )
+                        )
                   )
                 """,
-                (actor.user_id,),
+                (actor.user_id, actor.user_id),
             )
             total = int((cur.fetchone() or (0,))[0] or 0)
 
@@ -382,19 +411,29 @@ def list_supervisor_disputes(
                 JOIN app.grievances g ON g.id = gd.grievance_id
                 LEFT JOIN app.departments d ON d.id = g.department_id
                 LEFT JOIN app.jurisdictions j ON j.id = g.jurisdiction_id
-                WHERE {where_sql}
-                  AND EXISTS (
+                WHERE {where_sql}EXISTS (
                       SELECT 1
                       FROM app.staff_assignments sa
                       WHERE sa.user_id = %s
                         AND sa.is_active = true
                         AND sa.role IN ('supervisor', 'admin')
-                        AND (sa.role = 'admin' OR sa.department_id = g.department_id)
+                        AND (
+                            sa.role = 'admin'
+                            OR (
+                                sa.department_id = g.department_id
+                                AND (
+                                    sa.jurisdiction_id IS NULL
+                                    OR g.jurisdiction_id IS NULL
+                                    OR sa.jurisdiction_id = g.jurisdiction_id
+                                )
+                                AND (g.is_sensitive = false OR g.assigned_officer_id = %s)
+                            )
+                        )
                   )
                 ORDER BY gd.created_at DESC
                 LIMIT %s OFFSET %s
                 """,
-                (actor.user_id, limit, offset),
+                (actor.user_id, actor.user_id, limit, offset),
             )
             rows = cur.fetchall()
 
@@ -445,11 +484,13 @@ def apply_supervisor_dispute_decision(
                     g.status,
                     g.version,
                     g.department_id,
-                    g.updated_at
+                    g.updated_at,
+                    g.jurisdiction_id,
+                    g.is_sensitive,
+                    g.assigned_officer_id
                 FROM app.grievance_disputes gd
                 JOIN app.grievances g ON g.id = gd.grievance_id
                 WHERE gd.id = %s
-                  AND g.is_sensitive = false
                 FOR UPDATE
                 """,
                 (dispute_id,),
@@ -469,8 +510,24 @@ def apply_supervisor_dispute_decision(
         current_version = int(row[6])
         department_id = row[7]
         current_updated_at = row[8] or now
+        jurisdiction_id = row[9] if len(row) > 9 else None
+        is_sensitive = bool(row[10]) if len(row) > 10 else False
+        assigned_officer_id = row[11] if len(row) > 11 else None
 
-        actor_role = _require_supervisor_scope(conn, actor.user_id, department_id=department_id)
+        actor_role = _require_supervisor_scope(
+            conn,
+            actor.user_id,
+            department_id=department_id,
+            jurisdiction_id=jurisdiction_id,
+        )
+        if is_sensitive and actor_role != "admin" and assigned_officer_id != actor.user_id:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail=(
+                    "Sensitive grievance disputes require platform admin or assigned supervisor "
+                    "review."
+                ),
+            )
 
         if payload.expected_version is not None and payload.expected_version != current_version:
             raise HTTPException(
@@ -502,47 +559,27 @@ def apply_supervisor_dispute_decision(
                             f"(current: {from_status})."
                         ),
                     )
-                next_status = "REOPENED"
+                actor_assignments = _fetch_actor_assignments(conn, actor.user_id)
+                transition_res = apply_status_transition_in_tx(
+                    conn,
+                    grievance_lookup_sql="g.id = %s",
+                    grievance_lookup_val=grievance_id,
+                    actor_user_id=actor.user_id,
+                    actor_role=actor_role,
+                    actor_kind=staff_actor_kind(actor_role),
+                    actor_assignments=actor_assignments,
+                    allow_dispute_reopen=True,
+                    payload=TransitionRequest(
+                        to_status="REOPENED",
+                        reason_code="DISPUTE_ACCEPTED",
+                        safe_note=payload.decision_note,
+                        expected_version=payload.expected_version,
+                    ),
+                )
+                next_status = transition_res.to_status
                 next_review_status = "ACCEPTED_REOPENED"
-                with conn.cursor() as cur:
-                    cur.execute(
-                        """
-                        UPDATE app.grievances
-                        SET status = 'REOPENED',
-                            closed_at = NULL,
-                            updated_at = %s
-                        WHERE id = %s
-                        RETURNING updated_at
-                        """,
-                        (now, grievance_id),
-                    )
-                    upd_row = cur.fetchone()
-                    next_updated_at = upd_row[0] if upd_row else now
-
-                    cur.execute(
-                        """
-                        INSERT INTO app.grievance_status_history (
-                            grievance_id,
-                            from_status,
-                            to_status,
-                            changed_by_user_id,
-                            actor_kind,
-                            reason_code,
-                            safe_note
-                        )
-                        VALUES (%s, %s, 'REOPENED', %s, %s, 'DISPUTE_ACCEPTED', %s)
-                        RETURNING id
-                        """,
-                        (
-                            grievance_id,
-                            from_status,
-                            actor.user_id,
-                            staff_actor_kind(actor_role),
-                            payload.decision_note,
-                        ),
-                    )
-                    hist_row = cur.fetchone()
-                    history_id = hist_row[0] if hist_row else uuid.uuid4()
+                next_updated_at = transition_res.updated_at
+                history_id = transition_res.status_history_id
 
             with conn.cursor() as cur:
                 cur.execute(

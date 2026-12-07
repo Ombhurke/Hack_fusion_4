@@ -1,6 +1,37 @@
 -- Phase 1: Configurable Department AI Employees, Reusable Templates, Tool Grants,
 -- Non-Secret Connector References, Immutable Published Revisions, and Scoped Access
 
+CREATE OR REPLACE FUNCTION app.admin_is_active(p_user_id uuid)
+RETURNS boolean
+LANGUAGE sql
+STABLE
+SECURITY DEFINER
+SET search_path = ''
+AS $$
+    SELECT p_user_id IS NOT NULL AND EXISTS (
+        SELECT 1
+        FROM app.platform_admins pa
+        WHERE pa.user_id = p_user_id
+          AND pa.is_active = true
+    );
+$$;
+
+REVOKE ALL ON FUNCTION app.admin_is_active(uuid) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION app.admin_is_active(uuid) TO authenticated;
+
+CREATE OR REPLACE FUNCTION app.is_platform_admin(p_user_id uuid)
+RETURNS boolean
+LANGUAGE sql
+STABLE
+SECURITY DEFINER
+SET search_path = ''
+AS $$
+    SELECT app.admin_is_active(p_user_id);
+$$;
+
+REVOKE ALL ON FUNCTION app.is_platform_admin(uuid) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION app.is_platform_admin(uuid) TO authenticated;
+
 CREATE TABLE IF NOT EXISTS app.agent_templates (
     id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     template_key text NOT NULL UNIQUE CHECK (template_key ~ '^[a-z0-9][a-z0-9_-]{1,62}$'),

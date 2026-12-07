@@ -1232,6 +1232,8 @@ def test_a03_batch_sync_isolates_failures_and_flags_failed_attachments() -> None
     def _failing_attachment(*, access_token: str, message_id: str, attachment_id: str) -> bytes:
         raise EmailError("attachment_fetch_failed", "Simulated missing attachment 404")
 
+    orig_history_id = repo.mailboxes[UUID(mb_id)].history_id
+
     with (
         patch.object(repo, "upsert_staged_intake_system", side_effect=_stage_with_fault),
         patch.object(gmail, "get_attachment", side_effect=_failing_attachment),
@@ -1241,7 +1243,16 @@ def test_a03_batch_sync_isolates_failures_and_flags_failed_attachments() -> None
     data = sync_res.json()
     assert data["staged_count"] >= 1
     assert data["failed_count"] >= 2
-    assert data["mailbox"]["history_id"] == "1005"
+    # Pre-stage ingestion failure must NOT advance cursor past unstored emails
+    assert data["mailbox"]["history_id"] == orig_history_id
+
+    # Once transient staging failure clears, a durably staged FAILED_ATTACHMENT
+    # item can safely advance the cursor so operator sees it in Failed Attachments.
+    with patch.object(gmail, "get_attachment", side_effect=_failing_attachment):
+        retry_res = client.post(f"/api/v1/officer/ai/mailboxes/{mb_id}/sync")
+    assert retry_res.status_code == 200, retry_res.text
+    retry_data = retry_res.json()
+    assert retry_data["mailbox"]["history_id"] == "1005"
 
     items_res = client.get(f"/api/v1/officer/ai/mailboxes/overview?department_id={WATER_DEPT_ID}")
     assert items_res.status_code == 200

@@ -384,6 +384,7 @@ def execute_department_work_item(
         work_item_id,
         idempotency_key=payload.idempotency_key,
         force_retry=payload.force_retry,
+        resume_from_checkpoint=payload.resume_from_checkpoint,
     )
 
 

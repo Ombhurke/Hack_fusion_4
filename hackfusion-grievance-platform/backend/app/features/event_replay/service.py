@@ -105,7 +105,7 @@ def _load_operational_events_with_health(
                 f"Grievance registered in status '{inferred_initial_status}'",
                 {
                     "to_status": inferred_initial_status,
-                    "department_id": str(init_dept) if init_dept else None,
+                    "department_id": None,
                     "assigned_officer_id": None,
                 },
             )
@@ -132,7 +132,7 @@ def _load_operational_events_with_health(
             (
                 r[0],
                 "ASSIGNMENT",
-                "SUPERVISOR",
+                "STAFF",
                 "Case assigned to department/officer",
                 {
                     "department_id": str(r[1]) if r[1] else None,
@@ -196,7 +196,7 @@ def reconstruct_historical_state(
     settings: Settings,
 ) -> HistoricalStateReconstruction:
     """Simulate state replay by advancing events until reaching `as_of`."""
-    _, events, _ = _load_operational_events_with_health(actor_id, grievance_id, settings)
+    _, events, degraded = _load_operational_events_with_health(actor_id, grievance_id, settings)
 
     current_status = "PRE_CREATION"
     assigned_officer: uuid.UUID | None = None
@@ -236,4 +236,5 @@ def reconstruct_historical_state(
         department_id=department,
         events_replayed=replayed,
         last_event_applied=last_event,
+        storage_mode="degraded" if degraded else "persisted",
     )

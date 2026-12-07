@@ -158,6 +158,7 @@ class ExecuteWorkItemRequest(BaseModel):
 
     idempotency_key: str | None = Field(default=None, max_length=120)
     force_retry: bool = False
+    resume_from_checkpoint: bool = False
 
 
 class SupervisorCoordinateRequest(BaseModel):

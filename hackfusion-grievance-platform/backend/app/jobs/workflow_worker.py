@@ -357,9 +357,11 @@ class PostgresWorkflowWorker:
         with open_backend_service_transaction(self._settings) as conn:
             row = conn.execute(
                 """
-                SELECT wi.id, wi.status, g.citizen_user_id
+                SELECT wi.id, wi.status, g.citizen_user_id,
+                       COALESCE((r.checkpoint_state->>'has_remaining_steps')::boolean, false)
                 FROM app.department_ai_work_items wi
                 JOIN app.grievances g ON g.id = wi.grievance_id
+                LEFT JOIN app.department_ai_runs r ON r.id = wi.employee_run_id
                 WHERE wi.workflow_job_id = %s
                    OR (%s::uuid IS NOT NULL AND wi.workflow_run_id = %s::uuid)
                    OR (
@@ -386,6 +388,7 @@ class PostgresWorkflowWorker:
                 retryable=False,
             )
         work_item_id, wi_status, citizen_user_id = row[0], str(row[1]), row[2]
+        should_resume = bool(row[3]) if len(row) > 3 else False
         if wi_status in {"COMPLETED", "HANDLED"}:
             return
         executor = build_work_execution_service(self._settings)
@@ -395,6 +398,7 @@ class PostgresWorkflowWorker:
             idempotency_key=f"worker:{job.id}:a{job.attempt_count}",
             force_retry=job.attempt_count > 1,
             is_system_worker=True,
+            resume_from_checkpoint=should_resume,
         )
         final_wi_status = out.work_item.status
         if final_wi_status == "FAILED":

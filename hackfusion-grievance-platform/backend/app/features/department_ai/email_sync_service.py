@@ -235,7 +235,8 @@ class _EmailSyncMixin:
         deduplicated_count = 0
         ignored_auto_reply_count = 0
         fetch_failed_count = 0
-        ingest_failed_count = 0
+        unstaged_failed_count = 0
+        staged_processing_failed_count = 0
         last_err_msg: str | None = None
 
         for mid in deduped_ids:
@@ -251,8 +252,8 @@ class _EmailSyncMixin:
                     mailbox=mailbox, access_token=access_token, detail=detail
                 )
             except Exception as exc:
-                ingest_failed_count += 1
-                last_err_msg = f"Failed to ingest message {mid}: {exc}"
+                unstaged_failed_count += 1
+                last_err_msg = f"Failed to stage message {mid}: {exc}"
                 continue
 
             if not inserted:
@@ -261,24 +262,20 @@ class _EmailSyncMixin:
                 ignored_auto_reply_count += 1
             elif item.processing_status in {"FAILED_PROVIDER", "FAILED_ATTACHMENT"}:
                 staged_count += 1
-                ingest_failed_count += 1
+                staged_processing_failed_count += 1
             else:
                 staged_count += 1
 
-        failed_count = fetch_failed_count + ingest_failed_count
-        can_advance_cursor = fetch_failed_count == 0 and (
-            not history_truncated or (cursor_reset_triggered and bool(new_history_id))
+        failed_count = fetch_failed_count + unstaged_failed_count + staged_processing_failed_count
+        can_advance_cursor = (
+            fetch_failed_count == 0 and unstaged_failed_count == 0 and not history_truncated
         )
         if can_advance_cursor:
             sync_note: str | None = None
-            if ingest_failed_count > 0:
+            if staged_processing_failed_count > 0:
                 sync_note = (
-                    f"{ingest_failed_count} staged message(s) require AI or attachment retry."
-                )
-            elif history_truncated:
-                sync_note = (
-                    "Initial/reset backfill hit configured batch cap; cursor anchored at latest "
-                    "checkpoint for incremental sync."
+                    f"{staged_processing_failed_count} staged message(s) require AI or "
+                    "attachment retry."
                 )
             updated_mb = self._repo.update_mailbox_watch_and_cursor(
                 mailbox_connection_id=mailbox.id,
@@ -288,15 +285,22 @@ class _EmailSyncMixin:
                 last_sync_error=sync_note,
             )
         else:
-            partial_reason = last_err_msg or (
-                f"Partial sync halted cursor advance ({fetch_failed_count} failed fetches, "
-                f"truncated={history_truncated})."
+            partial_reason = (
+                f"Partial sync halted cursor advance ({fetch_failed_count} fetch failure(s), "
+                f"{unstaged_failed_count} unstaged ingestion failure(s), "
+                f"truncated={history_truncated}, reset={cursor_reset_triggered})."
             )
+            if last_err_msg:
+                partial_reason = f"{partial_reason} Last error: {last_err_msg}"
             updated_mb = self._repo.update_mailbox_watch_and_cursor(
                 mailbox_connection_id=mailbox.id,
                 history_id=None,
-                status_override="error" if fetch_failed_count > 0 else "connected",
-                last_sync_error=partial_reason,
+                status_override=(
+                    "error"
+                    if (fetch_failed_count > 0 or unstaged_failed_count > 0)
+                    else "connected"
+                ),
+                last_sync_error=partial_reason[:500],
                 clear_error=False,
             )
         return MailboxSyncResponse(

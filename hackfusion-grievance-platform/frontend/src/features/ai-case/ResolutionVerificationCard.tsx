@@ -24,7 +24,9 @@ export const ResolutionVerificationCard: React.FC<ResolutionVerificationCardProp
             Non-binding deterministic check
           </span>
           <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-medium text-slate-700">
-            {t('aiCase.confidenceLabel')}: {Math.round(verification.confidence * 100)}%
+            {verification.recommends_reopen_or_dispute
+              ? 'Checklist outcome: Review recommended'
+              : 'Checklist outcome: Text terms match'}
           </span>
         </div>
       </div>

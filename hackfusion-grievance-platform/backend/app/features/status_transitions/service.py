@@ -287,6 +287,7 @@ def apply_status_transition_in_tx(
     actor_role: str | None = None,
     actor_kind: str | None = None,
     actor_assignments: list[_StaffAssignmentRow] | None = None,
+    allow_dispute_reopen: bool = False,
     payload: TransitionRequest,
 ) -> TransitionResponse:
     """Validate and apply a canonical status transition inside an active RLS transaction."""
@@ -350,7 +351,14 @@ def apply_status_transition_in_tx(
         )
 
     allowed_targets = ALLOWED_TRANSITIONS.get(from_status, ())
-    if payload.to_status not in allowed_targets:
+    dispute_reopen_allowed = (
+        allow_dispute_reopen
+        and from_status == "CLOSED"
+        and payload.to_status == "REOPENED"
+        and (payload.reason_code or "").strip() == "DISPUTE_ACCEPTED"
+        and effective_role in {"supervisor", "admin"}
+    )
+    if payload.to_status not in allowed_targets and not dispute_reopen_allowed:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail=f"Transition from {from_status} to {payload.to_status} is not permitted.",

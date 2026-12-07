@@ -112,14 +112,22 @@ def _handle_verify_resolution(
         if has_officer_notes
         else "Official officer resolution notes were not recorded in the status timeline."
     )
+    post_summary = (
+        "Keyword comparison found matching issue terms and a post-resolution attachment timestamp, "
+        "though media content is not visually inspected. Please verify the physical outcome before "
+        "confirming."
+        if req.resolution_evidence_attached
+        else "Keyword comparison found matching issue terms in the officer note, though no "
+        "post-resolution attachment timestamp was detected. Please visually inspect the outcome "
+        "before confirming."
+    )
     citizen_explanation = (
         f"Deterministic checklist comparison (not visual AI media inspection). {note_excerpt} "
         + (
             "Some points remain unverified or disputed; you may share feedback or submit a "
             "formal dispute for human review."
             if recommends_reopen
-            else "Keyword comparison found matching issue terms alongside a post-resolution "
-            "attachment entry. Please visually inspect the work before confirming."
+            else post_summary
         )
     )
 

@@ -169,7 +169,7 @@ class DepartmentWorkExecutionService:
             claim=claim,
             objective_override=objective_override,
             assignment_id=assignment_id,
-            resume_from_checkpoint=resume_from_checkpoint,
+            resume_from_checkpoint=resume_from_checkpoint or claim.resume_from_checkpoint,
             is_system_worker=is_system_worker,
         )
 
@@ -718,9 +718,42 @@ class DepartmentWorkExecutionService:
             snap_vals = dict(getattr(snap, "values", None) or {})
             has_pending = bool(snap_vals.get("pending_tool_calls"))
             if snap_vals:
+                patched_msgs: list[dict[str, Any]] | None = None
+                orig_msgs = snap_vals.get("messages")
+                if isinstance(orig_msgs, list):
+                    patched_msgs = []
+                    for msg_item in orig_msgs:
+                        copied = dict(msg_item)
+                        if (
+                            copied.get("role") == "tool"
+                            and isinstance(copied.get("content"), str)
+                            and "PENDING_HUMAN_APPROVAL" in copied["content"]
+                        ):
+                            try:
+                                parsed_tool = json.loads(copied["content"])
+                                if (
+                                    isinstance(parsed_tool, dict)
+                                    and parsed_tool.get("status") == "PENDING_HUMAN_APPROVAL"
+                                ):
+                                    parsed_tool["status"] = "EXECUTED_AFTER_SUPERVISOR_APPROVAL"
+                                    parsed_tool["message"] = (
+                                        "Human supervisor approved and executed this action; "
+                                        "continue remaining workflow steps."
+                                    )
+                                    copied["content"] = json.dumps(parsed_tool, default=str)
+                            except json.JSONDecodeError:
+                                pass
+                        patched_msgs.append(copied)
+                update_payload: dict[str, Any] = {
+                    "run_status": "running",
+                    "error_code": None,
+                    "error_detail": None,
+                }
+                if patched_msgs is not None:
+                    update_payload["messages"] = patched_msgs
                 graph.update_state(
                     graph_cfg,
-                    {"run_status": "running", "error_code": None, "error_detail": None},
+                    update_payload,
                     as_node="call_model" if has_pending else "execute_tools",
                 )
         final_state = graph.invoke(init_state, config=graph_cfg)
@@ -729,6 +762,9 @@ class DepartmentWorkExecutionService:
             final_status = "failed"
 
         remaining_pending = list(final_state.get("pending_tool_calls") or [])
+        has_remaining_steps = final_status == "waiting_for_approval" and (
+            bool(remaining_pending) or int(final_state["steps_used"]) < max_steps
+        )
         return self._repo.finish_work_item_execution(
             actor.user_id,
             work_item_id=claim.work_item.work_item.id,
@@ -748,7 +784,7 @@ class DepartmentWorkExecutionService:
                 "pinned_revision_id": str(claim.published_revision_id),
                 "pinned_revision_number": claim.published_revision_number,
                 "tokens_used": int(final_state.get("tokens_used", 0)),
-                "has_remaining_steps": bool(remaining_pending),
+                "has_remaining_steps": has_remaining_steps,
                 "remaining_tool_call_count": len(remaining_pending),
                 "pending_tool_calls": remaining_pending,
                 "status": final_status,

@@ -1,9 +1,20 @@
 export { SupervisorReviewQueue } from './SupervisorReviewQueue'
-export { fetchSupervisorReviewQueue, submitSupervisorDecision } from './api'
+export { SupervisorDisputesPanel } from './SupervisorDisputesPanel'
+export {
+  fetchSupervisorDisputes,
+  fetchSupervisorReviewQueue,
+  submitSupervisorDecision,
+  submitSupervisorDisputeDecision,
+} from './api'
 export type {
+  DisputeQueueFilterMode,
   ReviewQueueFilterMode,
   SupervisorDecisionKind,
   SupervisorDecisionResponse,
+  SupervisorDisputeDecisionKind,
+  SupervisorDisputeDecisionResponse,
+  SupervisorDisputeQueueItem,
+  SupervisorDisputeQueueResponse,
   SupervisorReviewQueueItem,
   SupervisorReviewQueueResponse,
 } from './types'

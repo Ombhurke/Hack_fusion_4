@@ -46,6 +46,7 @@ export function createWebCryptoProvider(
   keyStore?: FieldCaptureKeyStore,
 ): FieldCaptureCryptoProvider {
   const memoryKeys = new Map<string, CryptoKey>()
+  const inFlightKeys = new Map<string, Promise<CryptoKey>>()
 
   const isSupported = (): boolean =>
     typeof globalThis !== 'undefined' &&
@@ -57,32 +58,36 @@ export function createWebCryptoProvider(
     const cached = memoryKeys.get(keyId)
     if (cached) return cached
 
-    if (keyStore) {
-      try {
+    const inFlight = inFlightKeys.get(keyId)
+    if (inFlight) return inFlight
+
+    const promise = (async (): Promise<CryptoKey> => {
+      if (keyStore) {
         const persisted = await keyStore.loadKey(keyId)
         if (persisted) {
           memoryKeys.set(keyId, persisted)
           return persisted
         }
-      } catch {
-        // Ignore keystore read errors cleanly and fall back to fresh key generation below
       }
-    }
 
-    const generated = await globalThis.crypto.subtle.generateKey(
-      { name: 'AES-GCM', length: 256 },
-      false, // non-extractable
-      ['encrypt', 'decrypt'],
-    )
-    memoryKeys.set(keyId, generated)
-    if (keyStore) {
-      try {
+      const generated = await globalThis.crypto.subtle.generateKey(
+        { name: 'AES-GCM', length: 256 },
+        false, // non-extractable
+        ['encrypt', 'decrypt'],
+      )
+      if (keyStore) {
         await keyStore.saveKey(keyId, generated)
-      } catch {
-        // Non-fatal: still usable in memory for active session
       }
+      memoryKeys.set(keyId, generated)
+      return generated
+    })()
+
+    inFlightKeys.set(keyId, promise)
+    try {
+      return await promise
+    } finally {
+      inFlightKeys.delete(keyId)
     }
-    return generated
   }
 
   const encryptJson = async (

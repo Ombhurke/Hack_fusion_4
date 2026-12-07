@@ -325,6 +325,7 @@ class ClaimedWorkItemExecution:
     config_snapshot: dict[str, Any]
     tool_context: PinnedToolExecutionContext | None = None
     checkpoint_store: DurableCheckpointStore | None = None
+    resume_from_checkpoint: bool = False
 
 
 class Phase4Repository(Protocol):

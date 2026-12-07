@@ -68,6 +68,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         allow_headers=[
             "Authorization",
             "Content-Type",
+            "Idempotency-Key",
+            "X-Actor-Scope",
             "X-Request-ID",
             "X-Support-Session-Token",
         ],
