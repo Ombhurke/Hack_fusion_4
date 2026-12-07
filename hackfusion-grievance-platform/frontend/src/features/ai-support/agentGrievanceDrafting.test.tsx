@@ -2,6 +2,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { LocaleProvider } from '../../i18n/LocaleContext'
 import { setAuthClientForTests } from '../../services/authService'
+import * as loksunoApi from '../../services/loksunoApi'
 import type { CategoryMasterItem, JurisdictionItem } from '../../types/citizen'
 import { NewGrievanceScreen } from '../citizen-portal/NewGrievanceScreen'
 import { CitizenSupportCompanion } from './CitizenSupportCompanion'
@@ -248,6 +249,18 @@ describe('LokSuno Sahayak interactive grievance pre-filling', () => {
 
   it('auto-fills address from live GPS when location is ON, prompts photo upload, and pre-fills Raise Grievance completely', async () => {
     mockCitizenSession()
+    vi.spyOn(loksunoApi, 'uploadGrievanceEvidence').mockImplementation(async (grievanceId, file) => ({
+      id: 'att-agent-1',
+      grievance_id: grievanceId,
+      original_filename: file.name,
+      verified_mime_type: file.type || 'image/png',
+      file_size_bytes: file.size,
+      sha256: 'mocksha256',
+      scan_status: 'QUARANTINED',
+      visibility: 'OWNER_ONLY',
+      exif_stripped: true,
+      created_at: '2026-12-02T21:55:00Z',
+    }))
     const submissions: Array<Record<string, unknown>> = []
     vi.stubGlobal('fetch', buildApiFetchMock({ onCreateGrievance: (b) => { submissions.push(b) } }))
 

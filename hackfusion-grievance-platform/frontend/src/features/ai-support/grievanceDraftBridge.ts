@@ -4,6 +4,8 @@
  * drafts and pre-fill every Raise Grievance input (including confirmed GPS & photos).
  */
 
+import type { IncidentDurationCode } from '../../types/citizen'
+
 export const CITIZEN_MEMORY_STORAGE_KEY = 'loksuno_sahayak_citizen_memory_v1'
 export const AGENT_PREFILL_STORAGE_KEY = 'loksuno_sahayak_prefill_v1'
 export const AGENT_DRAFT_READY_EVENT = 'loksuno:agent-draft-ready'
@@ -46,6 +48,10 @@ export interface AgentFilledGrievanceDraft {
   jurisdictionId: string
   talukaName?: string
   locality: string
+  incidentDate?: string
+  incidentDuration?: IncidentDurationCode | ''
+  referenceNumber?: string
+  desiredOutcome?: string
   confirmedRouting: boolean
   gpsLocation?: AgentGpsPayload | null
   serializedFiles?: SerializedAgentAttachment[]

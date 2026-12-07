@@ -160,6 +160,12 @@ def manual_payload_digest(payload: CreateGrievanceRequest) -> str:
             "description": payload.description,
             "jurisdiction_id": str(payload.jurisdiction_id),
             "locality": payload.locality,
+            "incident_date": (
+                payload.incident_date.isoformat() if payload.incident_date else None
+            ),
+            "incident_duration": payload.incident_duration,
+            "reference_number": payload.reference_number,
+            "desired_outcome": payload.desired_outcome,
             "location": (
                 {
                     "latitude": payload.location.latitude,
@@ -193,6 +199,10 @@ def create_grievance_record_in_tx(
     longitude: float | None = None,
     accuracy_metres: float | None = None,
     captured_at: datetime | None = None,
+    incident_date: Any = None,
+    incident_duration: str | None = None,
+    reference_number: str | None = None,
+    desired_outcome: str | None = None,
     tracking_ref_override: str | None = None,
     priority_override: str | None = None,
     status_reason_code: str = "CITIZEN_SUBMITTED",
@@ -224,11 +234,84 @@ def create_grievance_record_in_tx(
         compact = " ".join(description.split())
         public_summary = compact[:240]
 
+    has_extended_fields = any(
+        val is not None
+        for val in (incident_date, incident_duration, reference_number, desired_outcome)
+    )
     g_row = None
     attempts = 1 if tracking_ref_override else 5
     for _ in range(attempts):
         candidate_ref = tracking_ref_override or f"LS-{now_utc.year}-{secrets.token_hex(4).upper()}"
         try:
+            g_row = conn.execute(
+                """
+                INSERT INTO app.grievances (
+                    tracking_ref,
+                    citizen_user_id,
+                    category_id,
+                    department_id,
+                    jurisdiction_id,
+                    assigned_officer_id,
+                    status,
+                    priority,
+                    is_sensitive,
+                    identity_hiding,
+                    auto_resolution_allowed,
+                    title,
+                    public_summary,
+                    broad_taluka,
+                    broad_locality,
+                    preferred_language,
+                    sla_due_at,
+                    critical_ack_due_at,
+                    sla_calendar_version,
+                    incident_date,
+                    incident_duration,
+                    reference_number,
+                    desired_outcome
+                )
+                VALUES (
+                    %s, %s, %s, %s, %s, NULL,
+                    'SUBMITTED', %s, %s, %s, %s,
+                    %s, %s, %s, %s, %s, %s, %s, %s,
+                    %s, %s, %s, %s
+                )
+                RETURNING id, tracking_ref, created_at, updated_at;
+                """,
+                (
+                    candidate_ref,
+                    citizen_user_id,
+                    category.category_id,
+                    category.department_id,
+                    jurisdiction_id,
+                    effective_priority,
+                    category.sensitive,
+                    category.identity_hiding,
+                    category.auto_resolution_allowed,
+                    title[:200],
+                    public_summary,
+                    taluka_name[:100] if taluka_name else None,
+                    locality[:200] if locality else None,
+                    preferred_language if preferred_language in {"en", "hi", "mr"} else "en",
+                    sla.sla_due_at,
+                    sla.critical_ack_due_at,
+                    sla.calendar_version,
+                    incident_date,
+                    incident_duration,
+                    reference_number[:100] if reference_number else None,
+                    desired_outcome[:500] if desired_outcome else None,
+                ),
+            ).fetchone()
+            break
+        except psycopg.errors.UndefinedColumn as exc:
+            if has_extended_fields:
+                raise HTTPException(
+                    status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                    detail=(
+                        "Database schema for structured grievance incident details "
+                        "is not available."
+                    ),
+                ) from exc
             g_row = conn.execute(
                 """
                 INSERT INTO app.grievances (
@@ -644,6 +727,10 @@ def create_manual_grievance_idempotent(
             longitude=payload.location.longitude if payload.location else None,
             accuracy_metres=payload.location.accuracy_metres if payload.location else None,
             captured_at=payload.location.captured_at if payload.location else None,
+            incident_date=payload.incident_date,
+            incident_duration=payload.incident_duration,
+            reference_number=payload.reference_number,
+            desired_outcome=payload.desired_outcome,
             status_reason_code="CITIZEN_SUBMITTED",
             status_safe_note="Grievance submitted via LokSuno citizen portal.",
             audit_action="GRIEVANCE_SUBMITTED",
@@ -674,6 +761,10 @@ def create_manual_grievance_idempotent(
             updated_at=created.updated_at,
             status_history=created.status_history,
             location=created.location_detail,
+            incident_date=payload.incident_date,
+            incident_duration=payload.incident_duration,
+            reference_number=payload.reference_number,
+            desired_outcome=payload.desired_outcome,
         ),
         True,
     )

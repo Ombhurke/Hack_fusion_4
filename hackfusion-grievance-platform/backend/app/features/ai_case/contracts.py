@@ -7,11 +7,17 @@ formats used across B01-B10 without importing Developer A's support domain.
 from __future__ import annotations
 
 import uuid
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from enum import StrEnum
 from typing import Any, Literal
 
 from pydantic import BaseModel, Field, field_validator
+
+from app.schemas.citizen import (
+    IncidentDurationCode,
+    normalize_optional_text,
+    validate_incident_date,
+)
 
 HUMAN_REVIEW_CONFIDENCE_THRESHOLD = 0.70
 
@@ -156,6 +162,10 @@ class CaseGrievanceDraftDTO(BaseModel):
     evidence_summaries: list[EvidenceAnalysisResult] = Field(default_factory=list)
     missing_info_prompts: list[str] = Field(default_factory=list)
     field_states: dict[str, DraftFieldState] = Field(default_factory=dict)
+    incident_date: date | None = None
+    incident_duration: IncidentDurationCode | None = None
+    reference_number: str | None = Field(default=None, max_length=100)
+    desired_outcome: str | None = Field(default=None, max_length=500)
     requires_explicit_submission: Literal[True] = True
     is_submitted: bool = False
 
@@ -171,6 +181,25 @@ class ExplicitSubmissionConfirmation(BaseModel):
     jurisdiction_id: uuid.UUID | None = None
     jurisdiction_code: str | None = Field(default=None, max_length=64)
     locality: str | None = Field(default=None, max_length=200)
+    incident_date: date | None = None
+    incident_duration: IncidentDurationCode | None = None
+    reference_number: str | None = None
+    desired_outcome: str | None = None
+
+    @field_validator("incident_date")
+    @classmethod
+    def _check_incident_date(cls, value: date | None) -> date | None:
+        return validate_incident_date(value)
+
+    @field_validator("reference_number", mode="before")
+    @classmethod
+    def _clean_reference_number(cls, value: str | None) -> str | None:
+        return normalize_optional_text(value, max_length=100, field_label="Reference number")
+
+    @field_validator("desired_outcome", mode="before")
+    @classmethod
+    def _clean_desired_outcome(cls, value: str | None) -> str | None:
+        return normalize_optional_text(value, max_length=500, field_label="Desired outcome")
 
     @field_validator("explicit_user_confirmed")
     @classmethod

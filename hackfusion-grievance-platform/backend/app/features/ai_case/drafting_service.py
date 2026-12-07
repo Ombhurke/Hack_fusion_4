@@ -348,10 +348,27 @@ def submit_draft_with_explicit_confirmation(
     if len(locality) < 2:
         locality = "Nanded"
 
+    chosen_incident_date = confirmation.incident_date or draft.incident_date
+    chosen_incident_duration = confirmation.incident_duration or draft.incident_duration
+    chosen_reference_number = confirmation.reference_number or draft.reference_number
+    chosen_desired_outcome = confirmation.desired_outcome or draft.desired_outcome
+
     draft_idem_key = f"ai-draft:{draft_id}"
-    draft_digest = hashlib.sha256(
-        f"{draft_id}:{draft.title}:{draft.description}:{locality}".encode()
-    ).hexdigest()
+    digest_base = f"{draft_id}:{draft.title}:{draft.description}:{locality}"
+    if any(
+        v is not None
+        for v in (
+            chosen_incident_date,
+            chosen_incident_duration,
+            chosen_reference_number,
+            chosen_desired_outcome,
+        )
+    ):
+        digest_base = (
+            f"{digest_base}:{chosen_incident_date}:{chosen_incident_duration}:"
+            f"{chosen_reference_number}:{chosen_desired_outcome}"
+        )
+    draft_digest = hashlib.sha256(digest_base.encode()).hexdigest()
 
     with open_rls_transaction(citizen_uuid, settings=settings) as conn:
         acquire_intake_idempotency_lock(
@@ -467,6 +484,10 @@ def submit_draft_with_explicit_confirmation(
             reporter_name=reporter_name,
             latitude=draft.location.latitude if draft.location.citizen_confirmed else None,
             longitude=draft.location.longitude if draft.location.citizen_confirmed else None,
+            incident_date=chosen_incident_date,
+            incident_duration=chosen_incident_duration,
+            reference_number=chosen_reference_number,
+            desired_outcome=chosen_desired_outcome,
             priority_override=draft.suggested_priority,
             status_reason_code="AI_DRAFT_CONFIRMED_SUBMITTED",
             status_safe_note="Grievance submitted after explicit citizen confirmation of AI draft.",

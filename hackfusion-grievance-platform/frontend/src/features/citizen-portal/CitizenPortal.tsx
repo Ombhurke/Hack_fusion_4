@@ -511,7 +511,10 @@ const CitizenPortalContent: React.FC<PortalBridgeCallbacks> = ({
         void loadGrievances('all')
       } else if (route === 'my_grievances') {
         void loadGrievances(grievanceFilter)
-      } else if (route === 'new_grievance' && (categories.length === 0 || jurisdictions.length === 0)) {
+      } else if (
+        (route === 'new_grievance' || route === 'profile') &&
+        (categories.length === 0 || jurisdictions.length === 0)
+      ) {
         void loadCatalogs()
       }
     }, 0)
@@ -674,6 +677,7 @@ const CitizenPortalContent: React.FC<PortalBridgeCallbacks> = ({
       >
         <ProfileScreen
           profile={profile}
+          jurisdictions={jurisdictions}
           isFirstTimeSetup={true}
           onSaved={(updated) => {
             setProfile(updated)
@@ -716,6 +720,7 @@ const CitizenPortalContent: React.FC<PortalBridgeCallbacks> = ({
         return (
           <NewGrievanceScreen
             citizenUserId={profile.id}
+            profile={profile}
             autoResumeDraft={autoResumeDraft}
             categories={categories}
             jurisdictions={jurisdictions}
@@ -804,6 +809,7 @@ const CitizenPortalContent: React.FC<PortalBridgeCallbacks> = ({
         return (
           <ProfileScreen
             profile={profile}
+            jurisdictions={jurisdictions}
             isFirstTimeSetup={false}
             onBack={() => navigateTo('dashboard')}
             onSaved={(updated) => {

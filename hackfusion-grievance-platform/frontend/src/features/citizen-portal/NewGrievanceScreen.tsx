@@ -21,8 +21,10 @@ import {
 } from '../../services/loksunoApi'
 import type {
   CategoryMasterItem,
+  CitizenProfile,
   GrievanceAttachmentItem,
   GrievanceDetail,
+  IncidentDurationCode,
   JurisdictionItem,
 } from '../../types/citizen'
 import { buildGrievanceLocationSubmission } from '../location/location-service'
@@ -50,10 +52,25 @@ import {
   ConfirmRoutingLabel,
   GrievancePolicySummaryCard,
 } from './GrievancePolicySummaryCard'
-import { stageAcceptedEvidenceFiles, type ValidationField } from './newGrievanceHelpers'
+import {
+  getTodayIstDateString,
+  stageAcceptedEvidenceFiles,
+  type ValidationField,
+} from './newGrievanceHelpers'
+
+const INCIDENT_DURATION_OPTIONS: IncidentDurationCode[] = [
+  'today_new',
+  'days_1_7',
+  'weeks_1_4',
+  'months_1_6',
+  'months_6_plus',
+  'ongoing',
+  'unknown',
+]
 
 interface NewGrievanceScreenProps {
   citizenUserId?: string | null
+  profile?: CitizenProfile | null
   autoResumeDraft?: boolean
   draftStorage?: OfflineDraftStorage
   categories: CategoryMasterItem[]
@@ -67,6 +84,7 @@ interface NewGrievanceScreenProps {
 
 export const NewGrievanceScreen: React.FC<NewGrievanceScreenProps> = ({
   citizenUserId = null,
+  profile = null,
   autoResumeDraft = false,
   draftStorage,
   categories,
@@ -84,8 +102,19 @@ export const NewGrievanceScreen: React.FC<NewGrievanceScreenProps> = ({
   const [description, setDescription] = useState('')
   const [jurisdictionId, setJurisdictionId] = useState('')
   const [locality, setLocality] = useState('')
+  const [incidentDate, setIncidentDate] = useState('')
+  const [incidentDuration, setIncidentDuration] = useState<IncidentDurationCode | ''>('')
+  const [referenceNumber, setReferenceNumber] = useState('')
+  const [desiredOutcome, setDesiredOutcome] = useState('')
+  const [detectedAddressText, setDetectedAddressText] = useState<string | null>(null)
+  const [dismissedMismatchKey, setDismissedMismatchKey] = useState<string | null>(null)
   const [confirmedRouting, setConfirmedRouting] = useState(false)
   const [isSubmitting, setIsSubmitting] = useState(false)
+  const [recoverySubmission, setRecoverySubmission] = useState<{
+    created: GrievanceDetail
+    attachments: GrievanceAttachmentItem[]
+  } | null>(null)
+  const [isRetryingAttachments, setIsRetryingAttachments] = useState(false)
   const submitIdempotencyKeyRef = useRef<string | null>(null)
   const [errorMessage, setErrorMessage] = useState<string | null>(null)
   const [invalidField, setInvalidField] = useState<ValidationField>(null)
@@ -120,6 +149,10 @@ export const NewGrievanceScreen: React.FC<NewGrievanceScreenProps> = ({
     description: '',
     jurisdictionId: '',
     locality: '',
+    incidentDate: '',
+    incidentDuration: '',
+    referenceNumber: '',
+    desiredOutcome: '',
   })
 
   useEffect(() => {
@@ -130,8 +163,23 @@ export const NewGrievanceScreen: React.FC<NewGrievanceScreenProps> = ({
       description,
       jurisdictionId,
       locality,
+      incidentDate,
+      incidentDuration,
+      referenceNumber,
+      desiredOutcome,
     }
-  }, [title, selectedCategoryName, selectedCategoryId, description, jurisdictionId, locality])
+  }, [
+    title,
+    selectedCategoryName,
+    selectedCategoryId,
+    description,
+    jurisdictionId,
+    locality,
+    incidentDate,
+    incidentDuration,
+    referenceNumber,
+    desiredOutcome,
+  ])
 
   useEffect(() => {
     return () => {
@@ -149,6 +197,10 @@ export const NewGrievanceScreen: React.FC<NewGrievanceScreenProps> = ({
       setDescription(draft.description)
       setJurisdictionId(draft.jurisdictionId)
       setLocality(draft.locality)
+      setIncidentDate(draft.incidentDate ?? '')
+      setIncidentDuration(draft.incidentDuration ?? '')
+      setReferenceNumber(draft.referenceNumber ?? '')
+      setDesiredOutcome(draft.desiredOutcome ?? '')
       setConfirmedRouting(false)
       setErrorMessage(null)
       setInvalidField(null)
@@ -248,6 +300,10 @@ export const NewGrievanceScreen: React.FC<NewGrievanceScreenProps> = ({
     setDescription('')
     setJurisdictionId('')
     setLocality('')
+    setIncidentDate('')
+    setIncidentDuration('')
+    setReferenceNumber('')
+    setDesiredOutcome('')
     setConfirmedRouting(false)
     setErrorMessage(null)
     setInvalidField(null)
@@ -288,6 +344,10 @@ export const NewGrievanceScreen: React.FC<NewGrievanceScreenProps> = ({
       setDescription(draft.description)
       setJurisdictionId(resolvedJurisdictionId)
       setLocality(sanitizedLocality)
+      setIncidentDate(draft.incidentDate ?? '')
+      setIncidentDuration(draft.incidentDuration ?? '')
+      setReferenceNumber(draft.referenceNumber ?? '')
+      setDesiredOutcome(draft.desiredOutcome ?? '')
       setAgentPrefilledLocationMissing(!sanitizedLocality)
       setConfirmedRouting(Boolean(resolvedCategoryId && draft.confirmedRouting))
       setErrorMessage(null)
@@ -347,6 +407,10 @@ export const NewGrievanceScreen: React.FC<NewGrievanceScreenProps> = ({
           description: draft.description,
           jurisdictionId: resolvedJurisdictionId,
           locality: draft.locality,
+          incidentDate: draft.incidentDate ?? '',
+          incidentDuration: draft.incidentDuration ?? '',
+          referenceNumber: draft.referenceNumber ?? '',
+          desiredOutcome: draft.desiredOutcome ?? '',
         })
       }
       clearAgentPrefillDraft()
@@ -391,8 +455,13 @@ export const NewGrievanceScreen: React.FC<NewGrievanceScreenProps> = ({
   const descriptionRef = useRef<HTMLTextAreaElement | null>(null)
   const talukaRef = useRef<HTMLSelectElement | null>(null)
   const localityRef = useRef<HTMLInputElement | null>(null)
+  const incidentDateRef = useRef<HTMLInputElement | null>(null)
   const locationConfirmRef = useRef<HTMLButtonElement | null>(null)
   const confirmRef = useRef<HTMLInputElement | null>(null)
+  const section1Ref = useRef<HTMLElement | null>(null)
+  const section2Ref = useRef<HTMLElement | null>(null)
+  const section3Ref = useRef<HTMLElement | null>(null)
+  const section4Ref = useRef<HTMLElement | null>(null)
 
   const titleId = useId()
   const categoryId = useId()
@@ -400,6 +469,10 @@ export const NewGrievanceScreen: React.FC<NewGrievanceScreenProps> = ({
   const descriptionId = useId()
   const talukaId = useId()
   const localityId = useId()
+  const incidentDateId = useId()
+  const incidentDurationId = useId()
+  const referenceNumberId = useId()
+  const desiredOutcomeId = useId()
   const confirmId = useId()
   const errorAlertId = useId()
 
@@ -427,6 +500,81 @@ export const NewGrievanceScreen: React.FC<NewGrievanceScreenProps> = ({
     () => categories.find((c) => c.category_id === selectedCategoryId) ?? null,
     [categories, selectedCategoryId],
   )
+
+  const todayIst = getTodayIstDateString()
+  const selectedJurisdiction = useMemo(
+    () => jurisdictions.find((j) => j.id === jurisdictionId) ?? null,
+    [jurisdictionId, jurisdictions],
+  )
+
+  const activeDetectedAddress =
+    detectedAddressText || geolocation.state.selectedAddressLabel || null
+
+  const mismatchSuggestion = useMemo(() => {
+    if (!activeDetectedAddress || !jurisdictionId || !selectedJurisdiction) return null
+    const normalizedAddr = activeDetectedAddress.toLowerCase()
+    const matches: { item: JurisdictionItem; index: number }[] = []
+    for (const j of jurisdictions) {
+      if (j.jurisdiction_level !== 'TALUKA') continue
+      const escaped = j.name.toLowerCase().replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+      const m = new RegExp(`\\b${escaped}\\b`, 'i').exec(normalizedAddr)
+      if (m) {
+        matches.push({ item: j, index: m.index })
+      }
+    }
+    if (matches.length === 0) return null
+    matches.sort((a, b) => a.index - b.index)
+    const matched = matches[0].item
+    if (matched.id === jurisdictionId) return null
+    const pairKey = `${jurisdictionId}:${matched.id}`
+    if (dismissedMismatchKey === pairKey) return null
+    return {
+      detected: matched,
+      selected: selectedJurisdiction,
+      pairKey,
+    }
+  }, [activeDetectedAddress, dismissedMismatchKey, jurisdictionId, jurisdictions, selectedJurisdiction])
+
+  const hasSavedHomeLocation = Boolean(
+    profile && (profile.home_jurisdiction_id || profile.home_locality?.trim()),
+  )
+
+  const handleUseSavedHomeLocation = () => {
+    if (!profile) return
+    const nextJurId =
+      profile.home_jurisdiction_id &&
+      jurisdictions.some((j) => j.id === profile.home_jurisdiction_id)
+        ? profile.home_jurisdiction_id
+        : jurisdictionId
+    const nextLoc = profile.home_locality?.trim() || locality
+    setJurisdictionId(nextJurId)
+    setLocality(nextLoc)
+    if (invalidField === 'taluka' || invalidField === 'locality') {
+      setInvalidField(null)
+    }
+    queueDraftSave({
+      ...latestFieldsRef.current,
+      jurisdictionId: nextJurId,
+      locality: nextLoc,
+    })
+    setDraftAnnouncement(t('newGrievance.savedHomeAppliedAnnouncement'))
+  }
+
+  const jumpToStep = (step: 1 | 2 | 3 | 4) => {
+    const targetRef =
+      step === 1
+        ? section1Ref.current
+        : step === 2
+          ? section2Ref.current
+          : step === 3
+            ? section3Ref.current
+            : section4Ref.current
+    targetRef?.scrollIntoView?.({ behavior: 'smooth', block: 'start' })
+    if (step === 1) titleRef.current?.focus()
+    else if (step === 2) talukaRef.current?.focus()
+    else if (step === 3) incidentDateRef.current?.focus()
+    else confirmRef.current?.focus()
+  }
 
   const handleCategoryChange = (categoryName: string) => {
     setSelectedCategoryName(categoryName)
@@ -500,6 +648,12 @@ export const NewGrievanceScreen: React.FC<NewGrievanceScreenProps> = ({
       localityRef.current?.focus()
       return
     }
+    if (incidentDate && (incidentDate < '1950-01-01' || incidentDate > todayIst)) {
+      setErrorMessage(t('newGrievance.validationIncidentDateFuture'))
+      setInvalidField('incidentDate')
+      incidentDateRef.current?.focus()
+      return
+    }
     if (geolocation.state.status === 'pin_unconfirmed') {
       setErrorMessage(t('newGrievance.validationConfirmPin'))
       setInvalidField('locationPin')
@@ -514,6 +668,8 @@ export const NewGrievanceScreen: React.FC<NewGrievanceScreenProps> = ({
     }
 
     const locationPayload = buildGrievanceLocationSubmission(geolocation.state)
+    const cleanRefNumber = referenceNumber.trim()
+    const cleanDesiredOutcome = desiredOutcome.trim()
 
     setIsSubmitting(true)
     if (!submitIdempotencyKeyRef.current) {
@@ -532,6 +688,10 @@ export const NewGrievanceScreen: React.FC<NewGrievanceScreenProps> = ({
           jurisdiction_id: jurisdictionId,
           locality: cleanLocality,
           ...(locationPayload ? { location: locationPayload } : {}),
+          ...(incidentDate ? { incident_date: incidentDate } : {}),
+          ...(incidentDuration ? { incident_duration: incidentDuration } : {}),
+          ...(cleanRefNumber ? { reference_number: cleanRefNumber } : {}),
+          ...(cleanDesiredOutcome ? { desired_outcome: cleanDesiredOutcome } : {}),
         },
         submitIdempotencyKeyRef.current,
       )
@@ -540,6 +700,7 @@ export const NewGrievanceScreen: React.FC<NewGrievanceScreenProps> = ({
       await clearDraft()
 
       const uploadedAttachments: GrievanceAttachmentItem[] = []
+      let failedUploads = 0
       if (stagedEvidence.length > 0) {
         for (const item of stagedEvidence) {
           setStagedEvidence((prev) =>
@@ -562,6 +723,7 @@ export const NewGrievanceScreen: React.FC<NewGrievanceScreenProps> = ({
               ),
             )
           } catch (uploadErr) {
+            failedUploads += 1
             const msg =
               uploadErr instanceof LokSunoApiError && uploadErr.message.trim()
                 ? uploadErr.message
@@ -577,6 +739,14 @@ export const NewGrievanceScreen: React.FC<NewGrievanceScreenProps> = ({
         }
       }
 
+      if (failedUploads > 0) {
+        setRecoverySubmission({
+          created,
+          attachments: [...(created.attachments ?? []), ...uploadedAttachments],
+        })
+        return
+      }
+
       onCreated({
         ...created,
         attachments: [...(created.attachments ?? []), ...uploadedAttachments],
@@ -589,6 +759,77 @@ export const NewGrievanceScreen: React.FC<NewGrievanceScreenProps> = ({
       )
     } finally {
       setIsSubmitting(false)
+    }
+  }
+
+  const handleRetryFailedAttachments = async () => {
+    if (!recoverySubmission || isRetryingAttachments) return
+    const failedItems = stagedEvidence.filter((item) => item.status === 'failed')
+    if (failedItems.length === 0) {
+      onCreated({
+        ...recoverySubmission.created,
+        attachments: recoverySubmission.attachments,
+      })
+      return
+    }
+
+    setIsRetryingAttachments(true)
+    const newlyUploaded: GrievanceAttachmentItem[] = []
+    let remainingFailures = 0
+    try {
+      for (const item of failedItems) {
+        setStagedEvidence((prev) =>
+          prev.map((q) =>
+            q.localId === item.localId
+              ? { ...q, status: 'uploading', progress: 5, errorMessage: undefined }
+              : q,
+          ),
+        )
+        try {
+          const uploaded = await uploadGrievanceEvidence(
+            recoverySubmission.created.id,
+            item.file,
+            (percent) => {
+              setStagedEvidence((prev) =>
+                prev.map((q) => (q.localId === item.localId ? { ...q, progress: percent } : q)),
+              )
+            },
+          )
+          newlyUploaded.push(uploaded)
+          setStagedEvidence((prev) =>
+            prev.map((q) =>
+              q.localId === item.localId ? { ...q, status: 'uploaded', progress: 100 } : q,
+            ),
+          )
+        } catch (uploadErr) {
+          remainingFailures += 1
+          const msg =
+            uploadErr instanceof LokSunoApiError && uploadErr.message.trim()
+              ? uploadErr.message
+              : t('evidence.errors.uploadGeneric')
+          setStagedEvidence((prev) =>
+            prev.map((q) =>
+              q.localId === item.localId
+                ? { ...q, status: 'failed', progress: 0, errorMessage: msg }
+                : q,
+            ),
+          )
+        }
+      }
+
+      const mergedAttachments = [...recoverySubmission.attachments, ...newlyUploaded]
+      setRecoverySubmission({
+        created: recoverySubmission.created,
+        attachments: mergedAttachments,
+      })
+      if (remainingFailures === 0) {
+        onCreated({
+          ...recoverySubmission.created,
+          attachments: mergedAttachments,
+        })
+      }
+    } finally {
+      setIsRetryingAttachments(false)
     }
   }
 
@@ -646,7 +887,80 @@ export const NewGrievanceScreen: React.FC<NewGrievanceScreenProps> = ({
         </div>
       ) : null}
 
-      {catalogLoading ? (
+      {recoverySubmission ? (
+        <div
+          role="region"
+          aria-label={t('newGrievance.partialRecoveryTitle')}
+          className="mt-5 space-y-4 rounded-lg border border-amber-300 bg-[#FFFDF7] p-5"
+        >
+          <div className="space-y-1">
+            <span className="inline-flex rounded bg-[#E6F4EA] px-2.5 py-0.5 font-mono text-xs font-semibold text-[#166534]">
+              {recoverySubmission.created.tracking_ref}
+            </span>
+            <h2 className="ls-serif text-lg font-bold text-[var(--ls-ink)]">
+              {t('newGrievance.partialRecoveryTitle')}
+            </h2>
+            <p className="text-sm text-[var(--ls-muted)]">
+              {t('newGrievance.partialRecoveryBody', {
+                ref: recoverySubmission.created.tracking_ref,
+              })}
+            </p>
+          </div>
+
+          <ul className="space-y-2 text-xs">
+            {stagedEvidence.map((item) => (
+              <li
+                key={item.localId}
+                className="flex flex-wrap items-center justify-between gap-2 rounded border border-[var(--ls-border)] bg-white px-3 py-2"
+              >
+                <span translate="no" className="notranslate font-medium text-[var(--ls-ink)]">
+                  {item.file.name}
+                </span>
+                <span
+                  className={
+                    item.status === 'uploaded'
+                      ? 'font-semibold text-[#166534]'
+                      : 'font-semibold text-red-800'
+                  }
+                >
+                  {item.status === 'uploaded'
+                    ? t('newGrievance.attachmentUploadedLabel')
+                    : item.errorMessage || t('evidence.errors.uploadGeneric')}
+                </span>
+              </li>
+            ))}
+          </ul>
+
+          <div className="flex flex-wrap items-center gap-3 pt-1">
+            {stagedEvidence.some((item) => item.status === 'failed') ? (
+              <button
+                type="button"
+                disabled={isRetryingAttachments}
+                aria-busy={isRetryingAttachments}
+                onClick={() => void handleRetryFailedAttachments()}
+                className="rounded-md bg-[var(--ls-brand-800)] px-4 py-2 text-sm font-semibold text-white hover:bg-[var(--ls-brand-700)] disabled:opacity-50"
+              >
+                {isRetryingAttachments
+                  ? t('newGrievance.retryingAttachments')
+                  : t('newGrievance.retryFailedAttachments')}
+              </button>
+            ) : null}
+            <button
+              type="button"
+              disabled={isRetryingAttachments}
+              onClick={() =>
+                onCreated({
+                  ...recoverySubmission.created,
+                  attachments: recoverySubmission.attachments,
+                })
+              }
+              className="rounded-md border border-[var(--ls-border)] bg-white px-4 py-2 text-sm font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-surface-paper)]"
+            >
+              {t('newGrievance.openCreatedGrievance')}
+            </button>
+          </div>
+        </div>
+      ) : catalogLoading ? (
         <div role="status" aria-live="polite" aria-label={t('newGrievance.loadingCatalog')} className="mt-6 space-y-5 animate-pulse">
           <div className="h-10 w-full rounded-md bg-[#e5e5e5]" />
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
@@ -672,7 +986,33 @@ export const NewGrievanceScreen: React.FC<NewGrievanceScreenProps> = ({
           </button>
         </div>
       ) : (
-        <form onSubmit={(e) => void handleSubmit(e)} className="mt-5 space-y-4" noValidate>
+        <form onSubmit={(e) => void handleSubmit(e)} className="mt-5 space-y-6" noValidate>
+          <nav
+            aria-label={t('newGrievance.stepsNavAriaLabel')}
+            className="grid grid-cols-2 gap-2 rounded-lg border border-[var(--ls-border)] bg-[var(--ls-surface-paper)] p-2 sm:grid-cols-4"
+          >
+            {(
+              [
+                [1, t('newGrievance.step1Short')],
+                [2, t('newGrievance.step2Short')],
+                [3, t('newGrievance.step3Short')],
+                [4, t('newGrievance.step4Short')],
+              ] as const
+            ).map(([stepNum, label]) => (
+              <button
+                key={stepNum}
+                type="button"
+                onClick={() => jumpToStep(stepNum)}
+                className="flex items-center gap-2 rounded-md border border-transparent bg-white px-2.5 py-1.5 text-left text-xs font-medium text-[var(--ls-ink)] transition hover:border-[var(--ls-brand-800)]/40 hover:bg-[var(--ls-brand-50)]"
+              >
+                <span className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-[var(--ls-brand-800)]/10 font-mono text-[11px] font-bold text-[var(--ls-brand-800)]">
+                  {stepNum}
+                </span>
+                <span className="truncate">{label}</span>
+              </button>
+            ))}
+          </nav>
+
           {errorMessage ? (
             <p
               id={errorAlertId}
@@ -683,8 +1023,16 @@ export const NewGrievanceScreen: React.FC<NewGrievanceScreenProps> = ({
             </p>
           ) : null}
 
-          <div>
-            <label htmlFor={titleId} className="block text-sm font-medium text-[var(--ls-ink)]">
+          <section
+            ref={section1Ref}
+            aria-label={t('newGrievance.step1Heading')}
+            className="space-y-4 rounded-lg border border-[var(--ls-border)] bg-white p-4 sm:p-5"
+          >
+            <h2 className="ls-serif text-base font-bold text-[var(--ls-ink)]">
+              {t('newGrievance.step1Heading')}
+            </h2>
+            <div>
+              <label htmlFor={titleId} className="block text-sm font-medium text-[var(--ls-ink)]">
               {t('newGrievance.complaintTitleLabel')}{' '}
               <span aria-hidden="true" className="text-red-700">
                 {t('common.requiredMark')}
@@ -825,9 +1173,50 @@ export const NewGrievanceScreen: React.FC<NewGrievanceScreenProps> = ({
               placeholder={t('newGrievance.descriptionPlaceholder')}
               className="notranslate mt-1.5 w-full rounded-md border border-[var(--ls-border)] bg-white px-3 py-2 text-sm text-[var(--ls-ink)] focus:border-[var(--ls-brand-800)] focus:outline-none focus:ring-2 focus:ring-[var(--ls-brand-800)]/20"
             />
-          </div>
+            </div>
+          </section>
 
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+          <section
+            ref={section2Ref}
+            aria-label={t('newGrievance.step2Heading')}
+            className="space-y-4 rounded-lg border border-[var(--ls-border)] bg-white p-4 sm:p-5"
+          >
+            <div className="flex flex-wrap items-start justify-between gap-2">
+              <div>
+                <h2 className="ls-serif text-base font-bold text-[var(--ls-ink)]">
+                  {t('newGrievance.step2Heading')}
+                </h2>
+                <p className="mt-0.5 text-xs text-[var(--ls-muted)]">
+                  {t('newGrievance.step2Subtitle')}
+                </p>
+              </div>
+              {hasSavedHomeLocation ? (
+                <button
+                  type="button"
+                  onClick={handleUseSavedHomeLocation}
+                  className="rounded-md border border-[var(--ls-brand-800)] bg-white px-3 py-1.5 text-xs font-semibold text-[var(--ls-brand-800)] hover:bg-[var(--ls-brand-50)]"
+                >
+                  {t('newGrievance.useSavedHomeLocation')}
+                </button>
+              ) : null}
+            </div>
+
+            {hasSavedHomeLocation ? (
+              <p className="rounded-md border border-[var(--ls-border)] bg-[var(--ls-surface-paper)] px-3 py-2 text-xs text-[var(--ls-muted)]">
+                {t('newGrievance.savedHomeHelper', {
+                  summary:
+                    [profile?.home_taluka_name, profile?.home_locality]
+                      .filter(Boolean)
+                      .join(', ') || '-',
+                })}
+              </p>
+            ) : profile ? (
+              <p className="text-xs text-[var(--ls-muted)]">
+                {t('newGrievance.noSavedHomeHint')}
+              </p>
+            ) : null}
+
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <div>
               <label htmlFor={talukaId} className="block text-sm font-medium text-[var(--ls-ink)]">
                 {t('newGrievance.talukaLabel')}{' '}
@@ -915,6 +1304,9 @@ export const NewGrievanceScreen: React.FC<NewGrievanceScreenProps> = ({
                 setErrorMessage(null)
               }
             }}
+            onDetectedAddress={(addr) => {
+              setDetectedAddressText(addr)
+            }}
             onSuggestLocality={(suggested) => {
               if (!suggested.trim()) return
               setLocality(suggested.trim().slice(0, 200))
@@ -922,14 +1314,335 @@ export const NewGrievanceScreen: React.FC<NewGrievanceScreenProps> = ({
             }}
           />
 
-          <EvidenceAttachmentSection
-            mode="staging"
-            disabled={isSubmitting}
-            stagedItems={stagedEvidence}
-            onAddFiles={handleAddStagedFiles}
-            onRemoveStaged={handleRemoveStagedFile}
-            validationMessage={evidenceValidationMsg}
-          />
+          {mismatchSuggestion ? (
+            <div
+              role="status"
+              className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-amber-300 bg-[#FFF8E6] px-3.5 py-2.5 text-xs text-[var(--ls-ink)]"
+            >
+              <p className="font-medium">
+                {t('newGrievance.locationMismatchWarning', {
+                  detectedTaluka: resolveJurisdictionLabel(
+                    mismatchSuggestion.detected,
+                    nativeLanguage,
+                  ),
+                  selectedTaluka: resolveJurisdictionLabel(
+                    mismatchSuggestion.selected,
+                    nativeLanguage,
+                  ),
+                })}
+              </p>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const nextJurId = mismatchSuggestion.detected.id
+                    setJurisdictionId(nextJurId)
+                    queueDraftSave({
+                      ...latestFieldsRef.current,
+                      jurisdictionId: nextJurId,
+                    })
+                  }}
+                  className="rounded border border-[var(--ls-brand-800)] bg-white px-2.5 py-1 text-xs font-semibold text-[var(--ls-brand-800)] hover:bg-[var(--ls-brand-50)]"
+                >
+                  {t('newGrievance.switchToDetectedTaluka', {
+                    taluka: resolveJurisdictionLabel(
+                      mismatchSuggestion.detected,
+                      nativeLanguage,
+                    ),
+                  })}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setDismissedMismatchKey(mismatchSuggestion.pairKey)}
+                  className="rounded border border-[var(--ls-border)] bg-white px-2.5 py-1 text-xs font-medium text-[var(--ls-muted)] hover:bg-slate-50"
+                >
+                  {t('newGrievance.keepSelectedTaluka', {
+                    taluka: resolveJurisdictionLabel(
+                      mismatchSuggestion.selected,
+                      nativeLanguage,
+                    ),
+                  })}
+                </button>
+              </div>
+            </div>
+          ) : null}
+          </section>
+
+          <section
+            ref={section3Ref}
+            aria-label={t('newGrievance.step3Heading')}
+            className="space-y-4 rounded-lg border border-[var(--ls-border)] bg-white p-4 sm:p-5"
+          >
+            <div>
+              <h2 className="ls-serif text-base font-bold text-[var(--ls-ink)]">
+                {t('newGrievance.step3Heading')}
+              </h2>
+              <p className="mt-0.5 text-xs text-[var(--ls-muted)]">
+                {t('newGrievance.step3Subtitle')}
+              </p>
+            </div>
+
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+              <div>
+                <label
+                  htmlFor={incidentDateId}
+                  className="block text-sm font-medium text-[var(--ls-ink)]"
+                >
+                  {t('newGrievance.incidentDateLabel')}{' '}
+                  <span className="text-xs font-normal text-[var(--ls-muted)]">
+                    ({t('profile.optionalTag')})
+                  </span>
+                </label>
+                <input
+                  ref={incidentDateRef}
+                  id={incidentDateId}
+                  type="date"
+                  max={todayIst}
+                  aria-invalid={invalidField === 'incidentDate'}
+                  aria-describedby={
+                    invalidField === 'incidentDate' && errorMessage ? errorAlertId : undefined
+                  }
+                  value={incidentDate}
+                  onChange={(e) => {
+                    const nextDate = e.target.value
+                    setIncidentDate(nextDate)
+                    if (invalidField === 'incidentDate') setInvalidField(null)
+                    queueDraftSave({ ...latestFieldsRef.current, incidentDate: nextDate })
+                  }}
+                  className="mt-1.5 w-full rounded-md border border-[var(--ls-border)] bg-white px-3 py-2 text-sm text-[var(--ls-ink)] focus:border-[var(--ls-brand-800)] focus:outline-none focus:ring-2 focus:ring-[var(--ls-brand-800)]/20"
+                />
+              </div>
+
+              <div>
+                <label
+                  htmlFor={incidentDurationId}
+                  className="block text-sm font-medium text-[var(--ls-ink)]"
+                >
+                  {t('newGrievance.incidentDurationLabel')}{' '}
+                  <span className="text-xs font-normal text-[var(--ls-muted)]">
+                    ({t('profile.optionalTag')})
+                  </span>
+                </label>
+                <select
+                  id={incidentDurationId}
+                  value={incidentDuration}
+                  onChange={(e) => {
+                    const nextDur = e.target.value as IncidentDurationCode | ''
+                    setIncidentDuration(nextDur)
+                    queueDraftSave({ ...latestFieldsRef.current, incidentDuration: nextDur })
+                  }}
+                  className="mt-1.5 w-full rounded-md border border-[var(--ls-border)] bg-white px-3 py-2 text-sm text-[var(--ls-ink)] focus:border-[var(--ls-brand-800)] focus:outline-none focus:ring-2 focus:ring-[var(--ls-brand-800)]/20"
+                >
+                  <option value="">{t('newGrievance.selectDuration')}</option>
+                  {INCIDENT_DURATION_OPTIONS.map((code) => (
+                    <option key={code} value={code}>
+                      {t(`newGrievance.durationOptions.${code}` as Parameters<typeof t>[0])}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+
+            <div>
+              <label
+                htmlFor={referenceNumberId}
+                className="block text-sm font-medium text-[var(--ls-ink)]"
+              >
+                {t('newGrievance.referenceNumberLabel')}{' '}
+                <span className="text-xs font-normal text-[var(--ls-muted)]">
+                  ({t('profile.optionalTag')})
+                </span>
+              </label>
+              <input
+                id={referenceNumberId}
+                type="text"
+                translate="no"
+                maxLength={100}
+                value={referenceNumber}
+                onChange={(e) => {
+                  const nextRef = e.target.value
+                  setReferenceNumber(nextRef)
+                  queueDraftSave({ ...latestFieldsRef.current, referenceNumber: nextRef })
+                }}
+                placeholder={t('newGrievance.referenceNumberPlaceholder')}
+                className="notranslate mt-1.5 w-full rounded-md border border-[var(--ls-border)] bg-white px-3 py-2 text-sm text-[var(--ls-ink)] focus:border-[var(--ls-brand-800)] focus:outline-none focus:ring-2 focus:ring-[var(--ls-brand-800)]/20"
+              />
+            </div>
+
+            <div>
+              <label
+                htmlFor={desiredOutcomeId}
+                className="block text-sm font-medium text-[var(--ls-ink)]"
+              >
+                {t('newGrievance.desiredOutcomeLabel')}{' '}
+                <span className="text-xs font-normal text-[var(--ls-muted)]">
+                  ({t('profile.optionalTag')})
+                </span>
+              </label>
+              <textarea
+                id={desiredOutcomeId}
+                rows={2}
+                translate="no"
+                maxLength={500}
+                value={desiredOutcome}
+                onChange={(e) => {
+                  const nextOutcome = e.target.value
+                  setDesiredOutcome(nextOutcome)
+                  queueDraftSave({ ...latestFieldsRef.current, desiredOutcome: nextOutcome })
+                }}
+                placeholder={t('newGrievance.desiredOutcomePlaceholder')}
+                className="notranslate mt-1.5 w-full rounded-md border border-[var(--ls-border)] bg-white px-3 py-2 text-sm text-[var(--ls-ink)] focus:border-[var(--ls-brand-800)] focus:outline-none focus:ring-2 focus:ring-[var(--ls-brand-800)]/20"
+              />
+            </div>
+
+            <EvidenceAttachmentSection
+              mode="staging"
+              disabled={isSubmitting}
+              stagedItems={stagedEvidence}
+              onAddFiles={handleAddStagedFiles}
+              onRemoveStaged={handleRemoveStagedFile}
+              validationMessage={evidenceValidationMsg}
+            />
+
+            {citizenUserId && stagedEvidence.length > 0 ? (
+              <p className="text-xs text-[var(--ls-muted)]">
+                {t('offlineDraft.localOnlyAttachmentsNote')}
+              </p>
+            ) : null}
+          </section>
+
+          <section
+            ref={section4Ref}
+            aria-label={t('newGrievance.step4Heading')}
+            className="space-y-4 rounded-lg border border-[var(--ls-border)] bg-[var(--ls-surface-paper)]/70 p-4 sm:p-5"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 className="ls-serif text-base font-bold text-[var(--ls-ink)]">
+                {t('newGrievance.step4Heading')}
+              </h2>
+              <div className="flex flex-wrap gap-2 text-xs">
+                <button
+                  type="button"
+                  onClick={() => jumpToStep(1)}
+                  className="font-medium text-[var(--ls-brand-800)] underline hover:text-[var(--ls-ink)]"
+                >
+                  {t('newGrievance.editIssueButton')}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => jumpToStep(2)}
+                  className="font-medium text-[var(--ls-brand-800)] underline hover:text-[var(--ls-ink)]"
+                >
+                  {t('newGrievance.editLocationButton')}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => jumpToStep(3)}
+                  className="font-medium text-[var(--ls-brand-800)] underline hover:text-[var(--ls-ink)]"
+                >
+                  {t('newGrievance.editDetailsButton')}
+                </button>
+              </div>
+            </div>
+
+            <dl className="grid grid-cols-1 gap-3 text-xs sm:grid-cols-2">
+              <div>
+                <dt className="font-semibold text-[var(--ls-muted)]">
+                  {t('newGrievance.complaintTitleLabel')}
+                </dt>
+                <dd translate="no" className="notranslate mt-0.5 text-[var(--ls-ink)]">
+                  {title.trim() || '-'}
+                </dd>
+              </div>
+              <div>
+                <dt className="font-semibold text-[var(--ls-muted)]">
+                  {t('grievanceDetail.responsibleDepartment')}
+                </dt>
+                <dd translate="no" className="notranslate mt-0.5 text-[var(--ls-ink)]">
+                  {selectedEntry
+                    ? `${resolveCategoryLabel(selectedEntry.category_id, selectedEntry.category_name, nativeLanguage)} · ${selectedEntry.responsible_department_name}`
+                    : '-'}
+                </dd>
+              </div>
+              <div>
+                <dt className="font-semibold text-[var(--ls-muted)]">
+                  {t('grievanceDetail.talukaLocality')}
+                </dt>
+                <dd translate="no" className="notranslate mt-0.5 text-[var(--ls-ink)]">
+                  {[
+                    selectedJurisdiction
+                      ? resolveJurisdictionLabel(selectedJurisdiction, nativeLanguage)
+                      : '',
+                    locality.trim(),
+                  ]
+                    .filter(Boolean)
+                    .join(', ') || '-'}
+                </dd>
+              </div>
+              <div>
+                <dt className="font-semibold text-[var(--ls-muted)]">
+                  {t('newGrievance.reviewEvidenceLabel')}
+                </dt>
+                <dd className="mt-0.5 text-[var(--ls-ink)]">
+                  {stagedEvidence.length > 0
+                    ? t('newGrievance.reviewEvidenceCount', { count: stagedEvidence.length })
+                    : t('newGrievance.reviewNoEvidence')}
+                </dd>
+              </div>
+              {incidentDate ? (
+                <div>
+                  <dt className="font-semibold text-[var(--ls-muted)]">
+                    {t('grievanceDetail.incidentDate')}
+                  </dt>
+                  <dd translate="no" className="notranslate mt-0.5 font-mono text-[var(--ls-ink)]">
+                    {incidentDate}
+                  </dd>
+                </div>
+              ) : null}
+              {incidentDuration ? (
+                <div>
+                  <dt className="font-semibold text-[var(--ls-muted)]">
+                    {t('grievanceDetail.incidentDuration')}
+                  </dt>
+                  <dd className="mt-0.5 text-[var(--ls-ink)]">
+                    {t(`newGrievance.durationOptions.${incidentDuration}` as Parameters<typeof t>[0])}
+                  </dd>
+                </div>
+              ) : null}
+              {referenceNumber.trim() ? (
+                <div>
+                  <dt className="font-semibold text-[var(--ls-muted)]">
+                    {t('grievanceDetail.referenceNumber')}
+                  </dt>
+                  <dd translate="no" className="notranslate mt-0.5 font-mono text-[var(--ls-ink)]">
+                    {referenceNumber.trim()}
+                  </dd>
+                </div>
+              ) : null}
+              {desiredOutcome.trim() ? (
+                <div className="sm:col-span-2">
+                  <dt className="font-semibold text-[var(--ls-muted)]">
+                    {t('grievanceDetail.desiredOutcome')}
+                  </dt>
+                  <dd translate="no" className="notranslate mt-0.5 text-[var(--ls-ink)]">
+                    {desiredOutcome.trim()}
+                  </dd>
+                </div>
+              ) : null}
+              {profile ? (
+                <div className="sm:col-span-2">
+                  <dt className="font-semibold text-[var(--ls-muted)]">
+                    {t('newGrievance.reviewContactSummaryLabel')}
+                  </dt>
+                  <dd translate="no" className="notranslate mt-0.5 text-[var(--ls-ink)]">
+                    {[profile.display_name, profile.email, profile.contact_phone]
+                      .filter(Boolean)
+                      .join(' · ') || '-'}
+                  </dd>
+                </div>
+              ) : null}
+            </dl>
+          </section>
 
           {selectedEntry ? (
             <div className="flex items-start gap-2.5 rounded-lg border border-[var(--ls-border)] bg-[var(--ls-surface-paper)] p-3.5 text-xs text-[var(--ls-ink)]">

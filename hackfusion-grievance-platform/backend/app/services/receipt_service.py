@@ -84,6 +84,10 @@ _RECEIPT_STRINGS: dict[LanguageCode, Mapping[str, str]] = {
         "subcategory": "Subcategory",
         "responsible_department": "Responsible Department",
         "location": "Taluka & Locality",
+        "incident_date": "Incident Date",
+        "incident_duration": "Duration / Ongoing Status",
+        "reference_number": "Related Reference / Application No.",
+        "desired_outcome": "Requested Resolution / Outcome",
         "description": "Original Complaint Description",
         "acknowledgement_heading": "Acknowledgement",
         "acknowledgement_body": (
@@ -115,6 +119,10 @@ _RECEIPT_STRINGS: dict[LanguageCode, Mapping[str, str]] = {
         "subcategory": "उप-श्रेणी",
         "responsible_department": "जिम्मेदार विभाग",
         "location": "तालुका और क्षेत्र",
+        "incident_date": "घटना की तिथि",
+        "incident_duration": "अवधि / स्थिति",
+        "reference_number": "संबंधित संदर्भ / आवेदन संख्या",
+        "desired_outcome": "अपेक्षित समाधान",
         "description": "मूल शिकायत विवरण",
         "acknowledgement_heading": "पावती सूचना",
         "acknowledgement_body": (
@@ -145,6 +153,10 @@ _RECEIPT_STRINGS: dict[LanguageCode, Mapping[str, str]] = {
         "subcategory": "उप-वर्गवारी",
         "responsible_department": "जबाबदार विभाग",
         "location": "तालुका आणि परिसर",
+        "incident_date": "घटनेची तारीख",
+        "incident_duration": "कालावधी / स्थिती",
+        "reference_number": "संबंधित संदर्भ / अर्ज क्रमांक",
+        "desired_outcome": "अपेक्षित निवारण",
         "description": "मूळ तक्रारीचे वर्णन",
         "acknowledgement_heading": "पावती सूचना",
         "acknowledgement_body": (
@@ -159,6 +171,42 @@ _RECEIPT_STRINGS: dict[LanguageCode, Mapping[str, str]] = {
         "generated_footer": "LokSuno मधील जतन केलेल्या नोंदीवरून संगणकीय निर्मित · पृष्ठ {page} / {total}",
     },
 }
+
+_DURATION_TRANSLATIONS: dict[LanguageCode, Mapping[str, str]] = {
+    "en": {
+        "today_new": "Started today",
+        "days_1_7": "A few days (1–7 days)",
+        "weeks_1_4": "1–4 weeks",
+        "months_1_6": "1–6 months",
+        "months_6_plus": "More than 6 months",
+        "ongoing": "Ongoing / recurring",
+        "unknown": "Unknown",
+    },
+    "hi": {
+        "today_new": "आज शुरू हुआ",
+        "days_1_7": "कुछ दिन (1–7 दिन)",
+        "weeks_1_4": "1–4 सप्ताह",
+        "months_1_6": "1–6 महीने",
+        "months_6_plus": "6 महीने से अधिक",
+        "ongoing": "जारी / बार-बार होने वाली समस्या",
+        "unknown": "अज्ञात",
+    },
+    "mr": {
+        "today_new": "आज सुरू झाले",
+        "days_1_7": "काही दिवस (1–7 दिवस)",
+        "weeks_1_4": "1–4 आठवडे",
+        "months_1_6": "1–6 महिने",
+        "months_6_plus": "6 महिन्यांपेक्षा जास्त",
+        "ongoing": "सुरू असलेली / वारंवार घडणारी",
+        "unknown": "माहीत नाही",
+    },
+}
+
+
+def _translate_duration(language: LanguageCode, code: str) -> str:
+    return _DURATION_TRANSLATIONS.get(language, _DURATION_TRANSLATIONS["en"]).get(
+        code, sanitize_receipt_text(code)
+    )
 
 
 @dataclass(frozen=True)
@@ -449,6 +497,34 @@ def build_grievance_receipt_pdf(
         labels["location"],
         location_text,
     )
+    if getattr(detail, "incident_date", None):
+        _write_key_value_row(
+            pdf,
+            "LokSunoBody",
+            labels["incident_date"],
+            sanitize_receipt_text(str(detail.incident_date), labels["not_provided"]),
+        )
+    if getattr(detail, "incident_duration", None):
+        _write_key_value_row(
+            pdf,
+            "LokSunoBody",
+            labels["incident_duration"],
+            _translate_duration(language, str(detail.incident_duration)),
+        )
+    if getattr(detail, "reference_number", None):
+        _write_key_value_row(
+            pdf,
+            "LokSunoBody",
+            labels["reference_number"],
+            sanitize_receipt_text(detail.reference_number, labels["not_provided"]),
+        )
+    if getattr(detail, "desired_outcome", None):
+        _write_key_value_row(
+            pdf,
+            "LokSunoBody",
+            labels["desired_outcome"],
+            sanitize_receipt_text(detail.desired_outcome, labels["not_provided"]),
+        )
     pdf.ln(3)
 
     # Original description (multi-page capable, wraps long unbroken strings cleanly)

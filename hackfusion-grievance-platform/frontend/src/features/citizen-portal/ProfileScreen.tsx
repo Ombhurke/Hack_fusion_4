@@ -1,26 +1,37 @@
 import React, { useId, useRef, useState } from 'react'
 import { ProfilePhotoUploader } from '../../components/ProfilePhotoUploader'
+import { resolveJurisdictionLabel } from '../../i18n/controlledCatalog'
 import { useLocale } from '../../i18n/localeContextState'
 import { NATIVE_LANGUAGES } from '../../i18n/locales'
 import { LokSunoApiError, updateMyProfile } from '../../services/loksunoApi'
-import type { CitizenProfile, LanguageCode } from '../../types/citizen'
+import type { CitizenProfile, JurisdictionItem, LanguageCode } from '../../types/citizen'
 import { ConsentPreferencesPanel } from '../consent'
 
 interface ProfileScreenProps {
   profile: CitizenProfile
+  jurisdictions?: JurisdictionItem[]
   isFirstTimeSetup: boolean
   onSaved: (updated: CitizenProfile) => void
   onBack?: () => void
 }
 
+const PHONE_CLEAN_RE = /[\s\-().]+/g
+const PHONE_VALID_RE = /^\+?[1-9][0-9]{9,14}$/
+const POSTAL_VALID_RE = /^[1-9][0-9]{5}$/
+
 export const ProfileScreen: React.FC<ProfileScreenProps> = ({
   profile,
+  jurisdictions = [],
   isFirstTimeSetup,
   onSaved,
   onBack,
 }) => {
   const { t, nativeLanguage, applyProfilePreference } = useLocale()
   const [displayName, setDisplayName] = useState(profile.display_name ?? '')
+  const [contactPhone, setContactPhone] = useState(profile.contact_phone ?? '')
+  const [homeJurisdictionId, setHomeJurisdictionId] = useState(profile.home_jurisdiction_id ?? '')
+  const [homeLocality, setHomeLocality] = useState(profile.home_locality ?? '')
+  const [homePostalCode, setHomePostalCode] = useState(profile.home_postal_code ?? '')
   const externalLanguage: LanguageCode = isFirstTimeSetup
     ? nativeLanguage
     : profile.preferred_language
@@ -32,37 +43,78 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
     draftLanguage?.base === externalLanguage ? draftLanguage.value : externalLanguage
   const [isSaving, setIsSaving] = useState(false)
   const [errorMessage, setErrorMessage] = useState<string | null>(null)
-  const [nameInvalid, setNameInvalid] = useState(false)
+  const [invalidField, setInvalidField] = useState<'name' | 'phone' | 'postal' | null>(null)
   const [successMessage, setSuccessMessage] = useState<string | null>(null)
 
   const nameInputRef = useRef<HTMLInputElement | null>(null)
+  const phoneInputRef = useRef<HTMLInputElement | null>(null)
+  const postalInputRef = useRef<HTMLInputElement | null>(null)
   const emailId = useId()
   const emailHintId = useId()
   const nameId = useId()
   const langId = useId()
+  const phoneId = useId()
+  const phoneHintId = useId()
+  const homeTalukaId = useId()
+  const homeLocalityId = useId()
+  const homePostalId = useId()
   const errorId = useId()
+
+  const talukaOptions = jurisdictions.filter((j) => j.jurisdiction_level === 'TALUKA')
+  const districtStateSummary = [
+    profile.home_district_name || 'Nanded',
+    profile.home_state_name || 'Maharashtra',
+  ]
+    .filter(Boolean)
+    .join(', ')
 
   const handleSubmit = async (event: React.FormEvent) => {
     event.preventDefault()
     setErrorMessage(null)
-    setNameInvalid(false)
+    setInvalidField(null)
     setSuccessMessage(null)
 
     const trimmed = displayName.trim()
     if (trimmed.length < 2) {
       setErrorMessage(t('profile.validationNameLength'))
-      setNameInvalid(true)
+      setInvalidField('name')
       nameInputRef.current?.focus()
       return
     }
+
+    const cleanedPhone = contactPhone.trim().replace(PHONE_CLEAN_RE, '')
+    if (cleanedPhone && !PHONE_VALID_RE.test(cleanedPhone)) {
+      setErrorMessage(t('profile.validationPhoneInvalid'))
+      setInvalidField('phone')
+      phoneInputRef.current?.focus()
+      return
+    }
+
+    const cleanedPostal = homePostalCode.trim().replace(/\s+/g, '')
+    if (cleanedPostal && !POSTAL_VALID_RE.test(cleanedPostal)) {
+      setErrorMessage(t('profile.validationPostalInvalid'))
+      setInvalidField('postal')
+      postalInputRef.current?.focus()
+      return
+    }
+
+    const cleanedHomeLocality = homeLocality.trim()
 
     setIsSaving(true)
     try {
       const updated = await updateMyProfile({
         display_name: trimmed,
         preferred_language: preferredLanguage,
+        contact_phone: cleanedPhone || null,
+        home_jurisdiction_id: homeJurisdictionId || null,
+        home_locality: cleanedHomeLocality || null,
+        home_postal_code: cleanedPostal || null,
       })
       setDraftLanguage(null)
+      setContactPhone(updated.contact_phone ?? '')
+      setHomeJurisdictionId(updated.home_jurisdiction_id ?? '')
+      setHomeLocality(updated.home_locality ?? '')
+      setHomePostalCode(updated.home_postal_code ?? '')
       applyProfilePreference(updated.preferred_language)
       setSuccessMessage(t('profile.saveSuccess'))
       onSaved(updated)
@@ -170,12 +222,12 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
               translate="no"
               required
               aria-required="true"
-              aria-invalid={nameInvalid}
-              aria-describedby={nameInvalid && errorMessage ? errorId : undefined}
+              aria-invalid={invalidField === 'name'}
+              aria-describedby={invalidField === 'name' && errorMessage ? errorId : undefined}
               value={displayName}
               onChange={(e) => {
                 setDisplayName(e.target.value)
-                if (nameInvalid) setNameInvalid(false)
+                if (invalidField === 'name') setInvalidField(null)
               }}
               placeholder={t('profile.fullNamePlaceholder')}
               className="notranslate mt-1.5 w-full rounded-md border border-[var(--ls-border-strong)]/40 bg-white px-3 py-2 text-sm text-[var(--ls-ink)] focus:border-[var(--ls-brand-800)] focus:outline-none"
@@ -210,6 +262,148 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
               ))}
             </select>
           </div>
+
+          <fieldset className="space-y-3 rounded-lg border border-[var(--ls-border)] bg-[var(--ls-surface-paper)]/70 p-4">
+            <legend className="px-1 text-xs font-semibold uppercase tracking-wide text-[var(--ls-muted)]">
+              {t('profile.optionalContactSectionTitle')}
+            </legend>
+            <p className="text-xs leading-relaxed text-[var(--ls-muted)]">
+              {t('profile.optionalSectionNote')}
+            </p>
+
+            <div>
+              <label htmlFor={phoneId} className="block text-sm font-semibold text-[var(--ls-ink)]">
+                {t('profile.contactPhoneLabel')}{' '}
+                <span className="text-xs font-normal text-[var(--ls-muted)]">
+                  ({t('profile.optionalTag')})
+                </span>
+              </label>
+              <input
+                ref={phoneInputRef}
+                id={phoneId}
+                type="tel"
+                inputMode="tel"
+                translate="no"
+                aria-invalid={invalidField === 'phone'}
+                aria-describedby={`${phoneHintId}${invalidField === 'phone' && errorMessage ? ` ${errorId}` : ''}`}
+                value={contactPhone}
+                onChange={(e) => {
+                  setContactPhone(e.target.value)
+                  if (invalidField === 'phone') setInvalidField(null)
+                }}
+                placeholder={t('profile.contactPhonePlaceholder')}
+                className="notranslate mt-1.5 w-full rounded-md border border-[var(--ls-border-strong)]/40 bg-white px-3 py-2 text-sm text-[var(--ls-ink)] focus:border-[var(--ls-brand-800)] focus:outline-none"
+              />
+              <span id={phoneHintId} className="mt-1 block text-xs text-[var(--ls-muted)]">
+                {t('profile.contactPhoneHint')}
+              </span>
+            </div>
+
+            {talukaOptions.length > 0 ? (
+              <div>
+                <label
+                  htmlFor={homeTalukaId}
+                  className="block text-sm font-semibold text-[var(--ls-ink)]"
+                >
+                  {t('profile.homeTalukaLabel')}{' '}
+                  <span className="text-xs font-normal text-[var(--ls-muted)]">
+                    ({t('profile.optionalTag')})
+                  </span>
+                </label>
+                <select
+                  id={homeTalukaId}
+                  value={homeJurisdictionId}
+                  onChange={(e) => setHomeJurisdictionId(e.target.value)}
+                  className="mt-1.5 w-full rounded-md border border-[var(--ls-border-strong)]/40 bg-white px-3 py-2 text-sm text-[var(--ls-ink)] focus:border-[var(--ls-brand-800)] focus:outline-none"
+                >
+                  <option value="">{t('profile.homeTalukaNoneOption')}</option>
+                  {talukaOptions.map((j) => (
+                    <option
+                      key={j.id}
+                      value={j.id}
+                      translate="no"
+                      className="notranslate"
+                    >
+                      {resolveJurisdictionLabel(j, nativeLanguage)}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            ) : null}
+
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div>
+                <label
+                  htmlFor={homeLocalityId}
+                  className="block text-sm font-semibold text-[var(--ls-ink)]"
+                >
+                  {t('profile.homeLocalityLabel')}{' '}
+                  <span className="text-xs font-normal text-[var(--ls-muted)]">
+                    ({t('profile.optionalTag')})
+                  </span>
+                </label>
+                <input
+                  id={homeLocalityId}
+                  type="text"
+                  translate="no"
+                  maxLength={200}
+                  value={homeLocality}
+                  onChange={(e) => setHomeLocality(e.target.value)}
+                  placeholder={t('profile.homeLocalityPlaceholder')}
+                  className="notranslate mt-1.5 w-full rounded-md border border-[var(--ls-border-strong)]/40 bg-white px-3 py-2 text-sm text-[var(--ls-ink)] focus:border-[var(--ls-brand-800)] focus:outline-none"
+                />
+              </div>
+
+              <div>
+                <label
+                  htmlFor={homePostalId}
+                  className="block text-sm font-semibold text-[var(--ls-ink)]"
+                >
+                  {t('profile.homePostalLabel')}{' '}
+                  <span className="text-xs font-normal text-[var(--ls-muted)]">
+                    ({t('profile.optionalTag')})
+                  </span>
+                </label>
+                <input
+                  ref={postalInputRef}
+                  id={homePostalId}
+                  type="text"
+                  inputMode="numeric"
+                  translate="no"
+                  maxLength={10}
+                  aria-invalid={invalidField === 'postal'}
+                  aria-describedby={invalidField === 'postal' && errorMessage ? errorId : undefined}
+                  value={homePostalCode}
+                  onChange={(e) => {
+                    setHomePostalCode(e.target.value)
+                    if (invalidField === 'postal') setInvalidField(null)
+                  }}
+                  placeholder={t('profile.homePostalPlaceholder')}
+                  className="notranslate mt-1.5 w-full rounded-md border border-[var(--ls-border-strong)]/40 bg-white px-3 py-2 text-sm text-[var(--ls-ink)] focus:border-[var(--ls-brand-800)] focus:outline-none"
+                />
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-xs text-[var(--ls-muted)]">
+              <span>
+                {t('profile.derivedDistrictState', { region: districtStateSummary })}
+              </span>
+              {(contactPhone || homeJurisdictionId || homeLocality || homePostalCode) ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setContactPhone('')
+                    setHomeJurisdictionId('')
+                    setHomeLocality('')
+                    setHomePostalCode('')
+                  }}
+                  className="font-medium text-[var(--ls-ink)] underline hover:text-[var(--ls-brand-800)]"
+                >
+                  {t('profile.clearOptionalButton')}
+                </button>
+              ) : null}
+            </div>
+          </fieldset>
 
           <p className="rounded-md border border-amber-300 bg-[#FDF2D6]/60 px-3.5 py-2.5 text-xs text-[var(--ls-ink)]">
             {t('profile.roleNotice')}

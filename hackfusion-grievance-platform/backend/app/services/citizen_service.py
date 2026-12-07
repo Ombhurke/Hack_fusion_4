@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import uuid
 
+import psycopg.errors
 from fastapi import HTTPException, status
 
 from app.core.auth import AuthenticatedCitizen
@@ -50,21 +51,13 @@ from app.services.grievance_intake_service import create_manual_grievance_idempo
 _DEFAULT_TZ = "Asia/Kolkata"
 
 
-def get_citizen_profile(
+def _build_citizen_profile_response(
     citizen: AuthenticatedCitizen,
+    row: tuple[object, ...] | None,
     settings: Settings,
+    *,
+    home_taluka_name: str | None = None,
 ) -> CitizenProfileResponse:
-    """Return current authenticated citizen profile strictly via RLS."""
-    with open_rls_transaction(citizen.user_id, settings=settings) as conn:
-        row = conn.execute(
-            """
-            SELECT id, display_name, preferred_language, created_at, updated_at
-            FROM app.user_profiles
-            WHERE id = %s;
-            """,
-            (citizen.user_id,),
-        ).fetchone()
-
     if row is None:
         return CitizenProfileResponse(
             id=citizen.user_id,
@@ -72,18 +65,73 @@ def get_citizen_profile(
             display_name=None,
             preferred_language="en",
             profile_complete=False,
+            home_district_name=settings.deployment_district_name,
+            home_state_name=settings.deployment_state_name,
         )
 
-    display_name = row[1]
+    display_name = (
+        row[1]
+        if isinstance(row[1], str)
+        else (str(row[1]) if row[1] is not None else None)
+    )
+    resolved_taluka = (
+        str(row[9]) if len(row) > 9 and row[9] is not None else home_taluka_name
+    )
     return CitizenProfileResponse(
-        id=row[0],
+        id=row[0],  # type: ignore[arg-type]
         email=citizen.email,
         display_name=display_name,
-        preferred_language=row[2],
-        profile_complete=bool(display_name and str(display_name).strip()),
-        created_at=row[3],
-        updated_at=row[4],
+        preferred_language=row[2],  # type: ignore[arg-type]
+        profile_complete=bool(display_name and display_name.strip()),
+        contact_phone=row[5] if len(row) > 5 else None,  # type: ignore[arg-type]
+        home_jurisdiction_id=row[6] if len(row) > 6 else None,  # type: ignore[arg-type]
+        home_taluka_name=resolved_taluka,
+        home_locality=row[7] if len(row) > 7 else None,  # type: ignore[arg-type]
+        home_postal_code=row[8] if len(row) > 8 else None,  # type: ignore[arg-type]
+        home_district_name=settings.deployment_district_name,
+        home_state_name=settings.deployment_state_name,
+        created_at=row[3],  # type: ignore[arg-type]
+        updated_at=row[4],  # type: ignore[arg-type]
     )
+
+
+def get_citizen_profile(
+    citizen: AuthenticatedCitizen,
+    settings: Settings,
+) -> CitizenProfileResponse:
+    """Return current authenticated citizen profile strictly via RLS."""
+    with open_rls_transaction(citizen.user_id, settings=settings) as conn:
+        try:
+            row = conn.execute(
+                """
+                SELECT
+                    p.id,
+                    p.display_name,
+                    p.preferred_language,
+                    p.created_at,
+                    p.updated_at,
+                    p.contact_phone,
+                    p.home_jurisdiction_id,
+                    p.home_locality,
+                    p.home_postal_code,
+                    j.name AS home_taluka_name
+                FROM app.user_profiles p
+                LEFT JOIN app.jurisdictions j ON j.id = p.home_jurisdiction_id
+                WHERE p.id = %s;
+                """,
+                (citizen.user_id,),
+            ).fetchone()
+        except psycopg.errors.UndefinedColumn:
+            row = conn.execute(
+                """
+                SELECT id, display_name, preferred_language, created_at, updated_at
+                FROM app.user_profiles
+                WHERE id = %s;
+                """,
+                (citizen.user_id,),
+            ).fetchone()
+
+    return _build_citizen_profile_response(citizen, row, settings)
 
 
 def upsert_citizen_profile(
@@ -92,19 +140,126 @@ def upsert_citizen_profile(
     settings: Settings,
 ) -> CitizenProfileResponse:
     """Create or update permitted profile fields for the authenticated citizen only."""
+    fields_set = payload.model_fields_set
+    apply_phone = "contact_phone" in fields_set
+    apply_jurisdiction = "home_jurisdiction_id" in fields_set
+    apply_locality = "home_locality" in fields_set
+    apply_postal = "home_postal_code" in fields_set
+    writes_extended_values = any(
+        (
+            apply_phone and payload.contact_phone is not None,
+            apply_jurisdiction and payload.home_jurisdiction_id is not None,
+            apply_locality and payload.home_locality is not None,
+            apply_postal and payload.home_postal_code is not None,
+        )
+    )
+
     with open_rls_transaction(citizen.user_id, settings=settings) as conn:
-        row = conn.execute(
-            """
-            INSERT INTO app.user_profiles (id, display_name, preferred_language)
-            VALUES (%s, %s, %s)
-            ON CONFLICT (id) DO UPDATE
-            SET display_name = EXCLUDED.display_name,
-                preferred_language = EXCLUDED.preferred_language,
-                updated_at = now()
-            RETURNING id, display_name, preferred_language, created_at, updated_at;
-            """,
-            (citizen.user_id, payload.display_name, payload.preferred_language),
-        ).fetchone()
+        home_taluka_name: str | None = None
+        if apply_jurisdiction and payload.home_jurisdiction_id is not None:
+            jur_row = conn.execute(
+                """
+                SELECT id, name
+                FROM app.jurisdictions
+                WHERE id = %s AND active = true AND jurisdiction_level = 'TALUKA';
+                """,
+                (payload.home_jurisdiction_id,),
+            ).fetchone()
+            if jur_row is None:
+                raise HTTPException(
+                    status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                    detail="Selected home taluka jurisdiction is invalid or inactive.",
+                )
+            home_taluka_name = str(jur_row[1])
+
+        try:
+            row = conn.execute(
+                """
+                INSERT INTO app.user_profiles (
+                    id,
+                    display_name,
+                    preferred_language,
+                    contact_phone,
+                    home_jurisdiction_id,
+                    home_locality,
+                    home_postal_code
+                )
+                VALUES (%s, %s, %s, %s, %s, %s, %s)
+                ON CONFLICT (id) DO UPDATE
+                SET display_name = EXCLUDED.display_name,
+                    preferred_language = EXCLUDED.preferred_language,
+                    contact_phone = CASE
+                        WHEN %s THEN EXCLUDED.contact_phone
+                        ELSE app.user_profiles.contact_phone
+                    END,
+                    home_jurisdiction_id = CASE
+                        WHEN %s THEN EXCLUDED.home_jurisdiction_id
+                        ELSE app.user_profiles.home_jurisdiction_id
+                    END,
+                    home_locality = CASE
+                        WHEN %s THEN EXCLUDED.home_locality
+                        ELSE app.user_profiles.home_locality
+                    END,
+                    home_postal_code = CASE
+                        WHEN %s THEN EXCLUDED.home_postal_code
+                        ELSE app.user_profiles.home_postal_code
+                    END,
+                    updated_at = now()
+                RETURNING
+                    id,
+                    display_name,
+                    preferred_language,
+                    created_at,
+                    updated_at,
+                    contact_phone,
+                    home_jurisdiction_id,
+                    home_locality,
+                    home_postal_code;
+                """,
+                (
+                    citizen.user_id,
+                    payload.display_name,
+                    payload.preferred_language,
+                    payload.contact_phone if apply_phone else None,
+                    payload.home_jurisdiction_id if apply_jurisdiction else None,
+                    payload.home_locality if apply_locality else None,
+                    payload.home_postal_code if apply_postal else None,
+                    apply_phone,
+                    apply_jurisdiction,
+                    apply_locality,
+                    apply_postal,
+                ),
+            ).fetchone()
+            if (
+                home_taluka_name is None
+                and row is not None
+                and len(row) > 6
+                and row[6] is not None
+            ):
+                jur_lookup = conn.execute(
+                    "SELECT name FROM app.jurisdictions WHERE id = %s;",
+                    (row[6],),
+                ).fetchone()
+                if jur_lookup is not None:
+                    home_taluka_name = str(jur_lookup[0])
+        except (psycopg.errors.UndefinedColumn, psycopg.errors.InsufficientPrivilege) as exc:
+            if writes_extended_values:
+                raise HTTPException(
+                    status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                    detail="Database schema for extended citizen profile fields is not available.",
+                ) from exc
+            row = conn.execute(
+                """
+                INSERT INTO app.user_profiles (id, display_name, preferred_language)
+                VALUES (%s, %s, %s)
+                ON CONFLICT (id) DO UPDATE
+                SET display_name = EXCLUDED.display_name,
+                    preferred_language = EXCLUDED.preferred_language,
+                    updated_at = now()
+                RETURNING id, display_name, preferred_language, created_at, updated_at;
+                """,
+                (citizen.user_id, payload.display_name, payload.preferred_language),
+            ).fetchone()
 
         assert row is not None
         record_audit_event(
@@ -117,19 +272,17 @@ def upsert_citizen_profile(
                 target_table="app.user_profiles",
                 target_id=str(citizen.user_id),
                 outcome="SUCCEEDED",
-                safe_metadata={"preferred_language": payload.preferred_language},
+                safe_metadata={
+                    "preferred_language": payload.preferred_language,
+                    "has_contact_phone": bool(row[5]) if len(row) > 5 else False,
+                    "has_home_jurisdiction": bool(row[6]) if len(row) > 6 else False,
+                },
             ),
             allow_unprovisioned_fallback=True,
         )
 
-    return CitizenProfileResponse(
-        id=row[0],
-        email=citizen.email,
-        display_name=row[1],
-        preferred_language=row[2],
-        profile_complete=True,
-        created_at=row[3],
-        updated_at=row[4],
+    return _build_citizen_profile_response(
+        citizen, row, settings, home_taluka_name=home_taluka_name
     )
 
 
@@ -306,67 +459,139 @@ def get_citizen_grievance_detail(
 
     with open_rls_transaction(citizen.user_id, settings=settings) as conn:
         if parsed_uuid is not None:
-            row = conn.execute(
-                """
-                SELECT
-                    g.id,
-                    g.tracking_ref,
-                    g.title,
-                    COALESCE(pd.raw_complaint_text, g.public_summary) AS full_description,
-                    g.category_id,
-                    cm.category_name,
-                    cm.subcategory,
-                    d.department_name,
-                    COALESCE(g.broad_taluka, j.name, '') AS taluka_name,
-                    COALESCE(g.broad_locality, '') AS locality,
-                    g.status,
-                    g.priority,
-                    g.is_sensitive,
-                    g.identity_hiding,
-                    cm.sla_days,
-                    g.sla_due_at,
-                    g.created_at,
-                    g.updated_at
-                FROM app.grievances g
-                JOIN app.category_master cm ON cm.category_id = g.category_id
-                JOIN app.departments d ON d.id = g.department_id
-                LEFT JOIN app.jurisdictions j ON j.id = g.jurisdiction_id
-                LEFT JOIN app.grievance_private_details pd ON pd.grievance_id = g.id
-                WHERE g.id = %s AND g.citizen_user_id = %s;
-                """,
-                (parsed_uuid, citizen.user_id),
-            ).fetchone()
+            try:
+                row = conn.execute(
+                    """
+                    SELECT
+                        g.id,
+                        g.tracking_ref,
+                        g.title,
+                        COALESCE(pd.raw_complaint_text, g.public_summary) AS full_description,
+                        g.category_id,
+                        cm.category_name,
+                        cm.subcategory,
+                        d.department_name,
+                        COALESCE(g.broad_taluka, j.name, '') AS taluka_name,
+                        COALESCE(g.broad_locality, '') AS locality,
+                        g.status,
+                        g.priority,
+                        g.is_sensitive,
+                        g.identity_hiding,
+                        cm.sla_days,
+                        g.sla_due_at,
+                        g.created_at,
+                        g.updated_at,
+                        g.incident_date,
+                        g.incident_duration,
+                        g.reference_number,
+                        g.desired_outcome
+                    FROM app.grievances g
+                    JOIN app.category_master cm ON cm.category_id = g.category_id
+                    JOIN app.departments d ON d.id = g.department_id
+                    LEFT JOIN app.jurisdictions j ON j.id = g.jurisdiction_id
+                    LEFT JOIN app.grievance_private_details pd ON pd.grievance_id = g.id
+                    WHERE g.id = %s AND g.citizen_user_id = %s;
+                    """,
+                    (parsed_uuid, citizen.user_id),
+                ).fetchone()
+            except psycopg.errors.UndefinedColumn:
+                row = conn.execute(
+                    """
+                    SELECT
+                        g.id,
+                        g.tracking_ref,
+                        g.title,
+                        COALESCE(pd.raw_complaint_text, g.public_summary) AS full_description,
+                        g.category_id,
+                        cm.category_name,
+                        cm.subcategory,
+                        d.department_name,
+                        COALESCE(g.broad_taluka, j.name, '') AS taluka_name,
+                        COALESCE(g.broad_locality, '') AS locality,
+                        g.status,
+                        g.priority,
+                        g.is_sensitive,
+                        g.identity_hiding,
+                        cm.sla_days,
+                        g.sla_due_at,
+                        g.created_at,
+                        g.updated_at
+                    FROM app.grievances g
+                    JOIN app.category_master cm ON cm.category_id = g.category_id
+                    JOIN app.departments d ON d.id = g.department_id
+                    LEFT JOIN app.jurisdictions j ON j.id = g.jurisdiction_id
+                    LEFT JOIN app.grievance_private_details pd ON pd.grievance_id = g.id
+                    WHERE g.id = %s AND g.citizen_user_id = %s;
+                    """,
+                    (parsed_uuid, citizen.user_id),
+                ).fetchone()
         else:
-            row = conn.execute(
-                """
-                SELECT
-                    g.id,
-                    g.tracking_ref,
-                    g.title,
-                    COALESCE(pd.raw_complaint_text, g.public_summary) AS full_description,
-                    g.category_id,
-                    cm.category_name,
-                    cm.subcategory,
-                    d.department_name,
-                    COALESCE(g.broad_taluka, j.name, '') AS taluka_name,
-                    COALESCE(g.broad_locality, '') AS locality,
-                    g.status,
-                    g.priority,
-                    g.is_sensitive,
-                    g.identity_hiding,
-                    cm.sla_days,
-                    g.sla_due_at,
-                    g.created_at,
-                    g.updated_at
-                FROM app.grievances g
-                JOIN app.category_master cm ON cm.category_id = g.category_id
-                JOIN app.departments d ON d.id = g.department_id
-                LEFT JOIN app.jurisdictions j ON j.id = g.jurisdiction_id
-                LEFT JOIN app.grievance_private_details pd ON pd.grievance_id = g.id
-                WHERE g.tracking_ref = %s AND g.citizen_user_id = %s;
-                """,
-                (lookup, citizen.user_id),
-            ).fetchone()
+            try:
+                row = conn.execute(
+                    """
+                    SELECT
+                        g.id,
+                        g.tracking_ref,
+                        g.title,
+                        COALESCE(pd.raw_complaint_text, g.public_summary) AS full_description,
+                        g.category_id,
+                        cm.category_name,
+                        cm.subcategory,
+                        d.department_name,
+                        COALESCE(g.broad_taluka, j.name, '') AS taluka_name,
+                        COALESCE(g.broad_locality, '') AS locality,
+                        g.status,
+                        g.priority,
+                        g.is_sensitive,
+                        g.identity_hiding,
+                        cm.sla_days,
+                        g.sla_due_at,
+                        g.created_at,
+                        g.updated_at,
+                        g.incident_date,
+                        g.incident_duration,
+                        g.reference_number,
+                        g.desired_outcome
+                    FROM app.grievances g
+                    JOIN app.category_master cm ON cm.category_id = g.category_id
+                    JOIN app.departments d ON d.id = g.department_id
+                    LEFT JOIN app.jurisdictions j ON j.id = g.jurisdiction_id
+                    LEFT JOIN app.grievance_private_details pd ON pd.grievance_id = g.id
+                    WHERE g.tracking_ref = %s AND g.citizen_user_id = %s;
+                    """,
+                    (lookup, citizen.user_id),
+                ).fetchone()
+            except psycopg.errors.UndefinedColumn:
+                row = conn.execute(
+                    """
+                    SELECT
+                        g.id,
+                        g.tracking_ref,
+                        g.title,
+                        COALESCE(pd.raw_complaint_text, g.public_summary) AS full_description,
+                        g.category_id,
+                        cm.category_name,
+                        cm.subcategory,
+                        d.department_name,
+                        COALESCE(g.broad_taluka, j.name, '') AS taluka_name,
+                        COALESCE(g.broad_locality, '') AS locality,
+                        g.status,
+                        g.priority,
+                        g.is_sensitive,
+                        g.identity_hiding,
+                        cm.sla_days,
+                        g.sla_due_at,
+                        g.created_at,
+                        g.updated_at
+                    FROM app.grievances g
+                    JOIN app.category_master cm ON cm.category_id = g.category_id
+                    JOIN app.departments d ON d.id = g.department_id
+                    LEFT JOIN app.jurisdictions j ON j.id = g.jurisdiction_id
+                    LEFT JOIN app.grievance_private_details pd ON pd.grievance_id = g.id
+                    WHERE g.tracking_ref = %s AND g.citizen_user_id = %s;
+                    """,
+                    (lookup, citizen.user_id),
+                ).fetchone()
 
         if row is None:
             raise HTTPException(
@@ -489,6 +714,10 @@ def get_citizen_grievance_detail(
             for a in attachment_rows
         ],
         location=location_detail,
+        incident_date=row[18] if len(row) > 18 else None,
+        incident_duration=row[19] if len(row) > 19 else None,
+        reference_number=row[20] if len(row) > 20 else None,
+        desired_outcome=row[21] if len(row) > 21 else None,
     )
 
 

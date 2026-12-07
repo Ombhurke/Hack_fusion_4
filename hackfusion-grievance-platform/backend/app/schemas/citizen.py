@@ -3,14 +3,83 @@
 from __future__ import annotations
 
 import math
+import re
 import uuid
-from datetime import datetime
+from datetime import date, datetime
 from typing import Any, Literal
+from zoneinfo import ZoneInfo
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 LanguageCode = Literal["en", "hi", "mr"]
 GrievanceFilterGroup = Literal["all", "under_review", "in_progress", "resolved", "closed"]
+IncidentDurationCode = Literal[
+    "today_new",
+    "days_1_7",
+    "weeks_1_4",
+    "months_1_6",
+    "months_6_plus",
+    "ongoing",
+    "unknown",
+]
+
+_IST_TZ = ZoneInfo("Asia/Kolkata")
+_PHONE_CLEAN_RE = re.compile(r"[\s\-\(\)\.]+")
+_PHONE_VALID_RE = re.compile(r"^\+?[1-9][0-9]{9,14}$")
+_POSTAL_CODE_RE = re.compile(r"^[1-9][0-9]{5}$")
+
+
+def normalize_contact_phone(value: str | None) -> str | None:
+    """Normalize and validate an optional citizen contact phone number."""
+    if value is None:
+        return None
+    cleaned = _PHONE_CLEAN_RE.sub("", value.strip())
+    if not cleaned:
+        return None
+    if not _PHONE_VALID_RE.match(cleaned):
+        raise ValueError(
+            "Contact phone must contain 10 to 15 digits (optional leading +) "
+            "and cannot start with 0."
+        )
+    return cleaned
+
+
+def normalize_postal_code(value: str | None) -> str | None:
+    """Normalize and validate an optional 6-digit Indian PIN code string."""
+    if value is None:
+        return None
+    cleaned = re.sub(r"\s+", "", value.strip())
+    if not cleaned:
+        return None
+    if not _POSTAL_CODE_RE.match(cleaned):
+        raise ValueError("Postal code must be a valid 6-digit PIN code.")
+    return cleaned
+
+
+def normalize_optional_text(
+    value: str | None, *, max_length: int, field_label: str
+) -> str | None:
+    """Trim optional UTF-8 text (preserving Marathi/Hindi/English) or return None when blank."""
+    if value is None:
+        return None
+    cleaned = value.strip()
+    if not cleaned:
+        return None
+    if len(cleaned) > max_length:
+        raise ValueError(f"{field_label} must not exceed {max_length} characters.")
+    return cleaned
+
+
+def validate_incident_date(value: date | None) -> date | None:
+    """Validate optional incident date against reasonable bounds and IST current date."""
+    if value is None:
+        return None
+    if value < date(1950, 1, 1):
+        raise ValueError("Incident date cannot be earlier than 1950-01-01.")
+    today_ist = datetime.now(_IST_TZ).date()
+    if value > today_ist:
+        raise ValueError("Incident date cannot be in the future.")
+    return value
 
 CANONICAL_STATUS_LABELS: dict[str, str] = {
     "DRAFT": "Draft",
@@ -62,6 +131,13 @@ class CitizenProfileResponse(BaseModel):
     preferred_language: LanguageCode
     profile_complete: bool
     account_role: Literal["citizen"] = "citizen"
+    contact_phone: str | None = None
+    home_jurisdiction_id: uuid.UUID | None = None
+    home_taluka_name: str | None = None
+    home_locality: str | None = None
+    home_postal_code: str | None = None
+    home_district_name: str = "Nanded"
+    home_state_name: str = "Maharashtra"
     created_at: datetime | None = None
     updated_at: datetime | None = None
 
@@ -73,6 +149,10 @@ class UpdateCitizenProfileRequest(BaseModel):
 
     display_name: str = Field(..., min_length=2, max_length=120)
     preferred_language: LanguageCode = "en"
+    contact_phone: str | None = None
+    home_jurisdiction_id: uuid.UUID | None = None
+    home_locality: str | None = None
+    home_postal_code: str | None = None
 
     @field_validator("display_name")
     @classmethod
@@ -81,6 +161,21 @@ class UpdateCitizenProfileRequest(BaseModel):
         if len(cleaned) < 2:
             raise ValueError("Full name must contain at least 2 characters.")
         return cleaned
+
+    @field_validator("contact_phone", mode="before")
+    @classmethod
+    def _clean_contact_phone(cls, value: str | None) -> str | None:
+        return normalize_contact_phone(value)
+
+    @field_validator("home_locality", mode="before")
+    @classmethod
+    def _clean_home_locality(cls, value: str | None) -> str | None:
+        return normalize_optional_text(value, max_length=200, field_label="Home locality")
+
+    @field_validator("home_postal_code", mode="before")
+    @classmethod
+    def _clean_home_postal_code(cls, value: str | None) -> str | None:
+        return normalize_postal_code(value)
 
 
 class CategoryMasterItem(BaseModel):
@@ -163,6 +258,25 @@ class CreateGrievanceRequest(BaseModel):
     jurisdiction_id: uuid.UUID
     locality: str = Field(..., min_length=2, max_length=200)
     location: GrievanceLocationInput | None = None
+    incident_date: date | None = None
+    incident_duration: IncidentDurationCode | None = None
+    reference_number: str | None = None
+    desired_outcome: str | None = None
+
+    @field_validator("incident_date")
+    @classmethod
+    def _check_incident_date(cls, value: date | None) -> date | None:
+        return validate_incident_date(value)
+
+    @field_validator("reference_number", mode="before")
+    @classmethod
+    def _clean_reference_number(cls, value: str | None) -> str | None:
+        return normalize_optional_text(value, max_length=100, field_label="Reference number")
+
+    @field_validator("desired_outcome", mode="before")
+    @classmethod
+    def _clean_desired_outcome(cls, value: str | None) -> str | None:
+        return normalize_optional_text(value, max_length=500, field_label="Desired outcome")
 
     @field_validator("title", "subcategory", "locality")
     @classmethod
@@ -294,6 +408,10 @@ class GrievanceDetailResponse(BaseModel):
     status_history: list[GrievanceStatusHistoryItem]
     attachments: list[GrievanceAttachmentItem] = Field(default_factory=list)
     location: GrievanceLocationDetail | None = None
+    incident_date: date | None = None
+    incident_duration: IncidentDurationCode | None = None
+    reference_number: str | None = None
+    desired_outcome: str | None = None
     model_config = ConfigDict(from_attributes=True) if False else None
 
 

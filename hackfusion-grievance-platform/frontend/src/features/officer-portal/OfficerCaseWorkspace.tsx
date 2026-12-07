@@ -34,6 +34,13 @@ export interface OfficerCaseWorkspaceProps {
   onCaseUpdated?: () => void
 }
 
+interface OfficerCaseDetailMetadata {
+  incident_date?: string | null
+  incident_duration?: string | null
+  reference_number?: string | null
+  desired_outcome?: string | null
+}
+
 type WorkspaceTab = 'operations' | 'communication' | 'privacy_evidence' | 'replay_ai'
 
 export const OfficerCaseWorkspace: React.FC<OfficerCaseWorkspaceProps> = ({
@@ -44,6 +51,7 @@ export const OfficerCaseWorkspace: React.FC<OfficerCaseWorkspaceProps> = ({
   const { t, formatDateTime } = useLocale()
   const [activeTab, setActiveTab] = useState<WorkspaceTab>('operations')
   const [staffOptions, setStaffOptions] = useState<OfficerOption[]>([])
+  const [caseDetailMeta, setCaseDetailMeta] = useState<OfficerCaseDetailMetadata | null>(null)
 
   // C8 Citizen-Department thread
   const [messagesPage, setMessagesPage] = useState<ConversationPageResponse | null>(null)
@@ -83,6 +91,19 @@ export const OfficerCaseWorkspace: React.FC<OfficerCaseWorkspaceProps> = ({
       active = false
     }
   }, [item.department_id, item.jurisdiction_id])
+
+  useEffect(() => {
+    let active = true
+    void featureAuthFetch(`/officer/grievances/${encodeURIComponent(item.tracking_ref)}`)
+      .then(async (r) => (r.ok ? ((await r.json()) as OfficerCaseDetailMetadata) : null))
+      .then((detail) => {
+        if (active && detail) setCaseDetailMeta(detail)
+      })
+      .catch(() => undefined)
+    return () => {
+      active = false
+    }
+  }, [item.tracking_ref])
 
   useEffect(() => {
     let active = true
@@ -217,6 +238,53 @@ export const OfficerCaseWorkspace: React.FC<OfficerCaseWorkspaceProps> = ({
           >
             {item.public_summary}
           </p>
+          {(caseDetailMeta?.incident_date ||
+            caseDetailMeta?.incident_duration ||
+            caseDetailMeta?.reference_number ||
+            caseDetailMeta?.desired_outcome) ? (
+            <dl className="mt-2.5 flex flex-wrap gap-x-4 gap-y-1.5 rounded-md border border-[var(--ls-border)] bg-[var(--ls-surface-paper)]/70 px-3 py-2 text-[11px] text-[var(--ls-ink)]">
+              {caseDetailMeta.incident_date ? (
+                <div>
+                  <dt className="inline font-semibold text-[var(--ls-muted)]">
+                    {t('grievanceDetail.incidentDate')}:{' '}
+                  </dt>
+                  <dd translate="no" className="notranslate inline font-mono">
+                    {caseDetailMeta.incident_date}
+                  </dd>
+                </div>
+              ) : null}
+              {caseDetailMeta.incident_duration ? (
+                <div>
+                  <dt className="inline font-semibold text-[var(--ls-muted)]">
+                    {t('grievanceDetail.incidentDuration')}:{' '}
+                  </dt>
+                  <dd className="inline">
+                    {t(`newGrievance.durationOptions.${caseDetailMeta.incident_duration}` as Parameters<typeof t>[0])}
+                  </dd>
+                </div>
+              ) : null}
+              {caseDetailMeta.reference_number ? (
+                <div>
+                  <dt className="inline font-semibold text-[var(--ls-muted)]">
+                    {t('grievanceDetail.referenceNumber')}:{' '}
+                  </dt>
+                  <dd translate="no" className="notranslate inline font-mono">
+                    {caseDetailMeta.reference_number}
+                  </dd>
+                </div>
+              ) : null}
+              {caseDetailMeta.desired_outcome ? (
+                <div className="w-full">
+                  <dt className="inline font-semibold text-[var(--ls-muted)]">
+                    {t('grievanceDetail.desiredOutcome')}:{' '}
+                  </dt>
+                  <dd translate="no" className="notranslate inline">
+                    {caseDetailMeta.desired_outcome}
+                  </dd>
+                </div>
+              ) : null}
+            </dl>
+          ) : null}
         </div>
 
         <div className="flex flex-wrap items-center gap-2">

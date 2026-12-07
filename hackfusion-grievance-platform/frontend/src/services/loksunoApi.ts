@@ -36,6 +36,7 @@ import type {
   TemporalDataSource,
   TemporalGeoViewResponse,
   TimeGrain,
+  UpdateCitizenProfilePayload,
 } from '../types/citizen'
 import type {
   AuditComparisonFilters,
@@ -127,10 +128,9 @@ export async function fetchMyProfile(): Promise<CitizenProfile> {
   return apiRequest<CitizenProfile>('/api/v1/me/profile')
 }
 
-export async function updateMyProfile(payload: {
-  display_name: string
-  preferred_language: LanguageCode
-}): Promise<CitizenProfile> {
+export async function updateMyProfile(
+  payload: UpdateCitizenProfilePayload,
+): Promise<CitizenProfile> {
   return apiRequest<CitizenProfile>('/api/v1/me/profile', {
     method: 'PUT',
     body: JSON.stringify(payload),
@@ -780,7 +780,7 @@ export async function decideOfficerCorrectionRequest(
 
 export async function checkIsActiveOfficer(): Promise<boolean> {
   try {
-    const resp = await authorizedFetch('/api/v1/citizen/role')
+    const resp = await authorizedFetch('/api/v1/role')
     const data = (await resp.json()) as { is_officer?: boolean }
     return Boolean(data.is_officer)
   } catch {

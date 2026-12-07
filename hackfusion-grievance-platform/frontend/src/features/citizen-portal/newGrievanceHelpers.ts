@@ -12,9 +12,23 @@ export type ValidationField =
   | 'description'
   | 'taluka'
   | 'locality'
+  | 'incidentDate'
   | 'locationPin'
   | 'confirm'
   | null
+
+export function getTodayIstDateString(): string {
+  try {
+    return new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'Asia/Kolkata',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    }).format(new Date())
+  } catch {
+    return new Date().toISOString().slice(0, 10)
+  }
+}
 
 export function stageAcceptedEvidenceFiles(
   files: File[],

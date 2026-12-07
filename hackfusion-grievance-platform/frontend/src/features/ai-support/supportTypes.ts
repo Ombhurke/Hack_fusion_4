@@ -180,6 +180,10 @@ export interface PrefilledGrievanceDraft {
   jurisdiction_id?: string
   taluka_name?: string
   locality?: string
+  incident_date?: string | null
+  incident_duration?: string | null
+  reference_number?: string
+  desired_outcome?: string
   ready_to_prefill?: boolean
 }
 

@@ -305,6 +305,10 @@ class PrefilledGrievanceDraft(StrictSupportModel):
     jurisdiction_id: str = Field(default="", max_length=64)
     taluka_name: str = Field(default="", max_length=120)
     locality: str = Field(default="", max_length=200)
+    incident_date: str | None = Field(default=None, max_length=16)
+    incident_duration: str | None = Field(default=None, max_length=32)
+    reference_number: str = Field(default="", max_length=100)
+    desired_outcome: str = Field(default="", max_length=500)
     ready_to_prefill: bool = False
 
 

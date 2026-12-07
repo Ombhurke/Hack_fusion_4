@@ -265,7 +265,52 @@ export const GrievanceDetailScreen: React.FC<GrievanceDetailScreenProps> = ({
                 : ''}
             </dd>
           </div>
+          {detail.incident_date ? (
+            <div>
+              <dt className="text-xs font-semibold text-[var(--ls-muted)]">
+                {t('grievanceDetail.incidentDate')}
+              </dt>
+              <dd translate="no" className="notranslate mt-0.5 font-mono text-xs text-[var(--ls-ink)]">
+                {detail.incident_date}
+              </dd>
+            </div>
+          ) : null}
+          {detail.incident_duration ? (
+            <div>
+              <dt className="text-xs font-semibold text-[var(--ls-muted)]">
+                {t('grievanceDetail.incidentDuration')}
+              </dt>
+              <dd className="mt-0.5 font-medium text-[var(--ls-ink)]">
+                {t(`newGrievance.durationOptions.${detail.incident_duration}` as Parameters<typeof t>[0])}
+              </dd>
+            </div>
+          ) : null}
+          {detail.reference_number ? (
+            <div>
+              <dt className="text-xs font-semibold text-[var(--ls-muted)]">
+                {t('grievanceDetail.referenceNumber')}
+              </dt>
+              <dd translate="no" className="notranslate mt-0.5 font-mono text-xs text-[var(--ls-ink)]">
+                {detail.reference_number}
+              </dd>
+            </div>
+          ) : null}
         </dl>
+
+        {detail.desired_outcome ? (
+          <div className="mt-4 rounded-md border border-[var(--ls-border)] bg-[var(--ls-surface-paper)]/70 p-3.5">
+            <h2 className="text-xs font-semibold text-[var(--ls-muted)]">
+              {t('grievanceDetail.desiredOutcome')}
+            </h2>
+            <p
+              translate="no"
+              data-private-content="true"
+              className="notranslate mt-1 whitespace-pre-wrap text-sm text-[var(--ls-ink)]"
+            >
+              {detail.desired_outcome}
+            </p>
+          </div>
+        ) : null}
 
         <div className="mt-5">
           <h2 className="ls-serif text-sm font-bold text-[var(--ls-ink)]">
@@ -322,25 +367,41 @@ export const GrievanceDetailScreen: React.FC<GrievanceDetailScreenProps> = ({
           {(() => {
             const triggerVerify = () => {
               const history = detail.status_history ?? []
-              const resolutionEntry = history
+              const resolvedEntry = history
                 .slice()
                 .reverse()
                 .find(
                   (h) =>
-                    h.to_status === 'RESOLVED' ||
-                    h.to_status === 'RESOLUTION_PENDING_REVIEW' ||
-                    h.to_status === 'CLOSED',
+                    h.to_status === 'RESOLVED' || h.to_status === 'RESOLUTION_PENDING_REVIEW',
                 )
+              const closedEntry = history
+                .slice()
+                .reverse()
+                .find((h) => h.to_status === 'CLOSED')
+              const resolutionEntry = resolvedEntry ?? closedEntry
               const resolutionTimestamp = resolutionEntry
                 ? Date.parse(resolutionEntry.created_at)
                 : Number.NaN
+              const closureTimestamp = closedEntry ? Date.parse(closedEntry.created_at) : Number.NaN
               const hasPostResolutionAttachment =
                 Number.isFinite(resolutionTimestamp) &&
                 currentAttachments.some((att) => {
+                  if (att.visibility === 'OWNER_ONLY') return false
                   const createdMs = Date.parse(att.created_at)
-                  return Number.isFinite(createdMs) && createdMs >= resolutionTimestamp
+                  if (!Number.isFinite(createdMs) || createdMs < resolutionTimestamp) {
+                    return false
+                  }
+                  if (
+                    resolvedEntry &&
+                    Number.isFinite(closureTimestamp) &&
+                    createdMs > closureTimestamp
+                  ) {
+                    return false
+                  }
+                  return true
                 })
 
+              // Require an explicit resolution/closure status note (do not pull assignment/triage notes)
               const authoritativeOfficerNote =
                 history
                   .slice()
@@ -352,16 +413,7 @@ export const GrievanceDetailScreen: React.FC<GrievanceDetailScreenProps> = ({
                         h.to_status === 'RESOLUTION_PENDING_REVIEW' ||
                         h.to_status === 'CLOSED') &&
                       Boolean(h.safe_note?.trim()),
-                  )?.safe_note?.trim() ??
-                history
-                  .slice()
-                  .reverse()
-                  .find(
-                    (h) =>
-                      (h.actor_kind === 'officer' || h.actor_kind === 'supervisor') &&
-                      Boolean(h.safe_note?.trim()),
-                  )?.safe_note?.trim() ??
-                ''
+                  )?.safe_note?.trim() ?? ''
 
               const trackingRef = detail.tracking_ref
               setAiVerifying(true)
@@ -385,7 +437,7 @@ export const GrievanceDetailScreen: React.FC<GrievanceDetailScreenProps> = ({
                     error:
                       err instanceof Error && err.message.trim()
                         ? err.message
-                        : 'Resolution verification check failed. Please retry.',
+                        : 'Resolution comparison check failed. Please retry.',
                   })
                 })
                 .finally(() => setAiVerifying(false))
@@ -403,7 +455,7 @@ export const GrievanceDetailScreen: React.FC<GrievanceDetailScreenProps> = ({
                     onClick={triggerVerify}
                     className="rounded-md bg-[var(--ls-brand-800)] px-3 py-1.5 text-xs font-semibold text-white disabled:opacity-50"
                   >
-                    {aiVerifying ? 'Verifying...' : 'Check Resolution with AI'}
+                    {aiVerifying ? 'Checking...' : 'Compare Resolution Checklist'}
                   </button>
                 </div>
                 {aiVerifyError ? (

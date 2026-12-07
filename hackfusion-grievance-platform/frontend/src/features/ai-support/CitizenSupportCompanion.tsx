@@ -567,6 +567,10 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
         jurisdictionId: flow.jurisdictionId,
         talukaName: flow.talukaName,
         locality: flow.locality,
+        ...(flow.incidentDate ? { incidentDate: flow.incidentDate } : {}),
+        ...(flow.incidentDuration ? { incidentDuration: flow.incidentDuration } : {}),
+        ...(flow.referenceNumber ? { referenceNumber: flow.referenceNumber } : {}),
+        ...(flow.desiredOutcome ? { desiredOutcome: flow.desiredOutcome } : {}),
         confirmedRouting: true,
         gpsLocation: flow.gpsLocation,
       },
@@ -702,6 +706,12 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
       jurisdictionId: matchedJurisdiction?.id ?? draft.jurisdiction_id ?? memory?.jurisdictionId ?? '',
       talukaName: matchedJurisdiction?.name ?? draft.taluka_name ?? memory?.talukaName ?? '',
       locality: resolvedLocality,
+      ...(draft.incident_date ? { incidentDate: draft.incident_date } : {}),
+      ...(draft.incident_duration
+        ? { incidentDuration: draft.incident_duration as AgentDraftFlowState['incidentDuration'] }
+        : {}),
+      ...(draft.reference_number ? { referenceNumber: draft.reference_number } : {}),
+      ...(draft.desired_outcome ? { desiredOutcome: draft.desired_outcome } : {}),
       gpsLocation: activeGps ?? null,
       stagedFiles: mergedFiles,
       photoError: null,

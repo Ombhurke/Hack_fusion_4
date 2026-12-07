@@ -1,4 +1,4 @@
-import type { CategoryMasterItem, JurisdictionItem } from '../../types/citizen'
+import type { CategoryMasterItem, IncidentDurationCode, JurisdictionItem } from '../../types/citizen'
 import type { AgentGpsPayload } from './grievanceDraftBridge'
 import type { CitationItem, PrefilledGrievanceDraft, SuggestedAction } from './supportTypes'
 
@@ -46,6 +46,10 @@ export interface AgentDraftFlowState {
   jurisdictionId: string
   talukaName: string
   locality: string
+  incidentDate?: string
+  incidentDuration?: IncidentDurationCode | ''
+  referenceNumber?: string
+  desiredOutcome?: string
   gpsLocation: AgentGpsPayload | null
   stagedFiles: File[]
   photoError: string | null

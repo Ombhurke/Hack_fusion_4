@@ -1,5 +1,17 @@
-export const OFFLINE_DRAFT_SCHEMA_VERSION = 1 as const
+import type { IncidentDurationCode } from '../../types/citizen'
+
+export const OFFLINE_DRAFT_SCHEMA_VERSION = 2 as const
 export const OFFLINE_DRAFT_TTL_MS = 7 * 24 * 60 * 60 * 1000 // 7 days
+
+const VALID_INCIDENT_DURATIONS = new Set<string>([
+  'today_new',
+  'days_1_7',
+  'weeks_1_4',
+  'months_1_6',
+  'months_6_plus',
+  'ongoing',
+  'unknown',
+])
 
 export interface OfflineDraftFields {
   title: string
@@ -8,10 +20,14 @@ export interface OfflineDraftFields {
   description: string
   jurisdictionId: string
   locality: string
+  incidentDate?: string
+  incidentDuration?: IncidentDurationCode | ''
+  referenceNumber?: string
+  desiredOutcome?: string
 }
 
 export interface OfflineGrievanceDraft extends OfflineDraftFields {
-  schemaVersion: typeof OFFLINE_DRAFT_SCHEMA_VERSION
+  schemaVersion: typeof OFFLINE_DRAFT_SCHEMA_VERSION | 1
   userId: string
   status: 'LOCAL_DRAFT'
   savedAt: string
@@ -37,6 +53,10 @@ export const EMPTY_DRAFT_FIELDS: OfflineDraftFields = {
   description: '',
   jurisdictionId: '',
   locality: '',
+  incidentDate: '',
+  incidentDuration: '',
+  referenceNumber: '',
+  desiredOutcome: '',
 }
 
 function stripUnsafeControlChars(raw: string, allowNewlines: boolean): string {
@@ -50,6 +70,12 @@ function stripUnsafeControlChars(raw: string, allowNewlines: boolean): string {
 }
 
 export function sanitizeDraftFields(fields: Partial<OfflineDraftFields>): OfflineDraftFields {
+  const rawDate = stripUnsafeControlChars(String(fields.incidentDate ?? ''), false).trim()
+  const incidentDate = /^\d{4}-\d{2}-\d{2}$/.test(rawDate) ? rawDate : ''
+  const rawDur = stripUnsafeControlChars(String(fields.incidentDuration ?? ''), false).trim()
+  const incidentDuration = VALID_INCIDENT_DURATIONS.has(rawDur)
+    ? (rawDur as IncidentDurationCode)
+    : ''
   return {
     title: stripUnsafeControlChars(String(fields.title ?? ''), false).slice(0, 200),
     categoryName: stripUnsafeControlChars(String(fields.categoryName ?? ''), false).slice(0, 160),
@@ -60,6 +86,16 @@ export function sanitizeDraftFields(fields: Partial<OfflineDraftFields>): Offlin
       64,
     ),
     locality: stripUnsafeControlChars(String(fields.locality ?? ''), false).slice(0, 200),
+    incidentDate,
+    incidentDuration,
+    referenceNumber: stripUnsafeControlChars(String(fields.referenceNumber ?? ''), false).slice(
+      0,
+      100,
+    ),
+    desiredOutcome: stripUnsafeControlChars(String(fields.desiredOutcome ?? ''), true).slice(
+      0,
+      500,
+    ),
   }
 }
 
@@ -70,7 +106,11 @@ export function hasMeaningfulDraftContent(fields: OfflineDraftFields): boolean {
       fields.categoryId.trim() ||
       fields.description.trim() ||
       fields.jurisdictionId.trim() ||
-      fields.locality.trim(),
+      fields.locality.trim() ||
+      (fields.incidentDate ?? '').trim() ||
+      (fields.incidentDuration ?? '').trim() ||
+      (fields.referenceNumber ?? '').trim() ||
+      (fields.desiredOutcome ?? '').trim(),
   )
 }
 
@@ -93,9 +133,9 @@ export function validateDraftRecord(
   if (!raw || typeof raw !== 'object') {
     return null
   }
-  const candidate = raw as Partial<OfflineGrievanceDraft>
+  const candidate = raw as Partial<OfflineGrievanceDraft> & { schemaVersion?: unknown }
   if (
-    candidate.schemaVersion !== OFFLINE_DRAFT_SCHEMA_VERSION ||
+    (candidate.schemaVersion !== OFFLINE_DRAFT_SCHEMA_VERSION && candidate.schemaVersion !== 1) ||
     candidate.status !== 'LOCAL_DRAFT' ||
     typeof candidate.userId !== 'string' ||
     candidate.userId !== expectedUserId

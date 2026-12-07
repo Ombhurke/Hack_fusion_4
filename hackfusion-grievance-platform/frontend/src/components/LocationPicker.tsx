@@ -19,11 +19,19 @@ interface LocationPickerProps {
   validationError?: string | null
   onClearValidation?: () => void
   onSuggestLocality?: (suggestedLocality: string) => void
+  onDetectedAddress?: (displayAddress: string) => void
 }
 
 export const LocationPicker = forwardRef<HTMLButtonElement, LocationPickerProps>(
   (
-    { geolocation, categories, validationError, onClearValidation, onSuggestLocality },
+    {
+      geolocation,
+      categories,
+      validationError,
+      onClearValidation,
+      onSuggestLocality,
+      onDetectedAddress,
+    },
     confirmButtonRef,
   ) => {
     const { t, nativeLanguage } = useLocale()
@@ -89,6 +97,9 @@ export const LocationPicker = forwardRef<HTMLButtonElement, LocationPickerProps>
           language: nativeLanguage,
         })
         setReverseResult(res)
+        if (res.found && res.result?.display_address) {
+          onDetectedAddress?.(res.result.display_address)
+        }
       } catch (err) {
         setReverseError(err instanceof LokSunoApiError ? err.message : t('common.retry'))
         setReverseResult(null)
@@ -186,6 +197,7 @@ export const LocationPicker = forwardRef<HTMLButtonElement, LocationPickerProps>
                               { lat: item.latitude, lng: item.longitude },
                               item.display_address,
                             )
+                            onDetectedAddress?.(item.display_address)
                           }}
                           className="rounded border border-[var(--ls-brand-800)] bg-white px-2.5 py-1 text-[11px] font-medium text-[var(--ls-brand-800)] hover:bg-[var(--ls-brand-100)]"
                         >
