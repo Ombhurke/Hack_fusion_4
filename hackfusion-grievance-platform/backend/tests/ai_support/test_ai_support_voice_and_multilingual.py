@@ -24,8 +24,13 @@ from app.features.ai_support.language import (
 )
 from app.features.ai_support.memory import BoundedMemoryManager
 from app.features.ai_support.orchestrator import CitizenSupportOrchestrator, SupportRateLimiter
-from app.features.ai_support.provider import FakeSupportProvider
+from app.features.ai_support.provider import FakeSupportProvider, SupportLLMResponse
 from app.features.ai_support.router import router as ai_support_router
+from app.features.ai_support.schemas import (
+    ObservedElementPayload,
+    PrefilledGrievanceDraft,
+    SafePageObservationPayload,
+)
 from app.features.ai_support.session_manager import (
     InMemorySupportSessionRepository,
     SupportSessionManager,
@@ -192,3 +197,129 @@ def test_push_to_talk_voice_turn_uncertain_confirmation_and_text_fallback() -> N
         headers=h2,
     )
     assert txt_res.status_code == 200
+
+
+def test_voice_turn_grievance_drafting_runs_qa_without_ui_spotlight_collision() -> None:
+    app = FastAPI()
+    app.include_router(ai_support_router, prefix="/api/v1")
+    settings = AiSupportSettings(_env_file=None, provider="fake", model="fake-voice-draft")
+    repo = InMemorySupportSessionRepository()
+    sessions = SupportSessionManager(repo, settings)
+    telemetry = InMemoryTelemetryEmitter()
+
+    def _voice_draft_responder(req):
+        if "live gps" in req.user_message.lower() or "10 days" in req.user_message.lower():
+            return SupportLLMResponse(
+                intent="support.submission_guidance",
+                confidence_band="high",
+                clarification_needed=False,
+                reply="All set. I have prepared your complete grievance draft.",
+                language="en",
+                draft_stage="ready_to_prefill",
+                client_action="prefill_grievance_form",
+                grievance_draft=PrefilledGrievanceDraft(
+                    title="Limited municipal water supply for 10 days",
+                    description="Citizen reports 10 days of severe low-pressure water supply.",
+                    category_hint="Water Supply",
+                    category_name="Water Supply",
+                    department_name="Water Supply Department",
+                    taluka_name="Nanded",
+                    locality="Vazirabad, Nanded",
+                    ready_to_prefill=True,
+                ),
+            )
+        return SupportLLMResponse(
+            intent="support.submission_guidance",
+            confidence_band="high",
+            clarification_needed=True,
+            reply=(
+                "To draft this accurately: (1) Since when is water limited? "
+                "(2) Should I use your live location, or which street/Taluka is this?"
+            ),
+            language="en",
+            draft_stage="gathering_info",
+            missing_fields=["duration", "taluka", "locality", "gps_consent"],
+            known_facts={"issue": "Limited water supply"},
+        )
+
+    orch = CitizenSupportOrchestrator(
+        settings=settings,
+        session_manager=sessions,
+        memory_manager=BoundedMemoryManager(),
+        provider=FakeSupportProvider(_voice_draft_responder),
+        tool_registry=SupportToolRegistry(),
+        telemetry=telemetry,
+        rate_limiter=SupportRateLimiter(max_requests=20, window_seconds=60),
+    )
+    app.dependency_overrides[get_optional_citizen] = lambda: None
+    app.dependency_overrides[get_support_session_manager] = lambda: sessions
+    app.dependency_overrides[get_support_telemetry] = lambda: telemetry
+    app.dependency_overrides[get_support_orchestrator] = lambda: orch
+    app.dependency_overrides[get_support_speech_provider] = lambda: FakeSpeechProvider(
+        transcript="Can you help me drafting a grievance since my house has limited water supply?"
+    )
+
+    client = TestClient(app)
+    sess = client.post("/api/v1/ai/support/sessions", json={}).json()
+    sid = sess["session_id"]
+    hdrs = {"X-Support-Session-Token": sess["anonymous_session_token"]}
+
+    obs = SafePageObservationPayload(
+        route="/portal",
+        elements=[
+            ObservedElementPayload(
+                element_id="citizen.nav.new_grievance",
+                label="Submit Grievance",
+                element_type="link",
+            )
+        ],
+    ).model_dump_json()
+
+    r1 = client.post(
+        f"/api/v1/ai/support/sessions/{sid}/voice/turn",
+        files={"audio": ("v1.wav", b"RIFFFAKEWAVDATA", "audio/wav")},
+        data={"page_observation_json": obs},
+        headers=hdrs,
+    )
+    assert r1.status_code == 200
+    b1 = r1.json()
+    assert b1["dynamic_guide_action"] is None
+    assert b1["draft_state"]["active"] is True
+    assert b1["draft_state"]["stage"] == "gathering_info"
+    assert b1["grievance_draft"] is None
+
+    r2 = client.post(
+        f"/api/v1/ai/support/sessions/{sid}/voice/turn",
+        data={
+            "confirmed_transcript": "Since 10 days, use my live GPS location",
+            "page_observation_json": obs,
+            "client_context_json": '{"saved_taluka_name": "Nanded", "gps_available": true}',
+        },
+        headers=hdrs,
+    )
+    assert r2.status_code == 200
+    b2 = r2.json()
+    assert b2["dynamic_guide_action"] is None
+    assert b2["client_action"] == "prefill_grievance_form"
+    assert b2["grievance_draft"]["ready_to_prefill"] is True
+    assert b2["grievance_draft"]["taluka_name"] == "Nanded"
+
+
+def test_clean_stt_transcript_ignores_non_speech_noise_and_pins_consistent_voice() -> None:
+    from app.features.ai_support.speech import _clean_stt_transcript
+
+    assert _clean_stt_transcript("[laughs]") == ""
+    assert _clean_stt_transcript("[संगीत की आवाज़]") == ""
+    assert _clean_stt_transcript("  (sighs)  ") == ""
+    assert _clean_stt_transcript("[laughs] My water supply stopped") == "My water supply stopped"
+
+    cfg = AiSpeechSettings(
+        _env_file=None,
+        provider="elevenlabs",
+        api_key="test-key",
+        default_voice_id="custom-voice-1",
+    )
+    tts_provider = ElevenLabsSpeechProvider(cfg)
+    assert tts_provider._pinned_voice is None
+    tts_provider._pinned_voice = ("EXAVITQu4vr4xnSDxMaL", "eleven_multilingual_v2")
+    assert tts_provider._pinned_voice == ("EXAVITQu4vr4xnSDxMaL", "eleven_multilingual_v2")

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 import uuid
 from datetime import UTC, datetime
 from typing import Any
@@ -13,6 +12,8 @@ from psycopg import Connection, errors
 from app.core.auth import AuthenticatedCitizen
 from app.core.config import Settings
 from app.core.database import open_rls_transaction
+from app.features.audit.schemas import AuditEventInput
+from app.features.audit.service import record_audit_event, staff_actor_kind
 from app.features.sla_escalation.schemas import (
     EscalationCandidateItem,
     EscalationEvaluateResponse,
@@ -236,34 +237,23 @@ def evaluate_and_emit_escalations(
                     cur.execute("ROLLBACK TO SAVEPOINT o10_emit_esc")
                 mode = "dry_run_migration_pending"
 
-        with conn.cursor() as cur:
-            cur.execute(
-                """
-                INSERT INTO app.audit_events (
-                    actor_user_id,
-                    actor_role,
-                    action,
-                    target_table,
-                    target_id,
-                    metadata
-                )
-                VALUES (%s, %s, %s, %s, %s, %s::jsonb)
-                """,
-                (
-                    actor.user_id,
-                    actor_role,
-                    "sla.escalation_evaluated",
-                    "app.grievances",
-                    date_key,
-                    json.dumps(
-                        {
-                            "evaluated_count": len(candidates),
-                            "newly_escalated_count": newly_escalated,
-                            "mode": mode,
-                        }
-                    ),
-                ),
-            )
+        record_audit_event(
+            conn,
+            AuditEventInput(
+                grievance_id=None,
+                actor_user_id=actor.user_id,
+                actor_kind=staff_actor_kind(actor_role),
+                action="sla.escalation_evaluated",
+                target_table="app.grievances",
+                target_id=date_key,
+                safe_metadata={
+                    "evaluated_count": len(candidates),
+                    "newly_escalated_count": newly_escalated,
+                    "mode": mode,
+                },
+            ),
+            allow_unprovisioned_fallback=False,
+        )
 
     return EscalationEvaluateResponse(
         evaluation_mode=mode,  # type: ignore[arg-type]

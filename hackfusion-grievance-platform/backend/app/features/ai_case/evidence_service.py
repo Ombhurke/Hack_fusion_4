@@ -2,17 +2,15 @@
 
 from __future__ import annotations
 
-import json
-from typing import Any
-
 from fastapi import HTTPException, status
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ValidationError
 
 from app.features.ai_case.contracts import (
     CaseDomainToolName,
     EvidenceAnalysisResult,
     classify_confidence_band,
 )
+from app.features.ai_case.provider import CaseProviderError
 from app.features.ai_case.runtime import (
     ActorScope,
     CaseExecutionContext,
@@ -39,99 +37,6 @@ class EvidenceAnalysisRequest(BaseModel):
     extracted_pdf_text: str | None = Field(default=None, max_length=4000)
 
 
-def _deterministic_evidence_fallback(req: EvidenceAnalysisRequest) -> dict[str, Any]:
-    mime = req.mime_type.lower().strip()
-    desc_lower = req.citizen_description.lower()
-    pdf_lower = (req.extracted_pdf_text or "").lower()
-    combined = f"{desc_lower} {pdf_lower} {(req.filename or '').lower()}"
-
-    observations: list[dict[str, Any]] = []
-    characteristics: list[str] = []
-    uncertainty_notes: list[str] = [
-        "AI summary is advisory only and does not constitute official verification.",
-    ]
-
-    if mime == "application/pdf":
-        observations.append(
-            {
-                "label": "Document attachment",
-                "detail": (
-                    "PDF document provided; extracted text reviewed cautiously "
-                    "without assuming authenticity."
-                ),
-                "confidence": 0.72,
-            }
-        )
-        characteristics.append("supporting_document_pdf")
-    else:
-        observations.append(
-            {
-                "label": "Visual image attachment",
-                "detail": (
-                    f"Image ({mime}) attached for case context; visual inspection "
-                    "by an authorised officer is still required."
-                ),
-                "confidence": 0.74,
-            }
-        )
-
-    keyword_signals = (
-        ("pothole", "road_surface_damage", "Possible road surface damage referenced"),
-        ("road", "road_infrastructure", "Roadway context referenced"),
-        ("water", "water_supply_or_leak", "Water or pipeline issue referenced"),
-        ("leak", "water_supply_or_leak", "Leakage context referenced"),
-        ("sewage", "drainage_or_sanitation", "Drainage or sanitation context referenced"),
-        ("drain", "drainage_or_sanitation", "Drainage blockage or overflow referenced"),
-        ("garbage", "solid_waste", "Solid waste accumulation referenced"),
-        ("light", "street_lighting", "Street lighting context referenced"),
-        ("wire", "electrical_hazard", "Electrical wiring context referenced"),
-    )
-    for kw, tag, detail in keyword_signals:
-        if kw in combined and tag not in characteristics:
-            characteristics.append(tag)
-            observations.append({"label": tag, "detail": detail, "confidence": 0.71})
-
-    quality_feedback: str | None = None
-    confidence = 0.75 if characteristics else 0.62
-    if req.width_px is not None and req.height_px is not None:
-        if req.width_px < 320 or req.height_px < 240:
-            quality_feedback = (
-                "Image resolution is low; a clearer, well-lit photo may help officers inspect."
-            )
-            confidence = min(confidence, 0.58)
-            uncertainty_notes.append("Low image dimensions may obscure fine details.")
-
-    if not req.citizen_description.strip():
-        relevance_hint = (
-            "No citizen description provided yet; please add brief context explaining what "
-            "this attachment shows."
-        )
-        confidence = min(confidence, 0.60)
-    elif characteristics:
-        relevance_hint = (
-            "Attachment metadata/context aligns with the civic issue described by the citizen, "
-            "subject to officer verification."
-        )
-    else:
-        relevance_hint = (
-            "Attachment received alongside citizen description; specific issue features "
-            "cannot be confirmed automatically."
-        )
-
-    return {
-        "evidence_id": req.evidence_id,
-        "mime_type": mime,
-        "visible_observations": observations,
-        "issue_characteristics": characteristics,
-        "relevance_hint": relevance_hint,
-        "quality_feedback": quality_feedback,
-        "confidence": round(confidence, 2),
-        "confidence_band": classify_confidence_band(confidence).value,
-        "uncertainty_notes": uncertainty_notes,
-        "is_official_verification": False,
-    }
-
-
 def _handle_analyse_evidence(
     inp: BaseModel,
     context: CaseExecutionContext,
@@ -149,12 +54,30 @@ def _handle_analyse_evidence(
     completion = orchestrator.provider.complete_json(
         system_prompt=system_prompt,
         user_payload=req.model_dump(),
-        fallback_factory=lambda: _deterministic_evidence_fallback(req),
     )
-    parsed = json.loads(completion.content)
+    parsed = dict(completion.parsed)
+    parsed["evidence_id"] = req.evidence_id
+    parsed["mime_type"] = mime
     parsed["is_official_verification"] = False
-    parsed.setdefault("confidence_band", classify_confidence_band(parsed.get("confidence", 0.6)))
-    result = EvidenceAnalysisResult.model_validate(parsed)
+    try:
+        confidence = float(parsed.get("confidence", 0.6))
+    except (TypeError, ValueError) as exc:
+        raise CaseProviderError(
+            code="MALFORMED_MODEL_RESPONSE",
+            detail="Model evidence output contained invalid confidence value.",
+            status_code=502,
+            retryable=False,
+        ) from exc
+    parsed.setdefault("confidence_band", classify_confidence_band(confidence))
+    try:
+        result = EvidenceAnalysisResult.model_validate(parsed)
+    except ValidationError as exc:
+        raise CaseProviderError(
+            code="MALFORMED_MODEL_RESPONSE",
+            detail="Model evidence output failed structured contract validation.",
+            status_code=502,
+            retryable=False,
+        ) from exc
 
     if context.session_id:
         orchestrator.memory.append_turn(

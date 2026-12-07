@@ -39,3 +39,41 @@ def open_rls_transaction(
                 (role,),
             )
             yield conn
+
+
+@contextmanager
+def open_backend_service_transaction(
+    settings: Settings | None = None,
+    *,
+    actor_user_id: uuid.UUID | None = None,
+) -> Iterator[psycopg.Connection]:
+    """Open a server-only transaction for trusted backend tasks (webhooks & workers).
+
+    Activates transaction-local `app.execution_context = 'backend_worker'` and switches to
+    `loksuno_service_worker` (NOSUPERUSER, NOBYPASSRLS) when provisioned so restricted
+    NOINHERIT application roles never run with ambient or bypassed privileges.
+    """
+    cfg = settings or get_settings()
+    if not cfg.database_url:
+        raise RuntimeError("DATABASE_URL is not configured for runtime database access.")
+
+    with psycopg.connect(cfg.database_url) as conn:
+        with conn.transaction():
+            conn.execute(
+                """
+                DO $$
+                BEGIN
+                    IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'loksuno_service_worker') THEN
+                        EXECUTE 'SET LOCAL ROLE loksuno_service_worker';
+                    END IF;
+                END
+                $$;
+                """
+            )
+            conn.execute("SELECT set_config('app.execution_context', 'backend_worker', true)")
+            if actor_user_id is not None:
+                conn.execute(
+                    "SELECT set_config('request.jwt.claim.sub', %s, true)",
+                    (str(actor_user_id),),
+                )
+            yield conn

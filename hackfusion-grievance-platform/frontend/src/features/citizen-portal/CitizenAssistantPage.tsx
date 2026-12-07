@@ -201,7 +201,12 @@ const CitizenAssistantContent: React.FC<{ initialVoiceMode?: boolean; embedded?:
     setIsPreparing(true)
     setActionError(null)
     try {
-      const res = await submitCaseDraftExplicitly(draft.draft_id)
+      const res = await submitCaseDraftExplicitly(draft.draft_id, {
+        category_id: triage?.recommended_category_id || draft.suggested_category_id || undefined,
+        subcategory: triage?.recommended_subcategory || draft.suggested_subcategory || undefined,
+        jurisdiction_code: triage?.recommended_jurisdiction_code || undefined,
+        locality: localityInput.trim() || undefined,
+      })
       setSubmittedRef(res.grievance_reference)
       setDraft({ ...draft, is_submitted: true })
     } catch (err) {
@@ -319,7 +324,7 @@ const CitizenAssistantContent: React.FC<{ initialVoiceMode?: boolean; embedded?:
                 type="text"
                 value={localityInput}
                 onChange={(e) => setLocalityInput(e.target.value)}
-                placeholder="e.g. Station Road, Vazirabad"
+                placeholder={t('assistant.localityPlaceholder')}
                 className="mt-1 w-full rounded-md border border-[var(--ls-border)] bg-white px-3 py-1.5 text-xs"
               />
             </div>

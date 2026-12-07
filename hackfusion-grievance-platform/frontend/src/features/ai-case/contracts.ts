@@ -95,7 +95,7 @@ export interface TriageRecommendationResult {
   urgency_rationale: string
   missing_details: string[]
   service_guidelines: string[]
-  confidence: number
+  confidence?: number | null
   confidence_band: ConfidenceBand
   catalogue_validated: boolean
   requires_human_review: boolean

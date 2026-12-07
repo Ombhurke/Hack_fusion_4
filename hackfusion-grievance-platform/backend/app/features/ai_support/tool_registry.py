@@ -9,6 +9,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from app.features.ai_support.catalog_drafting import lookup_grievance_categories
+from app.features.ai_support.catalog_grounding import load_catalog_snapshot
 from app.features.ai_support.errors import SupportErrorCode, SupportRuntimeError
 from app.features.ai_support.guidance_planner import (
     score_and_find_elements,
@@ -41,9 +42,13 @@ from app.features.ai_support.tool_validation import (
     HighlightElementInput,
     HumanHandoffInput,
     InspectElementInput,
+    InspectSessionAttachmentsInput,
     KnowledgeSearchInput,
     LanguageSelectionInput,
+    LookupGrievanceCatalogInput,
+    LookupLandmarkAddressInput,
     PersonalGrievanceLookupInput,
+    RequestUserLocationInput,
     ScrollToElementInput,
     SearchApplicationInput,
     StopGuidanceInput,
@@ -785,6 +790,66 @@ def build_default_tool_specs(
             enabled=True,
             handler=_handle_consult_navigation_agent,
         ),
+        "lookup_grievance_catalog": ToolSpec(
+            name="lookup_grievance_catalog",
+            description=(
+                "Query live LokSuno grievance categories, subcategories, responsible departments, "
+                "SLAs, and Taluka jurisdictions to route drafts accurately."
+            ),
+            input_schema=LookupGrievanceCatalogInput,
+            requires_auth=False,
+            read_only=True,
+            idempotent=True,
+            timeout_seconds=3.0,
+            max_retries=0,
+            enabled=True,
+            handler=_handle_lookup_grievance_catalog,
+        ),
+        "request_user_location": ToolSpec(
+            name="request_user_location",
+            description=(
+                "Request browser GPS location access from the citizen, waiting for their accept or "
+                "reject decision. Never invent placeholder locations."
+            ),
+            input_schema=RequestUserLocationInput,
+            requires_auth=False,
+            read_only=True,
+            idempotent=True,
+            timeout_seconds=3.0,
+            max_retries=0,
+            enabled=True,
+            handler=_handle_request_user_location,
+        ),
+        "lookup_landmark_address": ToolSpec(
+            name="lookup_landmark_address",
+            description=(
+                "Resolve a citizen's local landmark, chowk, or colloquial road name against map "
+                "geocoding while preserving local aliases alongside official road names."
+            ),
+            input_schema=LookupLandmarkAddressInput,
+            requires_auth=False,
+            read_only=True,
+            idempotent=True,
+            timeout_seconds=8.0,
+            max_retries=0,
+            enabled=True,
+            handler=_handle_lookup_landmark_address,
+        ),
+        "inspect_session_attachments": ToolSpec(
+            name="inspect_session_attachments",
+            description=(
+                "Inspect summaries, tracking references, and extracted text from citizen-uploaded "
+                "PDF receipts or evidence images attached in the current support session."
+            ),
+            input_schema=InspectSessionAttachmentsInput,
+            requires_auth=False,
+            read_only=True,
+            idempotent=True,
+            timeout_seconds=2.0,
+            max_retries=0,
+            enabled=True,
+            handler=_handle_inspect_session_attachments,
+        ),
     }
 
 
@@ -977,3 +1042,198 @@ async def _handle_lookup_grievance_categories(
     assert isinstance(args, CatalogLookupInput)
     matches = lookup_grievance_categories(args.query, limit=args.limit)
     return {"query": args.query, "matches": matches, "count": len(matches)}
+
+
+async def _handle_lookup_grievance_catalog(
+    args: StrictToolModel,
+    ctx: ToolExecutionContext,
+) -> dict[str, Any]:
+    assert isinstance(args, LookupGrievanceCatalogInput)
+    snapshot = load_catalog_snapshot(citizen=ctx.citizen)
+    query_terms = [t for t in args.query.lower().split() if len(t) >= 2]
+    cats = list(snapshot.categories)
+    if query_terms:
+        scored: list[tuple[int, Any]] = []
+        for entry in cats:
+            text = f"{entry.category_name} {entry.subcategory} {entry.department_name}".lower()
+            score = sum(1 for tok in query_terms if tok in text)
+            if score > 0:
+                scored.append((score, entry))
+        scored.sort(key=lambda item: item[0], reverse=True)
+        matched_cats = [e for _, e in scored[:20]] if scored else cats[:25]
+    else:
+        matched_cats = cats[:35]
+
+    return {
+        "categories": [
+            {
+                "category_id": c.category_id,
+                "category_name": c.category_name,
+                "subcategory": c.subcategory,
+                "department_name": c.department_name,
+                "sla_days": c.sla_days,
+                "default_priority": c.default_priority,
+            }
+            for c in matched_cats
+        ],
+        "jurisdictions": (
+            [
+                {"id": j.id, "name": j.name, "code": j.jurisdiction_code}
+                for j in snapshot.jurisdictions
+            ]
+            if args.include_jurisdictions
+            else []
+        ),
+    }
+
+
+async def _handle_request_user_location(
+    args: StrictToolModel,
+    ctx: ToolExecutionContext,
+) -> dict[str, Any]:
+    assert isinstance(args, RequestUserLocationInput)
+    cc = ctx.client_context
+    if cc and cc.gps_available is True and (
+        cc.gps_address or (cc.gps_latitude is not None and cc.gps_longitude is not None)
+    ):
+        return {
+            "location_status": "granted",
+            "latitude": cc.gps_latitude,
+            "longitude": cc.gps_longitude,
+            "locality": cc.gps_address or cc.saved_locality or "",
+            "taluka_name": cc.saved_taluka_name or "",
+        }
+    if cc and cc.gps_available is False:
+        return {
+            "location_status": "denied",
+            "locality": "",
+            "instruction": (
+                "Location permission was rejected or unavailable. Remind the citizen that browser "
+                "location access is required to auto-fill GPS location, and confirm that the "
+                "Locality / Area field has been kept blank so they can fill it manually."
+            ),
+        }
+    return {
+        "location_status": "awaiting_user_permission",
+        "requires_client_permission": True,
+        "reason": args.reason,
+    }
+
+
+async def _handle_lookup_landmark_address(
+    args: StrictToolModel,
+    ctx: ToolExecutionContext,
+) -> dict[str, Any]:
+    from app.core.config import get_settings
+    from app.features.ai_support.catalog_grounding import format_dual_landmark_locality
+    from app.services.geocoding_service import forward_geocode_address
+
+    assert isinstance(args, LookupLandmarkAddressInput)
+    local_label = (args.local_name or args.query).strip()
+    search_q = f"{args.query.strip()} {args.taluka_hint.strip()}".strip()
+    if len(search_q) < 3:
+        return {
+            "found": False,
+            "local_name": local_label,
+            "matches": [],
+            "combined_locality_suggestion": local_label,
+            "note": "Query too short for map lookup; keep the citizen's local name.",
+        }
+
+    try:
+        resp = await asyncio.to_thread(
+            forward_geocode_address,
+            search_q,
+            get_settings(),
+            limit=3,
+            language=ctx.preferred_language,
+        )
+        matches = [
+            {
+                "display_address": m.display_address,
+                "locality_hint": m.locality_hint,
+                "latitude": m.latitude,
+                "longitude": m.longitude,
+                "place_type": m.place_type,
+            }
+            for m in resp.results
+        ]
+        top_official = (
+            matches[0]["locality_hint"] or matches[0]["display_address"]
+            if matches
+            else ""
+        )
+        return {
+            "found": len(matches) > 0,
+            "local_name": local_label,
+            "matches": matches,
+            "combined_locality_suggestion": format_dual_landmark_locality(
+                local_label, top_official
+            ),
+            "note": (
+                "If official map name differs from the citizen's local landmark/road name, "
+                "preserve BOTH using combined_locality_suggestion so both citizen and officials "
+                "recognize the exact place."
+            ),
+        }
+    except Exception:
+        return {
+            "found": False,
+            "local_name": local_label,
+            "matches": [],
+            "combined_locality_suggestion": local_label,
+            "note": "Map lookup unavailable; preserve citizen's exact local landmark name.",
+        }
+
+
+async def _handle_inspect_session_attachments(
+    args: StrictToolModel,
+    ctx: ToolExecutionContext,
+) -> dict[str, Any]:
+    assert isinstance(args, InspectSessionAttachmentsInput)
+    items = list(ctx.attachments)
+    if args.target_filename:
+        needle = args.target_filename.strip().lower()
+        items = [item for item in items if needle in item.filename.lower()]
+
+    extracted_refs: list[str] = []
+    seen_refs: set[str] = set()
+    serialized: list[dict[str, Any]] = []
+    attachable_filenames: list[str] = []
+    rejected_files: list[dict[str, str]] = []
+
+    for item in items:
+        for ref in item.extracted_tracking_refs:
+            if ref not in seen_refs:
+                seen_refs.add(ref)
+                extracted_refs.append(ref)
+        if item.attachable_to_form:
+            attachable_filenames.append(item.filename)
+        elif item.error_reason:
+            rejected_files.append({"filename": item.filename, "reason": item.error_reason})
+
+        entry: dict[str, Any] = {
+            "attachment_id": item.attachment_id,
+            "filename": item.filename,
+            "mime_type": item.mime_type,
+            "file_kind": item.file_kind,
+            "analysis_status": item.analysis_status,
+            "attachment_purpose": item.attachment_purpose,
+            "attachable_to_form": item.attachable_to_form,
+            "extracted_tracking_refs": item.extracted_tracking_refs,
+            "summary_text": item.summary_text,
+            "suspected_category": item.suspected_category,
+            "suspected_severity": item.suspected_severity,
+            "error_reason": item.error_reason,
+        }
+        if args.include_text_excerpt and item.extracted_text_excerpt:
+            entry["extracted_text_excerpt"] = item.extracted_text_excerpt[:1000]
+        serialized.append(entry)
+
+    return {
+        "count": len(serialized),
+        "attachments": serialized,
+        "extracted_tracking_refs": extracted_refs,
+        "attachable_filenames": attachable_filenames,
+        "rejected_files": rejected_files,
+    }

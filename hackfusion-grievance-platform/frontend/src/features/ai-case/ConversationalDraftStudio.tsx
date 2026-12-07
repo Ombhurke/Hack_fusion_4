@@ -1,5 +1,7 @@
-import React, { useId, useState } from 'react'
+import React, { useEffect, useId, useState } from 'react'
 import { useLocale } from '../../i18n/localeContextState'
+import { fetchCategoryCatalog, fetchJurisdictionCatalog } from '../../services/loksunoApi'
+import type { CategoryMasterItem, JurisdictionItem } from '../../types/citizen'
 import { prepareCaseDraft, submitCaseDraftExplicitly, updateCaseDraftField } from './api'
 import type { CaseGrievanceDraftDTO } from './contracts'
 
@@ -8,12 +10,35 @@ export const ConversationalDraftStudio: React.FC = () => {
   const [message, setMessage] = useState('')
   const [draft, setDraft] = useState<CaseGrievanceDraftDTO | null>(null)
   const [editedTitle, setEditedTitle] = useState('')
+  const [categories, setCategories] = useState<CategoryMasterItem[]>([])
+  const [jurisdictions, setJurisdictions] = useState<JurisdictionItem[]>([])
+  const [selectedCategoryId, setSelectedCategoryId] = useState('')
+  const [selectedJurisdictionId, setSelectedJurisdictionId] = useState('')
+  const [locality, setLocality] = useState('')
   const [isLoading, setIsLoading] = useState(false)
   const [submittedRef, setSubmittedRef] = useState<string | null>(null)
   const [errorMsg, setErrorMsg] = useState<string | null>(null)
 
   const messageInputId = useId()
   const titleInputId = useId()
+  const categorySelectId = useId()
+  const jurisdictionSelectId = useId()
+  const localityInputId = useId()
+
+  useEffect(() => {
+    let active = true
+    void Promise.all([
+      fetchCategoryCatalog().catch(() => []),
+      fetchJurisdictionCatalog().catch(() => []),
+    ]).then(([cats, jurs]) => {
+      if (!active) return
+      setCategories(Array.isArray(cats) ? cats : [])
+      setJurisdictions(Array.isArray(jurs) ? jurs : [])
+    })
+    return () => {
+      active = false
+    }
+  }, [])
 
   const handlePrepare = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -27,6 +52,9 @@ export const ConversationalDraftStudio: React.FC = () => {
       })
       setDraft(prepared)
       setEditedTitle(prepared.title)
+      if (prepared.suggested_category_id) {
+        setSelectedCategoryId(prepared.suggested_category_id)
+      }
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : String(err))
     } finally {
@@ -53,7 +81,15 @@ export const ConversationalDraftStudio: React.FC = () => {
     setIsLoading(true)
     setErrorMsg(null)
     try {
-      const res = await submitCaseDraftExplicitly(draft.draft_id)
+      const chosenCategory = categories.find(
+        (c) => c.category_id === (selectedCategoryId || draft.suggested_category_id),
+      )
+      const res = await submitCaseDraftExplicitly(draft.draft_id, {
+        category_id: selectedCategoryId || draft.suggested_category_id || undefined,
+        subcategory: chosenCategory?.subcategory,
+        jurisdiction_id: selectedJurisdictionId || undefined,
+        locality: locality.trim() || undefined,
+      })
       setSubmittedRef(res.grievance_reference)
       setDraft({ ...draft, is_submitted: true })
     } catch (err) {
@@ -139,6 +175,62 @@ export const ConversationalDraftStudio: React.FC = () => {
               ))}
             </ul>
           )}
+
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+            {categories.length > 0 && (
+              <div>
+                <label htmlFor={categorySelectId} className="block text-xs font-medium text-slate-700">
+                  Category
+                </label>
+                <select
+                  id={categorySelectId}
+                  value={selectedCategoryId}
+                  onChange={(e) => setSelectedCategoryId(e.target.value)}
+                  className="mt-1 block w-full rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+                >
+                  <option value="">{draft.suggested_category_id || 'Select category'}</option>
+                  {categories.map((cat) => (
+                    <option key={cat.category_id} value={cat.category_id}>
+                      {cat.category_name} — {cat.subcategory}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+            {jurisdictions.length > 0 && (
+              <div>
+                <label htmlFor={jurisdictionSelectId} className="block text-xs font-medium text-slate-700">
+                  Taluka
+                </label>
+                <select
+                  id={jurisdictionSelectId}
+                  value={selectedJurisdictionId}
+                  onChange={(e) => setSelectedJurisdictionId(e.target.value)}
+                  className="mt-1 block w-full rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+                >
+                  <option value="">Auto / department default</option>
+                  {jurisdictions.map((j) => (
+                    <option key={j.id} value={j.id}>
+                      {j.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+            <div>
+              <label htmlFor={localityInputId} className="block text-xs font-medium text-slate-700">
+                Locality
+              </label>
+              <input
+                id={localityInputId}
+                type="text"
+                value={locality}
+                onChange={(e) => setLocality(e.target.value)}
+                placeholder="Ward / landmark"
+                className="mt-1 block w-full rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+              />
+            </div>
+          </div>
 
           {!submittedRef ? (
             <button

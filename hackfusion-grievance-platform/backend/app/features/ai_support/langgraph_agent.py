@@ -20,10 +20,17 @@ from langgraph.checkpoint.memory import MemorySaver
 from langgraph.graph import END, START, StateGraph
 
 from app.core.auth import AuthenticatedCitizen
-from app.features.ai_support.app_navigator_agent import NavigationResolution, NavigationSubAgent
+from app.features.ai_support.app_navigator_agent import NavigationSubAgent
+from app.features.ai_support.attachment_intelligence import AttachmentBatchAnalysis
 from app.features.ai_support.catalog_drafting import (
     is_civic_problem_text,
     synthesize_unified_grievance_draft,
+)
+from app.features.ai_support.catalog_grounding import (
+    CatalogSnapshot,
+    format_catalog_prompt_context,
+    ground_grievance_draft,
+    load_catalog_snapshot,
 )
 from app.features.ai_support.config import AiSupportSettings
 from app.features.ai_support.errors import (
@@ -41,10 +48,16 @@ from app.features.ai_support.guardrails import (
     sanitize_suggested_actions,
     scrub_personal_data_for_cloud,
 )
-from app.features.ai_support.guidance_planner import evaluate_guidance_progress
+from app.features.ai_support.guidance_graph import (
+    GuidanceLoopGraphState,
+    GuidanceLoopLangGraphRunner,
+    _detect_loading_state,
+    _format_live_elements_prompt,
+)
 from app.features.ai_support.intent import is_tool_allowed_for_intent, resolve_intent
 from app.features.ai_support.memory import BoundedMemoryManager
 from app.features.ai_support.provider import (
+    PromptImageInput,
     SupportLLMProvider,
     SupportLLMRequest,
     SupportLLMResponse,
@@ -52,11 +65,11 @@ from app.features.ai_support.provider import (
 from app.features.ai_support.schemas import (
     CitationItem,
     DynamicGuideAction,
-    GuidanceObserveResponse,
+    GrievanceDraftProgressState,
     GuidanceSessionState,
     PrefilledGrievanceDraft,
-    SafePageObservationPayload,
     SendSupportMessageRequest,
+    SessionAttachmentSummary,
     SuggestedAction,
     SupportedLocale,
     SupportMessageRecord,
@@ -65,6 +78,7 @@ from app.features.ai_support.schemas import (
     ToolExecutionSummary,
 )
 from app.features.ai_support.session_manager import SupportSessionManager
+from app.features.ai_support.skills import compose_skill_prompt_block
 from app.features.ai_support.telemetry import InMemoryTelemetryEmitter
 from app.features.ai_support.tool_registry import SupportToolRegistry
 from app.features.ai_support.tool_validation import ToolExecutionContext
@@ -96,33 +110,6 @@ def _is_count_question(text: str) -> bool:
     )
 
 
-def _format_live_elements_prompt(obs: SafePageObservationPayload) -> str:
-    """Format up to 60 live DOM elements, putting main-content actions first so none get lost."""
-    main_els = [e for e in obs.elements if e.position_region != "sidebar"]
-    nav_els = [e for e in obs.elements if e.position_region == "sidebar"]
-    ordered = (main_els + nav_els)[:60]
-    el_summary = "; ".join(
-        f"{e.element_id}({e.element_type},{e.position_region},{e.tone_hint},"
-        f"{'enabled' if e.enabled else 'disabled'}):{e.label}"
-        for e in ordered
-    )
-    return (
-        f"Live page: route={obs.route}, stage={obs.workflow_stage}, "
-        f"dialogs={obs.open_dialogs}, visible_elements=[{el_summary}]."
-    )
-
-
-def _detect_loading_state(obs: SafePageObservationPayload) -> bool:
-    """Detect active async loading indicators in the observed page DOM."""
-    if any("loading" in (dlg or "").lower() for dlg in obs.open_dialogs):
-        return True
-    for el in obs.elements:
-        lbl = el.label.lower()
-        if "loading" in lbl or "fetching" in lbl or el.element_id.endswith("_loading"):
-            return True
-    return False
-
-
 class SupportTurnGraphState(TypedDict, total=False):
     """Typed LangGraph state for a single conversational support turn."""
 
@@ -134,6 +121,10 @@ class SupportTurnGraphState(TypedDict, total=False):
     trace_id: str
     now: datetime
     user_msg_record: SupportMessageRecord
+    attachment_batch: AttachmentBatchAnalysis | None
+    turn_attachments: list[SessionAttachmentSummary]
+    merged_attachments: list[SessionAttachmentSummary]
+    prompt_images: list[PromptImageInput]
 
     # Safety & Guardrail routing
     terminal_kind: Literal["none", "emergency", "injection", "provider_error"]
@@ -141,6 +132,7 @@ class SupportTurnGraphState(TypedDict, total=False):
     sys_prompt: str
     outbound_user_message: str
     outbound_context: list[dict[str, str]]
+    catalog_snapshot: CatalogSnapshot
 
     # Model & Tool outputs
     llm_response: SupportLLMResponse
@@ -153,32 +145,19 @@ class SupportTurnGraphState(TypedDict, total=False):
     tool_outputs: list[dict[str, Any]]
     active_ref: str | None
 
-    # Composed outputs & persisted guidance
+    # Composed outputs & persisted guidance / drafting state
     final_reply: str
     deduped_actions: list[SuggestedAction]
     dynamic_guide_action: DynamicGuideAction | None
     next_guidance_state: GuidanceSessionState
+    next_active_task: Literal["none", "grievance_drafting", "ui_guidance"]
+    next_draft_state: GrievanceDraftProgressState
+    client_action: Literal[
+        "none", "request_live_location", "prompt_evidence_upload", "prefill_grievance_form"
+    ]
     grievance_draft: PrefilledGrievanceDraft | None
+    attach_uploaded_files_to_form: bool
     response: SupportMessageResponse
-
-
-class GuidanceLoopGraphState(TypedDict, total=False):
-    """Typed LangGraph state for multi-step live DOM guidance observation & replanning."""
-
-    session: SupportSessionRecord
-    observation: SafePageObservationPayload
-    user_action_hint: str | None
-    locale: SupportedLocale
-
-    cur_state: GuidanceSessionState
-    clicked_id: str | None
-    loading_detected: bool
-    route_changed: bool
-    next_state: GuidanceSessionState
-    action: DynamicGuideAction | None
-    replan_needed: bool
-    needs_next_step: bool
-    response: GuidanceObserveResponse
 
 
 class SupportTurnLangGraphRunner:
@@ -302,6 +281,7 @@ class SupportTurnLangGraphRunner:
         session = state["session"]
         payload = state["payload"]
         locale = state["locale"]
+        citizen = state.get("citizen")
 
         redact_cloud = (
             self._settings.provider in {"gemini", "openai_compatible"}
@@ -323,15 +303,130 @@ class SupportTurnLangGraphRunner:
             if redact_cloud
             else context_window.messages
         )
-        sys_prompt = build_system_prompt(locale)
+        catalog_snapshot = load_catalog_snapshot(citizen=citizen)
+
+        prompt_sections: list[str] = [build_system_prompt(locale)]
+        if citizen is not None:
+            prompt_sections.append(
+                "SESSION AUTHENTICATION: Signed-in citizen (verified). You DO have read-only "
+                "backend access to THIS citizen's own grievances and status history via the "
+                "'personal_grievance_lookup' tool. When they ask about their submitted "
+                "grievances, counts, or status, call 'personal_grievance_lookup' — NEVER claim "
+                "you lack backend access."
+            )
+        else:
+            prompt_sections.append(
+                "SESSION AUTHENTICATION: Anonymous visitor (not signed in). "
+                "personal_grievance_lookup requires sign-in; ask the user to sign in or "
+                "use /track with a tracking reference."
+            )
+        skill_block = compose_skill_prompt_block(
+            active_task=session.conversation_state.active_task,
+            include_drafting=True,
+            include_navigation=True,
+            include_attachments=True,
+        )
+        if skill_block:
+            prompt_sections.append(skill_block)
+
+        batch = state.get("attachment_batch")
+        turn_attachments: list[SessionAttachmentSummary] = (
+            list(batch.attachments) if batch is not None else []
+        )
+        prior_attachments = list(session.conversation_state.session_attachments)
+        merged_by_name: dict[str, SessionAttachmentSummary] = {
+            att.filename: att for att in prior_attachments
+        }
+        for att in turn_attachments:
+            merged_by_name[att.filename] = att
+        merged_attachments = list(merged_by_name.values())[-10:]
+        prompt_images = list(batch.prompt_images) if batch is not None else []
+
+        if merged_attachments:
+            att_lines: list[str] = ["ATTACHED FILES SUMMARY (server-verified):"]
+            if batch is not None and batch.combined_visual_summary:
+                safe_visual = (
+                    scrub_personal_data_for_cloud(batch.combined_visual_summary)
+                    if redact_cloud
+                    else batch.combined_visual_summary
+                )
+                att_lines.append(f"Visual Sub-Agent Overview: {safe_visual}")
+            for att in merged_attachments:
+                safe_sum = (
+                    scrub_personal_data_for_cloud(att.summary_text)
+                    if redact_cloud
+                    else att.summary_text
+                )
+                ref_note = (
+                    f"{len(att.extracted_tracking_refs)} tracking ref(s) stored server-side"
+                    if redact_cloud
+                    else (
+                        ", ".join(att.extracted_tracking_refs)
+                        if att.extracted_tracking_refs
+                        else "none"
+                    )
+                )
+                att_lines.append(
+                    f"- {att.filename} ({att.file_kind}, status={att.analysis_status}, "
+                    f"purpose={att.attachment_purpose}, attachable={att.attachable_to_form}, "
+                    f"refs={ref_note}): {safe_sum or att.error_reason or 'no text summary'}"
+                )
+                if att.suspected_category or att.suspected_severity:
+                    att_lines.append(
+                        f"  Visual clues: category={att.suspected_category or 'unknown'}, "
+                        f"severity={att.suspected_severity or 'unknown'}"
+                    )
+            prompt_sections.append("\n".join(att_lines))
+
         if payload.page_observation is not None:
-            sys_prompt = f"{sys_prompt} {_format_live_elements_prompt(payload.page_observation)}"
+            prompt_sections.append(_format_live_elements_prompt(payload.page_observation))
+
+        conv_state = session.conversation_state
+        if conv_state.active_task != "none" or conv_state.draft_state.active:
+            ds = conv_state.draft_state
+            facts_text = ", ".join(
+                f"{k}={scrub_personal_data_for_cloud(v) if redact_cloud else v}"
+                for k, v in ds.known_facts.items()
+            )
+            prompt_sections.append(
+                f"ACTIVE TASK STATE: active_task={conv_state.active_task}, "
+                f"draft_stage={ds.stage}, qa_rounds={ds.qa_rounds}, "
+                f"taluka={ds.taluka_name or 'unset'}, locality={ds.locality or 'unset'}, "
+                f"known_facts=[{facts_text}], missing_fields={ds.missing_fields}."
+            )
+
+        if payload.client_context is not None:
+            cc = payload.client_context
+            safe_loc = (
+                scrub_personal_data_for_cloud(cc.saved_locality or "")
+                if redact_cloud
+                else (cc.saved_locality or "")
+            )
+            safe_gps_addr = (
+                scrub_personal_data_for_cloud(cc.gps_address or "")
+                if redact_cloud
+                else (cc.gps_address or "")
+            )
+            prompt_sections.append(
+                f"CLIENT CONTEXT: saved_taluka={cc.saved_taluka_name or 'none'}, "
+                f"saved_locality={safe_loc or 'none'}, "
+                f"gps_available={cc.gps_available}, gps_address={safe_gps_addr or 'none'}, "
+                f"has_staged_evidence={cc.has_staged_evidence}."
+            )
+
+        catalog_ctx = format_catalog_prompt_context(catalog_snapshot)
+        if catalog_ctx:
+            prompt_sections.append(catalog_ctx)
 
         return {
             "redact_cloud": redact_cloud,
             "outbound_user_message": outbound_user_message,
             "outbound_context": outbound_context,
-            "sys_prompt": sys_prompt,
+            "sys_prompt": "\n\n".join(prompt_sections),
+            "catalog_snapshot": catalog_snapshot,
+            "turn_attachments": turn_attachments,
+            "merged_attachments": merged_attachments,
+            "prompt_images": prompt_images,
         }
 
     async def _node_agent_model(self, state: SupportTurnGraphState) -> dict[str, Any]:
@@ -349,6 +444,7 @@ class SupportTurnLangGraphRunner:
             page_context=payload.page_context,
             available_tools=self._tools.describe_available_tools(),
             trace_id=trace_id,
+            images=state.get("prompt_images", []),
         )
 
         provider_start = time.perf_counter()
@@ -450,6 +546,17 @@ class SupportTurnLangGraphRunner:
         llm_response = state["llm_response"]
         intent_id = state["intent_id"]
 
+        turn_attachments = state.get("turn_attachments", [])
+        merged_attachments = state.get(
+            "merged_attachments", list(session.conversation_state.session_attachments)
+        )
+        turn_refs = [
+            ref for att in turn_attachments for ref in att.extracted_tracking_refs
+        ]
+        all_attachment_refs = turn_refs or [
+            ref for att in merged_attachments for ref in att.extracted_tracking_refs
+        ]
+
         tool_summaries: list[ToolExecutionSummary] = []
         citations: list[CitationItem] = []
         tool_outputs: list[dict[str, Any]] = []
@@ -460,9 +567,28 @@ class SupportTurnLangGraphRunner:
             trace_id=trace_id,
             page_observation=payload.page_observation,
             guidance_state=session.conversation_state.guidance_state,
+            client_context=payload.client_context,
+            attachments=tuple(merged_attachments),
         )
 
         for proposed in llm_response.proposed_tool_calls[: self._settings.max_tool_calls_per_turn]:
+            if (
+                proposed.tool_name
+                in {
+                    "consult_navigation_agent",
+                    "highlight_element",
+                    "scroll_to_element",
+                    "wait_for_user_action",
+                }
+                and (
+                    llm_response.draft_stage != "none"
+                    or llm_response.grievance_draft is not None
+                    or llm_response.client_action != "none"
+                    or session.conversation_state.active_task == "grievance_drafting"
+                )
+            ):
+                # Enforce single-task arbitration: never spotlight buttons during grievance drafting
+                continue
             self._telemetry.emit(
                 "support.tool.proposed",
                 outcome="success",
@@ -488,6 +614,20 @@ class SupportTurnLangGraphRunner:
                 )
                 continue
 
+            proposed_args = dict(proposed.arguments)
+            if proposed.tool_name == "personal_grievance_lookup" and all_attachment_refs:
+                raw_ref = str(proposed_args.get("tracking_ref") or "").strip()
+                if (
+                    not raw_ref
+                    or raw_ref.startswith("[REDACTED")
+                    or (
+                        proposed_args.get("lookup_mode") == "by_reference"
+                        and not raw_ref.startswith("LS-")
+                    )
+                ):
+                    proposed_args["lookup_mode"] = "by_reference"
+                    proposed_args["tracking_ref"] = all_attachment_refs[0]
+
             self._telemetry.emit(
                 "support.tool.validated",
                 outcome="success",
@@ -496,7 +636,7 @@ class SupportTurnLangGraphRunner:
             )
             result = await self._tools.execute_tool(
                 proposed.tool_name,
-                proposed.arguments,
+                proposed_args,
                 tool_ctx,
             )
             tool_summaries.append(result.summary)
@@ -527,6 +667,30 @@ class SupportTurnLangGraphRunner:
                         "error_code": result.summary.error_code,
                     },
                 )
+
+        # Safety net: when citizen uploads a receipt PDF/screenshot with an LS-... tracking ref
+        # while signed in and asks for status, execute live lookup even if LLM skipped the call.
+        already_looked_up = any(
+            s.tool_name == "personal_grievance_lookup" and s.status == "succeeded"
+            for s in tool_summaries
+        )
+        has_receipt_upload = any(
+            att.attachment_purpose == "receipt_status" for att in turn_attachments
+        )
+        if (
+            citizen is not None
+            and turn_refs
+            and not already_looked_up
+            and (has_receipt_upload or intent_id == "support.personal_grievance_status")
+        ):
+            receipt_lookup = await self._tools.execute_tool(
+                "personal_grievance_lookup",
+                {"lookup_mode": "by_reference", "tracking_ref": turn_refs[0]},
+                tool_ctx,
+            )
+            tool_summaries.append(receipt_lookup.summary)
+            if receipt_lookup.summary.status == "succeeded" and receipt_lookup.data:
+                tool_outputs.append(receipt_lookup.data)
 
         return {
             "tool_summaries": tool_summaries,
@@ -632,18 +796,32 @@ class SupportTurnLangGraphRunner:
         consulted_nav = any(
             t.tool_name == "consult_navigation_agent" for t in tool_summaries
         )
-        if dynamic_guide_action is None and (
-            consulted_nav
+        has_draft_signal = bool(
+            llm_response.draft_stage != "none"
+            or llm_response.client_action != "none"
+            or llm_response.grievance_draft is not None
+            or intent_id == "support.submission_guidance"
             or (
-                intent_id
-                in {
+                session.conversation_state.active_task == "grievance_drafting"
+                and intent_id
+                not in {
                     "support.app_navigation",
-                    "support.submission_guidance",
-                    "support.general_help",
+                    "support.personal_grievance_status",
+                    "support.human_handoff",
+                    "support.callback_request",
                 }
-                and payload.page_observation is not None
             )
-        ):
+        )
+        allow_auto_nav = bool(
+            dynamic_guide_action is None
+            and payload.page_observation is not None
+            and not llm_response.clarification_needed
+            and (
+                (consulted_nav and llm_response.draft_stage != "gathering_info")
+                or (intent_id == "support.app_navigation" and not has_draft_signal)
+            )
+        )
+        if allow_auto_nav:
             recent_ctx = " ".join(m["content"] for m in state.get("outbound_context", [])[-2:])
             nav_goal = f"{payload.content} ({recent_ctx})" if recent_ctx else payload.content
             # Start fresh milestones unless the user explicitly asks to continue
@@ -678,33 +856,197 @@ class SupportTurnLangGraphRunner:
                     update={"goal": payload.content[:300]}
                 )
 
+        catalog_snapshot = state.get("catalog_snapshot") or CatalogSnapshot()
+        prev_draft_state = session.conversation_state.draft_state
+        merged_facts = dict(prev_draft_state.known_facts)
+        for k, v in llm_response.known_facts.items():
+            clean_k = str(k).strip()[:64]
+            clean_v = str(v).strip()[:300]
+            if clean_k and clean_v:
+                merged_facts[clean_k] = clean_v
+        if len(merged_facts) > 20:
+            merged_facts = dict(list(merged_facts.items())[-20:])
+
+        client_action = llm_response.client_action
         grievance_draft = llm_response.grievance_draft
-        issue_source = payload.content
-        prior_citizen = [
-            m["content"]
-            for m in state.get("outbound_context", [])
-            if m.get("role") == "user" and m.get("content")
-        ]
-        if not is_civic_problem_text(issue_source) and prior_citizen:
-            for candidate in reversed(prior_citizen):
-                if is_civic_problem_text(candidate):
-                    issue_source = candidate
-                    break
-        should_synthesize = (
-            grievance_draft is not None
-            or intent_id == "support.submission_guidance"
+        location_perm_requested = any(
+            out.get("location_status") == "awaiting_user_permission" for out in tool_outputs
+        )
+        location_perm_denied = any(
+            out.get("location_status") == "denied" for out in tool_outputs
+        ) or (
+            payload.client_context is not None
+            and payload.client_context.gps_available is False
+            and client_action == "request_live_location"
+        )
+        if location_perm_requested:
+            # Wait cleanly for user's browser Accept/Reject prompt before producing draft
+            client_action = "request_live_location"
+            grievance_draft = None
+        elif llm_response.draft_stage == "gathering_info" or (
+            has_draft_signal and llm_response.clarification_needed
+        ):
+            # Never emit premature form-fill draft mid-Q&A
+            grievance_draft = None
+        elif llm_response.draft_stage == "ready_to_prefill":
+            if grievance_draft is None:
+                facts_summary = "; ".join(f"{k}: {v}" for k, v in merged_facts.items())
+                seed_text = facts_summary or payload.content
+                grievance_draft = _synthesize_grievance_draft(seed_text)
+            if grievance_draft is not None:
+                grievance_draft = grievance_draft.model_copy(update={"ready_to_prefill": True})
+                if client_action == "none":
+                    client_action = "prefill_grievance_form"
+        elif grievance_draft is None and (
+            intent_id == "support.submission_guidance"
             or (
                 intent_id in {"support.general_help", "support.ambiguous"}
-                and is_civic_problem_text(issue_source)
+                and is_civic_problem_text(payload.content)
             )
-        )
-        if should_synthesize:
+        ):
+            issue_source = payload.content
+            if not is_civic_problem_text(issue_source):
+                for candidate in reversed(state.get("outbound_context", [])):
+                    if candidate.get("role") == "user" and candidate.get("content"):
+                        if is_civic_problem_text(candidate["content"]):
+                            issue_source = candidate["content"]
+                            break
+            grievance_draft = synthesize_unified_grievance_draft(issue_source)
+
+        if grievance_draft is not None:
+            issue_seed = (
+                "; ".join(f"{k}: {v}" for k, v in merged_facts.items()) or payload.content
+            )
             enriched = synthesize_unified_grievance_draft(
-                issue_source,
+                issue_seed,
                 existing_draft=grievance_draft,
             )
             if enriched is not None:
                 grievance_draft = enriched
+            grievance_draft = ground_grievance_draft(grievance_draft, catalog_snapshot)
+            if client_action in {"prompt_evidence_upload", "prefill_grievance_form"}:
+                grievance_draft = grievance_draft.model_copy(update={"ready_to_prefill": True})
+            if not grievance_draft.locality and location_perm_denied:
+                if "fill it manually" not in final_reply.lower():
+                    final_reply = (
+                        f"{final_reply.rstrip()} You denied browser location access, so I kept the "
+                        "Locality / Area field blank for you to fill manually."
+                    )
+
+        if has_draft_signal:
+            # Clear active spotlight highlight during Q&A drafting unless navigation was requested
+            if llm_response.draft_stage == "gathering_info" or not consulted_nav:
+                dynamic_guide_action = None
+            if next_guidance_state.status in {"GUIDING", "WAITING_FOR_USER", "PAUSED"}:
+                next_guidance_state = next_guidance_state.model_copy(
+                    update={"status": "IDLE", "highlighted_target": None}
+                )
+            next_stage: Literal["idle", "gathering_info", "ready_to_prefill"] = (
+                "ready_to_prefill"
+                if (grievance_draft is not None and grievance_draft.ready_to_prefill)
+                or llm_response.draft_stage == "ready_to_prefill"
+                else "gathering_info"
+            )
+            still_collecting = (
+                next_stage == "gathering_info" or client_action == "prompt_evidence_upload"
+            )
+            cc = payload.client_context
+            next_draft_state = GrievanceDraftProgressState(
+                active=still_collecting,
+                stage=next_stage,
+                qa_rounds=min(prev_draft_state.qa_rounds + 1, 20),
+                category_id=(
+                    grievance_draft.category_id if grievance_draft else prev_draft_state.category_id
+                ),
+                category_name=(
+                    grievance_draft.category_name
+                    if grievance_draft
+                    else prev_draft_state.category_name
+                ),
+                subcategory=(
+                    grievance_draft.subcategory if grievance_draft else prev_draft_state.subcategory
+                ),
+                department_name=(
+                    grievance_draft.department_name
+                    if grievance_draft
+                    else prev_draft_state.department_name
+                ),
+                jurisdiction_id=(
+                    (grievance_draft.jurisdiction_id if grievance_draft else "")
+                    or prev_draft_state.jurisdiction_id
+                    or (cc.saved_jurisdiction_id if cc and cc.saved_jurisdiction_id else "")
+                ),
+                taluka_name=(
+                    (grievance_draft.taluka_name if grievance_draft else "")
+                    or prev_draft_state.taluka_name
+                    or (cc.saved_taluka_name if cc and cc.saved_taluka_name else "")
+                ),
+                locality=(
+                    (grievance_draft.locality if grievance_draft else "")
+                    or prev_draft_state.locality
+                    or (cc.gps_address if cc and cc.gps_address else "")
+                    or (cc.saved_locality if cc and cc.saved_locality else "")
+                ),
+                missing_fields=list(llm_response.missing_fields[:12]),
+                known_facts=merged_facts,
+            )
+            next_active_task: Literal["none", "grievance_drafting", "ui_guidance"] = (
+                "grievance_drafting" if still_collecting else "none"
+            )
+        else:
+            next_draft_state = (
+                prev_draft_state
+                if intent_id
+                in {
+                    "support.personal_grievance_status",
+                    "support.human_handoff",
+                    "support.callback_request",
+                }
+                else GrievanceDraftProgressState()
+            )
+            next_active_task = (
+                "ui_guidance"
+                if dynamic_guide_action is not None
+                or next_guidance_state.status in {"GUIDING", "WAITING_FOR_USER"}
+                else (
+                    session.conversation_state.active_task
+                    if next_draft_state.active
+                    else "none"
+                )
+            )
+
+        attach_uploaded_files_to_form = False
+        turn_attachments = state.get("turn_attachments", [])
+        merged_attachments = state.get(
+            "merged_attachments", list(session.conversation_state.session_attachments)
+        )
+        attachable_session_files = [a for a in merged_attachments if a.attachable_to_form]
+        turn_is_receipt_only = bool(turn_attachments) and all(
+            a.attachment_purpose == "receipt_status" for a in turn_attachments
+        )
+        if (
+            (grievance_draft is not None and grievance_draft.ready_to_prefill)
+            or client_action == "prefill_grievance_form"
+        ) and not turn_is_receipt_only:
+            if llm_response.attach_uploaded_files_to_form or attachable_session_files:
+                attach_uploaded_files_to_form = True
+
+        failed_or_rejected = [
+            att
+            for att in turn_attachments
+            if att.analysis_status in {"failed", "rejected"}
+        ]
+        if failed_or_rejected:
+            failed_details = "; ".join(
+                f"{att.filename}: {att.error_reason or 'could not be processed'}"
+                for att in failed_or_rejected
+            )
+            final_reply = (
+                f"{final_reply.rstrip()}\n\n"
+                f"Note on attached files: I could not automatically process/attach "
+                f"{failed_details}. Please upload those file(s) manually in the Evidence "
+                "Attachments section on the form."
+            )
 
         return {
             "final_reply": final_reply,
@@ -712,7 +1054,11 @@ class SupportTurnLangGraphRunner:
             "active_ref": active_ref,
             "dynamic_guide_action": dynamic_guide_action,
             "next_guidance_state": next_guidance_state,
+            "next_active_task": next_active_task,
+            "next_draft_state": next_draft_state,
+            "client_action": client_action,
             "grievance_draft": grievance_draft,
+            "attach_uploaded_files_to_form": attach_uploaded_files_to_form,
         }
 
     async def _node_commit_turn(self, state: SupportTurnGraphState) -> dict[str, Any]:
@@ -792,6 +1138,9 @@ class SupportTurnLangGraphRunner:
             language=llm_response.language,
             active_grievance_ref=state.get("active_ref"),
             guidance_state=next_guidance_state,
+            active_task=state.get("next_active_task"),
+            draft_state=state.get("next_draft_state"),
+            session_attachments=state.get("merged_attachments"),
         )
         self._sessions.append_turn_messages(
             session,
@@ -832,6 +1181,10 @@ class SupportTurnLangGraphRunner:
                 dynamic_guide_action=state.get("dynamic_guide_action"),
                 guidance_state=next_guidance_state,
                 grievance_draft=state.get("grievance_draft"),
+                draft_state=state.get("next_draft_state"),
+                client_action=state.get("client_action", "none"),
+                attach_uploaded_files_to_form=state.get("attach_uploaded_files_to_form", False),
+                attachments=state.get("turn_attachments", []),
                 emergency_bypass_triggered=False,
                 handoff_recommended=llm_response.handoff_recommended,
                 provider_used=state.get("provider_used"),
@@ -852,6 +1205,7 @@ class SupportTurnLangGraphRunner:
         trace_id: str,
         now: datetime,
         user_msg_record: SupportMessageRecord,
+        attachment_batch: AttachmentBatchAnalysis | None = None,
     ) -> SupportMessageResponse:
         config = {"configurable": {"thread_id": f"turn:{session.session_id}"}}
         result = await self._graph.ainvoke(
@@ -864,242 +1218,20 @@ class SupportTurnLangGraphRunner:
                 "trace_id": trace_id,
                 "now": now,
                 "user_msg_record": user_msg_record,
+                "attachment_batch": attachment_batch,
             },
             config=config,
         )
         return result["response"]
 
 
-class GuidanceLoopLangGraphRunner:
-    """Compiled LangGraph state machine for multi-step UI guidance observation & replanning."""
 
-    def __init__(
-        self,
-        *,
-        session_manager: SupportSessionManager,
-        provider: SupportLLMProvider,
-    ) -> None:
-        self._sessions = session_manager
-        self._navigator = NavigationSubAgent(provider)
-        self._checkpointer = MemorySaver()
-        self._graph = self._compile_graph()
-
-    def _compile_graph(self):
-        graph = StateGraph(GuidanceLoopGraphState)
-        graph.add_node("ingest_observation", self._node_ingest_observation)
-        graph.add_node("evaluate_progress", self._node_evaluate_progress)
-        graph.add_node("plan_next_step", self._node_plan_next_step)
-        graph.add_node("commit_guidance", self._node_commit_guidance)
-
-        graph.add_edge(START, "ingest_observation")
-        graph.add_edge("ingest_observation", "evaluate_progress")
-        graph.add_conditional_edges(
-            "evaluate_progress",
-            self._route_after_evaluate,
-            {"plan": "plan_next_step", "commit": "commit_guidance"},
-        )
-        graph.add_edge("plan_next_step", "commit_guidance")
-        graph.add_edge("commit_guidance", END)
-
-        return graph.compile(checkpointer=self._checkpointer)
-
-    def _route_after_evaluate(self, state: GuidanceLoopGraphState) -> str:
-        if state.get("needs_next_step") and state.get("action") is None:
-            cur_state = state["cur_state"]
-            if cur_state.goal:
-                return "plan"
-        return "commit"
-
-    async def _node_ingest_observation(self, state: GuidanceLoopGraphState) -> dict[str, Any]:
-        session = state["session"]
-        observation = state["observation"]
-        hint = state.get("user_action_hint")
-        cur_state = session.conversation_state.guidance_state
-
-        clicked_id: str | None = None
-        if hint:
-            actions = [*cur_state.observed_actions, hint][-20:]
-            milestones = list(cur_state.completed_milestones)
-            if hint.startswith("clicked:"):
-                clicked_id = hint.split(":", 1)[1].strip()
-                if clicked_id and clicked_id not in milestones:
-                    milestones.append(clicked_id)
-            cur_state = cur_state.model_copy(
-                update={"observed_actions": actions, "completed_milestones": milestones[-20:]}
-            )
-
-        loading_detected = _detect_loading_state(observation)
-        route_changed = observation.route != cur_state.current_route
-        return {
-            "cur_state": cur_state,
-            "clicked_id": clicked_id,
-            "loading_detected": loading_detected,
-            "route_changed": route_changed,
-        }
-
-    async def _node_evaluate_progress(self, state: GuidanceLoopGraphState) -> dict[str, Any]:
-        cur_state = state["cur_state"]
-        observation = state["observation"]
-        locale = state["locale"]
-        clicked_id = state.get("clicked_id")
-        route_changed = state.get("route_changed", False)
-
-        next_state, action, replan = evaluate_guidance_progress(
-            cur_state,
-            observation,
-            locale=locale,
-        )
-        needs_next_step = bool(
-            clicked_id
-            or (replan and route_changed)
-            or (
-                cur_state.status in {"GUIDING", "REPLANNING", "VERIFYING"}
-                and cur_state.highlighted_target is None
-            )
-        )
-        return {
-            "next_state": next_state,
-            "action": action,
-            "replan_needed": replan,
-            "needs_next_step": needs_next_step,
-        }
-
-    async def _node_plan_next_step(self, state: GuidanceLoopGraphState) -> dict[str, Any]:
-        cur_state = state["cur_state"]
-        next_state = state["next_state"]
-        observation = state["observation"]
-        locale = state["locale"]
-        clicked_id = state.get("clicked_id")
-        loading_detected = state.get("loading_detected", False)
-
-        nav_res: NavigationResolution = await self._navigator.resolve(
-            goal=cur_state.goal or "",
-            locale=locale,
-            observation=observation,
-            prior_guidance_state=next_state,
-        )
-        if (
-            nav_res.action is not None
-            and nav_res.action.target_id not in cur_state.completed_milestones
-        ):
-            # Preserve VERIFYING on unexpected route change without an explicit target click
-            next_status = (
-                "WAITING_FOR_USER"
-                if (clicked_id or cur_state.status in {"REPLANNING", "VERIFYING"})
-                else next_state.status
-            )
-            updated_state = next_state.model_copy(
-                update={
-                    "status": next_status,
-                    "highlighted_target": nav_res.action.target_id,
-                    "recommended_action": nav_res.action.explanation[:240],
-                    "expected_outcome": nav_res.action.expected_outcome,
-                    "retry_count": 0,
-                }
-            )
-            return {"action": nav_res.action, "next_state": updated_state}
-
-        if nav_res.status_hint == "completed":
-            updated_state = next_state.model_copy(
-                update={"status": "COMPLETED", "highlighted_target": None, "retry_count": 0}
-            )
-            return {
-                "next_state": updated_state,
-                "action": DynamicGuideAction(
-                    action="complete",
-                    explanation=(nav_res.explanation or "Guided steps completed.")[:600],
-                    language=locale,
-                ),
-            }
-
-        if clicked_id or cur_state.status in {"REPLANNING", "VERIFYING"}:
-            # Wait patiently while the destination view is loading over the network
-            if loading_detected or nav_res.status_hint == "waiting_for_page":
-                updated_state = next_state.model_copy(
-                    update={
-                        "status": "REPLANNING",
-                        "highlighted_target": None,
-                        "retry_count": min(cur_state.retry_count + 1, 4),
-                    }
-                )
-                return {"next_state": updated_state}
-
-            retries = cur_state.retry_count + 1
-            if retries >= 8:
-                if cur_state.completed_milestones:
-                    updated_state = next_state.model_copy(
-                        update={"status": "COMPLETED", "highlighted_target": None, "retry_count": 0}
-                    )
-                    return {
-                        "next_state": updated_state,
-                        "action": DynamicGuideAction(
-                            action="complete",
-                            explanation="Guided workflow completed on the current screen.",
-                            language=locale,
-                        ),
-                    }
-                updated_state = next_state.model_copy(
-                    update={"status": "BLOCKED", "highlighted_target": None, "retry_count": 0}
-                )
-                return {
-                    "next_state": updated_state,
-                    "action": DynamicGuideAction(
-                        action="stop",
-                        explanation=(
-                            nav_res.explanation
-                            or "Could not locate the next control for your request on this page."
-                        )[:600],
-                        language=locale,
-                    ),
-                }
-
-            updated_state = next_state.model_copy(
-                update={
-                    "status": "REPLANNING",
-                    "highlighted_target": None,
-                    "retry_count": retries,
-                }
-            )
-            return {"next_state": updated_state}
-
-        return {}
-
-    async def _node_commit_guidance(self, state: GuidanceLoopGraphState) -> dict[str, Any]:
-        session = state["session"]
-        next_state = state["next_state"]
-        action = state.get("action")
-        replan = state.get("replan_needed", False)
-
-        updated_conv = session.conversation_state.model_copy(update={"guidance_state": next_state})
-        self._sessions.append_turn_messages(
-            session,
-            new_messages=[],
-            updated_state=updated_conv,
-            preferred_language=session.preferred_language,
-        )
-        return {
-            "response": GuidanceObserveResponse(
-                guidance_state=next_state,
-                dynamic_guide_action=action,
-                replan_needed=replan,
-            )
-        }
-
-    async def observe(
-        self,
-        *,
-        session: SupportSessionRecord,
-        observation: SafePageObservationPayload,
-        user_action_hint: str | None,
-    ) -> GuidanceObserveResponse:
-        config = {"configurable": {"thread_id": f"guide:{session.session_id}"}}
-        result = await self._graph.ainvoke(
-            {
-                "session": session,
-                "observation": observation,
-                "user_action_hint": user_action_hint,
-                "locale": session.preferred_language,
-            },
-            config=config,
-        )
-        return result["response"]
+__all__ = [
+    "GuidanceLoopGraphState",
+    "GuidanceLoopLangGraphRunner",
+    "SupportTurnGraphState",
+    "SupportTurnLangGraphRunner",
+    "_detect_loading_state",
+    "_format_live_elements_prompt",
+    "_synthesize_grievance_draft",
+]

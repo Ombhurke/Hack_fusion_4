@@ -2,9 +2,9 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, "integration-*"]
   pull_request:
-    branches: [main]
+    branches: [main, "integration-*"]
 
 jobs:
   backend:
@@ -72,7 +72,7 @@ jobs:
 
       - name: Verify no backend secrets in frontend bundle
         run: |
-          if grep -rnE "(SUPABASE_SERVICE_ROLE_KEY|LANGFUSE_SECRET_KEY|LLM_API_KEY|SPEECH_API_KEY)" frontend/dist; then
+          if grep -rnE "(SUPABASE_SERVICE_ROLE_KEY|SUPABASE_SECRET_KEY|LANGFUSE_SECRET_KEY|LLM_API_KEY|SPEECH_API_KEY|DEPARTMENT_SECRET_MASTER_KEY|GMAIL_OAUTH_CLIENT_SECRET)" frontend/dist; then
             echo "Forbidden secret identifier found in frontend/dist!"
             exit 1
           fi

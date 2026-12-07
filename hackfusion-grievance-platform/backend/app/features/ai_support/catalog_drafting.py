@@ -343,19 +343,36 @@ def synthesize_unified_grievance_draft(
     if existing_draft is None and not is_civic_problem_text(raw_text):
         return None
 
-    matched_cat = match_category_for_issue(
-        cleaned or raw_text,
-        category_hint=(existing_draft.category_hint if existing_draft else ""),
+    existing_cat_id = (
+        existing_draft.category_id.strip().lower()
+        if existing_draft and existing_draft.category_id
+        else ""
     )
+    matched_cat: dict[str, str] | None = None
+    if existing_cat_id:
+        matched_cat = next(
+            (r for r in load_category_master_rows() if r["category_id"].lower() == existing_cat_id),
+            None,
+        )
+    if matched_cat is None:
+        matched_cat = match_category_for_issue(
+            cleaned or raw_text,
+            category_hint=(existing_draft.category_hint if existing_draft else ""),
+        )
 
     resolved_locality = (
         (existing_draft.locality.strip() if existing_draft and existing_draft.locality else "")
         or locality.strip()
-    )[:120]
+    )[:200]
     taluka_hint = (
         (
             existing_draft.taluka_hint.strip()
             if existing_draft and existing_draft.taluka_hint
+            else ""
+        )
+        or (
+            existing_draft.taluka_name.strip()
+            if existing_draft and existing_draft.taluka_name
             else ""
         )
         or detect_taluka_hint(f"{raw_text} {resolved_locality}")
@@ -390,14 +407,34 @@ def synthesize_unified_grievance_draft(
         or "Municipal Services"
     )[:80]
 
-    return PrefilledGrievanceDraft(
-        title=title,
-        description=description,
-        category_hint=category_hint,
-        locality=resolved_locality,
-        category_id=matched_cat["category_id"] if matched_cat else "",
-        category_name=matched_cat["category_name"] if matched_cat else category_hint,
-        subcategory=matched_cat["subcategory"] if matched_cat else "",
-        department_name=matched_cat["department_name"] if matched_cat else "",
-        taluka_hint=taluka_hint,
-    )
+    updates: dict[str, str] = {
+        "title": title,
+        "description": description,
+        "category_hint": category_hint,
+        "locality": resolved_locality,
+        "category_id": (
+            (matched_cat["category_id"] if matched_cat else "")
+            or (existing_draft.category_id if existing_draft else "")
+        ),
+        "category_name": (
+            (matched_cat["category_name"] if matched_cat else "")
+            or (existing_draft.category_name if existing_draft else "")
+            or category_hint
+        ),
+        "subcategory": (
+            (matched_cat["subcategory"] if matched_cat else "")
+            or (existing_draft.subcategory if existing_draft else "")
+        ),
+        "department_name": (
+            (matched_cat["department_name"] if matched_cat else "")
+            or (existing_draft.department_name if existing_draft else "")
+        ),
+        "taluka_hint": taluka_hint,
+        "taluka_name": (
+            (existing_draft.taluka_name if existing_draft and existing_draft.taluka_name else "")
+            or taluka_hint
+        ),
+    }
+    if existing_draft is not None:
+        return existing_draft.model_copy(update=updates)
+    return PrefilledGrievanceDraft(**updates)  # type: ignore[arg-type]

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 import uuid
 from datetime import UTC, datetime
 from typing import Any
@@ -13,6 +12,12 @@ from psycopg import Connection, errors
 from app.core.auth import AuthenticatedCitizen
 from app.core.config import Settings
 from app.core.database import open_rls_transaction
+from app.features.audit.schemas import AuditEventInput
+from app.features.audit.service import (
+    AuditPersistenceError,
+    record_audit_event,
+    staff_actor_kind,
+)
 from app.features.internal_notes.schemas import (
     InternalNoteCreateRequest,
     InternalNoteItem,
@@ -148,30 +153,6 @@ def create_internal_note(
                 inserted = cur.fetchone()
                 note_id = inserted[0] if inserted else uuid.uuid4()
                 created_at = inserted[1] if inserted else now
-
-                cur.execute(
-                    """
-                    INSERT INTO app.audit_events (
-                        actor_user_id,
-                        actor_role,
-                        action,
-                        target_table,
-                        target_id,
-                        metadata
-                    )
-                    VALUES (%s, %s, %s, %s, %s, %s::jsonb)
-                    """,
-                    (
-                        actor.user_id,
-                        actor_role,
-                        "grievance.internal_note_added",
-                        "app.grievance_internal_notes",
-                        str(note_id),
-                        json.dumps(
-                            {"grievance_id": str(grievance_id), "note_type": payload.note_type}
-                        ),
-                    ),
-                )
                 cur.execute("RELEASE SAVEPOINT o12_notes_write")
         except (errors.UndefinedTable, errors.InsufficientPrivilege) as exc:
             with conn.cursor() as cur:
@@ -180,6 +161,28 @@ def create_internal_note(
                 status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
                 detail=(
                     "Database migration O12_internal_notes.sql is required to save internal notes."
+                ),
+            ) from exc
+
+        try:
+            record_audit_event(
+                conn,
+                AuditEventInput(
+                    grievance_id=grievance_id,
+                    actor_user_id=actor.user_id,
+                    actor_kind=staff_actor_kind(actor_role),
+                    action="grievance.internal_note_added",
+                    target_table="app.grievance_internal_notes",
+                    target_id=str(note_id),
+                    safe_metadata={"note_type": payload.note_type},
+                ),
+                allow_unprovisioned_fallback=False,
+            )
+        except AuditPersistenceError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail=(
+                    "Database audit function is unavailable; internal note transaction rolled back."
                 ),
             ) from exc
 

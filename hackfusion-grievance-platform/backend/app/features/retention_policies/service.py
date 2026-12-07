@@ -5,6 +5,8 @@ from __future__ import annotations
 import uuid
 from datetime import UTC, datetime, timedelta
 
+from fastapi import HTTPException, status
+
 from app.core.config import Settings
 from app.core.database import open_rls_transaction
 from app.features.retention_policies.schemas import (
@@ -83,6 +85,15 @@ def simulate_retention_run(
     settings: Settings,
 ) -> RetentionSimulationResponse:
     """Compute dry-run metrics for records eligible for archival vs protected by hold."""
+    if payload.data_category != "EVIDENCE_ATTACHMENTS":
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail=(
+                f"Automated simulation is currently implemented only for 'EVIDENCE_ATTACHMENTS'; "
+                f"category '{payload.data_category}' requires manual evaluation."
+            ),
+        )
+
     policy = next((p for p in _DEFAULT_POLICIES if p.data_category == payload.data_category), None)
     retention_days = policy.retention_days if policy else 1095
 
@@ -94,46 +105,46 @@ def simulate_retention_run(
 
             try:
                 cur.execute("SAVEPOINT p8_sim_sp;")
-                if payload.data_category == "EVIDENCE_ATTACHMENTS":
-                    cur.execute(
-                        "SELECT COUNT(*) FROM app.grievance_attachments WHERE deleted_at IS NULL"
-                    )
-                    total_items = int((cur.fetchone() or (0,))[0])
+                cur.execute(
+                    "SELECT COUNT(*) FROM app.grievance_attachments WHERE deleted_at IS NULL"
+                )
+                total_items = int((cur.fetchone() or (0,))[0])
 
-                    cutoff = datetime.now(UTC) - timedelta(days=retention_days)
-                    cur.execute(
-                        """
-                        SELECT COUNT(*) FROM app.grievance_attachments a
-                        WHERE a.deleted_at IS NULL AND a.created_at < %s
-                          AND NOT EXISTS (
-                              SELECT 1 FROM app.retention_holds h
-                              WHERE (h.attachment_id = a.id OR h.grievance_id = a.grievance_id)
-                                AND h.is_active = true
-                          )
-                        """,
-                        (cutoff,),
-                    )
-                    eligible_items = int((cur.fetchone() or (0,))[0])
+                cutoff = datetime.now(UTC) - timedelta(days=retention_days)
+                cur.execute(
+                    """
+                    SELECT COUNT(*) FROM app.grievance_attachments a
+                    WHERE a.deleted_at IS NULL AND a.created_at < %s
+                      AND NOT EXISTS (
+                          SELECT 1 FROM app.retention_holds h
+                          WHERE (h.attachment_id = a.id OR h.grievance_id = a.grievance_id)
+                            AND h.is_active = true
+                      )
+                    """,
+                    (cutoff,),
+                )
+                eligible_items = int((cur.fetchone() or (0,))[0])
 
-                    cur.execute(
-                        """
-                        SELECT COUNT(*) FROM app.grievance_attachments a
-                        WHERE a.deleted_at IS NULL AND a.created_at < %s
-                          AND EXISTS (
-                              SELECT 1 FROM app.retention_holds h
-                              WHERE (h.attachment_id = a.id OR h.grievance_id = a.grievance_id)
-                                AND h.is_active = true
-                          )
-                        """,
-                        (cutoff,),
-                    )
-                    held_items = int((cur.fetchone() or (0,))[0])
+                cur.execute(
+                    """
+                    SELECT COUNT(*) FROM app.grievance_attachments a
+                    WHERE a.deleted_at IS NULL AND a.created_at < %s
+                      AND EXISTS (
+                          SELECT 1 FROM app.retention_holds h
+                          WHERE (h.attachment_id = a.id OR h.grievance_id = a.grievance_id)
+                            AND h.is_active = true
+                      )
+                    """,
+                    (cutoff,),
+                )
+                held_items = int((cur.fetchone() or (0,))[0])
                 cur.execute("RELEASE SAVEPOINT p8_sim_sp;")
-            except Exception:
+            except Exception as exc:
                 cur.execute("ROLLBACK TO SAVEPOINT p8_sim_sp;")
-                total_items = 0
-                eligible_items = 0
-                held_items = 0
+                raise HTTPException(
+                    status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                    detail="Unable to evaluate retention simulation against database policy state.",
+                ) from exc
 
     return RetentionSimulationResponse(
         data_category=payload.data_category,
@@ -151,6 +162,15 @@ def execute_retention_policy(
     settings: Settings,
 ) -> RetentionExecutionResponse:
     """Execute archival/purging for an expired category with legal hold enforcement."""
+    if payload.data_category != "EVIDENCE_ATTACHMENTS":
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail=(
+                f"Automated execution is currently implemented only for 'EVIDENCE_ATTACHMENTS'; "
+                f"category '{payload.data_category}' requires manual archival workflow."
+            ),
+        )
+
     exec_id = uuid.uuid4()
     archived_count = 0
     held_count = 0
@@ -166,35 +186,34 @@ def execute_retention_policy(
                 days = policy.retention_days if policy else 1095
                 cutoff = datetime.now(UTC) - timedelta(days=days)
 
-                if payload.data_category == "EVIDENCE_ATTACHMENTS":
-                    cur.execute(
-                        """
-                        UPDATE app.grievance_attachments a
-                        SET deleted_at = now()
-                        WHERE a.deleted_at IS NULL AND a.created_at < %s
-                          AND NOT EXISTS (
-                              SELECT 1 FROM app.retention_holds h
-                              WHERE (h.attachment_id = a.id OR h.grievance_id = a.grievance_id)
-                                AND h.is_active = true
-                          )
-                        """,
-                        (cutoff,),
-                    )
-                    archived_count = cur.rowcount or 0
+                cur.execute(
+                    """
+                    UPDATE app.grievance_attachments a
+                    SET deleted_at = now()
+                    WHERE a.deleted_at IS NULL AND a.created_at < %s
+                      AND NOT EXISTS (
+                          SELECT 1 FROM app.retention_holds h
+                          WHERE (h.attachment_id = a.id OR h.grievance_id = a.grievance_id)
+                            AND h.is_active = true
+                      )
+                    """,
+                    (cutoff,),
+                )
+                archived_count = cur.rowcount or 0
 
-                    cur.execute(
-                        """
-                        SELECT COUNT(*) FROM app.grievance_attachments a
-                        WHERE a.created_at < %s
-                          AND EXISTS (
-                              SELECT 1 FROM app.retention_holds h
-                              WHERE (h.attachment_id = a.id OR h.grievance_id = a.grievance_id)
-                                AND h.is_active = true
-                          )
-                        """,
-                        (cutoff,),
-                    )
-                    held_count = int((cur.fetchone() or (0,))[0])
+                cur.execute(
+                    """
+                    SELECT COUNT(*) FROM app.grievance_attachments a
+                    WHERE a.created_at < %s
+                      AND EXISTS (
+                          SELECT 1 FROM app.retention_holds h
+                          WHERE (h.attachment_id = a.id OR h.grievance_id = a.grievance_id)
+                            AND h.is_active = true
+                      )
+                    """,
+                    (cutoff,),
+                )
+                held_count = int((cur.fetchone() or (0,))[0])
 
                 cur.execute(
                     """
@@ -215,6 +234,8 @@ def execute_retention_policy(
                 cur.execute("RELEASE SAVEPOINT p8_exec_sp;")
             except Exception:
                 cur.execute("ROLLBACK TO SAVEPOINT p8_exec_sp;")
+                archived_count = 0
+                held_count = 0
                 storage_mode = "migration_pending"
 
     return RetentionExecutionResponse(
@@ -231,7 +252,7 @@ def toggle_legal_hold(
     payload: LegalHoldRequest,
     settings: Settings,
 ) -> LegalHoldResponse:
-    """Place or remove a legal hold on a grievance or attachment."""
+    """Place a new active legal hold OR release existing matching active hold(s)."""
     hold_id = uuid.uuid4()
     storage_mode = "persisted"
 
@@ -239,23 +260,50 @@ def toggle_legal_hold(
         with conn.cursor() as cur:
             try:
                 cur.execute("SAVEPOINT p8_hold_sp;")
-                cur.execute(
-                    """
-                    INSERT INTO app.retention_holds (
-                        id, grievance_id, attachment_id, hold_reason,
-                        placed_by_user_id, is_active
-                    ) VALUES (%s, %s, %s, %s, %s, %s)
-                    """,
-                    (
-                        hold_id,
-                        payload.grievance_id,
-                        payload.attachment_id,
-                        payload.hold_reason,
-                        user_id,
-                        payload.is_active,
-                    ),
-                )
+                if payload.is_active:
+                    cur.execute(
+                        """
+                        INSERT INTO app.retention_holds (
+                            id, grievance_id, attachment_id, hold_reason,
+                            placed_by_user_id, is_active
+                        ) VALUES (%s, %s, %s, %s, %s, true)
+                        """,
+                        (
+                            hold_id,
+                            payload.grievance_id,
+                            payload.attachment_id,
+                            payload.hold_reason,
+                            user_id,
+                        ),
+                    )
+                else:
+                    cur.execute(
+                        """
+                        UPDATE app.retention_holds
+                        SET is_active = false,
+                            released_at = now()
+                        WHERE grievance_id = %s
+                          AND is_active = true
+                          AND (
+                              (%s::uuid IS NULL AND attachment_id IS NULL)
+                              OR attachment_id = %s::uuid
+                          )
+                        """,
+                        (
+                            payload.grievance_id,
+                            payload.attachment_id,
+                            payload.attachment_id,
+                        ),
+                    )
+                    if getattr(cur, "rowcount", 1) == 0:
+                        raise HTTPException(
+                            status_code=status.HTTP_404_NOT_FOUND,
+                            detail="No active legal hold found to release for that record.",
+                        )
                 cur.execute("RELEASE SAVEPOINT p8_hold_sp;")
+            except HTTPException:
+                cur.execute("ROLLBACK TO SAVEPOINT p8_hold_sp;")
+                raise
             except Exception:
                 cur.execute("ROLLBACK TO SAVEPOINT p8_hold_sp;")
                 storage_mode = "migration_pending"

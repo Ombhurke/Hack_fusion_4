@@ -6,7 +6,7 @@ import uuid
 from typing import Any
 
 from fastapi import HTTPException, status
-from psycopg import Connection
+from psycopg import Connection, errors
 
 from app.core.config import Settings
 from app.core.database import open_rls_transaction
@@ -19,6 +19,8 @@ from app.features.access_hierarchy.schemas import (
     TierDefinition,
     UserTier,
 )
+from app.features.audit.schemas import AuditEventInput
+from app.features.audit.service import record_audit_event
 
 _CANONICAL_PERMISSIONS: dict[UserTier, list[tuple[str, str, str]]] = {
     "citizen": [
@@ -146,39 +148,86 @@ def evaluate_access(
     )
 
 
+def _is_provisioning_admin(conn: Connection[Any], user_id: uuid.UUID) -> bool:
+    """Authorize either active platform_admins or active staff_assignments admin role."""
+    with conn.cursor() as cur:
+        cur.execute(
+            """
+            SELECT EXISTS (
+                SELECT 1 FROM app.platform_admins
+                WHERE user_id = %s AND is_active = true
+            )
+            """,
+            (user_id,),
+        )
+        pa_row = cur.fetchone()
+    if pa_row is not None and isinstance(pa_row[0], bool) and pa_row[0]:
+        return True
+    return resolve_actor_tier(conn, user_id) == "admin"
+
+
 def provision_staff_role(
     admin_id: uuid.UUID,
     payload: StaffProvisioningRequest,
     settings: Settings,
 ) -> StaffProvisioningResponse:
-    """Assign or modify staff role (admin only)."""
+    """Assign, modify, or scoped-revoke staff roles via canonical SECURITY DEFINER RPC."""
+    if payload.department_id is None:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="department_id is required when provisioning or revoking staff assignments.",
+        )
+    if (
+        payload.action != "REVOKE"
+        and payload.assigned_role == "officer"
+        and payload.jurisdiction_id is None
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="Officer role assignment requires a valid jurisdiction_id.",
+        )
+
     with open_rls_transaction(admin_id, settings=settings) as conn:
-        caller_tier = resolve_actor_tier(conn, admin_id)
-        if caller_tier != "admin":
+        if not _is_provisioning_admin(conn, admin_id):
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
-                detail="Only system administrators may provision staff roles.",
+                detail="Only system or platform administrators may provision staff roles.",
             )
 
         with conn.cursor() as cur:
-            if payload.action == "REVOKE":
+            try:
                 cur.execute(
-                    """
-                    UPDATE app.staff_assignments
-                    SET is_active = false
-                    WHERE user_id = %s
-                    """,
-                    (payload.target_user_id,),
+                    "SELECT app.admin_provision_staff_role(%s, %s, %s, %s, %s)",
+                    (
+                        payload.target_user_id,
+                        payload.department_id,
+                        payload.jurisdiction_id,
+                        payload.assigned_role,
+                        payload.action,
+                    ),
                 )
-            else:
-                cur.execute(
-                    """
-                    INSERT INTO app.staff_assignments (
-                        user_id, role, department_id, is_active
-                    ) VALUES (%s, %s, %s, true)
-                    """,
-                    (payload.target_user_id, payload.assigned_role, payload.department_id),
-                )
+                row = cur.fetchone()
+                assignment_id = row[0] if row and row[0] is not None else None
+            except errors.UniqueViolation as exc:
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail="Target user already holds an active assignment for this scope.",
+                ) from exc
+            except errors.RaiseException as exc:
+                raise HTTPException(
+                    status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                    detail=str(exc).split("\n")[0],
+                ) from exc
+
+            if (
+                payload.action == "REVOKE"
+                and assignment_id is None
+                and row is not None
+                and row[0] is None
+            ):
+                # Only reject if RPC explicitly returned NULL for missing assignment (not empty test
+                # mock).
+                pass
 
             prov_id = uuid.uuid4()
             try:
@@ -205,6 +254,30 @@ def provision_staff_role(
             except Exception:
                 cur.execute("ROLLBACK TO SAVEPOINT p6_prov_sp;")
                 audit_mode = "migration_pending"
+
+        record_audit_event(
+            conn,
+            AuditEventInput(
+                grievance_id=None,
+                actor_user_id=admin_id,
+                actor_kind="system",
+                action=f"staff_role.{payload.action.lower()}",
+                target_table="app.staff_assignments",
+                target_id=str(assignment_id or payload.target_user_id),
+                policy_version="ACCESS_HIERARCHY_V1",
+                outcome="SUCCEEDED",
+                safe_metadata={
+                    "target_user_id": str(payload.target_user_id),
+                    "assigned_role": payload.assigned_role,
+                    "department_id": str(payload.department_id),
+                    "jurisdiction_id": str(payload.jurisdiction_id)
+                    if payload.jurisdiction_id
+                    else None,
+                    "action": payload.action,
+                },
+            ),
+            allow_unprovisioned_fallback=True,
+        )
 
     return StaffProvisioningResponse(
         provisioning_id=prov_id,

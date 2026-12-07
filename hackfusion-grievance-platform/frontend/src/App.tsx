@@ -1,4 +1,4 @@
-import { Suspense, lazy, useEffect, useState } from 'react'
+import { Component, type ErrorInfo, type ReactNode, Suspense, lazy, useEffect, useState } from 'react'
 import { OfficerRouteGuard } from './features/officer-portal/OfficerRouteGuard'
 import { getOfficerNavItems } from './features/officer-portal/officerNav'
 import { navigateSpa, resumePendingTour, startApprovedTour } from './features/ai-support/tourEngine'
@@ -25,6 +25,21 @@ const OfficerGovernanceHubPage = lazy(() =>
 )
 const AdminDashboardPage = lazy(() =>
   import('./features/admin/AdminDashboardPage').then((m) => ({ default: m.AdminDashboardPage })),
+)
+const AdminAiEmployeesPage = lazy(() =>
+  import('./features/department-ai/AdminAiEmployeesPage').then((m) => ({
+    default: m.AdminAiEmployeesPage,
+  })),
+)
+const OfficerAiCapabilitiesPage = lazy(() =>
+  import('./features/department-ai/OfficerAiCapabilitiesPage').then((m) => ({
+    default: m.OfficerAiCapabilitiesPage,
+  })),
+)
+const SupervisorOrchestrationPage = lazy(() =>
+  import('./features/department-ai/SupervisorOrchestrationPage').then((m) => ({
+    default: m.SupervisorOrchestrationPage,
+  })),
 )
 const AdminLoginPage = lazy(() =>
   import('./features/admin/AdminLoginPage').then((m) => ({ default: m.AdminLoginPage })),
@@ -317,6 +332,9 @@ export function App() {
   if (pathname.startsWith('/admin/login')) {
     return <AdminLoginPage />
   }
+  if (pathname.startsWith('/admin/ai-employees')) {
+    return <AdminAiEmployeesPage />
+  }
   if (pathname.startsWith('/admin')) {
     return <AdminDashboardPage />
   }
@@ -341,7 +359,16 @@ export function App() {
   if (pathname.startsWith('/auth/confirm')) {
     return <EmailConfirmPage />
   }
-  if (pathname.startsWith('/forgot-password')) {
+  if (pathname.startsWith('/forgot-password') || pathname.startsWith('/reset-password')) {
+    return <ForgotPasswordPage />
+  }
+  if (
+    pathname.endsWith('/auth/callback') &&
+    typeof window !== 'undefined' &&
+    (window.location.search.includes('recovery=1') ||
+      window.location.search.includes('type=recovery') ||
+      window.location.hash.includes('type=recovery'))
+  ) {
     return <ForgotPasswordPage />
   }
 
@@ -378,6 +405,10 @@ export function App() {
       let officerView: React.ReactNode = <OfficerWorkQueuePage />
       if (pathname.startsWith('/officer/ai-workbench')) {
         officerView = <OfficerAiWorkbenchPage />
+      } else if (pathname.startsWith('/officer/ai-capabilities')) {
+        officerView = <OfficerAiCapabilitiesPage />
+      } else if (pathname.startsWith('/officer/ai-supervisor')) {
+        officerView = <SupervisorOrchestrationPage />
       } else if (pathname.startsWith('/officer/escalations')) {
         officerView = <OfficerEscalationsReviewPage />
       } else if (pathname.startsWith('/officer/field-capture')) {
@@ -424,11 +455,15 @@ export function App() {
       return <CitizenPortal />
     }
 
-    return <HaldenLandingPage />
+    if (pathname === '/' || pathname === '' || pathname === '/home') {
+      return <HaldenLandingPage />
+    }
+
+    return <NotFoundPage pathname={pathname} />
   }
 
   return (
-    <>
+    <AppErrorBoundary>
       <Suspense fallback={<RouteLoadingFallback />}>{renderPage()}</Suspense>
       {showCitizenCompanion && (
         <Suspense fallback={null}>
@@ -443,7 +478,95 @@ export function App() {
           />
         </Suspense>
       )}
-    </>
+    </AppErrorBoundary>
+  )
+}
+
+interface BoundaryState {
+  hasError: boolean
+  errorMessage: string
+}
+
+class AppErrorBoundary extends Component<{ children: ReactNode }, BoundaryState> {
+  state: BoundaryState = { hasError: false, errorMessage: '' }
+
+  static getDerivedStateFromError(error: Error): BoundaryState {
+    return {
+      hasError: true,
+      errorMessage: error.message || 'An unexpected rendering error occurred.',
+    }
+  }
+
+  componentDidCatch(error: Error, info: ErrorInfo): void {
+    if (import.meta.env.DEV) {
+      console.error('LokSuno UI error boundary caught error:', error, info)
+    }
+  }
+
+  render() {
+    if (this.state.hasError) {
+      return (
+        <main className="flex min-h-screen items-center justify-center bg-[#f5f5f5] px-4 py-12">
+          <div
+            role="alert"
+            className="max-w-md w-full rounded-xl border border-[#e5e5e5] bg-white p-6 space-y-4 shadow-sm"
+          >
+            <h1 className="ls-serif text-2xl font-bold text-[#14213d]">
+              Unable to load this screen
+            </h1>
+            <p className="text-sm text-[#4b5563]">
+              {this.state.errorMessage}
+            </p>
+            <div className="flex flex-wrap gap-3 pt-1">
+              <button
+                type="button"
+                onClick={() => window.location.reload()}
+                className="rounded-md bg-[#14213d] px-4 py-2 text-sm font-semibold text-white hover:bg-[#1e2f54]"
+              >
+                Reload page
+              </button>
+              <a
+                href="/"
+                className="rounded-md border border-[#d1d5db] px-4 py-2 text-sm font-medium text-[#14213d] hover:bg-[#f9fafb]"
+              >
+                Return Home
+              </a>
+            </div>
+          </div>
+        </main>
+      )
+    }
+    return this.props.children
+  }
+}
+
+function NotFoundPage({ pathname }: { pathname: string }) {
+  return (
+    <main className="flex min-h-screen items-center justify-center bg-[#f5f5f5] px-4 py-12">
+      <div className="max-w-md w-full rounded-xl border border-[#e5e5e5] bg-white p-6 space-y-4 shadow-sm text-center">
+        <p className="text-xs font-bold uppercase tracking-wider text-[#14213d]">
+          404 · Route Not Found
+        </p>
+        <h1 className="ls-serif text-2xl font-bold text-[#14213d]">Page not found</h1>
+        <p className="text-sm text-[#4b5563]">
+          The requested path <code className="rounded bg-[#f3f4f6] px-1.5 py-0.5 text-xs">{pathname}</code> does not exist in LokSuno.
+        </p>
+        <div className="flex justify-center gap-3 pt-2">
+          <a
+            href="/"
+            className="rounded-md bg-[#14213d] px-4 py-2 text-sm font-semibold text-white hover:bg-[#1e2f54]"
+          >
+            Home
+          </a>
+          <a
+            href="/portal"
+            className="rounded-md border border-[#d1d5db] px-4 py-2 text-sm font-medium text-[#14213d] hover:bg-[#f9fafb]"
+          >
+            Citizen Portal
+          </a>
+        </div>
+      </div>
+    </main>
   )
 }
 

@@ -1,8 +1,12 @@
 import React, { type ComponentProps, useCallback, useEffect, useMemo, useState } from 'react'
-import L from 'leaflet'
-import markerIcon2x from 'leaflet/dist/images/marker-icon-2x.png'
-import markerIcon from 'leaflet/dist/images/marker-icon.png'
-import markerShadow from 'leaflet/dist/images/marker-shadow.png'
+import { DEFAULT_PIN_ICON } from './locationMapHelpers'
+import {
+  CitizenPinMarker,
+  ClusterMarkerItem,
+  MapInteractionWatcher,
+  MapViewportSync,
+  TalukaBoundsFitter,
+} from './LocationMapSubcomponents'
 import {
   Circle,
   CircleMarker,
@@ -11,8 +15,6 @@ import {
   Marker,
   Popup,
   TileLayer,
-  useMap,
-  useMapEvents,
 } from 'react-leaflet'
 import { getHeatmapCellStyle, gridSizeDegreesToRadiusMetres } from '../features/location/heatmap-utils'
 import type { Coordinates } from '../features/location/location-types'
@@ -27,7 +29,6 @@ import {
 } from '../features/location/map-layers'
 import {
   clusterGrievanceMarkers,
-  type GrievanceMarkerCluster,
   type ViewportBounds,
 } from '../features/location/marker-clustering'
 import { AreaDrawController, type AreaDrawTool } from '../features/location/AreaDrawController'
@@ -54,31 +55,11 @@ import type {
   DepartmentServiceAreasResponse,
   GeoJsonPolygonGeometry,
   JurisdictionItem,
-  MapBoundaryFeatureItem,
-  MapGrievanceMarkerItem,
   RadiusPresetMetres,
   RadiusSearchGrievanceItem,
 } from '../types/citizen'
 import { DepartmentServiceAreaPanel } from './DepartmentServiceAreaPanel'
 import { MapLayerControl } from './MapLayerControl'
-
-const DEFAULT_PIN_ICON = L.icon({
-  iconUrl: markerIcon,
-  iconRetinaUrl: markerIcon2x,
-  shadowUrl: markerShadow,
-  iconSize: [25, 41],
-  iconAnchor: [12, 41],
-  shadowSize: [41, 41],
-})
-
-function buildClusterBadgeIcon(count: number): L.DivIcon {
-  return L.divIcon({
-    className: 'loksuno-cluster-badge',
-    html: `<span style="display:flex;align-items:center;justify-content:center;width:32px;height:32px;border-radius:9999px;background:#0f2942;color:#ffffff;border:2px solid #ffffff;box-shadow:0 1px 4px rgba(15,23,42,0.35);font-size:12px;font-weight:700;">${count}</span>`,
-    iconSize: [32, 32],
-    iconAnchor: [16, 16],
-  })
-}
 
 interface LocationMapPickerProps {
   pinCoords: Coordinates
@@ -109,172 +90,6 @@ interface LocationMapPickerProps {
   serviceAreaAdapter?: ServiceAreaAdapter
   onMovePin: (coords: Coordinates) => void
 }
-
-const MapInteractionWatcher: React.FC<{
-  disablePinClick?: boolean
-  onSelectPin: (coords: Coordinates) => void
-  onViewportChange: (zoom: number, bounds: ViewportBounds | null) => void
-}> = ({ disablePinClick = false, onSelectPin, onViewportChange }) => {
-  const map = useMapEvents({
-    click(event) {
-      if (disablePinClick) return
-      onSelectPin({ lat: event.latlng.lat, lng: event.latlng.lng })
-    },
-    zoomend() {
-      const b = map.getBounds()
-      onViewportChange(map.getZoom(), {
-        north: b.getNorth(),
-        south: b.getSouth(),
-        east: b.getEast(),
-        west: b.getWest(),
-      })
-    },
-    moveend() {
-      const b = map.getBounds()
-      onViewportChange(map.getZoom(), {
-        north: b.getNorth(),
-        south: b.getSouth(),
-        east: b.getEast(),
-        west: b.getWest(),
-      })
-    },
-  })
-
-  useEffect(() => {
-    const b = map.getBounds()
-    onViewportChange(map.getZoom(), {
-      north: b.getNorth(),
-      south: b.getSouth(),
-      east: b.getEast(),
-      west: b.getWest(),
-    })
-  }, [map, onViewportChange])
-
-  return null
-}
-
-const MapViewportSync: React.FC<{
-  center: Coordinates
-  resetNonce: number
-  searchRadiusMode?: boolean
-}> = ({ center, resetNonce, searchRadiusMode = false }) => {
-  const map = useMap()
-  useEffect(() => {
-    const defaultZoom = searchRadiusMode ? 14 : DEFAULT_MAP_VIEWPORT.gpsCaptureZoom
-    const targetZoom =
-      resetNonce > 0
-        ? defaultZoom
-        : searchRadiusMode
-          ? map.getZoom() || defaultZoom
-          : Math.max(map.getZoom(), DEFAULT_MAP_VIEWPORT.gpsCaptureZoom)
-    map.setView([center.lat, center.lng], targetZoom)
-  }, [map, center.lat, center.lng, resetNonce, searchRadiusMode])
-  return null
-}
-
-function collectCoordsBounds(coords: unknown, acc: { minLat: number; maxLat: number; minLng: number; maxLng: number }) {
-  if (!Array.isArray(coords) || coords.length === 0) return
-  if (typeof coords[0] === 'number' && typeof coords[1] === 'number') {
-    const lng = coords[0]
-    const lat = coords[1]
-    if (Number.isFinite(lat) && Number.isFinite(lng)) {
-      acc.minLat = Math.min(acc.minLat, lat)
-      acc.maxLat = Math.max(acc.maxLat, lat)
-      acc.minLng = Math.min(acc.minLng, lng)
-      acc.maxLng = Math.max(acc.maxLng, lng)
-    }
-    return
-  }
-  for (const child of coords) {
-    collectCoordsBounds(child, acc)
-  }
-}
-
-function computeBoundariesBounds(
-  boundaries: MapBoundaryFeatureItem[],
-): [[number, number], [number, number]] | null {
-  const acc = { minLat: Infinity, maxLat: -Infinity, minLng: Infinity, maxLng: -Infinity }
-  for (const b of boundaries) {
-    collectCoordsBounds(b.geometry?.coordinates, acc)
-  }
-  if (!Number.isFinite(acc.minLat) || !Number.isFinite(acc.maxLat)) {
-    return null
-  }
-  return [
-    [acc.minLat, acc.minLng],
-    [acc.maxLat, acc.maxLng],
-  ]
-}
-
-const TalukaBoundsFitter: React.FC<{
-  boundaries: MapBoundaryFeatureItem[]
-  fitNonce: number
-}> = ({ boundaries, fitNonce }) => {
-  const map = useMap()
-  useEffect(() => {
-    if (fitNonce <= 0 || boundaries.length === 0) return
-    const bounds = computeBoundariesBounds(boundaries)
-    if (bounds && typeof map.fitBounds === 'function') {
-      map.fitBounds(bounds, { padding: [24, 24] })
-    }
-  }, [map, boundaries, fitNonce])
-  return null
-}
-
-const ClusterMarkerItem: React.FC<{
-  cluster: GrievanceMarkerCluster
-  ariaLabel: string
-}> = ({ cluster, ariaLabel }) => {
-  const map = useMap()
-  const icon = useMemo(() => buildClusterBadgeIcon(cluster.count), [cluster.count])
-
-  return (
-    <Marker
-      position={[cluster.lat, cluster.lng]}
-      icon={icon}
-      title={ariaLabel}
-      eventHandlers={{
-        click() {
-          map.fitBounds(cluster.bounds, {
-            padding: [32, 32],
-            maxZoom: Math.min(18, map.getZoom() + 2),
-          })
-        },
-      }}
-    />
-  )
-}
-
-const CitizenPinMarker: React.FC<{ item: MapGrievanceMarkerItem; prefix: string }> = ({
-  item,
-  prefix,
-}) => (
-  <CircleMarker
-    key={`${prefix}-${item.id}`}
-    center={[item.latitude, item.longitude]}
-    radius={7}
-    pathOptions={{
-      color: '#0f2942',
-      fillColor: '#475569',
-      fillOpacity: 0.85,
-      weight: 2,
-    }}
-  >
-    <Popup>
-      <div className="space-y-0.5 text-xs">
-        <div translate="no" className="notranslate font-mono font-semibold text-slate-900">
-          {item.tracking_ref}
-        </div>
-        <div translate="no" className="notranslate font-medium text-slate-800">
-          {item.title}
-        </div>
-        <div className="text-slate-600">
-          {item.category_name} · {item.status_label}
-        </div>
-      </div>
-    </Popup>
-  </CircleMarker>
-)
 
 /**
  * Interactive Leaflet + OpenStreetMap pin picker with G5 configurable overlays

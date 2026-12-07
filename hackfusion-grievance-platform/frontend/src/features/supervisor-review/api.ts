@@ -1,9 +1,13 @@
 import { getCurrentAccessToken } from '../../services/authService'
 import { LokSunoApiError } from '../../services/loksunoApi'
 import type {
+  DisputeQueueFilterMode,
   ReviewQueueFilterMode,
   SupervisorDecisionKind,
   SupervisorDecisionResponse,
+  SupervisorDisputeDecisionKind,
+  SupervisorDisputeDecisionResponse,
+  SupervisorDisputeQueueResponse,
   SupervisorReviewQueueResponse,
 } from './types'
 
@@ -53,6 +57,31 @@ export function submitSupervisorDecision(
 ): Promise<SupervisorDecisionResponse> {
   return supervisorFetch<SupervisorDecisionResponse>(
     `/api/v1/supervisor/grievances/${encodeURIComponent(refOrId)}/decision`,
+    {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    },
+  )
+}
+
+export function fetchSupervisorDisputes(
+  filterMode: DisputeQueueFilterMode = 'pending',
+): Promise<SupervisorDisputeQueueResponse> {
+  return supervisorFetch<SupervisorDisputeQueueResponse>(
+    `/api/v1/supervisor/disputes?filter_mode=${encodeURIComponent(filterMode)}`,
+  )
+}
+
+export function submitSupervisorDisputeDecision(
+  disputeId: string,
+  payload: {
+    decision: SupervisorDisputeDecisionKind
+    decision_note: string
+    expected_version?: number
+  },
+): Promise<SupervisorDisputeDecisionResponse> {
+  return supervisorFetch<SupervisorDisputeDecisionResponse>(
+    `/api/v1/supervisor/disputes/${encodeURIComponent(disputeId)}/decision`,
     {
       method: 'POST',
       body: JSON.stringify(payload),

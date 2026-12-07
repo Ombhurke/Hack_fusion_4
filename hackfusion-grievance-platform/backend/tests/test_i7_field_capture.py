@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import uuid
 from contextlib import contextmanager
 from datetime import UTC, datetime
 from unittest.mock import patch
@@ -25,11 +26,15 @@ GRIEVANCE_ID = UUID("77777777-7777-4777-8777-777777777777")
 
 
 class FakeCursor:
-    def __init__(self, row=None):
+    def __init__(self, row=None, rows=None):
         self._row = row
+        self._rows = rows or []
 
     def fetchone(self):
         return self._row
+
+    def fetchall(self):
+        return self._rows
 
 
 class FakeConn:
@@ -38,8 +43,12 @@ class FakeConn:
         self.queries: list[str] = []
 
     def execute(self, sql: str, params=None):
-        self.queries.append(sql)
+        self.queries.append(" ".join(sql.split()))
         return self._handler(sql, params)
+
+    @contextmanager
+    def transaction(self):
+        yield
 
 
 def _client_with_auth(user_id: UUID = STAFF_ID) -> TestClient:
@@ -92,7 +101,21 @@ def test_i7_auth_fail_closed_and_department_jurisdiction_scope() -> None:
             lambda sql, _p: (
                 FakeCursor(row=("officer", DEPT_A, JUR_A, True))
                 if "FROM app.staff_assignments" in sql
-                else FakeCursor(row=(DEPT_B, False, False, False, "HIGH"))
+                else FakeCursor(
+                    row=(
+                        "CAT-WATER",
+                        "Water Supply",
+                        "Pipeline Leak",
+                        DEPT_B,
+                        "Water Department",
+                        False,
+                        3,
+                        False,
+                        False,
+                        "HIGH",
+                        False,
+                    )
+                )
                 if "FROM app.category_master" in sql
                 else FakeCursor(row=None)
             )
@@ -159,20 +182,45 @@ def test_i7_idempotent_accept_duplicate_and_stale_version_conflict() -> None:
 
     accepted_at = datetime(2026, 11, 30, 8, 20, tzinfo=UTC)
     store: dict[str, tuple] = {}
+    recorded_conns: list[FakeConn] = []
 
-    def _handler(sql: str, _params):
+    def _handler(sql: str, params):
         if "FROM app.staff_assignments" in sql:
             return FakeCursor(row=("officer", DEPT_A, JUR_A, True))
         if "FROM app.category_master" in sql:
-            return FakeCursor(row=(DEPT_A, False, False, False, "HIGH"))
+            return FakeCursor(
+                row=(
+                    "CAT-WATER",
+                    "Water Supply",
+                    "Pipeline Leak",
+                    DEPT_A,
+                    "Water Department",
+                    False,
+                    3,
+                    False,
+                    False,
+                    "HIGH",
+                    False,
+                )
+            )
         if "SELECT name FROM app.jurisdictions" in sql:
             return FakeCursor(row=("Nanded",))
+        if "FROM app.department_sla_calendars" in sql:
+            return FakeCursor(
+                row=("MAHARASHTRA-DEFAULT-V1", "Asia/Kolkata", [1, 2, 3, 4, 5], False)
+            )
+        if "FROM app.holiday_calendars" in sql:
+            return FakeCursor(rows=[])
         if "FROM app.field_capture_idempotency i" in sql:
             return FakeCursor(row=store.get("entry"))
         if "INSERT INTO app.grievances" in sql:
-            return FakeCursor(row=(GRIEVANCE_ID, 1, accepted_at))
+            return FakeCursor(row=(GRIEVANCE_ID, str(params[0]), accepted_at, accepted_at))
+        if "INSERT INTO app.grievance_status_history" in sql:
+            return FakeCursor(row=(uuid.uuid4(), accepted_at))
+        if "app.append_audit_event" in sql:
+            return FakeCursor(row=(uuid.uuid4(),))
         if "INSERT INTO app.field_capture_idempotency" in sql:
-            tracking_ref = _params[3]
+            tracking_ref = params[3]
             store["entry"] = (
                 STAFF_ID,
                 GRIEVANCE_ID,
@@ -189,7 +237,9 @@ def test_i7_idempotent_accept_duplicate_and_stale_version_conflict() -> None:
 
     @contextmanager
     def _fake_rls(_uid, settings=None):
-        yield FakeConn(_handler)
+        conn = FakeConn(_handler)
+        recorded_conns.append(conn)
+        yield conn
 
     client = _client_with_auth()
     with patch("app.services.field_capture_service.open_rls_transaction", _fake_rls):
@@ -199,6 +249,17 @@ def test_i7_idempotent_accept_duplicate_and_stale_version_conflict() -> None:
         assert resp1.json()["status"] == "ACCEPTED"
         tracking_ref = resp1.json()["tracking_ref"]
         assert tracking_ref.startswith("LS-")
+        # Ensure real cm.sensitive column is queried (never non-existent cm.is_sensitive)
+        cat_queries = [q for q in recorded_conns[-1].queries if "FROM app.category_master" in q]
+        assert cat_queries and "is_sensitive" not in cat_queries[0]
+        assert "cm.sensitive" in cat_queries[0]
+        assert any("sla_due_at" in q for q in recorded_conns[-1].queries)
+        assert any(
+            "INSERT INTO app.grievance_private_details" in q for q in recorded_conns[-1].queries
+        )
+        assert any(
+            "app.enqueue_grievance_classification_job" in q for q in recorded_conns[-1].queries
+        )
 
         # 2. Exact retry -> 200 DUPLICATE_IDEMPOTENT (no duplicate created)
         resp2 = client.post("/api/v1/field-capture/sync", json=payload)

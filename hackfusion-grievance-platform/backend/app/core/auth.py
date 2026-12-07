@@ -84,8 +84,13 @@ def _verify_via_auth_server(
             detail="Authentication verification service temporarily unavailable.",
         ) from exc
 
-    if resp.status_code != 200:
+    if resp.status_code in {401, 403}:
         raise _unauthorized("Invalid or expired session token.")
+    if resp.status_code != 200:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Authentication verification service temporarily unavailable.",
+        )
 
     payload = resp.json()
     sub_raw = payload.get("id")

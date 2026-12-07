@@ -270,7 +270,11 @@ def get_officer_grievance_detail(
                     g.created_at,
                     g.updated_at,
                     g.resolved_at,
-                    g.closed_at
+                    g.closed_at,
+                    g.incident_date,
+                    g.incident_duration,
+                    g.reference_number,
+                    g.desired_outcome
                 FROM app.grievances g
                 JOIN app.category_master c ON c.category_id = g.category_id
                 LEFT JOIN app.departments d ON d.id = g.department_id
@@ -334,5 +338,13 @@ def get_officer_grievance_detail(
         updated_at=row[21],
         resolved_at=row[22],
         closed_at=row[23],
+        incident_date=(
+            row[24].isoformat()
+            if len(row) > 24 and hasattr(row[24], "isoformat")
+            else (str(row[24]) if len(row) > 24 and row[24] is not None else None)
+        ),
+        incident_duration=row[25] if len(row) > 25 else None,
+        reference_number=row[26] if len(row) > 26 else None,
+        desired_outcome=row[27] if len(row) > 27 else None,
         private_details=private_details,
     )

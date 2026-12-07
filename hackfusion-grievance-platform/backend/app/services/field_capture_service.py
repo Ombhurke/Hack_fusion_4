@@ -24,6 +24,10 @@ from app.schemas.field_capture import (
     FieldCaptureSyncResponse,
     StaffContextResponse,
 )
+from app.services.grievance_intake_service import (
+    create_grievance_record_in_tx,
+    load_category_policy,
+)
 
 
 class StaffAssignmentProvider(Protocol):
@@ -129,28 +133,15 @@ def sync_field_capture(
     digest = _payload_digest(payload)
 
     with open_rls_transaction(actor_user_id, settings=settings) as conn:
-        # 1. Validate category & enforce department scope
-        cat_row = conn.execute(
-            """
-            SELECT
-                responsible_department_id,
-                is_sensitive,
-                identity_hiding,
-                auto_resolution_allowed,
-                default_priority
-            FROM app.category_master
-            WHERE category_id = %s
-              AND subcategory = %s;
-            """,
-            (payload.category_id, payload.subcategory),
-        ).fetchone()
-        if cat_row is None:
-            raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-                detail="Invalid category_id or subcategory.",
-            )
+        # 1. Validate category (using actual cm.sensitive column) & enforce department scope
+        category = load_category_policy(
+            conn,
+            category_id=payload.category_id,
+            subcategory=payload.subcategory,
+            jurisdiction_id=payload.jurisdiction_id,
+        )
 
-        dept_id: UUID = cat_row[0]
+        dept_id: UUID = category.department_id
         if staff.role != "admin" and dept_id != staff.department_id:
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
@@ -167,9 +158,9 @@ def sync_field_capture(
                 status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
                 detail="Invalid jurisdiction_id.",
             )
-        taluka_name: str = jur_row[0]
+        taluka_name: str = str(jur_row[0])
 
-        # 3. Check server-side idempotency record
+        # 3. Check server-side idempotency record with row lock
         existing_row = conn.execute(
             """
             SELECT
@@ -184,7 +175,8 @@ def sync_field_capture(
                 g.version
             FROM app.field_capture_idempotency i
             JOIN app.grievances g ON g.id = i.grievance_id
-            WHERE i.idempotency_key = %s;
+            WHERE i.idempotency_key = %s
+            FOR UPDATE OF g;
             """,
             (payload.idempotency_key,),
         ).fetchone()
@@ -240,7 +232,12 @@ def sync_field_capture(
 
             if payload.resolution_strategy == "OVERWRITE_WITH_CLIENT":
                 next_ver = current_version + 1
-                conn.execute(
+                overwrite_summary = (
+                    f"Protected sensitive grievance in {taluka_name} ({category.category_name})."
+                    if category.sensitive
+                    else " ".join(payload.description.split())[:240]
+                )
+                upd = conn.execute(
                     """
                     UPDATE app.grievances
                     SET title = %s,
@@ -248,15 +245,30 @@ def sync_field_capture(
                         broad_locality = %s,
                         version = %s,
                         updated_at = now()
-                    WHERE id = %s;
+                    WHERE id = %s AND version = %s
+                    RETURNING version;
                     """,
                     (
                         payload.title,
-                        payload.description[:280],
+                        overwrite_summary,
                         payload.locality,
                         next_ver,
                         g_id,
+                        current_version,
                     ),
+                ).fetchone()
+                if upd is None:
+                    raise HTTPException(
+                        status_code=status.HTTP_409_CONFLICT,
+                        detail="Concurrent modification detected while overwriting field capture.",
+                    )
+                conn.execute(
+                    """
+                    UPDATE app.grievance_private_details
+                    SET raw_complaint_text = %s
+                    WHERE grievance_id = %s;
+                    """,
+                    (payload.description, g_id),
                 )
                 conn.execute(
                     """
@@ -289,55 +301,36 @@ def sync_field_capture(
                 message="Duplicate submission prevented via idempotency key.",
             )
 
-        # 4. New submission: persist grievance + idempotency record
+        # 4. New submission: persist grievance via canonical intake pipeline + idempotency record
         tracking_ref = _generate_tracking_ref()
-        is_sensitive, identity_hiding, auto_res, default_priority = (
-            bool(cat_row[1]),
-            bool(cat_row[2]),
-            bool(cat_row[3]),
-            str(cat_row[4]),
+        staff_actor_kind = "supervisor" if staff.role in {"supervisor", "admin"} else "officer"
+        created = create_grievance_record_in_tx(
+            conn,
+            citizen_user_id=actor_user_id,
+            actor_user_id=actor_user_id,
+            actor_kind=staff_actor_kind,
+            category=category,
+            jurisdiction_id=payload.jurisdiction_id,
+            taluka_name=taluka_name,
+            title=payload.title,
+            description=payload.description,
+            locality=payload.locality,
+            latitude=payload.location.latitude if payload.location else None,
+            longitude=payload.location.longitude if payload.location else None,
+            accuracy_metres=payload.location.accuracy_metres if payload.location else None,
+            captured_at=payload.location.captured_at if payload.location else None,
+            tracking_ref_override=tracking_ref,
+            status_reason_code="FIELD_CAPTURE_SUBMITTED",
+            status_safe_note="Grievance registered by authorized field staff (offline sync).",
+            audit_action="GRIEVANCE_FIELD_CAPTURE_SYNCED",
+            audit_extra_metadata={
+                "field_capture_idempotency_key": str(payload.idempotency_key),
+                "attachments_queued_count": len(payload.attachments),
+            },
         )
-        inserted_g = conn.execute(
-            """
-            INSERT INTO app.grievances (
-                tracking_ref,
-                citizen_user_id,
-                category_id,
-                department_id,
-                jurisdiction_id,
-                status,
-                priority,
-                is_sensitive,
-                identity_hiding,
-                auto_resolution_allowed,
-                title,
-                public_summary,
-                broad_taluka,
-                broad_locality
-            )
-            VALUES (%s, %s, %s, %s, %s, 'SUBMITTED', %s, %s, %s, %s, %s, %s, %s, %s)
-            RETURNING id, version, created_at;
-            """,
-            (
-                tracking_ref,
-                actor_user_id,
-                payload.category_id,
-                dept_id,
-                payload.jurisdiction_id,
-                default_priority,
-                is_sensitive,
-                identity_hiding,
-                auto_res,
-                payload.title,
-                payload.description[:280],
-                taluka_name,
-                payload.locality,
-            ),
-        ).fetchone()
-
-        grievance_id: UUID = inserted_g[0]
-        server_version = int(inserted_g[1])
-        server_accepted_at: datetime = inserted_g[2]
+        grievance_id = created.grievance_id
+        server_version = created.version
+        server_accepted_at = created.created_at
 
         conn.execute(
             """
@@ -373,5 +366,9 @@ def sync_field_capture(
         server_version=server_version,
         client_captured_at=payload.client_captured_at,
         server_accepted_at=server_accepted_at,
-        message="Field capture accepted and registered on server.",
+        message=(
+            "Field capture registered on server; queued local attachments still require upload."
+            if payload.attachments
+            else "Field capture accepted and registered on server."
+        ),
     )

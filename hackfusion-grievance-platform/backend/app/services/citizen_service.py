@@ -2,14 +2,9 @@
 
 from __future__ import annotations
 
-import json
-import math
-import secrets
 import uuid
-from datetime import UTC, datetime, timedelta
-from zoneinfo import ZoneInfo
 
-import psycopg
+import psycopg.errors
 from fastapi import HTTPException, status
 
 from app.core.auth import AuthenticatedCitizen
@@ -18,8 +13,6 @@ from app.core.database import open_rls_transaction
 from app.features.audit.schemas import AuditEventInput
 from app.features.audit.service import record_audit_event
 from app.schemas.citizen import (
-    ALLOWED_RADIUS_SEARCH_PRESETS,
-    AreaSearchGrievanceItem,
     AreaSearchRequest,
     AreaSearchResponse,
     CategoryMasterItem,
@@ -35,34 +28,71 @@ from app.schemas.citizen import (
     GrievanceLocationDetail,
     GrievanceStatusHistoryItem,
     GrievanceSummaryCounts,
-    HeatmapCellItem,
     JurisdictionItem,
-    MapBoundaryFeatureItem,
-    MapGrievanceMarkerItem,
-    MapLayerMetadata,
-    RadiusSearchGrievanceItem,
     RadiusSearchResponse,
     UpdateCitizenProfileRequest,
     status_to_filter_group,
     status_to_label,
 )
+from app.services.citizen_geo_service import (
+    get_citizen_heatmap as _geo_get_citizen_heatmap,
+)
+from app.services.citizen_geo_service import (
+    get_citizen_map_layers as _geo_get_citizen_map_layers,
+)
+from app.services.citizen_geo_service import (
+    search_citizen_grievances_within_area as _geo_search_area,
+)
+from app.services.citizen_geo_service import (
+    search_citizen_grievances_within_radius as _geo_search_radius,
+)
+from app.services.grievance_intake_service import create_manual_grievance_idempotent
 
-_IST = ZoneInfo("Asia/Kolkata")
+_DEFAULT_TZ = "Asia/Kolkata"
 
 
-def _compute_working_day_sla(created_at: datetime, sla_days: int, is_exempt_24x7: bool) -> datetime:
-    """Compute SLA deadline using calendar days (24x7) or Mon-Fri working days (Asia/Kolkata)."""
-    local_dt = created_at.astimezone(_IST)
-    if is_exempt_24x7:
-        return local_dt + timedelta(days=sla_days)
+def _build_citizen_profile_response(
+    citizen: AuthenticatedCitizen,
+    row: tuple[object, ...] | None,
+    settings: Settings,
+    *,
+    home_taluka_name: str | None = None,
+) -> CitizenProfileResponse:
+    if row is None:
+        return CitizenProfileResponse(
+            id=citizen.user_id,
+            email=citizen.email,
+            display_name=None,
+            preferred_language="en",
+            profile_complete=False,
+            home_district_name=settings.deployment_district_name,
+            home_state_name=settings.deployment_state_name,
+        )
 
-    cursor = local_dt
-    remaining = sla_days
-    while remaining > 0:
-        cursor = cursor + timedelta(days=1)
-        if cursor.isoweekday() <= 5:
-            remaining -= 1
-    return cursor
+    display_name = (
+        row[1]
+        if isinstance(row[1], str)
+        else (str(row[1]) if row[1] is not None else None)
+    )
+    resolved_taluka = (
+        str(row[9]) if len(row) > 9 and row[9] is not None else home_taluka_name
+    )
+    return CitizenProfileResponse(
+        id=row[0],  # type: ignore[arg-type]
+        email=citizen.email,
+        display_name=display_name,
+        preferred_language=row[2],  # type: ignore[arg-type]
+        profile_complete=bool(display_name and display_name.strip()),
+        contact_phone=row[5] if len(row) > 5 else None,  # type: ignore[arg-type]
+        home_jurisdiction_id=row[6] if len(row) > 6 else None,  # type: ignore[arg-type]
+        home_taluka_name=resolved_taluka,
+        home_locality=row[7] if len(row) > 7 else None,  # type: ignore[arg-type]
+        home_postal_code=row[8] if len(row) > 8 else None,  # type: ignore[arg-type]
+        home_district_name=settings.deployment_district_name,
+        home_state_name=settings.deployment_state_name,
+        created_at=row[3],  # type: ignore[arg-type]
+        updated_at=row[4],  # type: ignore[arg-type]
+    )
 
 
 def get_citizen_profile(
@@ -71,34 +101,37 @@ def get_citizen_profile(
 ) -> CitizenProfileResponse:
     """Return current authenticated citizen profile strictly via RLS."""
     with open_rls_transaction(citizen.user_id, settings=settings) as conn:
-        row = conn.execute(
-            """
-            SELECT id, display_name, preferred_language, created_at, updated_at
-            FROM app.user_profiles
-            WHERE id = %s;
-            """,
-            (citizen.user_id,),
-        ).fetchone()
+        try:
+            row = conn.execute(
+                """
+                SELECT
+                    p.id,
+                    p.display_name,
+                    p.preferred_language,
+                    p.created_at,
+                    p.updated_at,
+                    p.contact_phone,
+                    p.home_jurisdiction_id,
+                    p.home_locality,
+                    p.home_postal_code,
+                    j.name AS home_taluka_name
+                FROM app.user_profiles p
+                LEFT JOIN app.jurisdictions j ON j.id = p.home_jurisdiction_id
+                WHERE p.id = %s;
+                """,
+                (citizen.user_id,),
+            ).fetchone()
+        except psycopg.errors.UndefinedColumn:
+            row = conn.execute(
+                """
+                SELECT id, display_name, preferred_language, created_at, updated_at
+                FROM app.user_profiles
+                WHERE id = %s;
+                """,
+                (citizen.user_id,),
+            ).fetchone()
 
-    if row is None:
-        return CitizenProfileResponse(
-            id=citizen.user_id,
-            email=citizen.email,
-            display_name=None,
-            preferred_language="en",
-            profile_complete=False,
-        )
-
-    display_name = row[1]
-    return CitizenProfileResponse(
-        id=row[0],
-        email=citizen.email,
-        display_name=display_name,
-        preferred_language=row[2],
-        profile_complete=bool(display_name and str(display_name).strip()),
-        created_at=row[3],
-        updated_at=row[4],
-    )
+    return _build_citizen_profile_response(citizen, row, settings)
 
 
 def upsert_citizen_profile(
@@ -107,19 +140,126 @@ def upsert_citizen_profile(
     settings: Settings,
 ) -> CitizenProfileResponse:
     """Create or update permitted profile fields for the authenticated citizen only."""
+    fields_set = payload.model_fields_set
+    apply_phone = "contact_phone" in fields_set
+    apply_jurisdiction = "home_jurisdiction_id" in fields_set
+    apply_locality = "home_locality" in fields_set
+    apply_postal = "home_postal_code" in fields_set
+    writes_extended_values = any(
+        (
+            apply_phone and payload.contact_phone is not None,
+            apply_jurisdiction and payload.home_jurisdiction_id is not None,
+            apply_locality and payload.home_locality is not None,
+            apply_postal and payload.home_postal_code is not None,
+        )
+    )
+
     with open_rls_transaction(citizen.user_id, settings=settings) as conn:
-        row = conn.execute(
-            """
-            INSERT INTO app.user_profiles (id, display_name, preferred_language)
-            VALUES (%s, %s, %s)
-            ON CONFLICT (id) DO UPDATE
-            SET display_name = EXCLUDED.display_name,
-                preferred_language = EXCLUDED.preferred_language,
-                updated_at = now()
-            RETURNING id, display_name, preferred_language, created_at, updated_at;
-            """,
-            (citizen.user_id, payload.display_name, payload.preferred_language),
-        ).fetchone()
+        home_taluka_name: str | None = None
+        if apply_jurisdiction and payload.home_jurisdiction_id is not None:
+            jur_row = conn.execute(
+                """
+                SELECT id, name
+                FROM app.jurisdictions
+                WHERE id = %s AND active = true AND jurisdiction_level = 'TALUKA';
+                """,
+                (payload.home_jurisdiction_id,),
+            ).fetchone()
+            if jur_row is None:
+                raise HTTPException(
+                    status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                    detail="Selected home taluka jurisdiction is invalid or inactive.",
+                )
+            home_taluka_name = str(jur_row[1])
+
+        try:
+            row = conn.execute(
+                """
+                INSERT INTO app.user_profiles (
+                    id,
+                    display_name,
+                    preferred_language,
+                    contact_phone,
+                    home_jurisdiction_id,
+                    home_locality,
+                    home_postal_code
+                )
+                VALUES (%s, %s, %s, %s, %s, %s, %s)
+                ON CONFLICT (id) DO UPDATE
+                SET display_name = EXCLUDED.display_name,
+                    preferred_language = EXCLUDED.preferred_language,
+                    contact_phone = CASE
+                        WHEN %s THEN EXCLUDED.contact_phone
+                        ELSE app.user_profiles.contact_phone
+                    END,
+                    home_jurisdiction_id = CASE
+                        WHEN %s THEN EXCLUDED.home_jurisdiction_id
+                        ELSE app.user_profiles.home_jurisdiction_id
+                    END,
+                    home_locality = CASE
+                        WHEN %s THEN EXCLUDED.home_locality
+                        ELSE app.user_profiles.home_locality
+                    END,
+                    home_postal_code = CASE
+                        WHEN %s THEN EXCLUDED.home_postal_code
+                        ELSE app.user_profiles.home_postal_code
+                    END,
+                    updated_at = now()
+                RETURNING
+                    id,
+                    display_name,
+                    preferred_language,
+                    created_at,
+                    updated_at,
+                    contact_phone,
+                    home_jurisdiction_id,
+                    home_locality,
+                    home_postal_code;
+                """,
+                (
+                    citizen.user_id,
+                    payload.display_name,
+                    payload.preferred_language,
+                    payload.contact_phone if apply_phone else None,
+                    payload.home_jurisdiction_id if apply_jurisdiction else None,
+                    payload.home_locality if apply_locality else None,
+                    payload.home_postal_code if apply_postal else None,
+                    apply_phone,
+                    apply_jurisdiction,
+                    apply_locality,
+                    apply_postal,
+                ),
+            ).fetchone()
+            if (
+                home_taluka_name is None
+                and row is not None
+                and len(row) > 6
+                and row[6] is not None
+            ):
+                jur_lookup = conn.execute(
+                    "SELECT name FROM app.jurisdictions WHERE id = %s;",
+                    (row[6],),
+                ).fetchone()
+                if jur_lookup is not None:
+                    home_taluka_name = str(jur_lookup[0])
+        except (psycopg.errors.UndefinedColumn, psycopg.errors.InsufficientPrivilege) as exc:
+            if writes_extended_values:
+                raise HTTPException(
+                    status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                    detail="Database schema for extended citizen profile fields is not available.",
+                ) from exc
+            row = conn.execute(
+                """
+                INSERT INTO app.user_profiles (id, display_name, preferred_language)
+                VALUES (%s, %s, %s)
+                ON CONFLICT (id) DO UPDATE
+                SET display_name = EXCLUDED.display_name,
+                    preferred_language = EXCLUDED.preferred_language,
+                    updated_at = now()
+                RETURNING id, display_name, preferred_language, created_at, updated_at;
+                """,
+                (citizen.user_id, payload.display_name, payload.preferred_language),
+            ).fetchone()
 
         assert row is not None
         record_audit_event(
@@ -132,19 +272,17 @@ def upsert_citizen_profile(
                 target_table="app.user_profiles",
                 target_id=str(citizen.user_id),
                 outcome="SUCCEEDED",
-                safe_metadata={"preferred_language": payload.preferred_language},
+                safe_metadata={
+                    "preferred_language": payload.preferred_language,
+                    "has_contact_phone": bool(row[5]) if len(row) > 5 else False,
+                    "has_home_jurisdiction": bool(row[6]) if len(row) > 6 else False,
+                },
             ),
             allow_unprovisioned_fallback=True,
         )
 
-    return CitizenProfileResponse(
-        id=row[0],
-        email=citizen.email,
-        display_name=row[1],
-        preferred_language=row[2],
-        profile_complete=True,
-        created_at=row[3],
-        updated_at=row[4],
+    return _build_citizen_profile_response(
+        citizen, row, settings, home_taluka_name=home_taluka_name
     )
 
 
@@ -222,312 +360,13 @@ def create_manual_grievance(
     settings: Settings,
 ) -> GrievanceDetailResponse:
     """Create grievance, private details, locality record, and initial status atomically."""
-    with open_rls_transaction(citizen.user_id, settings=settings) as conn:
-        profile = conn.execute(
-            """
-            SELECT display_name, preferred_language
-            FROM app.user_profiles
-            WHERE id = %s;
-            """,
-            (citizen.user_id,),
-        ).fetchone()
-        if profile is None or not (profile[0] and str(profile[0]).strip()):
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="Please complete your citizen profile before raising a grievance.",
-            )
-
-        cat_row = conn.execute(
-            """
-            SELECT
-                cm.category_id,
-                cm.category_name,
-                cm.subcategory,
-                cm.responsible_department_id,
-                d.department_name,
-                d.is_exempt_24x7,
-                cm.sla_days,
-                cm.sensitive,
-                cm.identity_hiding,
-                cm.default_priority,
-                cm.auto_resolution_allowed
-            FROM app.category_master cm
-            JOIN app.departments d ON d.id = cm.responsible_department_id
-            WHERE cm.category_id = %s;
-            """,
-            (payload.category_id.strip(),),
-        ).fetchone()
-        if cat_row is None or cat_row[2] != payload.subcategory:
-            raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-                detail="Selected category and subcategory combination is invalid.",
-            )
-
-        juris_row = conn.execute(
-            """
-            SELECT id, name
-            FROM app.jurisdictions
-            WHERE id = %s AND jurisdiction_level = 'TALUKA';
-            """,
-            (payload.jurisdiction_id,),
-        ).fetchone()
-        if juris_row is None:
-            raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-                detail="Selected taluka is invalid.",
-            )
-
-        (
-            category_id,
-            category_name,
-            subcategory,
-            department_id,
-            department_name,
-            is_exempt_24x7,
-            sla_days,
-            is_sensitive,
-            identity_hiding,
-            default_priority,
-            auto_resolution_allowed,
-        ) = cat_row
-        jurisdiction_id, taluka_name = juris_row
-        preferred_language = profile[1] or "en"
-        reporter_name = str(profile[0]).strip()
-
-        now_utc = datetime.now(_IST)
-        sla_due_at = _compute_working_day_sla(now_utc, sla_days, bool(is_exempt_24x7))
-
-        if is_sensitive:
-            public_summary = f"Protected sensitive grievance in {taluka_name} ({category_name})."
-        else:
-            compact = " ".join(payload.description.split())
-            public_summary = compact[:240]
-
-        g_row = None
-        for _ in range(5):
-            tracking_ref = f"LS-{now_utc.year}-{secrets.token_hex(4).upper()}"
-            try:
-                g_row = conn.execute(
-                    """
-                    INSERT INTO app.grievances (
-                        tracking_ref,
-                        citizen_user_id,
-                        category_id,
-                        department_id,
-                        jurisdiction_id,
-                        assigned_officer_id,
-                        status,
-                        priority,
-                        is_sensitive,
-                        identity_hiding,
-                        auto_resolution_allowed,
-                        title,
-                        public_summary,
-                        broad_taluka,
-                        broad_locality,
-                        preferred_language,
-                        sla_due_at,
-                        sla_calendar_version
-                    )
-                    VALUES (
-                        %s, %s, %s, %s, %s, NULL,
-                        'SUBMITTED', %s, %s, %s, %s,
-                        %s, %s, %s, %s, %s, %s, 'MAHARASHTRA-DEFAULT-V1'
-                    )
-                    RETURNING id, tracking_ref, created_at, updated_at;
-                    """,
-                    (
-                        tracking_ref,
-                        citizen.user_id,
-                        category_id,
-                        department_id,
-                        jurisdiction_id,
-                        default_priority,
-                        is_sensitive,
-                        identity_hiding,
-                        auto_resolution_allowed,
-                        payload.title,
-                        public_summary,
-                        taluka_name,
-                        payload.locality,
-                        preferred_language,
-                        sla_due_at,
-                    ),
-                ).fetchone()
-                break
-            except psycopg.errors.UniqueViolation:
-                continue
-
-        if g_row is None:
-            raise HTTPException(
-                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                detail="Unable to allocate a unique grievance reference. Please try again.",
-            )
-
-        grievance_id, tracking_ref, created_at, updated_at = g_row
-
-        conn.execute(
-            """
-            INSERT INTO app.grievance_private_details (
-                grievance_id,
-                raw_complaint_text,
-                reporter_display_name
-            )
-            VALUES (%s, %s, %s);
-            """,
-            (
-                grievance_id,
-                payload.description,
-                None if identity_hiding else reporter_name,
-            ),
-        )
-
-        if payload.location is None:
-            conn.execute(
-                """
-                INSERT INTO app.grievance_locations (
-                    grievance_id,
-                    exact_point,
-                    location_source
-                )
-                VALUES (%s, NULL, 'LOCALITY_FALLBACK');
-                """,
-                (grievance_id,),
-            )
-            location_detail = GrievanceLocationDetail(location_source="LOCALITY_FALLBACK")
-        else:
-            server_now_utc = datetime.now(UTC)
-            raw_captured = payload.location.captured_at
-            if raw_captured is None:
-                captured_ts = server_now_utc
-            else:
-                aware_captured = (
-                    raw_captured.replace(tzinfo=UTC)
-                    if raw_captured.tzinfo is None
-                    else raw_captured.astimezone(UTC)
-                )
-                captured_ts = min(aware_captured, server_now_utc)
-
-            # PostGIS geography Point expects (longitude, latitude) in EPSG:4326 (WGS84).
-            conn.execute(
-                """
-                INSERT INTO app.grievance_locations (
-                    grievance_id,
-                    exact_point,
-                    location_source,
-                    accuracy_metres,
-                    consent_granted_at,
-                    captured_at,
-                    confirmed_by_citizen_at
-                )
-                VALUES (
-                    %s,
-                    extensions.ST_SetSRID(
-                        extensions.ST_MakePoint(%s, %s), 4326
-                    )::extensions.geography,
-                    'BROWSER_GPS_CONFIRMED',
-                    %s,
-                    %s,
-                    %s,
-                    %s
-                );
-                """,
-                (
-                    grievance_id,
-                    payload.location.longitude,
-                    payload.location.latitude,
-                    payload.location.accuracy_metres,
-                    server_now_utc,
-                    captured_ts,
-                    server_now_utc,
-                ),
-            )
-            location_detail = GrievanceLocationDetail(
-                location_source="BROWSER_GPS_CONFIRMED",
-                latitude=payload.location.latitude,
-                longitude=payload.location.longitude,
-                accuracy_metres=payload.location.accuracy_metres,
-                captured_at=captured_ts,
-                confirmed_by_citizen_at=server_now_utc,
-            )
-
-        hist_row = conn.execute(
-            """
-            INSERT INTO app.grievance_status_history (
-                grievance_id,
-                from_status,
-                to_status,
-                changed_by_user_id,
-                actor_kind,
-                reason_code,
-                safe_note
-            )
-            VALUES (
-                %s, NULL, 'SUBMITTED', %s, 'citizen', 'CITIZEN_SUBMITTED',
-                'Grievance submitted via LokSuno citizen portal.'
-            )
-            RETURNING id, created_at;
-            """,
-            (grievance_id, citizen.user_id),
-        ).fetchone()
-        assert hist_row is not None
-
-        record_audit_event(
-            conn,
-            AuditEventInput(
-                grievance_id=grievance_id,
-                actor_user_id=citizen.user_id,
-                actor_kind="citizen",
-                action="GRIEVANCE_SUBMITTED",
-                target_table="app.grievances",
-                target_id=str(grievance_id),
-                policy_version="CATEGORY_MASTER_V1",
-                outcome="SUCCEEDED",
-                safe_metadata={
-                    "tracking_ref": tracking_ref,
-                    "category_id": category_id,
-                    "department_id": str(department_id),
-                    "is_sensitive": bool(is_sensitive),
-                    "identity_hiding": bool(identity_hiding),
-                },
-            ),
-            allow_unprovisioned_fallback=True,
-        )
-
-    return GrievanceDetailResponse(
-        id=grievance_id,
-        tracking_ref=tracking_ref,
-        title=payload.title,
-        description=payload.description,
-        category_id=category_id,
-        category_name=category_name,
-        subcategory=subcategory,
-        department_name=department_name,
-        taluka_name=taluka_name,
-        locality=payload.locality,
-        canonical_status="SUBMITTED",
-        status_label=status_to_label("SUBMITTED"),
-        priority=default_priority,
-        is_sensitive=is_sensitive,
-        identity_hiding=identity_hiding,
-        sla_days=sla_days,
-        sla_due_at=sla_due_at,
-        created_at=created_at,
-        updated_at=updated_at,
-        status_history=[
-            GrievanceStatusHistoryItem(
-                id=hist_row[0],
-                from_status=None,
-                to_status="SUBMITTED",
-                to_status_label=status_to_label("SUBMITTED"),
-                actor_kind="citizen",
-                reason_code="CITIZEN_SUBMITTED",
-                safe_note="Grievance submitted via LokSuno citizen portal.",
-                created_at=hist_row[1],
-            )
-        ],
-        location=location_detail,
+    detail, _created = create_manual_grievance_idempotent(
+        citizen,
+        payload,
+        settings,
+        conn_factory=open_rls_transaction,
     )
+    return detail
 
 
 def list_citizen_grievances(
@@ -620,67 +459,139 @@ def get_citizen_grievance_detail(
 
     with open_rls_transaction(citizen.user_id, settings=settings) as conn:
         if parsed_uuid is not None:
-            row = conn.execute(
-                """
-                SELECT
-                    g.id,
-                    g.tracking_ref,
-                    g.title,
-                    COALESCE(pd.raw_complaint_text, g.public_summary) AS full_description,
-                    g.category_id,
-                    cm.category_name,
-                    cm.subcategory,
-                    d.department_name,
-                    COALESCE(g.broad_taluka, j.name, '') AS taluka_name,
-                    COALESCE(g.broad_locality, '') AS locality,
-                    g.status,
-                    g.priority,
-                    g.is_sensitive,
-                    g.identity_hiding,
-                    cm.sla_days,
-                    g.sla_due_at,
-                    g.created_at,
-                    g.updated_at
-                FROM app.grievances g
-                JOIN app.category_master cm ON cm.category_id = g.category_id
-                JOIN app.departments d ON d.id = g.department_id
-                LEFT JOIN app.jurisdictions j ON j.id = g.jurisdiction_id
-                LEFT JOIN app.grievance_private_details pd ON pd.grievance_id = g.id
-                WHERE g.id = %s AND g.citizen_user_id = %s;
-                """,
-                (parsed_uuid, citizen.user_id),
-            ).fetchone()
+            try:
+                row = conn.execute(
+                    """
+                    SELECT
+                        g.id,
+                        g.tracking_ref,
+                        g.title,
+                        COALESCE(pd.raw_complaint_text, g.public_summary) AS full_description,
+                        g.category_id,
+                        cm.category_name,
+                        cm.subcategory,
+                        d.department_name,
+                        COALESCE(g.broad_taluka, j.name, '') AS taluka_name,
+                        COALESCE(g.broad_locality, '') AS locality,
+                        g.status,
+                        g.priority,
+                        g.is_sensitive,
+                        g.identity_hiding,
+                        cm.sla_days,
+                        g.sla_due_at,
+                        g.created_at,
+                        g.updated_at,
+                        g.incident_date,
+                        g.incident_duration,
+                        g.reference_number,
+                        g.desired_outcome
+                    FROM app.grievances g
+                    JOIN app.category_master cm ON cm.category_id = g.category_id
+                    JOIN app.departments d ON d.id = g.department_id
+                    LEFT JOIN app.jurisdictions j ON j.id = g.jurisdiction_id
+                    LEFT JOIN app.grievance_private_details pd ON pd.grievance_id = g.id
+                    WHERE g.id = %s AND g.citizen_user_id = %s;
+                    """,
+                    (parsed_uuid, citizen.user_id),
+                ).fetchone()
+            except psycopg.errors.UndefinedColumn:
+                row = conn.execute(
+                    """
+                    SELECT
+                        g.id,
+                        g.tracking_ref,
+                        g.title,
+                        COALESCE(pd.raw_complaint_text, g.public_summary) AS full_description,
+                        g.category_id,
+                        cm.category_name,
+                        cm.subcategory,
+                        d.department_name,
+                        COALESCE(g.broad_taluka, j.name, '') AS taluka_name,
+                        COALESCE(g.broad_locality, '') AS locality,
+                        g.status,
+                        g.priority,
+                        g.is_sensitive,
+                        g.identity_hiding,
+                        cm.sla_days,
+                        g.sla_due_at,
+                        g.created_at,
+                        g.updated_at
+                    FROM app.grievances g
+                    JOIN app.category_master cm ON cm.category_id = g.category_id
+                    JOIN app.departments d ON d.id = g.department_id
+                    LEFT JOIN app.jurisdictions j ON j.id = g.jurisdiction_id
+                    LEFT JOIN app.grievance_private_details pd ON pd.grievance_id = g.id
+                    WHERE g.id = %s AND g.citizen_user_id = %s;
+                    """,
+                    (parsed_uuid, citizen.user_id),
+                ).fetchone()
         else:
-            row = conn.execute(
-                """
-                SELECT
-                    g.id,
-                    g.tracking_ref,
-                    g.title,
-                    COALESCE(pd.raw_complaint_text, g.public_summary) AS full_description,
-                    g.category_id,
-                    cm.category_name,
-                    cm.subcategory,
-                    d.department_name,
-                    COALESCE(g.broad_taluka, j.name, '') AS taluka_name,
-                    COALESCE(g.broad_locality, '') AS locality,
-                    g.status,
-                    g.priority,
-                    g.is_sensitive,
-                    g.identity_hiding,
-                    cm.sla_days,
-                    g.sla_due_at,
-                    g.created_at,
-                    g.updated_at
-                FROM app.grievances g
-                JOIN app.category_master cm ON cm.category_id = g.category_id
-                JOIN app.departments d ON d.id = g.department_id
-                LEFT JOIN app.jurisdictions j ON j.id = g.jurisdiction_id
-                LEFT JOIN app.grievance_private_details pd ON pd.grievance_id = g.id
-                WHERE g.tracking_ref = %s AND g.citizen_user_id = %s;
-                """,
-                (lookup, citizen.user_id),
-            ).fetchone()
+            try:
+                row = conn.execute(
+                    """
+                    SELECT
+                        g.id,
+                        g.tracking_ref,
+                        g.title,
+                        COALESCE(pd.raw_complaint_text, g.public_summary) AS full_description,
+                        g.category_id,
+                        cm.category_name,
+                        cm.subcategory,
+                        d.department_name,
+                        COALESCE(g.broad_taluka, j.name, '') AS taluka_name,
+                        COALESCE(g.broad_locality, '') AS locality,
+                        g.status,
+                        g.priority,
+                        g.is_sensitive,
+                        g.identity_hiding,
+                        cm.sla_days,
+                        g.sla_due_at,
+                        g.created_at,
+                        g.updated_at,
+                        g.incident_date,
+                        g.incident_duration,
+                        g.reference_number,
+                        g.desired_outcome
+                    FROM app.grievances g
+                    JOIN app.category_master cm ON cm.category_id = g.category_id
+                    JOIN app.departments d ON d.id = g.department_id
+                    LEFT JOIN app.jurisdictions j ON j.id = g.jurisdiction_id
+                    LEFT JOIN app.grievance_private_details pd ON pd.grievance_id = g.id
+                    WHERE g.tracking_ref = %s AND g.citizen_user_id = %s;
+                    """,
+                    (lookup, citizen.user_id),
+                ).fetchone()
+            except psycopg.errors.UndefinedColumn:
+                row = conn.execute(
+                    """
+                    SELECT
+                        g.id,
+                        g.tracking_ref,
+                        g.title,
+                        COALESCE(pd.raw_complaint_text, g.public_summary) AS full_description,
+                        g.category_id,
+                        cm.category_name,
+                        cm.subcategory,
+                        d.department_name,
+                        COALESCE(g.broad_taluka, j.name, '') AS taluka_name,
+                        COALESCE(g.broad_locality, '') AS locality,
+                        g.status,
+                        g.priority,
+                        g.is_sensitive,
+                        g.identity_hiding,
+                        cm.sla_days,
+                        g.sla_due_at,
+                        g.created_at,
+                        g.updated_at
+                    FROM app.grievances g
+                    JOIN app.category_master cm ON cm.category_id = g.category_id
+                    JOIN app.departments d ON d.id = g.department_id
+                    LEFT JOIN app.jurisdictions j ON j.id = g.jurisdiction_id
+                    LEFT JOIN app.grievance_private_details pd ON pd.grievance_id = g.id
+                    WHERE g.tracking_ref = %s AND g.citizen_user_id = %s;
+                    """,
+                    (lookup, citizen.user_id),
+                ).fetchone()
 
         if row is None:
             raise HTTPException(
@@ -803,162 +714,20 @@ def get_citizen_grievance_detail(
             for a in attachment_rows
         ],
         location=location_detail,
+        incident_date=row[18] if len(row) > 18 else None,
+        incident_duration=row[19] if len(row) > 19 else None,
+        reference_number=row[20] if len(row) > 20 else None,
+        desired_outcome=row[21] if len(row) > 21 else None,
     )
+
+
 
 
 def get_citizen_map_layers(
     citizen: AuthenticatedCitizen,
     settings: Settings,
 ) -> CitizenMapLayersResponse:
-    """Return privacy-scoped overlay markers and verified administrative boundaries.
-
-    Sensitive or identity-hiding grievances are explicitly excluded so protected
-    coordinates are never emitted through map overlay APIs. Administrative boundary
-    layers remain unavailable unless verified database polygons are non-NULL.
-    """
-    with open_rls_transaction(citizen.user_id, settings=settings) as conn:
-        marker_rows = conn.execute(
-            """
-            SELECT
-                g.id,
-                g.tracking_ref,
-                g.title,
-                g.category_id,
-                cm.category_name,
-                g.status,
-                extensions.ST_Y(gl.exact_point::extensions.geometry) AS latitude,
-                extensions.ST_X(gl.exact_point::extensions.geometry) AS longitude,
-                gl.accuracy_metres,
-                g.created_at
-            FROM app.grievances g
-            JOIN app.category_master cm ON cm.category_id = g.category_id
-            JOIN app.grievance_locations gl ON gl.grievance_id = g.id
-            WHERE g.citizen_user_id = %s
-              AND g.is_sensitive = false
-              AND g.identity_hiding = false
-              AND gl.location_source = 'BROWSER_GPS_CONFIRMED'
-              AND gl.exact_point IS NOT NULL
-              AND gl.confirmed_by_citizen_at IS NOT NULL
-            ORDER BY g.created_at DESC
-            LIMIT 100;
-            """,
-            (citizen.user_id,),
-        ).fetchall()
-
-        taluka_rows = conn.execute(
-            """
-            SELECT
-                id,
-                jurisdiction_code,
-                name,
-                extensions.ST_AsGeoJSON(boundary)::text AS boundary_geojson
-            FROM app.jurisdictions
-            WHERE jurisdiction_level = 'TALUKA'
-              AND boundary IS NOT NULL
-            ORDER BY name ASC;
-            """
-        ).fetchall()
-
-    my_grievances = [
-        MapGrievanceMarkerItem(
-            id=row[0],
-            tracking_ref=row[1],
-            title=row[2],
-            category_id=row[3],
-            category_name=row[4],
-            canonical_status=row[5],
-            status_label=status_to_label(row[5]),
-            latitude=round(float(row[6]), 6),
-            longitude=round(float(row[7]), 6),
-            accuracy_metres=row[8],
-            created_at=row[9],
-        )
-        for row in marker_rows
-        if row[6] is not None and row[7] is not None
-    ]
-
-    taluka_boundaries: list[MapBoundaryFeatureItem] = []
-    for row in taluka_rows:
-        raw_geojson = row[3]
-        if not raw_geojson:
-            continue
-        parsed_geom = json.loads(raw_geojson) if isinstance(raw_geojson, str) else raw_geojson
-        if isinstance(parsed_geom, dict):
-            taluka_boundaries.append(
-                MapBoundaryFeatureItem(
-                    id=row[0],
-                    code=row[1],
-                    name=row[2],
-                    geometry=parsed_geom,
-                )
-            )
-
-    department_service_areas: list[MapBoundaryFeatureItem] = []
-
-    layers = [
-        MapLayerMetadata(
-            id="my_submitted_grievances",
-            available=True,
-            unavailable_reason=None,
-            feature_count=len(my_grievances),
-        ),
-        MapLayerMetadata(
-            id="grievance_clusters",
-            available=True,
-            unavailable_reason=None,
-            feature_count=len(my_grievances),
-        ),
-        MapLayerMetadata(
-            id="grievance_heatmap",
-            available=True,
-            unavailable_reason=None,
-            feature_count=len(my_grievances),
-        ),
-        MapLayerMetadata(
-            id="shared_grievance_heatmap",
-            available=False,
-            unavailable_reason="CROSS_CITIZEN_AGGREGATION_NOT_AUTHORISED",
-            feature_count=0,
-        ),
-        MapLayerMetadata(
-            id="taluka_boundaries",
-            available=len(taluka_boundaries) > 0,
-            unavailable_reason=(
-                None if len(taluka_boundaries) > 0 else "NO_VERIFIED_BOUNDARY_GEOMETRY"
-            ),
-            feature_count=len(taluka_boundaries),
-        ),
-        MapLayerMetadata(
-            id="department_service_areas",
-            available=len(department_service_areas) > 0,
-            unavailable_reason=(
-                None
-                if len(department_service_areas) > 0
-                else "NO_VERIFIED_SERVICE_AREA_GEOMETRY"
-            ),
-            feature_count=len(department_service_areas),
-        ),
-    ]
-
-    return CitizenMapLayersResponse(
-        layers=layers,
-        my_grievances=my_grievances,
-        taluka_boundaries=taluka_boundaries,
-        department_service_areas=department_service_areas,
-    )
-
-
-def _grid_size_for_zoom(zoom: int | None, default_grid_deg: float) -> float:
-    """Resolve an EPSG:4326 snap-to-grid cell size constrained to privacy bounds."""
-    if zoom is None:
-        return min(max(default_grid_deg, 0.0025), 0.05)
-    if zoom <= 11:
-        return 0.02
-    if zoom <= 13:
-        return 0.01
-    if zoom <= 15:
-        return 0.005
-    return 0.0025
+    return _geo_get_citizen_map_layers(citizen, settings, open_rls_tx=open_rls_transaction)
 
 
 def get_citizen_heatmap(
@@ -967,137 +736,13 @@ def get_citizen_heatmap(
     category_id: str | None = None,
     zoom: int | None = None,
 ) -> CitizenHeatmapResponse:
-    """Aggregate citizen-owned non-sensitive confirmed GPS records into spatial grid cells.
-
-    - Strictly scoped to the authenticated citizen under RLS.
-    - Excludes sensitive, identity-hiding, unconfirmed, or locality-fallback records.
-    - Suppresses cells below `settings.heatmap_min_cell_threshold`.
-    - Keeps shared/cross-citizen aggregation explicitly unavailable without policy approval.
-    """
-    grid_size = _grid_size_for_zoom(zoom, settings.heatmap_grid_size_deg)
-    min_threshold = max(1, settings.heatmap_min_cell_threshold)
-    clean_category = category_id.strip() if category_id and category_id.strip() else None
-
-    with open_rls_transaction(citizen.user_id, settings=settings) as conn:
-        if clean_category is not None:
-            rows = conn.execute(
-                """
-                SELECT
-                    extensions.ST_Y(
-                        extensions.ST_SnapToGrid(gl.exact_point::extensions.geometry, %s)
-                    ) AS cell_lat,
-                    extensions.ST_X(
-                        extensions.ST_SnapToGrid(gl.exact_point::extensions.geometry, %s)
-                    ) AS cell_lng,
-                    COUNT(*)::int AS cell_count
-                FROM app.grievances g
-                JOIN app.grievance_locations gl ON gl.grievance_id = g.id
-                WHERE g.citizen_user_id = %s
-                  AND g.is_sensitive = false
-                  AND g.identity_hiding = false
-                  AND gl.location_source = 'BROWSER_GPS_CONFIRMED'
-                  AND gl.exact_point IS NOT NULL
-                  AND gl.confirmed_by_citizen_at IS NOT NULL
-                  AND g.category_id = %s
-                GROUP BY 1, 2
-                ORDER BY cell_count DESC;
-                """,
-                (grid_size, grid_size, citizen.user_id, clean_category),
-            ).fetchall()
-        else:
-            rows = conn.execute(
-                """
-                SELECT
-                    extensions.ST_Y(
-                        extensions.ST_SnapToGrid(gl.exact_point::extensions.geometry, %s)
-                    ) AS cell_lat,
-                    extensions.ST_X(
-                        extensions.ST_SnapToGrid(gl.exact_point::extensions.geometry, %s)
-                    ) AS cell_lng,
-                    COUNT(*)::int AS cell_count
-                FROM app.grievances g
-                JOIN app.grievance_locations gl ON gl.grievance_id = g.id
-                WHERE g.citizen_user_id = %s
-                  AND g.is_sensitive = false
-                  AND g.identity_hiding = false
-                  AND gl.location_source = 'BROWSER_GPS_CONFIRMED'
-                  AND gl.exact_point IS NOT NULL
-                  AND gl.confirmed_by_citizen_at IS NOT NULL
-                GROUP BY 1, 2
-                ORDER BY cell_count DESC;
-                """,
-                (grid_size, grid_size, citizen.user_id),
-            ).fetchall()
-
-    total_eligible = sum(int(r[2]) for r in rows)
-    kept_rows = [r for r in rows if int(r[2]) >= min_threshold]
-    suppressed_records = sum(int(r[2]) for r in rows if int(r[2]) < min_threshold)
-    max_cell_count = max((int(r[2]) for r in kept_rows), default=0)
-
-    cells = [
-        HeatmapCellItem(
-            cell_lat=round(float(r[0]), 6),
-            cell_lng=round(float(r[1]), 6),
-            count=int(r[2]),
-            intensity=round(int(r[2]) / max_cell_count, 3) if max_cell_count > 0 else 0.0,
-        )
-        for r in kept_rows
-        if r[0] is not None and r[1] is not None
-    ]
-
-    return CitizenHeatmapResponse(
-        available=True,
-        unavailable_reason=None,
-        scope="citizen_own",
-        grid_size_deg=grid_size,
-        min_cell_threshold=min_threshold,
-        total_eligible_records=total_eligible,
-        suppressed_records=suppressed_records,
-        max_cell_count=max_cell_count,
-        cells=cells,
-        shared_heatmap_available=False,
-        shared_heatmap_unavailable_reason="CROSS_CITIZEN_AGGREGATION_NOT_AUTHORISED",
+    return _geo_get_citizen_heatmap(
+        citizen,
+        settings,
+        category_id=category_id,
+        zoom=zoom,
+        open_rls_tx=open_rls_transaction,
     )
-
-
-def _validate_radius_search_params(
-    *,
-    latitude: float,
-    longitude: float,
-    radius_metres: int,
-    page: int,
-    page_size: int,
-) -> tuple[float, float, int, int, int]:
-    """Validate WGS84 coordinates, allowed preset radii, and pagination limits."""
-    if not math.isfinite(latitude) or latitude < -90.0 or latitude > 90.0:
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-            detail="Latitude must be a finite WGS84 number between -90 and 90.",
-        )
-    if not math.isfinite(longitude) or longitude < -180.0 or longitude > 180.0:
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-            detail="Longitude must be a finite WGS84 number between -180 and 180.",
-        )
-    if radius_metres not in ALLOWED_RADIUS_SEARCH_PRESETS:
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-            detail=(
-                "Search radius must be one of the approved presets: "
-                "250, 500, 1000, 2000, or 5000 metres."
-            ),
-        )
-    if page < 1 or page > 100:
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-            detail="Page must be between 1 and 100.",
-        )
-    if page_size < 1 or page_size > 50:
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-            detail="Page size must be between 1 and 50.",
-        )
-    return round(float(latitude), 6), round(float(longitude), 6), radius_metres, page, page_size
 
 
 def search_citizen_grievances_within_radius(
@@ -1110,308 +755,21 @@ def search_citizen_grievances_within_radius(
     page: int = 1,
     page_size: int = 20,
 ) -> RadiusSearchResponse:
-    """Search authenticated citizen's own non-sensitive confirmed GPS grievances within radius.
-
-    Adapted from FixMyStreet `ST_DWithin` geography point queries and Sahana Eden's
-    `get_features_in_radius` PostGIS filter pattern:
-    - Uses GiST-indexed `ST_DWithin(exact_point, search_center::geography, radius_metres)`
-      before computing `ST_Distance` (avoids full-table distance scans).
-    - Preserves PostGIS (longitude, latitude) axis order in `ST_MakePoint`.
-    - Strictly scoped to `citizen.user_id` under RLS; excludes NULL/unconfirmed coordinates,
-      sensitive cases, and identity-hidden cases.
-    """
-    center_lat, center_lng, valid_radius, valid_page, valid_page_size = (
-        _validate_radius_search_params(
-            latitude=latitude,
-            longitude=longitude,
-            radius_metres=radius_metres,
-            page=page,
-            page_size=page_size,
-        )
+    return _geo_search_radius(
+        citizen,
+        settings,
+        latitude=latitude,
+        longitude=longitude,
+        radius_metres=radius_metres,
+        page=page,
+        page_size=page_size,
+        open_rls_tx=open_rls_transaction,
     )
-    offset = (valid_page - 1) * valid_page_size
-
-    with open_rls_transaction(citizen.user_id, settings=settings) as conn:
-        rows = conn.execute(
-            """
-            SELECT
-                g.id,
-                g.tracking_ref,
-                g.title,
-                g.category_id,
-                cm.category_name,
-                cm.subcategory,
-                g.status,
-                g.created_at,
-                extensions.ST_Distance(
-                    gl.exact_point,
-                    extensions.ST_SetSRID(
-                        extensions.ST_MakePoint(%s, %s), 4326
-                    )::extensions.geography
-                ) AS distance_metres,
-                extensions.ST_Y(gl.exact_point::extensions.geometry) AS latitude,
-                extensions.ST_X(gl.exact_point::extensions.geometry) AS longitude,
-                COUNT(*) OVER()::int AS total_count
-            FROM app.grievances g
-            JOIN app.category_master cm ON cm.category_id = g.category_id
-            JOIN app.grievance_locations gl ON gl.grievance_id = g.id
-            WHERE g.citizen_user_id = %s
-              AND g.is_sensitive = false
-              AND g.identity_hiding = false
-              AND gl.location_source = 'BROWSER_GPS_CONFIRMED'
-              AND gl.exact_point IS NOT NULL
-              AND gl.confirmed_by_citizen_at IS NOT NULL
-              AND extensions.ST_DWithin(
-                  gl.exact_point,
-                  extensions.ST_SetSRID(
-                      extensions.ST_MakePoint(%s, %s), 4326
-                  )::extensions.geography,
-                  %s
-              )
-            ORDER BY distance_metres ASC, g.created_at DESC, g.id ASC
-            LIMIT %s OFFSET %s;
-            """,
-            (
-                center_lng,
-                center_lat,
-                citizen.user_id,
-                center_lng,
-                center_lat,
-                float(valid_radius),
-                valid_page_size,
-                offset,
-            ),
-        ).fetchall()
-
-    total_count = int(rows[0][11]) if rows else 0
-    items = [
-        RadiusSearchGrievanceItem(
-            id=row[0],
-            tracking_ref=row[1],
-            title=row[2],
-            category_id=row[3],
-            category_name=row[4],
-            subcategory=row[5],
-            canonical_status=row[6],
-            status_label=status_to_label(row[6]),
-            created_at=row[7],
-            distance_metres=round(float(row[8]), 1),
-            latitude=round(float(row[9]), 6),
-            longitude=round(float(row[10]), 6),
-        )
-        for row in rows
-    ]
-
-    return RadiusSearchResponse(
-        center_lat=center_lat,
-        center_lng=center_lng,
-        radius_metres=valid_radius,
-        total_count=total_count,
-        page=valid_page,
-        page_size=valid_page_size,
-        has_more=(offset + len(items)) < total_count,
-        items=items,
-    )
-
-
-def _orientation(p: list[float], q: list[float], r: list[float]) -> int:
-    val = (q[1] - p[1]) * (r[0] - q[0]) - (q[0] - p[0]) * (r[1] - q[1])
-    if abs(val) <= 1e-12:
-        return 0
-    return 1 if val > 0 else 2
-
-
-def _on_segment(p: list[float], q: list[float], r: list[float]) -> bool:
-    return (
-        min(p[0], r[0]) - 1e-12 <= q[0] <= max(p[0], r[0]) + 1e-12
-        and min(p[1], r[1]) - 1e-12 <= q[1] <= max(p[1], r[1]) + 1e-12
-    )
-
-
-def _segments_intersect(p1: list[float], q1: list[float], p2: list[float], q2: list[float]) -> bool:
-    o1 = _orientation(p1, q1, p2)
-    o2 = _orientation(p1, q1, q2)
-    o3 = _orientation(p2, q2, p1)
-    o4 = _orientation(p2, q2, q1)
-
-    if o1 != o2 and o3 != o4:
-        return True
-    if o1 == 0 and _on_segment(p1, p2, q1):
-        return True
-    if o2 == 0 and _on_segment(p1, q2, q1):
-        return True
-    if o3 == 0 and _on_segment(p2, p1, q2):
-        return True
-    if o4 == 0 and _on_segment(p2, q1, q2):
-        return True
-    return False
-
-
-def _validate_polygon_for_search(ring: list[list[float]], max_vertices: int) -> tuple[str, int]:
-    """Validate closed polygon vertex ceiling, non-zero area, and non-self-intersection."""
-    unique_vertex_count = len(ring) - 1
-    if unique_vertex_count < 3:
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-            detail="Selection polygon must have at least 3 distinct vertices.",
-        )
-    if len(ring) > max_vertices:
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-            detail=f"Selection polygon cannot exceed {max_vertices} vertices.",
-        )
-
-    for i in range(unique_vertex_count):
-        a1, a2 = ring[i], ring[i + 1]
-        for j in range(i + 1, unique_vertex_count):
-            # Adjacent edges naturally share a vertex; skip those comparisons.
-            if j == i + 1 or (i == 0 and j == unique_vertex_count - 1):
-                continue
-            b1, b2 = ring[j], ring[j + 1]
-            if _segments_intersect(a1, a2, b1, b2):
-                raise HTTPException(
-                    status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-                    detail="Self-intersecting polygons are not allowed.",
-                )
-
-    signed_area = 0.0
-    for idx in range(unique_vertex_count):
-        x1, y1 = ring[idx]
-        x2, y2 = ring[idx + 1]
-        signed_area += x1 * y2 - x2 * y1
-    if abs(signed_area) * 0.5 <= 1e-12:
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-            detail="Selection polygon encloses zero area.",
-        )
-
-    canonical_geojson = json.dumps(
-        {"type": "Polygon", "coordinates": [ring]},
-        separators=(",", ":"),
-    )
-    return canonical_geojson, unique_vertex_count
 
 
 def search_citizen_grievances_within_area(
     citizen: AuthenticatedCitizen,
-    payload: AreaSearchRequest,
     settings: Settings,
+    payload: AreaSearchRequest,
 ) -> AreaSearchResponse:
-    """Search authenticated citizen's own GPS-confirmed grievances inside a temporary area shape.
-
-    Adapted from Sahana Eden's `get_features_in_polygon` (`ST_Intersects` / WKT polygon
-    validation) and FixMyStreet's viewport/bounding queries:
-    - Uses GiST-compatible `ST_Covers(..., exact_point)` on `geography(Point, 4326)`
-      so points inside or on the boundary match cleanly without full-table scans.
-    - Enforces configurable max vertices and max selection area (`km^2`).
-    - Temporary shape only: never mutates `app.jurisdictions` or persisted grievance routes.
-    """
-    max_vertices = max(4, settings.area_search_max_vertices)
-    max_area_sq_km = max(0.1, settings.area_search_max_area_sq_km)
-    ring = payload.geometry.coordinates[0]
-    canonical_geojson, vertex_count = _validate_polygon_for_search(ring, max_vertices)
-    offset = (payload.page - 1) * payload.page_size
-
-    with open_rls_transaction(citizen.user_id, settings=settings) as conn:
-        geom_check = conn.execute(
-            """
-            SELECT
-                extensions.ST_IsValid(geom),
-                extensions.ST_Area(geom::extensions.geography) / 1000000.0
-            FROM (
-                SELECT extensions.ST_SetSRID(
-                    extensions.ST_GeomFromGeoJSON(%s), 4326
-                ) AS geom
-            ) AS parsed;
-            """,
-            (canonical_geojson,),
-        ).fetchone()
-
-        if geom_check is None or not bool(geom_check[0]):
-            raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-                detail="Selection geometry is invalid or self-intersecting.",
-            )
-        area_sq_km = float(geom_check[1] or 0.0)
-        if not math.isfinite(area_sq_km) or area_sq_km <= 0.0:
-            raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-                detail="Selection geometry must enclose a positive geographical area.",
-            )
-        if area_sq_km > max_area_sq_km:
-            raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-                detail=(
-                    f"Selected area ({area_sq_km:.1f} sq km) exceeds the maximum allowed "
-                    f"{max_area_sq_km:.0f} sq km limit."
-                ),
-            )
-
-        rows = conn.execute(
-            """
-            SELECT
-                g.id,
-                g.tracking_ref,
-                g.title,
-                g.category_id,
-                cm.category_name,
-                cm.subcategory,
-                g.status,
-                g.created_at,
-                extensions.ST_Y(gl.exact_point::extensions.geometry) AS latitude,
-                extensions.ST_X(gl.exact_point::extensions.geometry) AS longitude,
-                COUNT(*) OVER()::int AS total_count
-            FROM app.grievances g
-            JOIN app.category_master cm ON cm.category_id = g.category_id
-            JOIN app.grievance_locations gl ON gl.grievance_id = g.id
-            WHERE g.citizen_user_id = %s
-              AND g.is_sensitive = false
-              AND g.identity_hiding = false
-              AND gl.location_source = 'BROWSER_GPS_CONFIRMED'
-              AND gl.exact_point IS NOT NULL
-              AND gl.confirmed_by_citizen_at IS NOT NULL
-              AND extensions.ST_Covers(
-                  extensions.ST_SetSRID(
-                      extensions.ST_GeomFromGeoJSON(%s), 4326
-                  )::extensions.geography,
-                  gl.exact_point
-              )
-            ORDER BY g.created_at DESC, g.id ASC
-            LIMIT %s OFFSET %s;
-            """,
-            (
-                citizen.user_id,
-                canonical_geojson,
-                payload.page_size,
-                offset,
-            ),
-        ).fetchall()
-
-    total_count = int(rows[0][10]) if rows else 0
-    items = [
-        AreaSearchGrievanceItem(
-            id=row[0],
-            tracking_ref=row[1],
-            title=row[2],
-            category_id=row[3],
-            category_name=row[4],
-            subcategory=row[5],
-            canonical_status=row[6],
-            status_label=status_to_label(row[6]),
-            created_at=row[7],
-            latitude=round(float(row[8]), 6),
-            longitude=round(float(row[9]), 6),
-        )
-        for row in rows
-    ]
-
-    return AreaSearchResponse(
-        shape_kind=payload.shape_kind,
-        vertex_count=vertex_count,
-        area_sq_km=round(area_sq_km, 3),
-        total_count=total_count,
-        page=payload.page,
-        page_size=payload.page_size,
-        has_more=(offset + len(items)) < total_count,
-        items=items,
-    )
+    return _geo_search_area(citizen, settings, payload, open_rls_tx=open_rls_transaction)

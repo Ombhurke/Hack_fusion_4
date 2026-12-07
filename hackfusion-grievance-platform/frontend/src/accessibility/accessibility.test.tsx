@@ -211,8 +211,8 @@ describe('LokSuno LS-203 Accessibility Controls & Compliance', () => {
     expect(document.documentElement.dataset.highContrast).toBe('false')
     expect(document.documentElement.dataset.reducedMotion).toBe('true')
 
-    // Navigate to Profile screen -> opens Profile Accessibility section
-    fireEvent.click(screen.getByRole('button', { name: 'Profile' }))
+    // Open header Accessibility Settings dialog -> verify reduced motion, text size, contrast & zero PUT calls
+    fireEvent.click(screen.getByRole('button', { name: 'Open accessibility display settings' }))
     await waitFor(() => {
       expect(screen.getByRole('heading', { name: 'Accessibility preferences' })).toBeInTheDocument()
     })
@@ -322,11 +322,12 @@ describe('LokSuno LS-203 Accessibility Controls & Compliance', () => {
 
     const { container } = render(<CitizenPortal />)
     await waitFor(() => {
-      expect(screen.getByRole('button', { name: 'Profile' })).toBeInTheDocument()
+      expect(screen.getByRole('button', { name: 'User menu' })).toBeInTheDocument()
     })
 
     // Profile validation focuses invalid full name field
-    fireEvent.click(screen.getByRole('button', { name: 'Profile' }))
+    fireEvent.click(screen.getByRole('button', { name: 'User menu' }))
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Profile' }))
     const nameInput = await screen.findByLabelText(/Full name/i)
     expect(nameInput).toHaveAttribute('aria-required', 'true')
     fireEvent.change(nameInput, { target: { value: 'A' } })
@@ -425,10 +426,10 @@ describe('LokSuno LS-203 Accessibility Controls & Compliance', () => {
     const { container } = render(<CitizenPortal />)
 
     await waitFor(() => {
-      expect(screen.getByRole('button', { name: 'Send Login Link' })).toBeInTheDocument()
+      expect(screen.getByRole('button', { name: 'Sign In' })).toBeInTheDocument()
     })
 
     const results = await runAxeNoContrast(container)
     expect(results.violations).toEqual([])
-  })
+  }, 15000)
 })

@@ -1,4 +1,5 @@
 import React, { useEffect, useId, useRef, useState } from 'react'
+import { useLocale } from '../i18n/localeContextState'
 import {
   getStoredAvatar,
   removeStoredAvatar,
@@ -21,6 +22,7 @@ export const ProfilePhotoUploader: React.FC<ProfilePhotoUploaderProps> = ({
   displayName,
   onPhotoUpdated,
 }) => {
+  const { t } = useLocale()
   const inputId = useId()
   const fileInputRef = useRef<HTMLInputElement | null>(null)
   const [avatarUrl, setAvatarUrl] = useState<string | null>(() => getStoredAvatar())
@@ -179,7 +181,7 @@ export const ProfilePhotoUploader: React.FC<ProfilePhotoUploaderProps> = ({
         </div>
 
         <div className="min-w-0 flex-1 space-y-1.5">
-          <p className="text-sm font-semibold text-[var(--ls-ink)]">Profile Photo</p>
+          <p className="text-sm font-semibold text-[var(--ls-ink)]">{t('photoCrop.heading')}</p>
           <p className="text-xs text-[var(--ls-muted)]">
             Upload a JPG, PNG, or WebP photo and crop it to fit your profile badge.
           </p>
@@ -188,6 +190,7 @@ export const ProfilePhotoUploader: React.FC<ProfilePhotoUploaderProps> = ({
               ref={fileInputRef}
               id={inputId}
               type="file"
+              aria-label={t('photoCrop.uploadAria')}
               accept="image/jpeg,image/png,image/webp"
               onChange={handleFileSelected}
               className="sr-only"
@@ -221,7 +224,7 @@ export const ProfilePhotoUploader: React.FC<ProfilePhotoUploaderProps> = ({
         <div
           role="dialog"
           aria-modal="true"
-          aria-label="Crop profile photo"
+          aria-label={t('photoCrop.dialogAria')}
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-xs"
         >
           <div className="w-full max-w-sm rounded-2xl border border-[var(--ls-border)] bg-white p-5 shadow-xl space-y-4">
@@ -250,7 +253,7 @@ export const ProfilePhotoUploader: React.FC<ProfilePhotoUploaderProps> = ({
                 <img
                   ref={imgElementRef}
                   src={cropSrc}
-                  alt="Crop preview"
+                  alt={t('photoCrop.previewAlt')}
                   draggable={false}
                   onLoad={(e) => {
                     const el = e.currentTarget

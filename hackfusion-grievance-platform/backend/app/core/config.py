@@ -51,6 +51,10 @@ class Settings(BaseSettings):
     api_port: int = 8000
     cors_origins: Annotated[list[str], NoDecode] = _DEFAULT_CORS_ORIGINS
 
+    # Authoritative deployment geographic metadata (derived district/state scope)
+    deployment_district_name: str = "Nanded"
+    deployment_state_name: str = "Maharashtra"
+
     # Hosted Supabase & database separation (POC-01 / M1)
     supabase_project_ref: str | None = None
     supabase_url: str | None = None
@@ -109,14 +113,50 @@ class Settings(BaseSettings):
     report_export_ttl_seconds: int = 300
     report_export_max_date_range_days: int = 366
 
-    # B01 Case Intelligence AI Runtime
+    # B01 Case Intelligence & Department AI Model Runtimes
     llm_provider: str = ""
     llm_api_key: str | None = None
     llm_model: str = "gemini-2.5-flash"
     llm_timeout_seconds: float = 15.0
     llm_max_retries: int = 2
+    gemini_api_key: str | None = None
+    openai_api_key: str | None = None
+    openai_base_url: str = "https://api.openai.com/v1"
+    anthropic_api_key: str | None = None
+    local_vllm_base_url: str | None = None
     speech_provider: str = ""
     speech_api_key: str | None = None
+
+    # Phase 5 Department Gmail OAuth & Mailbox Integration
+    gmail_oauth_client_id: str | None = None
+    gmail_oauth_client_secret: str | None = None
+    gmail_oauth_redirect_uri: str | None = None
+    gmail_pubsub_topic: str | None = None
+    gmail_pubsub_verification_token: str | None = None
+    department_secret_master_key: str | None = None
+    department_email_send_budget_bytes: int = 10 * 1024 * 1024
+    department_email_claim_ttl_hours: int = 72
+    mailbox_full_sync_max_messages: int = 500
+
+    # I3 Outbound Notification SMTP Transport
+    smtp_host: str | None = None
+    smtp_port: int = 587
+    smtp_username: str | None = None
+    smtp_password: str | None = None
+    smtp_from_email: str | None = None
+    smtp_use_tls: bool = True
+    smtp_timeout_seconds: float = 10.0
+
+    # Phase 6 Department Knowledge RAG & Related-Incident Matching
+    embedding_provider: str = ""
+    embedding_api_key: str | None = None
+    embedding_model: str = "gemini-embedding-001"
+    embedding_version: str = "v1beta"
+    embedding_dimensions: int = 768
+    embedding_timeout_seconds: float = 12.0
+    enable_cnn_image_similarity: bool = False
+    image_embedding_provider: str = ""
+    image_embedding_model: str = ""
 
     @field_validator("cors_origins", mode="before")
     @classmethod

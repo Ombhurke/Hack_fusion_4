@@ -14,6 +14,10 @@
     "retry": "पुन्हा प्रयत्न करा",
     "cancel": "रद्द करा",
     "close": "बंद करा",
+    "backToDashboard": "डॅशबोर्डवर परत जा",
+    "userLabel": "वापरकर्ता",
+    "userMenuAria": "वापरकर्ता मेनू",
+    "userOptionsAria": "वापरकर्ता पर्याय",
     "required": "आवश्यक",
     "requiredMark": "*",
     "sessionExpired": "तुमचे सत्र कालबाह्य झाले आहे. कृपया पुन्हा साइन इन करा.",
@@ -70,7 +74,9 @@
     "newGrievance": "नवीन तक्रार",
     "myGrievances": "माझ्या तक्रारी",
     "profile": "प्रोफाइल",
-    "signOut": "साइन आउट"
+    "signOut": "साइन आउट",
+    "verifyingSignIn": "साइन-इन पडताळले जात आहे",
+    "loadingDashboard": "डॅशबोर्ड लोड होत आहे"
   },
   "auth": {
     "verifyingTitle": "साइन-इन पूर्ण केले जात आहे...",
@@ -118,7 +124,23 @@
     "roleNotice": "खाते भूमिका: नागरिक. अधिकारी आणि पर्यवेक्षक प्रवेश प्रशासकीय नेमणुकीद्वारे स्वतंत्रपणे दिला जातो.",
     "saving": "प्रोफाइल जतन होत आहे...",
     "saveAndContinue": "जतन करा आणि डॅशबोर्डवर जा",
-    "saveChanges": "बदल जतन करा"
+    "saveChanges": "बदल जतन करा",
+    "optionalTag": "ऐच्छिक",
+    "optionalContactSectionTitle": "संपर्क आणि डीफॉल्ट निवास स्थान",
+    "optionalSectionNote": "ऐच्छिक संपर्क तपशील आणि जतन केलेला परिसर फक्त तक्रार नोंदवताना डीफॉल्ट सूचना म्हणून वापरला जातो; याचा आधीच्या तक्रारींवर परिणाम होत नाही.",
+    "contactPhoneLabel": "संपर्क फोन क्रमांक",
+    "contactPhonePlaceholder": "उदा. 9876543210 किंवा +919876543210",
+    "contactPhoneHint": "फक्त प्रोफाइल संपर्कासाठी — लॉगिनसाठी वापरला जात नाही आणि सत्यापित म्हणून चिन्हांकित नाही.",
+    "homeTalukaLabel": "निवास तालुका",
+    "homeTalukaNoneOption": "नमूद नाही (ऐच्छिक)",
+    "homeLocalityLabel": "निवास परिसर / भाग",
+    "homeLocalityPlaceholder": "कॉलनी, रस्ता, गाव किंवा प्रभाग",
+    "homePostalLabel": "पोस्टल पिन कोड",
+    "homePostalPlaceholder": "6-अंकी पिन (उदा. 431601)",
+    "derivedDistrictState": "अधिकृत कार्यक्षेत्र: {region}",
+    "clearOptionalButton": "ऐच्छिक माहिती रिकामी करा",
+    "validationPhoneInvalid": "कृपया वैध 10 ते 15 अंकी फोन क्रमांक टाका (0 ने सुरू होऊ नये), किंवा रिकामा ठेवा.",
+    "validationPostalInvalid": "कृपया वैध 6-अंकी पिन कोड टाका (उदा. 431601), किंवा रिकामा ठेवा."
   },
   "dashboard": {
     "welcome": "स्वागत आहे, {name}",
@@ -147,6 +169,7 @@
     "validationDescriptionLength": "तक्रारीचे वर्णन किमान 15 अक्षरांचे असावे.",
     "validationTaluka": "कृपया तुमचा तालुका निवडा.",
     "validationLocality": "कृपया तुमचा भाग, प्रभाग किंवा गाव टाका.",
+    "validationIncidentDateFuture": "घटनेची तारीख 1950 पूर्वीची किंवा भविष्यातील असू शकत नाही.",
     "validationConfirm": "तक्रार पाठवण्यापूर्वी कृपया निवडलेली वर्गवारी आणि जबाबदार विभागाची पुष्टी करा.",
     "submitError": "सध्या तक्रार नोंदवता आली नाही. कृपया पुन्हा प्रयत्न करा.",
     "complaintTitleLabel": "तक्रारीचे शीर्षक",
@@ -170,6 +193,53 @@
     "confirmRoutingPrompt": "मी पुष्टी करतो/करते की ही तक्रार {category} अंतर्गत {department} कडे पाठवण्यासाठी नोंदवली जात आहे.",
     "submitting": "तक्रार नोंदवली जात आहे...",
     "submit": "तक्रार पाठवा",
+    "stepsNavAriaLabel": "तक्रार नोंदणीचे टप्पे",
+    "step1Short": "समस्या व वर्गवारी",
+    "step2Short": "घटना ठिकाण",
+    "step3Short": "तपशील व फायली",
+    "step4Short": "तपासणी व पाठवा",
+    "step1Heading": "1. तक्रारीचे स्वरूप आणि वर्गवारी निवडा",
+    "step2Heading": "2. ही घटना कोठे घडली?",
+    "step2Subtitle": "घटनेचा तालुका आणि परिसर भरा. आवश्यकता असल्यास GPS पिन निवडा.",
+    "useSavedHomeLocation": "माझे जतन केलेले ठिकाण वापरा",
+    "savedHomeHelper": "जतन केलेले निवास स्थान ({summary}) ही फक्त एक सूचना आहे — घटना इतरत्र घडल्यास खाली बदल करा.",
+    "noSavedHomeHint": "टीप: पुढील वेळी सोयीसाठी तुम्ही प्रोफाइलमध्ये डीफॉल्ट तालुका जतन करू शकता.",
+    "savedHomeAppliedAnnouncement": "जतन केलेले निवास स्थान घटना ठिकाणामध्ये भरले आहे.",
+    "locationMismatchWarning": "नकाशावरील पत्ता {detectedTaluka} तालुक्यातील दिसत आहे, परंतु तालुका {selectedTaluka} निवडलेला आहे.",
+    "switchToDetectedTaluka": "{taluka} निवडा",
+    "keepSelectedTaluka": "{taluka} ठेवा",
+    "step3Heading": "3. वेळ, संदर्भ क्रमांक आणि पूरक पुरावे",
+    "step3Subtitle": "खालील सर्व रकाने ऐच्छिक आहेत. तारीख, जुना संदर्भ किंवा फोटो जोडल्यास पडताळणी वेगवान होते.",
+    "incidentDateLabel": "घटनेची तारीख",
+    "incidentDurationLabel": "ही समस्या किती काळापासून आहे?",
+    "selectDuration": "कालावधी निवडा (ऐच्छिक)...",
+    "durationOptions": {
+      "today_new": "आज सुरू झाली",
+      "days_1_7": "काही दिवस (1–7 दिवस)",
+      "weeks_1_4": "1–4 आठवडे",
+      "months_1_6": "1–6 महिने",
+      "months_6_plus": "6 महिन्यांपेक्षा जास्त",
+      "ongoing": "सुरू असलेली / वारंवार समस्या",
+      "unknown": "माहीत नाही"
+    },
+    "referenceNumberLabel": "संबंधित अर्ज, पावती किंवा मागील तक्रार क्रमांक",
+    "referenceNumberPlaceholder": "आधीच्या अर्जाशी संबंधित असल्यास संदर्भ क्रमांक (ऐच्छिक)",
+    "desiredOutcomeLabel": "निवारणासाठी काय अपेक्षित आहे?",
+    "desiredOutcomePlaceholder": "दुरुस्ती, तपासणी किंवा आवश्यक कार्यवाही थोडक्यात लिहा (ऐच्छिक)",
+    "step4Heading": "4. पाठवण्यापूर्वी तपासणी व पुष्टी करा",
+    "editIssueButton": "समस्या बदला",
+    "editLocationButton": "ठिकाण बदला",
+    "editDetailsButton": "तपशील बदला",
+    "reviewEvidenceLabel": "जोडलेल्या फायली",
+    "reviewEvidenceCount": "{count} फाइल(ली) जोडल्या",
+    "reviewNoEvidence": "कोणतीही फाइल जोडलेली नाही",
+    "reviewContactSummaryLabel": "नागरिक खाते सारांश",
+    "partialRecoveryTitle": "तक्रार नोंदवली गेली — अपयशी फायली पुन्हा अपलोड करा",
+    "partialRecoveryBody": "तुमची तक्रार संदर्भ क्रमांक {ref} अंतर्गत जतन झाली आहे. दुसरी तक्रार तयार न करता खालील अपयशी फायली पुन्हा अपलोड करा.",
+    "attachmentUploadedLabel": "अपलोड झाले",
+    "retryingAttachments": "फायली पुन्हा अपलोड होत आहेत...",
+    "retryFailedAttachments": "अपयशी फायली पुन्हा अपलोड करा",
+    "openCreatedGrievance": "तक्रार तपशीलाकडे जा",
     "agentPrefilledNotice": "LokSuno सहायकाने सर्व तपशील आधीच भरले आहेत. कृपया खालील माहिती तपासा आणि तक्रार पाठवा वर क्लिक करा.",
     "locationSectionHeading": "घटना ठिकाण पिन (ऐच्छिक GPS)",
     "locationSectionIntro": "GPS ठिकाण शेअर केल्यास संबंधित विभागाला नेमके ठिकाण शोधणे सोपे होते. GPS उपलब्ध नसल्यास किंवा नको असल्यास वर निवडलेला तालुका व परिसर पुरेसा आहे.",
@@ -463,6 +533,10 @@
     "currentStatus": "सद्यस्थिती",
     "targetSla": "निवारण कालमर्यादा (SLA)",
     "dueOn": "अपेक्षित तारीख {date}",
+    "incidentDate": "घटनेची तारीख",
+    "incidentDuration": "कालावधी / स्थिती",
+    "referenceNumber": "संबंधित संदर्भ",
+    "desiredOutcome": "अपेक्षित निवारण",
     "statusHistoryHeading": "स्थिती इतिहास",
     "historyAriaLabel": "तक्रार स्थिती कालक्रम",
     "citizenSubmittedNote": "LokSuno नागरिक पोर्टलद्वारे तक्रार नोंदवली.",
@@ -765,7 +839,8 @@
     "savedLocal": "या डिव्हाइसवर {time} वाजता स्थानिकरीत्या जतन केले (पाठवलेले नाही).",
     "storageUnavailable": "या ब्राउझर सत्रात ऑफलाइन मसुदा जतन करण्याची सुविधा उपलब्ध नाही.",
     "resumedAnnouncement": "जतन केलेला स्थानिक मसुदा फॉर्ममध्ये भरला आहे. पाठवण्यापूर्वी कृपया विभाग तपासून पुष्टी करा.",
-    "discardedAnnouncement": "जतन केलेला स्थानिक मसुदा काढून टाकला आहे."
+    "discardedAnnouncement": "जतन केलेला स्थानिक मसुदा काढून टाकला आहे.",
+    "localOnlyAttachmentsNote": "टीप: ऑफलाइन मसुद्यात फक्त मजकूर माहिती जतन होते; जोडलेल्या फायली अपलोड होईपर्यंत फक्त या सत्रात राहतात."
   },
   "fieldCapture": {
     "title": "ऑफलाइन फील्ड-स्टाफ कॅप्चर",
@@ -1263,6 +1338,26 @@
       "reopened": "पुन्हा उघडलेल्या तक्रारी",
       "escalated": "SLA मुदत संपलेल्या तक्रारी",
       "all": "सर्व पुनरावलोकन तक्रारी"
+    },
+    "disputes": {
+      "eyebrow": "नागरिक तक्रार वाद निर्णय",
+      "heading": "निवारण वाद आणि पुन्हा उघडण्याची रांग",
+      "filterLabel": "वाद रांग प्रकार",
+      "loadError": "नागरिक निवारण वाद लोड करता आले नाहीत.",
+      "decisionError": "वाद निर्णय नोंदवता आला नाही.",
+      "decisionSuccess": "{ref} साठी वाद निर्णय नोंदवला: स्थिती आता {status} आहे.",
+      "loading": "नागरिक वाद लोड होत आहेत...",
+      "empty": "सध्याच्या फिल्टरमध्ये कोणतेही नागरिक वाद नाहीत.",
+      "listLabel": "नागरिक निवारण वाद",
+      "reviewAction": "वादाचा निर्णय घ्या",
+      "decisionPanelTitle": "{ref} साठी वाद निर्णय",
+      "acceptReopenAction": "मान्य करा आणि पुन्हा उघडा",
+      "rejectAction": "वाद नाकारा",
+      "filters": {
+        "pending": "पुनरावलोकन प्रलंबित",
+        "reviewed": "निर्णय झालेले",
+        "all": "सर्व वाद"
+      }
     }
   },
   "anonymisation": {
@@ -1433,6 +1528,7 @@
   "assistant": {
     "heading": "लोकसुनो सहाय्यक",
     "inputPlaceholder": "येथे तुमची समस्या लिहा, किंवा मानक तक्रार फॉर्म वापरा...",
+    "localityPlaceholder": "उदा. स्टेशन रोड, वजिराबाद",
     "pendingAiTitle": "या वातावरणात AI बॅकएंड अद्याप जोडलेले नाही.",
     "draftPreviewHeading": "संरचित मसुदा पूर्वावलोकन",
     "emergencyHeading": "तात्काळ आणीबाणी"
@@ -1485,5 +1581,11 @@
     "metricCopilotCount": "कोपायलट संक्षिप्त",
     "geoProblemMapHeading": "21-दिवसीय भौगोलिक समस्या बुद्धिमत्ता",
     "suppressedPrivacyLabel": "गोपनीयतेसाठी लपवलेले (< 5 प्रकरणे)"
+  },
+  "photoCrop": {
+    "dialogAria": "प्रोफाइल फोटो क्रॉप करा",
+    "previewAlt": "क्रॉप पूर्वावलोकन",
+    "heading": "प्रोफाइल फोटो",
+    "uploadAria": "प्रोफाइल फोटो अपलोड करा"
   }
 }

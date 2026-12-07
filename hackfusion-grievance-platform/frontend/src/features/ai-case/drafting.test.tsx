@@ -29,7 +29,8 @@ describe('B03 ConversationalDraftStudio', () => {
 
     vi.spyOn(aiCaseApi, 'submitCaseDraftExplicitly').mockResolvedValue({
       draft_id: 'draft-001',
-      grievance_reference: 'LS-AI-1234ABCD',
+      grievance_id: '11111111-1111-4111-8111-111111111111',
+      grievance_reference: 'LS-2026-9A8B7C6D',
       status: 'SUBMITTED',
     })
 
@@ -47,12 +48,12 @@ describe('B03 ConversationalDraftStudio', () => {
     await waitFor(() => {
       expect(screen.getByDisplayValue('Water supply or pipeline leakage issue')).toBeInTheDocument()
     })
-    expect(screen.queryByText(/LS-AI-1234ABCD/)).not.toBeInTheDocument()
+    expect(screen.queryByText(/LS-2026-9A8B7C6D/)).not.toBeInTheDocument()
 
     fireEvent.click(screen.getByRole('button', { name: /Confirm & Submit Grievance/i }))
 
     await waitFor(() => {
-      expect(screen.getByText(/LS-AI-1234ABCD/)).toBeInTheDocument()
+      expect(screen.getByText(/LS-2026-9A8B7C6D/)).toBeInTheDocument()
     })
   })
 })

@@ -51,11 +51,12 @@ class AccessCheckResponse(BaseModel):
 
 
 class StaffProvisioningRequest(BaseModel):
-    """Admin request to grant, update, or revoke a staff role."""
+    """Admin request to grant, update, or scoped-revoke a staff role."""
 
     target_user_id: uuid.UUID
     assigned_role: Literal["officer", "supervisor", "admin"]
     department_id: uuid.UUID | None = None
+    jurisdiction_id: uuid.UUID | None = None
     action: ProvisionAction = "ASSIGN"
     reason: str = Field(..., min_length=3, max_length=500)
 

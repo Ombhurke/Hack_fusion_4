@@ -20,6 +20,7 @@ class _FakeCursor:
     def __init__(self, responses: list[object]) -> None:
         self._responses = responses
         self._current: object = None
+        self._executed: list[tuple[str, object]] = []
 
     def __enter__(self) -> _FakeCursor:
         return self
@@ -27,7 +28,8 @@ class _FakeCursor:
     def __exit__(self, *_args: object) -> None:
         return None
 
-    def execute(self, _sql: str, _params: object = None) -> None:
+    def execute(self, sql: str, params: object = None) -> None:
+        self._executed.append((sql, params))
         if self._responses:
             next_item = self._responses.pop(0)
             if isinstance(next_item, Exception):
@@ -46,9 +48,21 @@ class _FakeCursor:
 class _FakeConnection:
     def __init__(self, responses: list[object]) -> None:
         self._responses = list(responses)
+        self.executed: list[tuple[str, object]] = []
 
     def cursor(self) -> _FakeCursor:
-        return _FakeCursor(self._responses)
+        cur = _FakeCursor(self._responses)
+        cur._executed = self.executed
+        return cur
+
+    def execute(self, sql: str, params: object = None) -> _FakeCursor:
+        cur = self.cursor()
+        cur.execute(sql, params)
+        return cur
+
+    @contextmanager
+    def transaction(self) -> Iterator[None]:
+        yield
 
 
 def _client(actor_id: uuid.UUID) -> TestClient:
@@ -133,11 +147,14 @@ def test_o2_assign_grievance_and_reject_closed() -> None:
     assign_id = uuid.uuid4()
     client = _client(actor_id)
 
+    audit_id = uuid.uuid4()
+    recorded_conn: list[_FakeConnection] = []
+
     @contextmanager
     def _assign_rls(_uid: uuid.UUID, settings: Settings | None = None) -> Iterator[_FakeConnection]:
-        yield _FakeConnection(
+        conn = _FakeConnection(
             [
-                [("supervisor",)],
+                [("admin",)],
                 (gid, "LS-2026-O201", dept_id, taluka_id, "TRIAGE_PENDING"),
                 (),  # UPDATE app.grievances
                 (),  # SAVEPOINT o2_close_prior_assign
@@ -145,9 +162,11 @@ def test_o2_assign_grievance_and_reject_closed() -> None:
                 (),  # RELEASE SAVEPOINT
                 (assign_id,),  # INSERT INTO app.grievance_assignments
                 (),  # INSERT status_history
-                (),  # INSERT audit_events
+                (audit_id,),  # SELECT app.append_audit_event
             ]
         )
+        recorded_conn.append(conn)
+        yield conn
 
     with patch("app.features.assignments.service.open_rls_transaction", _assign_rls):
         res = client.post(
@@ -162,6 +181,18 @@ def test_o2_assign_grievance_and_reject_closed() -> None:
     body = res.json()
     assert body["assignment_id"] == str(assign_id)
     assert body["canonical_status"] == "ASSIGNED"
+    audit_calls = [
+        call for call in recorded_conn[0].executed if "app.append_audit_event" in call[0]
+    ]
+    assert len(audit_calls) == 1
+    assert audit_calls[0][1][:5] == (
+        gid,
+        "supervisor",
+        "grievance.assigned",
+        "app.grievances",
+        str(gid),
+    )
+    assert not any("INSERT INTO app.audit_events" in sql for sql, _ in recorded_conn[0].executed)
 
     @contextmanager
     def _closed_rls(_uid: uuid.UUID, settings: Settings | None = None) -> Iterator[_FakeConnection]:

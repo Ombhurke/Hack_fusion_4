@@ -103,4 +103,8 @@ class OfficerGrievanceDetailResponse(BaseModel):
     updated_at: datetime
     resolved_at: datetime | None
     closed_at: datetime | None
+    incident_date: str | None = None
+    incident_duration: str | None = None
+    reference_number: str | None = None
+    desired_outcome: str | None = None
     private_details: OfficerPrivateDetailsProjection | None = None

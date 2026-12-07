@@ -19,6 +19,7 @@ from unittest.mock import patch
 
 import httpx
 import pytest
+from fastapi import HTTPException
 from fastapi.testclient import TestClient
 from PIL import Image
 
@@ -100,6 +101,20 @@ class _InMemoryStorageGateway:
             "content_type": content_type,
             "token": citizen_token,
         }
+
+    def download_object(
+        self,
+        *,
+        bucket: str,
+        object_key: str,
+        citizen_token: str,
+    ) -> bytes:
+        if (bucket, object_key) not in self.objects:
+            raise HTTPException(
+                status_code=404,
+                detail="Evidence file not found in storage.",
+            )
+        return bytes(self.objects[(bucket, object_key)]["data"])
 
     def create_signed_url(
         self,

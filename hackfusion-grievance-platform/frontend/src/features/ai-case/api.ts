@@ -98,12 +98,28 @@ export async function updateCaseDraftField(
 
 export async function submitCaseDraftExplicitly(
   draftId: string,
-): Promise<{ draft_id: string; grievance_reference: string; status: 'SUBMITTED' }> {
+  confirmed?: {
+    category_id?: string
+    subcategory?: string
+    jurisdiction_id?: string
+    jurisdiction_code?: string
+    locality?: string
+  },
+): Promise<{
+  draft_id: string
+  grievance_id?: string
+  grievance_reference: string
+  status: 'SUBMITTED'
+}> {
   const headers = await aiCaseHeaders()
   const res = await fetch(`${API_BASE_URL}/api/v1/ai/case/drafts/${encodeURIComponent(draftId)}/submit`, {
     method: 'POST',
     headers,
-    body: JSON.stringify({ draft_id: draftId, explicit_user_confirmed: true }),
+    body: JSON.stringify({
+      draft_id: draftId,
+      explicit_user_confirmed: true,
+      ...confirmed,
+    }),
   })
   if (!res.ok) {
     const detail = await res.text()

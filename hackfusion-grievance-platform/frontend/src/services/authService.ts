@@ -1,4 +1,5 @@
 import type { AuthError, Session, SupabaseClient } from '@supabase/supabase-js'
+import { clearGoogleTranslation } from '../i18n/googleTranslate'
 import {
   getMagicLinkRedirectUrl,
   getSupabaseClient,
@@ -30,7 +31,7 @@ export interface AuthActionError {
 
 export interface CallbackProcessResult {
   session: CitizenAuthSession | null
-  callbackOutcome: 'none' | 'signed_in' | 'error'
+  callbackOutcome: 'none' | 'signed_in' | 'password_recovery' | 'error'
   error?: AuthActionError
 }
 
@@ -43,7 +44,12 @@ export type MinimalAuthClient = Pick<
   | 'exchangeCodeForSession'
   | 'verifyOtp'
 > &
-  Partial<Pick<SupabaseClient['auth'], 'setSession' | 'signInWithPassword' | 'signUp' | 'signInWithOAuth'>>
+  Partial<
+    Pick<
+      SupabaseClient['auth'],
+      'setSession' | 'signInWithPassword' | 'signUp' | 'signInWithOAuth' | 'updateUser'
+    >
+  >
 
 let testOverrideClient: MinimalAuthClient | null = null
 let inFlightCallbackKey: string | null = null
@@ -113,6 +119,21 @@ export function mapFriendlyAuthError(
   }
 
   if (
+    code.includes('email_address_invalid') ||
+    code.includes('invalid_email') ||
+    ((code.includes('email') || rawMessage.includes('email')) &&
+      rawMessage.includes('invalid') &&
+      !rawMessage.includes('link') &&
+      !rawMessage.includes('token') &&
+      !rawMessage.includes('otp'))
+  ) {
+    return {
+      code: 'invalid_email',
+      message: 'Please enter a valid email address to receive your sign-in link.',
+    }
+  }
+
+  if (
     code.includes('otp_expired') ||
     code.includes('bad_oauth_callback') ||
     code.includes('flow_state') ||
@@ -125,13 +146,6 @@ export function mapFriendlyAuthError(
       code: 'expired_or_invalid',
       message:
         'This sign-in link has expired or has already been used. Please request a fresh Magic Link below.',
-    }
-  }
-
-  if (code.includes('email') && rawMessage.includes('invalid')) {
-    return {
-      code: 'invalid_email',
-      message: 'Please enter a valid email address to receive your sign-in link.',
     }
   }
 
@@ -216,8 +230,17 @@ async function runAuthCallbackAndRestoreSession(): Promise<CallbackProcessResult
   const authCode = searchParams.get('code')
   const tokenHash = searchParams.get('token_hash')
   const otpType = searchParams.get('type')
+  const hashType = hashParams.get('type')
   const hashAccessToken = hashParams.get('access_token')
   const hashRefreshToken = hashParams.get('refresh_token')
+  const isRecoveryFlow =
+    otpType === 'recovery' ||
+    hashType === 'recovery' ||
+    searchParams.get('recovery') === '1' ||
+    (hasWindow &&
+      (window.location.pathname.startsWith('/reset-password') ||
+        (window.location.pathname.startsWith('/forgot-password') &&
+          searchParams.get('mode') === 'reset')))
   const isCallbackRoute = hasWindow && window.location.pathname.endsWith('/auth/callback')
   const hasCallbackSignal = Boolean(
     isCallbackRoute || urlError || urlErrorCode || authCode || tokenHash || hashAccessToken,
@@ -225,7 +248,11 @@ async function runAuthCallbackAndRestoreSession(): Promise<CallbackProcessResult
 
   const scrubCallbackUrl = () => {
     if (!hasWindow || !window.history?.replaceState) return
-    const nextPath = isCallbackRoute ? '/portal' : window.location.pathname || '/portal'
+    const nextPath = isRecoveryFlow
+      ? '/forgot-password?mode=reset'
+      : isCallbackRoute
+        ? '/portal'
+        : window.location.pathname || '/portal'
     window.history.replaceState({}, document.title, nextPath)
   }
 
@@ -242,7 +269,7 @@ async function runAuthCallbackAndRestoreSession(): Promise<CallbackProcessResult
   }
 
   try {
-    if (tokenHash && (otpType === 'magiclink' || otpType === 'email')) {
+    if (tokenHash && (otpType === 'magiclink' || otpType === 'email' || otpType === 'recovery')) {
       const { data, error } = await auth.verifyOtp({
         token_hash: tokenHash,
         type: otpType,
@@ -258,13 +285,13 @@ async function runAuthCallbackAndRestoreSession(): Promise<CallbackProcessResult
       const mapped = sessionToCitizenAuth(data.session, false)
       return {
         session: mapped,
-        callbackOutcome: mapped ? 'signed_in' : 'error',
+        callbackOutcome: mapped ? (isRecoveryFlow ? 'password_recovery' : 'signed_in') : 'error',
         error: mapped
           ? undefined
           : {
               code: 'expired_or_invalid',
               message:
-                'This sign-in link could not establish a session. Please request a fresh Magic Link.',
+                'This verification link could not establish a session. Please request a fresh link.',
             },
       }
     }
@@ -282,12 +309,12 @@ async function runAuthCallbackAndRestoreSession(): Promise<CallbackProcessResult
       const mapped = sessionToCitizenAuth(exData.session, false)
       return {
         session: mapped,
-        callbackOutcome: mapped ? 'signed_in' : 'error',
+        callbackOutcome: mapped ? (isRecoveryFlow ? 'password_recovery' : 'signed_in') : 'error',
         error: mapped
           ? undefined
           : {
               code: 'expired_or_invalid',
-              message: 'Could not verify the Magic Link callback. Please request a new link.',
+              message: 'Could not verify the callback link. Please request a new link.',
             },
       }
     }
@@ -308,7 +335,7 @@ async function runAuthCallbackAndRestoreSession(): Promise<CallbackProcessResult
       const mapped = sessionToCitizenAuth(setData.session, false)
       return {
         session: mapped,
-        callbackOutcome: mapped ? 'signed_in' : 'error',
+        callbackOutcome: mapped ? (isRecoveryFlow ? 'password_recovery' : 'signed_in') : 'error',
         error: mapped
           ? undefined
           : {
@@ -332,7 +359,11 @@ async function runAuthCallbackAndRestoreSession(): Promise<CallbackProcessResult
       if (hasCallbackSignal) scrubCallbackUrl()
       return {
         session: sessionToCitizenAuth(initialData.session, !hasCallbackSignal),
-        callbackOutcome: hasCallbackSignal ? 'signed_in' : 'none',
+        callbackOutcome: isRecoveryFlow
+          ? 'password_recovery'
+          : hasCallbackSignal
+            ? 'signed_in'
+            : 'none',
       }
     }
 
@@ -555,10 +586,47 @@ export async function signInWithGoogle(): Promise<{ ok: boolean; error?: AuthAct
   }
 }
 
+export async function updateRecoveredPassword(
+  newPassword: string,
+): Promise<{ ok: boolean; error?: AuthActionError }> {
+  const auth = resolveAuthClient()
+  if (!auth || !auth.updateUser) {
+    return {
+      ok: false,
+      error: {
+        code: 'not_configured',
+        message: 'Supabase authentication is not configured in this environment.',
+      },
+    }
+  }
+  if (newPassword.length < 8) {
+    return {
+      ok: false,
+      error: {
+        code: 'expired_or_invalid',
+        message: 'New password must be at least 8 characters long.',
+      },
+    }
+  }
+  try {
+    const { error } = await auth.updateUser({ password: newPassword })
+    if (error) {
+      return { ok: false, error: mapFriendlyAuthError(error) }
+    }
+    return { ok: true }
+  } catch (err) {
+    return {
+      ok: false,
+      error: mapFriendlyAuthError(err instanceof Error ? err : null),
+    }
+  }
+}
+
 export async function signOutCitizenSession(): Promise<{ ok: boolean; error?: AuthActionError }> {
   const auth = resolveAuthClient()
   inFlightCallbackKey = null
   inFlightCallbackPromise = null
+  clearGoogleTranslation()
   if (!auth) return { ok: true }
   try {
     const { error } = await auth.signOut({ scope: 'local' })
@@ -571,9 +639,12 @@ export async function signOutCitizenSession(): Promise<{ ok: boolean; error?: Au
   }
 }
 
-export async function signOutAndRedirectToLogin(redirectPath = '/login'): Promise<void> {
-  await signOutCitizenSession()
-  if (typeof window !== 'undefined') {
+export async function signOutAndRedirectToLogin(
+  redirectPath = '/login',
+): Promise<{ ok: boolean; error?: AuthActionError }> {
+  const res = await signOutCitizenSession()
+  if (res.ok && typeof window !== 'undefined') {
     window.location.assign(redirectPath)
   }
+  return res
 }

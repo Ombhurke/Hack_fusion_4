@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-import json
+import hashlib
 import threading
 import uuid
 from typing import Any, Literal
@@ -10,6 +10,8 @@ from typing import Any, Literal
 from fastapi import HTTPException, status
 from pydantic import BaseModel, Field
 
+from app.core.config import Settings
+from app.core.database import open_rls_transaction
 from app.features.ai_case.contracts import (
     CaseDomainToolName,
     CaseGrievanceDraftDTO,
@@ -19,12 +21,19 @@ from app.features.ai_case.contracts import (
     ExplicitSubmissionConfirmation,
     VoiceIntakeTranscript,
 )
+from app.features.ai_case.provider import CaseProviderError
 from app.features.ai_case.runtime import (
     ActorScope,
     CaseExecutionContext,
     CaseIntelligenceOrchestrator,
     CasePromptRegistry,
     RegisteredTool,
+)
+from app.services.grievance_intake_service import (
+    acquire_intake_idempotency_lock,
+    create_grievance_record_in_tx,
+    load_category_policy,
+    lookup_intake_idempotency,
 )
 
 
@@ -65,9 +74,10 @@ class UpdateDraftFieldRequest(BaseModel):
 
 
 class DraftSubmitResponse(BaseModel):
-    """Result of explicit citizen submission confirmation."""
+    """Result of explicit citizen submission confirmation backed by persistent DB intake."""
 
     draft_id: str
+    grievance_id: uuid.UUID
     grievance_reference: str
     status: Literal["SUBMITTED"] = "SUBMITTED"
     explicit_user_confirmed: Literal[True] = True
@@ -77,58 +87,32 @@ _DRAFT_STORE_LOCK = threading.Lock()
 _DRAFT_STORE: dict[str, CaseGrievanceDraftDTO] = {}
 
 
-def _infer_draft_fields(
-    msg: str, evidence_summaries: list[EvidenceAnalysisResult]
-) -> dict[str, Any]:
-    lower = msg.lower()
-    if any(k in lower for k in ("water", "pipe", "leak", "tap", "पानी", "पाणी")):
-        cat, sub, dept, prio = "CAT-WATER-01", "Pipeline Leakage", "DEPT-WATER", "HIGH"
-        title = "Water supply or pipeline leakage issue"
-    elif any(k in lower for k in ("sewage", "drain", "gutter", "नाली", "गटार")):
-        cat, sub, dept, prio = "CAT-SANITATION-01", "Drainage Overflow", "DEPT-SANITATION", "HIGH"
-        title = "Drainage or sewage overflow complaint"
-    elif any(k in lower for k in ("light", "lamp", "dark", "बिजली", "दिवा")):
-        cat, sub, dept, prio = "CAT-LIGHT-01", "Streetlight Outage", "DEPT-ELECTRICAL", "MEDIUM"
-        title = "Street lighting outage complaint"
-    elif any(k in lower for k in ("pothole", "road", "crater", "सड़क", "खड्डा", "रस्ता")):
-        cat, sub, dept, prio = "CAT-ROADS-01", "Road Surface Damage", "DEPT-ROADS", "HIGH"
-        title = "Road damage or pothole complaint"
-    else:
-        cat, sub, dept, prio = "CAT-GENERAL-01", "Civic Service Request", "DEPT-GENERAL", "MEDIUM"
-        title = "Civic grievance draft"
-
-    for ev in evidence_summaries:
-        if "electrical_hazard" in ev.issue_characteristics:
-            prio = "CRITICAL"
-            break
-
-    return {
-        "title": title,
-        "description": msg.strip(),
-        "suggested_category_id": cat,
-        "suggested_subcategory": sub,
-        "suggested_department_code": dept,
-        "suggested_priority": prio,
-    }
-
-
 def _handle_voice_transcribe(
     inp: BaseModel,
     _context: CaseExecutionContext,
     orchestrator: CaseIntelligenceOrchestrator,
 ) -> VoiceIntakeTranscript:
     req = VoiceTranscribeRequest.model_validate(inp)
-    provider_name = orchestrator.settings.speech_provider.strip() or "deterministic-voice-fallback"
     transcript = (
         req.fallback_transcript_hint.strip()
         if req.fallback_transcript_hint and req.fallback_transcript_hint.strip()
-        else f"[Voice recording {req.audio_filename} received in {req.language_code}]"
+        else ""
     )
-    return VoiceIntakeTranscript(
-        language_code=req.language_code,
-        transcript_text=transcript,
-        provider=provider_name,
-        confidence=0.82 if req.fallback_transcript_hint else 0.65,
+    if transcript:
+        provider_name = orchestrator.settings.speech_provider.strip() or "client_transcript_hint"
+        return VoiceIntakeTranscript(
+            language_code=req.language_code,
+            transcript_text=transcript,
+            provider=provider_name,
+            confidence=0.82,
+        )
+    raise CaseProviderError(
+        code="PROVIDER_UNCONFIGURED",
+        detail=(
+            "No live speech-to-text provider is configured and no client transcript was supplied."
+        ),
+        status_code=503,
+        retryable=False,
     )
 
 
@@ -140,9 +124,6 @@ def _handle_prepare_draft(
     req = PrepareDraftRequest.model_validate(inp)
     _, system_prompt = CasePromptRegistry.get("grievance_drafting")
 
-    def _fallback() -> dict[str, Any]:
-        return _infer_draft_fields(req.citizen_message, req.evidence_summaries)
-
     completion = orchestrator.provider.complete_json(
         system_prompt=system_prompt,
         user_payload={
@@ -152,9 +133,17 @@ def _handle_prepare_draft(
                 tag for ev in req.evidence_summaries for tag in ev.issue_characteristics
             ],
         },
-        fallback_factory=_fallback,
     )
-    parsed = json.loads(completion.content)
+    parsed = dict(completion.parsed)
+    title_raw = parsed.get("title")
+    desc_raw = parsed.get("description")
+    if not isinstance(title_raw, str) or not title_raw.strip():
+        raise CaseProviderError(
+            code="MALFORMED_MODEL_RESPONSE",
+            detail="Model draft output did not provide a valid title.",
+            status_code=502,
+            retryable=False,
+        )
     loc = req.location or DraftLocationConfirmation()
     missing_prompts: list[str] = []
     if not loc.address_text and loc.latitude is None:
@@ -168,8 +157,12 @@ def _handle_prepare_draft(
         draft_id=draft_id,
         citizen_user_id=context.actor_user_id,
         language_code=req.language_code,
-        title=parsed.get("title", "Civic grievance draft")[:200],
-        description=parsed.get("description", req.citizen_message)[:5000],
+        title=title_raw.strip()[:200],
+        description=(
+            desc_raw.strip()
+            if isinstance(desc_raw, str) and desc_raw.strip()
+            else req.citizen_message
+        )[:5000],
         suggested_category_id=parsed.get("suggested_category_id"),
         suggested_subcategory=parsed.get("suggested_subcategory"),
         suggested_department_code=parsed.get("suggested_department_code"),
@@ -307,7 +300,9 @@ def submit_draft_with_explicit_confirmation(
     draft_id: str,
     citizen_user_id: str,
     confirmation: ExplicitSubmissionConfirmation,
+    settings: Settings | None = None,
 ) -> DraftSubmitResponse:
+    """Persist an explicitly confirmed AI grievance draft via canonical intake in Postgres."""
     if confirmation.draft_id != draft_id:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -329,8 +324,186 @@ def submit_draft_with_explicit_confirmation(
                 detail="Draft has already been submitted.",
             )
 
-        submitted_draft = draft.model_copy(update={"is_submitted": True})
-        _DRAFT_STORE[draft_id] = submitted_draft
+    chosen_cat = (confirmation.category_id or draft.suggested_category_id or "").strip()
+    if not chosen_cat:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="Please confirm a valid grievance category before submitting.",
+        )
 
-    ref = f"LS-AI-{uuid.uuid4().hex[:8].upper()}"
-    return DraftSubmitResponse(draft_id=draft_id, grievance_reference=ref)
+    try:
+        citizen_uuid = uuid.UUID(citizen_user_id)
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Valid authenticated citizen UUID is required to submit a grievance.",
+        ) from exc
+
+    locality = (
+        confirmation.locality
+        or draft.location.broad_locality
+        or draft.location.address_text
+        or "Nanded"
+    ).strip()[:200]
+    if len(locality) < 2:
+        locality = "Nanded"
+
+    chosen_incident_date = confirmation.incident_date or draft.incident_date
+    chosen_incident_duration = confirmation.incident_duration or draft.incident_duration
+    chosen_reference_number = confirmation.reference_number or draft.reference_number
+    chosen_desired_outcome = confirmation.desired_outcome or draft.desired_outcome
+
+    draft_idem_key = f"ai-draft:{draft_id}"
+    digest_base = f"{draft_id}:{draft.title}:{draft.description}:{locality}"
+    if any(
+        v is not None
+        for v in (
+            chosen_incident_date,
+            chosen_incident_duration,
+            chosen_reference_number,
+            chosen_desired_outcome,
+        )
+    ):
+        digest_base = (
+            f"{digest_base}:{chosen_incident_date}:{chosen_incident_duration}:"
+            f"{chosen_reference_number}:{chosen_desired_outcome}"
+        )
+    draft_digest = hashlib.sha256(digest_base.encode()).hexdigest()
+
+    with open_rls_transaction(citizen_uuid, settings=settings) as conn:
+        acquire_intake_idempotency_lock(
+            conn,
+            actor_user_id=citizen_uuid,
+            idempotency_key=draft_idem_key,
+        )
+        replay = lookup_intake_idempotency(
+            conn,
+            actor_user_id=citizen_uuid,
+            idempotency_key=draft_idem_key,
+            payload_sha256=draft_digest,
+        )
+        if replay is not None:
+            existing_gid, existing_ref = replay
+            return DraftSubmitResponse(
+                draft_id=draft_id,
+                grievance_id=existing_gid,
+                grievance_reference=existing_ref,
+            )
+        profile = conn.execute(
+            """
+            SELECT display_name, preferred_language
+            FROM app.user_profiles
+            WHERE id = %s;
+            """,
+            (citizen_uuid,),
+        ).fetchone()
+        if profile is None or not (profile[0] and str(profile[0]).strip()):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Please complete your citizen profile before raising a grievance.",
+            )
+        reporter_name = str(profile[0]).strip()
+        preferred_language = str(profile[1] or draft.language_code or "en")
+
+        category = load_category_policy(
+            conn,
+            category_id=chosen_cat,
+            subcategory=confirmation.subcategory,
+            jurisdiction_id=confirmation.jurisdiction_id,
+        )
+
+        jurisdiction_id: uuid.UUID | None = None
+        taluka_name = (draft.location.broad_taluka or "").strip()
+        if confirmation.jurisdiction_id is not None:
+            j_row = conn.execute(
+                """
+                SELECT id, name
+                FROM app.jurisdictions
+                WHERE id = %s AND jurisdiction_level = 'TALUKA';
+                """,
+                (confirmation.jurisdiction_id,),
+            ).fetchone()
+            if j_row is None:
+                raise HTTPException(
+                    status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                    detail="Selected taluka is invalid.",
+                )
+            jurisdiction_id, taluka_name = j_row[0], str(j_row[1])
+        else:
+            if confirmation.jurisdiction_code and confirmation.jurisdiction_code.strip():
+                j_row = conn.execute(
+                    """
+                    SELECT id, name
+                    FROM app.jurisdictions
+                    WHERE jurisdiction_code = %s AND jurisdiction_level = 'TALUKA'
+                    LIMIT 1;
+                    """,
+                    (confirmation.jurisdiction_code.strip(),),
+                ).fetchone()
+                if j_row is not None:
+                    jurisdiction_id, taluka_name = j_row[0], str(j_row[1])
+            if jurisdiction_id is None and taluka_name:
+                j_row = conn.execute(
+                    """
+                    SELECT id, name
+                    FROM app.jurisdictions
+                    WHERE jurisdiction_level = 'TALUKA' AND LOWER(name) = LOWER(%s)
+                    LIMIT 1;
+                    """,
+                    (taluka_name,),
+                ).fetchone()
+                if j_row is not None:
+                    jurisdiction_id, taluka_name = j_row[0], str(j_row[1])
+            if jurisdiction_id is None:
+                j_row = conn.execute(
+                    """
+                    SELECT j.id, j.name
+                    FROM app.department_jurisdictions dj
+                    JOIN app.jurisdictions j ON j.id = dj.jurisdiction_id
+                    WHERE dj.department_id = %s AND j.jurisdiction_level = 'TALUKA'
+                    ORDER BY j.name ASC
+                    LIMIT 1;
+                    """,
+                    (category.department_id,),
+                ).fetchone()
+                if j_row is not None:
+                    jurisdiction_id, taluka_name = j_row[0], str(j_row[1])
+
+        created = create_grievance_record_in_tx(
+            conn,
+            citizen_user_id=citizen_uuid,
+            actor_user_id=citizen_uuid,
+            actor_kind="citizen",
+            category=category,
+            jurisdiction_id=jurisdiction_id,
+            taluka_name=taluka_name or "Nanded",
+            title=draft.title,
+            description=draft.description,
+            locality=locality,
+            preferred_language=preferred_language,
+            reporter_name=reporter_name,
+            latitude=draft.location.latitude if draft.location.citizen_confirmed else None,
+            longitude=draft.location.longitude if draft.location.citizen_confirmed else None,
+            incident_date=chosen_incident_date,
+            incident_duration=chosen_incident_duration,
+            reference_number=chosen_reference_number,
+            desired_outcome=chosen_desired_outcome,
+            priority_override=draft.suggested_priority,
+            status_reason_code="AI_DRAFT_CONFIRMED_SUBMITTED",
+            status_safe_note="Grievance submitted after explicit citizen confirmation of AI draft.",
+            audit_action="GRIEVANCE_AI_DRAFT_SUBMITTED",
+            audit_extra_metadata={"draft_id": draft_id},
+            idempotency_key=draft_idem_key,
+            payload_sha256=draft_digest,
+        )
+
+    with _DRAFT_STORE_LOCK:
+        current = _DRAFT_STORE.get(draft_id)
+        if current is not None:
+            _DRAFT_STORE[draft_id] = current.model_copy(update={"is_submitted": True})
+
+    return DraftSubmitResponse(
+        draft_id=draft_id,
+        grievance_id=created.grievance_id,
+        grievance_reference=created.tracking_ref,
+    )

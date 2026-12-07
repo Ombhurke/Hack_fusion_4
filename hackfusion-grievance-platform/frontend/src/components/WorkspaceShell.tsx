@@ -1,6 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react'
 import { getOfficerUserMenuItems } from '../features/officer-portal/officerNav'
+import { useLocale } from '../i18n/localeContextState'
 import { getStoredAvatar, subscribeAvatarUpdates } from '../services/avatarStorage'
+import { AccessibilityDialog } from './AccessibilityDialog'
 import { EmergencyCallButton } from './EmergencyCallButton'
 import { LanguageSelector } from './LanguageSelector'
 import { LokSunoLogo } from './LokSunoLogo'
@@ -74,6 +76,7 @@ export const WorkspaceShell: React.FC<WorkspaceShellProps> = ({
   bannerContent,
   children,
 }) => {
+  const { t } = useLocale()
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false)
   const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(() => {
     if (typeof window === 'undefined') return false
@@ -250,7 +253,12 @@ export const WorkspaceShell: React.FC<WorkspaceShellProps> = ({
                 <EmergencyCallButton size="sm" variant="outline" />
               </div>
             )}
-            {showLanguageAndA11y && <LanguageSelector compact />}
+            {showLanguageAndA11y && (
+              <>
+                <LanguageSelector compact />
+                <AccessibilityDialog />
+              </>
+            )}
             {(userLabel || effectiveUserMenuItems.length > 0 || onSignOut) && (
               <div ref={userMenuRef} className="relative">
                 <button
@@ -258,7 +266,7 @@ export const WorkspaceShell: React.FC<WorkspaceShellProps> = ({
                   onClick={() => setUserMenuOpen((prev) => !prev)}
                   aria-haspopup="menu"
                   aria-expanded={userMenuOpen}
-                  aria-label="User menu"
+                  aria-label={t('common.userMenuAria')}
                   className="inline-flex h-9 items-center gap-2 rounded-md border border-[var(--ls-border)] bg-white px-2.5 text-sm font-medium text-[var(--ls-ink)] shadow-2xs transition hover:border-[#fca311] hover:bg-[var(--ls-brand-50)]"
                 >
                   <span className="inline-flex h-6 w-6 shrink-0 items-center justify-center overflow-hidden rounded-full bg-[var(--ls-brand-800)] text-[11px] font-bold text-white">
@@ -268,7 +276,7 @@ export const WorkspaceShell: React.FC<WorkspaceShellProps> = ({
                       getInitials(userLabel)
                     )}
                   </span>
-                  <span className="hidden sm:inline">User</span>
+                  <span className="hidden sm:inline">{t('common.userLabel')}</span>
                   <svg viewBox="0 0 20 20" className="h-4 w-4 text-[var(--ls-muted)]" fill="currentColor" aria-hidden="true">
                     <path
                       fillRule="evenodd"
@@ -281,7 +289,7 @@ export const WorkspaceShell: React.FC<WorkspaceShellProps> = ({
                 {userMenuOpen && (
                   <div
                     role="menu"
-                    aria-label="User options"
+                    aria-label={t('common.userOptionsAria')}
                     className="absolute right-0 mt-2 w-56 rounded-lg border border-[var(--ls-border)] bg-white py-1.5 shadow-lg z-50"
                   >
                     {userLabel && (

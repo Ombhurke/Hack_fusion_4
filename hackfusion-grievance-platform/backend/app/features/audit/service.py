@@ -14,6 +14,7 @@ from app.core.auth import AuthenticatedCitizen
 from app.core.config import Settings
 from app.core.database import open_rls_transaction
 from app.features.audit.schemas import (
+    AuditActorKind,
     AuditEventInput,
     AuditEventItem,
     AuditEventListResponse,
@@ -21,6 +22,11 @@ from app.features.audit.schemas import (
 )
 
 logger = logging.getLogger(__name__)
+
+
+def staff_actor_kind(actor_role: str) -> AuditActorKind:
+    """Map database staff role ('officer'|'supervisor'|'admin') to audit actor_kind."""
+    return "supervisor" if actor_role in {"supervisor", "admin"} else "officer"
 
 
 class AuditPersistenceError(RuntimeError):
@@ -65,7 +71,7 @@ def record_audit_event(
                     metadata_json,
                 ),
             ).fetchone()
-            if row is None:
+            if not row:
                 if allow_unprovisioned_fallback:
                     return None
                 raise AuditPersistenceError(

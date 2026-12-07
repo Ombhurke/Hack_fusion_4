@@ -30,6 +30,7 @@ from app.features.ai_support.router import router as ai_support_router
 from app.features.ai_support.schemas import (
     ObservedElementPayload,
     ObservedElementRect,
+    PrefilledGrievanceDraft,
     SafePageObservationPayload,
     SafeViewportPayload,
 )
@@ -301,7 +302,7 @@ def test_stateful_guidance_loop_observe_pause_resume_and_replan() -> None:
     assert ob_res.json()["guidance_state"]["status"] == "VERIFYING"
 
 
-def test_submission_guidance_with_page_observation_and_no_tool_call_highlights_and_drafts() -> None:
+def test_submission_guidance_drafting_does_not_collide_with_ui_spotlight() -> None:
     app = FastAPI()
     app.include_router(ai_support_router, prefix="/api/v1")
     settings = AiSupportSettings(_env_file=None, provider="fake", model="fake-a08")
@@ -310,14 +311,57 @@ def test_submission_guidance_with_page_observation_and_no_tool_call_highlights_a
     telemetry = InMemoryTelemetryEmitter()
     tools = SupportToolRegistry()
 
-    def _responder(_req):
+    def _responder(req):
+        if "Since 10 days" in req.user_message or "Nanded" in req.user_message:
+            return SupportLLMResponse(
+                intent="support.submission_guidance",
+                confidence_band="high",
+                clarification_needed=False,
+                reply="Prepared your water supply grievance draft.",
+                language="en",
+                draft_stage="ready_to_prefill",
+                client_action="prefill_grievance_form",
+                known_facts={
+                    "issue": "Limited water supply",
+                    "duration": "10 days",
+                    "locality": "Vazirabad, Nanded",
+                },
+                grievance_draft=PrefilledGrievanceDraft(
+                    title="Severe limited water supply in Vazirabad residential lane",
+                    description=(
+                        "Residents in Vazirabad, Nanded have experienced severely restricted water "
+                        "supply (only 15 minutes at low pressure) for the past 10 days. Immediate "
+                        "restoration of normal municipal water pressure is requested."
+                    ),
+                    category_hint="Water Supply",
+                    category_name="Water Supply",
+                    department_name="Water Supply Department",
+                    taluka_name="Nanded",
+                    locality="Vazirabad, Nanded",
+                    ready_to_prefill=True,
+                ),
+            )
         return SupportLLMResponse(
             intent="support.submission_guidance",
             confidence_band="high",
-            clarification_needed=False,
-            reply="I am sorry you have no water supply. I drafted a grievance for you.",
+            clarification_needed=True,
+            reply=(
+                "I can help draft that. Could you share: (1) Since when is water supply "
+                "limited and how severe is it? (2) Should I check your live location, or "
+                "which Taluka and street/landmark is this?"
+            ),
             language="en",
-            suggested_topic_ids=["submit_grievance"],
+            draft_stage="gathering_info",
+            missing_fields=["duration", "severity", "taluka", "locality"],
+            known_facts={"issue": "Limited water supply at house"},
+            # Even if a model proposes UI spotlight tools mid-draft, backend locks them out
+            proposed_tool_calls=[
+                ProposedToolCall(
+                    call_id="nav_collision",
+                    tool_name="consult_navigation_agent",
+                    arguments={"goal": "open grievance form"},
+                )
+            ],
         )
 
     provider = FakeSupportProvider(_responder)
@@ -353,20 +397,45 @@ def test_submission_guidance_with_page_observation_and_no_tool_call_highlights_a
             purpose="Open the new grievance submission form.",
         ).model_dump(mode="json")
     )
-    msg = client.post(
+    msg1 = client.post(
         f"/api/v1/ai/support/sessions/{sid}/messages",
         json={
-            "content": "I have zero water supply in my area, help me submit a grievance",
+            "content": (
+                "Can you help me drafting a grievance form since my house has "
+                "limited water supply?"
+            ),
             "page_observation": obs,
         },
         headers=hdrs,
     )
-    assert msg.status_code == 200
-    body = msg.json()
-    assert body["guide_instruction"] is None
-    assert body["dynamic_guide_action"]["target_id"] == "citizen.nav.new_grievance"
-    assert body["guidance_state"]["status"] == "WAITING_FOR_USER"
-    assert body["grievance_draft"]["category_hint"] == "Water Supply"
+    assert msg1.status_code == 200
+    body1 = msg1.json()
+    # Skills must be loaded into system prompt
+    assert "[SKILL: grievance_intake_drafting]" in provider.calls[0].system_prompt
+    assert "[SKILL: task_arbitration_and_guidance]" in provider.calls[0].system_prompt
+    # No collision: UI button spotlight MUST stay suppressed during Q&A drafting
+    assert body1["guide_instruction"] is None
+    assert body1["dynamic_guide_action"] is None
+    assert body1["draft_state"]["active"] is True
+    assert body1["draft_state"]["stage"] == "gathering_info"
+    assert body1["grievance_draft"] is None
+
+    # Turn 2: Citizen answers grouped questions -> ready_to_prefill without spotlight collision
+    msg2 = client.post(
+        f"/api/v1/ai/support/sessions/{sid}/messages",
+        json={
+            "content": "Since 10 days, whole lane in Vazirabad, Nanded",
+            "page_observation": obs,
+        },
+        headers=hdrs,
+    )
+    assert msg2.status_code == 200
+    body2 = msg2.json()
+    assert body2["dynamic_guide_action"] is None
+    assert body2["client_action"] == "prefill_grievance_form"
+    assert body2["draft_state"]["stage"] == "ready_to_prefill"
+    assert body2["grievance_draft"]["ready_to_prefill"] is True
+    assert body2["grievance_draft"]["department_name"] == "Water Supply Department"
 
 
 def test_main_agent_queries_navigation_sub_agent_for_semantic_ui_guidance() -> None:
@@ -468,9 +537,12 @@ def test_langgraph_two_step_receipt_workflow_persists_and_survives_async_load() 
 
     def _langgraph_responder(req):
         if "UI Navigation Sub-Agent" in req.system_prompt:
-            if "ALREADY_COMPLETED" in req.system_prompt and "citizen.nav.my_grievances" in (
-                req.system_prompt
-            ):
+            completed_line = (
+                req.system_prompt.split("Completed element IDs so far:", 1)[1].splitlines()[0]
+                if "Completed element IDs so far:" in req.system_prompt
+                else ""
+            )
+            if "citizen.nav.my_grievances" in completed_line:
                 if "citizen.download_receipt" in req.system_prompt and (
                     "id=citizen.download_receipt" in req.system_prompt
                     and "ALREADY_COMPLETED"
@@ -800,3 +872,144 @@ def test_unified_langgraph_agent_drafts_catalog_grounded_grievance_and_navigates
     get_ses = client.get(f"/api/v1/ai/support/sessions/{sid}", headers=hdrs)
     assert get_ses.status_code == 200
     assert get_ses.json()["conversation_state"] is not None
+
+
+def test_deterministic_catalog_grounding_resolves_department_and_jurisdiction() -> None:
+    from app.features.ai_support.catalog_grounding import (
+        CatalogCategoryEntry,
+        CatalogJurisdictionEntry,
+        CatalogSnapshot,
+        ground_grievance_draft,
+    )
+
+    snapshot = CatalogSnapshot(
+        categories=(
+            CatalogCategoryEntry(
+                category_id="C003",
+                category_name="Water Supply",
+                subcategory="Irregular water supply",
+                department_code="D002",
+                department_name="Water Supply Department",
+                sla_days=3,
+                default_priority="HIGH",
+            ),
+        ),
+        jurisdictions=(
+            CatalogJurisdictionEntry(
+                id="00000000-0000-4000-8000-000000000101",
+                jurisdiction_code="NANDED_TALUKA",
+                name="Nanded",
+                jurisdiction_level="TALUKA",
+            ),
+        ),
+    )
+    raw = PrefilledGrievanceDraft(
+        title="Limited residential water supply for 10 days",
+        description="Low pressure water supply in Vazirabad residential lane.",
+        category_hint="Water Supply irregular water supply",
+        locality="Vazirabad, Nanded",
+        ready_to_prefill=True,
+    )
+    grounded = ground_grievance_draft(raw, snapshot)
+    assert grounded.category_id == "C003"
+    assert grounded.category_name == "Water Supply"
+    assert grounded.subcategory == "Irregular water supply"
+    assert grounded.department_name == "Water Supply Department"
+    assert grounded.jurisdiction_id == "00000000-0000-4000-8000-000000000101"
+    assert grounded.taluka_name == "Nanded"
+
+    # Placeholder localities like "Current GPS Location" MUST be scrubbed blank
+    placeholder_raw = raw.model_copy(update={"locality": "Current GPS Location"})
+    scrubbed = ground_grievance_draft(placeholder_raw, snapshot)
+    assert scrubbed.locality == ""
+
+
+@pytest.mark.anyio
+async def test_request_user_location_tool_waits_for_permission_and_handles_denial() -> None:
+    from app.features.ai_support.schemas import ClientSupportContext
+
+    registry = SupportToolRegistry()
+    # 1. Not yet queried -> asks client browser permission first
+    res_ask = await registry.execute_tool(
+        "request_user_location",
+        {"reason": "Locate grievance address"},
+        ToolExecutionContext(
+            session_id=uuid.uuid4(),
+            citizen=None,
+            preferred_language="en",
+            trace_id="tr_loc_ask",
+        ),
+    )
+    assert res_ask.summary.status == "succeeded"
+    assert res_ask.data["location_status"] == "awaiting_user_permission"
+
+    # 2. Rejected by citizen -> returns denial + instruction to keep blank & fill manually
+    res_denied = await registry.execute_tool(
+        "request_user_location",
+        {"reason": "Locate grievance address"},
+        ToolExecutionContext(
+            session_id=uuid.uuid4(),
+            citizen=None,
+            preferred_language="en",
+            trace_id="tr_loc_deny",
+            client_context=ClientSupportContext(gps_available=False),
+        ),
+    )
+    assert res_denied.summary.status == "succeeded"
+    assert res_denied.data["location_status"] == "denied"
+    assert res_denied.data["locality"] == ""
+    assert "fill it manually" in res_denied.data["instruction"].lower()
+
+
+@pytest.mark.anyio
+async def test_lookup_landmark_address_preserves_local_alias_alongside_official_road(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from app.features.ai_support.catalog_grounding import format_dual_landmark_locality
+    from app.schemas.citizen import ForwardGeocodeResponse, GeocodingResultItem
+
+    assert (
+        format_dual_landmark_locality("Chota Bazaar", "Pelwara Road, National Highway 57")
+        == "Chota Bazaar (Map: Pelwara Road, National Highway 57)"
+    )
+
+    def _fake_forward_geocode(query, settings, *, limit=5, language="en"):
+        return ForwardGeocodeResponse(
+            provider="nominatim",
+            query=query,
+            cached=False,
+            results=[
+                GeocodingResultItem(
+                    provider="nominatim",
+                    display_address="Pelwara Road, National Highway 57, Nanded, Maharashtra",
+                    locality_hint="Pelwara Road, National Highway 57",
+                    latitude=19.155,
+                    longitude=77.311,
+                    place_type="highway/primary",
+                    importance=0.6,
+                )
+            ],
+        )
+
+    monkeypatch.setattr(
+        "app.services.geocoding_service.forward_geocode_address",
+        _fake_forward_geocode,
+    )
+    registry = SupportToolRegistry()
+    res = await registry.execute_tool(
+        "lookup_landmark_address",
+        {"query": "Chota Bazaar Nanded", "local_name": "Chota Bazaar", "taluka_hint": "Nanded"},
+        ToolExecutionContext(
+            session_id=uuid.uuid4(),
+            citizen=None,
+            preferred_language="en",
+            trace_id="tr_lm_1",
+        ),
+    )
+    assert res.summary.status == "succeeded"
+    assert res.data["found"] is True
+    assert res.data["local_name"] == "Chota Bazaar"
+    assert (
+        res.data["combined_locality_suggestion"]
+        == "Chota Bazaar (Map: Pelwara Road, National Highway 57)"
+    )

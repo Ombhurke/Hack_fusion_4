@@ -7,11 +7,17 @@ formats used across B01-B10 without importing Developer A's support domain.
 from __future__ import annotations
 
 import uuid
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from enum import StrEnum
 from typing import Any, Literal
 
 from pydantic import BaseModel, Field, field_validator
+
+from app.schemas.citizen import (
+    IncidentDurationCode,
+    normalize_optional_text,
+    validate_incident_date,
+)
 
 HUMAN_REVIEW_CONFIDENCE_THRESHOLD = 0.70
 
@@ -70,8 +76,10 @@ class CaseEventOutcome(StrEnum):
     ERROR = "error"
 
 
-def classify_confidence_band(confidence: float) -> ConfidenceBand:
+def classify_confidence_band(confidence: float | None) -> ConfidenceBand:
     """Map a 0.0-1.0 confidence score into a qualitative band."""
+    if confidence is None:
+        return ConfidenceBand.LOW
     if confidence >= 0.85:
         return ConfidenceBand.HIGH
     if confidence >= HUMAN_REVIEW_CONFIDENCE_THRESHOLD:
@@ -79,9 +87,9 @@ def classify_confidence_band(confidence: float) -> ConfidenceBand:
     return ConfidenceBand.LOW
 
 
-def requires_human_review(confidence: float, is_sensitive: bool = False) -> bool:
+def requires_human_review(confidence: float | None, is_sensitive: bool = False) -> bool:
     """Determine whether an AI recommendation must be flagged for human review."""
-    return is_sensitive or confidence < HUMAN_REVIEW_CONFIDENCE_THRESHOLD
+    return is_sensitive or confidence is None or confidence < HUMAN_REVIEW_CONFIDENCE_THRESHOLD
 
 
 # ---------------------------------------------------------------------------
@@ -154,6 +162,10 @@ class CaseGrievanceDraftDTO(BaseModel):
     evidence_summaries: list[EvidenceAnalysisResult] = Field(default_factory=list)
     missing_info_prompts: list[str] = Field(default_factory=list)
     field_states: dict[str, DraftFieldState] = Field(default_factory=dict)
+    incident_date: date | None = None
+    incident_duration: IncidentDurationCode | None = None
+    reference_number: str | None = Field(default=None, max_length=100)
+    desired_outcome: str | None = Field(default=None, max_length=500)
     requires_explicit_submission: Literal[True] = True
     is_submitted: bool = False
 
@@ -164,6 +176,30 @@ class ExplicitSubmissionConfirmation(BaseModel):
     draft_id: str = Field(..., min_length=1, max_length=128)
     explicit_user_confirmed: bool
     confirmed_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
+    category_id: str | None = Field(default=None, max_length=64)
+    subcategory: str | None = Field(default=None, max_length=160)
+    jurisdiction_id: uuid.UUID | None = None
+    jurisdiction_code: str | None = Field(default=None, max_length=64)
+    locality: str | None = Field(default=None, max_length=200)
+    incident_date: date | None = None
+    incident_duration: IncidentDurationCode | None = None
+    reference_number: str | None = None
+    desired_outcome: str | None = None
+
+    @field_validator("incident_date")
+    @classmethod
+    def _check_incident_date(cls, value: date | None) -> date | None:
+        return validate_incident_date(value)
+
+    @field_validator("reference_number", mode="before")
+    @classmethod
+    def _clean_reference_number(cls, value: str | None) -> str | None:
+        return normalize_optional_text(value, max_length=100, field_label="Reference number")
+
+    @field_validator("desired_outcome", mode="before")
+    @classmethod
+    def _clean_desired_outcome(cls, value: str | None) -> str | None:
+        return normalize_optional_text(value, max_length=500, field_label="Desired outcome")
 
     @field_validator("explicit_user_confirmed")
     @classmethod
@@ -192,7 +228,7 @@ class TriageRecommendationResult(BaseModel):
     urgency_rationale: str = Field(..., min_length=1, max_length=600)
     missing_details: list[str] = Field(default_factory=list)
     service_guidelines: list[str] = Field(default_factory=list)
-    confidence: float = Field(..., ge=0.0, le=1.0)
+    confidence: float | None = Field(default=None, ge=0.0, le=1.0)
     confidence_band: ConfidenceBand
     catalogue_validated: bool = False
     requires_human_review: bool = True
@@ -297,7 +333,7 @@ class CaseMetricsEvent(BaseModel):
     occurred_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
     outcome: CaseEventOutcome
     trace_id: str = Field(..., min_length=1, max_length=128)
-    model_version: str = Field(default="deterministic-fallback-v1", max_length=100)
+    model_version: str = Field(default="gemini-2.5-flash", max_length=100)
     latency_ms: int = Field(..., ge=0)
     safe_dimensions: dict[str, str | int | float | bool] = Field(default_factory=dict)
 

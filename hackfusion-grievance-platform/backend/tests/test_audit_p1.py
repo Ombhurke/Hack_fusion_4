@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import uuid
 from contextlib import contextmanager
 from datetime import UTC, datetime
@@ -13,7 +14,7 @@ from fastapi import HTTPException, status
 from fastapi.testclient import TestClient
 
 from app.core.auth import AuthenticatedCitizen, get_current_citizen
-from app.core.config import Settings, get_settings
+from app.core.config import Settings
 from app.core.database import open_rls_transaction
 from app.features.audit.schemas import (
     AuditEventInput,
@@ -239,9 +240,12 @@ def test_record_audit_event_calls_append_fn_and_handles_unprovisioned_db() -> No
 
 def test_live_supabase_audit_events_is_immutable_under_rls() -> None:
     """Verify configured live runtime DB denies INSERT/UPDATE/DELETE on app.audit_events."""
-    settings = get_settings()
-    if not settings.database_url:
-        pytest.skip("DATABASE_URL is not configured for live RLS immutability check.")
+    live_db_url = os.environ.get("TEST_POSTGRES_URL") or os.environ.get("DATABASE_URL")
+    if not live_db_url:
+        pytest.skip(
+            "TEST_POSTGRES_URL / DATABASE_URL not exported; skipping live RLS immutability check."
+        )
+    settings = Settings(database_url=live_db_url, _env_file=None)
 
     random_actor = uuid.uuid4()
     with open_rls_transaction(random_actor, settings=settings) as conn:

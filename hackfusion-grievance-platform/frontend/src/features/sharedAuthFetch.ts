@@ -6,17 +6,13 @@ export const API_V1_BASE = `${(
 
 /**
  * Shared authenticated fetch helper for feature modules.
- * Uses the active Supabase session access token first and falls back to
- * legacy localStorage token if present (e.g. unit test fixtures).
+ * Strictly uses the active verified Supabase session access token.
  */
 export async function featureAuthFetch(
   path: string,
   options: RequestInit = {},
 ): Promise<Response> {
-  const supabaseToken = await getCurrentAccessToken().catch(() => null)
-  const fallbackToken =
-    typeof window !== 'undefined' ? window.localStorage.getItem('loksuno_token') : null
-  const token = supabaseToken || fallbackToken || ''
+  const token = (await getCurrentAccessToken().catch(() => null)) || ''
 
   const headers = new Headers(options.headers || {})
   if (token) {

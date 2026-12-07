@@ -17,6 +17,11 @@ from fastapi import (
 )
 
 from app.core.auth import AuthenticatedCitizen
+from app.features.ai_support.attachment_intelligence import (
+    MAX_ATTACHMENT_FILES_PER_TURN,
+    MAX_ATTACHMENT_SIZE_BYTES,
+    RawAttachmentUpload,
+)
 from app.features.ai_support.dependencies import (
     get_handoff_service,
     get_optional_citizen,
@@ -50,11 +55,13 @@ from app.features.ai_support.orchestrator import CitizenSupportOrchestrator
 from app.features.ai_support.postgres_sessions import PostgresSupportSessionRepository
 from app.features.ai_support.provider import SupportLLMProvider
 from app.features.ai_support.schemas import (
+    ClientSupportContext,
     CreateSupportSessionRequest,
     GuidanceControlRequest,
     GuidanceObserveRequest,
     GuidanceObserveResponse,
     GuidanceSessionState,
+    PageContext,
     SafePageObservationPayload,
     SendSupportMessageRequest,
     SupportFeedbackRequest,
@@ -191,6 +198,93 @@ async def send_support_message(
         raise _raise_http_for_runtime_error(exc, trace_id) from exc
 
 
+def _parse_optional_json_model(raw: str | None, model_cls: type[object], field_name: str) -> object:
+    if not raw or not raw.strip():
+        return None
+    try:
+        return model_cls.model_validate_json(raw)  # type: ignore[attr-defined]
+    except Exception as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail=f"Invalid JSON payload for '{field_name}'.",
+        ) from exc
+
+
+@router.post(
+    "/sessions/{session_id}/messages/with-attachments",
+    response_model=SupportMessageResponse,
+    summary="Send a citizen support message with image or PDF attachments",
+)
+async def send_support_message_with_attachments(
+    session_id: uuid.UUID,
+    files: list[UploadFile] = File(...),
+    content: str = Form(default=""),
+    language_hint: str | None = Form(default=None),
+    page_context_json: str | None = Form(default=None),
+    page_observation_json: str | None = Form(default=None),
+    client_context_json: str | None = Form(default=None),
+    citizen: AuthenticatedCitizen | None = Depends(get_optional_citizen),
+    x_support_session_token: str | None = Header(default=None),
+    orchestrator: CitizenSupportOrchestrator = Depends(get_support_orchestrator),
+) -> SupportMessageResponse:
+    trace_id = f"tr_{uuid.uuid4().hex[:16]}"
+    if not files:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="Please attach at least one file.",
+        )
+
+    lang_clean = language_hint.strip().lower() if language_hint else None
+    resolved_lang = lang_clean if lang_clean in {"en", "hi", "mr"} else None
+    page_context = _parse_optional_json_model(page_context_json, PageContext, "page_context_json")
+    page_obs = _parse_optional_json_model(
+        page_observation_json, SafePageObservationPayload, "page_observation_json"
+    )
+    client_ctx = _parse_optional_json_model(
+        client_context_json, ClientSupportContext, "client_context_json"
+    )
+    message_text = (
+        content.strip() or "Please inspect the attached file(s) and help me accordingly."
+    )
+    try:
+        payload = SendSupportMessageRequest(
+            content=message_text[:4000],
+            language_hint=resolved_lang,  # type: ignore[arg-type]
+            page_context=page_context,  # type: ignore[arg-type]
+            page_observation=page_obs,  # type: ignore[arg-type]
+            client_context=client_ctx,  # type: ignore[arg-type]
+        )
+    except Exception as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail=f"Invalid support message payload: {exc}",
+        ) from exc
+
+    raw_uploads: list[RawAttachmentUpload] = []
+    max_cap = MAX_ATTACHMENT_FILES_PER_TURN + 3
+    max_read_cap = MAX_ATTACHMENT_SIZE_BYTES + 1024
+    for idx, upload in enumerate(files[:max_cap]):
+        data = await upload.read(max_read_cap)
+        raw_uploads.append(
+            RawAttachmentUpload(
+                filename=upload.filename or f"attachment_{idx + 1}",
+                content_type=upload.content_type,
+                data=data,
+            )
+        )
+
+    try:
+        return await orchestrator.handle_message(
+            session_id,
+            payload,
+            citizen=citizen,
+            anon_token=x_support_session_token,
+            raw_attachments=raw_uploads,
+        )
+    except SupportRuntimeError as exc:
+        raise _raise_http_for_runtime_error(exc, trace_id) from exc
+
+
 @router.delete(
     "/sessions/{session_id}",
     status_code=status.HTTP_204_NO_CONTENT,
@@ -304,6 +398,7 @@ async def submit_support_voice_turn(
     audio: UploadFile | None = File(default=None),
     confirmed_transcript: str | None = Form(default=None),
     page_observation_json: str | None = Form(default=None),
+    client_context_json: str | None = Form(default=None),
     citizen: AuthenticatedCitizen | None = Depends(get_optional_citizen),
     x_support_session_token: str | None = Header(default=None),
     sessions: SupportSessionManager = Depends(get_support_session_manager),
@@ -377,12 +472,20 @@ async def submit_support_voice_turn(
         except Exception:
             parsed_obs = None
 
+    parsed_client_ctx: ClientSupportContext | None = None
+    if client_context_json:
+        try:
+            parsed_client_ctx = ClientSupportContext.model_validate_json(client_context_json)
+        except Exception:
+            parsed_client_ctx = None
+
     msg_resp = await orchestrator.handle_message(
         session_id=session_id,
         payload=SendSupportMessageRequest(
             content=transcript_text,
             language_hint=detected_lang,
             page_observation=parsed_obs,
+            client_context=parsed_client_ctx,
         ),
         citizen=citizen,
         anon_token=x_support_session_token,
@@ -404,6 +507,8 @@ async def submit_support_voice_turn(
             dynamic_guide_action=msg_resp.dynamic_guide_action,
             guidance_state=msg_resp.guidance_state,
             grievance_draft=msg_resp.grievance_draft,
+            draft_state=msg_resp.draft_state,
+            client_action=msg_resp.client_action,
         )
 
     try:
@@ -421,6 +526,8 @@ async def submit_support_voice_turn(
             dynamic_guide_action=msg_resp.dynamic_guide_action,
             guidance_state=msg_resp.guidance_state,
             grievance_draft=msg_resp.grievance_draft,
+            draft_state=msg_resp.draft_state,
+            client_action=msg_resp.client_action,
         )
     except SupportRuntimeError as exc:
         tts_stat = (
@@ -437,6 +544,8 @@ async def submit_support_voice_turn(
             dynamic_guide_action=msg_resp.dynamic_guide_action,
             guidance_state=msg_resp.guidance_state,
             grievance_draft=msg_resp.grievance_draft,
+            draft_state=msg_resp.draft_state,
+            client_action=msg_resp.client_action,
         )
 
 

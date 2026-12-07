@@ -2,7 +2,7 @@
 
 An agentic, multilingual grievance-redressal platform designed for the current HackFusion grievance problem statement. The system is intended to support citizen intake, evidence-backed case processing, policy-controlled actions, incident grouping, proactive SLA monitoring and human oversight.
 
-> **Project status: Planning complete — Stages 0–6 approved on 25 November 2026 (DEC-033); implementation authorised from M0.** The department-specific working-day SLA, LangGraph-first orchestration, Supabase Auth provider, private photo/PDF evidence storage and deterministic non-sensitive auto-resolution rules are approved. The user-facing sign-in method remains intentionally undecided. Implementation must follow the approved M0–M8 roadmap and begin with architecture POCs; production deployment is not authorised.
+> **Project status: Core Citizen, Officer, Supervisor, and Admin platform implemented across Phases A–G.** See [Route-to-Recovery Architecture Map](architecture/route-command-effect-recovery-map.md) for active portals, FastAPI endpoints, LangGraph runtimes, migrations, and verification boundaries.
 
 ## Project principles
 
@@ -35,4 +35,4 @@ The supplied category master, grievance history and department directory are syn
 
 ## Development status
 
-The project has an approved Stage 4 architecture, Stage 5 security/testing/evaluation baseline and Stage 6 implementation roadmap. LangGraph is the sole orchestration runtime; LangChain core/integrations may be used selectively without a second agent loop. The Stage 4 POCs, exact dependency/model versions and measured performance baselines are first implementation tasks under M0. The sign-in method is not selected. Do not assume that a directory's existence means its implementation has been approved.
+All core citizen, officer, supervisor, and platform-admin portals are implemented across Phases A–G (`backend/app` FastAPI + LangGraph + PostgreSQL RLS + `frontend/src` React + Vite) alongside [`docs/architecture/route-command-effect-recovery-map.md`](architecture/route-command-effect-recovery-map.md). Local verification harnesses (`pytest` without live DB, `vitest`, `tsc`, `eslint`, `ruff`, `vite build`) pass independently of external cloud credentials; live Postgres RLS/worker suites require a dedicated disposable PostgreSQL test instance.

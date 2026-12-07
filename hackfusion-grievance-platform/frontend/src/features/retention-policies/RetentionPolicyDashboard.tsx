@@ -20,24 +20,22 @@ export const RetentionPolicyDashboard: React.FC<RetentionPolicyDashboardProps> =
   const [selectedCategory, setSelectedCategory] = useState<DataCategory>('EVIDENCE_ATTACHMENTS')
   const [simulationResult, setSimulationResult] = useState<RetentionSimulationResponse | null>(null)
   const [executionResult, setExecutionResult] = useState<RetentionExecutionResponse | null>(null)
+  const [actionError, setActionError] = useState<string | null>(null)
   const [isLoading, setIsLoading] = useState(false)
 
   const handleSimulate = async () => {
     setIsLoading(true)
     setExecutionResult(null)
+    setActionError(null)
     try {
       const { simulateRetentionRun } = await import('./api')
       const res = await simulateRetentionRun({ data_category: selectedCategory })
       setSimulationResult(res)
-    } catch {
-      setSimulationResult({
-        data_category: selectedCategory,
-        retention_days: 1095,
-        items_evaluated: 0,
-        items_eligible_for_archival: 0,
-        items_protected_by_hold: 0,
-        simulation_timestamp: new Date().toISOString(),
-      })
+    } catch (err) {
+      setSimulationResult(null)
+      setActionError(
+        err instanceof Error ? err.message : 'Unable to run retention simulation against backend.',
+      )
     } finally {
       setIsLoading(false)
     }
@@ -45,18 +43,16 @@ export const RetentionPolicyDashboard: React.FC<RetentionPolicyDashboardProps> =
 
   const handleExecute = async () => {
     setIsLoading(true)
+    setActionError(null)
     try {
       const { executeRetentionRun } = await import('./api')
       const res = await executeRetentionRun({ data_category: selectedCategory })
       setExecutionResult(res)
-    } catch {
-      setExecutionResult({
-        execution_id: '00000000-0000-0000-0000-000000000000',
-        data_category: selectedCategory,
-        items_archived: 0,
-        items_held: 0,
-        audit_storage_mode: 'migration_pending',
-      })
+    } catch (err) {
+      setExecutionResult(null)
+      setActionError(
+        err instanceof Error ? err.message : 'Retention execution failed or is unsupported for this category.',
+      )
     } finally {
       setIsLoading(false)
     }
@@ -94,6 +90,14 @@ export const RetentionPolicyDashboard: React.FC<RetentionPolicyDashboardProps> =
       </div>
 
       {/* Summary KPI Cards */}
+      {actionError && (
+        <div
+          role="alert"
+          className="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-800 dark:border-red-900 dark:bg-red-950/40 dark:text-red-200"
+        >
+          {actionError}
+        </div>
+      )}
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
         <div className="p-3 bg-[var(--ls-brand-100)] dark:bg-blue-950 rounded-lg border border-blue-100 dark:border-blue-900">
           <div className="text-[10px] text-[var(--ls-brand-800)] dark:text-blue-400 font-semibold uppercase">
@@ -178,8 +182,12 @@ export const RetentionPolicyDashboard: React.FC<RetentionPolicyDashboardProps> =
             className="text-xs p-2 border border-gray-200 dark:border-gray-700 rounded-lg bg-gray-50 dark:bg-gray-800 text-gray-800 dark:text-gray-200 font-mono"
           >
             <option value="EVIDENCE_ATTACHMENTS">EVIDENCE_ATTACHMENTS</option>
-            <option value="GRIEVANCE_CASE_DATA">GRIEVANCE_CASE_DATA</option>
-            <option value="CITIZEN_PII_PRIVATE_DETAILS">CITIZEN_PII_PRIVATE_DETAILS</option>
+            <option value="GRIEVANCE_CASE_DATA" disabled>
+              GRIEVANCE_CASE_DATA (Manual review only)
+            </option>
+            <option value="CITIZEN_PII_PRIVATE_DETAILS" disabled>
+              CITIZEN_PII_PRIVATE_DETAILS (Manual review only)
+            </option>
           </select>
 
           <button

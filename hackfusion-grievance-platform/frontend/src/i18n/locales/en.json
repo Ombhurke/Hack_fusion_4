@@ -14,6 +14,10 @@
     "retry": "Retry",
     "cancel": "Cancel",
     "close": "Close",
+    "backToDashboard": "Back to Dashboard",
+    "userLabel": "User",
+    "userMenuAria": "User menu",
+    "userOptionsAria": "User options",
     "required": "required",
     "requiredMark": "*",
     "sessionExpired": "Your session has expired. Please sign in again.",
@@ -70,7 +74,9 @@
     "newGrievance": "New Grievance",
     "myGrievances": "My Grievances",
     "profile": "Profile",
-    "signOut": "Sign Out"
+    "signOut": "Sign Out",
+    "verifyingSignIn": "Verifying sign-in",
+    "loadingDashboard": "Loading dashboard"
   },
   "auth": {
     "verifyingTitle": "Completing sign-in...",
@@ -118,7 +124,23 @@
     "roleNotice": "Account role: Citizen. Officer and supervisor access are granted separately through administrative assignment.",
     "saving": "Saving profile...",
     "saveAndContinue": "Save & Continue to Dashboard",
-    "saveChanges": "Save Changes"
+    "saveChanges": "Save Changes",
+    "optionalTag": "Optional",
+    "optionalContactSectionTitle": "Contact & Default Home Location",
+    "optionalSectionNote": "Optional contact details and saved home area are used only as a default suggestion when raising a grievance and never modify submitted complaints.",
+    "contactPhoneLabel": "Contact phone number",
+    "contactPhonePlaceholder": "e.g. 9876543210 or +919876543210",
+    "contactPhoneHint": "Profile contact only — not used for sign-in and not marked as verified.",
+    "homeTalukaLabel": "Home taluka",
+    "homeTalukaNoneOption": "Not specified (optional)",
+    "homeLocalityLabel": "Home locality / area",
+    "homeLocalityPlaceholder": "Colony, street, village, or ward",
+    "homePostalLabel": "Postal PIN code",
+    "homePostalPlaceholder": "6-digit PIN (e.g. 431601)",
+    "derivedDistrictState": "Derived scope: {region}",
+    "clearOptionalButton": "Clear optional fields",
+    "validationPhoneInvalid": "Please enter a valid 10 to 15 digit contact phone number (cannot start with 0), or leave it blank.",
+    "validationPostalInvalid": "Please enter a valid 6-digit postal PIN code (e.g. 431601), or leave it blank."
   },
   "dashboard": {
     "welcome": "Welcome, {name}",
@@ -147,6 +169,7 @@
     "validationDescriptionLength": "Complaint description must be at least 15 characters.",
     "validationTaluka": "Please select your taluka.",
     "validationLocality": "Please enter your locality or area.",
+    "validationIncidentDateFuture": "Incident date cannot be earlier than 1950 or in the future.",
     "validationConfirm": "Please confirm the selected category and derived responsible department before submitting.",
     "submitError": "Unable to submit grievance right now. Please try again.",
     "complaintTitleLabel": "Complaint title",
@@ -170,6 +193,53 @@
     "confirmRoutingPrompt": "I confirm submitting this grievance under {category} for routing to {department}.",
     "submitting": "Submitting grievance...",
     "submit": "Submit Grievance",
+    "stepsNavAriaLabel": "Grievance submission steps",
+    "step1Short": "Issue & Category",
+    "step2Short": "Incident Location",
+    "step3Short": "Details & Files",
+    "step4Short": "Review & Submit",
+    "step1Heading": "1. Describe the issue and category",
+    "step2Heading": "2. Where did this incident happen?",
+    "step2Subtitle": "Specify the incident taluka and locality. Use GPS pin placement if helpful.",
+    "useSavedHomeLocation": "Use my saved location",
+    "savedHomeHelper": "Saved home location ({summary}) is a default suggestion only — adjust below if the incident occurred elsewhere.",
+    "noSavedHomeHint": "Tip: You can save a default home taluka in your Profile for quicker reuse next time.",
+    "savedHomeAppliedAnnouncement": "Saved home location applied to incident location fields.",
+    "locationMismatchWarning": "Selected map address appears to be in {detectedTaluka}, whereas Taluka is set to {selectedTaluka}.",
+    "switchToDetectedTaluka": "Switch to {taluka}",
+    "keepSelectedTaluka": "Keep {taluka}",
+    "step3Heading": "3. Timing, reference & supporting evidence",
+    "step3Subtitle": "All fields below are optional. Adding dates, prior references, or photos can speed up verification.",
+    "incidentDateLabel": "Incident date",
+    "incidentDurationLabel": "How long has this been happening?",
+    "selectDuration": "Select duration (optional)...",
+    "durationOptions": {
+      "today_new": "Started today",
+      "days_1_7": "A few days (1–7 days)",
+      "weeks_1_4": "1–4 weeks",
+      "months_1_6": "1–6 months",
+      "months_6_plus": "More than 6 months",
+      "ongoing": "Ongoing / recurring issue",
+      "unknown": "Not sure / unknown"
+    },
+    "referenceNumberLabel": "Related application, receipt, or grievance number",
+    "referenceNumberPlaceholder": "Optional reference ID if this follows an earlier request",
+    "desiredOutcomeLabel": "What would help resolve this?",
+    "desiredOutcomePlaceholder": "Briefly mention the repair, inspection, or action needed (optional)",
+    "step4Heading": "4. Review & confirm before submitting",
+    "editIssueButton": "Edit issue",
+    "editLocationButton": "Edit location",
+    "editDetailsButton": "Edit details",
+    "reviewEvidenceLabel": "Staged attachments",
+    "reviewEvidenceCount": "{count} file(s) staged",
+    "reviewNoEvidence": "No files attached",
+    "reviewContactSummaryLabel": "Citizen account summary",
+    "partialRecoveryTitle": "Grievance saved — retry failed attachment uploads",
+    "partialRecoveryBody": "Your grievance has already been registered under tracking reference {ref}. Retry uploading the failed file(s) below without creating a duplicate complaint.",
+    "attachmentUploadedLabel": "Uploaded",
+    "retryingAttachments": "Retrying attachment uploads...",
+    "retryFailedAttachments": "Retry Failed Attachment(s)",
+    "openCreatedGrievance": "Continue to Grievance Detail",
     "agentPrefilledNotice": "All details were pre-filled by LokSuno Sahayak. Please review everything below and click Submit Grievance.",
     "locationSectionHeading": "Incident Location Pin (Optional GPS)",
     "locationSectionIntro": "Sharing the GPS point helps field staff find the exact spot faster. If GPS is unavailable or declined, your selected taluka and locality above are sufficient.",
@@ -463,6 +533,10 @@
     "currentStatus": "Current status",
     "targetSla": "Target SLA",
     "dueOn": "Due {date}",
+    "incidentDate": "Incident date",
+    "incidentDuration": "Duration / status",
+    "referenceNumber": "Related reference",
+    "desiredOutcome": "Requested resolution",
     "statusHistoryHeading": "Status history",
     "historyAriaLabel": "Grievance status timeline",
     "citizenSubmittedNote": "Grievance submitted via LokSuno citizen portal.",
@@ -765,7 +839,8 @@
     "savedLocal": "Saved locally on this device at {time} (not submitted).",
     "storageUnavailable": "Offline draft saving is unavailable in this browser session.",
     "resumedAnnouncement": "Saved local draft restored into the form. Please review and confirm routing before submitting.",
-    "discardedAnnouncement": "Saved local draft discarded."
+    "discardedAnnouncement": "Saved local draft discarded.",
+    "localOnlyAttachmentsNote": "Note: Offline drafts store text fields only; staged files remain attached only during this session until uploaded."
   },
   "fieldCapture": {
     "title": "Offline field-staff capture",
@@ -1263,6 +1338,26 @@
       "reopened": "Reopened disputes",
       "escalated": "Overdue SLA escalations",
       "all": "All supervisor review items"
+    },
+    "disputes": {
+      "eyebrow": "Citizen Dispute Adjudication",
+      "heading": "Resolution disputes & reopen queue",
+      "filterLabel": "Dispute queue filter",
+      "loadError": "Unable to load citizen resolution disputes.",
+      "decisionError": "Unable to record dispute decision.",
+      "decisionSuccess": "Dispute decision recorded for {ref}: status is now {status}.",
+      "loading": "Loading citizen disputes...",
+      "empty": "No citizen resolution disputes match the current filter.",
+      "listLabel": "Citizen resolution disputes",
+      "reviewAction": "Adjudicate dispute",
+      "decisionPanelTitle": "Dispute decision for {ref}",
+      "acceptReopenAction": "Accept & reopen grievance",
+      "rejectAction": "Reject dispute",
+      "filters": {
+        "pending": "Pending review",
+        "reviewed": "Already adjudicated",
+        "all": "All disputes"
+      }
     }
   },
   "anonymisation": {
@@ -1433,6 +1528,7 @@
   "assistant": {
     "heading": "LokSuno Assistant",
     "inputPlaceholder": "Type your issue here, or use the Standard Grievance Form...",
+    "localityPlaceholder": "e.g. Station Road, Vazirabad",
     "pendingAiTitle": "AI backend orchestration is not yet connected in this environment.",
     "draftPreviewHeading": "Structured Draft Preview",
     "emergencyHeading": "Immediate Emergency"
@@ -1485,5 +1581,11 @@
     "metricCopilotCount": "Copilot Briefs",
     "geoProblemMapHeading": "21-Day Geographic Problem Intelligence",
     "suppressedPrivacyLabel": "Suppressed for privacy (< 5 cases)"
+  },
+  "photoCrop": {
+    "dialogAria": "Crop profile photo",
+    "previewAlt": "Crop preview",
+    "heading": "Profile Photo",
+    "uploadAria": "Upload profile photo"
   }
 }

@@ -118,6 +118,7 @@ class SupportSessionManager:
             preferred_language=record.preferred_language,
             expires_at=record.expires_at,
             anonymous_session_token=raw_anon_token,
+            conversation_state=record.conversation_state,
             messages=[],
         )
 

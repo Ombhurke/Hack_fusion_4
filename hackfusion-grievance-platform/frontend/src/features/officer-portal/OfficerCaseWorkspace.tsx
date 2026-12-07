@@ -9,6 +9,9 @@ import {
 } from '../ai-case'
 import { AssignmentControlPanel } from '../assignments'
 import { fetchDepartmentStaff } from '../assignments/api'
+import { CaseApprovalsAndDelegationPanel } from '../department-ai/components/CaseApprovalsAndDelegationPanel'
+import { RelatedIncidentsReviewPanel } from '../department-ai/components/RelatedIncidentsReviewPanel'
+import { TriageRoutingReviewCard } from '../department-ai/components/TriageRoutingReviewCard'
 import { fetchOperationalTimeline } from '../event-replay/api'
 import { OperationalReplayStudio } from '../event-replay/OperationalReplayStudio'
 import type { OperationalReplayResponse } from '../event-replay/types'
@@ -31,6 +34,13 @@ export interface OfficerCaseWorkspaceProps {
   onCaseUpdated?: () => void
 }
 
+interface OfficerCaseDetailMetadata {
+  incident_date?: string | null
+  incident_duration?: string | null
+  reference_number?: string | null
+  desired_outcome?: string | null
+}
+
 type WorkspaceTab = 'operations' | 'communication' | 'privacy_evidence' | 'replay_ai'
 
 export const OfficerCaseWorkspace: React.FC<OfficerCaseWorkspaceProps> = ({
@@ -41,6 +51,7 @@ export const OfficerCaseWorkspace: React.FC<OfficerCaseWorkspaceProps> = ({
   const { t, formatDateTime } = useLocale()
   const [activeTab, setActiveTab] = useState<WorkspaceTab>('operations')
   const [staffOptions, setStaffOptions] = useState<OfficerOption[]>([])
+  const [caseDetailMeta, setCaseDetailMeta] = useState<OfficerCaseDetailMetadata | null>(null)
 
   // C8 Citizen-Department thread
   const [messagesPage, setMessagesPage] = useState<ConversationPageResponse | null>(null)
@@ -52,6 +63,7 @@ export const OfficerCaseWorkspace: React.FC<OfficerCaseWorkspaceProps> = ({
   const [audience, setAudience] = useState<DisclosureAudience>('PUBLIC')
   const [projection, setProjection] = useState<AnonymisedGrievanceProjection | null>(null)
   const [attachmentIdInput, setAttachmentIdInput] = useState('')
+  const [derivativeFile, setDerivativeFile] = useState<File | null>(null)
   const [derivativeRes, setDerivativeRes] = useState<EvidenceValidationResponse | null>(null)
   const [showRedactor, setShowRedactor] = useState(false)
 
@@ -79,6 +91,19 @@ export const OfficerCaseWorkspace: React.FC<OfficerCaseWorkspaceProps> = ({
       active = false
     }
   }, [item.department_id, item.jurisdiction_id])
+
+  useEffect(() => {
+    let active = true
+    void featureAuthFetch(`/officer/grievances/${encodeURIComponent(item.tracking_ref)}`)
+      .then(async (r) => (r.ok ? ((await r.json()) as OfficerCaseDetailMetadata) : null))
+      .then((detail) => {
+        if (active && detail) setCaseDetailMeta(detail)
+      })
+      .catch(() => undefined)
+    return () => {
+      active = false
+    }
+  }, [item.tracking_ref])
 
   useEffect(() => {
     let active = true
@@ -155,13 +180,22 @@ export const OfficerCaseWorkspace: React.FC<OfficerCaseWorkspaceProps> = ({
   }
 
   const handleValidateSampleDerivative = async () => {
-    if (!attachmentIdInput.trim()) return
+    if (!derivativeFile) return
     try {
+      const contentBase64 = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader()
+        reader.onload = () => {
+          const raw = typeof reader.result === 'string' ? reader.result : ''
+          resolve(raw.includes(',') ? raw.split(',')[1] : raw)
+        }
+        reader.onerror = () => reject(new Error('Failed to read selected file'))
+        reader.readAsDataURL(derivativeFile)
+      })
       const res = await validateAndDeriveEvidence({
-        attachment_id: attachmentIdInput.trim(),
-        filename: `${attachmentIdInput.trim()}.jpg`,
-        declared_mime_type: 'image/jpeg',
-        content_base64: 'AAAA',
+        attachment_id: attachmentIdInput.trim() || null,
+        filename: derivativeFile.name,
+        declared_mime_type: derivativeFile.type || 'image/jpeg',
+        content_base64: contentBase64,
       })
       setDerivativeRes(res)
     } catch {
@@ -190,12 +224,67 @@ export const OfficerCaseWorkspace: React.FC<OfficerCaseWorkspaceProps> = ({
               {formatDateTime(item.created_at)}
             </span>
           </div>
-          <h2 translate="no" className="notranslate mt-1.5 text-base font-bold text-[var(--ls-ink)]">
+          <h2
+            translate="no"
+            data-private-content="true"
+            className="notranslate mt-1.5 text-base font-bold text-[var(--ls-ink)]"
+          >
             {item.title}
           </h2>
-          <p translate="no" className="notranslate mt-1 text-xs text-[var(--ls-muted)]">
+          <p
+            translate="no"
+            data-private-content="true"
+            className="notranslate mt-1 text-xs text-[var(--ls-muted)]"
+          >
             {item.public_summary}
           </p>
+          {(caseDetailMeta?.incident_date ||
+            caseDetailMeta?.incident_duration ||
+            caseDetailMeta?.reference_number ||
+            caseDetailMeta?.desired_outcome) ? (
+            <dl className="mt-2.5 flex flex-wrap gap-x-4 gap-y-1.5 rounded-md border border-[var(--ls-border)] bg-[var(--ls-surface-paper)]/70 px-3 py-2 text-[11px] text-[var(--ls-ink)]">
+              {caseDetailMeta.incident_date ? (
+                <div>
+                  <dt className="inline font-semibold text-[var(--ls-muted)]">
+                    {t('grievanceDetail.incidentDate')}:{' '}
+                  </dt>
+                  <dd translate="no" className="notranslate inline font-mono">
+                    {caseDetailMeta.incident_date}
+                  </dd>
+                </div>
+              ) : null}
+              {caseDetailMeta.incident_duration ? (
+                <div>
+                  <dt className="inline font-semibold text-[var(--ls-muted)]">
+                    {t('grievanceDetail.incidentDuration')}:{' '}
+                  </dt>
+                  <dd className="inline">
+                    {t(`newGrievance.durationOptions.${caseDetailMeta.incident_duration}` as Parameters<typeof t>[0])}
+                  </dd>
+                </div>
+              ) : null}
+              {caseDetailMeta.reference_number ? (
+                <div>
+                  <dt className="inline font-semibold text-[var(--ls-muted)]">
+                    {t('grievanceDetail.referenceNumber')}:{' '}
+                  </dt>
+                  <dd translate="no" className="notranslate inline font-mono">
+                    {caseDetailMeta.reference_number}
+                  </dd>
+                </div>
+              ) : null}
+              {caseDetailMeta.desired_outcome ? (
+                <div className="w-full">
+                  <dt className="inline font-semibold text-[var(--ls-muted)]">
+                    {t('grievanceDetail.desiredOutcome')}:{' '}
+                  </dt>
+                  <dd translate="no" className="notranslate inline">
+                    {caseDetailMeta.desired_outcome}
+                  </dd>
+                </div>
+              ) : null}
+            </dl>
+          ) : null}
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
@@ -261,6 +350,14 @@ export const OfficerCaseWorkspace: React.FC<OfficerCaseWorkspaceProps> = ({
             officerOptions={staffOptions}
             onReassigned={() => onCaseUpdated?.()}
           />
+          <TriageRoutingReviewCard
+            grievanceRefOrId={item.tracking_ref}
+            onRoutingUpdated={() => onCaseUpdated?.()}
+          />
+          <CaseApprovalsAndDelegationPanel
+            grievanceRefOrId={item.tracking_ref}
+            onActionExecuted={() => onCaseUpdated?.()}
+          />
         </div>
       )}
 
@@ -324,7 +421,7 @@ export const OfficerCaseWorkspace: React.FC<OfficerCaseWorkspaceProps> = ({
               <h3 className="text-sm font-semibold text-[var(--ls-ink)]">
                 Evidence Derivatives (C2) &amp; Visual Redaction (P5)
               </h3>
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 <input
                   type="text"
                   value={attachmentIdInput}
@@ -332,10 +429,18 @@ export const OfficerCaseWorkspace: React.FC<OfficerCaseWorkspaceProps> = ({
                   placeholder="Attachment UUID..."
                   className="rounded border border-slate-300 bg-white px-2.5 py-1 text-xs"
                 />
+                <input
+                  type="file"
+                  accept="image/jpeg,image/png,image/webp"
+                  aria-label="Select image file for derivative generation"
+                  onChange={(e) => setDerivativeFile(e.target.files?.[0] ?? null)}
+                  className="text-xs text-slate-700"
+                />
                 <button
                   type="button"
+                  disabled={!derivativeFile}
                   onClick={() => void handleValidateSampleDerivative()}
-                  className="rounded bg-slate-800 px-3 py-1 text-xs font-semibold text-white"
+                  className="rounded bg-slate-800 px-3 py-1 text-xs font-semibold text-white disabled:opacity-50"
                 >
                   Generate Safe Derivatives
                 </button>
@@ -383,6 +488,12 @@ export const OfficerCaseWorkspace: React.FC<OfficerCaseWorkspaceProps> = ({
             </button>
           </div>
           <OfficerCopilotPanel brief={copilotBrief} isLoading={copilotBusy} />
+
+          <RelatedIncidentsReviewPanel
+            initialGrievanceRef={item.tracking_ref}
+            grievanceId={item.id}
+            departmentId={item.department_id}
+          />
 
           <OperationalReplayStudio timeline={replayTimeline} />
         </div>

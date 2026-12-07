@@ -13,12 +13,13 @@ from app.core.auth import AuthenticatedCitizen, get_current_citizen
 from app.core.config import Settings
 from app.features.ai_case.contracts import CaseDomainToolName, CaseEventOutcome
 from app.features.ai_case.guardrails import redact_secrets
-from app.features.ai_case.provider import CaseProviderAdapter
+from app.features.ai_case.provider import CaseProviderAdapter, CaseProviderError
 from app.features.ai_case.runtime import (
     ActorScope,
     CaseExecutionContext,
     CaseIntelligenceOrchestrator,
     RegisteredTool,
+    reset_case_orchestrator,
 )
 from app.main import create_app
 
@@ -144,7 +145,7 @@ def test_b01_memory_enforces_owner_isolation_and_secret_redaction() -> None:
     assert exc.value.status_code == 403
 
 
-def test_b01_provider_retries_and_falls_back_on_outage() -> None:
+def test_b01_provider_retries_and_raises_typed_timeout_without_fallback() -> None:
     class _FailingTransport:
         def __init__(self) -> None:
             self.calls = 0
@@ -153,18 +154,37 @@ def test_b01_provider_retries_and_falls_back_on_outage() -> None:
             self.calls += 1
             raise TimeoutError("Provider timed out")
 
-    settings = Settings(llm_provider="gemini", llm_api_key="test-key", llm_max_retries=2)
+    settings = Settings(
+        llm_provider="gemini", llm_api_key="test-key", llm_max_retries=2, _env_file=None
+    )
     transport = _FailingTransport()
     adapter = CaseProviderAdapter(settings, transport=transport)
-    res = adapter.complete_json("sys", {"q": "help"}, lambda: {"status": "fallback_ok"})
+    with pytest.raises(CaseProviderError) as exc:
+        adapter.complete_json("sys", {"q": "help"})
     assert transport.calls == 3
-    assert res.used_fallback is True
-    assert res.model_version == "deterministic-fallback-v1"
-    assert '"fallback_ok"' in res.content
+    assert exc.value.code == "PROVIDER_TIMEOUT"
+    assert exc.value.status_code == 504
+
+    unconfigured = CaseProviderAdapter(Settings(llm_provider="", llm_api_key=None, _env_file=None))
+    with pytest.raises(CaseProviderError) as uncfg_exc:
+        unconfigured.complete_json("sys", {"q": "help"})
+    assert uncfg_exc.value.code == "PROVIDER_UNCONFIGURED"
+    assert uncfg_exc.value.status_code == 503
+
+    class _MalformedTransport:
+        def complete(self, system_prompt: str, user_payload: str, timeout_seconds: float) -> str:
+            return "not-json-at-all"
+
+    malformed_adapter = CaseProviderAdapter(settings, transport=_MalformedTransport())
+    with pytest.raises(CaseProviderError) as mal_exc:
+        malformed_adapter.complete_json("sys", {"q": "help"})
+    assert mal_exc.value.code == "MALFORMED_MODEL_RESPONSE"
+    assert mal_exc.value.status_code == 502
 
 
 def test_b01_router_health_and_audit_endpoints() -> None:
-    app = create_app(Settings())
+    reset_case_orchestrator()
+    app = create_app(Settings(llm_provider="", llm_api_key=None, _env_file=None))
     citizen = AuthenticatedCitizen(user_id=uuid.uuid4(), email="cit@example.com")
     app.dependency_overrides[get_current_citizen] = lambda: citizen
     client = TestClient(app)
@@ -172,6 +192,8 @@ def test_b01_router_health_and_audit_endpoints() -> None:
     health = client.get("/api/v1/ai/case/runtime/health")
     assert health.status_code == 200
     assert health.json()["domain"] == "case_operations"
+    assert health.json()["status"] == "unconfigured"
+    assert health.json()["live_llm_configured"] is False
 
     audit = client.get("/api/v1/ai/case/runtime/audit")
     assert audit.status_code == 200

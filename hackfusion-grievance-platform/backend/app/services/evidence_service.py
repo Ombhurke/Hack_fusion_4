@@ -36,6 +36,14 @@ class StorageGateway(Protocol):
         citizen_token: str,
     ) -> None: ...
 
+    def download_object(
+        self,
+        *,
+        bucket: str,
+        object_key: str,
+        citizen_token: str,
+    ) -> bytes: ...
+
     def create_signed_url(
         self,
         *,
@@ -126,6 +134,43 @@ class SupabaseStorageGateway:
                 status_code=status.HTTP_502_BAD_GATEWAY,
                 detail="Evidence storage rejected the file upload.",
             )
+
+    def download_object(
+        self,
+        *,
+        bucket: str,
+        object_key: str,
+        citizen_token: str,
+    ) -> bytes:
+        url = f"{self._base_url}/storage/v1/object/{self._encoded_path(bucket, object_key)}"
+        try:
+            resp = httpx.get(
+                url,
+                headers=self._headers(citizen_token),
+                timeout=self._timeout,
+            )
+        except httpx.HTTPError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="Unable to download evidence file from storage.",
+            ) from exc
+
+        if resp.status_code in {401, 403}:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Access denied for evidence download.",
+            )
+        if resp.status_code == 404:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Evidence file not found in storage.",
+            )
+        if resp.status_code != 200:
+            raise HTTPException(
+                status_code=status.HTTP_502_BAD_GATEWAY,
+                detail="Failed to retrieve evidence bytes from storage.",
+            )
+        return bytes(resp.content)
 
     def create_signed_url(
         self,

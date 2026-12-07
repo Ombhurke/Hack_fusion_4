@@ -4,6 +4,8 @@
  * drafts and pre-fill every Raise Grievance input (including confirmed GPS & photos).
  */
 
+import type { IncidentDurationCode } from '../../types/citizen'
+
 export const CITIZEN_MEMORY_STORAGE_KEY = 'loksuno_sahayak_citizen_memory_v1'
 export const AGENT_PREFILL_STORAGE_KEY = 'loksuno_sahayak_prefill_v1'
 export const AGENT_DRAFT_READY_EVENT = 'loksuno:agent-draft-ready'
@@ -46,6 +48,10 @@ export interface AgentFilledGrievanceDraft {
   jurisdictionId: string
   talukaName?: string
   locality: string
+  incidentDate?: string
+  incidentDuration?: IncidentDurationCode | ''
+  referenceNumber?: string
+  desiredOutcome?: string
   confirmedRouting: boolean
   gpsLocation?: AgentGpsPayload | null
   serializedFiles?: SerializedAgentAttachment[]
@@ -149,12 +155,26 @@ function dataUrlToFile(item: SerializedAgentAttachment): File | null {
   }
 }
 
+export interface PublishPrefillResult {
+  totalRequested: number
+  stagedInMemoryCount: number
+  persistedReloadCount: number
+  failedFiles: { name: string; reason: string }[]
+}
+
 export async function publishAgentPrefillDraft(
   draft: AgentFilledGrievanceDraft,
   files: File[] = [],
-): Promise<void> {
+): Promise<PublishPrefillResult> {
   inMemoryStagedFiles = [...files]
   const serializedFiles = await serializeFilesForReload(files)
+  const serializedNames = new Set(serializedFiles.map((f) => f.name))
+  const failedFiles: { name: string; reason: string }[] = []
+  for (const file of files) {
+    if (!serializedNames.has(file.name) && typeof window === 'undefined') {
+      failedFiles.push({ name: file.name, reason: 'Could not stage file for form handoff.' })
+    }
+  }
   const payload: AgentFilledGrievanceDraft = {
     ...draft,
     serializedFiles: serializedFiles.length > 0 ? serializedFiles : undefined,
@@ -174,6 +194,12 @@ export async function publishAgentPrefillDraft(
       }
     }
     window.dispatchEvent(new CustomEvent(AGENT_DRAFT_READY_EVENT, { detail: payload }))
+  }
+  return {
+    totalRequested: files.length,
+    stagedInMemoryCount: inMemoryStagedFiles.length,
+    persistedReloadCount: serializedFiles.length,
+    failedFiles,
   }
 }
 

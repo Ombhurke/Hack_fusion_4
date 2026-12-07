@@ -2,6 +2,15 @@ import type { GrievanceLocationSubmission } from '../features/location/location-
 
 export type LanguageCode = 'en' | 'hi' | 'mr'
 
+export type IncidentDurationCode =
+  | 'today_new'
+  | 'days_1_7'
+  | 'weeks_1_4'
+  | 'months_1_6'
+  | 'months_6_plus'
+  | 'ongoing'
+  | 'unknown'
+
 export type PortalRoute =
   | 'dashboard'
   | 'new_grievance'
@@ -27,8 +36,24 @@ export interface CitizenProfile {
   preferred_language: LanguageCode
   profile_complete: boolean
   account_role: 'citizen'
+  contact_phone?: string | null
+  home_jurisdiction_id?: string | null
+  home_taluka_name?: string | null
+  home_locality?: string | null
+  home_postal_code?: string | null
+  home_district_name?: string
+  home_state_name?: string
   created_at?: string | null
   updated_at?: string | null
+}
+
+export interface UpdateCitizenProfilePayload {
+  display_name: string
+  preferred_language: LanguageCode
+  contact_phone?: string | null
+  home_jurisdiction_id?: string | null
+  home_locality?: string | null
+  home_postal_code?: string | null
 }
 
 export interface CategoryMasterItem {
@@ -59,6 +84,10 @@ export interface CreateGrievancePayload {
   jurisdiction_id: string
   locality: string
   location?: GrievanceLocationSubmission | null
+  incident_date?: string | null
+  incident_duration?: IncidentDurationCode | null
+  reference_number?: string | null
+  desired_outcome?: string | null
 }
 
 export interface GrievanceLocationDetail {
@@ -158,6 +187,10 @@ export interface GrievanceDetail {
   status_history: GrievanceStatusHistoryItem[]
   attachments?: GrievanceAttachmentItem[]
   location?: GrievanceLocationDetail | null
+  incident_date?: string | null
+  incident_duration?: IncidentDurationCode | null
+  reference_number?: string | null
+  desired_outcome?: string | null
 }
 
 export type MessageSenderType = 'CITIZEN' | 'DEPARTMENT_OFFICER' | 'SYSTEM'

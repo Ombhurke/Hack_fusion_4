@@ -17,9 +17,12 @@ from app.main import create_app
 
 
 class _FakeCursor:
-    def __init__(self, responses: list[object]) -> None:
+    def __init__(
+        self, responses: list[object], executed: list[tuple[str, object]] | None = None
+    ) -> None:
         self._responses = responses
         self._current: object = None
+        self._executed = executed if executed is not None else []
 
     def __enter__(self) -> _FakeCursor:
         return self
@@ -27,7 +30,8 @@ class _FakeCursor:
     def __exit__(self, *_args: object) -> None:
         return None
 
-    def execute(self, _sql: str, _params: object = None) -> None:
+    def execute(self, sql: str, params: object = None) -> None:
+        self._executed.append((sql, params))
         if self._responses:
             nxt = self._responses.pop(0)
             if isinstance(nxt, Exception):
@@ -46,9 +50,19 @@ class _FakeCursor:
 class _FakeConnection:
     def __init__(self, responses: list[object]) -> None:
         self._responses = list(responses)
+        self.executed: list[tuple[str, object]] = []
 
     def cursor(self) -> _FakeCursor:
-        return _FakeCursor(self._responses)
+        return _FakeCursor(self._responses, self.executed)
+
+    def execute(self, sql: str, params: object = None) -> _FakeCursor:
+        cur = self.cursor()
+        cur.execute(sql, params)
+        return cur
+
+    @contextmanager
+    def transaction(self) -> Iterator[None]:
+        yield
 
 
 def _client(actor_id: uuid.UUID) -> TestClient:
@@ -127,18 +141,22 @@ def test_o12_create_and_read_internal_notes() -> None:
     now = datetime.now(UTC)
     client = _client(actor_id)
 
+    recorded: list[_FakeConnection] = []
+
     @contextmanager
     def _write_rls(_uid: uuid.UUID, settings: Settings | None = None) -> Iterator[_FakeConnection]:
-        yield _FakeConnection(
+        conn = _FakeConnection(
             [
                 [("officer",)],
                 (gid, "LS-2026-N12"),
                 (),  # SAVEPOINT
                 (note_id, now),
-                (),  # audit_events
                 (),  # RELEASE SAVEPOINT
+                (uuid.uuid4(),),  # SELECT app.append_audit_event
             ]
         )
+        recorded.append(conn)
+        yield conn
 
     with patch("app.features.internal_notes.service.open_rls_transaction", _write_rls):
         res_post = client.post(
@@ -151,6 +169,15 @@ def test_o12_create_and_read_internal_notes() -> None:
     assert res_post.status_code == 201
     assert res_post.json()["is_internal_only"] is True
     assert res_post.json()["note_type"] == "INVESTIGATION"
+    audit_calls = [call for call in recorded[0].executed if "app.append_audit_event" in call[0]]
+    assert len(audit_calls) == 1
+    assert audit_calls[0][1][:5] == (
+        gid,
+        "officer",
+        "grievance.internal_note_added",
+        "app.grievance_internal_notes",
+        str(note_id),
+    )
 
     @contextmanager
     def _read_rls(_uid: uuid.UUID, settings: Settings | None = None) -> Iterator[_FakeConnection]:

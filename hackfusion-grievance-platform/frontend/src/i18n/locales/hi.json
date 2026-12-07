@@ -14,6 +14,10 @@
     "retry": "पुनः प्रयास करें",
     "cancel": "रद्द करें",
     "close": "बंद करें",
+    "backToDashboard": "डैशबोर्ड पर वापस जाएँ",
+    "userLabel": "उपयोगकर्ता",
+    "userMenuAria": "उपयोगकर्ता मेनू",
+    "userOptionsAria": "उपयोगकर्ता विकल्प",
     "required": "आवश्यक",
     "requiredMark": "*",
     "sessionExpired": "आपका सत्र समाप्त हो गया है। कृपया पुनः साइन इन करें।",
@@ -70,7 +74,9 @@
     "newGrievance": "नई शिकायत",
     "myGrievances": "मेरी शिकायतें",
     "profile": "प्रोफ़ाइल",
-    "signOut": "साइन आउट"
+    "signOut": "साइन आउट",
+    "verifyingSignIn": "साइन-इन सत्यापित हो रहा है",
+    "loadingDashboard": "डैशबोर्ड लोड हो रहा है"
   },
   "auth": {
     "verifyingTitle": "साइन-इन पूरा किया जा रहा है...",
@@ -118,7 +124,23 @@
     "roleNotice": "खाता भूमिका: नागरिक। अधिकारी और पर्यवेक्षक पहुँच प्रशासनिक नियुक्ति के माध्यम से अलग से दी जाती है।",
     "saving": "प्रोफ़ाइल सहेजी जा रही है...",
     "saveAndContinue": "सहेजें और डैशबोर्ड पर जाएँ",
-    "saveChanges": "परिवर्तन सहेजें"
+    "saveChanges": "परिवर्तन सहेजें",
+    "optionalTag": "वैकल्पिक",
+    "optionalContactSectionTitle": "संपर्क और डिफ़ॉल्ट गृह स्थान",
+    "optionalSectionNote": "वैकल्पिक संपर्क विवरण और सहेजा गया क्षेत्र केवल शिकायत दर्ज करते समय सुझाव के रूप में उपयोग होता है और पहले से दर्ज शिकायतों को नहीं बदलता।",
+    "contactPhoneLabel": "संपर्क फ़ोन नंबर",
+    "contactPhonePlaceholder": "उदा. 9876543210 या +919876543210",
+    "contactPhoneHint": "केवल प्रोफ़ाइल संपर्क के लिए — लॉगिन पहचान नहीं है और सत्यापित चिह्नित नहीं है।",
+    "homeTalukaLabel": "गृह तालुका",
+    "homeTalukaNoneOption": "निर्दिष्ट नहीं (वैकल्पिक)",
+    "homeLocalityLabel": "गृह मोहल्ला / क्षेत्र",
+    "homeLocalityPlaceholder": "कॉलोनी, गली, गाँव या वार्ड",
+    "homePostalLabel": "पोस्टल पिन कोड",
+    "homePostalPlaceholder": "6-अंकों का पिन (उदा. 431601)",
+    "derivedDistrictState": "निर्धारित क्षेत्र: {region}",
+    "clearOptionalButton": "वैकल्पिक फ़ील्ड साफ़ करें",
+    "validationPhoneInvalid": "कृपया वैध 10 से 15 अंकों का फ़ोन नंबर दर्ज करें (0 से शुरू न हो), या खाली छोड़ दें।",
+    "validationPostalInvalid": "कृपया वैध 6-अंकों का पिन कोड दर्ज करें (उदा. 431601), या खाली छोड़ दें।"
   },
   "dashboard": {
     "welcome": "स्वागत है, {name}",
@@ -147,6 +169,7 @@
     "validationDescriptionLength": "शिकायत का विवरण कम से कम 15 अक्षरों का होना चाहिए।",
     "validationTaluka": "कृपया अपना तालुका चुनें।",
     "validationLocality": "कृपया अपना मोहल्ला, वार्ड या क्षेत्र दर्ज करें।",
+    "validationIncidentDateFuture": "घटना की तिथि 1950 से पहले या भविष्य की नहीं हो सकती।",
     "validationConfirm": "सबमिट करने से पहले कृपया चुनी गई श्रेणी और जिम्मेदार विभाग की पुष्टि करें।",
     "submitError": "अभी शिकायत दर्ज नहीं की जा सकी। कृपया पुनः प्रयास करें।",
     "complaintTitleLabel": "शिकायत का शीर्षक",
@@ -170,6 +193,53 @@
     "confirmRoutingPrompt": "मैं पुष्टि करता/करती हूँ कि यह शिकायत {category} के अंतर्गत {department} को भेजने के लिए दर्ज की जा रही है।",
     "submitting": "शिकायत दर्ज की जा रही है...",
     "submit": "शिकायत सबमिट करें",
+    "stepsNavAriaLabel": "शिकायत दर्ज करने के चरण",
+    "step1Short": "समस्या व श्रेणी",
+    "step2Short": "घटना स्थान",
+    "step3Short": "विवरण व फ़ाइलें",
+    "step4Short": "समीक्षा व सबमिट",
+    "step1Heading": "1. समस्या और श्रेणी का विवरण दें",
+    "step2Heading": "2. यह घटना कहाँ हुई?",
+    "step2Subtitle": "घटना का तालुका और क्षेत्र चुनें। आवश्यकता हो तो GPS पिन का उपयोग करें।",
+    "useSavedHomeLocation": "मेरा सहेजा हुआ स्थान उपयोग करें",
+    "savedHomeHelper": "सहेजा गया गृह स्थान ({summary}) केवल एक डिफ़ॉल्ट सुझाव है — यदि घटना कहीं और हुई है तो नीचे बदलें।",
+    "noSavedHomeHint": "सुझाव: आप प्रोफ़ाइल में अपना डिफ़ॉल्ट तालुका सहेज सकते हैं ताकि अगली बार जल्दी भरा जा सके।",
+    "savedHomeAppliedAnnouncement": "सहेजा गया गृह स्थान घटना स्थान फ़ील्ड में भर दिया गया है।",
+    "locationMismatchWarning": "चुना गया मानचित्र पता {detectedTaluka} में प्रतीत होता है, जबकि तालुका {selectedTaluka} चुना गया है।",
+    "switchToDetectedTaluka": "{taluka} पर बदलें",
+    "keepSelectedTaluka": "{taluka} ही रखें",
+    "step3Heading": "3. समय, संदर्भ संख्या और सहायक प्रमाण",
+    "step3Subtitle": "नीचे दिए सभी फ़ील्ड वैकल्पिक हैं। तिथि, पुराना संदर्भ या फ़ोटो जोड़ने से जांच तेज़ हो सकती है।",
+    "incidentDateLabel": "घटना की तिथि",
+    "incidentDurationLabel": "यह समस्या कब से चल रही है?",
+    "selectDuration": "अवधि चुनें (वैकल्पिक)...",
+    "durationOptions": {
+      "today_new": "आज शुरू हुई",
+      "days_1_7": "कुछ दिन (1–7 दिन)",
+      "weeks_1_4": "1–4 सप्ताह",
+      "months_1_6": "1–6 महीने",
+      "months_6_plus": "6 महीने से अधिक",
+      "ongoing": "जारी / बार-बार होने वाली समस्या",
+      "unknown": "निश्चित नहीं / अज्ञात"
+    },
+    "referenceNumberLabel": "संबंधित आवेदन, रसीद या पिछली शिकायत संख्या",
+    "referenceNumberPlaceholder": "यदि यह किसी पिछले अनुरोध से जुड़ा है (वैकल्पिक)",
+    "desiredOutcomeLabel": "समाधान के लिए क्या अपेक्षित है?",
+    "desiredOutcomePlaceholder": "मरम्मत, निरीक्षण या आवश्यक कार्रवाई संक्षेप में लिखें (वैकल्पिक)",
+    "step4Heading": "4. सबमिट करने से पहले समीक्षा और पुष्टि करें",
+    "editIssueButton": "समस्या बदलें",
+    "editLocationButton": "स्थान बदलें",
+    "editDetailsButton": "विवरण बदलें",
+    "reviewEvidenceLabel": "जुड़ी हुई फ़ाइलें",
+    "reviewEvidenceCount": "{count} फ़ाइल(ें) संलग्न",
+    "reviewNoEvidence": "कोई फ़ाइल संलग्न नहीं",
+    "reviewContactSummaryLabel": "नागरिक खाता सारांश",
+    "partialRecoveryTitle": "शिकायत दर्ज हो गई — विफल फ़ाइल अपलोड पुनः प्रयास करें",
+    "partialRecoveryBody": "आपकी शिकायत संदर्भ संख्या {ref} के अंतर्गत सुरक्षित दर्ज हो चुकी है। डुप्लिकेट शिकायत बनाए बिना नीचे विफल फ़ाइलें पुनः अपलोड करें।",
+    "attachmentUploadedLabel": "अपलोड सफल",
+    "retryingAttachments": "फ़ाइलें पुनः अपलोड हो रही हैं...",
+    "retryFailedAttachments": "विफल फ़ाइलें पुनः अपलोड करें",
+    "openCreatedGrievance": "शिकायत विवरण पर जाएँ",
     "agentPrefilledNotice": "LokSuno सहायक ने सभी विवरण पहले से भर दिए हैं। कृपया नीचे दी गई जानकारी जांचें और शिकायत सबमिट करें पर क्लिक करें।",
     "locationSectionHeading": "घटना स्थान पिन (वैकल्पिक GPS)",
     "locationSectionIntro": "GPS स्थान साझा करने से संबंधित विभाग को सही जगह खोजने में मदद मिलती है। यदि GPS उपलब्ध नहीं है या आप साझा नहीं करना चाहते, तो ऊपर चुना गया तालुका और क्षेत्र पर्याप्त है।",
@@ -463,6 +533,10 @@
     "currentStatus": "वर्तमान स्थिति",
     "targetSla": "लक्ष्य समय-सीमा (SLA)",
     "dueOn": "अंतिम तिथि {date}",
+    "incidentDate": "घटना की तिथि",
+    "incidentDuration": "अवधि / स्थिति",
+    "referenceNumber": "संबंधित संदर्भ",
+    "desiredOutcome": "अपेक्षित समाधान",
     "statusHistoryHeading": "स्थिति इतिहास",
     "historyAriaLabel": "शिकायत स्थिति समयरेखा",
     "citizenSubmittedNote": "LokSuno नागरिक पोर्टल के माध्यम से शिकायत दर्ज की गई।",
@@ -765,7 +839,8 @@
     "savedLocal": "इस डिवाइस पर {time} को स्थानीय रूप से सहेजा गया (सबमिट नहीं किया गया)।",
     "storageUnavailable": "इस ब्राउज़र सत्र में ऑफ़लाइन प्रारूप सहेजना उपलब्ध नहीं है।",
     "resumedAnnouncement": "सहेजा गया स्थानीय प्रारूप फ़ॉर्म में भर दिया गया है। सबमिट करने से पहले कृपया समीक्षा करें और विभाग की पुष्टि करें।",
-    "discardedAnnouncement": "सहेजा गया स्थानीय प्रारूप हटा दिया गया।"
+    "discardedAnnouncement": "सहेजा गया स्थानीय प्रारूप हटा दिया गया।",
+    "localOnlyAttachmentsNote": "सूचना: ऑफ़लाइन प्रारूप केवल टेक्स्ट फ़ील्ड सहेजते हैं; चुनी गई फ़ाइलें केवल वर्तमान सत्र में सबमिट होने तक रहती हैं।"
   },
   "fieldCapture": {
     "title": "ऑफ़लाइन फ़ील्ड-स्टाफ़ कैप्चर",
@@ -1263,6 +1338,26 @@
       "reopened": "पुनः खोली गई शिकायतें",
       "escalated": "SLA समय-सीमा पार प्रकरण",
       "all": "सभी समीक्षा प्रकरण"
+    },
+    "disputes": {
+      "eyebrow": "नागरिक विवाद निर्णय",
+      "heading": "निराकरण विवाद और पुनः खोलने की कतार",
+      "filterLabel": "विवाद कतार दृश्य",
+      "loadError": "नागरिक निराकरण विवाद लोड करने में असमर्थ।",
+      "decisionError": "विवाद निर्णय सहेजने में असमर्थ।",
+      "decisionSuccess": "{ref} के लिए विवाद निर्णय सहेजा गया: स्थिति अब {status} है।",
+      "loading": "नागरिक विवाद लोड हो रहे हैं...",
+      "empty": "वर्तमान फ़िल्टर में कोई नागरिक विवाद नहीं है।",
+      "listLabel": "नागरिक निराकरण विवाद",
+      "reviewAction": "विवाद की समीक्षा करें",
+      "decisionPanelTitle": "{ref} के लिए विवाद निर्णय",
+      "acceptReopenAction": "स्वीकार करें और पुनः खोलें",
+      "rejectAction": "विवाद अस्वीकार करें",
+      "filters": {
+        "pending": "समीक्षा लंबित",
+        "reviewed": "निर्णय पूर्ण",
+        "all": "सभी विवाद"
+      }
     }
   },
   "anonymisation": {
@@ -1433,6 +1528,7 @@
   "assistant": {
     "heading": "लोकसुनो सहायक",
     "inputPlaceholder": "यहाँ अपनी समस्या लिखें, या मानक शिकायत फ़ॉर्म का उपयोग करें...",
+    "localityPlaceholder": "उदा. स्टेशन रोड, वज़ीराबाद",
     "pendingAiTitle": "इस परिवेश में AI बैकएंड अभी जुड़ा नहीं है।",
     "draftPreviewHeading": "संरचित ड्राफ़्ट पूर्वावलोकन",
     "emergencyHeading": "तत्काल आपातकाल"
@@ -1485,5 +1581,11 @@
     "metricCopilotCount": "कोपायलट संक्षिप्त",
     "geoProblemMapHeading": "21-दिवसीय भौगोलिक समस्या बुद्धिमत्ता",
     "suppressedPrivacyLabel": "गोपनीयता के लिए छिपाया गया (< 5 मामले)"
+  },
+  "photoCrop": {
+    "dialogAria": "प्रोफ़ाइल फ़ोटो क्रॉप करें",
+    "previewAlt": "क्रॉप पूर्वावलोकन",
+    "heading": "प्रोफ़ाइल फ़ोटो",
+    "uploadAria": "प्रोफ़ाइल फ़ोटो अपलोड करें"
   }
 }

@@ -8,8 +8,9 @@ import {
 } from './fieldCaptureTypes'
 
 export const FIELD_CAPTURE_DB_NAME = 'loksuno_field_capture_v1'
-export const FIELD_CAPTURE_DB_VERSION = 1
+export const FIELD_CAPTURE_DB_VERSION = 2
 export const FIELD_CAPTURE_STORE_NAME = 'field_capture_outbox'
+export const FIELD_CAPTURE_KEY_STORE_NAME = 'field_capture_keys'
 
 interface StoredOutboxRecord {
   idempotencyKey: string
@@ -34,6 +35,7 @@ export class FieldCaptureStorageError extends Error {
 export interface FieldCaptureStorage {
   isAvailable: () => boolean
   listItems: (actorUserId: string) => Promise<FieldCaptureDraftItem[]>
+  countUnreadableItems?: (actorUserId: string) => Promise<number>
   saveItem: (item: FieldCaptureDraftItem) => Promise<FieldCaptureDraftItem>
   deleteItem: (actorUserId: string, idempotencyKey: string) => Promise<void>
   clearActorItems: (actorUserId: string) => Promise<number>
@@ -62,6 +64,9 @@ function openOutboxDatabase(factory: IDBFactory): Promise<IDBDatabase> {
           keyPath: 'idempotencyKey',
         })
         store.createIndex('actorUserId', 'actorUserId', { unique: false })
+      }
+      if (!db.objectStoreNames.contains(FIELD_CAPTURE_KEY_STORE_NAME)) {
+        db.createObjectStore(FIELD_CAPTURE_KEY_STORE_NAME, { keyPath: 'keyId' })
       }
     }
 
@@ -125,10 +130,6 @@ export function createFieldCaptureStorage(options?: {
       : typeof window !== 'undefined' && 'indexedDB' in window
         ? window.indexedDB
         : null
-  const cryptoProvider = options?.cryptoProvider ?? createWebCryptoProvider()
-
-  const isAvailable = () => Boolean(idbFactory)
-
   const withDb = async <T>(fn: (db: IDBDatabase) => Promise<T>): Promise<T> => {
     if (!idbFactory) {
       throw new FieldCaptureStorageError('UNAVAILABLE', 'IndexedDB is unavailable in this browser.')
@@ -140,6 +141,36 @@ export function createFieldCaptureStorage(options?: {
       db.close()
     }
   }
+
+  const cryptoProvider =
+    options?.cryptoProvider ??
+    createWebCryptoProvider(
+      idbFactory
+        ? {
+            loadKey: async (keyId: string) =>
+              withDb(async (db) => {
+                if (!db.objectStoreNames.contains(FIELD_CAPTURE_KEY_STORE_NAME)) return null
+                const tx = db.transaction(FIELD_CAPTURE_KEY_STORE_NAME, 'readonly')
+                const store = tx.objectStore(FIELD_CAPTURE_KEY_STORE_NAME)
+                const entry = await runRequest<{ keyId: string; key: CryptoKey } | undefined>(
+                  store.get(keyId),
+                )
+                await awaitTx(tx)
+                return entry?.key ?? null
+              }),
+            saveKey: async (keyId: string, key: CryptoKey) =>
+              withDb(async (db) => {
+                if (!db.objectStoreNames.contains(FIELD_CAPTURE_KEY_STORE_NAME)) return
+                const tx = db.transaction(FIELD_CAPTURE_KEY_STORE_NAME, 'readwrite')
+                const store = tx.objectStore(FIELD_CAPTURE_KEY_STORE_NAME)
+                await runRequest(store.put({ keyId, key }))
+                await awaitTx(tx)
+              }),
+          }
+        : undefined,
+    )
+
+  const isAvailable = () => Boolean(idbFactory)
 
   const decodeRecord = async (
     raw: StoredOutboxRecord,
@@ -153,27 +184,49 @@ export function createFieldCaptureStorage(options?: {
       return null
     }
     if (raw.encrypted && raw.envelope) {
-      return cryptoProvider.decryptJson<FieldCaptureDraftItem>(raw.envelope)
+      return cryptoProvider.decryptJson<FieldCaptureDraftItem>(raw.envelope, expectedActorId)
     }
     return raw.plaintext ?? null
   }
 
-  const listItems = async (actorUserId: string): Promise<FieldCaptureDraftItem[]> => {
+  const listRawActorRecords = async (actorUserId: string): Promise<StoredOutboxRecord[]> => {
     if (!actorUserId) return []
-    const records = await withDb(async (db) => {
+    const all = await withDb(async (db) => {
       const tx = db.transaction(FIELD_CAPTURE_STORE_NAME, 'readonly')
       const store = tx.objectStore(FIELD_CAPTURE_STORE_NAME)
-      const all = await runRequest<StoredOutboxRecord[]>(store.getAll())
+      const rows = await runRequest<StoredOutboxRecord[]>(store.getAll())
       await awaitTx(tx)
-      return all
+      return rows
     })
+    return all.filter((rec) => rec && rec.actorUserId === actorUserId)
+  }
 
+  const listItems = async (actorUserId: string): Promise<FieldCaptureDraftItem[]> => {
+    const records = await listRawActorRecords(actorUserId)
     const decoded: FieldCaptureDraftItem[] = []
     for (const rec of records) {
-      const item = await decodeRecord(rec, actorUserId)
-      if (item) decoded.push(item)
+      try {
+        const item = await decodeRecord(rec, actorUserId)
+        if (item) decoded.push(item)
+      } catch {
+        // Isolate individual unreadable/corrupt drafts so the remaining valid queue stays accessible
+      }
     }
     return decoded.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+  }
+
+  const countUnreadableItems = async (actorUserId: string): Promise<number> => {
+    const records = await listRawActorRecords(actorUserId)
+    let corrupt = 0
+    for (const rec of records) {
+      try {
+        const item = await decodeRecord(rec, actorUserId)
+        if (!item) corrupt += 1
+      } catch {
+        corrupt += 1
+      }
+    }
+    return corrupt
   }
 
   const saveItem = async (item: FieldCaptureDraftItem): Promise<FieldCaptureDraftItem> => {
@@ -206,7 +259,7 @@ export function createFieldCaptureStorage(options?: {
       )
     }
 
-    const envelope = await cryptoProvider.encryptJson(item)
+    const envelope = await cryptoProvider.encryptJson(item, item.actorUserId)
     const record: StoredOutboxRecord = envelope
       ? {
           idempotencyKey: item.idempotencyKey,
@@ -236,28 +289,30 @@ export function createFieldCaptureStorage(options?: {
   }
 
   const deleteItem = async (actorUserId: string, idempotencyKey: string): Promise<void> => {
-    const items = await listItems(actorUserId)
-    if (!items.some((i) => i.idempotencyKey === idempotencyKey)) return
+    if (!actorUserId || !idempotencyKey) return
     await withDb(async (db) => {
       const tx = db.transaction(FIELD_CAPTURE_STORE_NAME, 'readwrite')
       const store = tx.objectStore(FIELD_CAPTURE_STORE_NAME)
-      await runRequest(store.delete(idempotencyKey))
+      const existing = await runRequest<StoredOutboxRecord | undefined>(store.get(idempotencyKey))
+      if (existing && existing.actorUserId === actorUserId) {
+        await runRequest(store.delete(idempotencyKey))
+      }
       await awaitTx(tx)
     })
   }
 
   const clearActorItems = async (actorUserId: string): Promise<number> => {
-    const items = await listItems(actorUserId)
-    if (items.length === 0) return 0
+    const records = await listRawActorRecords(actorUserId)
+    if (records.length === 0) return 0
     await withDb(async (db) => {
       const tx = db.transaction(FIELD_CAPTURE_STORE_NAME, 'readwrite')
       const store = tx.objectStore(FIELD_CAPTURE_STORE_NAME)
-      for (const item of items) {
-        store.delete(item.idempotencyKey)
+      for (const rec of records) {
+        store.delete(rec.idempotencyKey)
       }
       await awaitTx(tx)
     })
-    return items.length
+    return records.length
   }
 
   const countUnsynchronised = async (actorUserId: string): Promise<number> => {
@@ -268,6 +323,7 @@ export function createFieldCaptureStorage(options?: {
   return {
     isAvailable,
     listItems,
+    countUnreadableItems,
     saveItem,
     deleteItem,
     clearActorItems,

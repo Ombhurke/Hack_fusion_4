@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 import uuid
 from datetime import UTC, datetime
 from typing import Any
@@ -13,6 +12,12 @@ from psycopg import Connection, errors
 from app.core.auth import AuthenticatedCitizen
 from app.core.config import Settings
 from app.core.database import open_rls_transaction
+from app.features.audit.schemas import AuditEventInput
+from app.features.audit.service import (
+    AuditPersistenceError,
+    record_audit_event,
+    staff_actor_kind,
+)
 from app.features.bulk_assignment.schemas import (
     BulkAssignRequest,
     BulkExecuteItemResult,
@@ -256,6 +261,23 @@ def execute_bulk_assignment(
                             ),
                         )
 
+                    record_audit_event(
+                        conn,
+                        AuditEventInput(
+                            grievance_id=gid,
+                            actor_user_id=actor.user_id,
+                            actor_kind=staff_actor_kind(actor_role),
+                            action="grievance.bulk_assigned",
+                            target_table="app.grievances",
+                            target_id=str(gid),
+                            safe_metadata={
+                                "assigned_officer_id": str(payload.assigned_officer_id),
+                                "assignment_id": str(assignment_id),
+                                "reason": payload.assignment_reason,
+                            },
+                        ),
+                        allow_unprovisioned_fallback=False,
+                    )
                     cur.execute(f"RELEASE SAVEPOINT {sp_name}")
                     assigned_ids.append(str(gid))
                     items.append(
@@ -267,7 +289,7 @@ def execute_bulk_assignment(
                             message=f"Assigned ({next_status})",
                         )
                     )
-            except errors.InsufficientPrivilege:
+            except (errors.InsufficientPrivilege, AuditPersistenceError):
                 with conn.cursor() as cur:
                     cur.execute(f"ROLLBACK TO SAVEPOINT {sp_name}")
                 items.append(
@@ -277,36 +299,6 @@ def execute_bulk_assignment(
                         outcome="failed",
                         message="Supervisor update migration pending",
                     )
-                )
-
-        if assigned_ids:
-            with conn.cursor() as cur:
-                cur.execute(
-                    """
-                    INSERT INTO app.audit_events (
-                        actor_user_id,
-                        actor_role,
-                        action,
-                        target_table,
-                        target_id,
-                        metadata
-                    )
-                    VALUES (%s, %s, %s, %s, %s, %s::jsonb)
-                    """,
-                    (
-                        actor.user_id,
-                        actor_kind,
-                        "grievance.bulk_assigned",
-                        "app.grievances",
-                        assigned_ids[0],
-                        json.dumps(
-                            {
-                                "assigned_officer_id": str(payload.assigned_officer_id),
-                                "grievance_ids": assigned_ids,
-                                "reason": payload.assignment_reason,
-                            }
-                        ),
-                    ),
                 )
 
     assigned_count = sum(1 for item in items if item.outcome == "assigned")

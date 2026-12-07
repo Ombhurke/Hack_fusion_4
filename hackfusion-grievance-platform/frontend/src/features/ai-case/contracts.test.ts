@@ -21,7 +21,7 @@ describe('B00 Case Intelligence Frontend Contracts', () => {
       occurred_at: new Date().toISOString(),
       outcome: 'success',
       trace_id: 'trace-1',
-      model_version: 'deterministic-fallback-v1',
+      model_version: 'gemini-2.5-flash',
       latency_ms: 15,
       safe_dimensions: { language: 'en' },
     }

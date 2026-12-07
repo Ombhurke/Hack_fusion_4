@@ -17,9 +17,12 @@ from app.main import create_app
 
 
 class _FakeCursor:
-    def __init__(self, responses: list[object]) -> None:
+    def __init__(
+        self, responses: list[object], executed: list[tuple[str, object]] | None = None
+    ) -> None:
         self._responses = responses
         self._current: object = None
+        self._executed = executed if executed is not None else []
 
     def __enter__(self) -> _FakeCursor:
         return self
@@ -27,8 +30,15 @@ class _FakeCursor:
     def __exit__(self, *_args: object) -> None:
         return None
 
-    def execute(self, _sql: str, _params: object = None) -> None:
-        self._current = self._responses.pop(0) if self._responses else []
+    def execute(self, sql: str, params: object = None) -> None:
+        self._executed.append((sql, params))
+        if self._responses:
+            nxt = self._responses.pop(0)
+            if isinstance(nxt, Exception):
+                raise nxt
+            self._current = nxt
+        else:
+            self._current = []
 
     def fetchall(self) -> list[tuple[object, ...]]:
         return self._current if isinstance(self._current, list) else []
@@ -40,9 +50,19 @@ class _FakeCursor:
 class _FakeConnection:
     def __init__(self, responses: list[object]) -> None:
         self._responses = list(responses)
+        self.executed: list[tuple[str, object]] = []
 
     def cursor(self) -> _FakeCursor:
-        return _FakeCursor(self._responses)
+        return _FakeCursor(self._responses, self.executed)
+
+    def execute(self, sql: str, params: object = None) -> _FakeCursor:
+        cur = self.cursor()
+        cur.execute(sql, params)
+        return cur
+
+    @contextmanager
+    def transaction(self) -> Iterator[None]:
+        yield
 
 
 def _client(actor_id: uuid.UUID) -> TestClient:
@@ -116,17 +136,22 @@ def test_o3_valid_transition_version_conflict_and_invalid_edge() -> None:
     now = datetime.now(UTC)
     client = _client(actor_id)
 
+    audit_id = uuid.uuid4()
+    recorded: list[_FakeConnection] = []
+
     @contextmanager
     def _ok_rls(_uid: uuid.UUID, settings: Settings | None = None) -> Iterator[_FakeConnection]:
-        yield _FakeConnection(
+        conn = _FakeConnection(
             [
                 [("officer",)],
                 (gid, "LS-2026-O302", "ASSIGNED", 1, True, None, None),
                 (2, now),
                 (hist_id,),
-                (),
+                (audit_id,),
             ]
         )
+        recorded.append(conn)
+        yield conn
 
     with patch("app.features.status_transitions.service.open_rls_transaction", _ok_rls):
         res_ok = client.post(
@@ -140,6 +165,15 @@ def test_o3_valid_transition_version_conflict_and_invalid_edge() -> None:
     assert res_ok.status_code == 200
     assert res_ok.json()["to_status"] == "IN_PROGRESS"
     assert res_ok.json()["status_history_id"] == str(hist_id)
+    audit_calls = [call for call in recorded[0].executed if "app.append_audit_event" in call[0]]
+    assert len(audit_calls) == 1
+    assert audit_calls[0][1][:5] == (
+        gid,
+        "officer",
+        "grievance.status_transition",
+        "app.grievances",
+        str(gid),
+    )
 
     @contextmanager
     def _conflict_rls(
@@ -184,7 +218,7 @@ def test_o3_canonical_transition_adapter_reopens_from_dispute() -> None:
             (gid, "LS-2026-C901", "RESOLVED", 4, False, now, None),
             (5, now),
             (hist_id,),
-            (),
+            (uuid.uuid4(),),
         ]
     )
 

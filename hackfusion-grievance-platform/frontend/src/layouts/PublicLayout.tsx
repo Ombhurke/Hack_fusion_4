@@ -1,4 +1,5 @@
 import React, { useState } from 'react'
+import { AccessibilityDialog } from '../components/AccessibilityDialog'
 import { EmergencyCallButton } from '../components/EmergencyCallButton'
 import { LanguageSelector } from '../components/LanguageSelector'
 import { LokSunoLogo } from '../components/LokSunoLogo'
@@ -56,6 +57,7 @@ export const PublicLayout: React.FC<PublicLayoutProps> = ({
                 <EmergencyCallButton size="sm" variant="outline" />
               </div>
               <LanguageSelector compact />
+              <AccessibilityDialog />
               {showAuthActions && (
                 <div className="hidden items-center gap-2 sm:flex border-l border-[var(--ls-border)] pl-3">
                   <a

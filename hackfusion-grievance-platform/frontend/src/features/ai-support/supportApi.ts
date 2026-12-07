@@ -1,5 +1,6 @@
 import type { SafePageObservation } from './pageObserver'
 import type {
+  ClientSupportContext,
   DynamicGuideAction,
   GuidanceSessionState,
   HandoffTicketResponse,
@@ -122,6 +123,7 @@ export async function sendSupportMessage(
   authToken?: string | null,
   anonToken?: string | null,
   pageObservation?: SafePageObservation | null,
+  clientContext?: ClientSupportContext | null,
 ): Promise<SupportMessageResponse> {
   const res = await fetchWithLatencyTolerance(
     `${API_BASE}/api/v1/ai/support/sessions/${sessionId}/messages`,
@@ -133,9 +135,47 @@ export async function sendSupportMessage(
         language_hint: languageHint,
         page_context: pageContext,
         ...(pageObservation ? { page_observation: pageObservation } : {}),
+        ...(clientContext ? { client_context: clientContext } : {}),
       }),
     },
     45000,
+  )
+  return parseJsonOrThrow<SupportMessageResponse>(res)
+}
+
+export async function sendSupportMessageWithAttachments(
+  sessionId: string,
+  content: string,
+  files: File[],
+  languageHint: SupportedLocale,
+  pageContext: PageContext,
+  authToken?: string | null,
+  anonToken?: string | null,
+  pageObservation?: SafePageObservation | null,
+  clientContext?: ClientSupportContext | null,
+): Promise<SupportMessageResponse> {
+  const form = new FormData()
+  form.append('content', content)
+  form.append('language_hint', languageHint)
+  form.append('page_context_json', JSON.stringify(pageContext))
+  if (pageObservation) {
+    form.append('page_observation_json', JSON.stringify(pageObservation))
+  }
+  if (clientContext) {
+    form.append('client_context_json', JSON.stringify(clientContext))
+  }
+  for (const file of files) {
+    form.append('files', file)
+  }
+
+  const res = await fetchWithLatencyTolerance(
+    `${API_BASE}/api/v1/ai/support/sessions/${sessionId}/messages/with-attachments`,
+    {
+      method: 'POST',
+      headers: buildHeaders(authToken, anonToken, false),
+      body: form,
+    },
+    60000,
   )
   return parseJsonOrThrow<SupportMessageResponse>(res)
 }
@@ -242,6 +282,7 @@ export async function sendVoiceTurn(
     audioBlob?: Blob
     confirmedTranscript?: string
     pageObservation?: SafePageObservation | null
+    clientContext?: ClientSupportContext | null
   },
   authToken?: string | null,
   anonToken?: string | null,
@@ -256,6 +297,9 @@ export async function sendVoiceTurn(
   }
   if (options.pageObservation) {
     form.append('page_observation_json', JSON.stringify(options.pageObservation))
+  }
+  if (options.clientContext) {
+    form.append('client_context_json', JSON.stringify(options.clientContext))
   }
   const res = await fetchWithLatencyTolerance(
     `${API_BASE}/api/v1/ai/support/sessions/${sessionId}/voice/turn`,

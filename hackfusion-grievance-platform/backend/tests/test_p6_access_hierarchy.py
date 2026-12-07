@@ -119,9 +119,16 @@ def test_p6_admin_can_provision_staff() -> None:
     admin_id = uuid.uuid4()
     target_id = uuid.uuid4()
     dept_id = uuid.uuid4()
+    jur_id = uuid.uuid4()
+    assignment_id = uuid.uuid4()
     client = _make_client(admin_id)
+    executed_sql: list[tuple[str, object]] = []
 
     class _FakeCursor:
+        def __init__(self, row=None, rows=None) -> None:
+            self._row = row
+            self._rows = rows or []
+
         def __enter__(self) -> _FakeCursor:
             return self
 
@@ -129,26 +136,60 @@ def test_p6_admin_can_provision_staff() -> None:
             return None
 
         def execute(self, sql: str, params: object = None) -> None:
-            return None
+            executed_sql.append((" ".join(sql.split()), params))
+            if "FROM app.staff_assignments" in sql:
+                self._rows = [("admin",)]
+            elif "FROM app.platform_admins" in sql:
+                self._row = (True,)
+            elif "app.admin_provision_staff_role" in sql:
+                self._row = (assignment_id,)
+            else:
+                self._row = None
 
         def fetchall(self) -> list[tuple[object, ...]]:
-            return [("admin",)]
+            return self._rows
+
+        def fetchone(self):
+            return self._row
 
     class _FakeConn:
         def cursor(self) -> _FakeCursor:
             return _FakeCursor()
+
+        def execute(self, sql: str, params: object = None) -> _FakeCursor:
+            cur = _FakeCursor()
+            cur.execute(sql, params)
+            return cur
+
+        @contextmanager
+        def transaction(self) -> Iterator[None]:
+            yield
 
     @contextmanager
     def _fake_rls(_uid: uuid.UUID, settings: Settings | None = None) -> Iterator[_FakeConn]:
         yield _FakeConn()
 
     with patch("app.features.access_hierarchy.service.open_rls_transaction", _fake_rls):
+        # Missing jurisdiction_id for officer role must fail 422 before hitting DB trigger
+        bad_res = client.post(
+            "/api/v1/access/provision-staff",
+            json={
+                "target_user_id": str(target_id),
+                "assigned_role": "officer",
+                "department_id": str(dept_id),
+                "action": "ASSIGN",
+                "reason": "Missing jurisdiction should be rejected",
+            },
+        )
+        assert bad_res.status_code == 422
+
         res = client.post(
             "/api/v1/access/provision-staff",
             json={
                 "target_user_id": str(target_id),
                 "assigned_role": "officer",
                 "department_id": str(dept_id),
+                "jurisdiction_id": str(jur_id),
                 "action": "ASSIGN",
                 "reason": "Assigning new field officer to water works",
             },
@@ -157,6 +198,36 @@ def test_p6_admin_can_provision_staff() -> None:
     data = res.json()
     assert data["target_user_id"] == str(target_id)
     assert data["new_role"] == "officer"
+    rpc_calls = [c for c in executed_sql if "app.admin_provision_staff_role" in c[0]]
+    assert len(rpc_calls) == 1
+    assert rpc_calls[0][1] == (target_id, dept_id, jur_id, "officer", "ASSIGN")
+
+    # Scoped REVOKE requires department_id so unrelated multi-dept roles are never wiped
+    revoke_no_dept = client.post(
+        "/api/v1/access/provision-staff",
+        json={
+            "target_user_id": str(target_id),
+            "assigned_role": "officer",
+            "action": "REVOKE",
+            "reason": "Revoke without department scope",
+        },
+    )
+    assert revoke_no_dept.status_code == 422
+
+    with patch("app.features.access_hierarchy.service.open_rls_transaction", _fake_rls):
+        revoke_ok = client.post(
+            "/api/v1/access/provision-staff",
+            json={
+                "target_user_id": str(target_id),
+                "assigned_role": "officer",
+                "department_id": str(dept_id),
+                "jurisdiction_id": str(jur_id),
+                "action": "REVOKE",
+                "reason": "Transfer out of Nanded water division",
+            },
+        )
+    assert revoke_ok.status_code == 200
+    assert revoke_ok.json()["new_role"] == "citizen"
 
 
 def test_p6_non_admin_provisioning_raises_403() -> None:
@@ -165,6 +236,10 @@ def test_p6_non_admin_provisioning_raises_403() -> None:
     client = _make_client(officer_id)
 
     class _FakeCursor:
+        def __init__(self, row=None, rows=None) -> None:
+            self._row = row
+            self._rows = rows or []
+
         def __enter__(self) -> _FakeCursor:
             return self
 
@@ -172,10 +247,16 @@ def test_p6_non_admin_provisioning_raises_403() -> None:
             return None
 
         def execute(self, sql: str, params: object = None) -> None:
-            return None
+            if "FROM app.platform_admins" in sql:
+                self._row = (False,)
+            elif "FROM app.staff_assignments" in sql:
+                self._rows = [("officer",)]
 
         def fetchall(self) -> list[tuple[object, ...]]:
-            return [("officer",)]
+            return self._rows
+
+        def fetchone(self):
+            return self._row
 
     class _FakeConn:
         def cursor(self) -> _FakeCursor:
@@ -191,6 +272,7 @@ def test_p6_non_admin_provisioning_raises_403() -> None:
             json={
                 "target_user_id": str(target_id),
                 "assigned_role": "supervisor",
+                "department_id": str(uuid.uuid4()),
                 "action": "PROMOTE",
                 "reason": "Attempted privilege escalation",
             },

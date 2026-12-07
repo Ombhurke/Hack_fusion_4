@@ -27,6 +27,46 @@ const GOOGLE_SCRIPT_URL =
 
 let loadPromise: Promise<boolean> | null = null
 let initialized = false
+let privateDomObserver: MutationObserver | null = null
+
+const PRIVATE_NODE_SELECTOR =
+  'input, textarea, select, pre, code, [role="textbox"], [data-private-content="true"], [data-sensitive="true"], .ls-private-content'
+
+export function protectPrivateContentRegions(root?: ParentNode): void {
+  if (typeof document === 'undefined') return
+  const scope = root ?? document
+  scope.querySelectorAll(PRIVATE_NODE_SELECTOR).forEach((el) => {
+    el.classList.add('notranslate')
+    el.setAttribute('translate', 'no')
+  })
+}
+
+function startPrivateContentObserver(): void {
+  if (typeof document === 'undefined' || typeof MutationObserver === 'undefined') return
+  protectPrivateContentRegions()
+  if (privateDomObserver || !document.body) return
+  privateDomObserver = new MutationObserver((mutations) => {
+    for (const m of mutations) {
+      for (const node of m.addedNodes) {
+        if (node instanceof Element) {
+          if (node.matches(PRIVATE_NODE_SELECTOR)) {
+            node.classList.add('notranslate')
+            node.setAttribute('translate', 'no')
+          }
+          protectPrivateContentRegions(node)
+        }
+      }
+    }
+  })
+  privateDomObserver.observe(document.body, { childList: true, subtree: true })
+}
+
+function stopPrivateContentObserver(): void {
+  if (privateDomObserver) {
+    privateDomObserver.disconnect()
+    privateDomObserver = null
+  }
+}
 
 function ensureHiddenMount(): HTMLElement | null {
   if (typeof document === 'undefined' || !document.body) return null
@@ -140,6 +180,7 @@ export function loadGoogleWebsiteTranslator(): Promise<boolean> {
   if (typeof window === 'undefined' || typeof document === 'undefined') {
     return Promise.resolve(false)
   }
+  startPrivateContentObserver()
   if (initTranslateElement()) {
     return Promise.resolve(true)
   }
@@ -150,13 +191,22 @@ export function loadGoogleWebsiteTranslator(): Promise<boolean> {
   loadPromise = new Promise<boolean>((resolve) => {
     ensureHiddenMount()
 
-    const timeoutId = window.setTimeout(() => {
+    const cleanupOnFailure = () => {
+      loadPromise = null
+      const stale = document.getElementById(SCRIPT_ID)
+      stale?.remove()
       resolve(false)
-    }, 5000)
+    }
+
+    const timeoutId = window.setTimeout(cleanupOnFailure, 5000)
 
     window.__loksunoGoogleTranslateInit = () => {
       window.clearTimeout(timeoutId)
-      resolve(initTranslateElement())
+      const ok = initTranslateElement()
+      if (!ok) {
+        loadPromise = null
+      }
+      resolve(ok)
     }
 
     const existingScript = document.getElementById(SCRIPT_ID)
@@ -169,7 +219,7 @@ export function loadGoogleWebsiteTranslator(): Promise<boolean> {
     script.defer = true
     script.onerror = () => {
       window.clearTimeout(timeoutId)
-      resolve(false)
+      cleanupOnFailure()
     }
     document.head.appendChild(script)
   })
@@ -199,6 +249,7 @@ export async function activateGoogleIndianTranslation(langCode: string): Promise
  * control, and stripping orphaned Google DOM wrappers/classes.
  */
 export function clearGoogleTranslation(): void {
+  stopPrivateContentObserver()
   expireGoogTransCookies()
   tryTriggerGoogleBannerRestore()
 
@@ -218,6 +269,7 @@ export function clearGoogleTranslation(): void {
 }
 
 export function resetGoogleTranslateStateForTests(): void {
+  stopPrivateContentObserver()
   loadPromise = null
   initialized = false
 }
