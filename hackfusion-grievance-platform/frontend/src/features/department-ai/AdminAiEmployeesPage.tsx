@@ -702,6 +702,18 @@ export function AdminAiEmployeesPage() {
                       >
                         {isSaving ? 'Saving…' : 'Save Draft'}
                       </button>
+                      {activeSection !== 'preview' ? (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setActiveSection('preview')
+                            void handleValidatePreview()
+                          }}
+                          className="rounded-lg border border-[#8b1e24] bg-[#8b1e24] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#73181d]"
+                        >
+                          Go to Publish →
+                        </button>
+                      ) : null}
                     </div>
                   </div>
 

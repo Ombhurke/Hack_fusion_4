@@ -263,14 +263,17 @@ class _OperationsLifecycleMixin:
             is_admin, scoped_depts = self._resolve_staff_scope(conn, actor_user_id, None)
             run_row = conn.execute(
                 """
-                SELECT r.id, r.run_kind, r.department_id, d.department_name, r.grievance_id,
+                SELECT r.id, r.run_kind, r.department_id, d.department_name,
+                       COALESCE(wi.grievance_id, th.grievance_id) AS grievance_id,
                        g.tracking_ref, r.status, r.published_revision_id,
                        r.published_revision_number,
                        r.steps_used, r.tool_calls_used, r.workflow_run_id, r.work_item_id,
                        r.started_at, r.created_at
                 FROM app.department_ai_runs r
                 JOIN app.departments d ON d.id = r.department_id
-                LEFT JOIN app.grievances g ON g.id = r.grievance_id
+                LEFT JOIN app.department_ai_work_items wi ON wi.id = r.work_item_id
+                LEFT JOIN app.department_ai_threads th ON th.id = r.thread_id
+                LEFT JOIN app.grievances g ON g.id = COALESCE(wi.grievance_id, th.grievance_id)
                 WHERE r.id = %s
                 FOR UPDATE OF r
                 """,
@@ -360,6 +363,13 @@ class _OperationsLifecycleMixin:
     ) -> WorkflowJobView:
         with self._open_rls(actor_user_id, self._settings) as conn:
             is_admin, scoped_depts = self._resolve_staff_scope(conn, actor_user_id, None)
+
+        allowed_retry_statuses = (
+            ("PENDING", "FAILED", "LEASED", "CANCELLED", "DEAD_LETTER")
+            if force
+            else ("PENDING", "FAILED", "LEASED", "CANCELLED")
+        )
+        with self._open_svc(self._settings, actor_user_id=actor_user_id) as conn:
             j_row = conn.execute(
                 """
                 SELECT j.id, j.job_type, j.grievance_id, g.tracking_ref, g.department_id,
@@ -386,12 +396,6 @@ class _OperationsLifecycleMixin:
                     detail="Dead-letter job requires explicit force=true retry override.",
                 )
 
-        allowed_retry_statuses = (
-            ("PENDING", "FAILED", "LEASED", "CANCELLED", "DEAD_LETTER")
-            if force
-            else ("PENDING", "FAILED", "LEASED", "CANCELLED")
-        )
-        with self._open_svc(self._settings, actor_user_id=actor_user_id) as conn:
             upd = conn.execute(
                 """
                 UPDATE app.workflow_jobs
@@ -445,6 +449,8 @@ class _OperationsLifecycleMixin:
     ) -> WorkflowJobView:
         with self._open_rls(actor_user_id, self._settings) as conn:
             is_admin, scoped_depts = self._resolve_staff_scope(conn, actor_user_id, None)
+
+        with self._open_svc(self._settings, actor_user_id=actor_user_id) as conn:
             j_row = conn.execute(
                 """
                 SELECT j.id, j.job_type, j.grievance_id, g.tracking_ref, g.department_id,
@@ -461,7 +467,6 @@ class _OperationsLifecycleMixin:
             if not is_admin and j_row[4] not in scoped_depts:
                 raise HTTPException(status_code=403, detail="Unauthorized workflow job scope.")
 
-        with self._open_svc(self._settings, actor_user_id=actor_user_id) as conn:
             upd = conn.execute(
                 """
                 UPDATE app.workflow_jobs
@@ -563,84 +568,22 @@ class _OperationsLifecycleMixin:
                     )
                 )
 
-            job_where = (
-                "" if (is_admin and not scoped_depts) else "AND g.department_id = ANY(%s::uuid[])"
-            )
-            q_row = conn.execute(
-                f"""
-                SELECT
-                    count(*) FILTER (WHERE j.status = 'PENDING'),
-                    count(*) FILTER (WHERE j.status = 'LEASED'),
-                    count(*) FILTER (WHERE j.status = 'LEASED' AND j.lease_until < now()),
-                    count(*) FILTER (WHERE j.status = 'FAILED'),
-                    count(*) FILTER (WHERE j.status = 'DEAD_LETTER'),
-                    count(*) FILTER (WHERE j.status = 'COMPLETED')
-                FROM app.workflow_jobs j
-                LEFT JOIN app.grievances g ON g.id = j.grievance_id
-                WHERE TRUE {job_where}
-                """,
-                dept_param,
-            ).fetchone()
-            assert q_row is not None
-            stale_leased, failed_j, dlq_j = int(q_row[2]), int(q_row[3]), int(q_row[4])
-            queue_health = QueueHealthSummary(
-                pending_jobs=int(q_row[0]),
-                leased_jobs=int(q_row[1]),
-                stale_leased_jobs=stale_leased,
-                failed_jobs=failed_j,
-                dead_letter_jobs=dlq_j,
-                completed_jobs=int(q_row[5]),
-                status="degraded" if (dlq_j > 0 or failed_j > 0 or stale_leased > 0) else "healthy",
-            )
-
-            bad_jobs_rows = conn.execute(
-                f"""
-                SELECT j.id, j.job_type, j.grievance_id, g.tracking_ref, g.department_id,
-                       d.department_name, j.status, j.attempt_count, j.last_error_code,
-                       j.lease_until, (j.status = 'LEASED' AND j.lease_until < now()) AS is_stale,
-                       j.updated_at
-                FROM app.workflow_jobs j
-                LEFT JOIN app.grievances g ON g.id = j.grievance_id
-                LEFT JOIN app.departments d ON d.id = g.department_id
-                WHERE j.status IN ('FAILED', 'DEAD_LETTER')
-                   OR (j.status = 'LEASED' AND j.lease_until < now())
-                  {job_where}
-                ORDER BY j.updated_at DESC
-                LIMIT 25
-                """,
-                dept_param,
-            ).fetchall()
-            bad_jobs = [
-                WorkflowJobView(
-                    id=r[0],
-                    job_type=r[1],
-                    grievance_id=r[2],
-                    tracking_ref=r[3],
-                    department_id=r[4],
-                    department_name=r[5],
-                    status=r[6],
-                    attempt_count=int(r[7]),
-                    last_error_code=r[8],
-                    lease_until=r[9],
-                    is_stale_lease=bool(r[10]),
-                    updated_at=r[11],
-                )
-                for r in bad_jobs_rows
-            ]
-
             run_where = (
                 "" if (is_admin and not scoped_depts) else "AND r.department_id = ANY(%s::uuid[])"
             )
             active_run_rows = conn.execute(
                 f"""
-                SELECT r.id, r.run_kind, r.department_id, d.department_name, r.grievance_id,
+                SELECT r.id, r.run_kind, r.department_id, d.department_name,
+                       COALESCE(wi.grievance_id, th.grievance_id) AS grievance_id,
                        g.tracking_ref, r.status, r.published_revision_id,
                        r.published_revision_number,
                        r.steps_used, r.tool_calls_used, r.error_code, r.error_detail,
                        r.started_at, r.created_at
                 FROM app.department_ai_runs r
                 JOIN app.departments d ON d.id = r.department_id
-                LEFT JOIN app.grievances g ON g.id = r.grievance_id
+                LEFT JOIN app.department_ai_work_items wi ON wi.id = r.work_item_id
+                LEFT JOIN app.department_ai_threads th ON th.id = r.thread_id
+                LEFT JOIN app.grievances g ON g.id = COALESCE(wi.grievance_id, th.grievance_id)
                 WHERE r.status IN ('queued', 'running', 'waiting_for_input', 'interrupted',
                     'failed')
                   {run_where}
@@ -750,15 +693,98 @@ class _OperationsLifecycleMixin:
                 dept_param,
             ).fetchone()
 
-            audit_rows = conn.execute(
-                """
-                SELECT id, actor_kind, action, target_table, target_id, outcome, metadata,
-                    created_at
-                FROM app.audit_events
-                ORDER BY created_at DESC
-                LIMIT 20
-                """
+        job_where = (
+            "" if (is_admin and not scoped_depts) else "AND g.department_id = ANY(%s::uuid[])"
+        )
+        with self._open_svc(self._settings, actor_user_id=actor_user_id) as svc_conn:
+            q_row = svc_conn.execute(
+                f"""
+                SELECT
+                    count(*) FILTER (WHERE j.status = 'PENDING'),
+                    count(*) FILTER (WHERE j.status = 'LEASED'),
+                    count(*) FILTER (WHERE j.status = 'LEASED' AND j.lease_until < now()),
+                    count(*) FILTER (WHERE j.status = 'FAILED'),
+                    count(*) FILTER (WHERE j.status = 'DEAD_LETTER'),
+                    count(*) FILTER (WHERE j.status = 'COMPLETED')
+                FROM app.workflow_jobs j
+                LEFT JOIN app.grievances g ON g.id = j.grievance_id
+                WHERE TRUE {job_where}
+                """,
+                dept_param,
+            ).fetchone()
+            assert q_row is not None
+            stale_leased, failed_j, dlq_j = int(q_row[2]), int(q_row[3]), int(q_row[4])
+            queue_health = QueueHealthSummary(
+                pending_jobs=int(q_row[0]),
+                leased_jobs=int(q_row[1]),
+                stale_leased_jobs=stale_leased,
+                failed_jobs=failed_j,
+                dead_letter_jobs=dlq_j,
+                completed_jobs=int(q_row[5]),
+                status="degraded" if (dlq_j > 0 or failed_j > 0 or stale_leased > 0) else "healthy",
+            )
+
+            bad_jobs_rows = svc_conn.execute(
+                f"""
+                SELECT j.id, j.job_type, j.grievance_id, g.tracking_ref, g.department_id,
+                       d.department_name, j.status, j.attempt_count, j.last_error_code,
+                       j.lease_until, (j.status = 'LEASED' AND j.lease_until < now()) AS is_stale,
+                       j.updated_at
+                FROM app.workflow_jobs j
+                LEFT JOIN app.grievances g ON g.id = j.grievance_id
+                LEFT JOIN app.departments d ON d.id = g.department_id
+                WHERE (
+                    j.status IN ('FAILED', 'DEAD_LETTER')
+                    OR (j.status = 'LEASED' AND j.lease_until < now())
+                )
+                  {job_where}
+                ORDER BY j.updated_at DESC
+                LIMIT 25
+                """,
+                dept_param,
             ).fetchall()
+            bad_jobs = [
+                WorkflowJobView(
+                    id=r[0],
+                    job_type=r[1],
+                    grievance_id=r[2],
+                    tracking_ref=r[3],
+                    department_id=r[4],
+                    department_name=r[5],
+                    status=r[6],
+                    attempt_count=int(r[7]),
+                    last_error_code=r[8],
+                    lease_until=r[9],
+                    is_stale_lease=bool(r[10]),
+                    updated_at=r[11],
+                )
+                for r in bad_jobs_rows
+            ]
+
+            audit_rows = (
+                svc_conn.execute(
+                    """
+                    SELECT ae.id, ae.actor_kind, ae.action, ae.target_table, ae.target_id,
+                           ae.outcome, ae.safe_metadata, ae.occurred_at
+                    FROM app.audit_events ae
+                    ORDER BY ae.occurred_at DESC
+                    LIMIT 20
+                    """
+                ).fetchall()
+                if (is_admin and not scoped_depts)
+                else svc_conn.execute(
+                    """
+                    SELECT ae.id, ae.actor_kind, ae.action, ae.target_table, ae.target_id,
+                           ae.outcome, ae.safe_metadata, ae.occurred_at
+                    FROM app.audit_events ae
+                    LEFT JOIN app.grievances g ON g.id = ae.grievance_id
+                    WHERE (g.department_id = ANY(%s::uuid[]) OR ae.actor_user_id = %s::uuid)
+                    ORDER BY ae.occurred_at DESC
+                    LIMIT 20
+                    """,
+                    ([str(d) for d in scoped_depts], str(actor_user_id)),
+                ).fetchall()
+            )
             audits = [
                 RecentAuditItem(
                     id=a[0],
@@ -773,15 +799,15 @@ class _OperationsLifecycleMixin:
                 for a in audit_rows
             ]
 
-            return OperationsDashboardResponse(
-                scope="platform_admin" if is_admin else "department_staff",
-                providers=_compute_provider_health(self._settings),
-                queue_health=queue_health,
-                knowledge_health=k_health,
-                connector_health=conn_health,
-                employees=employees,
-                failed_or_dead_letter_jobs=bad_jobs,
-                active_or_blocked_runs=active_runs,
-                pending_approvals_count=int(ap_cnt[0] or 0) if ap_cnt else 0,
-                recent_audit_events=audits,
-            )
+        return OperationsDashboardResponse(
+            scope="platform_admin" if is_admin else "department_staff",
+            providers=_compute_provider_health(self._settings),
+            queue_health=queue_health,
+            knowledge_health=k_health,
+            connector_health=conn_health,
+            employees=employees,
+            failed_or_dead_letter_jobs=bad_jobs,
+            active_or_blocked_runs=active_runs,
+            pending_approvals_count=int(ap_cnt[0] or 0) if ap_cnt else 0,
+            recent_audit_events=audits,
+        )
