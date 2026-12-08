@@ -110,7 +110,7 @@ def list_admin_users(
     actor: AuthenticatedCitizen,
     settings: Settings,
     *,
-    user_type: Literal["all", "citizen", "officer"] = "all",
+    user_type: Literal["all", "citizen", "officer", "admin"] = "all",
     officer_status: Literal["all", "active", "inactive"] = "all",
     department_id: UUID | None = None,
     jurisdiction_id: UUID | None = None,
@@ -147,7 +147,7 @@ def list_admin_users(
             user_id=r[0],
             display_name=str(r[1]),
             email=str(r[2]),
-            user_type=r[3],
+            user_type="Admin" if (r[0] == actor.user_id and r[3] == "Citizen") else r[3],
             department_id=r[4],
             department_name=r[5],
             jurisdiction_id=r[6],
@@ -158,6 +158,10 @@ def list_admin_users(
         )
         for r in rows
     ]
+    if user_type == "citizen":
+        items = [item for item in items if item.user_type == "Citizen"]
+    elif user_type == "admin":
+        items = [item for item in items if item.user_type == "Admin"]
     return AdminUserListResponse(items=items, total=total, limit=limit, offset=offset)
 
 

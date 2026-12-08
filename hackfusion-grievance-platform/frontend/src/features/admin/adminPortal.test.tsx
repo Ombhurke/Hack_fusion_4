@@ -2,12 +2,21 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { AdminDashboardPage } from './AdminDashboardPage'
 import { AdminLoginPage } from './AdminLoginPage'
+import { CitizenLoginPage } from '../public/AuthPages'
 import * as adminApi from '../../services/adminApi'
 import * as authService from '../../services/authService'
+import * as loksunoApi from '../../services/loksunoApi'
 import { LokSunoApiError } from '../../services/loksunoApi'
 
 vi.mock('../../services/adminApi')
 vi.mock('../../services/authService')
+vi.mock('../../services/loksunoApi', async (importOriginal) => {
+  const mod = await importOriginal<typeof import('../../services/loksunoApi')>()
+  return {
+    ...mod,
+    checkIsActiveOfficer: vi.fn(),
+  }
+})
 
 describe('Admin Portal (/admin/login and /admin)', () => {
   beforeEach(() => {
@@ -127,5 +136,32 @@ describe('Admin Portal (/admin/login and /admin)', () => {
       })
     })
     expect(screen.getByText('Officer appointed successfully.')).toBeInTheDocument()
+  })
+
+  it('redirects authenticated active admins from /login back to /admin instead of /portal or /officer', async () => {
+    vi.mocked(authService.processAuthCallbackAndRestoreSession).mockResolvedValue({
+      session: {
+        isAuthenticated: true,
+        userId: 'admin-1',
+        email: 'greviance@gmail.com',
+        accountRole: 'citizen',
+        restoredFromStorage: true,
+      },
+      callbackOutcome: 'none',
+    })
+    vi.mocked(authService.subscribeCitizenAuthState).mockReturnValue(vi.fn())
+    vi.mocked(adminApi.verifyAdminMe).mockResolvedValue({
+      is_admin: true,
+      user_id: 'admin-1',
+      email: 'greviance@gmail.com',
+    })
+    vi.mocked(loksunoApi.checkIsActiveOfficer).mockResolvedValue(false)
+
+    const onRedirect = vi.fn()
+    render(<CitizenLoginPage onRedirect={onRedirect} />)
+
+    await waitFor(() => {
+      expect(onRedirect).toHaveBeenCalledWith('/admin')
+    })
   })
 })

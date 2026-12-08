@@ -25,7 +25,7 @@ class AdminUserListItem(BaseModel):
     user_id: UUID
     display_name: str
     email: str
-    user_type: Literal["Citizen", "Officer"]
+    user_type: Literal["Admin", "Citizen", "Officer"]
     department_id: UUID | None = None
     department_name: str | None = None
     jurisdiction_id: UUID | None = None

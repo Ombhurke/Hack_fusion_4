@@ -41,13 +41,22 @@ export const CitizenLoginPage: React.FC<CitizenLoginPageProps> = ({ onRedirect }
     }
   }
 
+  const resolvePostLoginRoute = async (): Promise<'/admin' | '/officer' | '/portal'> => {
+    const isAdmin = await verifyAdminMe()
+      .then(() => true)
+      .catch(() => false)
+    if (isAdmin) return '/admin'
+    const isOfficer = await checkIsActiveOfficer().catch(() => false)
+    return isOfficer ? '/officer' : '/portal'
+  }
+
   useEffect(() => {
     let active = true
 
     const redirectAuthenticatedUser = async () => {
-      const isOfficer = await checkIsActiveOfficer().catch(() => false)
+      const target = await resolvePostLoginRoute()
       if (!active) return
-      navigateToDashboard(isOfficer ? '/officer' : '/portal')
+      navigateToDashboard(target)
     }
 
     void processAuthCallbackAndRestoreSession().then((res) => {
@@ -110,16 +119,8 @@ export const CitizenLoginPage: React.FC<CitizenLoginPageProps> = ({ onRedirect }
         return
       }
 
-      const isOfficer = await checkIsActiveOfficer().catch(() => false)
-      if (isOfficer) {
-        navigateToDashboard('/officer')
-        return
-      }
-
-      const isAdmin = await verifyAdminMe()
-        .then(() => true)
-        .catch(() => false)
-      navigateToDashboard(isAdmin ? '/officer' : '/portal')
+      const target = await resolvePostLoginRoute()
+      navigateToDashboard(target)
     } finally {
       manualSubmitInFlightRef.current = false
       setSubmitting(false)

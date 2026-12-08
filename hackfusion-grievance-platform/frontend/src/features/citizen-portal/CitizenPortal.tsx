@@ -5,6 +5,7 @@ import { LocaleProvider } from '../../i18n/LocaleContext'
 import { useLocale } from '../../i18n/localeContextState'
 import { PortalLayout } from '../../layouts/PortalLayout'
 import { CitizenLoginPage } from '../public/AuthPages'
+import { verifyAdminMe } from '../../services/adminApi'
 import {
   mapFriendlyAuthError,
   processAuthCallbackAndRestoreSession,
@@ -487,6 +488,14 @@ const CitizenPortalContent: React.FC<PortalBridgeCallbacks> = ({
     const stayInCitizenView = params?.get('view') === 'citizen'
 
     if (!stayInCitizenView) {
+      void verifyAdminMe()
+        .then((me) => {
+          if (!active) return
+          if (me?.is_admin && typeof window !== 'undefined') {
+            window.location.assign('/admin')
+          }
+        })
+        .catch(() => undefined)
       void checkIsActiveOfficer().then((isOfficer) => {
         if (!active) return
         if (isOfficer && typeof window !== 'undefined') {

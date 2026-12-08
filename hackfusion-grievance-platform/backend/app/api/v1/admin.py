@@ -50,7 +50,7 @@ def get_summary(
 
 @router.get("/users", response_model=AdminUserListResponse)
 def list_users(
-    user_type: Literal["all", "citizen", "officer"] = Query(default="all"),
+    user_type: Literal["all", "citizen", "officer", "admin"] = Query(default="all"),
     officer_status: Literal["all", "active", "inactive"] = Query(default="all"),
     department_id: UUID | None = Query(default=None),
     jurisdiction_id: UUID | None = Query(default=None),

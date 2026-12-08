@@ -240,3 +240,67 @@ def test_invite_officer_via_supabase_admin_api(monkeypatch) -> None:
     assert body["user_id"] == str(invited_id)
     assert body["role"] == "officer"
     assert "sb_secret" not in resp.text
+
+
+def test_admin_user_type_promotion_and_citizen_filter_isolation(monkeypatch) -> None:
+    """Admin actor row reports user_type='Admin' and is omitted under citizen filter."""
+    admin_id = uuid.uuid4()
+    citizen_id = uuid.uuid4()
+    now = datetime.now(UTC)
+    client = _client_for(AuthenticatedCitizen(user_id=admin_id, email="greviance@gmail.com"))
+
+    @contextmanager
+    def _admin_tx(_user_id, settings=None, role="authenticated"):
+        conn = MagicMock()
+
+        def _exec(sql: str, params=None):
+            res = MagicMock()
+            if "FROM app.platform_admins" in sql:
+                res.fetchone.return_value = (True,)
+            elif "app.admin_list_users_and_officers" in sql:
+                res.fetchall.return_value = [
+                    (
+                        admin_id,
+                        "Platform Administrator",
+                        "greviance@gmail.com",
+                        "Citizen",
+                        None,
+                        None,
+                        None,
+                        None,
+                        "Active",
+                        None,
+                        now,
+                        2,
+                    ),
+                    (
+                        citizen_id,
+                        "Om Bhurke",
+                        "ombhurke101@gmail.com",
+                        "Citizen",
+                        None,
+                        None,
+                        None,
+                        None,
+                        "Active",
+                        None,
+                        now,
+                        2,
+                    ),
+                ]
+            return res
+
+        conn.execute.side_effect = _exec
+        yield conn
+
+    monkeypatch.setattr("app.services.admin_service.open_rls_transaction", _admin_tx)
+
+    all_resp = client.get("/api/v1/admin/users?user_type=all")
+    assert all_resp.status_code == 200
+    items_by_id = {item["user_id"]: item for item in all_resp.json()["items"]}
+    assert items_by_id[str(admin_id)]["user_type"] == "Admin"
+    assert items_by_id[str(citizen_id)]["user_type"] == "Citizen"
+
+    citizen_only = client.get("/api/v1/admin/users?user_type=citizen")
+    assert citizen_only.status_code == 200
+    assert [item["user_id"] for item in citizen_only.json()["items"]] == [str(citizen_id)]

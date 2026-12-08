@@ -514,9 +514,11 @@ export const AdminDashboardPage: React.FC = () => {
                       <td className="px-4 py-2.5">
                         <span
                           className={`inline-flex rounded px-2 py-0.5 text-xs font-semibold ${
-                            u.user_type === 'Officer'
-                              ? 'bg-[#FDECEC] text-[var(--ls-brand-800)] border border-red-200'
-                              : 'bg-[#EFECE6] text-[var(--ls-ink)] border border-[var(--ls-border)]'
+                            u.user_type === 'Admin'
+                              ? 'bg-[#EEF2FF] text-[#1E3A8A] border border-indigo-200'
+                              : u.user_type === 'Officer'
+                                ? 'bg-[#FDECEC] text-[var(--ls-brand-800)] border border-red-200'
+                                : 'bg-[#EFECE6] text-[var(--ls-ink)] border border-[var(--ls-border)]'
                           }`}
                         >
                           {u.user_type}

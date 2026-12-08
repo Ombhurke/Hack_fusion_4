@@ -1,4 +1,4 @@
-export type AdminUserType = 'Citizen' | 'Officer'
+export type AdminUserType = 'Admin' | 'Citizen' | 'Officer'
 export type AdminUserStatus = 'Active' | 'Inactive' | 'Pending'
 
 export interface AdminSessionStatus {
