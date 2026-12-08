@@ -537,3 +537,51 @@ def test_ai_case_and_ai_support_contracts_carry_optional_incident_fields() -> No
     )
     assert prefill.incident_date == "2026-11-25"
     assert prefill.desired_outcome == "Replace bulb"
+
+
+def test_sahayak_prompt_grounding_fallback_and_guidance_include_new_fields() -> None:
+    """Sahayak prompt, grounding, fallback synthesis, and guidance cover new optional fields."""
+    from app.features.ai_support.catalog_grounding import CatalogSnapshot, ground_grievance_draft
+    from app.features.ai_support.guardrails import build_system_prompt
+    from app.features.ai_support.guidance_planner import APP_FEATURE_FACTS
+    from app.features.ai_support.langgraph_agent import _synthesize_grievance_draft
+
+    prompt = build_system_prompt("en")
+    for field_name in (
+        "incident_date",
+        "incident_duration",
+        "reference_number",
+        "desired_outcome",
+    ):
+        assert field_name in prompt
+
+    tomorrow = (datetime.now(UTC).date() + timedelta(days=2)).isoformat()
+    dirty_draft = PrefilledGrievanceDraft(
+        title="Broken streetlight",
+        description="Streetlight broken for weeks",
+        incident_date=tomorrow,
+        incident_duration="recurring",
+        reference_number="  APP-2026-881  ",
+        desired_outcome="  Replace faulty LED lamp  ",
+        ready_to_prefill=True,
+    )
+    grounded = ground_grievance_draft(dirty_draft, CatalogSnapshot())
+    assert grounded.incident_date is None
+    assert grounded.incident_duration == "ongoing"
+    assert grounded.reference_number == "APP-2026-881"
+    assert grounded.desired_outcome == "Replace faulty LED lamp"
+
+    synthesized = _synthesize_grievance_draft(
+        "Water pipe leaking since 2026-12-01 for 2 weeks, reference APP-2026-881"
+    )
+    assert synthesized is not None
+    assert synthesized.incident_date == "2026-12-01"
+    assert synthesized.incident_duration == "weeks_1_4"
+    assert synthesized.reference_number == "APP-2026-881"
+
+    submission_fact = next(
+        f for f in APP_FEATURE_FACTS if f["feature_id"] == "grievance_submission"
+    )
+    assert "citizen.grievance_saved_location" in submission_fact["controls"]
+    assert "citizen.grievance_details_optional" in submission_fact["controls"]
+    assert "citizen.grievance.submit" in submission_fact["controls"]

@@ -182,6 +182,15 @@ def build_system_prompt(preferred_language: SupportedLocale) -> str:
         '"subcategory": "<verified subcategory>", "department_name": "<verified department>", '
         '"category_hint": "<category>", "jurisdiction_id": "<verified uuid or empty>", '
         '"taluka_name": "<taluka>", "locality": "<street/ward/landmark>", '
+        '"incident_date": "<YYYY-MM-DD or null if unknown>", '
+        '"incident_duration": '
+        '"<today_new|days_1_7|weeks_1_4|months_1_6|months_6_plus|ongoing|unknown|null>", '
+        '"reference_number": "<application/receipt/grievance ref or empty>", '
+        '"desired_outcome": "<requested resolution/action or empty>", '
         '"ready_to_prefill": true}. '
+        "Only populate incident_date, incident_duration, reference_number, and desired_outcome "
+        "when clearly stated by the citizen; never guess or fabricate future dates or IDs, and "
+        "treat saved home location only as a suggestion unless the citizen confirms the incident "
+        "happened there. "
         f"Error taxonomy reference: {SupportErrorCode.TOOL_UNAVAILABLE.value}."
     )

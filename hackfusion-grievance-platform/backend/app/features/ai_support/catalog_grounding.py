@@ -2,8 +2,12 @@
 
 from __future__ import annotations
 
+import re
 import time
 from dataclasses import dataclass
+from datetime import date, datetime
+from typing import Any
+from zoneinfo import ZoneInfo
 
 from app.core.auth import AuthenticatedCitizen
 from app.core.config import Settings, get_settings
@@ -194,6 +198,61 @@ def format_dual_landmark_locality(local_name: str, official_name: str | None = N
     return combined[:200]
 
 
+_IST_TZ = ZoneInfo("Asia/Kolkata")
+_ALLOWED_DURATIONS = frozenset(
+    {
+        "today_new",
+        "days_1_7",
+        "weeks_1_4",
+        "months_1_6",
+        "months_6_plus",
+        "ongoing",
+        "unknown",
+    }
+)
+_DURATION_ALIASES: dict[str, str] = {
+    "today": "today_new",
+    "new": "today_new",
+    "few_days": "days_1_7",
+    "1_7_days": "days_1_7",
+    "days": "days_1_7",
+    "weeks": "weeks_1_4",
+    "1_4_weeks": "weeks_1_4",
+    "months": "months_1_6",
+    "1_6_months": "months_1_6",
+    "over_6_months": "months_6_plus",
+    "recurring": "ongoing",
+    "not_sure": "unknown",
+}
+
+
+def sanitize_incident_date_value(value: str | None) -> str | None:
+    """Validate optional YYYY-MM-DD incident date (not before 1950 and not in the future IST)."""
+    if not value:
+        return None
+    cleaned = value.strip()[:16]
+    if not cleaned:
+        return None
+    try:
+        parsed = date.fromisoformat(cleaned)
+    except ValueError:
+        return None
+    today_ist = datetime.now(_IST_TZ).date()
+    if parsed < date(1950, 1, 1) or parsed > today_ist:
+        return None
+    return parsed.isoformat()
+
+
+def sanitize_incident_duration_value(value: str | None) -> str | None:
+    """Normalize optional incident duration code against allowed domain values."""
+    if not value:
+        return None
+    cleaned = re.sub(r"[\s\-]+", "_", value.strip().lower())[:32]
+    if cleaned in _ALLOWED_DURATIONS:
+        return cleaned
+    return _DURATION_ALIASES.get(cleaned)
+
+
 def ground_grievance_draft(
     draft: PrefilledGrievanceDraft,
     snapshot: CatalogSnapshot,
@@ -251,10 +310,22 @@ def ground_grievance_draft(
                 None,
             )
 
-    updates: dict[str, str] = {}
+    updates: dict[str, Any] = {}
     cleaned_locality = sanitize_locality_value(draft.locality)
     if cleaned_locality != draft.locality:
         updates["locality"] = cleaned_locality
+    clean_date = sanitize_incident_date_value(draft.incident_date)
+    if clean_date != draft.incident_date:
+        updates["incident_date"] = clean_date
+    clean_duration = sanitize_incident_duration_value(draft.incident_duration)
+    if clean_duration != draft.incident_duration:
+        updates["incident_duration"] = clean_duration
+    clean_ref = " ".join((draft.reference_number or "").split())[:100]
+    if clean_ref != draft.reference_number:
+        updates["reference_number"] = clean_ref
+    clean_outcome = (draft.desired_outcome or "").strip()[:500]
+    if clean_outcome != draft.desired_outcome:
+        updates["desired_outcome"] = clean_outcome
     if cat_match is not None:
         updates["category_id"] = cat_match.category_id
         updates["category_name"] = cat_match.category_name

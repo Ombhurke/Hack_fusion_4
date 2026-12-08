@@ -1042,6 +1042,7 @@ export const NewGrievanceScreen: React.FC<NewGrievanceScreenProps> = ({
             <input
               ref={titleRef}
               id={titleId}
+              data-support-target="citizen.grievance_title"
               type="text"
               translate="no"
               required
@@ -1073,6 +1074,7 @@ export const NewGrievanceScreen: React.FC<NewGrievanceScreenProps> = ({
               <select
                 ref={categoryRef}
                 id={categoryId}
+                data-support-target="citizen.grievance_category"
                 required
                 aria-required="true"
                 aria-invalid={invalidField === 'category'}
@@ -1154,6 +1156,7 @@ export const NewGrievanceScreen: React.FC<NewGrievanceScreenProps> = ({
             <textarea
               ref={descriptionRef}
               id={descriptionId}
+              data-support-target="citizen.grievance_description"
               translate="no"
               required
               aria-required="true"
@@ -1193,6 +1196,7 @@ export const NewGrievanceScreen: React.FC<NewGrievanceScreenProps> = ({
               {hasSavedHomeLocation ? (
                 <button
                   type="button"
+                  data-support-target="citizen.grievance_saved_location"
                   onClick={handleUseSavedHomeLocation}
                   className="rounded-md border border-[var(--ls-brand-800)] bg-white px-3 py-1.5 text-xs font-semibold text-[var(--ls-brand-800)] hover:bg-[var(--ls-brand-50)]"
                 >
@@ -1370,6 +1374,7 @@ export const NewGrievanceScreen: React.FC<NewGrievanceScreenProps> = ({
 
           <section
             ref={section3Ref}
+            data-support-target="citizen.grievance_details_optional"
             aria-label={t('newGrievance.step3Heading')}
             className="space-y-4 rounded-lg border border-[var(--ls-border)] bg-white p-4 sm:p-5"
           >

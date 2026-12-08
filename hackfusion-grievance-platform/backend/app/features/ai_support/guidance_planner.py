@@ -27,10 +27,16 @@ APP_FEATURE_FACTS: list[dict[str, Any]] = [
             "citizen.grievance_title",
             "citizen.grievance_category",
             "citizen.grievance_description",
+            "citizen.grievance_saved_location",
+            "citizen.grievance_details_optional",
             "citizen.upload_evidence",
-            "citizen.submit_grievance",
+            "citizen.grievance.submit",
         ],
-        "expected_outcome": "Grievance created with tracking reference and PDF receipt.",
+        "expected_outcome": (
+            "Four-step grievance submission (issue, incident location with optional saved "
+            "suggestion, optional date/duration/reference/outcome & evidence, and review/confirm) "
+            "creates a tracked complaint with PDF receipt."
+        ),
     },
     {
         "feature_id": "public_tracking",
@@ -70,7 +76,10 @@ APP_FEATURE_FACTS: list[dict[str, Any]] = [
         "requires_auth": True,
         "prerequisites": ["Signed-in citizen account"],
         "controls": ["citizen.nav.profile"],
-        "expected_outcome": "Citizen profile form opens for updating display name and language.",
+        "expected_outcome": (
+            "Citizen profile form opens for updating display name, preferred language, and "
+            "optional contact phone or default home taluka/locality/PIN."
+        ),
     },
     {
         "feature_id": "settings_and_privacy",
