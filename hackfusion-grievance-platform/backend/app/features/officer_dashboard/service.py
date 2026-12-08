@@ -10,7 +10,14 @@ from psycopg import Connection
 
 from app.core.auth import AuthenticatedCitizen
 from app.core.config import Settings
-from app.core.database import open_rls_transaction
+from app.core.database import open_backend_service_transaction, open_rls_transaction
+from app.features.ai_case.contracts import EvidenceAnalysisResult
+from app.features.ai_case.evidence_service import inspect_stored_grievance_attachment
+from app.features.ai_case.runtime import (
+    ActorScope,
+    CaseExecutionContext,
+    get_case_orchestrator,
+)
 from app.features.officer_dashboard.schemas import (
     OfficerAssignedCasesResponse,
     OfficerCaseSummary,
@@ -20,7 +27,11 @@ from app.features.officer_dashboard.schemas import (
     StaffRole,
     StaffScopeItem,
 )
-from app.schemas.citizen import status_to_label
+from app.schemas.citizen import GrievanceAttachmentItem, status_to_label
+from app.services.evidence_service import (
+    _row_to_attachment_item,
+    download_storage_object_server_side,
+)
 
 _ROLE_PRIORITY: dict[str, int] = {
     "admin": 3,
@@ -347,4 +358,131 @@ def get_officer_grievance_detail(
         reference_number=row[26] if len(row) > 26 else None,
         desired_outcome=row[27] if len(row) > 27 else None,
         private_details=private_details,
+    )
+
+
+def _authorize_officer_grievance(
+    actor: AuthenticatedCitizen,
+    ref_or_id: str,
+    settings: Settings,
+) -> tuple[uuid.UUID, str, str, StaffRole]:
+    """Verify active staff role + grievance visibility under RLS and return safe metadata."""
+    where_clause, lookup_val = _lookup_grievance_filter(ref_or_id)
+    with open_rls_transaction(actor.user_id, settings=settings) as conn:
+        scopes = resolve_staff_scopes(conn, actor.user_id)
+        role = pick_primary_role(scopes)
+        with conn.cursor() as cur:
+            cur.execute(
+                f"""
+                SELECT g.id, g.title, g.public_summary
+                FROM app.grievances g
+                WHERE {where_clause}
+                """,
+                (lookup_val,),
+            )
+            row = cur.fetchone()
+    if row is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Grievance not found or outside your departmental scope.",
+        )
+    return row[0], str(row[1] or ""), str(row[2] or ""), role
+
+
+def list_officer_grievance_attachments(
+    actor: AuthenticatedCitizen,
+    ref_or_id: str,
+    settings: Settings,
+) -> list[GrievanceAttachmentItem]:
+    """List non-redacted attachments for a grievance accessible to the active staff member."""
+    grievance_id, _, _, _ = _authorize_officer_grievance(actor, ref_or_id, settings)
+    with open_backend_service_transaction(settings, actor_user_id=actor.user_id) as conn:
+        rows = conn.execute(
+            """
+            SELECT
+                id,
+                grievance_id,
+                original_filename,
+                verified_mime_type,
+                file_size_bytes,
+                sha256,
+                scan_status,
+                visibility,
+                declared_mime_type,
+                created_at
+            FROM app.grievance_attachments
+            WHERE grievance_id = %s
+              AND deleted_at IS NULL
+              AND visibility <> 'PRIVATE_REDACTED'
+            ORDER BY created_at ASC;
+            """,
+            (grievance_id,),
+        ).fetchall()
+    return [_row_to_attachment_item(r) for r in rows]
+
+
+def analyse_officer_grievance_attachment(
+    actor: AuthenticatedCitizen,
+    ref_or_id: str,
+    attachment_id: uuid.UUID,
+    settings: Settings,
+) -> EvidenceAnalysisResult:
+    """Download stored evidence server-side and run staff-only multimodal vision analysis."""
+    grievance_id, title, summary, primary_role = _authorize_officer_grievance(
+        actor, ref_or_id, settings
+    )
+    with open_backend_service_transaction(settings, actor_user_id=actor.user_id) as conn:
+        row = conn.execute(
+            """
+            SELECT
+                id,
+                original_filename,
+                COALESCE(verified_mime_type, declared_mime_type),
+                file_size_bytes,
+                storage_bucket,
+                storage_object_key,
+                visibility
+            FROM app.grievance_attachments
+            WHERE id = %s
+              AND grievance_id = %s
+              AND deleted_at IS NULL;
+            """,
+            (attachment_id, grievance_id),
+        ).fetchone()
+    if row is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Evidence attachment not found for this grievance.",
+        )
+    if str(row[6] or "") == "PRIVATE_REDACTED":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Redacted evidence cannot be inspected via AI.",
+        )
+
+    raw_bytes = download_storage_object_server_side(
+        settings=settings,
+        bucket=str(row[4]),
+        object_key=str(row[5]),
+    )
+    actor_scope = (
+        ActorScope.SUPERVISOR
+        if primary_role in {"supervisor", "admin"}
+        else ActorScope.OFFICER
+    )
+    orchestrator = get_case_orchestrator(settings)
+    context = CaseExecutionContext(
+        actor_user_id=str(actor.user_id),
+        actor_scope=actor_scope,
+    )
+    citizen_context = f"{title}\n{summary}".strip()
+    return inspect_stored_grievance_attachment(
+        orchestrator=orchestrator,
+        context=context,
+        attachment_id=str(row[0]),
+        mime_type=str(row[2] or "application/octet-stream"),
+        filename=str(row[1] or "evidence"),
+        file_size_bytes=int(row[3]) if row[3] is not None else None,
+        citizen_description=citizen_context,
+        raw_bytes=raw_bytes,
     )

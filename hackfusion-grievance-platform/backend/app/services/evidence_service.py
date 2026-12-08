@@ -8,6 +8,8 @@ enforced by Supabase Storage RLS on `{user_id}/{grievance_id}/{uuid}.{ext}`.
 
 from __future__ import annotations
 
+import base64
+import io
 import uuid
 from typing import Protocol
 from urllib.parse import quote
@@ -15,6 +17,8 @@ from urllib.parse import quote
 import httpx
 import psycopg
 from fastapi import HTTPException, status
+from PIL import Image, ImageOps, UnidentifiedImageError
+from pypdf import PdfReader
 
 from app.core.auth import AuthenticatedCitizen
 from app.core.config import Settings
@@ -155,22 +159,7 @@ class SupabaseStorageGateway:
                 detail="Unable to download evidence file from storage.",
             ) from exc
 
-        if resp.status_code in {401, 403}:
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail="Access denied for evidence download.",
-            )
-        if resp.status_code == 404:
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
-                detail="Evidence file not found in storage.",
-            )
-        if resp.status_code != 200:
-            raise HTTPException(
-                status_code=status.HTTP_502_BAD_GATEWAY,
-                detail="Failed to retrieve evidence bytes from storage.",
-            )
-        return bytes(resp.content)
+        return _parse_storage_download_response(resp)
 
     def create_signed_url(
         self,
@@ -255,6 +244,113 @@ class SupabaseStorageGateway:
             status_code=status.HTTP_502_BAD_GATEWAY,
             detail="Failed to delete evidence file from storage.",
         )
+
+
+def _parse_storage_download_response(resp: httpx.Response) -> bytes:
+    if resp.status_code in {401, 403}:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Access denied for evidence download.",
+        )
+    if resp.status_code == 404:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Evidence file not found in storage.",
+        )
+    if resp.status_code != 200:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail="Failed to retrieve evidence bytes from storage.",
+        )
+    return bytes(resp.content)
+
+
+def download_storage_object_server_side(
+    *,
+    settings: Settings,
+    bucket: str,
+    object_key: str,
+    timeout_seconds: float = 20.0,
+) -> bytes:
+    """Download private evidence bytes server-side using Supabase secret key after staff check."""
+    if not settings.supabase_url or not settings.supabase_secret_key:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Server-side evidence download is not configured.",
+        )
+    clean_key = object_key.strip().lstrip("/")
+    if not clean_key or ".." in clean_key.split("/"):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Invalid evidence storage object key.",
+        )
+    encoded_bucket = quote(bucket, safe="")
+    encoded_key = "/".join(quote(part, safe="") for part in clean_key.split("/"))
+    url = f"{settings.supabase_url.rstrip('/')}/storage/v1/object/{encoded_bucket}/{encoded_key}"
+    headers = {
+        "apikey": settings.supabase_secret_key,
+        "Authorization": f"Bearer {settings.supabase_secret_key}",
+    }
+    try:
+        resp = httpx.get(url, headers=headers, timeout=timeout_seconds)
+    except httpx.HTTPError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Unable to download evidence file from storage.",
+        ) from exc
+    return _parse_storage_download_response(resp)
+
+
+def normalize_image_for_vision(
+    raw_bytes: bytes,
+    verified_mime_type: str,
+    *,
+    max_edge_px: int = 1280,
+) -> tuple[str, str, tuple[int, int]]:
+    """Decode uploaded image bytes safely, bound resolution, and return (mime, b64, dims)."""
+    try:
+        with Image.open(io.BytesIO(raw_bytes)) as verified:
+            verified.verify()
+        with Image.open(io.BytesIO(raw_bytes)) as img:
+            img = ImageOps.exif_transpose(img)
+            img.thumbnail((max_edge_px, max_edge_px))
+            dims = (int(img.width), int(img.height))
+            buf = io.BytesIO()
+            if verified_mime_type.lower().strip() == "image/png":
+                if img.mode not in {"RGB", "RGBA", "L"}:
+                    img = img.convert("RGB")
+                img.save(buf, format="PNG", optimize=True)
+                out_mime = "image/png"
+            else:
+                if img.mode != "RGB":
+                    img = img.convert("RGB")
+                img.save(buf, format="JPEG", quality=85, optimize=True)
+                out_mime = "image/jpeg"
+            return out_mime, base64.b64encode(buf.getvalue()).decode("ascii"), dims
+    except (UnidentifiedImageError, OSError, ValueError) as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="Stored evidence image appears corrupted or cannot be decoded.",
+        ) from exc
+
+
+def extract_pdf_text_excerpt(
+    raw_bytes: bytes,
+    *,
+    max_pages: int = 6,
+    max_chars: int = 4000,
+) -> str:
+    """Deterministically extract bounded text from an uploaded evidence PDF."""
+    try:
+        reader = PdfReader(io.BytesIO(raw_bytes), strict=False)
+        chunks: list[str] = []
+        for page in reader.pages[:max_pages]:
+            txt = (page.extract_text() or "").strip()
+            if txt:
+                chunks.append(txt)
+        return "\n".join(chunks).strip()[:max_chars]
+    except Exception:
+        return ""
 
 
 def get_storage_gateway(settings: Settings) -> StorageGateway:

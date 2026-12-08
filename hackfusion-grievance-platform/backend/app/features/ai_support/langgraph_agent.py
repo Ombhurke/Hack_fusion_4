@@ -11,6 +11,7 @@ Inspired by event-sourced server-harness agent architectures (e.g. MausBot/OpenM
 from __future__ import annotations
 
 import logging
+import re
 import time
 import uuid
 from datetime import datetime
@@ -27,6 +28,8 @@ from app.features.ai_support.catalog_grounding import (
     format_catalog_prompt_context,
     ground_grievance_draft,
     load_catalog_snapshot,
+    sanitize_incident_date_value,
+    sanitize_incident_duration_value,
 )
 from app.features.ai_support.config import AiSupportSettings
 from app.features.ai_support.errors import (
@@ -82,6 +85,13 @@ from app.features.ai_support.tool_validation import ToolExecutionContext
 logger = logging.getLogger(__name__)
 
 
+_ISO_DATE_RE = re.compile(r"\b(20\d{2}-\d{2}-\d{2}|19\d{2}-\d{2}-\d{2})\b")
+_REF_CODE_RE = re.compile(
+    r"(?:application|receipt|reference|ref|ticket|complaint|tracking)\s*(?:no\.?|number|id|#|:)?\s*([A-Za-z0-9][A-Za-z0-9/_-]{2,31})",
+    re.IGNORECASE,
+)
+
+
 def _synthesize_grievance_draft(raw_text: str) -> PrefilledGrievanceDraft | None:
     """Build a structured prefilled draft when a citizen describes a real civic problem."""
     lower = raw_text.lower()
@@ -108,6 +118,31 @@ def _synthesize_grievance_draft(raw_text: str) -> PrefilledGrievanceDraft | None
         category_hint = "Electricity"
     elif any(k in lower for k in ("corrupt", "bribe", "रिश्वत", "लाच")):
         category_hint = "Corruption / Vigilance"
+
+    incident_date: str | None = None
+    date_match = _ISO_DATE_RE.search(raw_text)
+    if date_match:
+        incident_date = sanitize_incident_date_value(date_match.group(1))
+
+    incident_duration: str | None = None
+    if any(k in lower for k in ("started today", "since today", "आज से", "आजपासून")):
+        incident_duration = "today_new"
+    elif any(k in lower for k in ("few days", "days", "दिन", "दिवस")):
+        incident_duration = "days_1_7"
+    elif any(k in lower for k in ("weeks", "सप्ताह", "आठवडे")):
+        incident_duration = "weeks_1_4"
+    elif any(k in lower for k in ("months", "महीन", "महिने")):
+        incident_duration = "months_1_6"
+    elif any(k in lower for k in ("ongoing", "recurring", "every day", "रोज", "दररोज")):
+        incident_duration = "ongoing"
+
+    reference_number = ""
+    ref_match = _REF_CODE_RE.search(raw_text)
+    if ref_match:
+        candidate = ref_match.group(1).strip()
+        if any(ch.isdigit() for ch in candidate):
+            reference_number = candidate[:100]
+
     cleaned = raw_text.strip().rstrip(".!")
     title = cleaned[:80] if len(cleaned) <= 80 else f"{cleaned[:77]}..."
     return PrefilledGrievanceDraft(
@@ -118,6 +153,9 @@ def _synthesize_grievance_draft(raw_text: str) -> PrefilledGrievanceDraft | None
         ),
         category_hint=category_hint,
         locality="",
+        incident_date=incident_date,
+        incident_duration=incident_duration,
+        reference_number=reference_number,
     )
 
 
@@ -351,17 +389,10 @@ class SupportTurnLangGraphRunner:
         for att in turn_attachments:
             merged_by_name[att.filename] = att
         merged_attachments = list(merged_by_name.values())[-10:]
-        prompt_images = list(batch.prompt_images) if batch is not None else []
+        prompt_images: list[Any] = []
 
         if merged_attachments:
             att_lines: list[str] = ["ATTACHED FILES SUMMARY (server-verified):"]
-            if batch is not None and batch.combined_visual_summary:
-                safe_visual = (
-                    scrub_personal_data_for_cloud(batch.combined_visual_summary)
-                    if redact_cloud
-                    else batch.combined_visual_summary
-                )
-                att_lines.append(f"Visual Sub-Agent Overview: {safe_visual}")
             for att in merged_attachments:
                 safe_sum = (
                     scrub_personal_data_for_cloud(att.summary_text)
@@ -382,11 +413,6 @@ class SupportTurnLangGraphRunner:
                     f"purpose={att.attachment_purpose}, attachable={att.attachable_to_form}, "
                     f"refs={ref_note}): {safe_sum or att.error_reason or 'no text summary'}"
                 )
-                if att.suspected_category or att.suspected_severity:
-                    att_lines.append(
-                        f"  Visual clues: category={att.suspected_category or 'unknown'}, "
-                        f"severity={att.suspected_severity or 'unknown'}"
-                    )
             prompt_sections.append("\n".join(att_lines))
 
         if payload.page_observation is not None:
@@ -455,7 +481,7 @@ class SupportTurnLangGraphRunner:
             page_context=payload.page_context,
             available_tools=self._tools.describe_available_tools(),
             trace_id=trace_id,
-            images=state.get("prompt_images", []),
+            images=[],
         )
 
         provider_start = time.perf_counter()
@@ -957,6 +983,22 @@ class SupportTurnLangGraphRunner:
                     or prev_draft_state.locality
                     or (cc.gps_address if cc and cc.gps_address else "")
                     or (cc.saved_locality if cc and cc.saved_locality else "")
+                ),
+                incident_date=sanitize_incident_date_value(
+                    (grievance_draft.incident_date if grievance_draft else None)
+                    or prev_draft_state.incident_date
+                ),
+                incident_duration=sanitize_incident_duration_value(
+                    (grievance_draft.incident_duration if grievance_draft else None)
+                    or prev_draft_state.incident_duration
+                ),
+                reference_number=(
+                    (grievance_draft.reference_number if grievance_draft else "")
+                    or prev_draft_state.reference_number
+                ),
+                desired_outcome=(
+                    (grievance_draft.desired_outcome if grievance_draft else "")
+                    or prev_draft_state.desired_outcome
                 ),
                 missing_fields=list(llm_response.missing_fields[:12]),
                 known_facts=merged_facts,

@@ -62,6 +62,7 @@ class ModelTurnMessage:
     tool_calls: list[ModelToolCall] = field(default_factory=list)
     tool_call_id: str | None = None
     tool_name: str | None = None
+    images: list[tuple[str, str]] = field(default_factory=list)
 
 
 @dataclass(frozen=True)
@@ -359,7 +360,12 @@ class HttpxDepartmentModelTransport:
             if msg.role == "system":
                 continue
             if msg.role == "user":
-                contents.append({"role": "user", "parts": [{"text": msg.content}]})
+                user_parts: list[dict[str, Any]] = [{"text": msg.content}]
+                for mime_type, b64_data in msg.images:
+                    user_parts.append(
+                        {"inlineData": {"mimeType": mime_type, "data": b64_data}}
+                    )
+                contents.append({"role": "user", "parts": user_parts})
             elif msg.role == "assistant":
                 parts: list[dict[str, Any]] = []
                 if msg.content:
@@ -535,7 +541,18 @@ class HttpxDepartmentModelTransport:
                     }
                 )
             else:
-                oai_messages.append({"role": msg.role, "content": msg.content})
+                if msg.role == "user" and msg.images:
+                    oai_content: list[dict[str, Any]] = [{"type": "text", "text": msg.content}]
+                    for mime_type, b64_data in msg.images:
+                        oai_content.append(
+                            {
+                                "type": "image_url",
+                                "image_url": {"url": f"data:{mime_type};base64,{b64_data}"},
+                            }
+                        )
+                    oai_messages.append({"role": "user", "content": oai_content})
+                else:
+                    oai_messages.append({"role": msg.role, "content": msg.content})
 
         body: dict[str, Any] = {
             "model": model,

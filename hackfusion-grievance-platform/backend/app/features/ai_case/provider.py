@@ -95,17 +95,34 @@ class CaseProviderAdapter:
         self._settings = settings
         self._transport = transport
 
+    def _resolve_api_key(self) -> str:
+        provider = self._settings.llm_provider.strip().lower()
+        if self._settings.llm_api_key and self._settings.llm_api_key.strip():
+            return self._settings.llm_api_key.strip()
+        if provider in {"gemini", "google_gemini", ""} and self._settings.gemini_api_key:
+            return self._settings.gemini_api_key.strip()
+        if provider in {"openai", "openai_compatible"} and self._settings.openai_api_key:
+            return self._settings.openai_api_key.strip()
+        return ""
+
     @property
     def is_live_configured(self) -> bool:
-        return bool(
-            self._transport is not None
-            or (self._settings.llm_provider.strip() and self._settings.llm_api_key)
-        )
+        if self._transport is not None:
+            return True
+        provider = self._settings.llm_provider.strip().lower()
+        api_key = self._resolve_api_key()
+        if not api_key:
+            return False
+        if provider:
+            return True
+        return bool(self._settings.gemini_api_key and self._settings.gemini_api_key.strip())
 
     def complete_json(
         self,
         system_prompt: str,
         user_payload: dict[str, Any],
+        *,
+        images: list[tuple[str, str]] | None = None,
     ) -> ProviderCompletionResult:
         """Execute a structured JSON completion with bounded retries and strict validation."""
         start = time.perf_counter()
@@ -130,7 +147,7 @@ class CaseProviderAdapter:
                         timeout_seconds=self._settings.llm_timeout_seconds,
                     )
                 else:
-                    raw = self._call_configured_provider(system_prompt, payload_str)
+                    raw = self._call_configured_provider(system_prompt, payload_str, images=images)
                 parsed = _parse_json_object(raw)
                 latency_ms = max(1, int((time.perf_counter() - start) * 1000))
                 return ProviderCompletionResult(
@@ -183,9 +200,17 @@ class CaseProviderAdapter:
             retryable=False,
         )
 
-    def _call_configured_provider(self, system_prompt: str, payload_str: str) -> str:
+    def _call_configured_provider(
+        self,
+        system_prompt: str,
+        payload_str: str,
+        *,
+        images: list[tuple[str, str]] | None = None,
+    ) -> str:
         provider = self._settings.llm_provider.strip().lower()
-        api_key = self._settings.llm_api_key or ""
+        if not provider and self._settings.gemini_api_key:
+            provider = "gemini"
+        api_key = self._resolve_api_key()
         model = self._settings.llm_model or "gemini-2.5-flash"
         timeout = self._settings.llm_timeout_seconds
 
@@ -194,11 +219,14 @@ class CaseProviderAdapter:
                 f"https://generativelanguage.googleapis.com/v1beta/models/"
                 f"{model}:generateContent?key={api_key}"
             )
+            parts: list[dict[str, Any]] = [{"text": payload_str}]
+            for mime_type, b64_data in images or []:
+                parts.append({"inlineData": {"mimeType": mime_type, "data": b64_data}})
             resp = httpx.post(
                 url,
                 json={
                     "systemInstruction": {"parts": [{"text": system_prompt}]},
-                    "contents": [{"role": "user", "parts": [{"text": payload_str}]}],
+                    "contents": [{"role": "user", "parts": parts}],
                     "generationConfig": {"responseMimeType": "application/json"},
                 },
                 timeout=timeout,
@@ -216,6 +244,18 @@ class CaseProviderAdapter:
                 ) from exc
 
         if provider in {"openai", "openai_compatible"}:
+            user_content: str | list[dict[str, Any]]
+            if images:
+                user_content = [{"type": "text", "text": payload_str}]
+                for mime_type, b64_data in images:
+                    user_content.append(
+                        {
+                            "type": "image_url",
+                            "image_url": {"url": f"data:{mime_type};base64,{b64_data}"},
+                        }
+                    )
+            else:
+                user_content = payload_str
             resp = httpx.post(
                 "https://api.openai.com/v1/chat/completions",
                 headers={"Authorization": f"Bearer {api_key}"},
@@ -224,7 +264,7 @@ class CaseProviderAdapter:
                     "response_format": {"type": "json_object"},
                     "messages": [
                         {"role": "system", "content": system_prompt},
-                        {"role": "user", "content": payload_str},
+                        {"role": "user", "content": user_content},
                     ],
                 },
                 timeout=timeout,

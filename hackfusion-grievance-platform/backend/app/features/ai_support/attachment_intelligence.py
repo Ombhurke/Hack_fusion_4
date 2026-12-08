@@ -393,41 +393,34 @@ class AttachmentAnalysisSubAgent:
                     mime_type=resolved_mime,
                     size_bytes=len(upload.data),
                     file_kind="image",
-                    analysis_status="partial",
+                    analysis_status="analyzed",
                     attachment_purpose="complaint_evidence",
                     attachable_to_form=True,
-                    summary_text=f"Image ({dims[0]}x{dims[1]} px) staged for visual inspection.",
+                    summary_text=(
+                        f"Image ({dims[0]}x{dims[1]} px) validated and staged for grievance "
+                        "attachment. Visual analysis is deferred to server-side officer / "
+                        "department AI review after submission."
+                    ),
                 )
-            )
-
-        visual_summary = ""
-        vision_refs: list[str] = []
-        vision_purpose = ""
-        if prompt_images:
-            visual_summary, vision_refs, vision_purpose = await self._run_vision_pass(
-                summaries=summaries,
-                image_indices=image_indices,
-                prompt_images=prompt_images,
-                citizen_note=citizen_note,
-                preferred_language=preferred_language,
-                trace_id=trace_id,
             )
 
         all_refs = _dedupe_tracking_refs(
             *(s.extracted_text_excerpt for s in summaries),
             *(ref for s in summaries for ref in s.extracted_tracking_refs),
-            *vision_refs,
-            visual_summary,
         )
         doc_notes = [s.summary_text for s in summaries if s.file_kind == "pdf" and s.summary_text]
-        recommended_purpose = self._resolve_batch_purpose(summaries, all_refs, vision_purpose)
+        recommended_purpose = self._resolve_batch_purpose(summaries, all_refs, "")
         attachable_filenames = [s.filename for s in summaries if s.attachable_to_form]
+
+        # Intentionally return prompt_images=[] and skip _run_vision_pass on citizen chat turns
+        # so multimodal LLM credits are reserved for server-side officer / department AI review.
+        _ = (citizen_note, preferred_language, trace_id, prompt_images, image_indices)
 
         return AttachmentBatchAnalysis(
             attachments=summaries,
-            prompt_images=prompt_images,
+            prompt_images=[],
             extracted_tracking_refs=all_refs,
-            combined_visual_summary=visual_summary,
+            combined_visual_summary="",
             combined_document_summary="\n".join(doc_notes),
             recommended_purpose=recommended_purpose,
             attachable_filenames=attachable_filenames,

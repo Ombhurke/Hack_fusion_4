@@ -155,3 +155,131 @@ def test_b02_fails_cleanly_when_provider_unconfigured() -> None:
     )
     assert resp.status_code == 503
     assert "PROVIDER_UNCONFIGURED" in resp.json()["detail"]
+
+
+def test_b02_server_side_stored_attachment_vision_for_officer_and_ai_employee() -> None:
+    import io
+
+    from PIL import Image
+
+    from app.features.ai_case.evidence_service import inspect_stored_grievance_attachment
+    from app.features.ai_case.runtime import ActorScope, CaseExecutionContext
+    from app.features.department_ai.model_client import ModelTurnResponse
+    from app.features.department_ai.tools import Phase2ToolExecutor, PinnedToolExecutionContext
+
+    buf = io.BytesIO()
+    Image.new("RGB", (400, 300), color=(30, 80, 140)).save(buf, format="PNG")
+    png_bytes = buf.getvalue()
+
+    captured_images: list[list[tuple[str, str]] | None] = []
+
+    class _CapturingAdapter(CaseProviderAdapter):
+        def complete_json(self, system_prompt, user_payload, *, images=None):  # type: ignore[override]
+            captured_images.append(images)
+            assert "inline_images" not in user_payload
+            assert user_payload["width_px"] == 400
+            assert user_payload["height_px"] == 300
+            return super().complete_json(system_prompt, user_payload, images=images)
+
+    settings = Settings(llm_provider="gemini", llm_api_key="test-key", _env_file=None)
+    reset_case_orchestrator()
+    orchestrator = get_case_orchestrator(settings)
+    orchestrator.provider = _CapturingAdapter(settings, transport=_EvidenceModelTransport())
+
+    res = inspect_stored_grievance_attachment(
+        orchestrator=orchestrator,
+        context=CaseExecutionContext(
+            actor_user_id=str(uuid.uuid4()),
+            actor_scope=ActorScope.OFFICER,
+        ),
+        attachment_id=str(uuid.uuid4()),
+        mime_type="image/png",
+        filename="leak_photo.png",
+        file_size_bytes=len(png_bytes),
+        citizen_description="Water pipe leaking near Station Road",
+        raw_bytes=png_bytes,
+    )
+    assert res.is_official_verification is False
+    assert len(captured_images) == 1
+    assert captured_images[0] is not None and len(captured_images[0]) == 1
+    assert captured_images[0][0][0] == "image/png"
+
+    class _FakeReader:
+        _settings = settings
+
+        def get_scoped_grievance(self, _ctx, ref_or_id: str):
+            return {
+                "grievance_id": "11111111-1111-4111-8111-111111111111",
+                "tracking_ref": ref_or_id,
+                "title": "Water pipe leak",
+                "public_summary": "Main line leaking on Station Road",
+                "canonical_status": "SUBMITTED",
+                "priority": "HIGH",
+                "category_id": "CAT_WATER",
+                "category_name": "Water Supply",
+                "jurisdiction_id": "22222222-2222-4222-8222-222222222222",
+                "jurisdiction_name": "Nanded",
+            }
+
+        def search_scoped_grievances(self, *_a, **_kw):
+            return []
+
+        def get_department_sops(self, *_a, **_kw):
+            return []
+
+        def evaluate_scoped_sla(self, *_a, **_kw):
+            return None
+
+        def load_scoped_attachment_contents(self, _ctx, _gid, *, attachment_id=None):
+            _ = attachment_id
+            return [
+                {
+                    "attachment_id": "33333333-3333-4333-8333-333333333333",
+                    "filename": "pipe_leak.png",
+                    "mime_type": "image/png",
+                    "file_size_bytes": len(png_bytes),
+                    "dimensions": "400x300",
+                    "image": captured_images[0][0],
+                }
+            ]
+
+    seen_ai_images: list[list[tuple[str, str]]] = []
+
+    class _FakeDeptTransport:
+        def complete_turn(self, **kwargs):
+            seen_ai_images.append(kwargs["messages"][-1].images)
+            return ModelTurnResponse(text="Visible pressurized water leak along curb seam.")
+
+    executor = Phase2ToolExecutor(_FakeReader(), vision_transport=_FakeDeptTransport())
+    dept_id = uuid.uuid4()
+    ctx = PinnedToolExecutionContext(
+        actor_user_id=uuid.uuid4(),
+        department_id=dept_id,
+        source_department_id="DEPT-WATER",
+        scope_mode="all_department",
+        allowed_jurisdiction_ids=(),
+        employee_status="active",
+        granted_tools={"analyse_evidence": "allow"},
+        tool_scope_patterns={},
+    )
+    outcome = executor.execute_gated_call(ctx, "analyse_evidence", {"ref_or_id": "LS-2026-0001"})
+    assert outcome.allowed is True
+    assert outcome.result_payload["attachments_count"] == 1
+    assert "pressurized water leak" in outcome.result_payload["visual_analysis"]
+    assert len(seen_ai_images) == 1 and len(seen_ai_images[0]) == 1
+
+    denied_ctx = PinnedToolExecutionContext(
+        actor_user_id=ctx.actor_user_id,
+        department_id=dept_id,
+        source_department_id="DEPT-WATER",
+        scope_mode="all_department",
+        allowed_jurisdiction_ids=(),
+        employee_status="active",
+        granted_tools={},
+        tool_scope_patterns={},
+    )
+    denied = executor.execute_gated_call(
+        denied_ctx, "analyse_evidence", {"ref_or_id": "LS-2026-0001"}
+    )
+    assert denied.allowed is False
+    assert denied.policy_outcome == "DENIED"

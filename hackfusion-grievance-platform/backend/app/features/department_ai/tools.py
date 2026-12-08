@@ -24,9 +24,20 @@ from app.core.config import Settings
 from app.core.database import open_backend_service_transaction, open_rls_transaction
 from app.features.ai_case.copilot_service import retrieve_officer_sops
 from app.features.ai_case.guardrails import redact_secrets
-from app.features.department_ai.model_client import ToolSchemaSpec
+from app.features.department_ai.model_client import (
+    DepartmentModelTransport,
+    HttpxDepartmentModelTransport,
+    ModelRuntimeError,
+    ModelTurnMessage,
+    ToolSchemaSpec,
+)
 from app.features.sla.service import get_grievance_sla_breakdown
 from app.schemas.citizen import status_to_label
+from app.services.evidence_service import (
+    download_storage_object_server_side,
+    extract_pdf_text_excerpt,
+    normalize_image_for_vision,
+)
 
 MAX_TOOL_RESULT_CHARS = 6000
 
@@ -87,6 +98,13 @@ class EvaluateSlaArgs(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     ref_or_id: str = Field(min_length=2, max_length=128)
+
+
+class AnalyseEvidenceArgs(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    ref_or_id: str = Field(min_length=2, max_length=128)
+    attachment_id: uuid.UUID | None = None
 
 
 @dataclass(frozen=True)
@@ -150,6 +168,14 @@ PHASE2_READ_TOOLS: dict[str, Phase2ReadToolSpec] = {
             "incidents using semantic, geo, time, and category signals without merging cases."
         ),
         args_model=DetectRelatedArgs,
+    ),
+    "analyse_evidence": Phase2ReadToolSpec(
+        tool_name="analyse_evidence",
+        description=(
+            "Download and visually inspect non-redacted uploaded image or PDF evidence "
+            "for an authorized grievance server-side. Advisory only."
+        ),
+        args_model=AnalyseEvidenceArgs,
     ),
 }
 
@@ -360,6 +386,24 @@ class PostgresDepartmentCaseDataReader:
                 (row[0],),
             ).fetchall()
 
+        with open_backend_service_transaction(
+            self._settings, actor_user_id=ctx.actor_user_id
+        ) as svc_conn:
+            attachment_rows = svc_conn.execute(
+                """
+                SELECT a.id, a.original_filename,
+                       COALESCE(a.verified_mime_type, a.declared_mime_type),
+                       a.file_size_bytes, a.created_at
+                FROM app.grievance_attachments a
+                WHERE a.grievance_id = %s
+                  AND a.deleted_at IS NULL
+                  AND a.visibility <> 'PRIVATE_REDACTED'
+                ORDER BY a.created_at ASC
+                LIMIT 5
+                """,
+                (row[0],),
+            ).fetchall()
+
         return {
             "grievance_id": str(row[0]),
             "tracking_ref": row[1],
@@ -379,6 +423,16 @@ class PostgresDepartmentCaseDataReader:
             "assigned_to_caller": (row[14] == ctx.actor_user_id),
             "created_at": row[15].isoformat() if row[15] else None,
             "updated_at": row[16].isoformat() if row[16] else None,
+            "attachments": [
+                {
+                    "attachment_id": str(a[0]),
+                    "filename": a[1],
+                    "mime_type": a[2],
+                    "file_size_bytes": int(a[3]),
+                    "created_at": a[4].isoformat() if a[4] else None,
+                }
+                for a in attachment_rows
+            ],
             "recent_status_events": [
                 {
                     "status": h[0],
@@ -417,7 +471,9 @@ class PostgresDepartmentCaseDataReader:
             params.extend([like, like, like])
 
         params.append(limit)
-        with self._open_tx(ctx) as conn:
+        with open_backend_service_transaction(
+            self._settings, actor_user_id=ctx.actor_user_id
+        ) as conn:
             rows = conn.execute(
                 f"""
                 SELECT g.id, g.tracking_ref, g.title, g.status, g.priority,
@@ -500,6 +556,61 @@ class PostgresDepartmentCaseDataReader:
         )
         return breakdown.model_dump(mode="json")
 
+    def load_scoped_attachment_contents(
+        self,
+        ctx: PinnedToolExecutionContext,
+        grievance_id: uuid.UUID,
+        *,
+        attachment_id: uuid.UUID | None = None,
+    ) -> list[dict[str, Any]]:
+        """Download and normalize non-redacted evidence attachments server-side."""
+        extra_clause = "AND a.id = %s" if attachment_id is not None else ""
+        params: list[Any] = [grievance_id]
+        if attachment_id is not None:
+            params.append(attachment_id)
+        with open_backend_service_transaction(
+            self._settings, actor_user_id=ctx.actor_user_id
+        ) as conn:
+            rows = conn.execute(
+                f"""
+                SELECT a.id, a.original_filename,
+                       COALESCE(a.verified_mime_type, a.declared_mime_type),
+                       a.file_size_bytes, a.storage_bucket, a.storage_object_key
+                FROM app.grievance_attachments a
+                WHERE a.grievance_id = %s
+                  AND a.deleted_at IS NULL
+                  AND a.visibility <> 'PRIVATE_REDACTED'
+                  {extra_clause}
+                ORDER BY a.created_at ASC
+                LIMIT 3
+                """,
+                params,
+            ).fetchall()
+
+        loaded: list[dict[str, Any]] = []
+        for row in rows:
+            att_id, filename, mime_type, size_bytes, bucket, object_key = row
+            mime = str(mime_type or "").lower().strip()
+            raw_bytes = download_storage_object_server_side(
+                settings=self._settings,
+                bucket=str(bucket),
+                object_key=str(object_key),
+            )
+            entry: dict[str, Any] = {
+                "attachment_id": str(att_id),
+                "filename": str(filename),
+                "mime_type": mime,
+                "file_size_bytes": int(size_bytes),
+            }
+            if mime.startswith("image/"):
+                norm_mime, b64_data, dims = normalize_image_for_vision(raw_bytes, mime)
+                entry["image"] = (norm_mime, b64_data)
+                entry["dimensions"] = f"{dims[0]}x{dims[1]}"
+            elif mime == "application/pdf":
+                entry["pdf_excerpt"] = extract_pdf_text_excerpt(raw_bytes)
+            loaded.append(entry)
+        return loaded
+
 
 def list_permitted_tool_schemas(ctx: PinnedToolExecutionContext) -> list[ToolSchemaSpec]:
     """Filter registered Phase 2 read & propose tools strictly by allow grants."""
@@ -540,10 +651,86 @@ class Phase2ToolExecutor:
         *,
         knowledge_service: Any = None,
         incident_service: Any = None,
+        vision_transport: DepartmentModelTransport | None = None,
     ) -> None:
         self._reader = reader
         self._knowledge_service = knowledge_service
         self._incident_service = incident_service
+        self._vision_transport = vision_transport
+
+    def _resolve_vision_transport(self) -> DepartmentModelTransport | None:
+        if self._vision_transport is not None:
+            return self._vision_transport
+        settings = getattr(self._reader, "_settings", None)
+        if settings is not None:
+            self._vision_transport = HttpxDepartmentModelTransport(settings)
+        return self._vision_transport
+
+    def _authorize_record(
+        self,
+        ctx: PinnedToolExecutionContext,
+        ref_or_id: str,
+        patterns: list[str],
+        constraints: dict[str, Any],
+        tool_name: str,
+    ) -> tuple[dict[str, Any] | None, ToolGateOutcome | None]:
+        if patterns and not any(":" in p for p in patterns):
+            ref_cand = {ref_or_id.strip().lower(), f"ref:{ref_or_id.strip().lower()}"}
+            if not _matches_any_scope_pattern(ref_cand, patterns):
+                return None, ToolGateOutcome(
+                    allowed=False,
+                    policy_outcome="DENIED",
+                    safe_summary=f"Denied '{tool_name}': '{ref_or_id}' outside scope_patterns.",
+                    result_payload={
+                        "allowed": False,
+                        "error_code": "TOOL_SCOPE_PATTERN_DENIED",
+                        "message": (
+                            f"Reference '{ref_or_id}' does not match published scope_patterns."
+                        ),
+                    },
+                )
+        record = self._reader.get_scoped_grievance(ctx, ref_or_id)
+        if record is None:
+            return None, ToolGateOutcome(
+                allowed=False,
+                policy_outcome="DENIED",
+                safe_summary=(
+                    f"Denied/not found grievance '{ref_or_id}' outside department or "
+                    "jurisdiction scope."
+                ),
+                result_payload={
+                    "found": False,
+                    "allowed": False,
+                    "error_code": "OUT_OF_SCOPE_OR_NOT_FOUND",
+                    "message": "Grievance not found within authorized scope.",
+                },
+            )
+        if patterns and not _matches_any_scope_pattern(
+            _normalize_record_scope_tokens(record), patterns
+        ):
+            return None, ToolGateOutcome(
+                allowed=False,
+                policy_outcome="DENIED",
+                safe_summary=f"Denied '{tool_name}': grievance outside scope_patterns.",
+                result_payload={
+                    "allowed": False,
+                    "error_code": "TOOL_SCOPE_PATTERN_DENIED",
+                    "message": "Grievance record does not match tool grant scope_patterns.",
+                },
+            )
+        c_err = _record_satisfies_constraints(record, constraints)
+        if c_err:
+            return None, ToolGateOutcome(
+                allowed=False,
+                policy_outcome="DENIED",
+                safe_summary=f"Denied '{tool_name}': {c_err}",
+                result_payload={
+                    "allowed": False,
+                    "error_code": "TOOL_CONSTRAINT_VIOLATED",
+                    "message": c_err,
+                },
+            )
+        return record, None
 
     def _resolve_knowledge_service(self) -> Any:
         if self._knowledge_service is not None:
@@ -1109,6 +1296,154 @@ class Phase2ToolExecutor:
                         f"remaining {sla_data.get('remaining_hours', '?')}h)."
                     ),
                     result_payload=_cap_and_sanitize_payload({"sla": sla_data}),
+                    grievance_id=g_id,
+                )
+
+            if tool_name == "analyse_evidence":
+                ev_args = validated_args  # type: ignore[assignment]
+                record, denied = self._authorize_record(
+                    ctx, ev_args.ref_or_id, patterns, constraints, tool_name
+                )
+                if denied is not None:
+                    return denied
+                assert record is not None
+                g_id = uuid.UUID(str(record["grievance_id"]))
+                loader = getattr(self._reader, "load_scoped_attachment_contents", None)
+                items = (
+                    loader(ctx, g_id, attachment_id=ev_args.attachment_id)
+                    if callable(loader)
+                    else []
+                )
+                if not items:
+                    return ToolGateOutcome(
+                        allowed=True,
+                        policy_outcome="SUCCEEDED",
+                        safe_summary=(
+                            "No non-redacted uploaded attachments found for "
+                            f"{record['tracking_ref']}."
+                        ),
+                        result_payload={
+                            "grievance_id": str(g_id),
+                            "tracking_ref": record["tracking_ref"],
+                            "attachments_count": 0,
+                            "visual_observations": [],
+                            "is_official_verification": False,
+                        },
+                        grievance_id=g_id,
+                    )
+
+                transport = self._resolve_vision_transport()
+                if transport is None:
+                    return ToolGateOutcome(
+                        allowed=False,
+                        policy_outcome="ERROR",
+                        safe_summary="Evidence vision transport is not configured.",
+                        result_payload={
+                            "allowed": False,
+                            "error_code": "PROVIDER_UNCONFIGURED",
+                            "message": "No server-side vision transport available.",
+                        },
+                        grievance_id=g_id,
+                    )
+
+                settings = getattr(self._reader, "_settings", None)
+                if settings is not None and (
+                    getattr(settings, "gemini_api_key", None) or ""
+                ).strip():
+                    provider_id = "google_gemini"
+                elif settings is not None and (getattr(settings, "llm_provider", "") or "").strip():
+                    provider_id = (
+                        "google_gemini"
+                        if settings.llm_provider.strip().lower() in {"gemini", "google_gemini"}
+                        else "openai_compatible"
+                    )
+                else:
+                    provider_id = "google_gemini"
+                model_name = (
+                    (getattr(settings, "llm_model", None) or "gemini-2.5-flash")
+                    if settings is not None
+                    else "gemini-2.5-flash"
+                )
+                images = [item["image"] for item in items if "image" in item]
+                prompt_lines = [
+                    f"Grievance {record['tracking_ref']}: {record.get('title') or ''}",
+                    f"Category: {record.get('category_name') or ''}",
+                    f"Summary: {record.get('public_summary') or ''}",
+                    "Inspect the attached uploaded evidence file(s) strictly as "
+                    "advisory observations.",
+                ]
+                for idx, item in enumerate(items, start=1):
+                    line = (
+                        f"{idx}. {item['filename']} ({item['mime_type']}, "
+                        f"dims={item.get('dimensions', 'n/a')})"
+                    )
+                    if item.get("pdf_excerpt"):
+                        line += f" | PDF excerpt: {str(item['pdf_excerpt'])[:800]}"
+                    prompt_lines.append(line)
+                try:
+                    vision_resp = transport.complete_turn(
+                        provider=provider_id,
+                        model=model_name,
+                        temperature=0.1,
+                        messages=[
+                            ModelTurnMessage(
+                                role="system",
+                                content=(
+                                    "You are LokSuno Server-Side Evidence Inspector for department "
+                                    "staff. Describe only visible civic evidence, severity clues, "
+                                    "and visible signage accurately without fabricating facts."
+                                ),
+                            ),
+                            ModelTurnMessage(
+                                role="user",
+                                content="\n".join(prompt_lines),
+                                images=images,
+                            ),
+                        ],
+                        tools=[],
+                        timeout_seconds=20.0,
+                        max_tokens=700,
+                    )
+                except ModelRuntimeError as exc:
+                    return ToolGateOutcome(
+                        allowed=False,
+                        policy_outcome="ERROR",
+                        safe_summary=f"Server-side evidence inspection failed ({exc.code}).",
+                        result_payload={
+                            "allowed": False,
+                            "error_code": exc.code,
+                            "message": exc.detail,
+                        },
+                        grievance_id=g_id,
+                    )
+                return ToolGateOutcome(
+                    allowed=True,
+                    policy_outcome="SUCCEEDED",
+                    safe_summary=(
+                        f"Inspected {len(items)} uploaded evidence file(s) for "
+                        f"{record['tracking_ref']}."
+                    ),
+                    result_payload=_cap_and_sanitize_payload(
+                        {
+                            "grievance_id": str(g_id),
+                            "tracking_ref": record["tracking_ref"],
+                            "attachments_count": len(items),
+                            "analysed_attachments": [
+                                {
+                                    "attachment_id": it["attachment_id"],
+                                    "filename": it["filename"],
+                                    "mime_type": it["mime_type"],
+                                }
+                                for it in items
+                            ],
+                            "visual_analysis": vision_resp.text or "",
+                            "is_official_verification": False,
+                            "advisory_note": (
+                                "Server-side visual inspection is advisory only; human "
+                                "officer verification remains authoritative."
+                            ),
+                        }
+                    ),
                     grievance_id=g_id,
                 )
         except HTTPException as exc:

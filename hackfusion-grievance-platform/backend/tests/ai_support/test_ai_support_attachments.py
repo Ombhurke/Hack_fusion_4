@@ -185,35 +185,20 @@ def test_receipt_pdf_status_lookup_works_under_cloud_pii_scrubbing() -> None:
     assert resp.attachments[0].attachable_to_form is False
 
 
-def test_multiple_images_trigger_vision_subagent_and_auto_attach_draft() -> None:
+def test_multiple_images_validate_locally_without_vision_and_auto_attach_draft() -> (
+    None
+):
     citizen = AuthenticatedCitizen(user_id=uuid.uuid4(), email="citizen@example.com")
 
-    def _raw_vision(req: SupportLLMRequest) -> dict:
-        assert len(req.images) == 2
-        return {
-            "attachment_purpose": "complaint_evidence",
-            "visual_summary": (
-                "Broken municipal water main gushing onto residential lane with stagnant water."
-            ),
-            "extracted_tracking_refs": [],
-            "detected_text": ["VAZIRABAD WARD 4"],
-            "suspected_category": "Water Supply",
-            "suspected_severity": "high",
-            "per_file_notes": [
-                {"filename": "pipe_close.png", "summary": "Fractured PVC joint spraying water."},
-                {"filename": "street_flood.png", "summary": "Waterlogging along lane access."},
-            ],
-        }
-
     def _turn_responder(req: SupportLLMRequest) -> SupportLLMResponse:
-        assert len(req.images) == 2
-        assert "Broken municipal water main" in req.system_prompt
+        assert len(req.images) == 0
+        assert "Visual Sub-Agent Overview" not in req.system_prompt
         return SupportLLMResponse(
             intent="support.submission_guidance",
             confidence_band="high",
             reply=(
-                "I inspected both uploaded photos showing a fractured pipe and lane waterlogging, "
-                "and drafted your Water Supply complaint with both photos attached."
+                "I staged both uploaded photos for your Water Supply complaint and prefilled "
+                "your draft from the issue details you provided."
             ),
             language="en",
             draft_stage="ready_to_prefill",
@@ -222,9 +207,7 @@ def test_multiple_images_trigger_vision_subagent_and_auto_attach_draft() -> None
             grievance_draft=PrefilledGrievanceDraft(
                 title="Burst municipal water pipeline flooding Vazirabad lane",
                 description=(
-                    "Citizens uploaded visual evidence showing a fractured municipal water supply "
-                    "pipeline actively leaking and causing heavy waterlogging across the lane in "
-                    "Vazirabad Ward 4, Nanded."
+                    "Municipal water supply pipeline leaking near Vazirabad Ward 4, Nanded."
                 ),
                 category_hint="Water Supply",
                 category_name="Water Supply",
@@ -236,7 +219,7 @@ def test_multiple_images_trigger_vision_subagent_and_auto_attach_draft() -> None
             ),
         )
 
-    provider = FakeSupportProvider(responder=_turn_responder, raw_json_responder=_raw_vision)
+    provider = FakeSupportProvider(responder=_turn_responder)
     orch, sessions = _build_orchestrator(provider=provider)
     session = sessions.create_session(CreateSupportSessionRequest(), citizen=citizen)
 
@@ -263,7 +246,7 @@ def test_multiple_images_trigger_vision_subagent_and_auto_attach_draft() -> None
         )
     )
 
-    assert len(provider.raw_calls) == 1
+    assert len(provider.raw_calls) == 0
     assert resp.client_action == "prefill_grievance_form"
     assert resp.attach_uploaded_files_to_form is True
     assert resp.grievance_draft is not None

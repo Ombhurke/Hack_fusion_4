@@ -131,6 +131,7 @@ def analyse_evidence_endpoint(
         actor_user_id=str(actor.user_id),
         actor_scope=ActorScope.CITIZEN,
     )
+    payload.inline_images.clear()
     return analyse_evidence_for_actor(orchestrator, payload, context)
 
 

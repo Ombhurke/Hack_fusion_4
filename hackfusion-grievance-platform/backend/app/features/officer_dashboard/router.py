@@ -2,16 +2,20 @@
 
 from __future__ import annotations
 
+import uuid
+
 from fastapi import APIRouter, Depends, Query
 
 from app.core.auth import AuthenticatedCitizen, get_current_citizen
 from app.core.config import Settings, get_settings
+from app.features.ai_case.contracts import EvidenceAnalysisResult
 from app.features.officer_dashboard import service
 from app.features.officer_dashboard.schemas import (
     OfficerAssignedCasesResponse,
     OfficerContextResponse,
     OfficerGrievanceDetailResponse,
 )
+from app.schemas.citizen import GrievanceAttachmentItem
 
 router = APIRouter(prefix="/officer", tags=["officer-dashboard"])
 
@@ -55,3 +59,30 @@ def read_officer_grievance_detail(
 ) -> OfficerGrievanceDetailResponse:
     """Return grievance detail scoped by active staff RLS."""
     return service.get_officer_grievance_detail(actor, ref_or_id, settings)
+
+
+@router.get(
+    "/grievances/{ref_or_id}/attachments",
+    response_model=list[GrievanceAttachmentItem],
+)
+def list_officer_grievance_attachments_route(
+    ref_or_id: str,
+    actor: AuthenticatedCitizen = Depends(get_current_citizen),
+    settings: Settings = Depends(get_settings),
+) -> list[GrievanceAttachmentItem]:
+    """List non-redacted evidence attachment metadata for authorized staff."""
+    return service.list_officer_grievance_attachments(actor, ref_or_id, settings)
+
+
+@router.post(
+    "/grievances/{ref_or_id}/attachments/{attachment_id}/analyse",
+    response_model=EvidenceAnalysisResult,
+)
+def analyse_officer_grievance_attachment_route(
+    ref_or_id: str,
+    attachment_id: uuid.UUID,
+    actor: AuthenticatedCitizen = Depends(get_current_citizen),
+    settings: Settings = Depends(get_settings),
+) -> EvidenceAnalysisResult:
+    """Run server-side visual/document AI analysis on an uploaded evidence attachment."""
+    return service.analyse_officer_grievance_attachment(actor, ref_or_id, attachment_id, settings)

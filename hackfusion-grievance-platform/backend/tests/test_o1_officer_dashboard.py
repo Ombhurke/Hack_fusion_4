@@ -50,6 +50,11 @@ class _FakeConnection:
     def cursor(self) -> _FakeCursor:
         return _FakeCursor(self._responses)
 
+    def execute(self, _sql: str, _params: object = None) -> _FakeCursor:
+        cur = _FakeCursor(self._responses)
+        cur.execute(_sql, _params)
+        return cur
+
 
 def _make_client(actor_id: uuid.UUID, email: str = "officer@nanded.gov.in") -> TestClient:
     app = create_app(
@@ -254,3 +259,134 @@ def test_o1_missing_grievance_returns_404() -> None:
         res = client.get("/api/v1/officer/grievances/LS-2026-NOTFOUND")
 
     assert res.status_code == 404
+
+
+def test_o1_officer_attachment_list_and_server_side_vision_analyse() -> None:
+    """Authorized officers can list & inspect attachments server-side; citizens get 403."""
+    import io
+
+    from PIL import Image
+
+    from app.features.ai_case.contracts import EvidenceAnalysisResult
+
+    actor_id = uuid.uuid4()
+    grievance_id = uuid.uuid4()
+    attachment_id = uuid.uuid4()
+    client = _make_client(actor_id)
+    scope_rows = [
+        (uuid.uuid4(), "officer", uuid.uuid4(), "WATER", "Water Supply", None, None, True)
+    ]
+
+    buf = io.BytesIO()
+    Image.new("RGB", (320, 240), color=(40, 120, 200)).save(buf, format="PNG")
+    png_bytes = buf.getvalue()
+
+    @contextmanager
+    def _fake_non_staff_rls(
+        _uid: uuid.UUID, settings: Settings | None = None
+    ) -> Iterator[_FakeConnection]:
+        yield _FakeConnection([[]])
+
+    with patch("app.features.officer_dashboard.service.open_rls_transaction", _fake_non_staff_rls):
+        forbidden = client.post(
+            f"/api/v1/officer/grievances/LS-2026-WATER01/attachments/{attachment_id}/analyse"
+        )
+    assert forbidden.status_code == 403
+
+    @contextmanager
+    def _fake_list_rls(
+        _uid: uuid.UUID, settings: Settings | None = None
+    ) -> Iterator[_FakeConnection]:
+        yield _FakeConnection([scope_rows, (grievance_id, "Pipe leak", "Water pipe leaking")])
+
+    @contextmanager
+    def _fake_list_svc(
+        settings: Settings | None = None, *, actor_user_id: uuid.UUID | None = None
+    ) -> Iterator[_FakeConnection]:
+        _ = (settings, actor_user_id)
+        att_rows = [
+            (
+                attachment_id,
+                grievance_id,
+                "leak.png",
+                "image/png",
+                len(png_bytes),
+                "a" * 64,
+                "CLEAN",
+                "CASE_RESTRICTED",
+                "image/png",
+                datetime(2026, 12, 8, tzinfo=UTC),
+            )
+        ]
+        yield _FakeConnection([att_rows])
+
+    with (
+        patch("app.features.officer_dashboard.service.open_rls_transaction", _fake_list_rls),
+        patch(
+            "app.features.officer_dashboard.service.open_backend_service_transaction",
+            _fake_list_svc,
+        ),
+    ):
+        listed = client.get("/api/v1/officer/grievances/LS-2026-WATER01/attachments")
+    assert listed.status_code == 200
+    assert listed.json()[0]["original_filename"] == "leak.png"
+
+    @contextmanager
+    def _fake_analyse_rls(
+        _uid: uuid.UUID, settings: Settings | None = None
+    ) -> Iterator[_FakeConnection]:
+        yield _FakeConnection([scope_rows, (grievance_id, "Pipe leak", "Water pipe leaking")])
+
+    @contextmanager
+    def _fake_analyse_svc(
+        settings: Settings | None = None, *, actor_user_id: uuid.UUID | None = None
+    ) -> Iterator[_FakeConnection]:
+        _ = (settings, actor_user_id)
+        yield _FakeConnection(
+            [
+                (
+                    attachment_id,
+                    "leak.png",
+                    "image/png",
+                    len(png_bytes),
+                    "Greviance_uploads",
+                    f"{actor_id}/{grievance_id}/{attachment_id}.png",
+                    "CASE_RESTRICTED",
+                )
+            ]
+        )
+
+    fake_result = EvidenceAnalysisResult(
+        evidence_id=str(attachment_id),
+        mime_type="image/png",
+        visible_observations=[],
+        issue_characteristics=["water_pipeline_leak"],
+        relevance_hint="Photo matches reported water pipe leak.",
+        quality_feedback=None,
+        confidence=0.82,
+        confidence_band="high",
+        is_official_verification=False,
+        uncertainty_notes=[],
+    )
+
+    with (
+        patch("app.features.officer_dashboard.service.open_rls_transaction", _fake_analyse_rls),
+        patch(
+            "app.features.officer_dashboard.service.open_backend_service_transaction",
+            _fake_analyse_svc,
+        ),
+        patch(
+            "app.features.officer_dashboard.service.download_storage_object_server_side",
+            return_value=png_bytes,
+        ),
+        patch(
+            "app.features.officer_dashboard.service.inspect_stored_grievance_attachment",
+            return_value=fake_result,
+        ) as inspect_mock,
+    ):
+        analysed = client.post(
+            f"/api/v1/officer/grievances/LS-2026-WATER01/attachments/{attachment_id}/analyse"
+        )
+    assert analysed.status_code == 200
+    assert analysed.json()["issue_characteristics"] == ["water_pipeline_leak"]
+    assert inspect_mock.call_args.kwargs["raw_bytes"] == png_bytes
