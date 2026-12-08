@@ -20,7 +20,7 @@ interface SupportMessageBubbleListProps {
   onAudioEnded?: (e: React.SyntheticEvent<HTMLAudioElement>) => void
   voiceStatus: 'idle' | 'initializing' | 'listening' | 'speaking'
   onNavigateSafe: (route: string) => void
-  onTriggerDraftWorkflow: () => void
+  onTriggerDraftWorkflow: (seedDraft?: PrefilledGrievanceDraft | null) => void
   onOpenPrefilledDraft?: (draft: PrefilledGrievanceDraft) => Promise<void>
   onShareLiveLocation?: () => Promise<void>
   onSelectTaluka: (taluka: string) => void
@@ -128,33 +128,6 @@ export const SupportMessageBubbleList: React.FC<SupportMessageBubbleListProps> =
           </div>
         )}
 
-        {m.grievanceDraft && (
-          <button
-            type="button"
-            onClick={() => {
-              if (onOpenPrefilledDraft) {
-                void onOpenPrefilledDraft(m.grievanceDraft!)
-                return
-              }
-              if (typeof window !== 'undefined') {
-                window.sessionStorage.setItem(
-                  'loksuno_ai_prefill_grievance_v1',
-                  JSON.stringify(m.grievanceDraft),
-                )
-                window.dispatchEvent(
-                  new CustomEvent('loksuno:ai-prefill-grievance', {
-                    detail: m.grievanceDraft,
-                  }),
-                )
-              }
-              onNavigateSafe('/portal?view=new_grievance')
-            }}
-            className="rounded border border-[#15803d] bg-[#15803d] px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-[#166534]"
-          >
-            Open Prefilled Grievance Form
-          </button>
-        )}
-
         {m.draftOfferLiveLocation && onShareLiveLocation && (
           <button
             type="button"
@@ -167,14 +140,20 @@ export const SupportMessageBubbleList: React.FC<SupportMessageBubbleListProps> =
 
         {!m.draftPromptKind &&
           !m.draftActiveQa &&
-          !m.grievanceDraft &&
-          (m.canDraftGrievance ||
+          (Boolean(m.grievanceDraft) ||
+            m.canDraftGrievance ||
             m.intent === 'support.submission_guidance' ||
             (m.intent === 'support.general_help' &&
               m.suggestedActions?.some((a) => a.topic_id === 'submit_grievance'))) && (
             <button
               type="button"
-              onClick={onTriggerDraftWorkflow}
+              onClick={() => {
+                if (m.grievanceDraft && onOpenPrefilledDraft && m.grievanceDraft.ready_to_prefill) {
+                  void onOpenPrefilledDraft(m.grievanceDraft)
+                  return
+                }
+                onTriggerDraftWorkflow(m.grievanceDraft)
+              }}
               className="rounded border border-[#15803d] bg-[#f0fdf4] px-2.5 py-1 text-[11px] font-semibold text-[#14532d] hover:bg-[#dcfce7]"
             >
               Draft the grievance for me

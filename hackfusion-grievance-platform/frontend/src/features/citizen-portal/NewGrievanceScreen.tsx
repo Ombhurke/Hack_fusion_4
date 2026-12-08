@@ -219,8 +219,12 @@ export const NewGrievanceScreen: React.FC<NewGrievanceScreenProps> = ({
       !hasUserEditedRef.current
     ) {
       autoResumedRef.current = true
-      applyDraftFields(existingDraft)
+      const timer = window.setTimeout(() => {
+        applyDraftFields(existingDraft)
+      }, 0)
+      return () => window.clearTimeout(timer)
     }
+    return undefined
   }, [applyDraftFields, autoResumeDraft, existingDraft])
 
   useEffect(() => {
@@ -269,7 +273,9 @@ export const NewGrievanceScreen: React.FC<NewGrievanceScreenProps> = ({
       }
     }
 
-    applyAiPrefill()
+    const timer = window.setTimeout(() => {
+      applyAiPrefill()
+    }, 0)
     const onPrefill = (ev: Event) => {
       const ce = ev as CustomEvent<{
         title?: string
@@ -280,7 +286,10 @@ export const NewGrievanceScreen: React.FC<NewGrievanceScreenProps> = ({
       applyAiPrefill(ce.detail)
     }
     window.addEventListener('loksuno:ai-prefill-grievance', onPrefill)
-    return () => window.removeEventListener('loksuno:ai-prefill-grievance', onPrefill)
+    return () => {
+      window.clearTimeout(timer)
+      window.removeEventListener('loksuno:ai-prefill-grievance', onPrefill)
+    }
   }, [categories])
 
   const queueDraftSave = (next: OfflineDraftFields) => {

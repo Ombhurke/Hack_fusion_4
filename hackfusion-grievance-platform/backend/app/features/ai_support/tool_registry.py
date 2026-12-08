@@ -8,6 +8,7 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Any
 
+from app.features.ai_support.catalog_drafting import lookup_grievance_categories
 from app.features.ai_support.catalog_grounding import load_catalog_snapshot
 from app.features.ai_support.errors import SupportErrorCode, SupportRuntimeError
 from app.features.ai_support.guidance_planner import (
@@ -30,6 +31,7 @@ from app.features.ai_support.tool_validation import (
     APPROVED_NAVIGATION_REGISTRY,
     ApplicationHelpInput,
     CallbackRequestInput,
+    CatalogLookupInput,
     ClearHighlightInput,
     ConsultNavigationAgentInput,
     FindElementInput,
@@ -551,7 +553,12 @@ def build_default_tool_specs(
         ),
         "personal_grievance_lookup": ToolSpec(
             name="personal_grievance_lookup",
-            description="Read-only lookup of signed-in citizen's own grievances (A03).",
+            description=(
+                "Read-only lookup of signed-in citizen's own grievances (A03). "
+                "Supports lookup_mode ('summary_counts' for totals/how-many questions, "
+                "'list_recent', 'latest', 'by_reference', 'filtered') and "
+                "status_filter ('all', 'under_review', 'in_progress', 'resolved', 'closed')."
+            ),
             input_schema=PersonalGrievanceLookupInput,
             requires_auth=True,
             read_only=True,
@@ -584,6 +591,21 @@ def build_default_tool_specs(
             max_retries=1,
             enabled=True,
             handler=_handle_application_help,
+        ),
+        "lookup_grievance_categories": ToolSpec(
+            name="lookup_grievance_categories",
+            description=(
+                "Lookup official grievance categories, subcategories, responsible departments, "
+                "and target SLAs from the Nanded LokSuno database catalog."
+            ),
+            input_schema=CatalogLookupInput,
+            requires_auth=False,
+            read_only=True,
+            idempotent=True,
+            timeout_seconds=2.0,
+            max_retries=1,
+            enabled=True,
+            handler=_handle_lookup_grievance_categories,
         ),
         "language_selection": ToolSpec(
             name="language_selection",
@@ -1011,6 +1033,15 @@ async def _handle_consult_navigation_agent(
         ],
         "feature_matches": search_application_features(args.goal)[:3],
     }
+
+
+async def _handle_lookup_grievance_categories(
+    args: StrictToolModel,
+    _ctx: ToolExecutionContext,
+) -> dict[str, Any]:
+    assert isinstance(args, CatalogLookupInput)
+    matches = lookup_grievance_categories(args.query, limit=args.limit)
+    return {"query": args.query, "matches": matches, "count": len(matches)}
 
 
 async def _handle_lookup_grievance_catalog(

@@ -179,6 +179,7 @@ export interface PrefilledGrievanceDraft {
   department_name?: string
   jurisdiction_id?: string
   taluka_name?: string
+  taluka_hint?: string
   locality?: string
   incident_date?: string | null
   incident_duration?: string | null

@@ -40,6 +40,7 @@ INTENT_REGISTRY: dict[str, IntentDefinition] = {
             "knowledge_search",
             "application_help",
             "lookup_grievance_catalog",
+            "lookup_grievance_categories",
             "request_user_location",
             "lookup_landmark_address",
             "inspect_session_attachments",
@@ -58,6 +59,7 @@ INTENT_REGISTRY: dict[str, IntentDefinition] = {
         requires_auth=False,
         allowed_tools=(
             "lookup_grievance_catalog",
+            "lookup_grievance_categories",
             "request_user_location",
             "lookup_landmark_address",
             "inspect_session_attachments",
@@ -80,7 +82,12 @@ INTENT_REGISTRY: dict[str, IntentDefinition] = {
         intent_id="support.department_service_info",
         description="Department responsibilities, service categories, and target SLA standards.",
         requires_auth=False,
-        allowed_tools=("lookup_grievance_catalog", "knowledge_search", "application_help"),
+        allowed_tools=(
+            "lookup_grievance_catalog",
+            "lookup_grievance_categories",
+            "knowledge_search",
+            "application_help",
+        ),
     ),
     "support.policy_procedure": IntentDefinition(
         intent_id="support.policy_procedure",

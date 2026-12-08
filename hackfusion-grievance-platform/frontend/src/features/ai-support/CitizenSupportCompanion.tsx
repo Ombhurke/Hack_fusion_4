@@ -188,9 +188,15 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
     try {
       const saved = JSON.parse(raw) as { sessionId: string; anonToken?: string | null }
       if (!saved.sessionId) return
-      void resolveActiveAuthToken()
-        .then((jwt) => resumeSupportSession(saved.sessionId, jwt, saved.anonToken))
-        .then((res) => {
+      void (async () => {
+        const jwt = await resolveActiveAuthToken()
+        // If user signed in after an earlier anonymous session, don't restore the stale anonymous session
+        if (saved.anonToken && jwt) {
+          window.sessionStorage.removeItem(SESSION_STORAGE_KEY)
+          return
+        }
+        try {
+          const res = await resumeSupportSession(saved.sessionId, jwt, saved.anonToken)
           if (cancelled) return
           setSessionId(res.session_id)
           setAnonToken(saved.anonToken ?? null)
@@ -216,10 +222,10 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
               })),
             })),
           )
-        })
-        .catch(() => {
+        } catch {
           window.sessionStorage.removeItem(SESSION_STORAGE_KEY)
-        })
+        }
+      })()
     } catch {
       // Ignore malformed local storage
     }
@@ -517,9 +523,20 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
     [handleGuidanceControl, resolveActiveAuthToken, speakStepHint],
   )
 
+  const submitSpotlightTimerRef = useRef<number | null>(null)
+
   useEffect(() => {
     runGuideActionRef.current = runGuideAction
   }, [runGuideAction])
+
+  useEffect(() => {
+    return () => {
+      if (typeof window !== 'undefined' && submitSpotlightTimerRef.current !== null) {
+        window.clearTimeout(submitSpotlightTimerRef.current)
+        submitSpotlightTimerRef.current = null
+      }
+    }
+  }, [])
 
   const finalizeAndFillRaiseGrievance = async (flow: AgentDraftFlowState) => {
     clearActiveHighlight()
@@ -616,6 +633,27 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
     setDraftFlow(INITIAL_DRAFT_FLOW)
     if (!onNewGrievancePage) {
       requestCitizenPortalNewGrievance(onNavigateRoute)
+      if (typeof window !== 'undefined') {
+        if (submitSpotlightTimerRef.current !== null) {
+          window.clearTimeout(submitSpotlightTimerRef.current)
+        }
+        submitSpotlightTimerRef.current = window.setTimeout(() => {
+          submitSpotlightTimerRef.current = null
+          runGuideActionRef.current(
+            {
+              action: 'highlight_element',
+              target_id: 'citizen.grievance.submit',
+              explanation:
+                'All grievance details are pre-filled. Please review them and click Submit Grievance.',
+              expected_outcome: 'Your grievance is submitted.',
+              language: locale,
+              candidate_targets: [],
+            },
+            sessionId,
+            anonToken,
+          )
+        }, 150)
+      }
     }
   }
 
@@ -1027,8 +1065,13 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
   const runAutoDraftWithIssue = async (
     issueOverride?: string,
     messagesSnapshot?: ChatEntry[],
+    seedDraft?: PrefilledGrievanceDraft | null,
   ) => {
     const activeMessages = messagesSnapshot ?? messages
+    const resolvedSeed =
+      seedDraft ??
+      [...activeMessages].reverse().find((m) => Boolean(m.grievanceDraft))?.grievanceDraft ??
+      null
     const issueText = (issueOverride ?? extractCitizenIssueText(activeMessages)).trim()
     if (!issueText) {
       setDraftFlow({ ...INITIAL_DRAFT_FLOW, step: 'collecting_issue' })
@@ -1050,17 +1093,23 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
       const hasToken = Boolean(token)
 
       const existingAiDraft = extractAiDraftFromMessages(activeMessages)
+      const hasLangGraphSeed = Boolean(
+        resolvedSeed?.title &&
+          resolvedSeed.title.trim().length >= 5 &&
+          resolvedSeed?.description &&
+          resolvedSeed.description.trim().length >= 40,
+      )
       const fetchAiDraftPromise =
-        existingAiDraft.title && existingAiDraft.description
+        hasLangGraphSeed || (existingAiDraft.title && existingAiDraft.description)
           ? Promise.resolve<string | null>(null)
           : ensureSession()
-              .then(({ sid, tok }) =>
+              .then(({ sid, tok, jwt: sessToken }) =>
                 sendSupportMessage(
                   sid,
                   `Draft a formal grievance for this civic issue: "${issueText}". Format strictly with **Title:** <specific title>, **Description:** <detailed 2-3 sentence formal complaint describing safety/impact and urgent action requested>, and **Suggested Department:** <department name>.`,
                   locale,
                   pageMeta.context,
-                  authToken,
+                  sessToken ?? token,
                   tok,
                   captureSafePageObservation(),
                 ),
@@ -1082,13 +1131,20 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
       const memory = loadCitizenDraftMemory()
       const locality =
         detected.addressText?.trim() ||
+        resolvedSeed?.locality?.trim() ||
         memory?.locality?.trim() ||
         ''
 
-      let matchedJurisdiction = matchJurisdictionFromText(
-        `${detected.fullDisplayAddress ?? ''} ${locality} ${issueText}`,
-        jurisdictions,
-      )
+      const talukaSearchCorpus = [
+        detected.fullDisplayAddress ?? '',
+        locality,
+        resolvedSeed?.taluka_name ?? '',
+        resolvedSeed?.taluka_hint ?? '',
+        issueText,
+      ]
+        .filter(Boolean)
+        .join(' ')
+      let matchedJurisdiction = matchJurisdictionFromText(talukaSearchCorpus, jurisdictions)
       if (!matchedJurisdiction && memory?.jurisdictionId) {
         matchedJurisdiction = jurisdictions.find((j) => j.id === memory.jurisdictionId) ?? null
       }
@@ -1098,7 +1154,7 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
 
       const resolvedTalukaName =
         matchedJurisdiction?.name ??
-        (memory?.talukaName?.trim() || '')
+        (resolvedSeed?.taluka_hint?.trim() || memory?.talukaName?.trim() || '')
       const resolvedJurisdictionId =
         matchedJurisdiction?.id ??
         (memory?.jurisdictionId?.trim() || '')
@@ -1110,22 +1166,33 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
         language: locale,
         hasAuthToken: hasToken,
         aiDraftReplyText,
+        langGraphDraft: resolvedSeed,
       })
 
-      const matchedCategory = matchCategoryFromCatalog(issueText, categories, {
-        categoryHint: structured.categoryHint,
-        departmentHint: structured.departmentHint,
-      })
+      const matchedCategory =
+        (resolvedSeed?.category_id
+          ? categories.find((c) => c.category_id === resolvedSeed.category_id)
+          : undefined) ??
+        matchCategoryFromCatalog(issueText, categories, {
+          categoryHint:
+            structured.categoryHint ??
+            resolvedSeed?.subcategory ??
+            resolvedSeed?.category_name ??
+            resolvedSeed?.category_hint,
+          departmentHint: structured.departmentHint ?? resolvedSeed?.department_name,
+        })
 
       advanceDraftWizard({
         step: 'idle',
         title: structured.title,
         description: structured.description,
-        categoryName: matchedCategory?.category_name ?? '',
-        categoryId: matchedCategory?.category_id ?? '',
+        categoryName: matchedCategory?.category_name ?? resolvedSeed?.category_name ?? '',
+        categoryId: matchedCategory?.category_id ?? resolvedSeed?.category_id ?? '',
         categoryHint: structured.categoryHint ?? matchedCategory?.subcategory,
         departmentHint:
-          structured.departmentHint ?? matchedCategory?.responsible_department_name,
+          structured.departmentHint ??
+          matchedCategory?.responsible_department_name ??
+          resolvedSeed?.department_name,
         jurisdictionId: resolvedJurisdictionId,
         talukaName: resolvedTalukaName,
         locality,
@@ -1271,7 +1338,7 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
     })
   }
 
-  const triggerDraftWorkflowFromButton = () => {
+  const triggerDraftWorkflowFromButton = (seedDraft?: PrefilledGrievanceDraft | null) => {
     if (loading) return
     const entry: ChatEntry = {
       id: nextId('u-draft'),
@@ -1280,7 +1347,7 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
     }
     const snapshot = [...messages, entry]
     setMessages(snapshot)
-    void runAutoDraftWithIssue(undefined, snapshot)
+    void runAutoDraftWithIssue(undefined, snapshot, seedDraft)
   }
 
   const handleChatFilesSelected = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -1514,7 +1581,8 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
         !resp.grievance_draft?.ready_to_prefill &&
         resp.intent !== 'support.personal_grievance_status' &&
         resp.intent !== 'support.emergency' &&
-        (resp.intent === 'support.submission_guidance' ||
+        (Boolean(resp.grievance_draft) ||
+          resp.intent === 'support.submission_guidance' ||
           resp.suggested_actions?.some((a) => a.topic_id === 'submit_grievance') ||
           looksLikeDraftOfferReply(resp.reply) ||
           looksLikeCivicProblem(trimmed))
@@ -1674,6 +1742,14 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
           voiceRes.draft_state?.missing_fields?.some((f) => /loc|gps|address|taluka/i.test(f)),
       )
       if (voiceRes.assistant_reply) {
+        const canOfferVoiceDraft =
+          voiceRes.intent !== 'support.personal_grievance_status' &&
+          voiceRes.intent !== 'support.emergency' &&
+          (Boolean(voiceRes.grievance_draft) ||
+            voiceRes.intent === 'support.submission_guidance' ||
+            voiceRes.suggested_actions?.some((a) => a.topic_id === 'submit_grievance') ||
+            looksLikeDraftOfferReply(voiceRes.assistant_reply) ||
+            looksLikeCivicProblem(voiceRes.transcript))
         setMessages((prev) => [
           ...prev,
           {
@@ -1683,6 +1759,7 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
             intent: voiceRes.intent,
             suggestedActions: voiceRes.suggested_actions,
             grievanceDraft: voiceRes.grievance_draft,
+            canDraftGrievance: canOfferVoiceDraft,
             draftActiveQa: isActiveVoiceQa,
             draftOfferLiveLocation: offersVoiceLocation,
             draftPromptKind:
@@ -2182,7 +2259,7 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
                 ))}
                 <button
                   type="button"
-                  onClick={triggerDraftWorkflowFromButton}
+                  onClick={() => triggerDraftWorkflowFromButton()}
                   className="rounded-full border border-[#15803d]/40 bg-[#f0fdf4] px-2.5 py-1 text-[11px] font-semibold text-[#14532d] transition hover:bg-[#dcfce7]"
                 >
                   Draft grievance for me

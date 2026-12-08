@@ -79,6 +79,20 @@ def test_a05_dev_app_health_and_multi_turn_agent_conversation() -> None:
 
     def _agent_responder(req):
         q = req.user_message.lower()
+        if "currently have in progress" in q:
+            return SupportLLMResponse(
+                intent="support.personal_grievance_status",
+                confidence_band="high",
+                reply="Checking your grievances.",
+                language="en",
+                proposed_tool_calls=[
+                    ProposedToolCall(
+                        call_id="c1b",
+                        tool_name="personal_grievance_lookup",
+                        arguments={},
+                    )
+                ],
+            )
         if "how many" in q:
             return SupportLLMResponse(
                 intent="support.personal_grievance_status",
@@ -181,6 +195,15 @@ def test_a05_dev_app_health_and_multi_turn_agent_conversation() -> None:
         )
         assert r1.status_code == 200
         assert "1 grievance(s)" in r1.json()["reply"]
+
+        # Turn 1b: Even when LLM omits lookup_mode="summary_counts", count question returns summary
+        r1b = client.post(
+            f"/api/v1/ai/support/sessions/{sid}/messages",
+            json={"content": "How many grievances do I currently have in progress?"},
+        )
+        assert r1b.status_code == 200
+        assert "1 grievance(s)" in r1b.json()["reply"]
+        assert "LS-2026-0201" not in r1b.json()["reply"]
 
         # Turn 2: Follow-up on latest + department
         r2 = client.post(

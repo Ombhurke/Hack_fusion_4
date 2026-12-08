@@ -369,8 +369,8 @@ describe('LokSuno Sahayak interactive grievance pre-filling', () => {
         confirmed_by_citizen: true,
       },
     })
-    expect(String(submittedBody?.description ?? '')).not.toContain('Hey सहायक')
-    expect(String(submittedBody?.description ?? '').length).toBeGreaterThanOrEqual(80)
+    expect(String(submittedBody.description ?? '')).not.toContain('Hey सहायक')
+    expect(String(submittedBody.description ?? '').length).toBeGreaterThanOrEqual(80)
   })
 
   it('asks for missing taluka & address when location is off, stores them, and reuses stored info on subsequent drafts', async () => {
@@ -496,6 +496,164 @@ describe('LokSuno Sahayak interactive grievance pre-filling', () => {
     await waitFor(() => {
       expect(screen.getByRole('button', { name: 'Draft the grievance for me' })).toBeInTheDocument()
     })
+  })
+
+  it('unifies LangGraph grievance_draft seed with interactive Raise Grievance pre-filling without duplicate split buttons', async () => {
+    mockCitizenSession()
+    saveCitizenDraftMemory({
+      jurisdictionId: '00000000-0000-4000-8000-000000000101',
+      talukaName: 'Nanded',
+      locality: 'Shivaji Nagar, Nanded',
+    })
+
+    Object.defineProperty(navigator, 'geolocation', {
+      configurable: true,
+      value: {
+        getCurrentPosition: vi.fn((_ok: PositionCallback, err?: PositionErrorCallback) => {
+          err?.({ code: 1, message: 'Permission denied' } as GeolocationPositionError)
+        }),
+      },
+    })
+
+    let supportMessageCalls = 0
+    const supportAuthHeaders: Array<string | null> = []
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input)
+        const method = (init?.method ?? 'GET').toUpperCase()
+        if (url.endsWith('/api/v1/ai/support/sessions')) {
+          const headers = new Headers(init?.headers)
+          supportAuthHeaders.push(headers.get('Authorization'))
+          return new Response(
+            JSON.stringify({
+              session_id: '11111111-1111-1111-1111-111111111111',
+              owner_type: 'citizen',
+              preferred_language: 'en',
+              expires_at: '2026-12-03T12:00:00Z',
+              messages: [],
+            }),
+            { status: 201 },
+          )
+        }
+        if (url.endsWith('/messages')) {
+          supportMessageCalls += 1
+          const headers = new Headers(init?.headers)
+          supportAuthHeaders.push(headers.get('Authorization'))
+          return new Response(
+            JSON.stringify({
+              message_id: '33333333-3333-3333-3333-333333333333',
+              session_id: '11111111-1111-1111-1111-111111111111',
+              intent: 'support.submission_guidance',
+              confidence_band: 'high',
+              clarification_needed: false,
+              reply: 'I have prepared your draft and can fill out the form for you now.',
+              language: 'en',
+              citations: [],
+              suggested_actions: [],
+              tool_executions: [],
+              grievance_draft: {
+                title: 'Urgent Repair Needed for Fallen Electric Pole Hazard',
+                description:
+                  'An electrical safety hazard has been reported in the neighborhood: fallen electric pole sparking near homes. Immediate isolation and restoration are requested.',
+                category_hint: 'Street Lighting and Electricity',
+                category_id: 'C010',
+                category_name: 'Street Lighting and Electricity',
+                subcategory: 'Exposed wire / electrical hazard',
+                department_name: 'Electricity Distribution Department',
+                taluka_hint: 'Nanded',
+                locality: '',
+              },
+              emergency_bypass_triggered: false,
+              handoff_recommended: false,
+              trace_id: 'tr_unified',
+            }),
+            { status: 200 },
+          )
+        }
+        if (url.endsWith('/api/v1/catalog/categories')) {
+          return new Response(
+            JSON.stringify([
+              {
+                category_id: 'C010',
+                category_name: 'Street Lighting and Electricity',
+                subcategory: 'Exposed wire / electrical hazard',
+                responsible_department_name: 'Electricity Distribution Department',
+                sla_days: 1,
+                default_priority: 'CRITICAL',
+              },
+            ]),
+            { status: 200 },
+          )
+        }
+        if (url.endsWith('/api/v1/catalog/jurisdictions')) {
+          return new Response(
+            JSON.stringify([
+              {
+                id: '00000000-0000-4000-8000-000000000101',
+                name: 'Nanded',
+                jurisdiction_type: 'TALUKA',
+              },
+            ]),
+            { status: 200 },
+          )
+        }
+        if (url.endsWith('/api/v1/ai/case/draft') && method === 'POST') {
+          throw new Error('Should not call extra prepareCaseDraft when LangGraph already provided a full draft')
+        }
+        return new Response('{}', { status: 200 })
+      }),
+    )
+
+    const onNavigateRoute = vi.fn()
+    const { unmount } = render(<CitizenSupportCompanion onNavigateRoute={onNavigateRoute} />)
+    fireEvent.click(screen.getByRole('button', { name: /Open LokSuno Support Assistant/i }))
+    fireEvent.change(screen.getByPlaceholderText('Ask LokSuno Sahayak...'), {
+      target: { value: 'Electric pole fell and wires are sparking' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }))
+
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'Draft the grievance for me' })).toBeInTheDocument()
+    })
+    // No duplicate split button from merge
+    expect(screen.queryByRole('button', { name: 'Open Prefilled Grievance Form' })).not.toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Draft the grievance for me' }))
+    await waitFor(() => {
+      expect(screen.getByText(/Do you want to upload a photo\?/i)).toBeInTheDocument()
+    })
+    expect(supportMessageCalls).toBe(1)
+    expect(supportAuthHeaders).toEqual([
+      'Bearer mock-citizen-jwt',
+      'Bearer mock-citizen-jwt',
+    ])
+
+    fireEvent.click(screen.getByRole('button', { name: 'No, fill form now' }))
+    await waitFor(() => {
+      expect(onNavigateRoute).toHaveBeenCalledWith('/portal?view=new_grievance')
+    })
+
+    unmount()
+    render(
+      <LocaleProvider>
+        <NewGrievanceScreen
+          categories={CATEGORIES}
+          jurisdictions={JURISDICTIONS}
+          catalogLoading={false}
+          catalogError={null}
+          onRetryCatalog={vi.fn()}
+          onCreated={vi.fn()}
+          onCancel={vi.fn()}
+        />
+      </LocaleProvider>,
+    )
+    await waitFor(() => {
+      expect(
+        screen.getByDisplayValue('Urgent Repair Needed for Fallen Electric Pole Hazard'),
+      ).toBeInTheDocument()
+    })
+    expect(screen.getByDisplayValue('Shivaji Nagar, Nanded')).toBeInTheDocument()
   })
 
   it('runs grouped Q&A, uses live location, suppresses button spotlights, and prefills in place when already on new_grievance', async () => {

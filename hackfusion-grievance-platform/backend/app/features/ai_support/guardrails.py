@@ -153,6 +153,11 @@ def build_system_prompt(preferred_language: SupportedLocale) -> str:
         "accessibility_settings). "
         "Only call 'consult_navigation_agent' when the citizen wants UI navigation guidance "
         "or asks where a button/setting/page is — NEVER during active grievance drafting Q&A. "
+        "Use 'personal_grievance_lookup' when a signed-in citizen asks about their submitted "
+        "grievances, counts, or tracking IDs (for 'how many' / count questions, pass "
+        '{"lookup_mode": "summary_counts", "status_filter": "all"}), and use '
+        "'lookup_grievance_catalog' or 'lookup_grievance_categories' to fetch verified categories, "
+        "departments, and SLAs. "
         "Never invent government rules, tracking numbers, departments, or grievance statuses. "
         "Help citizens empathetically in their language even when they express urgency or anger. "
         f"Respond concisely in the citizen's language (preferred: {preferred_language}). "

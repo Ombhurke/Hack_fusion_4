@@ -23,6 +23,10 @@ from langgraph.graph import END, START, StateGraph
 from app.core.auth import AuthenticatedCitizen
 from app.features.ai_support.app_navigator_agent import NavigationSubAgent
 from app.features.ai_support.attachment_intelligence import AttachmentBatchAnalysis
+from app.features.ai_support.catalog_drafting import (
+    is_civic_problem_text,
+    synthesize_unified_grievance_draft,
+)
 from app.features.ai_support.catalog_grounding import (
     CatalogSnapshot,
     format_catalog_prompt_context,
@@ -92,70 +96,64 @@ _REF_CODE_RE = re.compile(
 )
 
 
-def _synthesize_grievance_draft(raw_text: str) -> PrefilledGrievanceDraft | None:
-    """Build a structured prefilled draft when a citizen describes a real civic problem."""
-    lower = raw_text.lower()
-    if any(
-        phrase in lower
-        for phrase in (
-            "how do i submit",
-            "how to submit",
-            "how do i file",
-            "which form",
-            "कौन सा फॉर्म",
-            "कशी तक्रार",
-        )
-    ):
+def _synthesize_grievance_draft(
+    raw_text: str,
+    *,
+    existing_draft: PrefilledGrievanceDraft | None = None,
+) -> PrefilledGrievanceDraft | None:
+    """Build or enrich a Category Master draft while preserving optional incident details."""
+    draft = synthesize_unified_grievance_draft(raw_text, existing_draft=existing_draft)
+    if draft is None:
         return None
-    category_hint = "Municipal Services"
-    if any(k in lower for k in ("water", "पानी", "पाणी", "pipe", "tap", "supply")):
-        category_hint = "Water Supply"
-    elif any(k in lower for k in ("road", "pothole", "street", "सड़क", "रस्ता")):
-        category_hint = "Roads"
-    elif any(k in lower for k in ("garbage", "waste", "drain", "sewer", "sanitation", "कचरा")):
-        category_hint = "Sanitation"
-    elif any(k in lower for k in ("light", "electricity", "power", "बिजली", "वीज")):
-        category_hint = "Electricity"
-    elif any(k in lower for k in ("corrupt", "bribe", "रिश्वत", "लाच")):
-        category_hint = "Corruption / Vigilance"
 
-    incident_date: str | None = None
-    date_match = _ISO_DATE_RE.search(raw_text)
-    if date_match:
-        incident_date = sanitize_incident_date_value(date_match.group(1))
+    lower = raw_text.lower()
+    updates: dict[str, str | None] = {}
 
-    incident_duration: str | None = None
-    if any(k in lower for k in ("started today", "since today", "आज से", "आजपासून")):
-        incident_duration = "today_new"
-    elif any(k in lower for k in ("few days", "days", "दिन", "दिवस")):
-        incident_duration = "days_1_7"
-    elif any(k in lower for k in ("weeks", "सप्ताह", "आठवडे")):
-        incident_duration = "weeks_1_4"
-    elif any(k in lower for k in ("months", "महीन", "महिने")):
-        incident_duration = "months_1_6"
-    elif any(k in lower for k in ("ongoing", "recurring", "every day", "रोज", "दररोज")):
-        incident_duration = "ongoing"
+    if not draft.incident_date:
+        date_match = _ISO_DATE_RE.search(raw_text)
+        if date_match:
+            parsed_date = sanitize_incident_date_value(date_match.group(1))
+            if parsed_date:
+                updates["incident_date"] = parsed_date
 
-    reference_number = ""
-    ref_match = _REF_CODE_RE.search(raw_text)
-    if ref_match:
-        candidate = ref_match.group(1).strip()
-        if any(ch.isdigit() for ch in candidate):
-            reference_number = candidate[:100]
+    if not draft.incident_duration:
+        if any(k in lower for k in ("started today", "since today", "आज से", "आजपासून")):
+            updates["incident_duration"] = "today_new"
+        elif any(k in lower for k in ("few days", "days", "दिन", "दिवस")):
+            updates["incident_duration"] = "days_1_7"
+        elif any(k in lower for k in ("weeks", "सप्ताह", "आठवडे")):
+            updates["incident_duration"] = "weeks_1_4"
+        elif any(k in lower for k in ("months", "महीन", "महिने")):
+            updates["incident_duration"] = "months_1_6"
+        elif any(k in lower for k in ("ongoing", "recurring", "every day", "रोज", "दररोज")):
+            updates["incident_duration"] = "ongoing"
 
-    cleaned = raw_text.strip().rstrip(".!")
-    title = cleaned[:80] if len(cleaned) <= 80 else f"{cleaned[:77]}..."
-    return PrefilledGrievanceDraft(
-        title=title[0].upper() + title[1:] if title else "Civic Grievance",
-        description=(
-            f"Citizen reported issue: {raw_text.strip()}\n\n"
-            "Requesting urgent inspection and resolution from the concerned department."
-        ),
-        category_hint=category_hint,
-        locality="",
-        incident_date=incident_date,
-        incident_duration=incident_duration,
-        reference_number=reference_number,
+    if not draft.reference_number:
+        ref_match = _REF_CODE_RE.search(raw_text)
+        if ref_match:
+            candidate = ref_match.group(1).strip()
+            if any(ch.isdigit() for ch in candidate):
+                updates["reference_number"] = candidate[:100]
+
+    return draft.model_copy(update=updates) if updates else draft
+
+
+def _is_count_question(text: str) -> bool:
+    """Detect whether the citizen is asking for a count/total rather than a detailed list."""
+    lower = text.strip().lower()
+    count_phrases = (
+        "how many",
+        "count of",
+        "total number",
+        "total grievance",
+        "total complaint",
+        "कितने",
+        "कितनी",
+        "किती",
+    )
+    list_overrides = ("list all", "show all", "show details", "list them")
+    return any(p in lower for p in count_phrases) and not any(
+        ov in lower for ov in list_overrides
     )
 
 
@@ -745,7 +743,20 @@ class SupportTurnLangGraphRunner:
         tool_summaries = state.get("tool_summaries", [])
         tool_outputs = state.get("tool_outputs", [])
 
-        final_reply = self._compose_reply(llm_response, tool_summaries, tool_outputs, locale)
+        compose_outputs = tool_outputs
+        if _is_count_question(payload.content) and tool_outputs:
+            compose_outputs = [
+                {**out, "lookup_mode": "summary_counts"}
+                if (
+                    "grievances" in out
+                    and "counts_by_status" in out
+                    and out.get("lookup_mode") != "by_reference"
+                )
+                else out
+                for out in tool_outputs
+            ]
+
+        final_reply = self._compose_reply(llm_response, tool_summaries, compose_outputs, locale)
         final_reply, leak_triggered = sanitize_assistant_reply(
             final_reply, locale=llm_response.language
         )
@@ -840,8 +851,10 @@ class SupportTurnLangGraphRunner:
             dynamic_guide_action is None
             and payload.page_observation is not None
             and not llm_response.clarification_needed
-            and not has_draft_signal
-            and (consulted_nav or intent_id == "support.app_navigation")
+            and (
+                (consulted_nav and llm_response.draft_stage != "gathering_info")
+                or (intent_id == "support.app_navigation" and not has_draft_signal)
+            )
         )
         if allow_auto_nav:
             recent_ctx = " ".join(m["content"] for m in state.get("outbound_context", [])[-2:])
@@ -919,8 +932,32 @@ class SupportTurnLangGraphRunner:
                 grievance_draft = grievance_draft.model_copy(update={"ready_to_prefill": True})
                 if client_action == "none":
                     client_action = "prefill_grievance_form"
+        elif grievance_draft is None and (
+            intent_id == "support.submission_guidance"
+            or (
+                intent_id in {"support.general_help", "support.ambiguous"}
+                and is_civic_problem_text(payload.content)
+            )
+        ):
+            issue_source = payload.content
+            if not is_civic_problem_text(issue_source):
+                for candidate in reversed(state.get("outbound_context", [])):
+                    if candidate.get("role") == "user" and candidate.get("content"):
+                        if is_civic_problem_text(candidate["content"]):
+                            issue_source = candidate["content"]
+                            break
+            grievance_draft = _synthesize_grievance_draft(issue_source)
 
         if grievance_draft is not None:
+            issue_seed = (
+                "; ".join(f"{k}: {v}" for k, v in merged_facts.items()) or payload.content
+            )
+            enriched = _synthesize_grievance_draft(
+                issue_seed,
+                existing_draft=grievance_draft,
+            )
+            if enriched is not None:
+                grievance_draft = enriched
             grievance_draft = ground_grievance_draft(grievance_draft, catalog_snapshot)
             if client_action in {"prompt_evidence_upload", "prefill_grievance_form"}:
                 grievance_draft = grievance_draft.model_copy(update={"ready_to_prefill": True})
@@ -932,8 +969,9 @@ class SupportTurnLangGraphRunner:
                     )
 
         if has_draft_signal:
-            # Clear any active spotlight highlight so UI guidance and drafting never collide
-            dynamic_guide_action = None
+            # Clear active spotlight highlight during Q&A drafting unless navigation was requested
+            if llm_response.draft_stage == "gathering_info" or not consulted_nav:
+                dynamic_guide_action = None
             if next_guidance_state.status in {"GUIDING", "WAITING_FOR_USER", "PAUSED"}:
                 next_guidance_state = next_guidance_state.model_copy(
                     update={"status": "IDLE", "highlighted_target": None}
