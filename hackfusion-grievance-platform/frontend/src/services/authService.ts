@@ -236,6 +236,8 @@ async function runAuthCallbackAndRestoreSession(): Promise<CallbackProcessResult
   const isRecoveryFlow =
     otpType === 'recovery' ||
     hashType === 'recovery' ||
+    otpType === 'invite' ||
+    hashType === 'invite' ||
     searchParams.get('recovery') === '1' ||
     (hasWindow &&
       (window.location.pathname.startsWith('/reset-password') ||
@@ -269,7 +271,13 @@ async function runAuthCallbackAndRestoreSession(): Promise<CallbackProcessResult
   }
 
   try {
-    if (tokenHash && (otpType === 'magiclink' || otpType === 'email' || otpType === 'recovery')) {
+    if (
+      tokenHash &&
+      (otpType === 'magiclink' ||
+        otpType === 'email' ||
+        otpType === 'recovery' ||
+        otpType === 'invite')
+    ) {
       const { data, error } = await auth.verifyOtp({
         token_hash: tokenHash,
         type: otpType,

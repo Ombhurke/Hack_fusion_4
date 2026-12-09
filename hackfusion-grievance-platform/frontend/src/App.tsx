@@ -363,11 +363,13 @@ export function App() {
     return <ForgotPasswordPage />
   }
   if (
-    pathname.endsWith('/auth/callback') &&
+    (pathname.endsWith('/auth/callback') || pathname === '/' || pathname === '') &&
     typeof window !== 'undefined' &&
     (window.location.search.includes('recovery=1') ||
       window.location.search.includes('type=recovery') ||
-      window.location.hash.includes('type=recovery'))
+      window.location.hash.includes('type=recovery') ||
+      window.location.search.includes('type=invite') ||
+      window.location.hash.includes('type=invite'))
   ) {
     return <ForgotPasswordPage />
   }

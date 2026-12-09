@@ -425,4 +425,32 @@ describe('LokSuno Supabase Magic Link Auth (mocked client, no real emails sent)'
     expect(window.location.pathname).toBe('/portal')
     expect(window.location.search).toBe('')
   })
+
+  it('routes Supabase invited officer links (type=invite) to Set New Password instead of signing in without password setup', async () => {
+    const verifyOtp = vi.fn().mockResolvedValue({
+      data: {
+        session: {
+          access_token: 'invite-access-jwt',
+          refresh_token: 'invite-refresh-token',
+          user: { id: 'officer-invited-1', email: 'new.officer@nanded.gov.in' },
+        },
+        user: { id: 'officer-invited-1', email: 'new.officer@nanded.gov.in' },
+      },
+      error: null,
+    })
+
+    setAuthClientForTests(createMockAuthClient({ verifyOtp }))
+    window.history.replaceState({}, '', '/auth/callback?token_hash=invite-hash-99&type=invite')
+
+    render(<App />)
+
+    await waitFor(() => {
+      expect(screen.getByRole('heading', { name: /Set New Password/i })).toBeInTheDocument()
+    })
+    expect(verifyOtp).toHaveBeenCalledWith({
+      token_hash: 'invite-hash-99',
+      type: 'invite',
+    })
+    expect(screen.getByLabelText(/^New password/i)).toBeInTheDocument()
+  })
 })

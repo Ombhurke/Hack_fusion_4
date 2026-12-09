@@ -184,6 +184,8 @@ export const ForgotPasswordPage: React.FC = () => {
         window.location.search.includes('recovery=1') ||
         window.location.search.includes('type=recovery') ||
         window.location.hash.includes('type=recovery') ||
+        window.location.search.includes('type=invite') ||
+        window.location.hash.includes('type=invite') ||
         window.location.pathname.startsWith('/reset-password'))
 
     void processAuthCallbackAndRestoreSession().then((res) => {
