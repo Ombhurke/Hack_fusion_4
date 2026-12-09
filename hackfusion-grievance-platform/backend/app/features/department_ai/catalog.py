@@ -291,4 +291,16 @@ TOOL_CATALOG: dict[str, ToolCatalogEntry] = {
         ),
         is_read_only=False,
     ),
+    "email_send": ToolCatalogEntry(
+        tool_name="email_send",
+        display_name="Propose Outbound Email Reply",
+        category="communication",
+        risk_tier="high",
+        requires_human_approval=True,
+        supports_scope_patterns=True,
+        description=(
+            "Draft an outbound Gmail reply for mandatory human supervisor approval before sending."
+        ),
+        is_read_only=False,
+    ),
 }

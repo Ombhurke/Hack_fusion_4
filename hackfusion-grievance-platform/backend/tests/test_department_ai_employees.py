@@ -1101,3 +1101,31 @@ def test_templates_and_versioning(env_fixture):
     )
     assert v2.status_code == 201
     assert v2.json()["version_number"] == 2
+
+
+def test_tool_catalog_exposes_email_send_requiring_approval(env_fixture):
+    admin_client = env_fixture["build_client"](env_fixture["admin_id"])
+    dept_a = env_fixture["dept_a_id"]
+
+    cat_resp = admin_client.get("/api/v1/admin/ai/catalog")
+    assert cat_resp.status_code == 200
+    tools_by_name = {item["tool_name"]: item for item in cat_resp.json()["tools"]}
+    assert "email_send" in tools_by_name
+    assert tools_by_name["email_send"]["requires_human_approval"] is True
+
+    draft_payload = _sample_draft(
+        dept_a,
+        name="Water Mail Bot",
+        instructions="Draft replies only after verification.",
+        tool_grants=[
+            {
+                "tool_name": "email_send",
+                "permission_mode": "require_approval",
+                "scope_patterns": [],
+                "constraints": {},
+            }
+        ],
+    )
+    put_resp = admin_client.put(f"/api/v1/admin/ai/employees/{dept_a}", json=draft_payload)
+    assert put_resp.status_code == 200
+    assert any(g["tool_name"] == "email_send" for g in put_resp.json()["tool_grants"])
