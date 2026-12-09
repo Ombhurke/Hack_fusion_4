@@ -930,3 +930,160 @@ def test_operations_repository_retry_and_dead_letter_state_fencing(
         repo.retry_workflow_job(admin_id, job_id, force=False, reason="Manual retry")
     assert exc_retry.value.status_code == 409
     assert "status = ANY(%s)" in worker_conn.calls[0][0]
+
+
+def test_worker_priority_order_and_burst_pacing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    worker = PostgresWorkflowWorker(
+        Settings(
+            database_url="postgresql://user:pass@localhost:5432/loksuno",
+            workflow_worker_min_job_interval_seconds=0.25,
+        ),
+        worker_id="worker-prio-1",
+    )
+    claim_conn = _ScriptedConn([_FakeResult(one=None)])
+    monkeypatch.setattr(
+        "app.jobs.workflow_worker.open_backend_service_transaction",
+        lambda _s, actor_user_id=None: contextlib.nullcontext(claim_conn),
+    )
+    assert worker.claim_next_job() is None
+    claim_sql = claim_conn.calls[0][0]
+    assert "FOR UPDATE SKIP LOCKED" in claim_sql
+    assert "g.is_sensitive" in claim_sql
+    assert "WHEN 'CRITICAL' THEN 0" in claim_sql
+
+    # Verify burst pacing waits between consecutive jobs in a batch
+    waited: list[float] = []
+    jobs_left = [
+        ClaimedWorkflowJob(
+            id=uuid.uuid4(),
+            job_type="classify_and_route_grievance",
+            grievance_id=uuid.uuid4(),
+            workflow_run_id=uuid.uuid4(),
+            idempotency_key=f"k-{i}",
+            attempt_count=1,
+            lease_owner="worker-prio-1",
+            lease_until=datetime.now(UTC) + timedelta(seconds=60),
+        )
+        for i in range(2)
+    ]
+    monkeypatch.setattr(
+        "app.features.department_ai.operations_repository.PostgresOperationsRepository.activate_due_department_splits",
+        lambda _self: [],
+    )
+    monkeypatch.setattr(worker, "claim_next_job", lambda: jobs_left.pop(0) if jobs_left else None)
+    monkeypatch.setattr(worker, "process_job", lambda _j: "completed")
+    monkeypatch.setattr(worker._stop_event, "wait", lambda t: waited.append(t) or False)
+    processed = worker.run_once(max_jobs=5)
+    assert processed == 2
+    assert waited == [0.25]
+
+
+def test_claim_work_item_enforces_daily_run_budget(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    repo = PostgresPhase4Repository(
+        Settings(database_url="postgresql://user:pass@localhost:5432/loksuno")
+    )
+    actor_id = uuid.uuid4()
+    wi_id = uuid.uuid4()
+    g_id = uuid.uuid4()
+    dept_id = uuid.uuid4()
+    run_id = uuid.uuid4()
+    agent_id = uuid.uuid4()
+    rev_id = uuid.uuid4()
+    wf_run_id = uuid.uuid4()
+    wf_job_id = uuid.uuid4()
+    corr_id = uuid.uuid4()
+    now = datetime.now(UTC)
+
+    def _make_wi_row(status_val: str, blocked_val: str | None) -> tuple[Any, ...]:
+        return (
+            wi_id,
+            g_id,
+            None,
+            dept_id,
+            agent_id,
+            rev_id,
+            wf_run_id,
+            wf_job_id,
+            None,
+            "HIGH",
+            status_val,
+            blocked_val,
+            "Water leak summary",
+            now,
+            now,
+            "LS-2026-BUDGET",
+            "Water leak",
+            "SUBMITTED",
+            "DEPT-WATER",
+            "Water Supply",
+            "Mr. Patrick Jr.",
+            1,
+            run_id,
+            1,
+            None,
+            "DAILY_RUN_BUDGET_EXCEEDED" if blocked_val else None,
+            blocked_val,
+            now,
+            None,
+            [],
+        )
+
+    conn = _ScriptedConn(
+        [
+            _FakeResult(
+                one=(
+                    True,
+                    None,
+                    wi_id,
+                    g_id,
+                    dept_id,
+                    run_id,
+                    agent_id,
+                    rev_id,
+                    1,
+                    wf_run_id,
+                    wf_job_id,
+                    corr_id,
+                    {
+                        "status": "active",
+                        "scope_mode": "department_all",
+                        "tool_grants": [],
+                        "operational_limits": {"max_daily_runs": 25},
+                    },
+                )
+            ),
+            _FakeResult(one=_make_wi_row("QUEUED_FOR_EMPLOYEE", None)),
+            _FakeResult(one=(1, "SUBMITTED", False, False, True, "DEPT-WATER")),
+            _FakeResult(one=(False,)),
+            _FakeResult(one=(25,)),  # prior runs today == max_daily_runs
+            _FakeResult(),  # UPDATE department_ai_work_items BLOCKED
+            _FakeResult(),  # finish_department_ai_run failed
+            _FakeResult(),  # UPDATE workflow_runs FAILED
+            _FakeResult(
+                one=_make_wi_row(
+                    "BLOCKED_EMPLOYEE_UNAVAILABLE",
+                    "Daily AI employee run budget exceeded (25/25 runs today UTC).",
+                )
+            ),
+        ]
+    )
+    monkeypatch.setattr(
+        "app.features.department_ai.phase4_repository.open_backend_service_transaction",
+        lambda _s, actor_user_id=None: contextlib.nullcontext(conn),
+    )
+
+    claim = repo.claim_work_item_execution(
+        actor_id,
+        wi_id,
+        idempotency_key="worker:budget-test",
+        is_system_worker=True,
+    )
+    assert claim.claimed is False
+    assert claim.block_reason == "DAILY_RUN_BUDGET_EXCEEDED"
+    assert claim.tool_context is None
+    assert claim.work_item.work_item.status == "BLOCKED_EMPLOYEE_UNAVAILABLE"
+    assert any("finish_department_ai_run" in sql for sql, _ in conn.calls)

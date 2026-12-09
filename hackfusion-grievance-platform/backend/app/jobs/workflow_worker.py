@@ -73,6 +73,7 @@ class PostgresWorkflowWorker:
         max_attempts: int = 5,
         base_backoff_seconds: float = 5.0,
         poll_interval_seconds: float = 1.0,
+        min_job_interval_seconds: float | None = None,
         classification_runner: ClassificationJobRunner | None = None,
         work_item_runner: WorkItemJobRunner | None = None,
     ) -> None:
@@ -83,6 +84,12 @@ class PostgresWorkflowWorker:
         self._max_attempts = max(1, max_attempts)
         self._base_backoff_seconds = max(1.0, base_backoff_seconds)
         self._poll_interval_seconds = max(0.05, poll_interval_seconds)
+        configured_pacing = (
+            self._settings.workflow_worker_min_job_interval_seconds
+            if min_job_interval_seconds is None
+            else min_job_interval_seconds
+        )
+        self._min_job_interval_seconds = max(0.0, float(configured_pacing))
         self._stop_event = threading.Event()
         self._classification_runner = classification_runner
         self._work_item_runner = work_item_runner
@@ -130,7 +137,29 @@ class PostgresWorkflowWorker:
                           WHERE wr.id = j.workflow_run_id
                             AND wr.status = 'CANCELLED'
                       )
-                    ORDER BY COALESCE(j.next_retry_at, j.created_at) ASC, j.created_at ASC
+                    ORDER BY
+                        CASE
+                            WHEN COALESCE(
+                                (
+                                    SELECT g.is_sensitive
+                                    FROM app.grievances g
+                                    WHERE g.id = j.grievance_id
+                                ),
+                                false
+                            ) THEN 0
+                            ELSE 1
+                        END ASC,
+                        CASE COALESCE(
+                            (SELECT g.priority FROM app.grievances g WHERE g.id = j.grievance_id),
+                            'MEDIUM'
+                        )
+                            WHEN 'CRITICAL' THEN 0
+                            WHEN 'HIGH' THEN 1
+                            WHEN 'MEDIUM' THEN 2
+                            ELSE 3
+                        END ASC,
+                        COALESCE(j.next_retry_at, j.created_at) ASC,
+                        j.created_at ASC
                     LIMIT 1
                     FOR UPDATE SKIP LOCKED
                 )
@@ -462,6 +491,9 @@ class PostgresWorkflowWorker:
             job = self.claim_next_job()
             if job is None:
                 break
+            if self._min_job_interval_seconds > 0 and processed > 0:
+                if self._stop_event.wait(self._min_job_interval_seconds):
+                    break
             outcome = self.process_job(job)
             logger.info("Processed job %s (%s): %s", job.id, job.job_type, outcome)
             processed += 1

@@ -126,6 +126,8 @@ class Settings(BaseSettings):
     local_vllm_base_url: str | None = None
     speech_provider: str = ""
     speech_api_key: str | None = None
+    workflow_worker_min_job_interval_seconds: float = 0.0
+    enable_deterministic_intake_fast_path: bool = False
 
     # Phase 5 Department Gmail OAuth & Mailbox Integration
     gmail_oauth_client_id: str | None = None

@@ -438,6 +438,58 @@ def validate_classifier_output(
     )
 
 
+def try_deterministic_intake_classification(
+    grievance: GrievanceClassificationInput,
+    catalogue: ClassificationCatalogue,
+) -> ClassifierModelOutput | None:
+    """Fast-path clear non-sensitive intake items without calling an LLM classifier."""
+    cat_id = (grievance.submitted_category_id or "").strip()
+    if not cat_id or grievance.submitted_jurisdiction_id is None:
+        return None
+    if len((grievance.title or "").strip()) < 5 or len((grievance.description or "").strip()) < 15:
+        return None
+
+    cat_entry = catalogue.category_map().get(cat_id)
+    jur_entry = catalogue.jurisdiction_by_id().get(grievance.submitted_jurisdiction_id)
+    if cat_entry is None or jur_entry is None:
+        return None
+    if (
+        grievance.is_sensitive
+        or grievance.identity_hiding
+        or cat_entry.sensitive
+        or cat_entry.identity_hiding
+        or not cat_entry.auto_resolution_allowed
+    ):
+        return None
+
+    resolved_dept_id = (
+        catalogue.resolve_department_id(cat_entry.category_id, jur_entry.id)
+        or cat_entry.responsible_department_id
+    )
+    dept_entry = catalogue.department_by_id().get(resolved_dept_id)
+    if dept_entry is None:
+        return None
+    if dept_entry.jurisdiction_ids and jur_entry.id not in dept_entry.jurisdiction_ids:
+        return None
+
+    return ClassifierModelOutput(
+        recommended_category_id=cat_entry.category_id,
+        recommended_subcategory=cat_entry.subcategory,
+        recommended_department_code=dept_entry.source_department_id,
+        recommended_jurisdiction_code=jur_entry.jurisdiction_code,
+        recommended_priority=cat_entry.default_priority,
+        rationale=(
+            f"Deterministic intake routing: '{cat_entry.category_id}' in jurisdiction "
+            f"'{jur_entry.jurisdiction_code}' maps unambiguously to "
+            f"'{dept_entry.source_department_id}'."
+        ),
+        uncertainty_reasons=[],
+        missing_details=[],
+        service_guidelines=[cat_entry.policy_note] if cat_entry.policy_note else [],
+        confidence=0.92,
+    )
+
+
 class GrievanceClassificationService:
     """Orchestrates LLM classification, policy verification, human review & dispatch."""
 
@@ -510,96 +562,107 @@ class GrievanceClassificationService:
                 actor_user_id, grievance.grievance_id, idempotency_key
             )
 
-        provider, model = resolve_classifier_provider_and_model(self._settings)
-        messages = build_classifier_messages(grievance, catalogue)
+        model_output: ClassifierModelOutput | None = None
+        if (
+            self._settings.enable_deterministic_intake_fast_path
+            and grievance.grievance_version == 1
+        ):
+            model_output = try_deterministic_intake_classification(grievance, catalogue)
 
-        try:
-            turn = self._transport.complete_turn(
-                provider=provider,
-                model=model,
-                temperature=0.0,
-                messages=messages,
-                tools=[],
-                timeout_seconds=max(5.0, float(self._settings.llm_timeout_seconds)),
-                max_tokens=900,
-            )
-            raw_text = turn.text or ""
-            parsed = extract_json_object(raw_text)
-            model_output = ClassifierModelOutput.model_validate(parsed)
-        except ModelRuntimeError as exc:
-            safe_err = sanitize_safe_summary(exc.detail, max_len=400)
-            self._repo.save_triage_and_dispatch(
-                actor_user_id,
-                grievance_id=grievance.grievance_id,
-                idempotency_key=idempotency_key,
-                classification_status="FAILED",
-                provider_name=provider,
-                model_name=model,
-                prompt_version=PROMPT_VERSION,
-                catalogue_version=catalogue.catalogue_version,
-                recommended_category_id=None,
-                recommended_subcategory=None,
-                recommended_department_id=None,
-                recommended_department_code=None,
-                recommended_jurisdiction_id=None,
-                recommended_jurisdiction_code=None,
-                recommended_priority="HIGH" if grievance.is_sensitive else None,
-                confidence=None,
-                confidence_band=None,
-                rationale=(
-                    "AI classifier provider could not complete classification; "
-                    "case queued for manual triage review."
-                ),
-                uncertainty_reasons=[],
-                missing_details=[],
-                validation_outcome="PROVIDER_FAILURE",
-                validation_errors=[f"{exc.code}: {safe_err}"],
-                requires_human_review=True,
-                review_reasons=["CLASSIFICATION_PROVIDER_FAILURE"],
-                eligible_for_dispatch=False,
-                error_code=exc.code,
-                error_detail=safe_err,
-            )
-            return self._load_recorded_triage(
-                actor_user_id, grievance.grievance_id, idempotency_key
-            )
-        except (ValueError, TypeError) as exc:
-            safe_err = sanitize_safe_summary(str(exc), max_len=400)
-            self._repo.save_triage_and_dispatch(
-                actor_user_id,
-                grievance_id=grievance.grievance_id,
-                idempotency_key=idempotency_key,
-                classification_status="FAILED",
-                provider_name=provider,
-                model_name=model,
-                prompt_version=PROMPT_VERSION,
-                catalogue_version=catalogue.catalogue_version,
-                recommended_category_id=None,
-                recommended_subcategory=None,
-                recommended_department_id=None,
-                recommended_department_code=None,
-                recommended_jurisdiction_id=None,
-                recommended_jurisdiction_code=None,
-                recommended_priority="HIGH" if grievance.is_sensitive else None,
-                confidence=None,
-                confidence_band=None,
-                rationale=(
-                    "Classifier model output failed strict JSON schema validation; "
-                    "routed to manual triage review."
-                ),
-                uncertainty_reasons=[],
-                missing_details=[],
-                validation_outcome="PROVIDER_FAILURE",
-                validation_errors=[f"MALFORMED_MODEL_RESPONSE: {safe_err}"],
-                requires_human_review=True,
-                review_reasons=["MALFORMED_CLASSIFIER_RESPONSE"],
-                eligible_for_dispatch=False,
-                error_code="MALFORMED_MODEL_RESPONSE",
-                error_detail=safe_err,
-            )
-            return self._load_recorded_triage(
-                actor_user_id, grievance.grievance_id, idempotency_key
-            )
+        if model_output is not None:
+            provider = "deterministic_rules"
+            model = "intake-fastpath-v1"
+        else:
+            provider, model = resolve_classifier_provider_and_model(self._settings)
+            messages = build_classifier_messages(grievance, catalogue)
+
+            try:
+                turn = self._transport.complete_turn(
+                    provider=provider,
+                    model=model,
+                    temperature=0.0,
+                    messages=messages,
+                    tools=[],
+                    timeout_seconds=max(5.0, float(self._settings.llm_timeout_seconds)),
+                    max_tokens=900,
+                )
+                raw_text = turn.text or ""
+                parsed = extract_json_object(raw_text)
+                model_output = ClassifierModelOutput.model_validate(parsed)
+            except ModelRuntimeError as exc:
+                safe_err = sanitize_safe_summary(exc.detail, max_len=400)
+                self._repo.save_triage_and_dispatch(
+                    actor_user_id,
+                    grievance_id=grievance.grievance_id,
+                    idempotency_key=idempotency_key,
+                    classification_status="FAILED",
+                    provider_name=provider,
+                    model_name=model,
+                    prompt_version=PROMPT_VERSION,
+                    catalogue_version=catalogue.catalogue_version,
+                    recommended_category_id=None,
+                    recommended_subcategory=None,
+                    recommended_department_id=None,
+                    recommended_department_code=None,
+                    recommended_jurisdiction_id=None,
+                    recommended_jurisdiction_code=None,
+                    recommended_priority="HIGH" if grievance.is_sensitive else None,
+                    confidence=None,
+                    confidence_band=None,
+                    rationale=(
+                        "AI classifier provider could not complete classification; "
+                        "case queued for manual triage review."
+                    ),
+                    uncertainty_reasons=[],
+                    missing_details=[],
+                    validation_outcome="PROVIDER_FAILURE",
+                    validation_errors=[f"{exc.code}: {safe_err}"],
+                    requires_human_review=True,
+                    review_reasons=["CLASSIFICATION_PROVIDER_FAILURE"],
+                    eligible_for_dispatch=False,
+                    error_code=exc.code,
+                    error_detail=safe_err,
+                )
+                return self._load_recorded_triage(
+                    actor_user_id, grievance.grievance_id, idempotency_key
+                )
+            except (ValueError, TypeError) as exc:
+                safe_err = sanitize_safe_summary(str(exc), max_len=400)
+                self._repo.save_triage_and_dispatch(
+                    actor_user_id,
+                    grievance_id=grievance.grievance_id,
+                    idempotency_key=idempotency_key,
+                    classification_status="FAILED",
+                    provider_name=provider,
+                    model_name=model,
+                    prompt_version=PROMPT_VERSION,
+                    catalogue_version=catalogue.catalogue_version,
+                    recommended_category_id=None,
+                    recommended_subcategory=None,
+                    recommended_department_id=None,
+                    recommended_department_code=None,
+                    recommended_jurisdiction_id=None,
+                    recommended_jurisdiction_code=None,
+                    recommended_priority="HIGH" if grievance.is_sensitive else None,
+                    confidence=None,
+                    confidence_band=None,
+                    rationale=(
+                        "Classifier model output failed strict JSON schema validation; "
+                        "routed to manual triage review."
+                    ),
+                    uncertainty_reasons=[],
+                    missing_details=[],
+                    validation_outcome="PROVIDER_FAILURE",
+                    validation_errors=[f"MALFORMED_MODEL_RESPONSE: {safe_err}"],
+                    requires_human_review=True,
+                    review_reasons=["MALFORMED_CLASSIFIER_RESPONSE"],
+                    eligible_for_dispatch=False,
+                    error_code="MALFORMED_MODEL_RESPONSE",
+                    error_detail=safe_err,
+                )
+                return self._load_recorded_triage(
+                    actor_user_id, grievance.grievance_id, idempotency_key
+                )
 
         validation = validate_classifier_output(
             model_output=model_output,

@@ -332,6 +332,94 @@ class _Phase4WorkRepoMixin:
                         (str(row[5]),),
                     ).fetchone()
                     resumed_from_checkpoint = bool(resumed_row and resumed_row[0])
+
+                limits = dict(cfg.get("operational_limits") or {})
+                try:
+                    max_daily_runs = int(limits.get("max_daily_runs") or 0)
+                except (TypeError, ValueError):
+                    max_daily_runs = 0
+                if (
+                    bool(row[0])
+                    and not resumed_from_checkpoint
+                    and max_daily_runs > 0
+                    and row[5] is not None
+                    and row[6] is not None
+                ):
+                    count_row = conn.execute(
+                        """
+                        SELECT COUNT(*)
+                        FROM app.department_ai_runs
+                        WHERE department_agent_id = %s
+                          AND id <> %s
+                          AND created_at >= date_trunc('day', now() AT TIME ZONE 'UTC')
+                        """,
+                        (str(row[6]), str(row[5])),
+                    ).fetchone()
+                    prior_today_runs = int(count_row[0] or 0) if count_row else 0
+                    if prior_today_runs >= max_daily_runs:
+                        budget_msg = (
+                            "Daily AI employee run budget exceeded "
+                            f"({prior_today_runs}/{max_daily_runs} runs today UTC)."
+                        )
+                        conn.execute(
+                            """
+                            UPDATE app.department_ai_work_items
+                            SET status = 'BLOCKED_EMPLOYEE_UNAVAILABLE',
+                                blocked_reason = %s,
+                                error_code = 'DAILY_RUN_BUDGET_EXCEEDED',
+                                error_detail = %s
+                            WHERE id = %s
+                            """,
+                            (budget_msg, budget_msg, str(work_item_id)),
+                        )
+                        conn.execute(
+                            """
+                            SELECT app.finish_department_ai_run(
+                                %s, 'failed', 0, 0, 0,
+                                'DAILY_RUN_BUDGET_EXCEEDED', %s, '{}'::jsonb, '[]'::jsonb, 0
+                            )
+                            """,
+                            (str(row[5]), budget_msg),
+                        )
+                        if row[9] is not None:
+                            conn.execute(
+                                "UPDATE app.workflow_runs SET status = 'FAILED', "
+                                "updated_at = now() WHERE id = %s",
+                                (str(row[9]),),
+                            )
+                        wi_row = conn.execute(
+                            self._WORK_ITEM_SELECT_SQL + " WHERE wi.id = %s LIMIT 1",
+                            (str(work_item_id),),
+                        ).fetchone()
+                        assert wi_row is not None
+                        return ClaimedWorkItemExecution(
+                            claimed=False,
+                            block_reason="DAILY_RUN_BUDGET_EXCEEDED",
+                            work_item=self._row_to_work_execution(wi_row),
+                            grievance_id=row[3],
+                            grievance_version=int(g_row[0]),
+                            grievance_status=str(g_row[1]),
+                            is_sensitive=bool(g_row[2]),
+                            identity_hiding=bool(g_row[3]),
+                            auto_resolution_allowed=bool(g_row[4]),
+                            department_id=row[4],
+                            source_department_id=str(g_row[5]),
+                            employee_run_id=row[5],
+                            department_agent_id=row[6],
+                            published_revision_id=row[7],
+                            published_revision_number=row[8],
+                            workflow_run_id=row[9],
+                            workflow_job_id=row[10],
+                            correlation_id=row[11],
+                            config_snapshot=cfg,
+                            tool_context=None,
+                            checkpoint_store=PostgresCheckpointStore(
+                                actor_user_id,
+                                self._settings,
+                                is_system_worker=is_system_worker,
+                            ),
+                            resume_from_checkpoint=False,
+                        )
                 return ClaimedWorkItemExecution(
                     claimed=bool(row[0]),
                     block_reason=row[1],

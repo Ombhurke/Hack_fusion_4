@@ -1255,3 +1255,80 @@ def test_classifier_path_missing_or_invalid_confidence_does_not_fabricate_defaul
     assert rec.classification_status == "NEEDS_REVIEW"
     assert rec.requires_human_review is True
     assert "MISSING_OR_INVALID_CONFIDENCE" in rec.review_reasons
+
+
+def test_deterministic_intake_fast_path_skips_llm_when_enabled() -> None:
+    repo = _StatefulPhase3Repo()
+    g = repo.seed_grievance(
+        tracking_ref="LS-2026-FAST01",
+        title="Large pothole on station road",
+        description="Deep road pothole causing traffic congestion near station road.",
+        category_id="CAT-ROADS-01",
+        jurisdiction_id=_JUR_CENTRAL,
+    )
+    llm_calls = 0
+
+    def _fail_if_called(_p: Any) -> dict[str, Any]:
+        nonlocal llm_calls
+        llm_calls += 1
+        return {
+            "recommended_category_id": "CAT-WATER-01",
+            "recommended_department_code": "DEPT-WATER",
+            "recommended_jurisdiction_code": "NANDED-CENTRAL",
+            "recommended_priority": "HIGH",
+            "rationale": "LLM fallback.",
+            "confidence": 0.9,
+        }
+
+    svc_fast = GrievanceClassificationService(
+        repo=repo,
+        transport=_FakeModelTransport(_fail_if_called),
+        settings=Settings(
+            llm_provider="gemini",
+            llm_api_key="test-key",
+            enable_deterministic_intake_fast_path=True,
+            _env_file=None,
+        ),
+    )
+    rec = svc_fast.classify_grievance_after_intake(
+        actor=AuthenticatedCitizen(user_id=_CITIZEN_ID, email="c@e.com"),
+        grievance_id=g.id,
+        tracking_ref=g.tracking_ref,
+        title=g.title,
+        description=g.description,
+        broad_taluka="Nanded",
+        broad_locality="Vazirabad",
+        submitted_category_id="CAT-ROADS-01",
+        submitted_jurisdiction_id=_JUR_CENTRAL,
+    )
+    assert rec is not None
+    assert llm_calls == 0
+    assert rec.provider_name == "deterministic_rules"
+    assert rec.classification_status == "VALIDATED"
+    assert rec.requires_human_review is False
+    assert rec.recommended_department_code == "DEPT-ROADS"
+
+    # Sensitive grievances still require full policy / LLM evaluation (never fast-pathed)
+    g_sens = repo.seed_grievance(
+        tracking_ref="LS-2026-FASTSENS",
+        title="Urgent sensitive water irregularity",
+        description="Detailed report requiring elevated confidential inspection.",
+        category_id="CAT-WATER-01",
+        jurisdiction_id=_JUR_CENTRAL,
+        is_sensitive=True,
+    )
+    rec_sens = svc_fast.classify_grievance_after_intake(
+        actor=AuthenticatedCitizen(user_id=_CITIZEN_ID, email="c@e.com"),
+        grievance_id=g_sens.id,
+        tracking_ref=g_sens.tracking_ref,
+        title=g_sens.title,
+        description=g_sens.description,
+        broad_taluka="Nanded",
+        broad_locality="Vazirabad",
+        submitted_category_id="CAT-WATER-01",
+        submitted_jurisdiction_id=_JUR_CENTRAL,
+        is_sensitive=True,
+    )
+    assert llm_calls == 1
+    assert rec_sens is not None
+    assert rec_sens.requires_human_review is True
