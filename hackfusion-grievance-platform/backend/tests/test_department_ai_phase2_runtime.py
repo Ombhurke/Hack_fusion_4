@@ -2179,3 +2179,69 @@ def test_phase2_true_restart_recovery_across_all_crash_points(tmp_path: Any) -> 
     assert failed_write_run["resumable"] is False
     assert failed_write_run["error_code"] == "INTERRUPTED_UNCERTAIN"
     assert boot6_client.post(f"/api/v1/officer/ai/runs/{r_uncertain}/resume").status_code == 409
+
+
+def test_case_search_normalizes_none_strings_and_pending_alias(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from app.features.department_ai.tools import (
+        PHASE2_READ_TOOLS,
+        PostgresDepartmentCaseDataReader,
+        SearchGrievancesArgs,
+    )
+
+    normalized = SearchGrievancesArgs(status="None", priority="null", query_text="all")
+    assert normalized.status is None
+    assert normalized.priority is None
+    assert normalized.query_text is None
+
+    pending = SearchGrievancesArgs(status="  pending  ")
+    assert pending.status == "pending"
+
+    desc = PHASE2_READ_TOOLS["case.search"].description
+    for token in ("SUBMITTED", "IN_PROGRESS", "OPEN", "PENDING"):
+        assert token in desc
+
+    executed: list[tuple[str, Any]] = []
+
+    class _RecordingConn:
+        def execute(self, sql: str, params: Any = None) -> Any:
+            executed.append((sql, params))
+
+            class _Res:
+                def fetchall(self) -> list[Any]:
+                    return []
+
+            return _Res()
+
+    reader = PostgresDepartmentCaseDataReader(Settings(_env_file=None))
+    ctx = PinnedToolExecutionContext(
+        actor_user_id=uuid.uuid4(),
+        department_id=uuid.uuid4(),
+        source_department_id="DEPT-WATER",
+        scope_mode="department_all",
+        allowed_jurisdiction_ids=(),
+        employee_status="active",
+        granted_tools={"case.search": "allow"},
+        tool_scope_patterns={},
+    )
+    import contextlib
+
+    monkeypatch.setattr(
+        "app.features.department_ai.tools.open_backend_service_transaction",
+        lambda _s, actor_user_id=None: contextlib.nullcontext(_RecordingConn()),
+    )
+    rows = reader.search_scoped_grievances(
+        ctx,
+        status_filter="PENDING",
+        priority_filter=None,
+        query_text=None,
+        limit=5,
+    )
+    assert rows == []
+    assert len(executed) == 1
+    sql, params = executed[0]
+    assert "g.status = ANY(%s)" in sql
+    assert "SUBMITTED" in params[1]
+    assert "IN_PROGRESS" in params[1]
+    assert "RESOLVED" not in params[1]

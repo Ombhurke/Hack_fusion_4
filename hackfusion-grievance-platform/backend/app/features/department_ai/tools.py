@@ -17,7 +17,7 @@ from dataclasses import dataclass, field
 from typing import Any, Protocol
 
 from fastapi import HTTPException
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
 from app.core.auth import AuthenticatedCitizen
 from app.core.config import Settings
@@ -48,13 +48,53 @@ class GetGrievanceArgs(BaseModel):
     ref_or_id: str = Field(min_length=2, max_length=128)
 
 
+_NULL_FILTER_LITERALS = {"", "none", "null", "all", "*"}
+_OPEN_CASE_STATUSES = (
+    "SUBMITTED",
+    "TRIAGED",
+    "ASSIGNED",
+    "IN_PROGRESS",
+    "NEEDS_CLARIFICATION",
+    "ESCALATED",
+)
+
+
 class SearchGrievancesArgs(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    status: str | None = Field(default=None, max_length=40)
-    priority: str | None = Field(default=None, max_length=20)
-    query_text: str | None = Field(default=None, max_length=120)
+    status: str | None = Field(
+        default=None,
+        max_length=40,
+        description=(
+            "Optional canonical status filter: SUBMITTED, TRIAGED, ASSIGNED, "
+            "IN_PROGRESS, NEEDS_CLARIFICATION, RESOLVED, CLOSED, or ESCALATED. "
+            "Use OPEN/PENDING/ACTIVE for all non-closed cases, or omit/pass null for all."
+        ),
+    )
+    priority: str | None = Field(
+        default=None,
+        max_length=20,
+        description=(
+            "Optional priority filter: CRITICAL, HIGH, MEDIUM, or LOW. "
+            "Omit or pass null for all."
+        ),
+    )
+    query_text: str | None = Field(
+        default=None,
+        max_length=120,
+        description="Optional keyword or tracking reference substring (e.g. LS-2026-...).",
+    )
     limit: int = Field(default=5, ge=1, le=10)
+
+    @field_validator("status", "priority", "query_text", mode="before")
+    @classmethod
+    def _normalize_blank_or_literal_none(cls, value: Any) -> Any:
+        if isinstance(value, str):
+            trimmed = value.strip()
+            if trimmed.lower() in _NULL_FILTER_LITERALS:
+                return None
+            return trimmed
+        return value
 
 
 class RetrieveSopArgs(BaseModel):
@@ -127,8 +167,11 @@ PHASE2_READ_TOOLS: dict[str, Phase2ReadToolSpec] = {
     "case.search": Phase2ReadToolSpec(
         tool_name="case.search",
         description=(
-            "Search grievances within this department and authorized jurisdictions by "
-            "optional status, priority, or keyword query."
+            "Search grievances within this department and authorized jurisdictions. "
+            "Canonical statuses are SUBMITTED, TRIAGED, ASSIGNED, IN_PROGRESS, "
+            "NEEDS_CLARIFICATION, RESOLVED, CLOSED, and ESCALATED (or OPEN/PENDING for "
+            "all active non-closed cases); omit status to list recent grievances regardless "
+            "of status."
         ),
         args_model=SearchGrievancesArgs,
     ),
@@ -458,8 +501,13 @@ class PostgresDepartmentCaseDataReader:
         params: list[Any] = [ctx.department_id, *jur_params]
 
         if status_filter:
-            clauses.append("UPPER(g.status) = UPPER(%s)")
-            params.append(status_filter.strip())
+            normalized_status = status_filter.strip().upper()
+            if normalized_status in {"PENDING", "OPEN", "ACTIVE"}:
+                clauses.append("g.status = ANY(%s)")
+                params.append(list(_OPEN_CASE_STATUSES))
+            else:
+                clauses.append("UPPER(g.status) = %s")
+                params.append(normalized_status)
         if priority_filter:
             clauses.append("UPPER(g.priority) = UPPER(%s)")
             params.append(priority_filter.strip())
