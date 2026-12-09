@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { AdminAiEmployeesPage } from './AdminAiEmployeesPage'
 import { OfficerAiCapabilitiesPage } from './OfficerAiCapabilitiesPage'
 import * as deptAiApi from './api'
+import type { MailboxConnectionView } from './types'
 import * as adminApi from '../../services/adminApi'
 import * as authService from '../../services/authService'
 import { LokSunoApiError } from '../../services/loksunoApi'
@@ -830,5 +831,100 @@ describe('Department AI Employees Admin & Officer Views', () => {
       expect(screen.getByText('Resumed run completed cleanly.')).toBeInTheDocument()
     })
     expect(deptAiApi.resumeOfficerAiRun).toHaveBeenCalledWith(RUN_ID)
+  })
+
+  it('auto-completes 1-click Gmail OAuth callback in AdminAiEmployeesPage and cleans URL', async () => {
+    const DEPT_ID = '33333333-3333-4333-8333-333333333333'
+    vi.mocked(adminApi.verifyAdminMe).mockResolvedValue({
+      is_admin: true,
+      user_id: 'admin-1',
+      email: 'admin@loksuno.gov.in',
+    })
+    const connectedMailbox: MailboxConnectionView = {
+      id: 'mb-1',
+      department_id: DEPT_ID,
+      department_code: 'DEPT_WATER',
+      department_name: 'Water Supply',
+      department_agent_id: null,
+      connector_binding_id: null,
+      provider: 'gmail_oauth',
+      email_address: 'water@nanded.gov.in',
+      oauth_scopes: ['https://www.googleapis.com/auth/gmail.readonly'],
+      secret_ref: 'vault:gmail-oauth/dept',
+      status: 'connected',
+      history_id: '101',
+      watch_expiration: null,
+      watch_resource_id: null,
+      last_sync_at: null,
+      last_sync_error: null,
+      connected_at: '2026-12-09T07:00:00Z',
+      revoked_at: null,
+      updated_at: '2026-12-09T07:00:00Z',
+      oauth_configured: true,
+    }
+
+    vi.mocked(deptAiApi.fetchAdminAiCatalog).mockResolvedValue({
+      providers: [
+        {
+          provider_id: 'google_gemini',
+          display_name: 'Google Gemini',
+          supported_models: ['gemini-2.5-flash'],
+          allows_custom_model_id: true,
+        },
+      ],
+      capabilities: [],
+      tools: [],
+      category_policies: [],
+      departments: [
+        {
+          id: DEPT_ID,
+          source_department_id: 'DEPT_WATER',
+          department_name: 'Water Supply',
+          service_scope: 'Water Supply',
+          jurisdiction_type: 'district',
+          is_exempt_24x7: false,
+          jurisdiction_ids: [],
+        },
+      ],
+      jurisdictions: [],
+    })
+    vi.mocked(deptAiApi.fetchAiTemplates).mockResolvedValue([])
+    vi.mocked(deptAiApi.fetchDepartmentAiEmployees).mockResolvedValue([])
+    vi.mocked(deptAiApi.fetchAdminMailboxes).mockResolvedValue([connectedMailbox])
+    vi.mocked(deptAiApi.completeDepartmentMailboxOAuthCallback).mockResolvedValue({
+      mailbox: connectedMailbox,
+      watch_activated: false,
+    })
+
+    const expectedRedirect = `${window.location.origin}/admin/ai-employees/gmail/callback`
+    window.sessionStorage.setItem(
+      'loksuno_gmail_oauth_pending_v1',
+      JSON.stringify({
+        state: 'lsoauth_test123',
+        departmentId: DEPT_ID,
+        redirectUri: expectedRedirect,
+      }),
+    )
+    window.history.replaceState(
+      {},
+      '',
+      '/admin/ai-employees/gmail/callback?state=lsoauth_test123&code=auth_code_99',
+    )
+
+    render(<AdminAiEmployeesPage />)
+
+    await waitFor(() => {
+      expect(
+        screen.getByText(/Connected Gmail mailbox water@nanded\.gov\.in\./i),
+      ).toBeInTheDocument()
+    })
+    expect(deptAiApi.completeDepartmentMailboxOAuthCallback).toHaveBeenCalledWith({
+      state: 'lsoauth_test123',
+      code: 'auth_code_99',
+      redirect_uri: expectedRedirect,
+    })
+    expect(window.location.pathname).toBe('/admin/ai-employees')
+    expect(window.location.search).toBe('')
+    expect(screen.getAllByText(/water@nanded\.gov\.in/i).length).toBeGreaterThanOrEqual(1)
   })
 })

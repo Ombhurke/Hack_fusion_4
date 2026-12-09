@@ -6,6 +6,7 @@ import { LokSunoApiError } from '../../services/loksunoApi'
 import { navigateSpa } from '../ai-support/tourEngine'
 import {
   DepartmentAiValidationError,
+  completeDepartmentMailboxOAuthCallback,
   createAiTemplate,
   createAiTemplateVersion,
   fetchAdminAiCatalog,
@@ -19,8 +20,10 @@ import {
   validateDepartmentAiDraft,
 } from './api'
 import {
+  PENDING_GMAIL_OAUTH_STORAGE_KEY,
   applyTemplateToDraft,
   buildEmptyDraftForDepartment,
+  getDefaultGmailOAuthRedirectUri,
   recordToDraft,
 } from './adminAiDraftHelpers'
 import { AdminEmployeeEditorSections } from './components/AdminEmployeeEditorSections'
@@ -34,8 +37,18 @@ import type {
   DepartmentEmployeeDraftInput,
   DepartmentReferenceOption,
   DraftValidationPreviewResponse,
+  OAuthCallbackResponse,
   ValidationIssue,
 } from './types'
+
+interface PendingGmailOAuthMeta {
+  state?: string
+  departmentId?: string | null
+  redirectUri?: string | null
+}
+
+// Share one in-flight OAuth callback exchange across React StrictMode dev remounts.
+const gmailOAuthCallbackCache = new Map<string, Promise<OAuthCallbackResponse>>()
 
 export function AdminAiEmployeesPage() {
   const [adminEmail, setAdminEmail] = useState<string | null>(null)
@@ -68,6 +81,7 @@ export function AdminAiEmployeesPage() {
   const [statusBanner, setStatusBanner] = useState<string | null>(null)
   const [errorMessage, setErrorMessage] = useState<string | null>(null)
   const [validationIssues, setValidationIssues] = useState<ValidationIssue[]>([])
+  const [mailboxRefreshKey, setMailboxRefreshKey] = useState(0)
 
   useEffect(() => {
     let active = true
@@ -91,10 +105,96 @@ export function AdminAiEmployeesPage() {
           setTemplates(tmpl)
           setEmployees(emps)
 
-          const targetDeptId = emps[0]?.department_id || cat.departments[0]?.id || null
+          let resolvedEmployees = emps
+          let targetDeptId = emps[0]?.department_id || cat.departments[0]?.id || null
+
+          if (typeof window !== 'undefined' && window.location.pathname.includes('/gmail/callback')) {
+            const search = new URLSearchParams(window.location.search)
+            const oauthCode = search.get('code')?.trim() || ''
+            const oauthState = search.get('state')?.trim() || ''
+            const oauthError = search.get('error')?.trim() || ''
+            const oauthErrorDesc = search.get('error_description')?.trim() || ''
+
+            let pendingMeta: PendingGmailOAuthMeta | null = null
+            try {
+              const rawPending = window.sessionStorage.getItem(PENDING_GMAIL_OAUTH_STORAGE_KEY)
+              if (rawPending) {
+                pendingMeta = JSON.parse(rawPending) as PendingGmailOAuthMeta
+              }
+            } catch {
+              pendingMeta = null
+            }
+
+            if (pendingMeta?.departmentId) {
+              targetDeptId = pendingMeta.departmentId
+            }
+
+            if (oauthError) {
+              setActiveSection('connectors')
+              setErrorMessage(
+                oauthErrorDesc
+                  ? `Google Gmail authorization failed: ${oauthErrorDesc}`
+                  : `Google Gmail authorization cancelled or denied (${oauthError}).`,
+              )
+              try {
+                window.sessionStorage.removeItem(PENDING_GMAIL_OAUTH_STORAGE_KEY)
+              } catch {
+                // Ignore storage errors
+              }
+              window.history.replaceState({}, '', '/admin/ai-employees')
+            } else if (oauthCode && oauthState) {
+              const redirectUri =
+                (pendingMeta?.state === oauthState ? pendingMeta.redirectUri : null) ||
+                getDefaultGmailOAuthRedirectUri() ||
+                null
+              const cacheKey = `${oauthState}:${oauthCode}`
+              let pendingCall = gmailOAuthCallbackCache.get(cacheKey)
+              if (!pendingCall) {
+                pendingCall = completeDepartmentMailboxOAuthCallback({
+                  state: oauthState,
+                  code: oauthCode,
+                  redirect_uri: redirectUri,
+                })
+                gmailOAuthCallbackCache.set(cacheKey, pendingCall)
+              }
+              try {
+                const cbRes = await pendingCall
+                if (!active) return
+                targetDeptId = cbRes.mailbox.department_id
+                setActiveSection('connectors')
+                setMailboxRefreshKey((k) => k + 1)
+                setStatusBanner(
+                  cbRes.watch_activated
+                    ? `Connected Gmail mailbox ${cbRes.mailbox.email_address ?? ''} with active push watch.`
+                    : `Connected Gmail mailbox ${cbRes.mailbox.email_address ?? ''}.`,
+                )
+                resolvedEmployees = await fetchDepartmentAiEmployees()
+                if (!active) return
+                setEmployees(resolvedEmployees)
+              } catch (cbErr) {
+                if (!active) return
+                setActiveSection('connectors')
+                setErrorMessage(
+                  cbErr instanceof Error
+                    ? cbErr.message
+                    : 'Automatic Gmail OAuth completion failed.',
+                )
+              } finally {
+                try {
+                  window.sessionStorage.removeItem(PENDING_GMAIL_OAUTH_STORAGE_KEY)
+                } catch {
+                  // Ignore storage errors
+                }
+                if (active) {
+                  window.history.replaceState({}, '', '/admin/ai-employees')
+                }
+              }
+            }
+          }
+
           if (targetDeptId) {
             setSelectedDeptId(targetDeptId)
-            const existing = emps.find((e) => e.department_id === targetDeptId)
+            const existing = resolvedEmployees.find((e) => e.department_id === targetDeptId)
             if (existing) {
               setDraft(recordToDraft(existing))
               const revList = await fetchDepartmentAiRevisions(targetDeptId)
@@ -748,6 +848,7 @@ export function AdminAiEmployeesPage() {
                     onPublish={handlePublish}
                     onRollbackRevision={handleRollbackRevision}
                     onCatalogChanged={reloadCatalogAndEmployees}
+                    mailboxRefreshKey={mailboxRefreshKey}
                   />
                 </>
               ) : null}

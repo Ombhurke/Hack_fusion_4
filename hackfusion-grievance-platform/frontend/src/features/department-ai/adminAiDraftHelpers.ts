@@ -6,6 +6,13 @@ import type {
   DepartmentReferenceOption,
 } from './types'
 
+export const PENDING_GMAIL_OAUTH_STORAGE_KEY = 'loksuno_gmail_oauth_pending_v1'
+
+export function getDefaultGmailOAuthRedirectUri(): string {
+  if (typeof window === 'undefined') return ''
+  return `${window.location.origin}/admin/ai-employees/gmail/callback`
+}
+
 export function buildEmptyDraftForDepartment(
   dept: DepartmentReferenceOption,
   catalog: AdminAiCatalogResponse,

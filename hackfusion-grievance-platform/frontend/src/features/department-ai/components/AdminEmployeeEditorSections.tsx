@@ -54,6 +54,7 @@ interface AdminEmployeeEditorSectionsProps {
   onPublish: () => Promise<void>
   onRollbackRevision: (revisionId: string) => Promise<void>
   onCatalogChanged: () => Promise<void>
+  mailboxRefreshKey?: number
 }
 
 export function AdminEmployeeEditorSections({
@@ -87,6 +88,7 @@ export function AdminEmployeeEditorSections({
   onPublish,
   onRollbackRevision,
   onCatalogChanged,
+  mailboxRefreshKey = 0,
 }: AdminEmployeeEditorSectionsProps) {
   return (
     <>
@@ -543,6 +545,7 @@ export function AdminEmployeeEditorSections({
             <DepartmentMailboxAdminPanel
               departmentId={draft.department_id}
               departmentAgentId={selectedPersistedEmployee?.id}
+              refreshKey={mailboxRefreshKey}
             />
           </div>
         </section>

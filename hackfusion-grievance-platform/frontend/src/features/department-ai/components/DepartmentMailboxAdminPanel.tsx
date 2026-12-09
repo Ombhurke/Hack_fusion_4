@@ -5,6 +5,10 @@
 
 import React, { useCallback, useEffect, useState } from 'react'
 import {
+  PENDING_GMAIL_OAUTH_STORAGE_KEY,
+  getDefaultGmailOAuthRedirectUri,
+} from '../adminAiDraftHelpers'
+import {
   completeDepartmentMailboxOAuthCallback,
   fetchAdminMailboxes,
   renewDepartmentMailboxWatch,
@@ -16,6 +20,7 @@ import type { MailboxConnectionView, OAuthStartResponse } from '../types'
 interface DepartmentMailboxAdminPanelProps {
   departmentId: string
   departmentAgentId?: string | null
+  refreshKey?: number
   onConnectionChanged?: () => void
 }
 
@@ -37,6 +42,7 @@ const IconMail = () => (
 export const DepartmentMailboxAdminPanel: React.FC<DepartmentMailboxAdminPanelProps> = ({
   departmentId,
   departmentAgentId,
+  refreshKey = 0,
   onConnectionChanged,
 }) => {
   const [mailbox, setMailbox] = useState<MailboxConnectionView | null>(null)
@@ -80,20 +86,44 @@ export const DepartmentMailboxAdminPanel: React.FC<DepartmentMailboxAdminPanelPr
     return () => {
       active = false
     }
-  }, [departmentId])
+  }, [departmentId, refreshKey])
 
   const handleStartOAuth = async () => {
     setBusy(true)
     setError(null)
     setNotice(null)
+    const effectiveRedirectUri =
+      redirectUriInput.trim() || getDefaultGmailOAuthRedirectUri() || null
     try {
       const started = await startDepartmentMailboxOAuth({
         department_id: departmentId,
         department_agent_id: departmentAgentId ?? null,
-        redirect_uri: redirectUriInput.trim() || null,
+        redirect_uri: effectiveRedirectUri,
       })
+      if (typeof window !== 'undefined') {
+        try {
+          window.sessionStorage.setItem(
+            PENDING_GMAIL_OAUTH_STORAGE_KEY,
+            JSON.stringify({
+              state: started.state,
+              departmentId,
+              redirectUri: effectiveRedirectUri,
+            }),
+          )
+        } catch {
+          // Ignore storage quota errors in restricted contexts
+        }
+      }
       setOauthChallenge(started)
-      setNotice('OAuth session created. Authorize in Google and paste the returned authorization code below.')
+      setNotice('Redirecting to Google consent screen…')
+      if (typeof window !== 'undefined' && started.authorization_url) {
+        try {
+          window.location.assign(started.authorization_url)
+          return
+        } catch {
+          // Fallback to manual link/code completion if automatic navigation is blocked
+        }
+      }
       await loadMailbox()
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to initialize Gmail OAuth flow.')
@@ -259,7 +289,7 @@ export const DepartmentMailboxAdminPanel: React.FC<DepartmentMailboxAdminPanelPr
           type="url"
           value={redirectUriInput}
           onChange={(e) => setRedirectUriInput(e.target.value)}
-          placeholder="Optional OAuth callback redirect URI"
+          placeholder={`Default: ${getDefaultGmailOAuthRedirectUri() || '/admin/ai-employees/gmail/callback'}`}
           aria-label="Optional OAuth redirect URI"
           className="min-w-[240px] flex-1 rounded border border-[var(--ls-border)] bg-white px-2.5 py-1.5 text-xs"
         />
