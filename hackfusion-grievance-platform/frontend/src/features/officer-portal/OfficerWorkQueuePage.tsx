@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useId, useMemo, useState } from 'react'
+import React, { useCallback, useEffect, useId, useState } from 'react'
 import { AccessibilityProvider } from '../../accessibility/AccessibilityContext'
 import { CitizenLoginPage } from '../public/AuthPages'
 import { WorkspaceShell } from '../../components/WorkspaceShell'
@@ -168,29 +168,6 @@ export const OfficerWorkQueueContent: React.FC<OfficerWorkQueueContentProps> = (
     10000,
   )
 
-  const uniqueCategories = useMemo(() => {
-    const items = queueData?.filter_options.categories ?? []
-    const seen = new Map<string, string>()
-    for (const c of items) {
-      if (!seen.has(c.category_name)) {
-        seen.set(c.category_name, c.category_name)
-      }
-    }
-    return Array.from(seen.values())
-  }, [queueData])
-
-  const availableSubcategories = useMemo(() => {
-    const items = queueData?.filter_options.categories ?? []
-    const selectedCategory = filters.category
-    const subs = new Set<string>()
-    for (const c of items) {
-      if (!selectedCategory || c.category_name === selectedCategory) {
-        subs.add(c.subcategory)
-      }
-    }
-    return Array.from(subs)
-  }, [filters.category, queueData])
-
   const updateFilter = <K extends keyof OfficerQueueFilters>(
     key: K,
     value: OfficerQueueFilters[K],
@@ -198,7 +175,6 @@ export const OfficerWorkQueueContent: React.FC<OfficerWorkQueueContentProps> = (
     setFilters((prev) => ({
       ...prev,
       [key]: value,
-      ...(key === 'category' ? { subcategory: '' } : {}),
       offset: 0,
     }))
   }
@@ -257,9 +233,7 @@ export const OfficerWorkQueueContent: React.FC<OfficerWorkQueueContentProps> = (
   return (
     <WorkspaceShell
       workspaceLabel="OFFICER WORKSPACE"
-      breadcrumb="LOKSUNO / OFFICER"
       title={viewMode === 'priority_queue' ? 'SLA & Priority Queue' : 'Officer Work Queue'}
-      subtitle={t('officerQueue.subtitle')}
       navItems={getOfficerNavItems(activeNavPath)}
       userLabel={authSession.email}
       onSignOut={() => void signOutAndRedirectToLogin()}
@@ -344,28 +318,6 @@ export const OfficerWorkQueueContent: React.FC<OfficerWorkQueueContentProps> = (
 
                 <div>
                   <label
-                    htmlFor={`${baseId}-dept`}
-                    className="block text-xs font-medium text-[var(--ls-ink)]"
-                  >
-                    {t('officerQueue.departmentLabel')}
-                  </label>
-                  <select
-                    id={`${baseId}-dept`}
-                    value={filters.department_id ?? ''}
-                    onChange={(e) => updateFilter('department_id', e.target.value)}
-                    className="mt-1 w-full rounded-md border border-[var(--ls-border)] bg-white px-2.5 py-1.5 text-xs text-[var(--ls-ink)]"
-                  >
-                    <option value="">{t('officerQueue.allDepartments')}</option>
-                    {(queueData?.filter_options.departments ?? []).map((dept) => (
-                      <option key={`${dept.department_id}-${dept.role}`} value={dept.department_id}>
-                        {dept.department_name}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                <div>
-                  <label
                     htmlFor={`${baseId}-status`}
                     className="block text-xs font-medium text-[var(--ls-ink)]"
                   >
@@ -383,93 +335,6 @@ export const OfficerWorkQueueContent: React.FC<OfficerWorkQueueContentProps> = (
                         {translateCanonicalStatus(tDynamic, st, st)}
                       </option>
                     ))}
-                  </select>
-                </div>
-
-                <div>
-                  <label
-                    htmlFor={`${baseId}-category`}
-                    className="block text-xs font-medium text-[var(--ls-ink)]"
-                  >
-                    {t('officerQueue.categoryLabel')}
-                  </label>
-                  <select
-                    id={`${baseId}-category`}
-                    value={filters.category ?? ''}
-                    onChange={(e) => updateFilter('category', e.target.value)}
-                    className="mt-1 w-full rounded-md border border-[var(--ls-border)] bg-white px-2.5 py-1.5 text-xs text-[var(--ls-ink)]"
-                  >
-                    <option value="">{t('officerQueue.allCategories')}</option>
-                    {uniqueCategories.map((catName) => (
-                      <option key={catName} value={catName}>
-                        {catName}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                <div>
-                  <label
-                    htmlFor={`${baseId}-subcategory`}
-                    className="block text-xs font-medium text-[var(--ls-ink)]"
-                  >
-                    {t('officerQueue.subcategoryLabel')}
-                  </label>
-                  <select
-                    id={`${baseId}-subcategory`}
-                    value={filters.subcategory ?? ''}
-                    onChange={(e) => updateFilter('subcategory', e.target.value)}
-                    className="mt-1 w-full rounded-md border border-[var(--ls-border)] bg-white px-2.5 py-1.5 text-xs text-[var(--ls-ink)]"
-                  >
-                    <option value="">{t('officerQueue.allSubcategories')}</option>
-                    {availableSubcategories.map((sub) => (
-                      <option key={sub} value={sub}>
-                        {sub}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                <div>
-                  <label
-                    htmlFor={`${baseId}-jurisdiction`}
-                    className="block text-xs font-medium text-[var(--ls-ink)]"
-                  >
-                    {t('officerQueue.jurisdictionLabel')}
-                  </label>
-                  <select
-                    id={`${baseId}-jurisdiction`}
-                    value={filters.jurisdiction_id ?? ''}
-                    onChange={(e) => updateFilter('jurisdiction_id', e.target.value)}
-                    className="mt-1 w-full rounded-md border border-[var(--ls-border)] bg-white px-2.5 py-1.5 text-xs text-[var(--ls-ink)]"
-                  >
-                    <option value="">{t('officerQueue.allJurisdictions')}</option>
-                    {(queueData?.filter_options.jurisdictions ?? []).map((jur) => (
-                      <option key={jur.id} value={jur.id}>
-                        {jur.name}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                <div>
-                  <label
-                    htmlFor={`${baseId}-assignment`}
-                    className="block text-xs font-medium text-[var(--ls-ink)]"
-                  >
-                    {t('officerQueue.assignmentLabel')}
-                  </label>
-                  <select
-                    id={`${baseId}-assignment`}
-                    value={filters.assigned_scope ?? 'all'}
-                    onChange={(e) =>
-                      updateFilter('assigned_scope', e.target.value as AssignmentFilterScope)
-                    }
-                    className="mt-1 w-full rounded-md border border-[var(--ls-border)] bg-white px-2.5 py-1.5 text-xs text-[var(--ls-ink)]"
-                  >
-                    <option value="all">{t('officerQueue.assignmentAll')}</option>
-                    <option value="assigned_to_me">{t('officerQueue.assignmentMine')}</option>
-                    <option value="unassigned">{t('officerQueue.assignmentUnassigned')}</option>
                   </select>
                 </div>
 

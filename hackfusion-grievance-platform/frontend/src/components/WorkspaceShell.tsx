@@ -512,10 +512,10 @@ export const WorkspaceShell: React.FC<WorkspaceShellProps> = ({
           <div className="mx-auto max-w-[1360px] space-y-6">
             {bannerContent}
 
-            {(breadcrumb || title || headerAction) && (
+            {( (breadcrumb && workspaceLabel !== 'OFFICER WORKSPACE') || title || headerAction) && (
               <div className="flex flex-wrap items-start justify-between gap-4 rounded-xl border border-[var(--ls-border)] bg-white/95 px-5 py-4 shadow-xs backdrop-blur-sm">
                 <div className="min-w-0">
-                  {breadcrumb && (
+                  {breadcrumb && workspaceLabel !== 'OFFICER WORKSPACE' && (
                     <p className="text-[11px] font-bold uppercase tracking-wider text-[var(--ls-brand-800)]">
                       {breadcrumb}
                     </p>
