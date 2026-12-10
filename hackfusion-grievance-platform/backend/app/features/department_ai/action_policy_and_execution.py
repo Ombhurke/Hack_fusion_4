@@ -33,7 +33,6 @@ PHASE4_OPERATIONAL_TOOLS = frozenset(
         "copilot_draft_reply",
         "verify_resolution",
         "supervisor.delegate",
-        "email_send",
     }
 )
 
@@ -276,11 +275,12 @@ def evaluate_propose_action_policy(
 
     if tool_name == "email_send":
         return ActionPolicyDecision(
-            permitted=True,
-            requires_human_approval=True,
-            action_type="SEND_DEPARTMENT_EMAIL",
+            permitted=False,
+            requires_human_approval=False,
+            error_code="EMAIL_SEND_DISABLED",
             reason=(
-                "Outbound citizen email replies require human supervisor approval before sending."
+                "AI employees have read-only email access; sending or replying to emails is "
+                "not allowed."
             ),
         )
 

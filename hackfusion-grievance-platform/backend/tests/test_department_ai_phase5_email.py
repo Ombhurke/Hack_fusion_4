@@ -1259,3 +1259,24 @@ def test_a03_batch_sync_isolates_failures_and_flags_failed_attachments() -> None
     items = items_res.json()["intake_items"]
     failed_att = next(i for i in items if i["provider_message_id"] == "msg-good-att-fail")
     assert failed_att["processing_status"] == "FAILED_ATTACHMENT"
+
+
+def test_seal_and_unseal_token_bundle_without_master_key() -> None:
+    from app.features.department_ai.gmail_client import (
+        GmailOAuthTokens,
+        seal_token_bundle,
+        unseal_token_bundle,
+    )
+
+    dev_settings = Settings(app_env="development", _env_file=None)
+    tokens = GmailOAuthTokens(
+        access_token="access-123",
+        refresh_token="refresh-456",
+        scope="https://www.googleapis.com/auth/gmail.readonly",
+        token_type="Bearer",
+        expires_at_epoch=1799999999,
+    )
+    sealed = seal_token_bundle(tokens, dev_settings)
+    unsealed = unseal_token_bundle(sealed, dev_settings)
+    assert unsealed.access_token == "access-123"
+    assert unsealed.refresh_token == "refresh-456"

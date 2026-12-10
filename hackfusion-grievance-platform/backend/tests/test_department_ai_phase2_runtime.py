@@ -2245,3 +2245,177 @@ def test_case_search_normalizes_none_strings_and_pending_alias(
     assert "SUBMITTED" in params[1]
     assert "IN_PROGRESS" in params[1]
     assert "RESOLVED" not in params[1]
+
+
+def test_readonly_email_tools_execute_safely_and_email_send_is_disabled(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import contextlib
+
+    from app.features.department_ai.action_policy_and_execution import (
+        evaluate_propose_action_policy,
+    )
+    from app.features.department_ai.gmail_client import (
+        GmailAttachmentMeta,
+        GmailMessageDetail,
+        GmailOAuthTokens,
+        seal_token_bundle,
+    )
+    from app.features.department_ai.tools import (
+        PHASE2_READ_TOOLS,
+        Phase2ToolExecutor,
+        PostgresDepartmentCaseDataReader,
+        SearchEmailsArgs,
+    )
+
+    assert "email.search" in PHASE2_READ_TOOLS
+    assert "email.get" in PHASE2_READ_TOOLS
+    assert SearchEmailsArgs(query_text="none").query_text is None
+
+    # Sending email must be explicitly denied in Phase 4 action policy
+    send_policy = evaluate_propose_action_policy(
+        tool_name="email_send",
+        args={"ref_or_id": "LS-2026-1", "recipient_email": "a@b.com", "subject": "Hi"},
+        tool_grant_mode="require_approval",
+        escalation_policy={},
+        grievance_status="ASSIGNED",
+        is_sensitive=False,
+        identity_hiding=False,
+        auto_resolution_allowed=True,
+    )
+    assert send_policy.permitted is False
+    assert send_policy.error_code == "EMAIL_SEND_DISABLED"
+
+    settings = Settings(app_env="development", _env_file=None)
+    sealed = seal_token_bundle(
+        GmailOAuthTokens(
+            access_token="live-at",
+            refresh_token="live-rt",
+            scope="https://www.googleapis.com/auth/gmail.readonly",
+            expires_at_epoch=int(datetime.now(UTC).timestamp()) + 3600,
+        ),
+        settings,
+    )
+    mb_id = uuid.uuid4()
+    dept_id = uuid.uuid4()
+    actor_id = uuid.uuid4()
+
+    class _FakeDbConn:
+        def __init__(self, responses: list[tuple[Any, list[Any]]]) -> None:
+            self._iter = iter(responses)
+
+        def execute(self, _sql: str, _params: Any = None) -> Any:
+            one, many = next(self._iter)
+
+            class _Res:
+                def fetchone(self) -> Any:
+                    return one
+
+                def fetchall(self) -> list[Any]:
+                    return many
+
+            return _Res()
+
+    # Sequence per search_scoped_emails:
+    # 1) mailbox status, 2) synced intake rows, 3) sealed secrets row
+    conn_seq = iter(
+        [
+            _FakeDbConn(
+                [
+                    ((mb_id, "connected", "water@nanded.gov.in", None, True), []),
+                    (None, []),
+                ]
+            ),
+            _FakeDbConn([((sealed,), [])]),
+            # Sequence for email.get: 1) mailbox status, 2) synced intake lookup, 3) secrets
+            _FakeDbConn(
+                [
+                    ((mb_id, "connected", "water@nanded.gov.in", None, True), []),
+                    (None, []),
+                ]
+            ),
+            _FakeDbConn([((sealed,), [])]),
+        ]
+    )
+    monkeypatch.setattr(
+        "app.features.department_ai.tools.open_backend_service_transaction",
+        lambda _s, actor_user_id=None: contextlib.nullcontext(next(conn_seq)),
+    )
+
+    class _FakeGmailReadTransport:
+        def __init__(self, _settings: Any) -> None:
+            pass
+
+        def list_recent_message_ids(
+            self, *, access_token: str, max_results: int = 25, query: str | None = None
+        ) -> tuple[list[str], str | None]:
+            assert access_token == "live-at"
+            return ["gm-msg-1"], "hist-1"
+
+        def get_message(self, *, access_token: str, message_id: str) -> GmailMessageDetail:
+            assert message_id == "gm-msg-1"
+            return GmailMessageDetail(
+                provider_message_id="gm-msg-1",
+                provider_thread_id="gm-th-1",
+                rfc822_message_id="<1@mail>",
+                in_reply_to=None,
+                references=None,
+                sender_email="citizen@example.com",
+                sender_name="Citizen One",
+                reply_to_email=None,
+                subject="Water pipe burst in Vazirabad",
+                body_text="Leak since morning Bearer secret-token-1234567890",
+                internal_date_ms=1796800000000,
+                attachments=[
+                    GmailAttachmentMeta(
+                        provider_attachment_id="att-1",
+                        filename="leak.jpg",
+                        declared_mime_type="image/jpeg",
+                        size_bytes=1024,
+                    )
+                ],
+            )
+
+    monkeypatch.setattr(
+        "app.features.department_ai.gmail_client.HttpxGmailTransport",
+        _FakeGmailReadTransport,
+    )
+
+    reader = PostgresDepartmentCaseDataReader(settings)
+    executor = Phase2ToolExecutor(reader)  # type: ignore[arg-type]
+
+    ungranted_ctx = PinnedToolExecutionContext(
+        actor_user_id=actor_id,
+        department_id=dept_id,
+        source_department_id="D002",
+        scope_mode="department_all",
+        allowed_jurisdiction_ids=(),
+        employee_status="active",
+        granted_tools={"case.search": "allow"},
+        tool_scope_patterns={},
+    )
+    denied = executor.execute_gated_call(ungranted_ctx, "email.search", {})
+    assert denied.allowed is False
+    assert denied.result_payload["error_code"] == "TOOL_GRANT_DENIED"
+
+    granted_ctx = PinnedToolExecutionContext(
+        actor_user_id=actor_id,
+        department_id=dept_id,
+        source_department_id="D002",
+        scope_mode="department_all",
+        allowed_jurisdiction_ids=(),
+        employee_status="active",
+        granted_tools={"email.search": "allow", "email.get": "allow"},
+        tool_scope_patterns={},
+    )
+    res_search = executor.execute_gated_call(granted_ctx, "email.search", {"limit": 3})
+    assert res_search.allowed is True
+    assert res_search.result_payload["access_mode"] == "read_only"
+    assert res_search.result_payload["mailbox_connected"] is True
+    assert res_search.result_payload["count"] == 1
+    assert "secret-token-1234567890" not in json.dumps(res_search.result_payload)
+
+    res_get = executor.execute_gated_call(granted_ctx, "email.get", {"email_id": "gm-msg-1"})
+    assert res_get.allowed is True
+    assert res_get.result_payload["email"]["subject"] == "Water pipe burst in Vazirabad"
+    assert res_get.result_payload["email"]["attachment_names"] == ["leak.jpg"]

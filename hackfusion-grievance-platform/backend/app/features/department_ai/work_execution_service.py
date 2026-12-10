@@ -196,7 +196,7 @@ class DepartmentWorkExecutionService:
             for name, mode in tool_ctx.granted_tools.items()
             if mode in {"allow", "require_approval"}
             and name in PHASE4_TOOL_SCHEMAS
-            and name != "supervisor.delegate"
+            and name not in {"supervisor.delegate", "email_send"}
         ]
         all_tools = [*read_schemas, *propose_schemas]
         escalation_policy = dict(cfg.get("escalation_policy") or {})

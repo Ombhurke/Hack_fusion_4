@@ -291,16 +291,30 @@ TOOL_CATALOG: dict[str, ToolCatalogEntry] = {
         ),
         is_read_only=False,
     ),
-    "email_send": ToolCatalogEntry(
-        tool_name="email_send",
-        display_name="Propose Outbound Email Reply",
-        category="communication",
-        risk_tier="high",
-        requires_human_approval=True,
-        supports_scope_patterns=True,
+    "email.search": ToolCatalogEntry(
+        tool_name="email.search",
+        display_name="Search & List Department Emails (Read-Only)",
+        category="read",
+        risk_tier="low",
+        requires_human_approval=False,
+        supports_scope_patterns=False,
         description=(
-            "Draft an outbound Gmail reply for mandatory human supervisor approval before sending."
+            "Read-only listing and keyword search across inbound department emails "
+            "(connected Gmail inbox and synced intake queue)."
         ),
-        is_read_only=False,
+        is_read_only=True,
+    ),
+    "email.get": ToolCatalogEntry(
+        tool_name="email.get",
+        display_name="Read Department Email Details (Read-Only)",
+        category="read",
+        risk_tier="low",
+        requires_human_approval=False,
+        supports_scope_patterns=False,
+        description=(
+            "Read-only retrieval of one department email's sanitized subject, sender, and "
+            "excerpt by email ID or intake ID."
+        ),
+        is_read_only=True,
     ),
 }

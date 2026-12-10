@@ -76,8 +76,9 @@ def build_pinned_system_prompt(
             f"Scope Policy:\n"
             f"- Scope mode: {scope_mode}"
             + (f"\n- Authorized jurisdictions: {jur_names}" if jur_names else "")
-            + "\n- Phase 2 supports read-only case inspection. Never claim to modify official "
-            "case status, assignments, or external emails.\n"
+            + "\n- Read-only inspection policy: use authorized tools for case review and "
+            "read-only email lookup. Never send, reply to, or modify external emails, "
+            "official case status, or assignments.\n"
             "- Only cite grievance facts actually returned by an authorized tool call in this "
             "conversation. Never fabricate case status, deadlines, or unseen records.\n"
             "- If a grievance lookup fails or is denied for scope/permission reasons, state "

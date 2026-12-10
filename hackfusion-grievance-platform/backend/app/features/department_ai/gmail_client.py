@@ -125,7 +125,9 @@ def _derive_fernet_key(settings: Settings) -> bytes:
                 "DEPARTMENT_SECRET_MASTER_KEY is required in production to seal OAuth tokens.",
             )
         seed = (
-            settings.supabase_jwt_secret or "loksuno-dev-mailbox-seal-key-do-not-use-prod"
+            getattr(settings, "supabase_secret_key", None)
+            or getattr(settings, "gmail_oauth_client_secret", None)
+            or "loksuno-dev-mailbox-seal-key-do-not-use-prod"
         ).strip()
         raw = f"loksuno-mailbox-key:{seed}"
     digest = hashlib.sha256(raw.encode("utf-8")).digest()
