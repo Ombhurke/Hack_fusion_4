@@ -24,46 +24,23 @@ const INITIAL_FILTERS: ScorecardFilters = {
   date_to: '',
 }
 
-export const DepartmentScorecardsPageContent: React.FC = () => {
+export interface DepartmentScorecardsSectionProps {
+  authReady?: boolean
+  userId?: string | null
+}
+
+export const DepartmentScorecardsSection: React.FC<DepartmentScorecardsSectionProps> = ({
+  authReady = true,
+  userId = null,
+}) => {
   const { t } = useLocale()
   const baseId = useId()
-
-  const [authSession, setAuthSession] = useState<CitizenAuthSession | null>(null)
-  const [authChecking, setAuthChecking] = useState<boolean>(true)
-  const [, setAuthCallbackError] = useState<AuthActionError | null>(null)
 
   const [filters, setFilters] = useState<ScorecardFilters>(INITIAL_FILTERS)
   const [data, setData] = useState<DepartmentScorecardsResponse | null>(null)
   const [isLoading, setIsLoading] = useState<boolean>(false)
   const [accessDenied, setAccessDenied] = useState<boolean>(false)
   const [loadError, setLoadError] = useState<string | null>(null)
-
-  useEffect(() => {
-    let active = true
-    void processAuthCallbackAndRestoreSession().then((res) => {
-      if (!active) return
-      setAuthSession(res.session)
-      if (res.callbackOutcome === 'error' && res.error) {
-        setAuthCallbackError(res.error)
-      }
-      setAuthChecking(false)
-    })
-
-    const unsubscribe = subscribeCitizenAuthState((nextSession) => {
-      if (!active) return
-      setAuthSession(nextSession)
-      if (!nextSession) {
-        setData(null)
-        setAccessDenied(false)
-        setLoadError(null)
-      }
-    })
-
-    return () => {
-      active = false
-      unsubscribe()
-    }
-  }, [])
 
   const loadScorecards = useCallback(async () => {
     setIsLoading(true)
@@ -87,32 +64,12 @@ export const DepartmentScorecardsPageContent: React.FC = () => {
   }, [filters, t])
 
   useEffect(() => {
-    if (!authSession?.isAuthenticated) return
+    if (!authReady) return
     const timer = window.setTimeout(() => {
       void loadScorecards()
     }, 0)
     return () => window.clearTimeout(timer)
-  }, [authSession?.isAuthenticated, authSession?.userId, loadScorecards])
-
-  if (authChecking) {
-    return (
-      <OfficerShellSkeleton
-        label={t('officerScorecards.loading')}
-        activePath="/officer/scorecards"
-      />
-    )
-  }
-
-  if (!authSession?.isAuthenticated) {
-    return (
-      <div className="min-h-screen bg-[var(--ls-surface-paper)]">
-        <div className="mx-auto max-w-md px-4 pt-6 text-center text-xs text-[var(--ls-muted)]">
-          {t('officerQueue.authNotice')}
-        </div>
-        <CitizenLoginPage initialMode="officer" />
-      </div>
-    )
-  }
+  }, [authReady, userId, loadScorecards])
 
   const uniqueDepartments = Array.from(
     new Map(
@@ -121,29 +78,19 @@ export const DepartmentScorecardsPageContent: React.FC = () => {
   )
 
   return (
-    <WorkspaceShell
-      workspaceLabel="OFFICER WORKSPACE"
-      breadcrumb="LOKSUNO / OFFICER"
-      title={t('officerScorecards.navTab')}
-      subtitle={t('officerScorecards.portalSubtitle')}
-      navItems={getOfficerNavItems('/officer/scorecards')}
-      userLabel={authSession.email}
-      onSignOut={() => void signOutAndRedirectToLogin()}
-      helpHref="/help"
-    >
-      <div className="space-y-6">
-        {accessDenied ? (
-          <section
-            role="alert"
-            className="rounded-lg border border-red-200 bg-red-50 p-6 shadow-xs"
-          >
-            <h1 className="text-base font-semibold text-red-900">
-              {t('officerQueue.accessDeniedHeading')}
-            </h1>
-            <p className="mt-1.5 text-sm text-red-800">{t('officerQueue.accessDeniedBody')}</p>
-          </section>
-        ) : (
-          <>
+    <div className="space-y-6">
+      {accessDenied ? (
+        <section
+          role="alert"
+          className="rounded-lg border border-red-200 bg-red-50 p-6 shadow-xs"
+        >
+          <h1 className="text-base font-semibold text-red-900">
+            {t('officerQueue.accessDeniedHeading')}
+          </h1>
+          <p className="mt-1.5 text-sm text-red-800">{t('officerQueue.accessDeniedBody')}</p>
+        </section>
+      ) : (
+        <>
             <section className="rounded-lg border border-[var(--ls-border)] bg-white p-6 shadow-xs">
               <h1 className="text-lg font-semibold text-[var(--ls-ink)]">
                 {t('officerScorecards.heading')}
@@ -314,6 +261,72 @@ export const DepartmentScorecardsPageContent: React.FC = () => {
           </>
         )}
       </div>
+  )
+}
+
+export const DepartmentScorecardsPageContent: React.FC = () => {
+  const { t } = useLocale()
+  const [authSession, setAuthSession] = useState<CitizenAuthSession | null>(null)
+  const [authChecking, setAuthChecking] = useState<boolean>(true)
+  const [, setAuthCallbackError] = useState<AuthActionError | null>(null)
+
+  useEffect(() => {
+    let active = true
+    void processAuthCallbackAndRestoreSession().then((res) => {
+      if (!active) return
+      setAuthSession(res.session)
+      if (res.callbackOutcome === 'error' && res.error) {
+        setAuthCallbackError(res.error)
+      }
+      setAuthChecking(false)
+    })
+
+    const unsubscribe = subscribeCitizenAuthState((nextSession) => {
+      if (!active) return
+      setAuthSession(nextSession)
+    })
+
+    return () => {
+      active = false
+      unsubscribe()
+    }
+  }, [])
+
+  if (authChecking) {
+    return (
+      <OfficerShellSkeleton
+        label={t('officerScorecards.loading')}
+        activePath="/officer/analytics"
+      />
+    )
+  }
+
+  if (!authSession?.isAuthenticated) {
+    return (
+      <div className="min-h-screen bg-[var(--ls-surface-paper)]">
+        <div className="mx-auto max-w-md px-4 pt-6 text-center text-xs text-[var(--ls-muted)]">
+          {t('officerQueue.authNotice')}
+        </div>
+        <CitizenLoginPage initialMode="officer" />
+      </div>
+    )
+  }
+
+  return (
+    <WorkspaceShell
+      workspaceLabel="OFFICER WORKSPACE"
+      breadcrumb="LOKSUNO / OFFICER"
+      title={t('officerScorecards.navTab')}
+      subtitle={t('officerScorecards.portalSubtitle')}
+      navItems={getOfficerNavItems('/officer/analytics')}
+      userLabel={authSession.email}
+      onSignOut={() => void signOutAndRedirectToLogin()}
+      helpHref="/help"
+    >
+      <DepartmentScorecardsSection
+        authReady={authSession.isAuthenticated}
+        userId={authSession.userId}
+      />
     </WorkspaceShell>
   )
 }

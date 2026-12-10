@@ -3,25 +3,13 @@ import { OfficerRouteGuard } from './features/officer-portal/OfficerRouteGuard'
 import { getOfficerNavItems } from './features/officer-portal/officerNav'
 import { navigateSpa, resumePendingTour, startApprovedTour } from './features/ai-support/tourEngine'
 
-const OfficerAiWorkbenchPage = lazy(() =>
-  import('./features/ai-case/OfficerAiWorkbenchPage').then((m) => ({
-    default: m.OfficerAiWorkbenchPage,
-  })),
-)
 const OfficerEscalationsReviewPage = lazy(() =>
   import('./features/officer-portal/OfficerEscalationsReviewPage').then((m) => ({
     default: m.OfficerEscalationsReviewPage,
   })),
 )
-const OfficerFieldCapturePage = lazy(() =>
-  import('./features/officer-portal/OfficerFieldCapturePage').then((m) => ({
-    default: m.OfficerFieldCapturePage,
-  })),
-)
-const OfficerGovernanceHubPage = lazy(() =>
-  import('./features/officer-portal/OfficerGovernanceHubPage').then((m) => ({
-    default: m.OfficerGovernanceHubPage,
-  })),
+const AdminOperationsPage = lazy(() =>
+  import('./features/admin/AdminOperationsPage').then((m) => ({ default: m.AdminOperationsPage })),
 )
 const AdminDashboardPage = lazy(() =>
   import('./features/admin/AdminDashboardPage').then((m) => ({ default: m.AdminDashboardPage })),
@@ -70,27 +58,9 @@ const AuditComparisonPanel = lazy(() =>
     default: m.AuditComparisonPanel,
   })),
 )
-const DepartmentPerformanceDashboard = lazy(() =>
-  import('./features/officer-portal/DepartmentPerformanceDashboard').then((m) => ({
-    default: m.DepartmentPerformanceDashboard,
-  })),
-)
-const DepartmentScorecardsPage = lazy(() =>
-  import('./features/officer-portal/DepartmentScorecardsPage').then((m) => ({
-    default: m.DepartmentScorecardsPage,
-  })),
-)
-const OfficerCorrectionQueuePage = lazy(() =>
-  import('./features/officer-portal/OfficerCorrectionQueuePage').then((m) => ({
-    default: m.OfficerCorrectionQueuePage,
-  })),
-)
-const OfficerMapPage = lazy(() =>
-  import('./features/officer-portal/OfficerMapPage').then((m) => ({ default: m.OfficerMapPage })),
-)
-const OfficerPivotReportPage = lazy(() =>
-  import('./features/officer-portal/OfficerPivotReportPage').then((m) => ({
-    default: m.OfficerPivotReportPage,
+const OfficerAnalyticsHubPage = lazy(() =>
+  import('./features/officer-portal/OfficerAnalyticsHubPage').then((m) => ({
+    default: m.OfficerAnalyticsHubPage,
   })),
 )
 const OfficerPriorityQueuePage = lazy(() =>
@@ -101,11 +71,6 @@ const OfficerPriorityQueuePage = lazy(() =>
 const OfficerProfileSettingsPage = lazy(() =>
   import('./features/officer-portal/OfficerProfileSettingsPage').then((m) => ({
     default: m.OfficerProfileSettingsPage,
-  })),
-)
-const OfficerTrendsPage = lazy(() =>
-  import('./features/officer-portal/OfficerTrendsPage').then((m) => ({
-    default: m.OfficerTrendsPage,
   })),
 )
 const OfficerWorkQueuePage = lazy(() =>
@@ -335,6 +300,9 @@ export function App() {
   if (pathname.startsWith('/admin/ai-employees')) {
     return <AdminAiEmployeesPage />
   }
+  if (pathname.startsWith('/admin/operations')) {
+    return <AdminOperationsPage />
+  }
   if (pathname.startsWith('/admin')) {
     return <AdminDashboardPage />
   }
@@ -405,38 +373,34 @@ export function App() {
     // Officer Portal (strictly guarded before any officer UI mounts)
     if (pathname.startsWith('/officer')) {
       let officerView: React.ReactNode = <OfficerWorkQueuePage />
-      if (pathname.startsWith('/officer/ai-workbench')) {
-        officerView = <OfficerAiWorkbenchPage />
-      } else if (pathname.startsWith('/officer/ai-capabilities')) {
+      if (pathname.startsWith('/officer/ai-capabilities')) {
         officerView = <OfficerAiCapabilitiesPage />
       } else if (pathname.startsWith('/officer/ai-supervisor')) {
         officerView = <SupervisorOrchestrationPage />
       } else if (pathname.startsWith('/officer/escalations')) {
         officerView = <OfficerEscalationsReviewPage />
-      } else if (pathname.startsWith('/officer/field-capture')) {
-        officerView = <OfficerFieldCapturePage />
-      } else if (pathname.startsWith('/officer/governance')) {
-        officerView = <OfficerGovernanceHubPage />
+      } else if (pathname.startsWith('/officer/analytics')) {
+        officerView = <OfficerAnalyticsHubPage key="analytics" />
       } else if (pathname.startsWith('/officer/map')) {
-        officerView = <OfficerMapPage />
+        officerView = <OfficerAnalyticsHubPage key="map" initialTab="map" />
       } else if (pathname.startsWith('/officer/profile')) {
         officerView = <OfficerProfileSettingsPage mode="profile" />
       } else if (pathname.startsWith('/officer/settings')) {
         officerView = <OfficerProfileSettingsPage mode="settings" />
       } else if (pathname.startsWith('/officer/trends')) {
-        officerView = <OfficerTrendsPage />
+        officerView = <OfficerAnalyticsHubPage key="trends" initialTab="trends" />
       } else if (pathname.startsWith('/officer/scorecards')) {
-        officerView = <DepartmentScorecardsPage />
+        officerView = <OfficerAnalyticsHubPage key="scorecards" initialTab="scorecards" />
       } else if (pathname.startsWith('/officer/pivot')) {
-        officerView = <OfficerPivotReportPage />
+        officerView = <OfficerAnalyticsHubPage key="pivot" initialTab="pivot" />
       } else if (pathname.startsWith('/officer/corrections')) {
-        officerView = <OfficerCorrectionQueuePage />
+        officerView = <OfficerEscalationsReviewPage key="corrections" initialTab="corrections" />
       } else if (pathname.startsWith('/officer/audit')) {
         officerView = <AuditComparisonPanel />
       } else if (pathname.startsWith('/officer/calendar')) {
         officerView = <OfficerWorkloadCalendar />
       } else if (pathname.startsWith('/officer/performance')) {
-        officerView = <DepartmentPerformanceDashboard />
+        officerView = <OfficerAnalyticsHubPage key="performance" initialTab="performance" />
       } else if (pathname.startsWith('/officer/workload')) {
         officerView = <OfficerWorkloadDashboard />
       } else if (pathname.startsWith('/officer/priority') || pathname.startsWith('/officer/sla')) {

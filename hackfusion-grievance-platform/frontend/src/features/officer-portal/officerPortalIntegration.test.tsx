@@ -1,12 +1,13 @@
-import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { LocaleProvider } from '../../i18n/LocaleContext'
+import * as adminApi from '../../services/adminApi'
 import { setAuthClientForTests } from '../../services/authService'
 import type { OfficerQueueCaseCardItem } from '../../types/officer'
+import { AdminOperationsPage } from '../admin/AdminOperationsPage'
+import { OfficerAnalyticsHubPage } from './OfficerAnalyticsHubPage'
 import { OfficerCaseWorkspace } from './OfficerCaseWorkspace'
 import { OfficerEscalationsReviewPage } from './OfficerEscalationsReviewPage'
-import { OfficerFieldCapturePage } from './OfficerFieldCapturePage'
-import { OfficerGovernanceHubPage } from './OfficerGovernanceHubPage'
 import { getOfficerNavItems } from './officerNav'
 
 function mockOfficerAuth() {
@@ -63,18 +64,36 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
-describe('Officer Portal unified integration', () => {
-  it('exposes integrated navigation links for escalations, field capture, and governance hub', () => {
-    const items = getOfficerNavItems('/officer/governance')
+describe('Officer Portal unified abstraction & Admin Ops separation', () => {
+  it('streamlines officer sidebar into 7 unified items without redundant page links', () => {
+    const items = getOfficerNavItems('/officer/escalations')
     const hrefs = items.map((i) => i.href)
-    expect(hrefs).toContain('/officer')
-    expect(hrefs).toContain('/officer/escalations')
-    expect(hrefs).toContain('/officer/field-capture')
-    expect(hrefs).toContain('/officer/governance')
-    expect(items.find((i) => i.href === '/officer/governance')?.active).toBe(true)
+    expect(hrefs).toEqual([
+      '/officer',
+      '/officer/priority',
+      '/officer/workload',
+      '/officer/calendar',
+      '/officer/analytics',
+      '/officer/escalations',
+      '/officer/ai-capabilities',
+    ])
+    expect(hrefs).not.toContain('/officer/ai-workbench')
+    expect(hrefs).not.toContain('/officer/field-capture')
+    expect(hrefs).not.toContain('/officer/ai-supervisor')
+    expect(hrefs).not.toContain('/officer/governance')
+    expect(hrefs).not.toContain('/officer/corrections')
+    expect(hrefs).not.toContain('/officer/audit')
+    expect(hrefs).not.toContain('/officer/scorecards')
+    expect(hrefs).not.toContain('/officer/trends')
+    expect(hrefs).not.toContain('/officer/pivot')
+    expect(hrefs).not.toContain('/officer/map')
+    expect(items.find((i) => i.href === '/officer/escalations')?.active).toBe(true)
+
+    const analyticsItems = getOfficerNavItems('/officer/trends')
+    expect(analyticsItems.find((i) => i.href === '/officer/analytics')?.active).toBe(true)
   })
 
-  it('switches across all 4 integrated case workspace tabs cleanly', () => {
+  it('includes Ask Department AI deep-link and switches across all 5 case workspace tabs cleanly', () => {
     mockOfficerAuth()
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
       const url = typeof input === 'string' ? input : input.toString()
@@ -91,6 +110,12 @@ describe('Officer Portal unified integration', () => {
     )
 
     expect(screen.getByText('LS-2026-W001')).toBeInTheDocument()
+    const askAiLink = screen.getByRole('link', { name: 'Ask Department AI' })
+    expect(askAiLink).toHaveAttribute(
+      'href',
+      '/officer/ai-capabilities?trackingRef=LS-2026-W001',
+    )
+
     fireEvent.click(screen.getByRole('tab', { name: 'Internal Notes & Citizen Thread (O12/C8)' }))
     expect(screen.getByRole('heading', { name: 'Citizen–Department Thread (C8)' })).toBeInTheDocument()
 
@@ -100,29 +125,56 @@ describe('Officer Portal unified integration', () => {
 
     fireEvent.click(screen.getByRole('tab', { name: 'Event Replay & AI Copilot (V10/B06)' }))
     expect(screen.getByRole('button', { name: 'Run Officer Copilot' })).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Audit Diff (P2)' }))
+    expect(screen.getByRole('tab', { name: 'Audit History & Diff' })).toHaveAttribute(
+      'aria-selected',
+      'true',
+    )
   })
 
-  it('renders OfficerEscalationsReviewPage, OfficerFieldCapturePage, and OfficerGovernanceHubPage tabs', () => {
+  it('renders unified Reviews & Escalations, Analytics Hub, and Admin Operations tabs', async () => {
     mockOfficerAuth()
     vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(JSON.stringify({}), { status: 200 }))
+    vi.spyOn(adminApi, 'verifyAdminMe').mockResolvedValue({
+      user_id: 'admin-1',
+      email: 'admin@nanded.gov.in',
+      is_admin: true,
+    })
 
-    const { unmount } = render(<OfficerEscalationsReviewPage />)
+    const escalationsRender = render(<OfficerEscalationsReviewPage />)
     expect(
-      screen.getByRole('heading', { name: 'SLA Escalations & Supervisor Review' }),
+      screen.getByRole('heading', { name: 'Reviews, Approvals & SLA Escalations' }),
     ).toBeInTheDocument()
-    unmount()
+    expect(screen.getByRole('tab', { name: 'Triage & Routing' })).toBeInTheDocument()
+    expect(screen.getByRole('tab', { name: 'SLA Escalations' })).toBeInTheDocument()
+    expect(screen.getByRole('tab', { name: 'Closure & Disputes' })).toBeInTheDocument()
+    expect(screen.getByRole('tab', { name: 'Citizen Corrections' })).toBeInTheDocument()
+    expect(screen.getByRole('tab', { name: 'AI Approvals' })).toBeInTheDocument()
+    expect(screen.getByRole('tab', { name: 'Related Incidents' })).toBeInTheDocument()
+    escalationsRender.unmount()
 
-    const fieldRender = render(<OfficerFieldCapturePage />)
-    expect(screen.getByRole('heading', { name: 'Offline Field Staff Capture (I7)' })).toBeInTheDocument()
-    fieldRender.unmount()
+    const analyticsRender = render(<OfficerAnalyticsHubPage />)
+    await waitFor(() => {
+      expect(screen.getByRole('heading', { name: 'Analytics & Geo Reports' })).toBeInTheDocument()
+    })
+    expect(screen.getByRole('tab', { name: 'Performance' })).toBeInTheDocument()
+    expect(screen.getByRole('tab', { name: 'Scorecards' })).toBeInTheDocument()
+    expect(screen.getByRole('tab', { name: 'Trends' })).toBeInTheDocument()
+    expect(screen.getByRole('tab', { name: 'Pivot & Drilldown' })).toBeInTheDocument()
+    expect(screen.getByRole('tab', { name: 'Map Operations' })).toBeInTheDocument()
+    analyticsRender.unmount()
 
-    render(<OfficerGovernanceHubPage />)
-    expect(
-      screen.getByRole('heading', { name: 'Governance, Privacy & Integrations Hub' }),
-    ).toBeInTheDocument()
-    expect(screen.getByRole('tab', { name: 'RBAC Access Matrix (P6)' })).toBeInTheDocument()
-    expect(screen.getByRole('tab', { name: 'Retention & Legal Holds (P8)' })).toBeInTheDocument()
-    expect(screen.getByRole('tab', { name: 'Email Outbox Monitor (I3)' })).toBeInTheDocument()
-    expect(screen.getByRole('tab', { name: 'Open311 GeoReport v2 (I1)' })).toBeInTheDocument()
+    render(<AdminOperationsPage />)
+    await waitFor(() => {
+      expect(
+        screen.getByRole('heading', { name: 'Compliance & System Operations' }),
+      ).toBeInTheDocument()
+    })
+    expect(screen.getByRole('tab', { name: 'AI Jobs & Department Splits' })).toBeInTheDocument()
+    expect(screen.getByRole('tab', { name: 'RBAC Access Matrix' })).toBeInTheDocument()
+    expect(screen.getByRole('tab', { name: 'Retention & Legal Holds' })).toBeInTheDocument()
+    expect(screen.getByRole('tab', { name: 'Email Outbox Monitor' })).toBeInTheDocument()
+    expect(screen.getByRole('tab', { name: 'Open311 GeoReport Adapter' })).toBeInTheDocument()
   })
 })

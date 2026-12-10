@@ -6,7 +6,6 @@ from fastapi.middleware.cors import CORSMiddleware
 from app.api.v1.admin import router as admin_router
 from app.api.v1.citizen import router as citizen_router
 from app.api.v1.corrections import router as corrections_router
-from app.api.v1.field_capture import router as field_capture_router
 from app.api.v1.health import router as health_router
 from app.api.v1.officer_audit import router as officer_audit_router
 from app.api.v1.officer_communication import router as officer_communication_router
@@ -87,7 +86,6 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     application.include_router(sla_router, prefix="/api/v1")
     application.include_router(activity_timeline_router, prefix="/api/v1")
     application.include_router(officer_communication_router, prefix="/api/v1")
-    application.include_router(field_capture_router, prefix="/api/v1")
     application.include_router(temporal_geo_router, prefix="/api/v1")
     application.include_router(officer_queue_router, prefix="/api/v1")
     application.include_router(officer_workload_router, prefix="/api/v1")

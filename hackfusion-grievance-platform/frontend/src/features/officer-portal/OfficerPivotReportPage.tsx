@@ -43,12 +43,16 @@ const INITIAL_FILTERS: PivotFilters = {
   date_to: '',
 }
 
-export const OfficerPivotReportPageContent: React.FC = () => {
-  const { t } = useLocale()
+export interface OfficerPivotSectionProps {
+  authReady?: boolean
+  userId?: string | null
+}
 
-  const [authSession, setAuthSession] = useState<CitizenAuthSession | null>(null)
-  const [authChecking, setAuthChecking] = useState<boolean>(true)
-  const [, setAuthCallbackError] = useState<AuthActionError | null>(null)
+export const OfficerPivotSection: React.FC<OfficerPivotSectionProps> = ({
+  authReady = true,
+  userId = null,
+}) => {
+  const { t } = useLocale()
 
   const [filters, setFilters] = useState<PivotFilters>(INITIAL_FILTERS)
   const [report, setReport] = useState<PivotReportResponse | null>(null)
@@ -64,35 +68,6 @@ export const OfficerPivotReportPageContent: React.FC = () => {
   const [drillData, setDrillData] = useState<PivotDrilldownResponse | null>(null)
   const [drillLoading, setDrillLoading] = useState<boolean>(false)
   const [drillError, setDrillError] = useState<string | null>(null)
-
-  useEffect(() => {
-    let active = true
-    void processAuthCallbackAndRestoreSession().then((res) => {
-      if (!active) return
-      setAuthSession(res.session)
-      if (res.callbackOutcome === 'error' && res.error) {
-        setAuthCallbackError(res.error)
-      }
-      setAuthChecking(false)
-    })
-
-    const unsubscribe = subscribeCitizenAuthState((nextSession) => {
-      if (!active) return
-      setAuthSession(nextSession)
-      if (!nextSession) {
-        setReport(null)
-        setActiveDrill(null)
-        setDrillData(null)
-        setAccessDenied(false)
-        setLoadError(null)
-      }
-    })
-
-    return () => {
-      active = false
-      unsubscribe()
-    }
-  }, [])
 
   const loadPivot = useCallback(async () => {
     setIsLoading(true)
@@ -116,12 +91,12 @@ export const OfficerPivotReportPageContent: React.FC = () => {
   }, [filters, t])
 
   useEffect(() => {
-    if (!authSession?.isAuthenticated) return
+    if (!authReady) return
     const timer = window.setTimeout(() => {
       void loadPivot()
     }, 0)
     return () => window.clearTimeout(timer)
-  }, [authSession?.isAuthenticated, authSession?.userId, loadPivot])
+  }, [authReady, userId, loadPivot])
 
   const handleChangeFilter = <K extends keyof PivotFilters>(key: K, value: PivotFilters[K]) => {
     setActiveDrill(null)
@@ -170,45 +145,20 @@ export const OfficerPivotReportPageContent: React.FC = () => {
     }
   }
 
-  if (authChecking) {
-    return <OfficerShellSkeleton label={t('officerPivot.loading')} activePath="/officer/pivot" />
-  }
-
-  if (!authSession?.isAuthenticated) {
-    return (
-      <div className="min-h-screen bg-[var(--ls-surface-paper)]">
-        <div className="mx-auto max-w-md px-4 pt-6 text-center text-xs text-[var(--ls-muted)]">
-          {t('officerQueue.authNotice')}
-        </div>
-        <CitizenLoginPage initialMode="officer" />
-      </div>
-    )
-  }
-
   return (
-    <WorkspaceShell
-      workspaceLabel="OFFICER WORKSPACE"
-      breadcrumb="LOKSUNO / OFFICER"
-      title={t('officerPivot.navTab')}
-      subtitle={t('officerPivot.portalSubtitle')}
-      navItems={getOfficerNavItems('/officer/pivot')}
-      userLabel={authSession.email}
-      onSignOut={() => void signOutAndRedirectToLogin()}
-      helpHref="/help"
-    >
-      <div className="space-y-6">
-        {accessDenied ? (
-          <section
-            role="alert"
-            className="rounded-lg border border-red-200 bg-red-50 p-6 shadow-xs"
-          >
-            <h1 className="text-base font-semibold text-red-900">
-              {t('officerQueue.accessDeniedHeading')}
-            </h1>
-            <p className="mt-1.5 text-sm text-red-800">{t('officerQueue.accessDeniedBody')}</p>
-          </section>
-        ) : (
-          <>
+    <div className="space-y-6">
+      {accessDenied ? (
+        <section
+          role="alert"
+          className="rounded-lg border border-red-200 bg-red-50 p-6 shadow-xs"
+        >
+          <h1 className="text-base font-semibold text-red-900">
+            {t('officerQueue.accessDeniedHeading')}
+          </h1>
+          <p className="mt-1.5 text-sm text-red-800">{t('officerQueue.accessDeniedBody')}</p>
+        </section>
+      ) : (
+        <>
             <section className="rounded-lg border border-[var(--ls-border)] bg-white p-6 shadow-xs">
               <h1 className="text-lg font-semibold text-[var(--ls-ink)]">{t('officerPivot.heading')}</h1>
               <p className="mt-1 text-xs text-[var(--ls-muted)]">{t('officerPivot.subheading')}</p>
@@ -287,6 +237,64 @@ export const OfficerPivotReportPageContent: React.FC = () => {
           </>
         )}
       </div>
+  )
+}
+
+export const OfficerPivotReportPageContent: React.FC = () => {
+  const { t } = useLocale()
+  const [authSession, setAuthSession] = useState<CitizenAuthSession | null>(null)
+  const [authChecking, setAuthChecking] = useState<boolean>(true)
+  const [, setAuthCallbackError] = useState<AuthActionError | null>(null)
+
+  useEffect(() => {
+    let active = true
+    void processAuthCallbackAndRestoreSession().then((res) => {
+      if (!active) return
+      setAuthSession(res.session)
+      if (res.callbackOutcome === 'error' && res.error) {
+        setAuthCallbackError(res.error)
+      }
+      setAuthChecking(false)
+    })
+
+    const unsubscribe = subscribeCitizenAuthState((nextSession) => {
+      if (!active) return
+      setAuthSession(nextSession)
+    })
+
+    return () => {
+      active = false
+      unsubscribe()
+    }
+  }, [])
+
+  if (authChecking) {
+    return <OfficerShellSkeleton label={t('officerPivot.loading')} activePath="/officer/analytics" />
+  }
+
+  if (!authSession?.isAuthenticated) {
+    return (
+      <div className="min-h-screen bg-[var(--ls-surface-paper)]">
+        <div className="mx-auto max-w-md px-4 pt-6 text-center text-xs text-[var(--ls-muted)]">
+          {t('officerQueue.authNotice')}
+        </div>
+        <CitizenLoginPage initialMode="officer" />
+      </div>
+    )
+  }
+
+  return (
+    <WorkspaceShell
+      workspaceLabel="OFFICER WORKSPACE"
+      breadcrumb="LOKSUNO / OFFICER"
+      title={t('officerPivot.navTab')}
+      subtitle={t('officerPivot.portalSubtitle')}
+      navItems={getOfficerNavItems('/officer/analytics')}
+      userLabel={authSession.email}
+      onSignOut={() => void signOutAndRedirectToLogin()}
+      helpHref="/help"
+    >
+      <OfficerPivotSection authReady={authSession.isAuthenticated} userId={authSession.userId} />
     </WorkspaceShell>
   )
 }

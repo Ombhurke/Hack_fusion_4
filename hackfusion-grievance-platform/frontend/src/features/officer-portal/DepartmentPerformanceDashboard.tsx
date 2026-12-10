@@ -87,13 +87,17 @@ const COMPARISON_METRIC_OPTIONS: PerformanceMetricId[] = [
   'sla_compliance_rate_pct',
 ]
 
-export const DepartmentPerformanceDashboardContent: React.FC = () => {
+export interface DepartmentPerformanceSectionProps {
+  authReady?: boolean
+  userId?: string | null
+}
+
+export const DepartmentPerformanceSection: React.FC<DepartmentPerformanceSectionProps> = ({
+  authReady = true,
+  userId = null,
+}) => {
   const { t } = useLocale()
   const baseId = useId()
-
-  const [authSession, setAuthSession] = useState<CitizenAuthSession | null>(null)
-  const [authChecking, setAuthChecking] = useState<boolean>(true)
-  const [, setAuthCallbackError] = useState<AuthActionError | null>(null)
 
   const [formFilters, setFormFilters] = useState<FilterFormState>(INITIAL_FORM)
   const [selectedMetric, setSelectedMetric] = useState<PerformanceMetricId>('resolution_rate_pct')
@@ -103,33 +107,6 @@ export const DepartmentPerformanceDashboardContent: React.FC = () => {
   const [isLoading, setIsLoading] = useState<boolean>(false)
   const [accessDenied, setAccessDenied] = useState<boolean>(false)
   const [loadError, setLoadError] = useState<string | null>(null)
-
-  useEffect(() => {
-    let active = true
-    void processAuthCallbackAndRestoreSession().then((res) => {
-      if (!active) return
-      setAuthSession(res.session)
-      if (res.callbackOutcome === 'error' && res.error) {
-        setAuthCallbackError(res.error)
-      }
-      setAuthChecking(false)
-    })
-
-    const unsubscribe = subscribeCitizenAuthState((nextSession) => {
-      if (!active) return
-      setAuthSession(nextSession)
-      if (!nextSession) {
-        setData(null)
-        setAccessDenied(false)
-        setLoadError(null)
-      }
-    })
-
-    return () => {
-      active = false
-      unsubscribe()
-    }
-  }, [])
 
   const loadPerformance = useCallback(async () => {
     setIsLoading(true)
@@ -160,12 +137,12 @@ export const DepartmentPerformanceDashboardContent: React.FC = () => {
   }, [formFilters, t])
 
   useEffect(() => {
-    if (!authSession?.isAuthenticated) return
+    if (!authReady) return
     const timer = window.setTimeout(() => {
       void loadPerformance()
     }, 0)
     return () => window.clearTimeout(timer)
-  }, [authSession?.isAuthenticated, authSession?.userId, loadPerformance])
+  }, [authReady, userId, loadPerformance])
 
   const departments = data?.departments
   const sortedDepartments = useMemo<DepartmentPerformanceMetrics[]>(() => {
@@ -200,26 +177,6 @@ export const DepartmentPerformanceDashboardContent: React.FC = () => {
     }
   }, [sortedDepartments])
 
-  if (authChecking) {
-    return (
-      <OfficerShellSkeleton
-        label={t('officerPerformance.loading')}
-        activePath="/officer/performance"
-      />
-    )
-  }
-
-  if (!authSession?.isAuthenticated) {
-    return (
-      <div className="min-h-screen bg-[var(--ls-surface-paper)]">
-        <div className="mx-auto max-w-md px-4 pt-6 text-center text-xs text-[var(--ls-muted)]">
-          {t('officerQueue.authNotice')}
-        </div>
-        <CitizenLoginPage initialMode="officer" />
-      </div>
-    )
-  }
-
   const uniqueDepartments = Array.from(
     new Map(
       (data?.filter_options.departments ?? []).map((dept) => [dept.department_id, dept]),
@@ -236,29 +193,19 @@ export const DepartmentPerformanceDashboardContent: React.FC = () => {
   }
 
   return (
-    <WorkspaceShell
-      workspaceLabel="OFFICER WORKSPACE"
-      breadcrumb="LOKSUNO / OFFICER"
-      title={t('officerPerformance.navTab')}
-      subtitle={t('officerPerformance.portalSubtitle')}
-      navItems={getOfficerNavItems('/officer/performance')}
-      userLabel={authSession.email}
-      onSignOut={() => void signOutAndRedirectToLogin()}
-      helpHref="/help"
-    >
-      <div className="space-y-6">
-        {accessDenied ? (
-          <section
-            role="alert"
-            className="rounded-lg border border-red-200 bg-red-50 p-6 shadow-xs"
-          >
-            <h1 className="text-base font-semibold text-red-900">
-              {t('officerQueue.accessDeniedHeading')}
-            </h1>
-            <p className="mt-1.5 text-sm text-red-800">{t('officerQueue.accessDeniedBody')}</p>
-          </section>
-        ) : (
-          <>
+    <div className="space-y-6">
+      {accessDenied ? (
+        <section
+          role="alert"
+          className="rounded-lg border border-red-200 bg-red-50 p-6 shadow-xs"
+        >
+          <h1 className="text-base font-semibold text-red-900">
+            {t('officerQueue.accessDeniedHeading')}
+          </h1>
+          <p className="mt-1.5 text-sm text-red-800">{t('officerQueue.accessDeniedBody')}</p>
+        </section>
+      ) : (
+        <>
             <section className="rounded-lg border border-[var(--ls-border)] bg-white p-6 shadow-xs">
               <div className="flex flex-wrap items-start justify-between gap-4">
                 <div>
@@ -881,6 +828,72 @@ export const DepartmentPerformanceDashboardContent: React.FC = () => {
           </>
         )}
       </div>
+  )
+}
+
+export const DepartmentPerformanceDashboardContent: React.FC = () => {
+  const { t } = useLocale()
+  const [authSession, setAuthSession] = useState<CitizenAuthSession | null>(null)
+  const [authChecking, setAuthChecking] = useState<boolean>(true)
+  const [, setAuthCallbackError] = useState<AuthActionError | null>(null)
+
+  useEffect(() => {
+    let active = true
+    void processAuthCallbackAndRestoreSession().then((res) => {
+      if (!active) return
+      setAuthSession(res.session)
+      if (res.callbackOutcome === 'error' && res.error) {
+        setAuthCallbackError(res.error)
+      }
+      setAuthChecking(false)
+    })
+
+    const unsubscribe = subscribeCitizenAuthState((nextSession) => {
+      if (!active) return
+      setAuthSession(nextSession)
+    })
+
+    return () => {
+      active = false
+      unsubscribe()
+    }
+  }, [])
+
+  if (authChecking) {
+    return (
+      <OfficerShellSkeleton
+        label={t('officerPerformance.loading')}
+        activePath="/officer/analytics"
+      />
+    )
+  }
+
+  if (!authSession?.isAuthenticated) {
+    return (
+      <div className="min-h-screen bg-[var(--ls-surface-paper)]">
+        <div className="mx-auto max-w-md px-4 pt-6 text-center text-xs text-[var(--ls-muted)]">
+          {t('officerQueue.authNotice')}
+        </div>
+        <CitizenLoginPage initialMode="officer" />
+      </div>
+    )
+  }
+
+  return (
+    <WorkspaceShell
+      workspaceLabel="OFFICER WORKSPACE"
+      breadcrumb="LOKSUNO / OFFICER"
+      title={t('officerPerformance.navTab')}
+      subtitle={t('officerPerformance.portalSubtitle')}
+      navItems={getOfficerNavItems('/officer/analytics')}
+      userLabel={authSession.email}
+      onSignOut={() => void signOutAndRedirectToLogin()}
+      helpHref="/help"
+    >
+      <DepartmentPerformanceSection
+        authReady={authSession.isAuthenticated}
+        userId={authSession.userId}
+      />
     </WorkspaceShell>
   )
 }

@@ -16,7 +16,6 @@ from app.features.ai_case.contracts import (
     OfficerCopilotBrief,
     RelatedIncidentDetectionResult,
     ResolutionVerificationResult,
-    SlaFollowUpRecommendation,
     TriageRecommendationResult,
     VoiceIntakeTranscript,
 )
@@ -39,12 +38,6 @@ from app.features.ai_case.evidence_service import (
     EvidenceAnalysisRequest,
     analyse_evidence_for_actor,
 )
-from app.features.ai_case.metrics_service import (
-    CaseEvaluationReport,
-    CaseMetricsSummary,
-    build_case_metrics_summary,
-    run_b09_evaluation_suite,
-)
 from app.features.ai_case.related_incidents_service import (
     RelatedIncidentsDetectRequest,
     detect_related_incidents_for_actor,
@@ -57,15 +50,6 @@ from app.features.ai_case.runtime import (
     ActorScope,
     CaseExecutionContext,
     get_case_orchestrator,
-)
-from app.features.ai_case.sla_coordination_service import (
-    SlaCoordinationRequest,
-    coordinate_sla_followup,
-)
-from app.features.ai_case.supervisor_service import (
-    SupervisorDashboardRequest,
-    SupervisorOperationsDashboard,
-    build_supervisor_dashboard,
 )
 from app.features.ai_case.triage_service import (
     CatalogueLoader,
@@ -284,21 +268,6 @@ def copilot_sops_endpoint(
     return retrieve_officer_sops(department_code)
 
 
-@router.post("/sla/coordinate", response_model=SlaFollowUpRecommendation)
-def coordinate_sla_endpoint(
-    payload: SlaCoordinationRequest,
-    actor: AuthenticatedCitizen = Depends(get_current_citizen),
-    settings: Settings = Depends(get_settings),
-) -> SlaFollowUpRecommendation:
-    """Evaluate persisted SLA/operational events for proactive follow-up (B07)."""
-    orchestrator = get_case_orchestrator(settings)
-    context = CaseExecutionContext(
-        actor_user_id=str(actor.user_id),
-        actor_scope=ActorScope.OFFICER,
-    )
-    return coordinate_sla_followup(orchestrator, payload, context)
-
-
 @router.post("/resolution/verify", response_model=ResolutionVerificationResult)
 def verify_resolution_endpoint(
     payload: ResolutionVerifyRequest,
@@ -312,44 +281,3 @@ def verify_resolution_endpoint(
         actor_scope=ActorScope.CITIZEN,
     )
     return verify_resolution_for_actor(orchestrator, payload, context)
-
-
-@router.get("/metrics/summary", response_model=CaseMetricsSummary)
-def get_case_metrics_summary_endpoint(
-    _actor: AuthenticatedCitizen = Depends(get_current_citizen),
-    settings: Settings = Depends(get_settings),
-) -> CaseMetricsSummary:
-    """Publish B09 case-operation AI metrics (consumable by INT-AI-01)."""
-    orchestrator = get_case_orchestrator(settings)
-    return build_case_metrics_summary(orchestrator)
-
-
-@router.post("/evaluation/run", response_model=CaseEvaluationReport)
-def run_case_evaluation_endpoint(
-    _actor: AuthenticatedCitizen = Depends(get_current_citizen),
-) -> CaseEvaluationReport:
-    """Run B09 deterministic safety and quality evaluation scenarios."""
-    return run_b09_evaluation_suite()
-
-
-@router.post("/supervisor/dashboard", response_model=SupervisorOperationsDashboard)
-def supervisor_dashboard_endpoint(
-    payload: SupervisorDashboardRequest,
-    x_actor_scope: str = Header(default="supervisor"),
-    actor: AuthenticatedCitizen = Depends(get_current_citizen),
-    settings: Settings = Depends(get_settings),
-) -> SupervisorOperationsDashboard:
-    """Return B10 supervisor case-operation AI dashboard and 21-day geo intelligence."""
-    orchestrator = get_case_orchestrator(settings)
-    scope = (
-        ActorScope.CITIZEN
-        if x_actor_scope.lower() == "citizen"
-        else ActorScope.OFFICER
-        if x_actor_scope.lower() == "officer"
-        else ActorScope.SUPERVISOR
-    )
-    context = CaseExecutionContext(
-        actor_user_id=str(actor.user_id),
-        actor_scope=scope,
-    )
-    return build_supervisor_dashboard(orchestrator, payload, context)

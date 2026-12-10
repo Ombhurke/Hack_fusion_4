@@ -1,9 +1,18 @@
 import { useCallback, useEffect, useState } from 'react'
 import { WorkspaceShell } from '../../components/WorkspaceShell'
 import { getOfficerNavItems } from '../officer-portal/officerNav'
-import { fetchOfficerAiCapabilities, fetchOfficerAiThreadDetail, fetchOfficerAiThreads, createOfficerAiThread, resumeOfficerAiRun, sendOfficerAiMessage } from './api'
+import {
+  createOfficerAiThread,
+  fetchOfficerAiCapabilities,
+  fetchOfficerAiThreadDetail,
+  fetchOfficerAiThreads,
+  resumeOfficerAiRun,
+  sendOfficerAiMessage,
+} from './api'
+import { DepartmentEmailIntakePanel } from './components/DepartmentEmailIntakePanel'
 import { OfficerKnowledgeCitationsPanel } from './components/OfficerKnowledgeCitationsPanel'
 import { RunActivityPanel } from './components/RunActivityPanel'
+import { SupervisorWorkAndDelegationSection } from './components/SupervisorOverviewPanels'
 import { ToolActivityList } from './components/ToolActivityList'
 import type {
   DepartmentAiThreadDetailResponse,
@@ -11,6 +20,15 @@ import type {
   DepartmentCapabilityView,
   OfficerAiCapabilitiesResponse,
 } from './types'
+
+type AiWorkspaceTab = 'assistant' | 'email_inbox' | 'work_delegation' | 'knowledge'
+
+const AI_WORKSPACE_TABS: Array<[AiWorkspaceTab, string]> = [
+  ['assistant', 'Ask AI Assistant'],
+  ['email_inbox', 'Email Inbox'],
+  ['work_delegation', 'AI Work & Delegation'],
+  ['knowledge', 'Knowledge Base'],
+]
 
 function formatHealthBadge(status: DepartmentCapabilityView['runtime_health']['status']) {
   if (status === 'healthy') {
@@ -41,7 +59,18 @@ export function OfficerAiCapabilitiesPage() {
   const [chatError, setChatError] = useState<string | null>(null)
 
   const [newThreadTitle, setNewThreadTitle] = useState('')
-  const [grievanceRefInput, setGrievanceRefInput] = useState('')
+  const [grievanceRefInput, setGrievanceRefInput] = useState(() => {
+    if (typeof window === 'undefined') return ''
+    return new URLSearchParams(window.location.search).get('trackingRef')?.trim() ?? ''
+  })
+  const [activeTab, setActiveTab] = useState<AiWorkspaceTab>(() => {
+    if (typeof window === 'undefined') return 'assistant'
+    const tab = new URLSearchParams(window.location.search).get('tab')
+    if (tab === 'email_inbox' || tab === 'work_delegation' || tab === 'knowledge') {
+      return tab
+    }
+    return 'assistant'
+  })
   const [composerText, setComposerText] = useState('')
   const [showNewSessionForm, setShowNewSessionForm] = useState(false)
 
@@ -286,12 +315,17 @@ export function OfficerAiCapabilitiesPage() {
     }
   }
 
+  const openGrievance = (ref: string) => {
+    window.history.pushState({}, '', `/officer?trackingRef=${encodeURIComponent(ref)}`)
+    window.dispatchEvent(new PopStateEvent('popstate'))
+  }
+
   return (
     <WorkspaceShell
       workspaceLabel="OFFICER WORKSPACE"
-      breadcrumb="LOKSUNO / OFFICER / AI CAPABILITIES"
-      title="Department AI Capabilities"
-      subtitle="Read-only summary of your department's published AI employee, approved tool grants, and verified connection status."
+      breadcrumb="LOKSUNO / OFFICER / DEPARTMENT AI & MAIL"
+      title="Department AI & Mail Workspace"
+      subtitle="Consult your department AI assistant, process inbound Gmail intake, manage AI delegations, and inspect SOP knowledge."
       navItems={getOfficerNavItems('/officer/ai-capabilities')}
     >
       <div className="space-y-4">
@@ -394,7 +428,45 @@ export function OfficerAiCapabilitiesPage() {
                 </div>
               </section>
 
+              {/* Workspace Tabs */}
+              <div
+                className="flex flex-wrap gap-2 border-b border-[var(--ls-border)] pb-3"
+                role="tablist"
+                aria-label="Department AI Workspace Sections"
+              >
+                {AI_WORKSPACE_TABS.map(([tabKey, tabLabel]) => (
+                  <button
+                    key={tabKey}
+                    type="button"
+                    role="tab"
+                    aria-selected={activeTab === tabKey}
+                    onClick={() => setActiveTab(tabKey)}
+                    className={`rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
+                      activeTab === tabKey
+                        ? 'bg-[#14213d] text-white'
+                        : 'border border-[var(--ls-border)] bg-white text-[var(--ls-ink)] hover:bg-[var(--ls-surface-paper)]'
+                    }`}
+                  >
+                    {tabLabel}
+                  </button>
+                ))}
+              </div>
+
+              {activeTab === 'email_inbox' ? (
+                <DepartmentEmailIntakePanel onOpenGrievance={openGrievance} />
+              ) : null}
+
+              {activeTab === 'work_delegation' ? (
+                <SupervisorWorkAndDelegationSection onOpenGrievance={openGrievance} />
+              ) : null}
+
+              {activeTab === 'knowledge' ? (
+                <OfficerKnowledgeCitationsPanel departmentId={activeDepartmentView.department_id} />
+              ) : null}
+
               {/* Conversation + Live Run Activity Workspace */}
+              {activeTab === 'assistant' ? (
+              <>
               <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
                 <section
                   className="rounded-lg border border-[var(--ls-border)] bg-[var(--ls-surface)] p-4 lg:col-span-7"
@@ -573,174 +645,181 @@ export function OfficerAiCapabilitiesPage() {
                 </div>
               </div>
 
-              {/* Scope + Capabilities + Approval */}
-              <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-                <section className="rounded-lg border border-[var(--ls-border)] bg-[var(--ls-surface)] p-4">
-                  <h3 className="text-sm font-semibold text-[var(--ls-ink)]">
-                    Department & Jurisdiction Scope
-                  </h3>
-                  <p className="mt-1 text-xs text-[var(--ls-muted)]">
-                    Department: <strong>{activeDepartmentView.department_name}</strong> (
-                    {activeDepartmentView.scope_mode === 'department_all'
-                      ? 'All department jurisdictions'
-                      : 'Restricted jurisdictions'}
-                    )
-                  </p>
-                  <div className="mt-2 flex flex-wrap gap-1.5">
-                    {activeDepartmentView.jurisdictions.map((j) => (
-                      <span
-                        key={j.id}
-                        className="rounded border border-[var(--ls-border)] bg-white px-2 py-0.5 text-xs text-[var(--ls-ink)]"
-                      >
-                        {j.name} ({j.jurisdiction_code})
-                      </span>
-                    ))}
-                  </div>
-
-                  <h4 className="mt-4 text-xs font-semibold uppercase tracking-wide text-[var(--ls-ink)]">
-                    Enabled Capabilities
-                  </h4>
-                  <div className="mt-1.5 flex flex-wrap gap-1.5">
-                    {activeDepartmentView.enabled_capabilities.length > 0 ? (
-                      activeDepartmentView.enabled_capabilities.map((cap) => (
-                        <span
-                          key={cap}
-                          className="rounded border border-slate-300 bg-slate-50 px-2 py-0.5 font-mono text-[11px] text-slate-800"
-                        >
-                          {cap}
-                        </span>
-                      ))
-                    ) : (
-                      <span className="text-xs text-[var(--ls-muted)]">None configured</span>
-                    )}
-                  </div>
-                </section>
-
-                <section className="rounded-lg border border-[var(--ls-border)] bg-[var(--ls-surface)] p-4">
-                  <h3 className="text-sm font-semibold text-[var(--ls-ink)]">
-                    Approval & Escalation Guardrails
-                  </h3>
-                  {activeDepartmentView.approval_requirements ? (
-                    <dl className="mt-2 space-y-1.5 text-xs">
-                      <div className="flex justify-between gap-2">
-                        <dt className="text-[var(--ls-muted)]">Approval Mode</dt>
-                        <dd className="font-medium text-[var(--ls-ink)]">
-                          {activeDepartmentView.approval_requirements.approval_mode}
-                        </dd>
-                      </div>
-                      <div className="flex justify-between gap-2">
-                        <dt className="text-[var(--ls-muted)]">Escalation Role</dt>
-                        <dd className="font-medium text-[var(--ls-ink)]">
-                          {activeDepartmentView.approval_requirements.escalation_role}
-                        </dd>
-                      </div>
-                      <div className="flex justify-between gap-2">
-                        <dt className="text-[var(--ls-muted)]">SLA Escalation Threshold</dt>
-                        <dd className="font-medium text-[var(--ls-ink)]">
-                          {activeDepartmentView.approval_requirements.sla_breach_escalate_minutes} min
-                        </dd>
-                      </div>
-                      <div className="pt-1 text-[11px] text-[var(--ls-muted)]">
-                        Human review required for:{' '}
-                        {activeDepartmentView.approval_requirements.require_human_approval_for.join(
-                          ', ',
-                        ) || 'Platform defaults'}
-                      </div>
-                    </dl>
-                  ) : null}
-                </section>
-              </div>
-
-              {/* Tool Grants */}
-              <section className="rounded-lg border border-[var(--ls-border)] bg-[var(--ls-surface)] p-4">
-                <h3 className="text-sm font-semibold text-[var(--ls-ink)]">
-                  Available Tool Grants ({activeDepartmentView.tool_grants.length})
-                </h3>
-                {activeDepartmentView.tool_grants.length > 0 ? (
-                  <div className="mt-2.5 grid grid-cols-1 gap-2 sm:grid-cols-2">
-                    {activeDepartmentView.tool_grants.map((g) => (
-                      <div
-                        key={g.tool_name}
-                        className="rounded border border-[var(--ls-border)] bg-white p-2.5 text-xs"
-                      >
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="font-semibold text-[var(--ls-ink)]">{g.display_name}</span>
+              {/* Published Scope, Tool Grants & Connectors (compact reference) */}
+              <details className="rounded-lg border border-[var(--ls-border)] bg-[var(--ls-surface)] p-4">
+                <summary className="cursor-pointer text-sm font-semibold text-[var(--ls-ink)]">
+                  Published Scope, Tool Grants ({activeDepartmentView.tool_grants.length}) &amp; Connections ({activeDepartmentView.configured_connections.length})
+                </summary>
+                <div className="mt-4 space-y-4">
+                  <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+                    <section className="rounded-lg border border-[var(--ls-border)] bg-white p-4">
+                      <h3 className="text-sm font-semibold text-[var(--ls-ink)]">
+                        Department &amp; Jurisdiction Scope
+                      </h3>
+                      <p className="mt-1 text-xs text-[var(--ls-muted)]">
+                        Department: <strong>{activeDepartmentView.department_name}</strong> (
+                        {activeDepartmentView.scope_mode === 'department_all'
+                          ? 'All department jurisdictions'
+                          : 'Restricted jurisdictions'}
+                        )
+                      </p>
+                      <div className="mt-2 flex flex-wrap gap-1.5">
+                        {activeDepartmentView.jurisdictions.map((j) => (
                           <span
-                            className={`rounded border px-1.5 py-0.5 text-[11px] font-medium ${
-                              g.requires_human_approval
-                                ? 'border-amber-300 bg-amber-50 text-amber-800'
-                                : 'border-emerald-300 bg-emerald-50 text-emerald-800'
-                            }`}
+                            key={j.id}
+                            className="rounded border border-[var(--ls-border)] bg-white px-2 py-0.5 text-xs text-[var(--ls-ink)]"
                           >
-                            {g.requires_human_approval ? 'Requires Approval' : 'Direct Read / Propose'}
+                            {j.name} ({j.jurisdiction_code})
                           </span>
-                        </div>
-                        <div className="mt-0.5 font-mono text-[11px] text-[var(--ls-muted)]">
-                          {g.tool_name}
-                          {g.scope_patterns.length > 0
-                            ? ` · scopes: ${g.scope_patterns.join(', ')}`
-                            : ''}
-                        </div>
+                        ))}
                       </div>
-                    ))}
-                  </div>
-                ) : (
-                  <p className="mt-2 text-xs text-[var(--ls-muted)]">
-                    No active tool grants published for this department.
-                  </p>
-                )}
-              </section>
 
-              {/* Configured Connections */}
-              <section className="rounded-lg border border-[var(--ls-border)] bg-[var(--ls-surface)] p-4">
-                <h3 className="text-sm font-semibold text-[var(--ls-ink)]">
-                  Configured Connections ({activeDepartmentView.configured_connections.length})
-                </h3>
-                {activeDepartmentView.configured_connections.length > 0 ? (
-                  <div className="mt-2.5 space-y-2">
-                    {activeDepartmentView.configured_connections.map((conn) => (
-                      <div
-                        key={conn.connector_key}
-                        className="flex flex-wrap items-center justify-between gap-2 rounded border border-[var(--ls-border)] bg-white p-2.5 text-xs"
-                      >
-                        <div>
-                          <div className="font-semibold text-[var(--ls-ink)]">
-                            {conn.display_name}{' '}
-                            <span className="font-mono text-[11px] text-[var(--ls-muted)]">
-                              ({conn.connector_type})
+                      <h4 className="mt-4 text-xs font-medium text-[var(--ls-muted)]">
+                        Enabled Capabilities
+                      </h4>
+                      <div className="mt-1.5 flex flex-wrap gap-1.5">
+                        {activeDepartmentView.enabled_capabilities.length > 0 ? (
+                          activeDepartmentView.enabled_capabilities.map((cap) => (
+                            <span
+                              key={cap}
+                              className="rounded border border-slate-300 bg-slate-50 px-2 py-0.5 font-mono text-[11px] text-slate-800"
+                            >
+                              {cap}
+                            </span>
+                          ))
+                        ) : (
+                          <span className="text-xs text-[var(--ls-muted)]">None configured</span>
+                        )}
+                      </div>
+                    </section>
+
+                    <section className="rounded-lg border border-[var(--ls-border)] bg-white p-4">
+                      <h3 className="text-sm font-semibold text-[var(--ls-ink)]">
+                        Approval &amp; Escalation Guardrails
+                      </h3>
+                      {activeDepartmentView.approval_requirements ? (
+                        <dl className="mt-2 space-y-1.5 text-xs">
+                          <div className="flex justify-between gap-2">
+                            <dt className="text-[var(--ls-muted)]">Approval Mode</dt>
+                            <dd className="font-medium text-[var(--ls-ink)]">
+                              {activeDepartmentView.approval_requirements.approval_mode}
+                            </dd>
+                          </div>
+                          <div className="flex justify-between gap-2">
+                            <dt className="text-[var(--ls-muted)]">Escalation Role</dt>
+                            <dd className="font-medium text-[var(--ls-ink)]">
+                              {activeDepartmentView.approval_requirements.escalation_role}
+                            </dd>
+                          </div>
+                          <div className="flex justify-between gap-2">
+                            <dt className="text-[var(--ls-muted)]">SLA Escalation Threshold</dt>
+                            <dd className="font-medium tabular-nums text-[var(--ls-ink)]">
+                              {activeDepartmentView.approval_requirements.sla_breach_escalate_minutes} min
+                            </dd>
+                          </div>
+                          <div className="pt-1 text-[11px] text-[var(--ls-muted)]">
+                            Human review required for:{' '}
+                            {activeDepartmentView.approval_requirements.require_human_approval_for.join(
+                              ', ',
+                            ) || 'Platform defaults'}
+                          </div>
+                        </dl>
+                      ) : null}
+                    </section>
+                  </div>
+
+                  {/* Tool Grants */}
+                  <section className="rounded-lg border border-[var(--ls-border)] bg-white p-4">
+                    <h3 className="text-sm font-semibold text-[var(--ls-ink)] tabular-nums">
+                      Available Tool Grants ({activeDepartmentView.tool_grants.length})
+                    </h3>
+                    {activeDepartmentView.tool_grants.length > 0 ? (
+                      <div className="mt-2.5 grid grid-cols-1 gap-2 sm:grid-cols-2">
+                        {activeDepartmentView.tool_grants.map((g) => (
+                          <div
+                            key={g.tool_name}
+                            className="rounded border border-[var(--ls-border)] bg-[var(--ls-surface)] p-2.5 text-xs"
+                          >
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="font-semibold text-[var(--ls-ink)]">{g.display_name}</span>
+                              <span
+                                className={`rounded border px-1.5 py-0.5 text-[11px] font-medium ${
+                                  g.requires_human_approval
+                                    ? 'border-amber-300 bg-amber-50 text-amber-800'
+                                    : 'border-emerald-300 bg-emerald-50 text-emerald-800'
+                                }`}
+                              >
+                                {g.requires_human_approval ? 'Requires Approval' : 'Direct Read / Propose'}
+                              </span>
+                            </div>
+                            <div className="mt-0.5 font-mono text-[11px] text-[var(--ls-muted)]">
+                              {g.tool_name}
+                              {g.scope_patterns.length > 0
+                                ? ` · scopes: ${g.scope_patterns.join(', ')}`
+                                : ''}
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    ) : (
+                      <p className="mt-2 text-xs text-[var(--ls-muted)]">
+                        No active tool grants published for this department.
+                      </p>
+                    )}
+                  </section>
+
+                  {/* Configured Connections */}
+                  <section className="rounded-lg border border-[var(--ls-border)] bg-white p-4">
+                    <h3 className="text-sm font-semibold text-[var(--ls-ink)] tabular-nums">
+                      Configured Connections ({activeDepartmentView.configured_connections.length})
+                    </h3>
+                    {activeDepartmentView.configured_connections.length > 0 ? (
+                      <div className="mt-2.5 space-y-2">
+                        {activeDepartmentView.configured_connections.map((conn) => (
+                          <div
+                            key={conn.connector_key}
+                            className="flex flex-wrap items-center justify-between gap-2 rounded border border-[var(--ls-border)] bg-[var(--ls-surface)] p-2.5 text-xs"
+                          >
+                            <div>
+                              <div className="font-semibold text-[var(--ls-ink)]">
+                                {conn.display_name}{' '}
+                                <span className="font-mono text-[11px] text-[var(--ls-muted)]">
+                                  ({conn.connector_type})
+                                </span>
+                              </div>
+                              {conn.scopes.length > 0 ? (
+                                <div className="text-[11px] text-[var(--ls-muted)]">
+                                  Scopes: {conn.scopes.join(', ')}
+                                </div>
+                              ) : null}
+                              <div className="text-[11px] text-[var(--ls-muted)]">
+                                {conn.last_health_detail || 'Not verified by a backend health check.'}
+                              </div>
+                            </div>
+                            <span
+                              className={`rounded border px-2 py-0.5 text-[11px] font-medium ${
+                                conn.verification_status === 'verified'
+                                  ? 'border-emerald-300 bg-emerald-50 text-emerald-800'
+                                  : 'border-amber-300 bg-amber-50 text-amber-800'
+                              }`}
+                            >
+                              {conn.verification_status === 'verified'
+                                ? 'Verified'
+                                : 'Configured (Unverified)'}
                             </span>
                           </div>
-                          {conn.scopes.length > 0 ? (
-                            <div className="text-[11px] text-[var(--ls-muted)]">
-                              Scopes: {conn.scopes.join(', ')}
-                            </div>
-                          ) : null}
-                          <div className="text-[11px] text-[var(--ls-muted)]">
-                            {conn.last_health_detail || 'Not verified by a backend health check.'}
-                          </div>
-                        </div>
-                        <span
-                          className={`rounded border px-2 py-0.5 text-[11px] font-medium ${
-                            conn.verification_status === 'verified'
-                              ? 'border-emerald-300 bg-emerald-50 text-emerald-800'
-                              : 'border-amber-300 bg-amber-50 text-amber-800'
-                          }`}
-                        >
-                          {conn.verification_status === 'verified'
-                            ? 'Verified'
-                            : 'Configured (Unverified)'}
-                        </span>
+                        ))}
                       </div>
-                    ))}
-                  </div>
-                ) : (
-                  <p className="mt-2 text-xs text-[var(--ls-muted)]">
-                    No external connectors configured in the published revision.
-                  </p>
-                )}
-              </section>
-
-              <OfficerKnowledgeCitationsPanel departmentId={activeDepartmentView.department_id} />
+                    ) : (
+                      <p className="mt-2 text-xs text-[var(--ls-muted)]">
+                        No external connectors configured in the published revision.
+                      </p>
+                    )}
+                  </section>
+                </div>
+              </details>
+              </>
+              ) : null}
             </div>
           )
         ) : null}

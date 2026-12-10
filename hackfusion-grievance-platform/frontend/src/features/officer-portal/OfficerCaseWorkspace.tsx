@@ -29,6 +29,7 @@ import { ReassignmentPanel, type OfficerOption } from '../reassignment'
 import { featureAuthFetch } from '../sharedAuthFetch'
 import { SlaBreakdownCard } from '../sla-monitoring'
 import { StatusTransitionPanel } from '../status-transitions'
+import { AuditComparisonSection } from './AuditComparisonPanel'
 
 export interface OfficerCaseWorkspaceProps {
   item: OfficerQueueCaseCardItem
@@ -43,7 +44,12 @@ interface OfficerCaseDetailMetadata {
   desired_outcome?: string | null
 }
 
-type WorkspaceTab = 'operations' | 'communication' | 'privacy_evidence' | 'replay_ai'
+type WorkspaceTab =
+  | 'operations'
+  | 'communication'
+  | 'privacy_evidence'
+  | 'replay_ai'
+  | 'audit_diff'
 
 export const OfficerCaseWorkspace: React.FC<OfficerCaseWorkspaceProps> = ({
   item,
@@ -324,11 +330,18 @@ export const OfficerCaseWorkspace: React.FC<OfficerCaseWorkspaceProps> = ({
 
         <div className="flex flex-wrap items-center gap-2">
           <a
-            href={`/officer/audit?ref=${encodeURIComponent(item.tracking_ref)}`}
+            href={`/officer/ai-capabilities?trackingRef=${encodeURIComponent(item.tracking_ref)}`}
+            className="rounded-md border border-[#14213d] bg-[#14213d] px-3 py-1.5 text-xs font-medium text-white hover:opacity-95"
+          >
+            Ask Department AI
+          </a>
+          <button
+            type="button"
+            onClick={() => setActiveTab('audit_diff')}
             className="rounded-md border border-[var(--ls-border)] bg-white px-3 py-1.5 text-xs font-semibold text-[var(--ls-ink)] hover:bg-[var(--ls-surface-paper)]"
           >
             Audit Diff (P2)
-          </a>
+          </button>
           <button
             type="button"
             onClick={onClose}
@@ -347,6 +360,7 @@ export const OfficerCaseWorkspace: React.FC<OfficerCaseWorkspaceProps> = ({
             ['communication', 'Internal Notes & Citizen Thread (O12/C8)'],
             ['privacy_evidence', 'Privacy & Evidence Redaction (P4/P5/C2)'],
             ['replay_ai', 'Event Replay & AI Copilot (V10/B06)'],
+            ['audit_diff', 'Audit History & Diff'],
           ] as Array<[WorkspaceTab, string]>
         ).map(([tabKey, label]) => (
           <button
@@ -588,6 +602,10 @@ export const OfficerCaseWorkspace: React.FC<OfficerCaseWorkspaceProps> = ({
 
           <OperationalReplayStudio timeline={replayTimeline} />
         </div>
+      )}
+
+      {activeTab === 'audit_diff' && (
+        <AuditComparisonSection initialRefOrId={item.tracking_ref} embedded />
       )}
     </section>
   )

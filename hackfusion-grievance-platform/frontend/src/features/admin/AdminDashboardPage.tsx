@@ -16,6 +16,7 @@ import type {
   AdminSummary,
   AdminUserListItem,
 } from '../../types/admin'
+import { getAdminNavItems } from './adminNav'
 
 type FilterTab = 'all' | 'citizen' | 'officer' | 'active_officer' | 'inactive_officer'
 
@@ -325,20 +326,7 @@ export const AdminDashboardPage: React.FC = () => {
       breadcrumb="LOKSUNO / ADMINISTRATOR"
       title="User & Officer Management"
       subtitle="Manage citizens, officers and their access, departments and jurisdictions from one page."
-      navItems={[
-        {
-          id: 'admin_users',
-          label: 'User & Officer Management',
-          href: '/admin',
-          active: true,
-        },
-        {
-          id: 'admin_ai_employees',
-          label: 'AI Employees',
-          href: '/admin/ai-employees',
-          active: false,
-        },
-      ]}
+      navItems={getAdminNavItems('/admin')}
       userLabel={adminEmail}
       showLanguageAndA11y={false}
       onSignOut={() => void handleSignOut()}

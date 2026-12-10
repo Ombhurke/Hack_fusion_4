@@ -34,46 +34,23 @@ const INITIAL_FILTERS: TrendsFilters = {
   date_to: '',
 }
 
-export const OfficerTrendsPageContent: React.FC = () => {
+export interface OfficerTrendsSectionProps {
+  authReady?: boolean
+  userId?: string | null
+}
+
+export const OfficerTrendsSection: React.FC<OfficerTrendsSectionProps> = ({
+  authReady = true,
+  userId = null,
+}) => {
   const { t } = useLocale()
   const baseId = useId()
-
-  const [authSession, setAuthSession] = useState<CitizenAuthSession | null>(null)
-  const [authChecking, setAuthChecking] = useState<boolean>(true)
-  const [, setAuthCallbackError] = useState<AuthActionError | null>(null)
 
   const [filters, setFilters] = useState<TrendsFilters>(INITIAL_FILTERS)
   const [data, setData] = useState<HistoricalTrendsResponse | null>(null)
   const [isLoading, setIsLoading] = useState<boolean>(false)
   const [accessDenied, setAccessDenied] = useState<boolean>(false)
   const [loadError, setLoadError] = useState<string | null>(null)
-
-  useEffect(() => {
-    let active = true
-    void processAuthCallbackAndRestoreSession().then((res) => {
-      if (!active) return
-      setAuthSession(res.session)
-      if (res.callbackOutcome === 'error' && res.error) {
-        setAuthCallbackError(res.error)
-      }
-      setAuthChecking(false)
-    })
-
-    const unsubscribe = subscribeCitizenAuthState((nextSession) => {
-      if (!active) return
-      setAuthSession(nextSession)
-      if (!nextSession) {
-        setData(null)
-        setAccessDenied(false)
-        setLoadError(null)
-      }
-    })
-
-    return () => {
-      active = false
-      unsubscribe()
-    }
-  }, [])
 
   const loadTrends = useCallback(async () => {
     setIsLoading(true)
@@ -97,33 +74,18 @@ export const OfficerTrendsPageContent: React.FC = () => {
   }, [filters, t])
 
   useEffect(() => {
-    if (!authSession?.isAuthenticated) return
+    if (!authReady) return
     const timer = window.setTimeout(() => {
       void loadTrends()
     }, 0)
     return () => window.clearTimeout(timer)
-  }, [authSession?.isAuthenticated, authSession?.userId, loadTrends])
+  }, [authReady, userId, loadTrends])
 
   const series = data?.series
   const maxIntake = useMemo(() => {
     if (!series || !series.length) return 1
     return Math.max(1, ...series.map((b) => b.intake_count))
   }, [series])
-
-  if (authChecking) {
-    return <OfficerShellSkeleton label={t('officerTrends.loading')} activePath="/officer/trends" />
-  }
-
-  if (!authSession?.isAuthenticated) {
-    return (
-      <div className="min-h-screen bg-[var(--ls-surface-paper)]">
-        <div className="mx-auto max-w-md px-4 pt-6 text-center text-xs text-[var(--ls-muted)]">
-          {t('officerQueue.authNotice')}
-        </div>
-        <CitizenLoginPage initialMode="officer" />
-      </div>
-    )
-  }
 
   const uniqueDepartments = Array.from(
     new Map(
@@ -132,29 +94,19 @@ export const OfficerTrendsPageContent: React.FC = () => {
   )
 
   return (
-    <WorkspaceShell
-      workspaceLabel="OFFICER WORKSPACE"
-      breadcrumb="LOKSUNO / OFFICER"
-      title={t('officerTrends.navTab')}
-      subtitle={t('officerTrends.portalSubtitle')}
-      navItems={getOfficerNavItems('/officer/trends')}
-      userLabel={authSession.email}
-      onSignOut={() => void signOutAndRedirectToLogin()}
-      helpHref="/help"
-    >
-      <div className="space-y-6">
-        {accessDenied ? (
-          <section
-            role="alert"
-            className="rounded-lg border border-red-200 bg-red-50 p-6 shadow-xs"
-          >
-            <h1 className="text-base font-semibold text-red-900">
-              {t('officerQueue.accessDeniedHeading')}
-            </h1>
-            <p className="mt-1.5 text-sm text-red-800">{t('officerQueue.accessDeniedBody')}</p>
-          </section>
-        ) : (
-          <>
+    <div className="space-y-6">
+      {accessDenied ? (
+        <section
+          role="alert"
+          className="rounded-lg border border-red-200 bg-red-50 p-6 shadow-xs"
+        >
+          <h1 className="text-base font-semibold text-red-900">
+            {t('officerQueue.accessDeniedHeading')}
+          </h1>
+          <p className="mt-1.5 text-sm text-red-800">{t('officerQueue.accessDeniedBody')}</p>
+        </section>
+      ) : (
+        <>
             <section className="rounded-lg border border-[var(--ls-border)] bg-white p-6 shadow-xs">
               <div className="flex flex-wrap items-start justify-between gap-3">
                 <div>
@@ -415,6 +367,67 @@ export const OfficerTrendsPageContent: React.FC = () => {
           </>
         )}
       </div>
+  )
+}
+
+export const OfficerTrendsPageContent: React.FC = () => {
+  const { t } = useLocale()
+  const [authSession, setAuthSession] = useState<CitizenAuthSession | null>(null)
+  const [authChecking, setAuthChecking] = useState<boolean>(true)
+  const [, setAuthCallbackError] = useState<AuthActionError | null>(null)
+
+  useEffect(() => {
+    let active = true
+    void processAuthCallbackAndRestoreSession().then((res) => {
+      if (!active) return
+      setAuthSession(res.session)
+      if (res.callbackOutcome === 'error' && res.error) {
+        setAuthCallbackError(res.error)
+      }
+      setAuthChecking(false)
+    })
+
+    const unsubscribe = subscribeCitizenAuthState((nextSession) => {
+      if (!active) return
+      setAuthSession(nextSession)
+    })
+
+    return () => {
+      active = false
+      unsubscribe()
+    }
+  }, [])
+
+  if (authChecking) {
+    return <OfficerShellSkeleton label={t('officerTrends.loading')} activePath="/officer/analytics" />
+  }
+
+  if (!authSession?.isAuthenticated) {
+    return (
+      <div className="min-h-screen bg-[var(--ls-surface-paper)]">
+        <div className="mx-auto max-w-md px-4 pt-6 text-center text-xs text-[var(--ls-muted)]">
+          {t('officerQueue.authNotice')}
+        </div>
+        <CitizenLoginPage initialMode="officer" />
+      </div>
+    )
+  }
+
+  return (
+    <WorkspaceShell
+      workspaceLabel="OFFICER WORKSPACE"
+      breadcrumb="LOKSUNO / OFFICER"
+      title={t('officerTrends.navTab')}
+      subtitle={t('officerTrends.portalSubtitle')}
+      navItems={getOfficerNavItems('/officer/analytics')}
+      userLabel={authSession.email}
+      onSignOut={() => void signOutAndRedirectToLogin()}
+      helpHref="/help"
+    >
+      <OfficerTrendsSection
+        authReady={authSession.isAuthenticated}
+        userId={authSession.userId}
+      />
     </WorkspaceShell>
   )
 }

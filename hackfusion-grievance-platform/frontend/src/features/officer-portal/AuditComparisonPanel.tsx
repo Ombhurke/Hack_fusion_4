@@ -32,17 +32,19 @@ const INITIAL_FILTERS: AuditComparisonFilters = {
 
 export interface AuditComparisonPanelProps {
   initialRefOrId?: string
+  embedded?: boolean
+  authReady?: boolean
+  userId?: string | null
 }
 
-export const AuditComparisonPanelContent: React.FC<AuditComparisonPanelProps> = ({
+export const AuditComparisonSection: React.FC<AuditComparisonPanelProps> = ({
   initialRefOrId = '',
+  embedded = false,
+  authReady = true,
+  userId = null,
 }) => {
   const { t } = useLocale()
   const baseId = useId()
-
-  const [authSession, setAuthSession] = useState<CitizenAuthSession | null>(null)
-  const [authChecking, setAuthChecking] = useState<boolean>(true)
-  const [, setAuthCallbackError] = useState<AuthActionError | null>(null)
 
   const [refDraft, setRefDraft] = useState<string>(() => {
     if (initialRefOrId) return initialRefOrId
@@ -65,40 +67,18 @@ export const AuditComparisonPanelContent: React.FC<AuditComparisonPanelProps> = 
   const [accessDenied, setAccessDenied] = useState<boolean>(false)
   const [loadError, setLoadError] = useState<string | null>(null)
 
-  useEffect(() => {
-    let active = true
-    void processAuthCallbackAndRestoreSession().then((res) => {
-      if (!active) return
-      setAuthSession(res.session)
-      if (res.callbackOutcome === 'error' && res.error) {
-        setAuthCallbackError(res.error)
-      }
-      setAuthChecking(false)
-    })
-
-    const unsubscribe = subscribeCitizenAuthState((nextSession) => {
-      if (!active) return
-      setAuthSession(nextSession)
-      if (!nextSession) {
-        setData(null)
-        setAccessDenied(false)
-        setLoadError(null)
-      }
-    })
-
-    return () => {
-      active = false
-      unsubscribe()
-    }
-  }, [])
+  const effectiveRef = embedded && initialRefOrId ? initialRefOrId : activeRef
+  const effectiveData = authReady ? data : null
+  const effectiveAccessDenied = authReady ? accessDenied : false
+  const effectiveLoadError = authReady ? loadError : null
 
   const loadAudit = useCallback(async () => {
-    if (!activeRef.trim()) return
+    if (!effectiveRef.trim()) return
     setIsLoading(true)
     setLoadError(null)
     setAccessDenied(false)
     try {
-      const response = await fetchGrievanceAuditComparison(activeRef.trim(), filters)
+      const response = await fetchGrievanceAuditComparison(effectiveRef.trim(), filters)
       setData(response)
     } catch (err) {
       if (err instanceof LokSunoApiError && err.status === 403) {
@@ -112,15 +92,15 @@ export const AuditComparisonPanelContent: React.FC<AuditComparisonPanelProps> = 
     } finally {
       setIsLoading(false)
     }
-  }, [activeRef, filters, t])
+  }, [effectiveRef, filters, t])
 
   useEffect(() => {
-    if (!authSession?.isAuthenticated || !activeRef.trim()) return
+    if (!authReady || !effectiveRef.trim()) return
     const timer = window.setTimeout(() => {
       void loadAudit()
     }, 0)
     return () => window.clearTimeout(timer)
-  }, [authSession?.isAuthenticated, authSession?.userId, activeRef, loadAudit])
+  }, [authReady, userId, effectiveRef, loadAudit])
 
   const handleSubmitRef = (e: React.FormEvent) => {
     e.preventDefault()
@@ -139,47 +119,23 @@ export const AuditComparisonPanelContent: React.FC<AuditComparisonPanelProps> = 
     setFilters(INITIAL_FILTERS)
   }
 
-  if (authChecking) {
-    return <OfficerShellSkeleton label={t('officerAudit.loading')} activePath="/officer/audit" />
-  }
-
-  if (!authSession?.isAuthenticated) {
-    return (
-      <div className="min-h-screen bg-[var(--ls-surface-paper)]">
-        <div className="mx-auto max-w-md px-4 pt-6 text-center text-xs text-[var(--ls-muted)]">
-          {t('officerQueue.authNotice')}
-        </div>
-        <CitizenLoginPage initialMode="officer" />
-      </div>
-    )
-  }
-
   const offset = filters.offset ?? 0
 
   return (
-    <WorkspaceShell
-      workspaceLabel="OFFICER WORKSPACE"
-      breadcrumb="LOKSUNO / OFFICER"
-      title={t('officerAudit.navTab')}
-      subtitle={t('officerAudit.portalSubtitle')}
-      navItems={getOfficerNavItems('/officer/audit')}
-      userLabel={authSession.email}
-      onSignOut={() => void signOutAndRedirectToLogin()}
-      helpHref="/help"
-    >
-      <div className="space-y-6">
-        {accessDenied ? (
-          <section
-            role="alert"
-            className="rounded-lg border border-red-200 bg-red-50 p-6 shadow-xs"
-          >
-            <h1 className="text-base font-semibold text-red-900">
-              {t('officerQueue.accessDeniedHeading')}
-            </h1>
-            <p className="mt-1.5 text-sm text-red-800">{t('officerQueue.accessDeniedBody')}</p>
-          </section>
-        ) : (
-          <>
+    <div className="space-y-5">
+      {effectiveAccessDenied ? (
+        <section
+          role="alert"
+          className="rounded-lg border border-red-200 bg-red-50 p-6 shadow-xs"
+        >
+          <h1 className="text-base font-semibold text-red-900">
+            {t('officerQueue.accessDeniedHeading')}
+          </h1>
+          <p className="mt-1.5 text-sm text-red-800">{t('officerQueue.accessDeniedBody')}</p>
+        </section>
+      ) : (
+        <>
+          {!embedded && (
             <section className="rounded-lg border border-[var(--ls-border)] bg-white p-6 shadow-xs">
               <h1 className="text-lg font-semibold text-[var(--ls-ink)]">{t('officerAudit.heading')}</h1>
               <p className="mt-1 text-xs text-[var(--ls-muted)]">{t('officerAudit.subheading')}</p>
@@ -209,109 +165,175 @@ export const AuditComparisonPanelContent: React.FC<AuditComparisonPanelProps> = 
                 </button>
               </form>
             </section>
+          )}
 
-            {!activeRef.trim() ? (
-              <section className="rounded-lg border border-[var(--ls-border)] bg-white p-8 text-center shadow-xs">
-                <p className="text-sm text-[var(--ls-muted)]">{t('officerAudit.enterRefPrompt')}</p>
-              </section>
-            ) : (
-              <>
-                <AuditEventFilters
-                  filters={filters}
-                  availableEventTypes={data?.available_event_types ?? []}
-                  allowedFields={data?.allowed_fields ?? {}}
-                  onChangeFilter={handleChangeFilter}
-                  onReset={handleResetFilters}
-                />
+          {!effectiveRef.trim() ? (
+            <section className="rounded-lg border border-[var(--ls-border)] bg-white p-8 text-center shadow-xs">
+              <p className="text-sm text-[var(--ls-muted)]">{t('officerAudit.enterRefPrompt')}</p>
+            </section>
+          ) : (
+            <>
+              <AuditEventFilters
+                filters={filters}
+                availableEventTypes={effectiveData?.available_event_types ?? []}
+                allowedFields={effectiveData?.allowed_fields ?? {}}
+                onChangeFilter={handleChangeFilter}
+                onReset={handleResetFilters}
+              />
 
-                {loadError ? (
-                  <section
-                    role="alert"
-                    className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-red-200 bg-red-50 p-4 text-sm text-red-800"
+              {effectiveLoadError ? (
+                <section
+                  role="alert"
+                  className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-red-200 bg-red-50 p-4 text-sm text-red-800"
+                >
+                  <span>{effectiveLoadError}</span>
+                  <button
+                    type="button"
+                    onClick={() => void loadAudit()}
+                    className="rounded-md border border-red-300 bg-white px-3 py-1 text-xs font-medium text-red-800 hover:bg-red-100"
                   >
-                    <span>{loadError}</span>
-                    <button
-                      type="button"
-                      onClick={() => void loadAudit()}
-                      className="rounded-md border border-red-300 bg-white px-3 py-1 text-xs font-medium text-red-800 hover:bg-red-100"
-                    >
-                      {t('officerPerformance.retry')}
-                    </button>
-                  </section>
-                ) : null}
+                    {t('officerPerformance.retry')}
+                  </button>
+                </section>
+              ) : null}
 
-                {isLoading && !data ? (
-                  <OfficerContentSkeleton label={t('officerAudit.loading')} />
-                ) : data ? (
-                  data.provider_status === 'unavailable' ? (
-                    <section
-                      role="status"
-                      className="rounded-lg border border-amber-200 bg-amber-50 p-6 shadow-xs"
-                    >
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <h2 className="text-sm font-semibold text-amber-950">
-                          {t('officerAudit.providerUnavailableHeading')}
-                        </h2>
-                        <span className="rounded-full border border-amber-300 bg-white px-2.5 py-0.5 text-xs font-medium text-amber-900">
-                          {t('officerPerformance.unavailableBadge')}
-                        </span>
-                      </div>
-                      <p className="mt-2 text-xs text-amber-900">
-                        {data.unavailable_reason ?? t('officerAudit.providerUnavailableFallback')}
-                      </p>
-                    </section>
-                  ) : data.is_empty ? (
-                    <section className="rounded-lg border border-[var(--ls-border)] bg-white p-8 text-center shadow-xs">
-                      <h2 className="text-base font-semibold text-[var(--ls-ink)]">
-                        {t('officerAudit.emptyHeading')}
+              {isLoading && !effectiveData ? (
+                <OfficerContentSkeleton label={t('officerAudit.loading')} />
+              ) : effectiveData ? (
+                effectiveData.provider_status === 'unavailable' ? (
+                  <section
+                    role="status"
+                    className="rounded-lg border border-amber-200 bg-amber-50 p-6 shadow-xs"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <h2 className="text-sm font-semibold text-amber-950">
+                        {t('officerAudit.providerUnavailableHeading')}
                       </h2>
-                      <p className="mt-1 text-sm text-[var(--ls-muted)]">{t('officerAudit.emptyBody')}</p>
-                    </section>
-                  ) : (
-                    <>
-                      <AuditEventList events={data.events} />
+                      <span className="rounded-full border border-amber-300 bg-white px-2.5 py-0.5 text-xs font-medium text-amber-900">
+                        {t('officerPerformance.unavailableBadge')}
+                      </span>
+                    </div>
+                    <p className="mt-2 text-xs text-amber-900">
+                      {effectiveData.unavailable_reason ?? t('officerAudit.providerUnavailableFallback')}
+                    </p>
+                  </section>
+                ) : effectiveData.is_empty ? (
+                  <section className="rounded-lg border border-[var(--ls-border)] bg-white p-8 text-center shadow-xs">
+                    <h2 className="text-base font-semibold text-[var(--ls-ink)]">
+                      {t('officerAudit.emptyHeading')}
+                    </h2>
+                    <p className="mt-1 text-sm text-[var(--ls-muted)]">{t('officerAudit.emptyBody')}</p>
+                  </section>
+                ) : (
+                  <>
+                    <AuditEventList events={effectiveData.events} />
 
-                      <div className="flex items-center justify-between rounded-lg border border-[var(--ls-border)] bg-white px-4 py-3 text-xs text-[var(--ls-muted)]">
-                        <span>
-                          {offset + 1}–{offset + data.events.length} / {data.pagination.total}
-                        </span>
-                        <div className="flex items-center gap-2">
-                          <button
-                            type="button"
-                            disabled={offset === 0}
-                            onClick={() =>
-                              setFilters((prev) => ({
-                                ...prev,
-                                offset: Math.max(0, (prev.offset ?? 0) - PAGE_SIZE),
-                              }))
-                            }
-                            className="rounded border border-[var(--ls-border)] bg-white px-2.5 py-1 font-medium text-[var(--ls-ink)] disabled:opacity-40"
-                          >
-                            {t('officerQueue.prevPage')}
-                          </button>
-                          <button
-                            type="button"
-                            disabled={!data.pagination.has_more}
-                            onClick={() =>
-                              setFilters((prev) => ({
-                                ...prev,
-                                offset: (prev.offset ?? 0) + PAGE_SIZE,
-                              }))
-                            }
-                            className="rounded border border-[var(--ls-border)] bg-white px-2.5 py-1 font-medium text-[var(--ls-ink)] disabled:opacity-40"
-                          >
-                            {t('officerQueue.nextPage')}
-                          </button>
-                        </div>
+                    <div className="flex items-center justify-between rounded-lg border border-[var(--ls-border)] bg-white px-4 py-3 text-xs text-[var(--ls-muted)]">
+                      <span>
+                        {offset + 1}–{offset + effectiveData.events.length} / {effectiveData.pagination.total}
+                      </span>
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          disabled={offset === 0}
+                          onClick={() =>
+                            setFilters((prev) => ({
+                              ...prev,
+                              offset: Math.max(0, (prev.offset ?? 0) - PAGE_SIZE),
+                            }))
+                          }
+                          className="rounded border border-[var(--ls-border)] bg-white px-2.5 py-1 font-medium text-[var(--ls-ink)] disabled:opacity-40"
+                        >
+                          {t('officerQueue.prevPage')}
+                        </button>
+                        <button
+                          type="button"
+                          disabled={!effectiveData.pagination.has_more}
+                          onClick={() =>
+                            setFilters((prev) => ({
+                              ...prev,
+                              offset: (prev.offset ?? 0) + PAGE_SIZE,
+                            }))
+                          }
+                          className="rounded border border-[var(--ls-border)] bg-white px-2.5 py-1 font-medium text-[var(--ls-ink)] disabled:opacity-40"
+                        >
+                          {t('officerQueue.nextPage')}
+                        </button>
                       </div>
-                    </>
-                  )
-                ) : null}
-              </>
-            )}
-          </>
-        )}
+                    </div>
+                  </>
+                )
+              ) : null}
+            </>
+          )}
+        </>
+      )}
+    </div>
+  )
+}
+
+export const AuditComparisonPanelContent: React.FC<AuditComparisonPanelProps> = ({
+  initialRefOrId = '',
+}) => {
+  const { t } = useLocale()
+
+  const [authSession, setAuthSession] = useState<CitizenAuthSession | null>(null)
+  const [authChecking, setAuthChecking] = useState<boolean>(true)
+  const [, setAuthCallbackError] = useState<AuthActionError | null>(null)
+
+  useEffect(() => {
+    let active = true
+    void processAuthCallbackAndRestoreSession().then((res) => {
+      if (!active) return
+      setAuthSession(res.session)
+      if (res.callbackOutcome === 'error' && res.error) {
+        setAuthCallbackError(res.error)
+      }
+      setAuthChecking(false)
+    })
+
+    const unsubscribe = subscribeCitizenAuthState((nextSession) => {
+      if (!active) return
+      setAuthSession(nextSession)
+    })
+
+    return () => {
+      active = false
+      unsubscribe()
+    }
+  }, [])
+
+  if (authChecking) {
+    return <OfficerShellSkeleton label={t('officerAudit.loading')} activePath="/officer/audit" />
+  }
+
+  if (!authSession?.isAuthenticated) {
+    return (
+      <div className="min-h-screen bg-[var(--ls-surface-paper)]">
+        <div className="mx-auto max-w-md px-4 pt-6 text-center text-xs text-[var(--ls-muted)]">
+          {t('officerQueue.authNotice')}
+        </div>
+        <CitizenLoginPage initialMode="officer" />
       </div>
+    )
+  }
+
+  return (
+    <WorkspaceShell
+      workspaceLabel="OFFICER WORKSPACE"
+      breadcrumb="LOKSUNO / OFFICER"
+      title={t('officerAudit.navTab')}
+      subtitle={t('officerAudit.portalSubtitle')}
+      navItems={getOfficerNavItems('/officer/audit')}
+      userLabel={authSession.email}
+      onSignOut={() => void signOutAndRedirectToLogin()}
+      helpHref="/help"
+    >
+      <AuditComparisonSection
+        initialRefOrId={initialRefOrId}
+        authReady={authSession.isAuthenticated}
+        userId={authSession.userId}
+      />
     </WorkspaceShell>
   )
 }

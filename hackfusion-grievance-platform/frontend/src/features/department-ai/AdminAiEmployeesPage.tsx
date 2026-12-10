@@ -3,6 +3,7 @@ import { WorkspaceShell } from '../../components/WorkspaceShell'
 import { verifyAdminMe } from '../../services/adminApi'
 import { signOutCitizenSession } from '../../services/authService'
 import { LokSunoApiError } from '../../services/loksunoApi'
+import { getAdminNavItems } from '../admin/adminNav'
 import { navigateSpa } from '../ai-support/tourEngine'
 import {
   DepartmentAiValidationError,
@@ -588,20 +589,7 @@ export function AdminAiEmployeesPage() {
       title="Department AI Employees"
       subtitle="Configure per-department AI employee identity, jurisdiction scope, tool grants, and immutable published revisions."
       showLanguageAndA11y={false}
-      navItems={[
-        {
-          id: 'admin_users',
-          label: 'User & Officer Management',
-          href: '/admin',
-          active: false,
-        },
-        {
-          id: 'admin_ai_employees',
-          label: 'AI Employees',
-          href: '/admin/ai-employees',
-          active: true,
-        },
-      ]}
+      navItems={getAdminNavItems('/admin/ai-employees')}
       headerAction={
         <div className="flex items-center gap-3">
           {adminEmail ? (

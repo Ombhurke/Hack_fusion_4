@@ -1,6 +1,5 @@
 import { getCurrentAccessToken } from '../../services/authService'
 import type {
-  CaseEvaluationReport,
   CaseGrievanceDraftDTO,
   DraftFieldState,
   DraftLocationConfirmation,
@@ -8,8 +7,6 @@ import type {
   OfficerCopilotBrief,
   RelatedIncidentDetectionResult,
   ResolutionVerificationResult,
-  SlaFollowUpRecommendation,
-  SupervisorOperationsDashboard,
   TriageRecommendationResult,
   VoiceIntakeTranscript,
 } from './contracts'
@@ -237,26 +234,6 @@ export async function generateOfficerCopilotBrief(payload: {
   return res.json()
 }
 
-export async function coordinateSlaFollowup(payload: {
-  grievance_id: string
-  trigger: string
-  event_id: string
-  current_status: string
-  hours_remaining?: number
-}): Promise<SlaFollowUpRecommendation> {
-  const headers = await aiCaseHeaders()
-  const res = await fetch(`${API_BASE_URL}/api/v1/ai/case/sla/coordinate`, {
-    method: 'POST',
-    headers,
-    body: JSON.stringify(payload),
-  })
-  if (!res.ok) {
-    const detail = await res.text()
-    throw new Error(`SLA coordination failed (${res.status}): ${detail}`)
-  }
-  return res.json()
-}
-
 export async function verifyResolutionWithAi(payload: {
   grievance_id: string
   original_title: string
@@ -274,45 +251,6 @@ export async function verifyResolutionWithAi(payload: {
   if (!res.ok) {
     const detail = await res.text()
     throw new Error(`Resolution verification failed (${res.status}): ${detail}`)
-  }
-  return res.json()
-}
-
-export async function runCaseEvaluationSuite(): Promise<CaseEvaluationReport> {
-  const headers = await aiCaseHeaders()
-  const res = await fetch(`${API_BASE_URL}/api/v1/ai/case/evaluation/run`, {
-    method: 'POST',
-    headers,
-  })
-  if (!res.ok) {
-    const detail = await res.text()
-    throw new Error(`Evaluation run failed (${res.status}): ${detail}`)
-  }
-  return res.json()
-}
-
-export async function fetchSupervisorAiDashboard(payload: {
-  include_historical_demo?: boolean
-  geo_clusters: Array<{
-    zone_code: string
-    zone_name: string
-    total_count: number
-    resolved_last_21d_count?: number
-    active_within_sla_count?: number
-    approaching_sla_count?: number
-    overdue_or_critical_count?: number
-    data_source_type?: 'operational' | 'historical_demo'
-  }>
-}): Promise<SupervisorOperationsDashboard> {
-  const headers = await aiCaseHeaders()
-  const res = await fetch(`${API_BASE_URL}/api/v1/ai/case/supervisor/dashboard`, {
-    method: 'POST',
-    headers: { ...headers, 'X-Actor-Scope': 'supervisor' },
-    body: JSON.stringify(payload),
-  })
-  if (!res.ok) {
-    const detail = await res.text()
-    throw new Error(`Supervisor dashboard failed (${res.status}): ${detail}`)
   }
   return res.json()
 }

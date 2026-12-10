@@ -309,6 +309,37 @@ export const OfficerWorkQueueContent: React.FC<OfficerWorkQueueContentProps> = (
                 </button>
               </div>
 
+              <div
+                className="mt-4 flex flex-wrap items-center gap-2"
+                role="group"
+                aria-label="Assignment quick scope"
+              >
+                {(
+                  [
+                    ['all', t('officerQueue.assignmentAll')],
+                    ['assigned_to_me', t('officerQueue.assignmentMine')],
+                    ['unassigned', t('officerQueue.assignmentUnassigned')],
+                  ] as Array<[AssignmentFilterScope, string]>
+                ).map(([scopeKey, scopeLabel]) => {
+                  const activeScope = (filters.assigned_scope ?? 'all') === scopeKey
+                  return (
+                    <button
+                      key={scopeKey}
+                      type="button"
+                      aria-pressed={activeScope}
+                      onClick={() => updateFilter('assigned_scope', scopeKey)}
+                      className={`rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
+                        activeScope
+                          ? 'bg-[#14213d] text-white'
+                          : 'border border-[var(--ls-border)] bg-white text-[var(--ls-ink)] hover:bg-[var(--ls-surface-paper)]'
+                      }`}
+                    >
+                      {scopeLabel}
+                    </button>
+                  )
+                })}
+              </div>
+
               <form
                 aria-label={t('officerQueue.filtersAriaLabel')}
                 onSubmit={(e) => {
