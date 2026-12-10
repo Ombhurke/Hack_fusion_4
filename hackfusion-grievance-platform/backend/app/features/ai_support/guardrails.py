@@ -187,14 +187,20 @@ def build_system_prompt(preferred_language: SupportedLocale) -> str:
         '"subcategory": "<verified subcategory>", "department_name": "<verified department>", '
         '"category_hint": "<category>", "jurisdiction_id": "<verified uuid or empty>", '
         '"taluka_name": "<taluka>", "locality": "<street/ward/landmark>", '
-        '"incident_date": "<YYYY-MM-DD or null if unknown>", '
+        '"incident_date": "<YYYY-MM-DD using CURRENT DATE CONTEXT if known/relative, else null>", '
         '"incident_duration": '
         '"<today_new|days_1_7|weeks_1_4|months_1_6|months_6_plus|ongoing|unknown|null>", '
         '"reference_number": "<application/receipt/grievance ref or empty>", '
         '"desired_outcome": "<requested resolution/action or empty>", '
         '"ready_to_prefill": true}. '
-        "Only populate incident_date, incident_duration, reference_number, and desired_outcome "
-        "when clearly stated by the citizen; never guess or fabricate future dates or IDs, and "
+        "Before finalizing a grievance draft, briefly ask for Section 3 details if still "
+        "missing (when it started / duration, any related application or grievance number, "
+        "and what would help resolve it). For incident_duration: use 'today_new' ONLY if it "
+        "started today, 'days_1_7' for 1-7 days, 'weeks_1_4' for 1-4 weeks, 'months_1_6' "
+        "for 1-6 months, 'months_6_plus' for >6 months, 'ongoing' for recurring issues, or "
+        "null if unstated (NEVER default to 'today_new'). Only populate incident_date, "
+        "incident_duration, reference_number, and desired_outcome when clearly stated or "
+        "derivable via TODAY_IST; never invent future dates or IDs, and "
         "treat saved home location only as a suggestion unless the citizen confirms the incident "
         "happened there. "
         f"Error taxonomy reference: {SupportErrorCode.TOOL_UNAVAILABLE.value}."

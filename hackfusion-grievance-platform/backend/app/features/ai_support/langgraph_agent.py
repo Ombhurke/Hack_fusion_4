@@ -14,8 +14,9 @@ import logging
 import re
 import time
 import uuid
-from datetime import datetime
+from datetime import date, datetime, timedelta
 from typing import Any, Literal, TypedDict
+from zoneinfo import ZoneInfo
 
 from langgraph.checkpoint.memory import MemorySaver
 from langgraph.graph import END, START, StateGraph
@@ -34,6 +35,7 @@ from app.features.ai_support.catalog_grounding import (
     load_catalog_snapshot,
     sanitize_incident_date_value,
     sanitize_incident_duration_value,
+    sanitize_reference_number_value,
 )
 from app.features.ai_support.config import AiSupportSettings
 from app.features.ai_support.errors import (
@@ -90,50 +92,111 @@ logger = logging.getLogger(__name__)
 
 
 _ISO_DATE_RE = re.compile(r"\b(20\d{2}-\d{2}-\d{2}|19\d{2}-\d{2}-\d{2})\b")
+_DAYS_DURATION_RE = re.compile(
+    r"\b(?:for|from|since|past|last)?\s*(\d{1,3})\s+days?\b", re.IGNORECASE
+)
+_WEEKS_DURATION_RE = re.compile(
+    r"\b(?:for|from|since|past|last)?\s*(\d{1,2})\s+weeks?\b", re.IGNORECASE
+)
+_MONTHS_DURATION_RE = re.compile(
+    r"\b(?:for|from|since|past|last)?\s*(\d{1,2})\s+months?\b", re.IGNORECASE
+)
 _REF_CODE_RE = re.compile(
     r"(?:application|receipt|reference|ref|ticket|complaint|tracking)\s*(?:no\.?|number|id|#|:)?\s*([A-Za-z0-9][A-Za-z0-9/_-]{2,31})",
     re.IGNORECASE,
 )
+_IST_ZONE = ZoneInfo("Asia/Kolkata")
+
+
+def _extract_relative_timing(
+    raw_text: str, *, today_ist: date | None = None
+) -> tuple[str | None, str | None]:
+    """Derive grounded YYYY-MM-DD incident_date and canonical duration from natural phrasing."""
+    lower = raw_text.lower()
+    today = today_ist or datetime.now(_IST_ZONE).date()
+
+    days_m = _DAYS_DURATION_RE.search(raw_text)
+    if days_m:
+        n_days = int(days_m.group(1))
+        derived_date = (today - timedelta(days=n_days)).isoformat() if 0 <= n_days <= 3650 else None
+        if n_days == 0:
+            dur = "today_new"
+        elif n_days <= 7:
+            dur = "days_1_7"
+        elif n_days <= 30:
+            dur = "weeks_1_4"
+        elif n_days <= 180:
+            dur = "months_1_6"
+        else:
+            dur = "months_6_plus"
+        return derived_date, dur
+
+    weeks_m = _WEEKS_DURATION_RE.search(raw_text)
+    if weeks_m:
+        n_weeks = int(weeks_m.group(1))
+        derived_date = (today - timedelta(days=n_weeks * 7)).isoformat() if n_weeks <= 260 else None
+        dur = "weeks_1_4" if n_weeks <= 4 else ("months_1_6" if n_weeks <= 26 else "months_6_plus")
+        return derived_date, dur
+
+    months_m = _MONTHS_DURATION_RE.search(raw_text)
+    if months_m:
+        n_months = int(months_m.group(1))
+        dur = "months_1_6" if n_months <= 6 else "months_6_plus"
+        return None, dur
+
+    if any(k in lower for k in ("yesterday", "कल से", "कालपासून", "काल")):
+        return (today - timedelta(days=1)).isoformat(), "days_1_7"
+    if any(k in lower for k in ("started today", "since today", "from today", "आज से", "आजपासून")):
+        return today.isoformat(), "today_new"
+    if any(k in lower for k in ("few days", "couple of days", "कुछ दिनों", "काही दिवस")):
+        return None, "days_1_7"
+    if any(k in lower for k in ("weeks", "सप्ताह", "आठवडे")):
+        return None, "weeks_1_4"
+    if any(k in lower for k in ("months", "महीने", "महिने")):
+        return None, "months_1_6"
+    if any(k in lower for k in ("ongoing", "recurring", "every day", "रोज", "दररोज")):
+        return None, "ongoing"
+    return None, None
 
 
 def _synthesize_grievance_draft(
     raw_text: str,
     *,
     existing_draft: PrefilledGrievanceDraft | None = None,
+    today_ist: date | None = None,
 ) -> PrefilledGrievanceDraft | None:
     """Build or enrich a Category Master draft while preserving optional incident details."""
     draft = synthesize_unified_grievance_draft(raw_text, existing_draft=existing_draft)
     if draft is None:
         return None
 
-    lower = raw_text.lower()
     updates: dict[str, str | None] = {}
+    derived_date, derived_duration = _extract_relative_timing(raw_text, today_ist=today_ist)
 
     if not draft.incident_date:
         date_match = _ISO_DATE_RE.search(raw_text)
-        if date_match:
-            parsed_date = sanitize_incident_date_value(date_match.group(1))
+        candidate_date = date_match.group(1) if date_match else derived_date
+        if candidate_date:
+            parsed_date = sanitize_incident_date_value(candidate_date)
             if parsed_date:
                 updates["incident_date"] = parsed_date
 
-    if not draft.incident_duration:
-        if any(k in lower for k in ("started today", "since today", "आज से", "आजपासून")):
-            updates["incident_duration"] = "today_new"
-        elif any(k in lower for k in ("few days", "days", "दिन", "दिवस")):
-            updates["incident_duration"] = "days_1_7"
-        elif any(k in lower for k in ("weeks", "सप्ताह", "आठवडे")):
-            updates["incident_duration"] = "weeks_1_4"
-        elif any(k in lower for k in ("months", "महीन", "महिने")):
-            updates["incident_duration"] = "months_1_6"
-        elif any(k in lower for k in ("ongoing", "recurring", "every day", "रोज", "दररोज")):
-            updates["incident_duration"] = "ongoing"
+    if derived_duration and (
+        not draft.incident_duration
+        or (draft.incident_duration == "today_new" and derived_duration != "today_new")
+    ):
+        updates["incident_duration"] = derived_duration
 
-    if not draft.reference_number:
+    if draft.reference_number:
+        clean_ref = sanitize_reference_number_value(draft.reference_number)
+        if clean_ref != draft.reference_number:
+            updates["reference_number"] = clean_ref
+    else:
         ref_match = _REF_CODE_RE.search(raw_text)
         if ref_match:
-            candidate = ref_match.group(1).strip()
-            if any(ch.isdigit() for ch in candidate):
-                updates["reference_number"] = candidate[:100]
+            candidate = sanitize_reference_number_value(ref_match.group(1))
+            if candidate and any(ch.isdigit() for ch in candidate):
+                updates["reference_number"] = candidate
 
     return draft.model_copy(update=updates) if updates else draft
 
@@ -416,6 +479,13 @@ class SupportTurnLangGraphRunner:
         if payload.page_observation is not None:
             prompt_sections.append(_format_live_elements_prompt(payload.page_observation))
 
+        today_ist_str = datetime.now(_IST_ZONE).date().isoformat()
+        prompt_sections.append(
+            f"CURRENT DATE CONTEXT: today_ist={today_ist_str} (Asia/Kolkata). "
+            "Use this exact date when converting relative phrases like 'yesterday' or "
+            "'2 days ago' into YYYY-MM-DD incident_date."
+        )
+
         conv_state = session.conversation_state
         if conv_state.active_task != "none" or conv_state.draft_state.active:
             ds = conv_state.draft_state
@@ -427,6 +497,10 @@ class SupportTurnLangGraphRunner:
                 f"ACTIVE TASK STATE: active_task={conv_state.active_task}, "
                 f"draft_stage={ds.stage}, qa_rounds={ds.qa_rounds}, "
                 f"taluka={ds.taluka_name or 'unset'}, locality={ds.locality or 'unset'}, "
+                f"incident_date={ds.incident_date or 'unset'}, "
+                f"incident_duration={ds.incident_duration or 'unset'}, "
+                f"reference_number={ds.reference_number or 'none'}, "
+                f"desired_outcome={ds.desired_outcome or 'unset'}, "
                 f"known_facts=[{facts_text}], missing_fields={ds.missing_fields}."
             )
 
@@ -949,9 +1023,28 @@ class SupportTurnLangGraphRunner:
             grievance_draft = _synthesize_grievance_draft(issue_source)
 
         if grievance_draft is not None:
-            issue_seed = (
-                "; ".join(f"{k}: {v}" for k, v in merged_facts.items()) or payload.content
-            )
+            prior_updates: dict[str, Any] = {}
+            if not grievance_draft.incident_date and prev_draft_state.incident_date:
+                prior_updates["incident_date"] = prev_draft_state.incident_date
+            if not grievance_draft.incident_duration and prev_draft_state.incident_duration:
+                prior_updates["incident_duration"] = prev_draft_state.incident_duration
+            if not grievance_draft.reference_number and prev_draft_state.reference_number:
+                prior_updates["reference_number"] = prev_draft_state.reference_number
+            if not grievance_draft.desired_outcome and prev_draft_state.desired_outcome:
+                prior_updates["desired_outcome"] = prev_draft_state.desired_outcome
+            if prior_updates:
+                grievance_draft = grievance_draft.model_copy(update=prior_updates)
+
+            user_history_parts = [
+                str(m.get("content") or "")
+                for m in state.get("outbound_context", [])
+                if m.get("role") == "user" and m.get("content")
+            ]
+            user_history_parts.append(payload.content)
+            facts_part = "; ".join(f"{k}: {v}" for k, v in merged_facts.items())
+            if facts_part:
+                user_history_parts.append(facts_part)
+            issue_seed = " | ".join(p.strip() for p in user_history_parts if p.strip())
             enriched = _synthesize_grievance_draft(
                 issue_seed,
                 existing_draft=grievance_draft,

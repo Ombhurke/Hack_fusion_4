@@ -609,6 +609,13 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
     const locationPart = cleanLocality
       ? `address (${cleanLocality})`
       : 'Locality / Area left blank (please fill your street/area manually)'
+    const section3Parts: string[] = []
+    if (flow.incidentDate) section3Parts.push(`incident date (${flow.incidentDate})`)
+    if (flow.incidentDuration) section3Parts.push(`duration (${flow.incidentDuration})`)
+    if (flow.referenceNumber) section3Parts.push(`reference (${flow.referenceNumber})`)
+    if (flow.desiredOutcome) section3Parts.push('requested resolution')
+    const section3Summary =
+      section3Parts.length > 0 ? `, ${section3Parts.join(', ')}` : ''
     const failureNote =
       allFailed.length > 0
         ? ` Note: Could not auto-attach ${allFailed.map((f) => `${f.name} (${f.reason})`).join('; ')}. Please upload those file(s) manually in the Evidence Attachments section.`
@@ -619,8 +626,8 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
         id: nextId('draft-done'),
         role: 'assistant',
         content: onNewGrievancePage
-          ? `I have pre-filled the Raise Grievance form right here with your title, category, description, Taluka (${flow.talukaName || 'matched'}), ${locationPart}${photoNote}.${failureNote} Please review and click Submit Grievance.`
-          : `I have pre-filled the Raise Grievance form with your title, category, description, Taluka (${flow.talukaName || 'matched'}), ${locationPart}${photoNote}.${failureNote} Please review and click Submit Grievance.`,
+          ? `I have pre-filled the Raise Grievance form right here with your title, category, description, Taluka (${flow.talukaName || 'matched'}), ${locationPart}${section3Summary}${photoNote}.${failureNote} Please review and click Submit Grievance.`
+          : `I have pre-filled the Raise Grievance form with your title, category, description, Taluka (${flow.talukaName || 'matched'}), ${locationPart}${section3Summary}${photoNote}.${failureNote} Please review and click Submit Grievance.`,
         attachmentWarning:
           allFailed.length > 0
             ? `Manual upload needed for: ${allFailed.map((f) => f.name).join(', ')}`

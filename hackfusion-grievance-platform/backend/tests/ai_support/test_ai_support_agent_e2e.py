@@ -242,3 +242,52 @@ def test_a05_dev_app_health_and_multi_turn_agent_conversation() -> None:
         assert r5.json()["tool_executions"][0]["status"] == "succeeded"
     finally:
         dev_app.dependency_overrides.clear()
+
+
+def test_sahayak_section3_timing_reference_and_outcome_awareness() -> None:
+    from datetime import date
+
+    from app.features.ai_support.catalog_grounding import sanitize_reference_number_value
+    from app.features.ai_support.guardrails import build_system_prompt
+    from app.features.ai_support.langgraph_agent import _synthesize_grievance_draft
+    from app.features.ai_support.schemas import PrefilledGrievanceDraft
+    from app.features.ai_support.skills import compose_skill_prompt_block
+
+    prompt = build_system_prompt("en")
+    skill = compose_skill_prompt_block(
+        active_task="grievance_drafting",
+        include_drafting=True,
+        include_navigation=False,
+        include_attachments=False,
+    )
+    assert "Section 3 details" in prompt
+    assert "NEVER default to 'today_new'" in prompt
+    assert "Incident Date" in skill and "What Would Help Resolve This?" in skill
+
+    ref_today = date(2026, 12, 10)
+    # Even if LLM mis-tags duration as today_new, multi-day text corrects it & computes date
+    draft = PrefilledGrievanceDraft(
+        title="Water pipe leaking",
+        description="Water supply pipe leaking in Vazirabad for 2 days.",
+        category_id="C003",
+        category_name="Water Supply",
+        subcategory="Pipeline leakage",
+        department_name="Water Supply Department",
+        category_hint="Water Supply",
+        locality="Vazirabad, Nanded",
+        incident_duration="today_new",
+        reference_number="none",
+        desired_outcome="Repair damaged pipe urgently",
+        ready_to_prefill=True,
+    )
+    enriched = _synthesize_grievance_draft(
+        "The water supply pipe is leaking in my area from 2 days",
+        existing_draft=draft,
+        today_ist=ref_today,
+    )
+    assert enriched is not None
+    assert enriched.incident_date == "2026-12-08"
+    assert enriched.incident_duration == "days_1_7"
+    assert enriched.reference_number == ""
+    assert enriched.desired_outcome == "Repair damaged pipe urgently"
+    assert sanitize_reference_number_value("APP-2026-901") == "APP-2026-901"

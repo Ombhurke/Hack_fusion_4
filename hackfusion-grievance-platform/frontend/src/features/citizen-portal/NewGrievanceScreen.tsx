@@ -232,20 +232,21 @@ export const NewGrievanceScreen: React.FC<NewGrievanceScreenProps> = ({
     const applyAiPrefill = (rawDetail?: {
       title?: string
       description?: string
+      categoryId?: string
       category_hint?: string
+      jurisdictionId?: string
       locality?: string
+      incidentDate?: string
+      incidentDuration?: IncidentDurationCode | ''
+      referenceNumber?: string
+      desiredOutcome?: string
     }) => {
       let draft = rawDetail
       if (!draft) {
         const stored = window.sessionStorage.getItem('loksuno_ai_prefill_grievance_v1')
         if (!stored) return
         try {
-          draft = JSON.parse(stored) as {
-            title?: string
-            description?: string
-            category_hint?: string
-            locality?: string
-          }
+          draft = JSON.parse(stored) as typeof rawDetail
         } catch {
           return
         }
@@ -254,7 +255,18 @@ export const NewGrievanceScreen: React.FC<NewGrievanceScreenProps> = ({
       if (draft.title) setTitle(draft.title)
       if (draft.description) setDescription(draft.description)
       if (draft.locality) setLocality(draft.locality)
-      if (draft.category_hint && categories.length > 0) {
+      if (draft.jurisdictionId) setJurisdictionId(draft.jurisdictionId)
+      if (draft.incidentDate) setIncidentDate(draft.incidentDate)
+      if (draft.incidentDuration) setIncidentDuration(draft.incidentDuration)
+      if (draft.referenceNumber) setReferenceNumber(draft.referenceNumber)
+      if (draft.desiredOutcome) setDesiredOutcome(draft.desiredOutcome)
+      if (draft.categoryId && categories.length > 0) {
+        const directMatch = categories.find((c) => c.category_id === draft.categoryId)
+        if (directMatch) {
+          setSelectedCategoryId(directMatch.category_id)
+          setSelectedCategoryName(directMatch.category_name)
+        }
+      } else if (draft.category_hint && categories.length > 0) {
         const hint = draft.category_hint.toLowerCase()
         const match =
           categories.find((c) => c.category_name.toLowerCase().includes(hint)) ??
@@ -280,8 +292,14 @@ export const NewGrievanceScreen: React.FC<NewGrievanceScreenProps> = ({
       const ce = ev as CustomEvent<{
         title?: string
         description?: string
+        categoryId?: string
         category_hint?: string
+        jurisdictionId?: string
         locality?: string
+        incidentDate?: string
+        incidentDuration?: IncidentDurationCode | ''
+        referenceNumber?: string
+        desiredOutcome?: string
       }>
       applyAiPrefill(ce.detail)
     }

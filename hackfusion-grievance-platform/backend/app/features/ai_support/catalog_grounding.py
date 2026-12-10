@@ -253,6 +253,29 @@ def sanitize_incident_duration_value(value: str | None) -> str | None:
     return _DURATION_ALIASES.get(cleaned)
 
 
+_NO_REFERENCE_LITERALS = frozenset(
+    {
+        "none",
+        "no",
+        "nil",
+        "na",
+        "n/a",
+        "not applicable",
+        "nothing",
+        "no reference",
+        "no prior reference",
+    }
+)
+
+
+def sanitize_reference_number_value(value: str | None) -> str:
+    """Normalize optional prior reference ID, dropping placeholder 'none'/'N/A' replies."""
+    cleaned = " ".join((value or "").split())[:100]
+    if cleaned.lower() in _NO_REFERENCE_LITERALS:
+        return ""
+    return cleaned
+
+
 def ground_grievance_draft(
     draft: PrefilledGrievanceDraft,
     snapshot: CatalogSnapshot,
@@ -320,7 +343,7 @@ def ground_grievance_draft(
     clean_duration = sanitize_incident_duration_value(draft.incident_duration)
     if clean_duration != draft.incident_duration:
         updates["incident_duration"] = clean_duration
-    clean_ref = " ".join((draft.reference_number or "").split())[:100]
+    clean_ref = sanitize_reference_number_value(draft.reference_number)
     if clean_ref != draft.reference_number:
         updates["reference_number"] = clean_ref
     clean_outcome = (draft.desired_outcome or "").strip()[:500]

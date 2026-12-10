@@ -1224,4 +1224,104 @@ describe('LokSuno Sahayak interactive grievance pre-filling', () => {
       expect(screen.getByText(/LS-2026-0101.*Status In Progress/i)).toBeInTheDocument()
     })
   })
+
+  it('prefills Section 3 timing, duration, prior reference, and desired outcome from Sahayak draft into NewGrievanceScreen', async () => {
+    mockCitizenSession()
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input)
+        if (url.endsWith('/api/v1/categories')) {
+          return new Response(JSON.stringify(CATEGORIES), { status: 200 })
+        }
+        if (url.endsWith('/api/v1/jurisdictions')) {
+          return new Response(JSON.stringify(JURISDICTIONS), { status: 200 })
+        }
+        if (url.endsWith('/api/v1/ai/support/sessions')) {
+          return new Response(
+            JSON.stringify({
+              session_id: 'sess-sec3',
+              owner_type: 'citizen',
+              preferred_language: 'en',
+              expires_at: '2026-12-10T23:59:00Z',
+              messages: [],
+            }),
+            { status: 201 },
+          )
+        }
+        if (url.endsWith('/messages')) {
+          return new Response(
+            JSON.stringify({
+              message_id: 'msg-sec3',
+              session_id: 'sess-sec3',
+              intent: 'support.submission_guidance',
+              confidence_band: 'high',
+              clarification_needed: false,
+              reply: 'Prepared your complete water leakage draft.',
+              language: 'en',
+              citations: [],
+              suggested_actions: [],
+              tool_executions: [],
+              client_action: 'prefill_grievance_form',
+              attach_uploaded_files_to_form: false,
+              attachments: [],
+              grievance_draft: {
+                title: 'Drinking water supply pipeline leaking near Vazirabad',
+                description:
+                  'A municipal drinking water pipeline has been leaking near Railway Station Road, Vazirabad for 2 days, causing water wastage.',
+                category_id: 'C003',
+                category_name: 'Water Supply',
+                department_name: 'Water Supply Department',
+                jurisdiction_id: '00000000-0000-4000-8000-000000000101',
+                taluka_name: 'Nanded',
+                locality: 'Railway Station Road, Vazirabad',
+                incident_date: '2026-12-08',
+                incident_duration: 'days_1_7',
+                reference_number: 'WARD-REQ-204',
+                desired_outcome: 'Inspect and repair the leaking supply valve',
+                ready_to_prefill: true,
+              },
+              emergency_bypass_triggered: false,
+              handoff_recommended: false,
+              fallback_used: false,
+              trace_id: 'tr-sec3',
+            }),
+            { status: 200 },
+          )
+        }
+        return new Response(JSON.stringify({}), { status: 404 })
+      }),
+    )
+
+    render(
+      <LocaleProvider>
+        <NewGrievanceScreen
+          categories={CATEGORIES}
+          jurisdictions={JURISDICTIONS}
+          catalogLoading={false}
+          catalogError={null}
+          onRetryCatalog={vi.fn()}
+          onCreated={vi.fn()}
+          onCancel={vi.fn()}
+        />
+        <CitizenSupportCompanion />
+      </LocaleProvider>,
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: /Open LokSuno Support Assistant/i }))
+    fireEvent.change(screen.getByPlaceholderText('Ask LokSuno Sahayak...'), {
+      target: { value: 'Water pipe leaking for 2 days near Vazirabad' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }))
+
+    await waitFor(() => {
+      expect(screen.getByDisplayValue('2026-12-08')).toBeInTheDocument()
+    })
+    expect(screen.getByDisplayValue('WARD-REQ-204')).toBeInTheDocument()
+    expect(
+      screen.getByDisplayValue('Inspect and repair the leaking supply valve'),
+    ).toBeInTheDocument()
+    const durationSelect = screen.getByLabelText(/How long has this been happening/i) as HTMLSelectElement
+    expect(durationSelect.value).toBe('days_1_7')
+  })
 })
