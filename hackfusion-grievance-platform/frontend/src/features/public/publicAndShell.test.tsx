@@ -2,6 +2,7 @@ import { render, screen } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
 import { EmergencyCallButton } from '../../components/EmergencyCallButton'
 import { EmptyStateCard, ErrorStateCard, LoadingStateCard } from '../../components/SystemStates'
+import { WorkspaceShell } from '../../components/WorkspaceShell'
 import { LocaleProvider } from '../../i18n/LocaleContext'
 import { AccessibilityProvider } from '../../accessibility/AccessibilityContext'
 import { CitizenAssistantPage } from '../citizen-portal/CitizenAssistantPage'
@@ -82,5 +83,32 @@ describe('LokSuno Public, Support, AI Shell & System States', () => {
     expect(screen.getByText('No grievances')).toBeInTheDocument()
     expect(screen.getByText('Access denied (403)')).toBeInTheDocument()
     expect(screen.getByText('You are currently offline')).toBeInTheDocument()
+  })
+
+  it('pins WorkspaceShell masthead and sidebar while scrolling only the right-side main pane', () => {
+    const { container } = render(
+      wrapProviders(
+        <WorkspaceShell
+          workspaceLabel="OFFICER WORKSPACE"
+          navItems={[{ id: 'queue', label: 'Work Queue', active: true }]}
+          userLabel="officer@nanded.gov.in"
+        >
+          <div>Scrollable content</div>
+        </WorkspaceShell>,
+      ),
+    )
+
+    const shellRoot = container.firstElementChild as HTMLElement
+    const header = screen.getByRole('banner')
+    const aside = container.querySelector('aside') as HTMLElement
+    const main = screen.getByRole('main')
+
+    expect(shellRoot.className).toContain('lg:h-screen')
+    expect(shellRoot.className).toContain('lg:overflow-hidden')
+    expect(header.className).toContain('sticky')
+    expect(header.className).toContain('shrink-0')
+    expect(aside.className).toContain('lg:h-full')
+    expect(aside.className).toContain('lg:overflow-hidden')
+    expect(main.className).toContain('lg:overflow-y-auto')
   })
 })

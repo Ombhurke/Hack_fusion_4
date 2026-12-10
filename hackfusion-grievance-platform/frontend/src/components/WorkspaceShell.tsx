@@ -223,9 +223,9 @@ export const WorkspaceShell: React.FC<WorkspaceShellProps> = ({
   }
 
   return (
-    <div className="min-h-screen bg-[var(--ls-canvas)] text-[var(--ls-ink)]">
+    <div className="flex min-h-screen flex-col bg-[var(--ls-canvas)] text-[var(--ls-ink)] lg:h-screen lg:overflow-hidden print:h-auto print:overflow-visible">
       {/* Top Masthead */}
-      <header className="relative z-30 border-b-2 border-[var(--ls-border-strong)] bg-[var(--ls-surface)]">
+      <header className="sticky top-0 z-30 shrink-0 border-b-2 border-[var(--ls-border-strong)] bg-[var(--ls-surface)] lg:static">
         <div className="flex min-h-16 items-center justify-between gap-3 px-4 py-2 sm:px-6">
           <div className="flex items-center gap-3">
             <button
@@ -360,17 +360,17 @@ export const WorkspaceShell: React.FC<WorkspaceShellProps> = ({
         </div>
       </header>
 
-      <div className="flex min-h-[calc(100vh-4.1rem)]">
+      <div className="flex min-h-[calc(100vh-4.1rem)] flex-1 lg:min-h-0">
         {/* Desktop Sidebar (Collapsible 248px <-> 72px, Public Ledger Paper Rail) */}
         <aside
           aria-label={workspaceLabel}
-          className={`hidden shrink-0 flex-col justify-between border-r border-[var(--ls-border)] bg-[var(--ls-surface-paper)] py-5 text-[var(--ls-ink)] transition-all duration-200 lg:flex ${
+          className={`hidden shrink-0 flex-col justify-between border-r border-[var(--ls-border)] bg-[var(--ls-surface-paper)] py-5 text-[var(--ls-ink)] transition-all duration-200 lg:flex lg:h-full lg:overflow-hidden ${
             sidebarCollapsed ? 'w-[72px] px-2' : 'w-62 px-3'
           }`}
         >
-          <div className="space-y-4">
+          <div className="flex min-h-0 flex-1 flex-col gap-4">
             <div
-              className={`flex items-start border-b border-[var(--ls-border)] pb-2.5 ${
+              className={`flex shrink-0 items-start border-b border-[var(--ls-border)] pb-2.5 ${
                 sidebarCollapsed ? 'justify-center px-1' : 'justify-between gap-2 px-3'
               }`}
             >
@@ -406,17 +406,19 @@ export const WorkspaceShell: React.FC<WorkspaceShellProps> = ({
                 </svg>
               </button>
             </div>
-            <nav aria-label={navAriaLabel ?? workspaceLabel} className="space-y-1">
-              {navItems.map((item) => renderSidebarItem(item, false, sidebarCollapsed))}
-            </nav>
-            {extraNavItems.length > 0 && (
-              <div className="space-y-1 border-t border-[var(--ls-border)] pt-3">
-                {extraNavItems.map((item) => renderSidebarItem(item, false, sidebarCollapsed))}
-              </div>
-            )}
+            <div className="min-h-0 flex-1 space-y-4 overflow-y-auto pr-0.5">
+              <nav aria-label={navAriaLabel ?? workspaceLabel} className="space-y-1">
+                {navItems.map((item) => renderSidebarItem(item, false, sidebarCollapsed))}
+              </nav>
+              {extraNavItems.length > 0 && (
+                <div className="space-y-1 border-t border-[var(--ls-border)] pt-3">
+                  {extraNavItems.map((item) => renderSidebarItem(item, false, sidebarCollapsed))}
+                </div>
+              )}
+            </div>
           </div>
 
-          <div className="space-y-1.5 border-t border-[var(--ls-border)] pt-4">
+          <div className="shrink-0 space-y-1.5 border-t border-[var(--ls-border)] pt-4">
             <a
               href={helpHref}
               title={sidebarCollapsed ? helpLabel : undefined}
@@ -507,7 +509,7 @@ export const WorkspaceShell: React.FC<WorkspaceShellProps> = ({
           ref={mainRef}
           id="main-content"
           tabIndex={-1}
-          className="ls-workspace-pattern-bg min-w-0 flex-1 px-4 py-6 pb-24 focus:outline-none sm:px-6 lg:px-8 lg:pb-10"
+          className="ls-workspace-pattern-bg min-w-0 flex-1 px-4 py-6 pb-24 focus:outline-none sm:px-6 lg:min-h-0 lg:overflow-y-auto lg:px-8 lg:pb-10 print:overflow-visible"
         >
           <div className="mx-auto max-w-[1360px] space-y-6">
             {bannerContent}
