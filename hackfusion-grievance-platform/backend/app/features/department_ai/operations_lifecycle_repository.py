@@ -399,7 +399,6 @@ class _OperationsLifecycleMixin:
             lease_until = j_row[9]
             if (
                 j_row[6] == "LEASED"
-                and not force
                 and isinstance(lease_until, datetime)
                 and (
                     (lease_until if lease_until.tzinfo else lease_until.replace(tzinfo=UTC))
@@ -408,7 +407,10 @@ class _OperationsLifecycleMixin:
             ):
                 raise HTTPException(
                     status_code=409,
-                    detail="Workflow job currently holds an active lease; wait or pass force=true.",
+                    detail=(
+                        "Workflow job currently holds an active lease; wait for lease expiry "
+                        "or cancel instead of forcing retry."
+                    ),
                 )
 
             reset_attempts = j_row[6] == "DEAD_LETTER" and force
@@ -424,6 +426,7 @@ class _OperationsLifecycleMixin:
                     updated_at = now()
                 WHERE id = %s
                   AND status = ANY(%s)
+                  AND (status <> 'LEASED' OR lease_until IS NULL OR lease_until <= now())
                 RETURNING updated_at
                 """,
                 (reset_attempts, str(job_id), list(allowed_retry_statuses)),

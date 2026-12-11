@@ -6,11 +6,13 @@ import type { AllowedTransitionsResponse, TransitionResponse } from './types'
 export interface StatusTransitionPanelProps {
   grievanceRefOrId: string
   onTransitioned?: (result: TransitionResponse) => void
+  onConflictRefreshed?: () => void
 }
 
 export const StatusTransitionPanel: React.FC<StatusTransitionPanelProps> = ({
   grievanceRefOrId,
   onTransitioned,
+  onConflictRefreshed,
 }) => {
   const { t } = useLocale()
   const nextStatusId = useId()
@@ -78,7 +80,7 @@ export const StatusTransitionPanel: React.FC<StatusTransitionPanelProps> = ({
           const refreshed = await fetchAllowedTransitions(grievanceRefOrId)
           setData(refreshed)
           setSelectedStatus(refreshed.allowed_transitions[0]?.to_status ?? '')
-          onTransitioned?.(undefined as unknown as TransitionResponse)
+          onConflictRefreshed?.()
         } catch {
           // Keep existing notice if refresh also fails
         }

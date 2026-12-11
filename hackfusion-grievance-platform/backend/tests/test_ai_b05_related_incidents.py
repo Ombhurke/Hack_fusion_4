@@ -202,9 +202,7 @@ def test_b05_denies_unauthorized_candidate_ids_and_preserves_citizen_self_check(
         assert denied_cit.status_code == 403
 
     # 3. Officer passing a candidate from another department -> 403
-    staff_rows = [
-        (uuid.uuid4(), "officer", dept_id, "D002", "Water", jur_id, "Nanded", True)
-    ]
+    staff_rows = [(uuid.uuid4(), "officer", dept_id, "D002", "Water", jur_id, "Nanded", True)]
     cross_dept_rows = [
         ("grv-w1", "LS-3001", "cit-1", dept_id, jur_id, False, citizen_id),
         ("grv-r1", "LS-3002", "cit-2", other_dept, jur_id, False, None),

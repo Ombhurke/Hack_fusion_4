@@ -276,8 +276,7 @@ def test_b06_sops_requires_authorized_staff_department_scope() -> None:
         ),
     ):
         assert (
-            client.get("/api/v1/ai/case/copilot/sops?department_code=DEPT-WATER").status_code
-            == 403
+            client.get("/api/v1/ai/case/copilot/sops?department_code=DEPT-WATER").status_code == 403
         )
 
     with (

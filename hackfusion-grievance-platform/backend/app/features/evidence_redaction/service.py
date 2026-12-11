@@ -6,6 +6,7 @@ import base64
 import hashlib
 import io
 import json
+import logging
 import uuid
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -243,7 +244,10 @@ def persist_redaction_event(
     source_sha256: str | None = None,
     grievance_id: uuid.UUID | None = None,
 ) -> str:
-    """Persist redaction event plus disclosure and timeline audit records atomically."""
+    """Persist redaction, disclosure, and timeline records in this Postgres transaction.
+
+    Storage upload runs separately beforehand; DB errors trigger best-effort cleanup.
+    """
     boxes_data = [b.model_dump() for b in boxes]
     resolved_key = object_key or f"redacted/{attachment_id}/{redaction_id}.webp"
     with conn.cursor() as cur:
@@ -381,6 +385,39 @@ def get_staff_attachment_preview(
     )
 
 
+_redaction_logger = logging.getLogger(__name__)
+
+
+def _compensate_storage_delete(
+    *,
+    settings: Settings,
+    bucket: str,
+    object_key: str,
+    actor_token: str | None,
+    storage_gateway: StorageGateway | None,
+) -> None:
+    try:
+        if storage_gateway is not None:
+            storage_gateway.delete_object(
+                bucket=bucket,
+                object_key=object_key,
+                citizen_token=actor_token or "server-authorized",
+            )
+        else:
+            delete_storage_object_server_side(
+                settings=settings,
+                bucket=bucket,
+                object_key=object_key,
+            )
+    except Exception as cleanup_exc:
+        _redaction_logger.warning(
+            "Orphaned redacted object left after DB rollback failure: bucket=%s key=%s err=%s",
+            bucket,
+            object_key,
+            cleanup_exc,
+        )
+
+
 def process_redaction(
     user_id: uuid.UUID,
     payload: EvidenceRedactionRequest,
@@ -455,38 +492,22 @@ def process_redaction(
                 grievance_id=auth_att.grievance_id,
             )
     except HTTPException:
-        if storage_gateway is not None:
-            try:
-                storage_gateway.delete_object(
-                    bucket=upload_bucket,
-                    object_key=redacted_key,
-                    citizen_token=actor_token or "server-authorized",
-                )
-            except Exception:
-                pass
-        else:
-            delete_storage_object_server_side(
-                settings=settings,
-                bucket=upload_bucket,
-                object_key=redacted_key,
-            )
+        _compensate_storage_delete(
+            settings=settings,
+            bucket=upload_bucket,
+            object_key=redacted_key,
+            actor_token=actor_token,
+            storage_gateway=storage_gateway,
+        )
         raise
     except Exception as exc:
-        if storage_gateway is not None:
-            try:
-                storage_gateway.delete_object(
-                    bucket=upload_bucket,
-                    object_key=redacted_key,
-                    citizen_token=actor_token or "server-authorized",
-                )
-            except Exception:
-                pass
-        else:
-            delete_storage_object_server_side(
-                settings=settings,
-                bucket=upload_bucket,
-                object_key=redacted_key,
-            )
+        _compensate_storage_delete(
+            settings=settings,
+            bucket=upload_bucket,
+            object_key=redacted_key,
+            actor_token=actor_token,
+            storage_gateway=storage_gateway,
+        )
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="Failed to persist redaction and disclosure audit records.",

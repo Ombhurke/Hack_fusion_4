@@ -252,9 +252,7 @@ def authorize_copilot_case_context(
             )
 
     derived_scope = (
-        ActorScope.SUPERVISOR
-        if primary_role in {"supervisor", "admin"}
-        else ActorScope.OFFICER
+        ActorScope.SUPERVISOR if primary_role in {"supervisor", "admin"} else ActorScope.OFFICER
     )
     authorized_req = req.model_copy(
         update={
@@ -283,8 +281,7 @@ def _handle_copilot_brief(
     # Enforce officer assignment isolation: an officer can only access assigned cases
     # unless acting as supervisor.
     if context.actor_scope == ActorScope.OFFICER and (
-        not req.assigned_officer_user_id
-        or req.assigned_officer_user_id != context.actor_user_id
+        not req.assigned_officer_user_id or req.assigned_officer_user_id != context.actor_user_id
     ):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,

@@ -54,6 +54,7 @@ import { getOfficerNavItems } from './officerNav'
 
 export type InboxSectionKey =
   | 'all'
+  | 'replies'
   | 'triage'
   | 'escalations'
   | 'corrections'
@@ -95,6 +96,7 @@ interface FeedFailure {
 
 function mapUrlToInboxSection(rawView: string | null, isSupervisor: boolean): InboxSectionKey {
   const key = (rawView ?? '').trim().toLowerCase()
+  if (key === 'messages' || key === 'replies' || key === 'citizen_replies') return 'replies'
   if (key === 'mail' || key === 'email' || key === 'email_inbox') return 'mail'
   if (key === 'escalations' || key === 'sla') return 'escalations'
   if (key === 'corrections') return 'corrections'
@@ -496,7 +498,8 @@ const OfficerInboxContent: React.FC<OfficerInboxPageProps> = ({ initialSection =
   const selectorOptions = useMemo<ContextualOption[]>(() => {
     const base: ContextualOption[] = [
       { value: 'all', label: 'All Actionable' },
-      { value: 'triage', label: 'Triage & Incidents' },
+      { value: 'replies', label: 'Assigned & Citizen Replies' },
+      { value: 'triage', label: 'Triage & Related Incidents' },
       { value: 'escalations', label: 'SLA Escalations' },
       { value: 'corrections', label: 'Corrections' },
       { value: 'mail', label: 'Department Mail' },
@@ -615,7 +618,7 @@ const OfficerInboxContent: React.FC<OfficerInboxPageProps> = ({ initialSection =
           }
         />
 
-        {section === 'all' && (
+        {(section === 'all' || section === 'replies') && (
           <div className="space-y-3">
             {feedFailures.length > 0 && (
               <InlineNotice
@@ -628,7 +631,11 @@ const OfficerInboxContent: React.FC<OfficerInboxPageProps> = ({ initialSection =
             <DataTable
               ariaLabel="Unified actionable officer inbox"
               columns={columns}
-              rows={feedItems}
+              rows={
+                section === 'replies'
+                  ? feedItems.filter((item) => item.kind === 'case_reply')
+                  : feedItems
+              }
               getRowKey={(r) => r.key}
               onRowActivate={handleRowActivate}
               loading={feedLoading}

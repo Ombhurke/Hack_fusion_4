@@ -958,17 +958,18 @@ def test_operations_repository_retry_and_dead_letter_state_fencing(
     assert retried.status == "PENDING"
     assert retried.attempt_count == 0
 
-    # 3. Active future lease cannot be retried without force=True -> 409
+    # 3. Active future lease cannot be retried even with force=True -> 409
     active_lease_row = (*job_row[:6], "LEASED", 1, None, now + timedelta(minutes=2), now)
-    monkeypatch.setattr(
-        "app.features.department_ai.operations_repository.open_backend_service_transaction",
-        lambda _s, actor_user_id=None: contextlib.nullcontext(
-            _ScriptedConn([_FakeResult(one=active_lease_row)])
-        ),
-    )
-    with pytest.raises(HTTPException) as exc_leased:
-        repo.retry_workflow_job(admin_id, job_id, force=False, reason="Premature retry")
-    assert exc_leased.value.status_code == 409
+    for force_flag in (False, True):
+        monkeypatch.setattr(
+            "app.features.department_ai.operations_repository.open_backend_service_transaction",
+            lambda _s, actor_user_id=None: contextlib.nullcontext(
+                _ScriptedConn([_FakeResult(one=active_lease_row)])
+            ),
+        )
+        with pytest.raises(HTTPException) as exc_leased:
+            repo.retry_workflow_job(admin_id, job_id, force=force_flag, reason="Premature retry")
+        assert exc_leased.value.status_code == 409
 
     # 4. move_job_to_dead_letter: success, completed -> 409, race -> 409, cross-dept -> 403
     dlq_ok_conn = _ScriptedConn(

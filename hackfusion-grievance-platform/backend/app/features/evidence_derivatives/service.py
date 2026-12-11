@@ -5,6 +5,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import io
+import logging
 import re
 import uuid
 from typing import Any
@@ -315,7 +316,10 @@ def persist_derivatives_if_possible(
     *,
     bucket: str = "evidence_derivatives",
 ) -> str:
-    """Save uploaded derivatives to app.grievance_attachment_derivatives atomically."""
+    """Persist derivative metadata to app.grievance_attachment_derivatives in this transaction.
+
+    Derivative binaries upload separately; DB errors trigger best-effort cleanup.
+    """
     with conn.cursor() as cur:
         for d in derivatives:
             if not d.storage_object_key:
@@ -346,6 +350,38 @@ def persist_derivatives_if_possible(
                 ),
             )
     return "persisted"
+
+
+_deriv_logger = logging.getLogger(__name__)
+
+
+def _compensate_derivative_deletes(
+    *,
+    uploaded_keys: list[str],
+    settings: Settings,
+    bucket: str,
+    actor_token: str | None,
+    storage_gateway: StorageGateway | None,
+) -> None:
+    for obj_key in uploaded_keys:
+        try:
+            if storage_gateway is not None:
+                storage_gateway.delete_object(
+                    bucket=bucket,
+                    object_key=obj_key,
+                    citizen_token=actor_token or "server-authorized",
+                )
+            else:
+                delete_storage_object_server_side(
+                    settings=settings, bucket=bucket, object_key=obj_key
+                )
+        except Exception as cleanup_exc:
+            _deriv_logger.warning(
+                "Orphaned derivative object left after DB rollback: bucket=%s key=%s err=%s",
+                bucket,
+                obj_key,
+                cleanup_exc,
+            )
 
 
 def validate_and_generate_derivatives(
@@ -419,36 +455,22 @@ def validate_and_generate_derivatives(
                 )
             derivatives = stored_derivatives
         except HTTPException:
-            for k in uploaded_keys:
-                if storage_gateway is not None:
-                    try:
-                        storage_gateway.delete_object(
-                            bucket=bucket,
-                            object_key=k,
-                            citizen_token=actor_token or "server-authorized",
-                        )
-                    except Exception:
-                        pass
-                else:
-                    delete_storage_object_server_side(
-                        settings=settings, bucket=bucket, object_key=k
-                    )
+            _compensate_derivative_deletes(
+                uploaded_keys=uploaded_keys,
+                settings=settings,
+                bucket=bucket,
+                actor_token=actor_token,
+                storage_gateway=storage_gateway,
+            )
             raise
         except Exception as exc:
-            for k in uploaded_keys:
-                if storage_gateway is not None:
-                    try:
-                        storage_gateway.delete_object(
-                            bucket=bucket,
-                            object_key=k,
-                            citizen_token=actor_token or "server-authorized",
-                        )
-                    except Exception:
-                        pass
-                else:
-                    delete_storage_object_server_side(
-                        settings=settings, bucket=bucket, object_key=k
-                    )
+            _compensate_derivative_deletes(
+                uploaded_keys=uploaded_keys,
+                settings=settings,
+                bucket=bucket,
+                actor_token=actor_token,
+                storage_gateway=storage_gateway,
+            )
             raise HTTPException(
                 status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
                 detail="Failed to persist attachment derivative metadata.",

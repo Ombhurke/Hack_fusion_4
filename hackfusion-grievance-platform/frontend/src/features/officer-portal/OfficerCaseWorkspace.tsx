@@ -401,6 +401,7 @@ export const OfficerCaseWorkspace: React.FC<OfficerCaseWorkspaceProps> = ({
           <StatusTransitionPanel
             grievanceRefOrId={item.tracking_ref}
             onTransitioned={() => onCaseUpdated?.()}
+            onConflictRefreshed={() => onCaseUpdated?.()}
           />
           <SlaBreakdownCard grievanceRefOrId={item.tracking_ref} />
           <TriageRoutingReviewCard
