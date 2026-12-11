@@ -37,10 +37,12 @@ const INITIAL_WORKLOAD_FILTERS: OfficerWorkloadFilters = {
 
 export interface OfficerWorkloadDashboardProps {
   activeNavPath?: string
+  embedded?: boolean
 }
 
 export const OfficerWorkloadDashboardContent: React.FC<OfficerWorkloadDashboardProps> = ({
   activeNavPath = '/officer/insights',
+  embedded = false,
 }) => {
   const { t, tDynamic } = useLocale()
   const baseId = useId()
@@ -139,22 +141,13 @@ export const OfficerWorkloadDashboardContent: React.FC<OfficerWorkloadDashboardP
   }
 
   const showDirectoryNameSort =
-    Boolean(data?.data_availability.staff_directory_available) ||
-    Boolean(data?.officer_workloads.some((w) => w.directory_available))
+    Boolean(data?.data_availability?.staff_directory_available) ||
+    Boolean(data?.officer_workloads?.some((w) => w.directory_available))
 
   const summary = data?.department_summary
 
-  return (
-    <WorkspaceShell
-      workspaceLabel="OFFICER WORKSPACE"
-      breadcrumb="LOKSUNO / OFFICER"
-      title={t('officerWorkload.heading')}
-      navItems={getOfficerNavItems(activeNavPath)}
-      userLabel={authSession.email}
-      onSignOut={() => void signOutAndRedirectToLogin()}
-      helpHref="/help"
-    >
-      <div className="space-y-6">
+  const bodyContent = (
+    <div className="space-y-6">
         {accessDenied ? (
           <section
             role="alert"
@@ -170,9 +163,9 @@ export const OfficerWorkloadDashboardContent: React.FC<OfficerWorkloadDashboardP
             <section className="rounded-lg border border-[var(--ls-border)] bg-white p-6 shadow-xs">
               <div className="flex flex-wrap items-start justify-between gap-3">
                 <div>
-                  <h1 className="text-lg font-semibold text-[var(--ls-ink)]">
+                  <h2 className="text-base font-semibold text-[var(--ls-ink)]">
                     {t('officerWorkload.heading')}
-                  </h1>
+                  </h2>
                   <p className="mt-1 text-xs text-[var(--ls-muted)]">{t('officerWorkload.subheading')}</p>
                   {data ? (
                     <p className="mt-1 text-xs text-[var(--ls-muted)]">
@@ -408,8 +401,8 @@ export const OfficerWorkloadDashboardContent: React.FC<OfficerWorkloadDashboardP
               <>
                 <div className="rounded-lg border border-[var(--ls-border)] bg-white p-4 text-xs text-[var(--ls-ink)] shadow-xs">
                   <p>{t('officerWorkload.fairnessNotice')}</p>
-                  {!data.data_availability.staff_directory_available ? (
-                    <p className="mt-1 text-[var(--ls-muted)]">{data.data_availability.note}</p>
+                  {!data.data_availability?.staff_directory_available ? (
+                    <p className="mt-1 text-[var(--ls-muted)]">{data.data_availability?.note}</p>
                   ) : null}
                 </div>
 
@@ -629,15 +622,35 @@ export const OfficerWorkloadDashboardContent: React.FC<OfficerWorkloadDashboardP
           </>
         )}
       </div>
+  )
+
+  if (embedded) {
+    return bodyContent
+  }
+
+  return (
+    <WorkspaceShell
+      workspaceLabel="OFFICER WORKSPACE"
+      breadcrumb="LOKSUNO / OFFICER"
+      title={t('officerWorkload.heading')}
+      navItems={getOfficerNavItems(activeNavPath)}
+      userLabel={authSession.email}
+      onSignOut={() => void signOutAndRedirectToLogin()}
+      helpHref="/help"
+    >
+      {bodyContent}
     </WorkspaceShell>
   )
 }
 
-export function OfficerWorkloadDashboard({ activeNavPath }: OfficerWorkloadDashboardProps = {}) {
+export function OfficerWorkloadDashboard({
+  activeNavPath,
+  embedded = false,
+}: OfficerWorkloadDashboardProps = {}) {
   return (
     <AccessibilityProvider>
       <LocaleProvider>
-        <OfficerWorkloadDashboardContent activeNavPath={activeNavPath} />
+        <OfficerWorkloadDashboardContent activeNavPath={activeNavPath} embedded={embedded} />
       </LocaleProvider>
     </AccessibilityProvider>
   )

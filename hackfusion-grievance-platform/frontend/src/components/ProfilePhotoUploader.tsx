@@ -10,6 +10,7 @@ import {
 export interface ProfilePhotoUploaderProps {
   initials: string
   displayName?: string | null
+  userId?: string | null
   onPhotoUpdated?: (message: string) => void
 }
 
@@ -20,12 +21,13 @@ const MAX_FILE_BYTES = 5 * 1024 * 1024
 export const ProfilePhotoUploader: React.FC<ProfilePhotoUploaderProps> = ({
   initials,
   displayName,
+  userId = null,
   onPhotoUpdated,
 }) => {
   const { t } = useLocale()
   const inputId = useId()
   const fileInputRef = useRef<HTMLInputElement | null>(null)
-  const [avatarUrl, setAvatarUrl] = useState<string | null>(() => getStoredAvatar())
+  const [avatarUrl, setAvatarUrl] = useState<string | null>(() => getStoredAvatar(userId))
   const [errorMsg, setErrorMsg] = useState<string | null>(null)
 
   // Cropper modal state
@@ -44,8 +46,16 @@ export const ProfilePhotoUploader: React.FC<ProfilePhotoUploaderProps> = ({
   const imgElementRef = useRef<HTMLImageElement | null>(null)
 
   useEffect(() => {
-    return subscribeAvatarUpdates(setAvatarUrl)
-  }, [])
+    let active = true
+    void Promise.resolve().then(() => {
+      if (active) setAvatarUrl(getStoredAvatar(userId))
+    })
+    const unsub = subscribeAvatarUpdates(setAvatarUrl, userId)
+    return () => {
+      active = false
+      unsub()
+    }
+  }, [userId])
 
   const openFilePicker = () => {
     setErrorMsg(null)
@@ -147,7 +157,7 @@ export const ProfilePhotoUploader: React.FC<ProfilePhotoUploaderProps> = ({
       ctx.drawImage(imgEl, drawX, drawY, drawW, drawH)
 
       const croppedDataUrl = canvas.toDataURL('image/jpeg', 0.88)
-      await saveStoredAvatar(croppedDataUrl)
+      await saveStoredAvatar(croppedDataUrl, userId)
       setAvatarUrl(croppedDataUrl)
       setCropSrc(null)
       onPhotoUpdated?.('Profile photo updated.')
@@ -158,7 +168,7 @@ export const ProfilePhotoUploader: React.FC<ProfilePhotoUploaderProps> = ({
 
   const handleRemove = async () => {
     setErrorMsg(null)
-    await removeStoredAvatar()
+    await removeStoredAvatar(userId)
     setAvatarUrl(null)
     onPhotoUpdated?.('Profile photo removed.')
   }

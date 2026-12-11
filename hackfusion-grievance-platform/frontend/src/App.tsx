@@ -18,9 +18,14 @@ import {
 import { getCurrentCitizenSession, subscribeCitizenAuthState } from './services/authService'
 import { ThemeProvider } from './theme/ThemeContext'
 
-const OfficerEscalationsReviewPage = lazy(() =>
-  import('./features/officer-portal/OfficerEscalationsReviewPage').then((m) => ({
-    default: m.OfficerEscalationsReviewPage,
+const OfficerInboxPage = lazy(() =>
+  import('./features/officer-portal/OfficerInboxPage').then((m) => ({
+    default: m.OfficerInboxPage,
+  })),
+)
+const OfficerTeamPage = lazy(() =>
+  import('./features/officer-portal/OfficerTeamPage').then((m) => ({
+    default: m.OfficerTeamPage,
   })),
 )
 const AdminOperationsPage = lazy(() =>
@@ -37,11 +42,6 @@ const AdminAiEmployeesPage = lazy(() =>
 const OfficerAiCapabilitiesPage = lazy(() =>
   import('./features/department-ai/OfficerAiCapabilitiesPage').then((m) => ({
     default: m.OfficerAiCapabilitiesPage,
-  })),
-)
-const SupervisorOrchestrationPage = lazy(() =>
-  import('./features/department-ai/SupervisorOrchestrationPage').then((m) => ({
-    default: m.SupervisorOrchestrationPage,
   })),
 )
 const AdminLoginPage = lazy(() =>
@@ -96,11 +96,6 @@ const OfficerWorkQueuePage = lazy(() =>
 const OfficerWorkloadCalendar = lazy(() =>
   import('./features/officer-portal/OfficerWorkloadCalendar').then((m) => ({
     default: m.OfficerWorkloadCalendar,
-  })),
-)
-const OfficerWorkloadDashboard = lazy(() =>
-  import('./features/officer-portal/OfficerWorkloadDashboard').then((m) => ({
-    default: m.OfficerWorkloadDashboard,
   })),
 )
 const CitizenLoginPage = lazy(() =>
@@ -458,9 +453,7 @@ export function App() {
       const officerTab = searchParams.get('tab')
       const officerTrackingRef = resolveOfficerTrackingRef(pathname, search)
 
-      let officerNode: React.ReactNode = (
-        <OfficerWorkQueuePage initialTrackingRef={officerTrackingRef} />
-      )
+      let officerNode: React.ReactNode = <OfficerInboxPage />
 
       if (pathname.startsWith('/officer/grievances/')) {
         officerNode = (
@@ -470,52 +463,59 @@ export function App() {
           />
         )
       } else if (pathname === '/officer/grievances') {
-        if (officerLayout === 'calendar') {
-          officerNode = <OfficerWorkloadCalendar />
-        } else if (officerView === 'priority' || officerView === 'sla') {
-          officerNode = <OfficerPriorityQueuePage />
-        } else {
-          officerNode = <OfficerWorkQueuePage initialTrackingRef={officerTrackingRef} />
-        }
-      } else if (
-        pathname.startsWith('/officer/ai-supervisor') ||
-        pathname.startsWith('/officer/team')
-      ) {
+        officerNode = (
+          <OfficerWorkQueuePage
+            key={`queue-${officerLayout || officerView || 'all'}`}
+            initialViewMode={
+              officerView === 'priority' || officerView === 'sla' ? 'priority_queue' : 'work_queue'
+            }
+            initialTrackingRef={officerTrackingRef}
+          />
+        )
+      } else if (pathname.startsWith('/officer/team')) {
         officerNode = (
           <SupervisorRouteGuard>
-            {pathname.startsWith('/officer/team') ? (
-              <OfficerWorkloadDashboard activeNavPath="/officer/team" />
-            ) : (
-              <SupervisorOrchestrationPage />
-            )}
+            <OfficerTeamPage />
+          </SupervisorRouteGuard>
+        )
+      } else if (pathname.startsWith('/officer/ai-supervisor')) {
+        officerNode = (
+          <SupervisorRouteGuard>
+            <OfficerTeamPage initialSection="approvals" />
           </SupervisorRouteGuard>
         )
       } else if (pathname.startsWith('/officer/ai')) {
         officerNode = <OfficerAiCapabilitiesPage />
       } else if (pathname.startsWith('/officer/escalations')) {
         officerNode = (
-          <OfficerEscalationsReviewPage
-            initialTab={mapOfficerReviewTab(officerTab ?? officerView)}
+          <OfficerInboxPage
+            initialSection={
+              mapOfficerReviewTab(officerTab ?? officerView) === 'closure_disputes' ||
+              mapOfficerReviewTab(officerTab ?? officerView) === 'ai_approvals'
+                ? 'approvals'
+                : mapOfficerReviewTab(officerTab ?? officerView) === 'corrections'
+                  ? 'corrections'
+                  : mapOfficerReviewTab(officerTab ?? officerView) === 'triage' ||
+                      mapOfficerReviewTab(officerTab ?? officerView) === 'related_incidents'
+                    ? 'triage'
+                    : 'escalations'
+            }
           />
         )
       } else if (pathname.startsWith('/officer/corrections')) {
-        officerNode = <OfficerEscalationsReviewPage key="corrections" initialTab="corrections" />
+        officerNode = <OfficerInboxPage key="corrections" initialSection="corrections" />
       } else if (pathname.startsWith('/officer/insights')) {
-        if (officerView === 'workload') {
-          officerNode = <OfficerWorkloadDashboard activeNavPath="/officer/insights" />
-        } else {
-          officerNode = (
-            <OfficerAnalyticsHubPage
-              key={`insights-${officerView || officerTab || 'overview'}`}
-              initialTab={mapOfficerAnalyticsTab(officerTab ?? officerView)}
-            />
-          )
-        }
+        officerNode = (
+          <OfficerAnalyticsHubPage
+            key={`insights-${officerView || officerTab || 'performance'}`}
+            initialTab={mapOfficerAnalyticsTab(officerTab ?? officerView)}
+          />
+        )
       } else if (pathname.startsWith('/officer/analytics')) {
         officerNode = (
           <OfficerAnalyticsHubPage
             key="analytics"
-            initialTab={mapOfficerAnalyticsTab(officerTab)}
+            initialTab={mapOfficerAnalyticsTab(officerTab ?? officerView)}
           />
         )
       } else if (pathname.startsWith('/officer/map')) {
@@ -536,21 +536,25 @@ export function App() {
         officerNode = <OfficerAnalyticsHubPage key="pivot" initialTab="pivot" />
       } else if (pathname.startsWith('/officer/performance')) {
         officerNode = <OfficerAnalyticsHubPage key="performance" initialTab="performance" />
+      } else if (pathname.startsWith('/officer/workload')) {
+        officerNode = <OfficerAnalyticsHubPage key="workload" initialTab="workload" />
       } else if (pathname.startsWith('/officer/audit')) {
         officerNode = <AuditComparisonPanel />
       } else if (pathname.startsWith('/officer/calendar')) {
         officerNode = <OfficerWorkloadCalendar />
-      } else if (pathname.startsWith('/officer/workload')) {
-        officerNode = <OfficerWorkloadDashboard activeNavPath="/officer/insights" />
       } else if (pathname.startsWith('/officer/priority') || pathname.startsWith('/officer/sla')) {
         officerNode = <OfficerPriorityQueuePage />
-      } else if (
-        pathname === '/officer' &&
-        ['reviews', 'escalations', 'disputes', 'approvals', 'triage'].includes(officerView)
-      ) {
-        officerNode = (
-          <OfficerEscalationsReviewPage initialTab={mapOfficerReviewTab(officerView)} />
-        )
+      } else if (pathname === '/officer') {
+        if (officerTrackingRef && !officerView && !officerTab) {
+          officerNode = (
+            <OfficerWorkQueuePage
+              key={`ref-${officerTrackingRef}`}
+              initialTrackingRef={officerTrackingRef}
+            />
+          )
+        } else {
+          officerNode = <OfficerInboxPage />
+        }
       }
 
       return <OfficerRouteGuard>{officerNode}</OfficerRouteGuard>

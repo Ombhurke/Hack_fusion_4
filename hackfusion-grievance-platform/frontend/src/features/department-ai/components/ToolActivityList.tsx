@@ -40,7 +40,7 @@ export function ToolActivityList({ items }: ToolActivityListProps) {
                       : 'border-rose-300 bg-rose-50 text-[#8b1e24]'
                   }`}
                 >
-                  {item.policy_outcome}
+                  {item.allowed ? 'Completed' : `Blocked (${item.policy_outcome})`}
                 </span>
               </div>
               <button

@@ -209,9 +209,9 @@ export const DepartmentPerformanceSection: React.FC<DepartmentPerformanceSection
             <section className="rounded-lg border border-[var(--ls-border)] bg-white p-6 shadow-xs">
               <div className="flex flex-wrap items-start justify-between gap-4">
                 <div>
-                  <h1 className="text-lg font-semibold text-[var(--ls-ink)]">
+                  <h2 className="text-lg font-semibold text-[var(--ls-ink)]">
                     {t('officerPerformance.heading')}
-                  </h1>
+                  </h2>
                   <p className="mt-1 text-xs text-[var(--ls-muted)]">
                     {t('officerPerformance.subheading')}
                   </p>
@@ -510,7 +510,7 @@ export const DepartmentPerformanceSection: React.FC<DepartmentPerformanceSection
                         {t('officerPerformance.slaHeading')}
                       </h2>
                       <p className="mt-1 text-xs text-amber-900">
-                        {data.unavailable_metrics[0]?.reason ??
+                        {data.unavailable_metrics?.[0]?.reason ??
                           t('officerPerformance.slaUnavailableFallback')}
                       </p>
                     </div>
@@ -723,13 +723,13 @@ export const DepartmentPerformanceSection: React.FC<DepartmentPerformanceSection
                             <h3 className="text-xs font-semibold text-[var(--ls-ink)]">
                               {dept.department_name} — {t('officerPerformance.categoryBreakdown')}
                             </h3>
-                            {dept.category_distribution.length === 0 ? (
+                            {(dept.category_distribution?.length ?? 0) === 0 ? (
                               <p className="mt-2 text-xs text-[var(--ls-muted)]">
                                 {t('officerPerformance.noBreakdownData')}
                               </p>
                             ) : (
                               <ul className="mt-2 space-y-1.5 text-xs">
-                                {dept.category_distribution.map((bucket) => (
+                                {(dept.category_distribution ?? []).map((bucket) => (
                                   <li
                                     key={bucket.key}
                                     className="flex items-center justify-between gap-2"
@@ -808,7 +808,7 @@ export const DepartmentPerformanceSection: React.FC<DepartmentPerformanceSection
                 ) : null}
 
                 {/* Data Quality & Metric Dictionary */}
-                {data.data_quality_warnings.length > 0 ? (
+                {(data.data_quality_warnings?.length ?? 0) > 0 ? (
                   <section
                     aria-label={t('officerPerformance.dataQualityHeading')}
                     className="rounded-lg border border-[var(--ls-border)] bg-white p-6 shadow-xs"

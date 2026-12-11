@@ -10,39 +10,11 @@ import { signOutAndRedirectToLogin } from '../../services/authService'
 import { fetchOfficerContext } from '../officer-dashboard/api'
 import type { OfficerContextResponse } from '../officer-dashboard/types'
 import { getOfficerNavItems } from './officerNav'
-
-interface OfficerWorkspacePrefs {
-  defaultQueue: 'work_queue' | 'priority_queue'
-  pageSize: 10 | 20 | 50
-  density: 'comfortable' | 'compact'
-  slaCountdownAlerts: boolean
-  emailDigestEnabled: boolean
-}
-
-const PREFS_STORAGE_KEY_PREFIX = 'loksuno_officer_workspace_prefs_v2'
-
-const DEFAULT_PREFS: OfficerWorkspacePrefs = {
-  defaultQueue: 'work_queue',
-  pageSize: 20,
-  density: 'comfortable',
-  slaCountdownAlerts: true,
-  emailDigestEnabled: false,
-}
-
-function prefsStorageKey(userId?: string | null): string {
-  return userId ? `${PREFS_STORAGE_KEY_PREFIX}:${userId}` : `${PREFS_STORAGE_KEY_PREFIX}:anon`
-}
-
-function loadPrefs(userId?: string | null): OfficerWorkspacePrefs {
-  if (typeof window === 'undefined') return DEFAULT_PREFS
-  try {
-    const raw = window.localStorage.getItem(prefsStorageKey(userId))
-    if (!raw) return DEFAULT_PREFS
-    return { ...DEFAULT_PREFS, ...(JSON.parse(raw) as Partial<OfficerWorkspacePrefs>) }
-  } catch {
-    return DEFAULT_PREFS
-  }
-}
+import {
+  loadOfficerWorkspacePrefs,
+  saveOfficerWorkspacePrefs,
+  type OfficerWorkspacePrefs,
+} from './officerPrefs'
 
 export const OfficerProfileSettingsPage: React.FC<{ mode?: 'profile' | 'settings' }> = ({
   mode = 'profile',
@@ -50,7 +22,7 @@ export const OfficerProfileSettingsPage: React.FC<{ mode?: 'profile' | 'settings
   const [context, setContext] = useState<OfficerContextResponse | null>(null)
   const [loading, setLoading] = useState(true)
   const [errorCode, setErrorCode] = useState<401 | 403 | 500 | null>(null)
-  const [prefs, setPrefs] = useState<OfficerWorkspacePrefs>(() => loadPrefs(null))
+  const [prefs, setPrefs] = useState<OfficerWorkspacePrefs>(() => loadOfficerWorkspacePrefs(null))
   const [savedNotice, setSavedNotice] = useState<string | null>(null)
 
   useEffect(() => {
@@ -59,7 +31,7 @@ export const OfficerProfileSettingsPage: React.FC<{ mode?: 'profile' | 'settings
       .then((res) => {
         if (!active) return
         setContext(res)
-        setPrefs(loadPrefs(res.user_id))
+        setPrefs(loadOfficerWorkspacePrefs(res.user_id))
       })
       .catch((err) => {
         if (!active) return
@@ -82,9 +54,7 @@ export const OfficerProfileSettingsPage: React.FC<{ mode?: 'profile' | 'settings
   ) => {
     setPrefs((prev) => {
       const next = { ...prev, [key]: value }
-      if (typeof window !== 'undefined') {
-        window.localStorage.setItem(prefsStorageKey(context?.user_id), JSON.stringify(next))
-      }
+      saveOfficerWorkspacePrefs(context?.user_id, next)
       return next
     })
     setSavedNotice('Device-local workspace display preference saved for this officer account.')

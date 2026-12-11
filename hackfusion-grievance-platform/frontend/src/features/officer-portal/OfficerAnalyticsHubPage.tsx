@@ -1,6 +1,7 @@
-import React, { useEffect, useState } from 'react'
+import React, { useContext, useEffect, useState } from 'react'
 import { AccessibilityProvider } from '../../accessibility/AccessibilityContext'
 import { TemporalGeoViewPanel } from '../../components/TemporalGeoViewPanel'
+import { ContextualSelector, Toolbar, type ContextualOption } from '../../components/ui'
 import { WorkspaceShell } from '../../components/WorkspaceShell'
 import { LocaleProvider } from '../../i18n/LocaleContext'
 import { useLocale } from '../../i18n/localeContextState'
@@ -11,22 +12,25 @@ import {
   subscribeCitizenAuthState,
   type CitizenAuthSession,
 } from '../../services/authService'
+import { StaffScopeContext } from '../../services/staffScopeContext'
 import { CitizenLoginPage } from '../public/AuthPages'
 import { DepartmentPerformanceSection } from './DepartmentPerformanceDashboard'
 import { DepartmentScorecardsSection } from './DepartmentScorecardsPage'
 import { OfficerPivotSection } from './OfficerPivotReportPage'
 import { OfficerShellSkeleton } from './OfficerSkeleton'
 import { OfficerTrendsSection } from './OfficerTrendsPage'
+import { OfficerWorkloadDashboard } from './OfficerWorkloadDashboard'
 import { getOfficerNavItems } from './officerNav'
 
-export type AnalyticsTab = 'performance' | 'scorecards' | 'trends' | 'pivot' | 'map'
+export type AnalyticsTab = 'performance' | 'scorecards' | 'trends' | 'workload' | 'pivot' | 'map'
 
-const ANALYTICS_TABS: Array<[AnalyticsTab, string]> = [
-  ['performance', 'Performance'],
-  ['scorecards', 'Scorecards'],
-  ['trends', 'Trends'],
-  ['pivot', 'Pivot & Drilldown'],
-  ['map', 'Map Operations'],
+const INSIGHTS_VIEWS: ContextualOption[] = [
+  { value: 'performance', label: 'Performance' },
+  { value: 'scorecards', label: 'Scorecards' },
+  { value: 'trends', label: 'Trends' },
+  { value: 'workload', label: 'Workload' },
+  { value: 'pivot', label: 'Explore (Pivot)' },
+  { value: 'map', label: 'Geography' },
 ]
 
 export interface OfficerAnalyticsHubPageProps {
@@ -37,6 +41,8 @@ export const OfficerAnalyticsHubContent: React.FC<OfficerAnalyticsHubPageProps> 
   initialTab = 'performance',
 }) => {
   const { t } = useLocale()
+  const staffScope = useContext(StaffScopeContext)
+  const isSupervisor = Boolean(staffScope?.isSupervisor)
   const [authSession, setAuthSession] = useState<CitizenAuthSession | null>(null)
   const [authChecking, setAuthChecking] = useState<boolean>(true)
   const [activeTab, setActiveTab] = useState<AnalyticsTab>(() => {
@@ -69,7 +75,7 @@ export const OfficerAnalyticsHubContent: React.FC<OfficerAnalyticsHubPageProps> 
     return (
       <OfficerShellSkeleton
         label={t('officerPerformance.loading')}
-        activePath="/officer/analytics"
+        activePath="/officer/insights"
       />
     )
   }
@@ -87,38 +93,26 @@ export const OfficerAnalyticsHubContent: React.FC<OfficerAnalyticsHubPageProps> 
 
   return (
     <WorkspaceShell
-      workspaceLabel="OFFICER WORKSPACE"
-      breadcrumb="LOKSUNO / OFFICER / ANALYTICS & REPORTS"
-      title="Analytics & Geo Reports"
-      subtitle="Department resolution performance, SLA scorecards, historical intake trends, cross-tab pivot drilldowns, and geographic cluster distribution."
-      navItems={getOfficerNavItems('/officer/insights')}
+      workspaceLabel={isSupervisor ? 'OFFICER & SUPERVISOR WORKSPACE' : 'OFFICER WORKSPACE'}
+      breadcrumb="LOKSUNO / OFFICER / INSIGHTS"
+      title="Insights"
+      subtitle="Department performance, SLA scorecards, intake trends, staff workload distribution, pivot drilldowns, and geographic clusters."
+      navItems={getOfficerNavItems('/officer/insights', { isSupervisor })}
       userLabel={authSession.email}
       onSignOut={() => void signOutAndRedirectToLogin()}
       helpHref="/help"
     >
-      <div className="space-y-5">
-        <div
-          className="flex flex-wrap gap-2 border-b border-[var(--ls-border)] pb-3"
-          role="tablist"
-          aria-label="Analytics and reporting views"
-        >
-          {ANALYTICS_TABS.map(([key, label]) => (
-            <button
-              key={key}
-              type="button"
-              role="tab"
-              aria-selected={activeTab === key}
-              onClick={() => setActiveTab(key)}
-              className={`rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
-                activeTab === key
-                  ? 'bg-[#14213d] text-white'
-                  : 'border border-[var(--ls-border)] bg-white text-[var(--ls-ink)] hover:bg-[var(--ls-surface-paper)]'
-              }`}
-            >
-              {label}
-            </button>
-          ))}
-        </div>
+      <div className="space-y-4">
+        <Toolbar
+          leading={
+            <ContextualSelector
+              label="Insights report view"
+              value={activeTab}
+              options={INSIGHTS_VIEWS}
+              onChange={(next) => setActiveTab(next as AnalyticsTab)}
+            />
+          }
+        />
 
         {activeTab === 'performance' && (
           <DepartmentPerformanceSection
@@ -138,6 +132,9 @@ export const OfficerAnalyticsHubContent: React.FC<OfficerAnalyticsHubPageProps> 
             userId={authSession.userId}
           />
         )}
+        {activeTab === 'workload' && (
+          <OfficerWorkloadDashboard embedded activeNavPath="/officer/insights" />
+        )}
         {activeTab === 'pivot' && (
           <OfficerPivotSection
             authReady={authSession.isAuthenticated}
@@ -145,7 +142,7 @@ export const OfficerAnalyticsHubContent: React.FC<OfficerAnalyticsHubPageProps> 
           />
         )}
         {activeTab === 'map' && (
-          <div className="rounded-lg border border-[var(--ls-border)] bg-[var(--ls-surface)] p-4">
+          <div className="rounded-lg border border-[var(--ls-divider)] bg-[var(--ls-surface)] p-4">
             <TemporalGeoViewPanel />
           </div>
         )}

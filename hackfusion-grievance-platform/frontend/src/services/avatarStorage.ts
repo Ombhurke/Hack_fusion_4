@@ -1,26 +1,34 @@
 import { getSupabaseClient } from '../lib/supabaseClient'
 
-const AVATAR_STORAGE_KEY = 'loksuno_profile_avatar'
+const AVATAR_STORAGE_PREFIX = 'loksuno_profile_avatar'
 const AVATAR_EVENT = 'loksuno:avatar-updated'
 
-export function getStoredAvatar(): string | null {
+function resolveAvatarKey(userId?: string | null): string {
+  const clean = (userId ?? '').trim()
+  return clean ? `${AVATAR_STORAGE_PREFIX}:${clean}` : `${AVATAR_STORAGE_PREFIX}:anon`
+}
+
+export function getStoredAvatar(userId?: string | null): string | null {
   if (typeof window === 'undefined') return null
   try {
-    const val = window.localStorage.getItem(AVATAR_STORAGE_KEY)
+    const val = window.localStorage.getItem(resolveAvatarKey(userId))
     return val && val.startsWith('data:image/') ? val : null
   } catch {
     return null
   }
 }
 
-export async function saveStoredAvatar(dataUrl: string): Promise<void> {
+export async function saveStoredAvatar(dataUrl: string, userId?: string | null): Promise<void> {
+  const key = resolveAvatarKey(userId)
   if (typeof window !== 'undefined') {
     try {
-      window.localStorage.setItem(AVATAR_STORAGE_KEY, dataUrl)
+      window.localStorage.setItem(key, dataUrl)
     } catch {
       // ignore storage quota errors
     }
-    window.dispatchEvent(new CustomEvent(AVATAR_EVENT, { detail: dataUrl }))
+    window.dispatchEvent(
+      new CustomEvent(AVATAR_EVENT, { detail: { key, dataUrl } }),
+    )
   }
 
   try {
@@ -33,14 +41,17 @@ export async function saveStoredAvatar(dataUrl: string): Promise<void> {
   }
 }
 
-export async function removeStoredAvatar(): Promise<void> {
+export async function removeStoredAvatar(userId?: string | null): Promise<void> {
+  const key = resolveAvatarKey(userId)
   if (typeof window !== 'undefined') {
     try {
-      window.localStorage.removeItem(AVATAR_STORAGE_KEY)
+      window.localStorage.removeItem(key)
     } catch {
       // ignore storage errors
     }
-    window.dispatchEvent(new CustomEvent(AVATAR_EVENT, { detail: null }))
+    window.dispatchEvent(
+      new CustomEvent(AVATAR_EVENT, { detail: { key, dataUrl: null } }),
+    )
   }
 
   try {
@@ -53,16 +64,27 @@ export async function removeStoredAvatar(): Promise<void> {
   }
 }
 
-export function subscribeAvatarUpdates(callback: (avatarUrl: string | null) => void): () => void {
+export function subscribeAvatarUpdates(
+  callback: (avatarUrl: string | null) => void,
+  userId?: string | null,
+): () => void {
   if (typeof window === 'undefined') return () => {}
+  const key = resolveAvatarKey(userId)
 
   const handleCustomEvent = (event: Event) => {
-    const customEvent = event as CustomEvent<string | null>
-    callback(customEvent.detail ?? getStoredAvatar())
+    const detail = (event as CustomEvent<{ key?: string; dataUrl?: string | null } | string | null>)
+      .detail
+    if (detail && typeof detail === 'object') {
+      if (detail.key === key) {
+        callback(detail.dataUrl ?? getStoredAvatar(userId))
+      }
+      return
+    }
+    callback(getStoredAvatar(userId))
   }
   const handleStorageEvent = (event: StorageEvent) => {
-    if (event.key === AVATAR_STORAGE_KEY) {
-      callback(getStoredAvatar())
+    if (event.key === key) {
+      callback(getStoredAvatar(userId))
     }
   }
 

@@ -18,27 +18,27 @@ function getRunStatusPresentation(status: RunStatus): { label: string; classes: 
   switch (status) {
     case 'completed':
       return {
-        label: 'Completed',
+        label: 'Confirmed Success',
         classes: 'border-emerald-300 bg-emerald-50 text-emerald-800',
       }
     case 'running':
       return {
-        label: 'Running',
+        label: 'Running Execution',
         classes: 'border-slate-300 bg-slate-100 text-[#14213d]',
       }
     case 'queued':
       return {
-        label: 'Queued',
+        label: 'Proposed / Queued',
         classes: 'border-slate-300 bg-slate-100 text-[#14213d]',
       }
     case 'waiting_for_input':
       return {
-        label: 'Waiting for Input',
+        label: 'Waiting for Approval / Input',
         classes: 'border-amber-300 bg-amber-50 text-amber-800',
       }
     case 'interrupted':
       return {
-        label: 'Interrupted',
+        label: 'Paused for Review',
         classes: 'border-amber-300 bg-amber-50 text-amber-800',
       }
     case 'cancelled':
@@ -49,7 +49,7 @@ function getRunStatusPresentation(status: RunStatus): { label: string; classes: 
     case 'failed':
     default:
       return {
-        label: 'Failed',
+        label: 'Failed / Blocked Execution',
         classes: 'border-rose-300 bg-rose-50 text-[#8b1e24]',
       }
   }
@@ -136,11 +136,11 @@ export function ActivityRunCard({
       )}
 
       {runEvents.length > 0 ? (
-        <div className="mt-2.5 border-t border-[var(--ls-border)] pt-2">
-          <div className="mb-1 text-[11px] font-semibold uppercase tracking-wide text-[var(--ls-muted)]">
-            Execution Timeline ({runEvents.length})
-          </div>
-          <ul className="space-y-1 font-mono text-[11px] text-[var(--ls-muted)]">
+        <details className="mt-2.5 border-t border-[var(--ls-border)] pt-2">
+          <summary className="cursor-pointer text-[11px] font-medium text-[var(--ls-muted)] hover:text-[var(--ls-ink)]">
+            Technical execution trace ({runEvents.length} events)
+          </summary>
+          <ul className="mt-2 space-y-1 font-mono text-[11px] text-[var(--ls-muted)]">
             {runEvents.map((ev) => (
               <li key={ev.seq_id} className="flex items-start justify-between gap-2">
                 <span className="text-[var(--ls-ink)]">{ev.event_type}</span>
@@ -148,7 +148,7 @@ export function ActivityRunCard({
               </li>
             ))}
           </ul>
-        </div>
+        </details>
       ) : null}
     </div>
   )

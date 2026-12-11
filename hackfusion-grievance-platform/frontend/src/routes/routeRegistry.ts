@@ -27,6 +27,7 @@ export type OfficerAnalyticsTabKey =
   | 'performance'
   | 'scorecards'
   | 'trends'
+  | 'workload'
   | 'pivot'
   | 'map'
 
@@ -395,6 +396,8 @@ export function mapOfficerAnalyticsTab(tabParam: string | null | undefined): Off
       return 'scorecards'
     case 'trends':
       return 'trends'
+    case 'workload':
+      return 'workload'
     case 'explore':
     case 'pivot':
       return 'pivot'

@@ -1,4 +1,5 @@
-import React, { useCallback, useEffect, useState } from 'react'
+import React, { useCallback, useContext, useEffect, useState } from 'react'
+import { StaffScopeContext } from '../../../services/staffScopeContext'
 import {
   coordinateSupervisorTask,
   executeDepartmentWorkItem,
@@ -184,6 +185,9 @@ export const SupervisorWorkAndDelegationSection: React.FC<
     onRefresh,
   )
 
+  const staffScope = useContext(StaffScopeContext)
+  const authorizedDepts = staffScope?.permittedDepartments ?? []
+
   const [grievanceRef, setGrievanceRef] = useState('')
   const [objective, setObjective] = useState('')
   const [targetDeptCode, setTargetDeptCode] = useState('')
@@ -284,14 +288,33 @@ export const SupervisorWorkAndDelegationSection: React.FC<
           </label>
           <label className="md:col-span-3 text-xs">
             <span className="font-medium text-[var(--ls-ink)]">Target Department (Optional)</span>
-            <input
-              type="text"
-              aria-label="Target Department Code"
-              value={targetDeptCode}
-              onChange={(e) => setTargetDeptCode(e.target.value)}
-              placeholder="e.g. DEPT-WATER"
-              className="mt-1 w-full rounded-md border border-[var(--ls-border)] bg-white px-3 py-1.5 text-xs text-[var(--ls-ink)]"
-            />
+            {authorizedDepts.length > 0 ? (
+              <select
+                aria-label="Target Department Code"
+                value={targetDeptCode}
+                onChange={(e) => setTargetDeptCode(e.target.value)}
+                className="mt-1 w-full rounded-md border border-[var(--ls-border)] bg-white px-3 py-1.5 text-xs text-[var(--ls-ink)]"
+              >
+                <option value="">Auto-resolve from case / scope</option>
+                {authorizedDepts.map((dept) => (
+                  <option
+                    key={`${dept.department_id}:${dept.jurisdiction_id ?? 'all'}`}
+                    value={dept.department_code}
+                  >
+                    {dept.department_name} ({dept.department_code})
+                  </option>
+                ))}
+              </select>
+            ) : (
+              <input
+                type="text"
+                aria-label="Target Department Code"
+                value={targetDeptCode}
+                onChange={(e) => setTargetDeptCode(e.target.value)}
+                placeholder="e.g. DEPT-WATER"
+                className="mt-1 w-full rounded-md border border-[var(--ls-border)] bg-white px-3 py-1.5 text-xs text-[var(--ls-ink)]"
+              />
+            )}
           </label>
           <label className="md:col-span-4 text-xs">
             <span className="font-medium text-[var(--ls-ink)]">Coordination Objective</span>
