@@ -7,6 +7,7 @@ import { EmergencyCallButton } from './EmergencyCallButton'
 import { LanguageSelector } from './LanguageSelector'
 import { LokSunoLogo } from './LokSunoLogo'
 import { NandedSkylineArtwork } from './NandedSkylineArtwork'
+import { useFocusTrap } from './ui/useFocusTrap'
 
 export interface WorkspaceNavItem {
   id: string
@@ -41,6 +42,7 @@ export interface WorkspaceShellProps {
   helpLabel?: string
   mainRef?: React.RefObject<HTMLElement | null>
   bannerContent?: React.ReactNode
+  fluid?: boolean
   children: React.ReactNode
 }
 
@@ -74,6 +76,7 @@ export const WorkspaceShell: React.FC<WorkspaceShellProps> = ({
   helpLabel = 'Help & Support',
   mainRef,
   bannerContent,
+  fluid = false,
   children,
 }) => {
   const { t } = useLocale()
@@ -89,6 +92,16 @@ export const WorkspaceShell: React.FC<WorkspaceShellProps> = ({
   const [userMenuOpen, setUserMenuOpen] = useState(false)
   const [avatarUrl, setAvatarUrl] = useState<string | null>(() => getStoredAvatar())
   const userMenuRef = useRef<HTMLDivElement | null>(null)
+  const mobileDrawerRef = useRef<HTMLElement | null>(null)
+  const mobileCloseBtnRef = useRef<HTMLButtonElement | null>(null)
+
+  useFocusTrap({
+    open: mobileMenuOpen,
+    containerRef: mobileDrawerRef,
+    onEscape: () => setMobileMenuOpen(false),
+    initialFocusRef: mobileCloseBtnRef,
+    returnFocusOnClose: true,
+  })
 
   useEffect(() => {
     return subscribeAvatarUpdates(setAvatarUrl)
@@ -135,25 +148,23 @@ export const WorkspaceShell: React.FC<WorkspaceShellProps> = ({
   }, [userMenuOpen])
 
   const renderSidebarItem = (item: WorkspaceNavItem, closeDrawer = false, collapsed = false) => {
-    const baseCls = `group relative flex w-full items-center rounded-md text-left text-sm font-medium transition-all duration-150 ${
+    const baseCls = `group relative flex w-full items-center rounded-[var(--ls-radius-control)] text-left text-sm transition-colors duration-[var(--ls-duration-hover)] ease-[var(--ls-ease-standard)] ${
       collapsed
-        ? 'justify-center px-0 py-2.5 border-l-4'
-        : 'justify-between gap-2.5 px-3 py-2 border-l-4'
+        ? 'justify-center px-0 py-2 border-l-[3px]'
+        : 'justify-between gap-2.5 px-3 py-2 border-l-[3px]'
     } ${
       item.active
-        ? 'border-[#fca311] bg-[var(--ls-brand-800)] text-white shadow-xs'
-        : `border-transparent text-[var(--ls-ink)] hover:bg-[#14213d]/10 hover:text-[var(--ls-brand-800)] ${
-            collapsed ? '' : 'hover:translate-x-0.5'
-          }`
+        ? 'border-[var(--ls-brand)] bg-[var(--ls-selected)] font-semibold text-[var(--ls-ink)]'
+        : 'border-transparent font-medium text-[var(--ls-ink-secondary)] hover:bg-[var(--ls-hover)] hover:text-[var(--ls-ink)]'
     }`
     const content = (
       <>
         <span className={`flex min-w-0 items-center ${collapsed ? 'justify-center' : 'gap-2.5'}`}>
           {item.icon ? (
             <span
-              className={`flex shrink-0 items-center justify-center opacity-90 transition-transform duration-150 group-hover:scale-110 ${
-                collapsed ? '[&>svg]:h-[22px] [&>svg]:w-[22px]' : '[&>svg]:h-5 [&>svg]:w-5'
-              }`}
+              className={`flex shrink-0 items-center justify-center ${
+                item.active ? 'text-[var(--ls-brand)]' : 'text-[var(--ls-muted)] group-hover:text-[var(--ls-ink)]'
+              } ${collapsed ? '[&>svg]:h-5 [&>svg]:w-5' : '[&>svg]:h-[18px] [&>svg]:w-[18px]'}`}
             >
               {item.icon}
             </span>
@@ -162,8 +173,10 @@ export const WorkspaceShell: React.FC<WorkspaceShellProps> = ({
         </span>
         {!collapsed && item.badge !== undefined && (
           <span
-            className={`ml-2 rounded-full px-2 py-0.5 text-xs tabular-nums ${
-              item.active ? 'bg-white/20 text-white' : 'bg-white text-[var(--ls-ink)] border border-[var(--ls-border)]'
+            className={`ml-2 rounded-[var(--ls-radius-full)] border px-2 py-0.5 text-xs ls-tabular ${
+              item.active
+                ? 'border-[var(--ls-state-info-border)] bg-[var(--ls-surface)] text-[var(--ls-brand)]'
+                : 'border-[var(--ls-divider)] bg-[var(--ls-surface)] text-[var(--ls-muted)]'
             }`}
           >
             {item.badge}
@@ -223,17 +236,17 @@ export const WorkspaceShell: React.FC<WorkspaceShellProps> = ({
   }
 
   return (
-    <div className="flex min-h-screen flex-col bg-[var(--ls-canvas)] text-[var(--ls-ink)] lg:h-screen lg:overflow-hidden print:h-auto print:overflow-visible">
+    <div className="flex min-h-screen flex-col bg-[var(--ls-canvas)] text-[var(--ls-ink)] lg:h-screen lg:supports-[height:100dvh]:h-dvh lg:overflow-hidden print:h-auto print:overflow-visible">
       {/* Top Masthead */}
-      <header className="sticky top-0 z-30 shrink-0 border-b-2 border-[var(--ls-border-strong)] bg-[var(--ls-surface)] lg:static">
-        <div className="flex min-h-16 items-center justify-between gap-3 px-4 py-2 sm:px-6">
+      <header className="sticky top-0 z-30 shrink-0 border-b border-[var(--ls-divider)] bg-[var(--ls-surface)] lg:static">
+        <div className="flex min-h-14 items-center justify-between gap-3 px-4 py-2 sm:px-6">
           <div className="flex items-center gap-3">
             <button
               type="button"
               onClick={() => setMobileMenuOpen((prev) => !prev)}
               aria-expanded={mobileMenuOpen}
               aria-label={menuToggleLabel}
-              className="inline-flex h-10 w-10 items-center justify-center rounded-md border border-[var(--ls-border)] text-[var(--ls-ink)] hover:bg-[var(--ls-brand-50)] lg:hidden"
+              className="inline-flex h-10 w-10 items-center justify-center rounded-[var(--ls-radius-control)] border border-[var(--ls-divider)] bg-[var(--ls-surface)] text-[var(--ls-ink)] transition-colors duration-[var(--ls-duration-hover)] hover:bg-[var(--ls-hover)] lg:hidden"
             >
               <svg viewBox="0 0 24 24" className="h-5 w-5" fill="none" stroke="currentColor" strokeWidth={2}>
                 <path strokeLinecap="round" strokeLinejoin="round" d="M4 6h16M4 12h16M4 18h16" />
@@ -267,9 +280,9 @@ export const WorkspaceShell: React.FC<WorkspaceShellProps> = ({
                   aria-haspopup="menu"
                   aria-expanded={userMenuOpen}
                   aria-label={t('common.userMenuAria')}
-                  className="inline-flex h-9 items-center gap-2 rounded-md border border-[var(--ls-border)] bg-white px-2.5 text-sm font-medium text-[var(--ls-ink)] shadow-2xs transition hover:border-[#fca311] hover:bg-[var(--ls-brand-50)]"
+                  className="inline-flex h-9 items-center gap-2 rounded-[var(--ls-radius-control)] border border-[var(--ls-divider)] bg-[var(--ls-surface)] px-2.5 text-sm font-medium text-[var(--ls-ink)] transition-colors duration-[var(--ls-duration-hover)] hover:bg-[var(--ls-hover)]"
                 >
-                  <span className="inline-flex h-6 w-6 shrink-0 items-center justify-center overflow-hidden rounded-full bg-[var(--ls-brand-800)] text-[11px] font-bold text-white">
+                  <span className="inline-flex h-6 w-6 shrink-0 items-center justify-center overflow-hidden rounded-full bg-[var(--ls-brand)] text-[11px] font-semibold text-[var(--ls-on-brand)]">
                     {avatarUrl ? (
                       <img src={avatarUrl} alt="" className="h-full w-full object-cover" />
                     ) : (
@@ -290,11 +303,12 @@ export const WorkspaceShell: React.FC<WorkspaceShellProps> = ({
                   <div
                     role="menu"
                     aria-label={t('common.userOptionsAria')}
-                    className="absolute right-0 mt-2 w-56 rounded-lg border border-[var(--ls-border)] bg-white py-1.5 shadow-lg z-50"
+                    style={{ boxShadow: 'var(--ls-shadow-popover)' }}
+                    className="absolute right-0 z-50 mt-2 w-56 rounded-[var(--ls-radius-panel)] border border-[var(--ls-divider)] bg-[var(--ls-surface)] py-1.5 text-[var(--ls-ink)]"
                   >
                     {userLabel && (
-                      <div className="border-b border-[var(--ls-border)] px-3.5 py-2">
-                        <p className="text-[11px] font-semibold uppercase tracking-wider text-[var(--ls-muted)]">
+                      <div className="border-b border-[var(--ls-divider)] px-3.5 py-2">
+                        <p className="text-[11px] font-medium text-[var(--ls-muted)]">
                           Signed in as
                         </p>
                         <p className="truncate text-xs font-semibold text-[var(--ls-ink)]">
@@ -310,7 +324,7 @@ export const WorkspaceShell: React.FC<WorkspaceShellProps> = ({
                           href={item.href}
                           role="menuitem"
                           onClick={() => setUserMenuOpen(false)}
-                          className="flex items-center gap-2.5 px-3.5 py-2 text-sm text-[var(--ls-ink)] hover:bg-[var(--ls-brand-100)] hover:text-[var(--ls-brand-800)]"
+                          className="flex items-center gap-2.5 px-3.5 py-2 text-sm text-[var(--ls-ink)] hover:bg-[var(--ls-hover)]"
                         >
                           {item.icon ? <span className="shrink-0">{item.icon}</span> : null}
                           <span>{item.label}</span>
@@ -324,7 +338,7 @@ export const WorkspaceShell: React.FC<WorkspaceShellProps> = ({
                             setUserMenuOpen(false)
                             item.onClick?.()
                           }}
-                          className="flex w-full items-center gap-2.5 px-3.5 py-2 text-left text-sm text-[var(--ls-ink)] hover:bg-[var(--ls-brand-100)] hover:text-[var(--ls-brand-800)]"
+                          className="flex w-full items-center gap-2.5 px-3.5 py-2 text-left text-sm text-[var(--ls-ink)] hover:bg-[var(--ls-hover)]"
                         >
                           {item.icon ? <span className="shrink-0">{item.icon}</span> : null}
                           <span>{item.label}</span>
@@ -360,23 +374,23 @@ export const WorkspaceShell: React.FC<WorkspaceShellProps> = ({
         </div>
       </header>
 
-      <div className="flex min-h-[calc(100vh-4.1rem)] flex-1 lg:min-h-0">
-        {/* Desktop Sidebar (Collapsible 248px <-> 72px, Public Ledger Paper Rail) */}
+      <div className="flex min-h-[calc(100vh-3.6rem)] flex-1 lg:min-h-0">
+        {/* Desktop Sidebar (Collapsible 240px <-> 60px, Linear Neutral Rail) */}
         <aside
           aria-label={workspaceLabel}
-          className={`hidden shrink-0 flex-col justify-between border-r border-[var(--ls-border)] bg-[var(--ls-surface-paper)] py-5 text-[var(--ls-ink)] transition-all duration-200 lg:flex lg:h-full lg:overflow-hidden ${
-            sidebarCollapsed ? 'w-[72px] px-2' : 'w-62 px-3'
+          className={`hidden shrink-0 flex-col justify-between border-r border-[var(--ls-divider)] bg-[var(--ls-surface-subtle)] py-4 text-[var(--ls-ink)] transition-[width] duration-[var(--ls-duration-sidebar)] ease-[var(--ls-ease-standard)] lg:flex lg:h-full lg:overflow-hidden ${
+            sidebarCollapsed ? 'w-[60px] px-1.5' : 'w-60 px-3'
           }`}
         >
-          <div className="flex min-h-0 flex-1 flex-col gap-4">
+          <div className="flex min-h-0 flex-1 flex-col gap-3">
             <div
-              className={`flex shrink-0 items-start border-b border-[var(--ls-border)] pb-2.5 ${
-                sidebarCollapsed ? 'justify-center px-1' : 'justify-between gap-2 px-3'
+              className={`flex shrink-0 items-start border-b border-[var(--ls-divider)] pb-2.5 ${
+                sidebarCollapsed ? 'justify-center px-1' : 'justify-between gap-2 px-2'
               }`}
             >
               {!sidebarCollapsed && (
                 <div className="min-w-0">
-                  <p className="truncate text-[11px] font-bold uppercase tracking-widest text-[var(--ls-ink)]">
+                  <p className="truncate text-xs font-semibold text-[var(--ls-ink)]">
                     {workspaceLabel}
                   </p>
                   <p className="mt-0.5 truncate text-[11px] text-[var(--ls-muted)]">
@@ -390,7 +404,7 @@ export const WorkspaceShell: React.FC<WorkspaceShellProps> = ({
                 aria-label={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
                 aria-expanded={!sidebarCollapsed}
                 title={sidebarCollapsed ? 'Open sidebar' : 'Close sidebar'}
-                className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-[var(--ls-border)] bg-white text-[var(--ls-ink)] shadow-2xs transition-all duration-150 hover:bg-[#14213d] hover:text-white"
+                className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-[var(--ls-radius-control)] border border-[var(--ls-divider)] bg-[var(--ls-surface)] text-[var(--ls-ink-secondary)] transition-colors duration-[var(--ls-duration-hover)] hover:bg-[var(--ls-hover)] hover:text-[var(--ls-ink)]"
               >
                 <svg
                   viewBox="0 0 24 24"
@@ -418,22 +432,22 @@ export const WorkspaceShell: React.FC<WorkspaceShellProps> = ({
             </div>
           </div>
 
-          <div className="shrink-0 space-y-1.5 border-t border-[var(--ls-border)] pt-4">
+          <div className="shrink-0 space-y-1 border-t border-[var(--ls-divider)] pt-3">
             <a
               href={helpHref}
               title={sidebarCollapsed ? helpLabel : undefined}
-              className={`group flex w-full items-center rounded-md border-l-4 border-transparent text-sm font-medium text-[var(--ls-ink)] transition-all duration-150 hover:bg-[#14213d]/10 hover:text-[var(--ls-brand-800)] ${
-                sidebarCollapsed ? 'justify-center px-0 py-2.5' : 'gap-2.5 px-3 py-2 hover:translate-x-0.5'
+              className={`group flex w-full items-center rounded-[var(--ls-radius-control)] border-l-[3px] border-transparent text-sm font-medium text-[var(--ls-ink-secondary)] transition-colors duration-[var(--ls-duration-hover)] hover:bg-[var(--ls-hover)] hover:text-[var(--ls-ink)] ${
+                sidebarCollapsed ? 'justify-center px-0 py-2' : 'gap-2.5 px-3 py-2'
               }`}
             >
               <svg
                 viewBox="0 0 24 24"
-                className={`shrink-0 transition-transform duration-150 group-hover:scale-110 ${
-                  sidebarCollapsed ? 'h-[22px] w-[22px]' : 'h-5 w-5'
+                className={`shrink-0 text-[var(--ls-muted)] group-hover:text-[var(--ls-ink)] ${
+                  sidebarCollapsed ? 'h-5 w-5' : 'h-[18px] w-[18px]'
                 }`}
                 fill="none"
                 stroke="currentColor"
-                strokeWidth={1.75}
+                strokeWidth={1.5}
                 strokeLinecap="round"
                 strokeLinejoin="round"
                 aria-hidden="true"
@@ -449,41 +463,45 @@ export const WorkspaceShell: React.FC<WorkspaceShellProps> = ({
 
         {/* Tablet / Mobile Slide-over Drawer */}
         {mobileMenuOpen && (
-          <div className="fixed inset-0 z-40 flex lg:hidden" role="dialog" aria-modal="true">
+          <div className="fixed inset-0 z-40 flex lg:hidden" role="dialog" aria-modal="true" aria-label={workspaceLabel}>
             <div
-              className="fixed inset-0 bg-black/40"
+              className="fixed inset-0 bg-black/45"
               onClick={() => setMobileMenuOpen(false)}
               aria-hidden="true"
             />
-            <aside className="relative z-50 flex w-64 max-w-[82vw] flex-col justify-between border-r border-[var(--ls-border)] bg-[var(--ls-surface-paper)] px-3 py-5 text-[var(--ls-ink)] shadow-xl">
+            <aside
+              ref={mobileDrawerRef}
+              className="relative z-50 flex w-64 max-w-[82vw] flex-col justify-between border-r border-[var(--ls-divider)] bg-[var(--ls-surface-subtle)] px-3 py-5 text-[var(--ls-ink)] shadow-xl"
+            >
               <div className="space-y-4 overflow-y-auto">
-                <div className="flex items-center justify-between border-b border-[var(--ls-border)] px-2 pb-3">
+                <div className="flex items-center justify-between border-b border-[var(--ls-divider)] px-2 pb-3">
                   <LokSunoLogo compact />
                   <button
+                    ref={mobileCloseBtnRef}
                     type="button"
                     onClick={() => setMobileMenuOpen(false)}
-                    className="rounded-md border border-[var(--ls-border)] bg-white px-2.5 py-1 text-xs font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-brand-50)]"
+                    className="rounded-[var(--ls-radius-control)] border border-[var(--ls-border-strong)] bg-[var(--ls-surface)] px-2.5 py-1 text-xs font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-hover)]"
                   >
                     {'Close'}
                   </button>
                 </div>
-                <p className="px-3 text-[11px] font-bold uppercase tracking-widest text-[var(--ls-muted)]">
+                <p className="px-3 text-xs font-semibold text-[var(--ls-muted)]">
                   {workspaceLabel}
                 </p>
                 <nav className="space-y-1">
                   {navItems.map((item) => renderSidebarItem(item, true))}
                 </nav>
                 {extraNavItems.length > 0 && (
-                  <div className="space-y-1 border-t border-[var(--ls-border)] pt-3">
+                  <div className="space-y-1 border-t border-[var(--ls-divider)] pt-3">
                     {extraNavItems.map((item) => renderSidebarItem(item, true))}
                   </div>
                 )}
               </div>
-              <div className="space-y-2 border-t border-[var(--ls-border)] pt-4">
+              <div className="space-y-2 border-t border-[var(--ls-divider)] pt-4">
                 {showEmergencyCall && <EmergencyCallButton size="sm" fullWidth />}
                 <a
                   href={helpHref}
-                  className="flex w-full items-center rounded-md px-3 py-2 text-sm font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-brand-100)]"
+                  className="flex w-full items-center rounded-[var(--ls-radius-control)] px-3 py-2 text-sm font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-hover)]"
                 >
                   {helpLabel}
                 </a>
@@ -494,7 +512,7 @@ export const WorkspaceShell: React.FC<WorkspaceShellProps> = ({
                       setMobileMenuOpen(false)
                       onSignOut()
                     }}
-                    className="flex w-full items-center justify-center rounded-md bg-[var(--ls-brand-800)] px-3 py-2 text-sm font-semibold text-white hover:bg-[var(--ls-brand-700)]"
+                    className="flex w-full items-center justify-center rounded-[var(--ls-radius-control)] bg-[var(--ls-brand)] px-3 py-2 text-sm font-medium text-[var(--ls-on-brand)] hover:bg-[var(--ls-brand-hover)]"
                   >
                     {signOutLabel}
                   </button>
@@ -509,21 +527,21 @@ export const WorkspaceShell: React.FC<WorkspaceShellProps> = ({
           ref={mainRef}
           id="main-content"
           tabIndex={-1}
-          className="ls-workspace-pattern-bg min-w-0 flex-1 px-4 py-6 pb-24 focus:outline-none sm:px-6 lg:min-h-0 lg:overflow-y-auto lg:px-8 lg:pb-10 print:overflow-visible"
+          className="ls-workspace-pattern-bg min-w-0 flex-1 px-4 py-5 pb-24 focus:outline-none sm:px-6 lg:min-h-0 lg:overflow-y-auto lg:px-8 lg:pb-10 print:overflow-visible"
         >
-          <div className="mx-auto max-w-[1360px] space-y-6">
+          <div className={`${fluid ? 'w-full' : 'mx-auto max-w-[1360px]'} min-w-0 space-y-5`}>
             {bannerContent}
 
             {(breadcrumb || title || headerAction) && (
-              <div className="flex flex-wrap items-start justify-between gap-4 rounded-xl border border-[var(--ls-border)] bg-white/95 px-5 py-4 shadow-xs backdrop-blur-sm">
+              <div className="flex flex-wrap items-start justify-between gap-4 border-b border-[var(--ls-divider)] pb-4">
                 <div className="min-w-0">
                   {breadcrumb && (
-                    <p className="text-[11px] font-bold uppercase tracking-wider text-[var(--ls-brand-800)]">
+                    <p className="text-xs font-medium text-[var(--ls-brand)]">
                       {breadcrumb}
                     </p>
                   )}
                   {title && (
-                    <h1 className="ls-serif mt-0.5 text-2xl font-bold tracking-tight text-[var(--ls-ink)] sm:text-[30px]">
+                    <h1 className="mt-0.5 text-xl font-semibold tracking-tight text-[var(--ls-ink)] sm:text-2xl">
                       {title}
                     </h1>
                   )}

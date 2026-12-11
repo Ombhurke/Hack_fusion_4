@@ -7,6 +7,28 @@ export interface StateCardAction {
   variant?: 'primary' | 'secondary'
 }
 
+const PRIMARY_ACTION_CLS =
+  'inline-flex min-h-9 items-center justify-center rounded-[var(--ls-radius-control)] bg-[var(--ls-brand)] px-4 py-2 text-sm font-medium text-[var(--ls-on-brand)] transition-colors duration-[var(--ls-duration-hover)] hover:bg-[var(--ls-brand-hover)]'
+
+const SECONDARY_ACTION_CLS =
+  'inline-flex min-h-9 items-center justify-center rounded-[var(--ls-radius-control)] border border-[var(--ls-border-strong)] bg-[var(--ls-surface)] px-4 py-2 text-sm font-medium text-[var(--ls-ink)] transition-colors duration-[var(--ls-duration-hover)] hover:bg-[var(--ls-hover)]'
+
+const renderAction = (action: StateCardAction, isPrimary: boolean) => {
+  const cls = isPrimary ? PRIMARY_ACTION_CLS : SECONDARY_ACTION_CLS
+  if (action.href) {
+    return (
+      <a href={action.href} className={cls}>
+        {action.label}
+      </a>
+    )
+  }
+  return (
+    <button type="button" onClick={action.onClick} className={cls}>
+      {action.label}
+    </button>
+  )
+}
+
 export const LoadingStateCard: React.FC<{
   title?: string
   description?: string
@@ -18,13 +40,15 @@ export const LoadingStateCard: React.FC<{
     role="status"
     aria-live="polite"
     aria-label={title}
-    className="rounded-xl border border-[#e5e5e5] bg-white p-6 shadow-xs sm:p-8 space-y-4 animate-pulse"
+    className="space-y-4 rounded-[var(--ls-radius-panel)] border border-[var(--ls-divider)] bg-[var(--ls-surface)] p-6 sm:p-8"
   >
-    <div className="h-4 w-40 rounded bg-[#e5e5e5]" />
-    <div className="space-y-2.5">
-      <div className="h-3.5 w-full rounded bg-[#e5e5e5]" />
-      <div className="h-3.5 w-5/6 rounded bg-[#e5e5e5]" />
-      <div className="h-3.5 w-2/3 rounded bg-[#14213d]/15" />
+    <div className="motion-safe:animate-pulse space-y-3">
+      <div className="h-4 w-40 rounded bg-[var(--ls-hover)]" />
+      <div className="space-y-2.5">
+        <div className="h-3.5 w-full rounded bg-[var(--ls-hover)]" />
+        <div className="h-3.5 w-5/6 rounded bg-[var(--ls-hover)]" />
+        <div className="h-3.5 w-2/3 rounded bg-[var(--ls-selected)]" />
+      </div>
     </div>
     <span className="sr-only">{title}</span>
     <span className="sr-only">{description}</span>
@@ -37,45 +61,48 @@ export const EmptyStateCard: React.FC<{
   primaryAction?: StateCardAction
   secondaryAction?: StateCardAction
 }> = ({ title, description, primaryAction, secondaryAction }) => (
-  <div className="rounded-xl border border-dashed border-[var(--ls-border)] bg-[var(--ls-surface)] p-8 text-center shadow-xs">
+  <div className="rounded-[var(--ls-radius-panel)] border border-dashed border-[var(--ls-border-strong)] bg-[var(--ls-surface)] p-8 text-center">
     <h2 className="text-base font-semibold text-[var(--ls-ink)]">{title}</h2>
-    <p className="mx-auto mt-1.5 max-w-md text-sm text-[var(--ls-muted)]">{description}</p>
+    <p className="mx-auto mt-1.5 max-w-md text-sm leading-relaxed text-[var(--ls-muted)]">
+      {description}
+    </p>
     {(primaryAction || secondaryAction) && (
       <div className="mt-5 flex flex-wrap justify-center gap-2.5">
-        {primaryAction &&
-          (primaryAction.href ? (
-            <a
-              href={primaryAction.href}
-              className="rounded-lg bg-[var(--ls-brand-800)] px-4 py-2 text-sm font-semibold text-white hover:bg-[var(--ls-brand-700)]"
-            >
-              {primaryAction.label}
-            </a>
-          ) : (
-            <button
-              type="button"
-              onClick={primaryAction.onClick}
-              className="rounded-lg bg-[var(--ls-brand-800)] px-4 py-2 text-sm font-semibold text-white hover:bg-[var(--ls-brand-700)]"
-            >
-              {primaryAction.label}
-            </button>
-          ))}
-        {secondaryAction &&
-          (secondaryAction.href ? (
-            <a
-              href={secondaryAction.href}
-              className="rounded-lg border border-[var(--ls-border)] bg-white px-4 py-2 text-sm font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-brand-50)]"
-            >
-              {secondaryAction.label}
-            </a>
-          ) : (
-            <button
-              type="button"
-              onClick={secondaryAction.onClick}
-              className="rounded-lg border border-[var(--ls-border)] bg-white px-4 py-2 text-sm font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-brand-50)]"
-            >
-              {secondaryAction.label}
-            </button>
-          ))}
+        {primaryAction ? renderAction(primaryAction, true) : null}
+        {secondaryAction ? renderAction(secondaryAction, false) : null}
+      </div>
+    )}
+  </div>
+)
+
+export const UnavailableStateCard: React.FC<{
+  title: string
+  description: string
+  badgeLabel?: string
+  primaryAction?: StateCardAction
+  secondaryAction?: StateCardAction
+}> = ({
+  title,
+  description,
+  badgeLabel = 'Unavailable',
+  primaryAction,
+  secondaryAction,
+}) => (
+  <div
+    role="status"
+    className="rounded-[var(--ls-radius-panel)] border border-[var(--ls-divider)] bg-[var(--ls-surface-subtle)] p-6 text-center sm:p-8"
+  >
+    <span className="inline-flex rounded-[var(--ls-radius-full)] border border-[var(--ls-state-neutral-border)] bg-[var(--ls-state-neutral-bg)] px-2.5 py-0.5 text-xs font-medium text-[var(--ls-state-neutral-fg)]">
+      {badgeLabel}
+    </span>
+    <h2 className="mt-3 text-base font-semibold text-[var(--ls-ink)]">{title}</h2>
+    <p className="mx-auto mt-1.5 max-w-md text-sm leading-relaxed text-[var(--ls-muted)]">
+      {description}
+    </p>
+    {(primaryAction || secondaryAction) && (
+      <div className="mt-5 flex flex-wrap justify-center gap-2.5">
+        {primaryAction ? renderAction(primaryAction, true) : null}
+        {secondaryAction ? renderAction(secondaryAction, false) : null}
       </div>
     )}
   </div>
@@ -122,74 +149,49 @@ export const ErrorStateCard: React.FC<{
   secondaryAction?: StateCardAction
 }> = ({ code, title, description, primaryAction, secondaryAction }) => {
   const defaults = ERROR_DEFAULTS[code]
+  const codeBadge = code === 'offline' ? 'Offline' : `HTTP ${code}`
   return (
     <div
       role="alert"
-      className="mx-auto max-w-lg rounded-xl border border-red-200 bg-[var(--ls-surface)] p-6 text-center shadow-xs sm:p-8"
+      className="mx-auto max-w-lg rounded-[var(--ls-radius-panel)] border border-[var(--ls-state-danger-border)] bg-[var(--ls-surface)] p-6 text-center sm:p-8"
     >
-      <span className="inline-flex rounded-full bg-red-50 px-2.5 py-0.5 text-xs font-semibold text-[var(--ls-danger)]">
-        {code === 'offline' ? 'Offline' : `HTTP ${code}`}
+      <span className="inline-flex rounded-[var(--ls-radius-full)] border border-[var(--ls-state-danger-border)] bg-[var(--ls-state-danger-bg)] px-2.5 py-0.5 text-xs font-medium text-[var(--ls-state-danger-fg)] ls-tabular">
+        {codeBadge}
       </span>
-      <h1 className="mt-3 text-lg font-bold text-[var(--ls-ink)]">{title ?? defaults.title}</h1>
-      <p className="mt-1.5 text-sm text-[var(--ls-muted)]">{description ?? defaults.description}</p>
+      <h1 className="mt-3 text-lg font-semibold text-[var(--ls-ink)]">
+        {title ?? defaults.title}
+      </h1>
+      <p className="mt-1.5 text-sm leading-relaxed text-[var(--ls-muted)]">
+        {description ?? defaults.description}
+      </p>
       {(primaryAction || secondaryAction) && (
         <div className="mt-5 flex flex-wrap justify-center gap-2.5">
-          {primaryAction &&
-            (primaryAction.href ? (
-              <a
-                href={primaryAction.href}
-                className="rounded-lg bg-[var(--ls-brand-800)] px-4 py-2 text-sm font-semibold text-white hover:bg-[var(--ls-brand-700)]"
-              >
-                {primaryAction.label}
-              </a>
-            ) : (
-              <button
-                type="button"
-                onClick={primaryAction.onClick}
-                className="rounded-lg bg-[var(--ls-brand-800)] px-4 py-2 text-sm font-semibold text-white hover:bg-[var(--ls-brand-700)]"
-              >
-                {primaryAction.label}
-              </button>
-            ))}
-          {secondaryAction &&
-            (secondaryAction.href ? (
-              <a
-                href={secondaryAction.href}
-                className="rounded-lg border border-[var(--ls-border)] bg-white px-4 py-2 text-sm font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-brand-50)]"
-              >
-                {secondaryAction.label}
-              </a>
-            ) : (
-              <button
-                type="button"
-                onClick={secondaryAction.onClick}
-                className="rounded-lg border border-[var(--ls-border)] bg-white px-4 py-2 text-sm font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-brand-50)]"
-              >
-                {secondaryAction.label}
-              </button>
-            ))}
+          {primaryAction ? renderAction(primaryAction, true) : null}
+          {secondaryAction ? renderAction(secondaryAction, false) : null}
         </div>
       )}
     </div>
   )
 }
 
+const SUPPORT_CARD_TITLE = 'Human Support & Callback'
+const SUPPORT_CARD_BODY =
+  'Live human-support agent queuing is not yet connected in this environment. You can submit your grievance directly using the standard guided form, or call 112 for emergencies.'
+const SUPPORT_CARD_CTA = 'Open Standard Grievance Form'
+
 export const HumanSupportQueueCard: React.FC<{
   onUseStandardForm?: () => void
 }> = ({ onUseStandardForm }) => (
-  <div className="rounded-xl border border-[var(--ls-border)] bg-[var(--ls-brand-50)] p-5 text-sm text-[var(--ls-ink)]">
-    <p className="font-semibold text-[var(--ls-brand-900)]">Human Support &amp; Callback</p>
-    <p className="mt-1 text-xs text-[var(--ls-muted)]">
-      Live human-support agent queuing is not yet connected in this environment. You can submit your
-      grievance directly using the standard guided form, or call 112 for emergencies.
-    </p>
+  <div className="rounded-[var(--ls-radius-panel)] border border-[var(--ls-divider)] bg-[var(--ls-surface-subtle)] p-5 text-sm text-[var(--ls-ink)]">
+    <p className="font-semibold text-[var(--ls-ink)]">{SUPPORT_CARD_TITLE}</p>
+    <p className="mt-1 text-xs leading-relaxed text-[var(--ls-muted)]">{SUPPORT_CARD_BODY}</p>
     {onUseStandardForm && (
       <button
         type="button"
         onClick={onUseStandardForm}
-        className="mt-3 rounded-lg bg-[var(--ls-brand-800)] px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-[var(--ls-brand-700)]"
+        className="mt-3 inline-flex min-h-8 items-center rounded-[var(--ls-radius-control)] bg-[var(--ls-brand)] px-3.5 py-1.5 text-xs font-medium text-[var(--ls-on-brand)] transition-colors duration-[var(--ls-duration-hover)] hover:bg-[var(--ls-brand-hover)]"
       >
-        Open Standard Grievance Form
+        {SUPPORT_CARD_CTA}
       </button>
     )}
   </div>

@@ -14,11 +14,11 @@ export const LokSunoLogo: React.FC<LokSunoLogoProps> = ({
   showDivider = true,
 }) => {
   return (
-    <div className="inline-flex items-center gap-3">
+    <div className="inline-flex min-w-0 items-center gap-3">
       <span
         translate="no"
-        className={`notranslate ls-serif block text-2xl font-bold leading-none tracking-tight sm:text-[26px] ${
-          inverted ? 'text-white' : 'text-[var(--ls-brand-800)]'
+        className={`notranslate ls-serif block shrink-0 text-xl font-semibold leading-none tracking-tight sm:text-2xl ${
+          inverted ? 'text-white' : 'text-[var(--ls-brand)]'
         }`}
       >
         LokSuno
@@ -28,13 +28,13 @@ export const LokSunoLogo: React.FC<LokSunoLogoProps> = ({
           className={`min-w-0 ${
             showDivider
               ? `border-l pl-3 ${
-                  inverted ? 'border-white/30' : 'border-[var(--ls-border)]'
+                  inverted ? 'border-white/30' : 'border-[var(--ls-divider)]'
                 }`
               : ''
           }`}
         >
           <span
-            className={`block truncate text-xs font-semibold leading-tight ${
+            className={`block truncate text-xs font-medium leading-tight ${
               inverted ? 'text-white' : 'text-[var(--ls-ink)]'
             }`}
           >

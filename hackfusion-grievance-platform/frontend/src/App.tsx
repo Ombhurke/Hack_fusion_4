@@ -1,7 +1,9 @@
 import { Component, type ErrorInfo, type ReactNode, Suspense, lazy, useEffect, useState } from 'react'
+import { AccessibilityProvider } from './accessibility/AccessibilityContext'
 import { OfficerRouteGuard } from './features/officer-portal/OfficerRouteGuard'
 import { getOfficerNavItems } from './features/officer-portal/officerNav'
 import { navigateSpa, resumePendingTour, startApprovedTour } from './features/ai-support/tourEngine'
+import { ThemeProvider } from './theme/ThemeContext'
 
 const OfficerEscalationsReviewPage = lazy(() =>
   import('./features/officer-portal/OfficerEscalationsReviewPage').then((m) => ({
@@ -144,16 +146,16 @@ const RouteLoadingFallback = () => {
       aria-label="Loading page"
       className="min-h-screen bg-[var(--ls-canvas)] text-[var(--ls-ink)]"
     >
-      <header className="relative z-30 border-b-2 border-[var(--ls-border-strong)] bg-[var(--ls-surface)]">
-        <div className="flex min-h-16 items-center justify-between px-4 py-2 sm:px-6">
-          <span className="ls-serif text-xl font-bold text-[var(--ls-brand-800)]">LokSuno</span>
+      <header className="relative z-30 border-b border-[var(--ls-divider)] bg-[var(--ls-surface)]">
+        <div className="flex min-h-14 items-center justify-between px-4 py-2 sm:px-6">
+          <span className="ls-serif text-xl font-semibold text-[var(--ls-brand)]">LokSuno</span>
         </div>
       </header>
-      <div className="flex min-h-[calc(100vh-4.1rem)]">
-        <aside className="hidden w-62 shrink-0 border-r border-[var(--ls-border)] bg-[var(--ls-surface-paper)] px-3 py-5 lg:block">
+      <div className="flex min-h-[calc(100vh-3.6rem)]">
+        <aside className="hidden w-60 shrink-0 border-r border-[var(--ls-divider)] bg-[var(--ls-surface-subtle)] px-3 py-4 lg:block">
           <div className="space-y-4">
-            <div className="border-b border-[var(--ls-border)] px-3 pb-2.5">
-              <p className="text-[11px] font-bold uppercase tracking-widest text-[var(--ls-ink)]">
+            <div className="border-b border-[var(--ls-divider)] px-2 pb-2.5">
+              <p className="text-xs font-semibold text-[var(--ls-ink)]">
                 {isOfficer ? 'OFFICER WORKSPACE' : 'CITIZEN WORKSPACE'}
               </p>
               <p className="mt-0.5 text-[11px] text-[var(--ls-muted)]">
@@ -165,10 +167,10 @@ const RouteLoadingFallback = () => {
                 {officerNavItems.map((item) => (
                   <div
                     key={item.id}
-                    className={`rounded-md px-3 py-2 ${
+                    className={`rounded-[var(--ls-radius-control)] border-l-[3px] px-3 py-2 ${
                       item.active
-                        ? 'border-l-4 border-[#fca311] bg-[var(--ls-brand-800)] text-white'
-                        : 'text-[var(--ls-ink)]'
+                        ? 'border-[var(--ls-brand)] bg-[var(--ls-selected)] font-semibold text-[var(--ls-ink)]'
+                        : 'border-transparent text-[var(--ls-ink-secondary)]'
                     }`}
                   >
                     {item.label}
@@ -178,25 +180,25 @@ const RouteLoadingFallback = () => {
             ) : (
               <>
                 <nav className="space-y-1 text-sm font-medium">
-                  <div className="rounded-md px-3 py-2 text-[var(--ls-ink)]">Dashboard</div>
-                  <div className="rounded-md px-3 py-2 text-[var(--ls-ink)]">New Grievance</div>
-                  <div className="rounded-md px-3 py-2 text-[var(--ls-ink)]">My Grievances</div>
+                  <div className="rounded-[var(--ls-radius-control)] px-3 py-2 text-[var(--ls-ink-secondary)]">Dashboard</div>
+                  <div className="rounded-[var(--ls-radius-control)] px-3 py-2 text-[var(--ls-ink-secondary)]">New Grievance</div>
+                  <div className="rounded-[var(--ls-radius-control)] px-3 py-2 text-[var(--ls-ink-secondary)]">My Grievances</div>
                 </nav>
-                <div className="space-y-1 border-t border-[var(--ls-border)] pt-3 text-sm font-medium">
+                <div className="space-y-1 border-t border-[var(--ls-divider)] pt-3 text-sm font-medium">
                   <div
-                    className={`rounded-md px-3 py-2 ${
+                    className={`rounded-[var(--ls-radius-control)] border-l-[3px] px-3 py-2 ${
                       isAssistant
-                        ? 'border-l-4 border-[#fca311] bg-[var(--ls-brand-800)] text-white'
-                        : 'text-[var(--ls-ink)]'
+                        ? 'border-[var(--ls-brand)] bg-[var(--ls-selected)] font-semibold text-[var(--ls-ink)]'
+                        : 'border-transparent text-[var(--ls-ink-secondary)]'
                     }`}
                   >
                     AI Assistant
                   </div>
                   <div
-                    className={`rounded-md px-3 py-2 ${
+                    className={`rounded-[var(--ls-radius-control)] border-l-[3px] px-3 py-2 ${
                       isMap
-                        ? 'border-l-4 border-[#fca311] bg-[var(--ls-brand-800)] text-white'
-                        : 'text-[var(--ls-ink)]'
+                        ? 'border-[var(--ls-brand)] bg-[var(--ls-selected)] font-semibold text-[var(--ls-ink)]'
+                        : 'border-transparent text-[var(--ls-ink-secondary)]'
                     }`}
                   >
                     Map View
@@ -206,24 +208,27 @@ const RouteLoadingFallback = () => {
             )}
           </div>
         </aside>
-        <main className="ls-workspace-pattern-bg min-w-0 flex-1 px-4 py-6 sm:px-6 lg:px-8">
-          <div className="mx-auto max-w-[1360px] space-y-6 animate-pulse">
-            <div className="h-24 rounded-xl border border-[#e5e5e5] bg-white p-6 space-y-3">
-              <div className="h-3 w-28 rounded bg-[#e5e5e5]" />
-              <div className="h-6 w-56 rounded bg-[#e5e5e5]" />
+        <main className="ls-workspace-pattern-bg min-w-0 flex-1 px-4 py-5 sm:px-6 lg:px-8">
+          <div className="motion-safe:animate-pulse mx-auto max-w-[1360px] space-y-6">
+            <div className="h-24 space-y-3 rounded-[var(--ls-radius-panel)] border border-[var(--ls-divider)] bg-[var(--ls-surface)] p-6">
+              <div className="h-3 w-28 rounded bg-[var(--ls-hover)]" />
+              <div className="h-6 w-56 rounded bg-[var(--ls-hover)]" />
             </div>
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
               {[0, 1, 2, 3].map((i) => (
-                <div key={i} className="h-28 rounded-xl border border-[#e5e5e5] bg-white p-5 space-y-3">
-                  <div className="h-3 w-24 rounded bg-[#e5e5e5]" />
-                  <div className="h-7 w-16 rounded bg-[#14213d]/15" />
+                <div
+                  key={i}
+                  className="h-28 space-y-3 rounded-[var(--ls-radius-panel)] border border-[var(--ls-divider)] bg-[var(--ls-surface)] p-5"
+                >
+                  <div className="h-3 w-24 rounded bg-[var(--ls-hover)]" />
+                  <div className="h-7 w-16 rounded bg-[var(--ls-selected)]" />
                 </div>
               ))}
             </div>
-            <div className="h-64 rounded-xl border border-[#e5e5e5] bg-white p-6 space-y-4">
-              <div className="h-5 w-48 rounded bg-[#e5e5e5]" />
-              <div className="h-4 w-full rounded bg-[#e5e5e5]" />
-              <div className="h-4 w-5/6 rounded bg-[#e5e5e5]" />
+            <div className="h-64 space-y-4 rounded-[var(--ls-radius-panel)] border border-[var(--ls-divider)] bg-[var(--ls-surface)] p-6">
+              <div className="h-5 w-48 rounded bg-[var(--ls-hover)]" />
+              <div className="h-4 w-full rounded bg-[var(--ls-hover)]" />
+              <div className="h-4 w-5/6 rounded bg-[var(--ls-hover)]" />
             </div>
           </div>
         </main>
@@ -428,23 +433,30 @@ export function App() {
     return <NotFoundPage pathname={pathname} />
   }
 
+  const isStaffSurface = pathname.startsWith('/admin') || pathname.startsWith('/officer')
+  const portalSurface = isStaffSurface ? 'staff' : 'citizen'
+
   return (
-    <AppErrorBoundary>
-      <Suspense fallback={<RouteLoadingFallback />}>{renderPage()}</Suspense>
-      {showCitizenCompanion && (
-        <Suspense fallback={null}>
-          <CitizenSupportCompanion
-            onNavigateRoute={navigateSpa}
-            onStartTour={(tourId, lang) => {
-              void startApprovedTour(tourId, lang, {
-                isAuthenticated: true,
-                onNavigate: navigateSpa,
-              })
-            }}
-          />
-        </Suspense>
-      )}
-    </AppErrorBoundary>
+    <AccessibilityProvider>
+      <ThemeProvider defaultSurface={portalSurface}>
+        <AppErrorBoundary>
+          <Suspense fallback={<RouteLoadingFallback />}>{renderPage()}</Suspense>
+          {showCitizenCompanion && (
+            <Suspense fallback={null}>
+              <CitizenSupportCompanion
+                onNavigateRoute={navigateSpa}
+                onStartTour={(tourId, lang) => {
+                  void startApprovedTour(tourId, lang, {
+                    isAuthenticated: true,
+                    onNavigate: navigateSpa,
+                  })
+                }}
+              />
+            </Suspense>
+          )}
+        </AppErrorBoundary>
+      </ThemeProvider>
+    </AccessibilityProvider>
   )
 }
 
@@ -472,28 +484,28 @@ class AppErrorBoundary extends Component<{ children: ReactNode }, BoundaryState>
   render() {
     if (this.state.hasError) {
       return (
-        <main className="flex min-h-screen items-center justify-center bg-[#f5f5f5] px-4 py-12">
+        <main className="flex min-h-screen items-center justify-center bg-[var(--ls-canvas)] px-4 py-12 text-[var(--ls-ink)]">
           <div
             role="alert"
-            className="max-w-md w-full rounded-xl border border-[#e5e5e5] bg-white p-6 space-y-4 shadow-sm"
+            className="w-full max-w-md space-y-4 rounded-[var(--ls-radius-dialog)] border border-[var(--ls-divider)] bg-[var(--ls-surface)] p-6"
           >
-            <h1 className="ls-serif text-2xl font-bold text-[#14213d]">
+            <h1 className="text-xl font-semibold text-[var(--ls-ink)]">
               Unable to load this screen
             </h1>
-            <p className="text-sm text-[#4b5563]">
+            <p className="text-sm text-[var(--ls-muted)]">
               {this.state.errorMessage}
             </p>
             <div className="flex flex-wrap gap-3 pt-1">
               <button
                 type="button"
                 onClick={() => window.location.reload()}
-                className="rounded-md bg-[#14213d] px-4 py-2 text-sm font-semibold text-white hover:bg-[#1e2f54]"
+                className="rounded-[var(--ls-radius-control)] bg-[var(--ls-brand)] px-4 py-2 text-sm font-medium text-[var(--ls-on-brand)] hover:bg-[var(--ls-brand-hover)]"
               >
                 Reload page
               </button>
               <a
                 href="/"
-                className="rounded-md border border-[#d1d5db] px-4 py-2 text-sm font-medium text-[#14213d] hover:bg-[#f9fafb]"
+                className="rounded-[var(--ls-radius-control)] border border-[var(--ls-border-strong)] px-4 py-2 text-sm font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-hover)]"
               >
                 Return Home
               </a>
@@ -508,25 +520,25 @@ class AppErrorBoundary extends Component<{ children: ReactNode }, BoundaryState>
 
 function NotFoundPage({ pathname }: { pathname: string }) {
   return (
-    <main className="flex min-h-screen items-center justify-center bg-[#f5f5f5] px-4 py-12">
-      <div className="max-w-md w-full rounded-xl border border-[#e5e5e5] bg-white p-6 space-y-4 shadow-sm text-center">
-        <p className="text-xs font-bold uppercase tracking-wider text-[#14213d]">
+    <main className="flex min-h-screen items-center justify-center bg-[var(--ls-canvas)] px-4 py-12 text-[var(--ls-ink)]">
+      <div className="w-full max-w-md space-y-4 rounded-[var(--ls-radius-dialog)] border border-[var(--ls-divider)] bg-[var(--ls-surface)] p-6 text-center">
+        <p className="text-xs font-medium text-[var(--ls-brand)]">
           404 · Route Not Found
         </p>
-        <h1 className="ls-serif text-2xl font-bold text-[#14213d]">Page not found</h1>
-        <p className="text-sm text-[#4b5563]">
-          The requested path <code className="rounded bg-[#f3f4f6] px-1.5 py-0.5 text-xs">{pathname}</code> does not exist in LokSuno.
+        <h1 className="text-xl font-semibold text-[var(--ls-ink)]">Page not found</h1>
+        <p className="text-sm text-[var(--ls-muted)]">
+          The requested path <code className="rounded bg-[var(--ls-surface-subtle)] px-1.5 py-0.5 text-xs">{pathname}</code> does not exist in LokSuno.
         </p>
         <div className="flex justify-center gap-3 pt-2">
           <a
             href="/"
-            className="rounded-md bg-[#14213d] px-4 py-2 text-sm font-semibold text-white hover:bg-[#1e2f54]"
+            className="rounded-[var(--ls-radius-control)] bg-[var(--ls-brand)] px-4 py-2 text-sm font-medium text-[var(--ls-on-brand)] hover:bg-[var(--ls-brand-hover)]"
           >
             Home
           </a>
           <a
             href="/portal"
-            className="rounded-md border border-[#d1d5db] px-4 py-2 text-sm font-medium text-[#14213d] hover:bg-[#f9fafb]"
+            className="rounded-[var(--ls-radius-control)] border border-[var(--ls-border-strong)] px-4 py-2 text-sm font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-hover)]"
           >
             Citizen Portal
           </a>

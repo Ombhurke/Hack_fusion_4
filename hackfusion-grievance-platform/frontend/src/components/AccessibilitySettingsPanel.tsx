@@ -82,10 +82,10 @@ export const AccessibilitySettingsPanel: React.FC<AccessibilitySettingsPanelProp
               <label
                 key={size}
                 htmlFor={inputId}
-                className={`inline-flex cursor-pointer items-center gap-2 rounded-md border px-3 py-1.5 text-sm font-medium transition-colors ${
+                className={`inline-flex cursor-pointer items-center gap-2 rounded-[var(--ls-radius-control)] border px-3 py-1.5 text-sm font-medium transition-colors duration-[var(--ls-duration-hover)] ${
                   checked
-                    ? 'border-[var(--ls-brand-800)] bg-[var(--ls-brand-800)] text-white'
-                    : 'border-[var(--ls-border)] bg-white text-[var(--ls-ink)] hover:bg-[var(--ls-surface-paper)]'
+                    ? 'border-[var(--ls-brand)] bg-[var(--ls-brand)] text-[var(--ls-on-brand)]'
+                    : 'border-[var(--ls-divider)] bg-[var(--ls-surface)] text-[var(--ls-ink)] hover:bg-[var(--ls-hover)]'
                 }`}
               >
                 <input
@@ -145,7 +145,7 @@ export const AccessibilitySettingsPanel: React.FC<AccessibilitySettingsPanelProp
               <label
                 key={mode}
                 htmlFor={inputId}
-                className="flex cursor-pointer items-center gap-2.5 rounded-md border border-[var(--ls-border)] bg-white px-3 py-2 text-sm text-[var(--ls-ink)] hover:bg-[var(--ls-surface-paper)]"
+                className="flex cursor-pointer items-center gap-2.5 rounded-[var(--ls-radius-control)] border border-[var(--ls-divider)] bg-[var(--ls-surface)] px-3 py-2 text-sm text-[var(--ls-ink)] transition-colors duration-[var(--ls-duration-hover)] hover:bg-[var(--ls-hover)]"
               >
                 <input
                   id={inputId}
@@ -167,7 +167,7 @@ export const AccessibilitySettingsPanel: React.FC<AccessibilitySettingsPanelProp
         <button
           type="button"
           onClick={handleReset}
-          className="rounded-md border border-[var(--ls-border)] bg-white px-3.5 py-1.5 text-xs font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-surface-paper)]"
+          className="rounded-[var(--ls-radius-control)] border border-[var(--ls-border-strong)] bg-[var(--ls-surface)] px-3.5 py-1.5 text-xs font-medium text-[var(--ls-ink)] transition-colors duration-[var(--ls-duration-hover)] hover:bg-[var(--ls-hover)]"
         >
           {t('accessibility.resetButton')}
         </button>

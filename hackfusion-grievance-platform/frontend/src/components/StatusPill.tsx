@@ -5,17 +5,31 @@ interface StatusPillProps {
   label: string
 }
 
-const STYLE_MAP: Record<string, string> = {
-  DRAFT: 'border-dashed border-stone-400 bg-[#EFECE6] text-stone-800',
-  SUBMITTED: 'border-red-300 bg-[#FDECEC] text-[#8B1E1E]',
-  TRIAGE_PENDING: 'border-amber-300 bg-[#FDF2D6] text-[#92400E]',
-  NEEDS_CLARIFICATION: 'border-amber-300 bg-[#FDF2D6] text-[#92400E]',
-  ASSIGNED: 'border-sky-300 bg-[#E5EFF9] text-[#1E40AF]',
-  IN_PROGRESS: 'border-sky-300 bg-[#E5EFF9] text-[#1E40AF]',
-  RESOLUTION_PENDING_REVIEW: 'border-amber-300 bg-[#FDF2D6] text-[#92400E]',
-  RESOLVED: 'border-emerald-300 bg-[#E6F4EA] text-[#166534]',
-  REOPENED: 'border-red-300 bg-[#FDECEC] text-[#8B1E1E]',
-  CLOSED: 'border-stone-400 bg-[#EFECE6] text-stone-800',
+type SemanticTone = 'neutral' | 'info' | 'success' | 'warning' | 'danger'
+
+const STATUS_TONE_MAP: Record<string, SemanticTone> = {
+  DRAFT: 'neutral',
+  SUBMITTED: 'info',
+  TRIAGE_PENDING: 'warning',
+  NEEDS_CLARIFICATION: 'warning',
+  ASSIGNED: 'info',
+  IN_PROGRESS: 'info',
+  RESOLUTION_PENDING_REVIEW: 'warning',
+  RESOLVED: 'success',
+  REOPENED: 'danger',
+  CLOSED: 'neutral',
+}
+
+const TONE_CLASS_MAP: Record<SemanticTone, string> = {
+  neutral:
+    'border-[var(--ls-state-neutral-border)] bg-[var(--ls-state-neutral-bg)] text-[var(--ls-state-neutral-fg)]',
+  info: 'border-[var(--ls-state-info-border)] bg-[var(--ls-state-info-bg)] text-[var(--ls-state-info-fg)]',
+  success:
+    'border-[var(--ls-state-success-border)] bg-[var(--ls-state-success-bg)] text-[var(--ls-state-success-fg)]',
+  warning:
+    'border-[var(--ls-state-warning-border)] bg-[var(--ls-state-warning-bg)] text-[var(--ls-state-warning-fg)]',
+  danger:
+    'border-[var(--ls-state-danger-border)] bg-[var(--ls-state-danger-bg)] text-[var(--ls-state-danger-fg)]',
 }
 
 /**
@@ -47,6 +61,8 @@ const StatusSymbol: React.FC<{ canonicalStatus: string }> = ({ canonicalStatus }
       )
     case 'IN_PROGRESS':
     case 'RESOLUTION_PENDING_REVIEW':
+    case 'ASSIGNED':
+    case 'SUBMITTED':
       return (
         <svg viewBox="0 0 12 12" className="h-3 w-3 shrink-0" fill="none" stroke="currentColor" strokeWidth={1.6} aria-hidden="true" focusable="false">
           <circle cx="6" cy="6" r="4.5" />
@@ -69,10 +85,13 @@ const StatusSymbol: React.FC<{ canonicalStatus: string }> = ({ canonicalStatus }
 }
 
 export const StatusPill: React.FC<StatusPillProps> = ({ canonicalStatus, label }) => {
-  const classes = STYLE_MAP[canonicalStatus] ?? 'border-stone-300 bg-[#EFECE6] text-stone-900'
+  const tone = STATUS_TONE_MAP[canonicalStatus] ?? 'neutral'
+  const draftBorder = canonicalStatus === 'DRAFT' ? 'border-dashed' : ''
   return (
     <span
-      className={`loksuno-status-pill inline-flex items-center gap-1.5 rounded border px-2 py-0.5 text-xs font-semibold ${classes}`}
+      data-status-tone={tone}
+      data-canonical-status={canonicalStatus}
+      className={`loksuno-status-pill inline-flex items-center gap-1.5 rounded-[var(--ls-radius-full)] border px-2.5 py-0.5 text-xs font-medium ${draftBorder} ${TONE_CLASS_MAP[tone]}`}
     >
       <StatusSymbol canonicalStatus={canonicalStatus} />
       <span>{label}</span>
