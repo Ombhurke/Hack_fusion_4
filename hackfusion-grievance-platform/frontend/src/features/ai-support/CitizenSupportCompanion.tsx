@@ -1,5 +1,8 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react'
-import { getCurrentAccessToken } from '../../services/authService'
+import {
+  getCurrentAccessToken,
+  getCurrentCitizenSession,
+} from '../../services/authService'
 import { fetchCategoryCatalog, fetchJurisdictionCatalog } from '../../services/loksunoApi'
 import type { CategoryMasterItem, JurisdictionItem } from '../../types/citizen'
 import {
@@ -67,6 +70,7 @@ import type {
 
 export interface CitizenSupportCompanionProps {
   authToken?: string | null
+  userId?: string | null
   initialLocale?: SupportedLocale
   onStartTour?: (tourId: string, locale: SupportedLocale) => void
   onNavigateRoute?: (route: string) => void
@@ -74,6 +78,7 @@ export interface CitizenSupportCompanionProps {
 
 export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = ({
   authToken = null,
+  userId = null,
   initialLocale = 'en',
   onNavigateRoute,
 }) => {
@@ -104,6 +109,38 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
   const [handoffError, setHandoffError] = useState<string | null>(null)
   const [guidanceState, setGuidanceState] = useState<GuidanceSessionState | null>(null)
   const [draftFlow, setDraftFlow] = useState<AgentDraftFlowState>(INITIAL_DRAFT_FLOW)
+  const [resolvedSessionUserId, setResolvedSessionUserId] = useState<string | null>(null)
+  const activeUserId = userId ?? resolvedSessionUserId
+  const prevUserIdRef = useRef<string | null>(activeUserId)
+
+  useEffect(() => {
+    if (userId) return
+    let cancelled = false
+    void getCurrentCitizenSession()
+      .then((session) => {
+        if (!cancelled) {
+          const nextUid = session?.userId ?? null
+          if (
+            prevUserIdRef.current &&
+            nextUid &&
+            prevUserIdRef.current !== nextUid
+          ) {
+            setMessages([])
+            setSessionId(null)
+            setPendingAttachments([])
+            setDraftFlow(INITIAL_DRAFT_FLOW)
+          }
+          prevUserIdRef.current = nextUid
+          setResolvedSessionUserId(nextUid)
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setResolvedSessionUserId(null)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [authToken, userId])
 
   const draftFileInputRef = useRef<HTMLInputElement | null>(null)
   const latestGpsRef = useRef<AgentGpsPayload | null>(null)
@@ -564,17 +601,23 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
       validFiles.push(file)
     }
 
-    saveCitizenDraftMemory({
-      ...(flow.jurisdictionId ? { jurisdictionId: flow.jurisdictionId } : {}),
-      ...(flow.talukaName ? { talukaName: flow.talukaName } : {}),
-      ...(flow.locality ? { locality: flow.locality } : {}),
-      ...(flow.gpsLocation?.displayAddress ? { lastAddress: flow.gpsLocation.displayAddress } : {}),
-    })
+    saveCitizenDraftMemory(
+      {
+        ...(flow.jurisdictionId ? { jurisdictionId: flow.jurisdictionId } : {}),
+        ...(flow.talukaName ? { talukaName: flow.talukaName } : {}),
+        ...(flow.locality ? { locality: flow.locality } : {}),
+        ...(flow.gpsLocation?.displayAddress
+          ? { lastAddress: flow.gpsLocation.displayAddress }
+          : {}),
+      },
+      activeUserId,
+    )
 
     const publishRes = await publishAgentPrefillDraft(
       {
         createdAt: new Date().toISOString(),
         source: 'sahayak_agent',
+        ...(activeUserId ? { userId: activeUserId } : {}),
         title: flow.title,
         description: flow.description,
         categoryName: flow.categoryName,
@@ -592,6 +635,7 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
         gpsLocation: flow.gpsLocation,
       },
       validFiles,
+      activeUserId,
     )
     const allFailed = [...rejectedFiles, ...publishRes.failedFiles]
 
@@ -665,7 +709,7 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
   }
 
   const buildClientSupportContext = (): ClientSupportContext => {
-    const memory = loadCitizenDraftMemory()
+    const memory = loadCitizenDraftMemory(activeUserId)
     const activeGps = latestGpsRef.current ?? draftFlow.gpsLocation
     return {
       saved_jurisdiction_id: memory?.jurisdictionId ?? null,
@@ -717,8 +761,10 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
         departmentHint: draft.department_name,
       })
 
+    const session = activeUserId ? null : await getCurrentCitizenSession().catch(() => null)
+    const effectiveUserId = activeUserId ?? session?.userId ?? null
     const activeGps = gpsOverride ?? latestGpsRef.current ?? draftFlow.gpsLocation
-    const memory = loadCitizenDraftMemory()
+    const memory = loadCitizenDraftMemory(effectiveUserId)
     const resolvedLocality =
       sanitizeLocalityText(draft.locality) ||
       sanitizeLocalityText(activeGps?.displayAddress) ||
@@ -782,7 +828,7 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
         const autoLocality =
           detected.addressText ||
           `${detected.gpsLocation!.latitude.toFixed(5)}, ${detected.gpsLocation!.longitude.toFixed(5)}`
-        saveCitizenDraftMemory({ locality: autoLocality })
+        saveCitizenDraftMemory({ locality: autoLocality }, activeUserId)
         latestGpsRef.current = detected.gpsLocation ?? latestGpsRef.current
         setDraftFlow((prev) => ({
           ...prev,
@@ -858,7 +904,7 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
         const autoLocality =
           detected.addressText ||
           `${detected.gpsLocation!.latitude.toFixed(5)}, ${detected.gpsLocation!.longitude.toFixed(5)}`
-        saveCitizenDraftMemory({ locality: autoLocality })
+        saveCitizenDraftMemory({ locality: autoLocality }, activeUserId)
         latestGpsRef.current = detected.gpsLocation ?? latestGpsRef.current
         setDraftFlow((prev) => ({
           ...prev,
@@ -1044,11 +1090,14 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
       return
     }
 
-    saveCitizenDraftMemory({
-      ...(nextFlow.jurisdictionId ? { jurisdictionId: nextFlow.jurisdictionId } : {}),
-      ...(nextFlow.talukaName ? { talukaName: nextFlow.talukaName } : {}),
-      ...(nextFlow.locality ? { locality: nextFlow.locality } : {}),
-    })
+    saveCitizenDraftMemory(
+      {
+        ...(nextFlow.jurisdictionId ? { jurisdictionId: nextFlow.jurisdictionId } : {}),
+        ...(nextFlow.talukaName ? { talukaName: nextFlow.talukaName } : {}),
+        ...(nextFlow.locality ? { locality: nextFlow.locality } : {}),
+      },
+      activeUserId,
+    )
 
     const updated = { ...nextFlow, step: 'asking_photo_choice' as const }
     setDraftFlow(updated)
@@ -1135,7 +1184,9 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
         fetchAiDraftPromise,
       ])
 
-      const memory = loadCitizenDraftMemory()
+      const session = activeUserId ? null : await getCurrentCitizenSession().catch(() => null)
+      const effectiveUserId = activeUserId ?? session?.userId ?? null
+      const memory = loadCitizenDraftMemory(effectiveUserId)
       const locality =
         detected.addressText?.trim() ||
         resolvedSeed?.locality?.trim() ||
@@ -1220,10 +1271,13 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
     const matched = matchJurisdictionFromText(clean, draftFlow.jurisdictions)
     const jurisdictionId = matched?.id ?? ''
     const talukaName = matched?.name ?? clean
-    saveCitizenDraftMemory({
-      ...(jurisdictionId ? { jurisdictionId } : {}),
-      talukaName,
-    })
+    saveCitizenDraftMemory(
+      {
+        ...(jurisdictionId ? { jurisdictionId } : {}),
+        talukaName,
+      },
+      activeUserId,
+    )
     setMessages((prev) => [...prev, { id: nextId('u-taluka'), role: 'citizen', content: talukaName }])
     advanceDraftWizard({
       ...draftFlow,
@@ -1246,7 +1300,7 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
       ])
       return
     }
-    saveCitizenDraftMemory({ locality: clean })
+    saveCitizenDraftMemory({ locality: clean }, activeUserId)
     advanceDraftWizard({
       ...draftFlow,
       locality: clean,
@@ -1262,7 +1316,7 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
         const autoLocality =
           detected.addressText ||
           `${detected.gpsLocation!.latitude.toFixed(5)}, ${detected.gpsLocation!.longitude.toFixed(5)}`
-        saveCitizenDraftMemory({ locality: autoLocality })
+        saveCitizenDraftMemory({ locality: autoLocality }, activeUserId)
         setMessages((prev) => [
           ...prev,
           { id: nextId('u-gps'), role: 'citizen', content: `Detected address: ${autoLocality}` },
@@ -1435,10 +1489,13 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
         const matched = matchJurisdictionFromText(trimmed, draftFlow.jurisdictions)
         const jurisdictionId = matched?.id ?? ''
         const talukaName = matched?.name ?? trimmed
-        saveCitizenDraftMemory({
-          ...(jurisdictionId ? { jurisdictionId } : {}),
-          talukaName,
-        })
+        saveCitizenDraftMemory(
+          {
+            ...(jurisdictionId ? { jurisdictionId } : {}),
+            talukaName,
+          },
+          activeUserId,
+        )
         advanceDraftWizard({ ...draftFlow, jurisdictionId, talukaName })
         return
       }

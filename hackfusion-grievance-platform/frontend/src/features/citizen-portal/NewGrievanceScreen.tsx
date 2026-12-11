@@ -14,6 +14,7 @@ import {
   resolveSubcategoryLabel,
 } from '../../i18n/controlledCatalog'
 import { useLocale } from '../../i18n/localeContextState'
+import { getCurrentCitizenSession } from '../../services/authService'
 import {
   createGrievance,
   LokSunoApiError,
@@ -45,6 +46,7 @@ import {
   AGENT_DRAFT_READY_EVENT,
   clearAgentPrefillDraft,
   consumeAgentPrefillFiles,
+  loadAgentPrefillFiles,
   peekAgentPrefillDraft,
   type AgentFilledGrievanceDraft,
 } from '../ai-support/grievanceDraftBridge'
@@ -123,7 +125,31 @@ export const NewGrievanceScreen: React.FC<NewGrievanceScreenProps> = ({
   const [draftAnnouncement, setDraftAnnouncement] = useState('')
   const [agentPrefilledApplied, setAgentPrefilledApplied] = useState(false)
   const [agentPrefilledLocationMissing, setAgentPrefilledLocationMissing] = useState(false)
+  const [resolvedSessionUserId, setResolvedSessionUserId] = useState<string | null>(null)
+  const [resolvedSessionChecked, setResolvedSessionChecked] = useState(false)
   const appliedAgentDraftRef = useRef<string | null>(null)
+
+  useEffect(() => {
+    if (citizenUserId) return
+    let active = true
+    void getCurrentCitizenSession()
+      .then((session) => {
+        if (!active) return
+        setResolvedSessionUserId(session?.userId ?? null)
+        setResolvedSessionChecked(true)
+      })
+      .catch(() => {
+        if (!active) return
+        setResolvedSessionUserId(null)
+        setResolvedSessionChecked(true)
+      })
+    return () => {
+      active = false
+    }
+  }, [citizenUserId])
+
+  const sessionIdReady = Boolean(citizenUserId) || resolvedSessionChecked
+  const effectiveBridgeUserId = citizenUserId ?? resolvedSessionUserId ?? undefined
 
   const {
     existingDraft,
@@ -392,61 +418,109 @@ export const NewGrievanceScreen: React.FC<NewGrievanceScreenProps> = ({
         })
       }
 
-      const prefilledFiles = consumeAgentPrefillFiles(draft)
-      const failedAttachNames: string[] = []
-      if (prefilledFiles.length > 0) {
-        const queued: StagedEvidenceItem[] = []
-        prefilledFiles.forEach((file, index) => {
-          if (index >= MAX_EVIDENCE_FILES_PER_GRIEVANCE) {
-            failedAttachNames.push(`${file.name} (max ${MAX_EVIDENCE_FILES_PER_GRIEVANCE} files limit)`)
-            return
-          }
-          const validationErr = validateClientEvidenceFile(file)
-          if (validationErr) {
-            failedAttachNames.push(`${file.name} (${validationErr})`)
-            return
-          }
-          queued.push({
-            localId: `agent-${file.name}-${file.size}-${Date.now()}-${index}`,
-            file,
-            status: 'queued',
-            progress: 0,
+      const applyStagedFileBatch = (filesToQueue: File[], missingNames: string[]) => {
+        const failedAttachNames: string[] = missingNames.map(
+          (name) => `${name} (not preserved across storage/reload — please reattach)`,
+        )
+        if (filesToQueue.length > 0) {
+          const queued: StagedEvidenceItem[] = []
+          filesToQueue.forEach((file, index) => {
+            if (index >= MAX_EVIDENCE_FILES_PER_GRIEVANCE) {
+              failedAttachNames.push(
+                `${file.name} (max ${MAX_EVIDENCE_FILES_PER_GRIEVANCE} files limit)`,
+              )
+              return
+            }
+            const validationErr = validateClientEvidenceFile(file)
+            if (validationErr) {
+              failedAttachNames.push(`${file.name} (${validationErr})`)
+              return
+            }
+            queued.push({
+              localId: `agent-${file.name}-${file.size}-${Date.now()}-${index}`,
+              file,
+              status: 'queued',
+              progress: 0,
+            })
           })
-        })
-        if (queued.length > 0) {
-          setStagedEvidence(queued)
+          if (queued.length > 0) {
+            setStagedEvidence(queued)
+          }
         }
+        if (failedAttachNames.length > 0) {
+          setEvidenceValidationMsg(
+            `Please reattach ${failedAttachNames.join('; ')} before submitting.`,
+          )
+        }
+        setDraftAnnouncement(
+          failedAttachNames.length > 0
+            ? `${t('newGrievance.agentPrefilledNotice')} Please manually upload: ${failedAttachNames.join('; ')}.`
+            : t('newGrievance.agentPrefilledNotice'),
+        )
       }
 
-      hasUserEditedRef.current = true
-      dismissExistingDraftBanner()
-      setAgentPrefilledApplied(true)
-      setDraftAnnouncement(
-        failedAttachNames.length > 0
-          ? `${t('newGrievance.agentPrefilledNotice')} Please manually upload: ${failedAttachNames.join('; ')}.`
-          : t('newGrievance.agentPrefilledNotice'),
-      )
-      if (citizenUserId) {
-        scheduleSave({
-          title: draft.title,
-          categoryName: resolvedCategoryName,
-          categoryId: resolvedCategoryId,
-          description: draft.description,
-          jurisdictionId: resolvedJurisdictionId,
-          locality: draft.locality,
-          incidentDate: draft.incidentDate ?? '',
-          incidentDuration: draft.incidentDuration ?? '',
-          referenceNumber: draft.referenceNumber ?? '',
-          desiredOutcome: draft.desiredOutcome ?? '',
-        })
+      const prefilledFilesSync = consumeAgentPrefillFiles(draft, effectiveBridgeUserId)
+      const initialMissing = draft.pendingMissingAttachmentNames ?? []
+      if (
+        prefilledFilesSync.length > 0 ||
+        (!draft.expectedAttachmentNames?.length && !draft.serializedFiles?.length)
+      ) {
+        applyStagedFileBatch(prefilledFilesSync, initialMissing)
+        hasUserEditedRef.current = true
+        dismissExistingDraftBanner()
+        setAgentPrefilledApplied(true)
+        if (citizenUserId) {
+          scheduleSave({
+            title: draft.title,
+            categoryName: resolvedCategoryName,
+            categoryId: resolvedCategoryId,
+            description: draft.description,
+            jurisdictionId: resolvedJurisdictionId,
+            locality: draft.locality,
+            incidentDate: draft.incidentDate ?? '',
+            incidentDuration: draft.incidentDuration ?? '',
+            referenceNumber: draft.referenceNumber ?? '',
+            desiredOutcome: draft.desiredOutcome ?? '',
+          })
+        }
+        clearAgentPrefillDraft(effectiveBridgeUserId)
+      } else {
+        hasUserEditedRef.current = true
+        dismissExistingDraftBanner()
+        setAgentPrefilledApplied(true)
+        setDraftAnnouncement(t('newGrievance.agentPrefilledNotice'))
+        void loadAgentPrefillFiles(draft, effectiveBridgeUserId)
+          .then(({ files: idbFiles, missingNames }) => {
+            applyStagedFileBatch(
+              idbFiles,
+              missingNames.length > 0 ? missingNames : initialMissing,
+            )
+          })
+          .finally(() => {
+            if (citizenUserId) {
+              scheduleSave({
+                title: draft.title,
+                categoryName: resolvedCategoryName,
+                categoryId: resolvedCategoryId,
+                description: draft.description,
+                jurisdictionId: resolvedJurisdictionId,
+                locality: draft.locality,
+                incidentDate: draft.incidentDate ?? '',
+                incidentDuration: draft.incidentDuration ?? '',
+                referenceNumber: draft.referenceNumber ?? '',
+                desiredOutcome: draft.desiredOutcome ?? '',
+              })
+            }
+            clearAgentPrefillDraft(effectiveBridgeUserId)
+          })
       }
-      clearAgentPrefillDraft()
     },
     [
       applyAgentGpsLocation,
       categories,
       citizenUserId,
       dismissExistingDraftBanner,
+      effectiveBridgeUserId,
       jurisdictions,
       scheduleSave,
       t,
@@ -454,27 +528,34 @@ export const NewGrievanceScreen: React.FC<NewGrievanceScreenProps> = ({
   )
 
   useEffect(() => {
-    if (catalogLoading) return
-    const pending = peekAgentPrefillDraft()
+    if (catalogLoading || !sessionIdReady) return
+    const pending = peekAgentPrefillDraft(effectiveBridgeUserId)
     if (!pending) return
     const timer = window.setTimeout(() => {
       applyAgentPrefill(pending)
     }, 0)
     return () => window.clearTimeout(timer)
-  }, [applyAgentPrefill, catalogLoading])
+  }, [applyAgentPrefill, catalogLoading, effectiveBridgeUserId, sessionIdReady])
 
   useEffect(() => {
     const onReady = (event: Event) => {
       if (catalogLoading) return
       const detailDraft = (event as CustomEvent<AgentFilledGrievanceDraft | undefined>).detail
-      const target = detailDraft ?? peekAgentPrefillDraft()
+      if (
+        detailDraft?.userId &&
+        effectiveBridgeUserId &&
+        detailDraft.userId !== effectiveBridgeUserId
+      ) {
+        return
+      }
+      const target = detailDraft ?? peekAgentPrefillDraft(effectiveBridgeUserId)
       if (target) {
         applyAgentPrefill(target)
       }
     }
     window.addEventListener(AGENT_DRAFT_READY_EVENT, onReady)
     return () => window.removeEventListener(AGENT_DRAFT_READY_EVENT, onReady)
-  }, [applyAgentPrefill, catalogLoading])
+  }, [applyAgentPrefill, catalogLoading, effectiveBridgeUserId])
 
   const titleRef = useRef<HTMLInputElement | null>(null)
   const categoryRef = useRef<HTMLSelectElement | null>(null)

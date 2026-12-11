@@ -159,6 +159,14 @@ class EmailRepository(Protocol):
         claim_token_hash: str,
     ) -> EmailIntakeItemView: ...
 
+    def claim_and_convert_intake_by_token(
+        self,
+        actor_user_id: UUID,
+        *,
+        actor_email: str | None,
+        claim_token_hash: str,
+    ) -> tuple[EmailIntakeItemView, UUID, str]: ...
+
     def convert_intake_to_grievance(
         self,
         actor_user_id: UUID,

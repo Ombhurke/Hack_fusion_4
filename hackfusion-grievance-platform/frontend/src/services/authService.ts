@@ -1,6 +1,9 @@
 import type { AuthError, Session, SupabaseClient } from '@supabase/supabase-js'
 import { clearGoogleTranslation } from '../i18n/googleTranslate'
 import {
+  clearAllCitizenDraftBridges,
+} from '../features/ai-support/grievanceDraftBridge'
+import {
   getMagicLinkRedirectUrl,
   getSupabaseClient,
   isSupabaseAuthConfigured,
@@ -649,6 +652,7 @@ export async function signOutCitizenSession(): Promise<{ ok: boolean; error?: Au
   inFlightCallbackKey = null
   inFlightCallbackPromise = null
   clearGoogleTranslation()
+  clearAllCitizenDraftBridges()
   if (!auth) return { ok: true }
   try {
     const { error } = await auth.signOut({ scope: 'local' })

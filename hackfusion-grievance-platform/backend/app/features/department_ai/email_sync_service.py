@@ -659,18 +659,10 @@ class _EmailSyncMixin:
     def claim_intake_and_route(
         self, actor: AuthenticatedCitizen, payload: ClaimEmailIntakeRequest
     ) -> ClaimEmailIntakeResponse:
-        claimed_item = self._repo.claim_intake_by_token(
+        updated, grievance_id, tracking_ref = self._repo.claim_and_convert_intake_by_token(
             actor.user_id,
+            actor_email=actor.email,
             claim_token_hash=hash_opaque_token(payload.claim_token),
-        )
-        updated, grievance_id, tracking_ref = self._repo.convert_intake_to_grievance(
-            actor.user_id,
-            intake_item_id=claimed_item.id,
-            citizen_user_id=actor.user_id,
-            category_code=None,
-            jurisdiction_id=None,
-            priority=None,
-            use_system_actor=True,
         )
         triage_run_id: UUID | None = None
         work_item_id: UUID | None = None

@@ -70,7 +70,10 @@ def test_map_layers_filters_citizen_non_sensitive_confirmed_and_reports_null_bou
     assert "g.citizen_user_id = %s" in marker_sql
     assert "g.is_sensitive = false" in marker_sql
     assert "g.identity_hiding = false" in marker_sql
-    assert "gl.location_source = 'BROWSER_GPS_CONFIRMED'" in marker_sql
+    assert "gl.location_source IN (" in marker_sql
+    assert "'BROWSER_GPS_CONFIRMED'" in marker_sql
+    assert "'GEOCODED_SEARCH_CONFIRMED'" in marker_sql
+    assert "'MANUAL_MAP_PIN_CONFIRMED'" in marker_sql
     assert "gl.exact_point IS NOT NULL" in marker_sql
     assert "gl.confirmed_by_citizen_at IS NOT NULL" in marker_sql
     assert marker_params == (citizen_id,)

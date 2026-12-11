@@ -4,7 +4,17 @@ import { HumanSupportQueueCard } from '../../components/SystemStates'
 import { LocaleProvider } from '../../i18n/LocaleContext'
 import { useLocale } from '../../i18n/localeContextState'
 import { PortalLayout } from '../../layouts/PortalLayout'
-import { signOutCitizenSession } from '../../services/authService'
+import {
+  getCurrentCitizenSession,
+  signOutCitizenSession,
+} from '../../services/authService'
+import { uploadGrievanceEvidence } from '../../services/loksunoApi'
+import {
+  EVIDENCE_INPUT_ACCEPT,
+  MAX_EVIDENCE_FILES_PER_GRIEVANCE,
+  validateClientEvidenceFile,
+} from '../evidence/evidence-utils'
+import { publishAgentPrefillDraft } from '../ai-support/grievanceDraftBridge'
 import {
   analyseCaseEvidence,
   EvidenceAnalysisCard,
@@ -54,6 +64,10 @@ const CitizenAssistantContent: React.FC<{ initialVoiceMode?: boolean; embedded?:
   const [evidenceAnalysis, setEvidenceAnalysis] = useState<EvidenceAnalysisResult | null>(null)
   const [evidenceLoading, setEvidenceLoading] = useState(false)
   const [evidenceError, setEvidenceError] = useState<string | null>(null)
+  const [stagedFiles, setStagedFiles] = useState<File[]>([])
+  const [failedUploadFiles, setFailedUploadFiles] = useState<File[]>([])
+  const [submittedGrievanceId, setSubmittedGrievanceId] = useState<string | null>(null)
+  const [activeUserId, setActiveUserId] = useState<string | null>(null)
 
   const [draft, setDraft] = useState<CaseGrievanceDraftDTO | null>(null)
   const [editedTitle, setEditedTitle] = useState('')
@@ -69,6 +83,13 @@ const CitizenAssistantContent: React.FC<{ initialVoiceMode?: boolean; embedded?:
 
   useEffect(() => {
     let active = true
+    void getCurrentCitizenSession()
+      .then((session) => {
+        if (active) setActiveUserId(session?.userId ?? null)
+      })
+      .catch(() => {
+        if (active) setActiveUserId(null)
+      })
     void fetchCaseRuntimeHealth()
       .then((res) => {
         if (!active) return
@@ -86,21 +107,42 @@ const CitizenAssistantContent: React.FC<{ initialVoiceMode?: boolean; embedded?:
   }, [])
 
   const handleEvidenceFileChange = async (event: React.ChangeEvent<HTMLInputElement>) => {
-    const file = event.target.files?.[0]
-    if (!file) return
+    const selected = Array.from(event.target.files ?? [])
+    if (selected.length === 0) return
+
+    const accepted: File[] = [...stagedFiles]
+    const errors: string[] = []
+    for (const file of selected) {
+      if (accepted.length >= MAX_EVIDENCE_FILES_PER_GRIEVANCE) {
+        errors.push(`${file.name}: max ${MAX_EVIDENCE_FILES_PER_GRIEVANCE} files allowed`)
+        continue
+      }
+      const err = validateClientEvidenceFile(file)
+      if (err) {
+        errors.push(`${file.name}: ${err}`)
+        continue
+      }
+      accepted.push(file)
+    }
+    setStagedFiles(accepted)
+    setEvidenceError(errors.length > 0 ? errors.join('; ') : null)
+
+    const primary = accepted[0]
+    if (!primary) return
     setEvidenceLoading(true)
-    setEvidenceError(null)
     try {
       const result = await analyseCaseEvidence({
         evidence_id: `ev-${Date.now()}`,
-        mime_type: file.type || 'application/octet-stream',
-        filename: file.name,
-        file_size_bytes: file.size,
-        citizen_description: draftInput.trim() || file.name,
+        mime_type: primary.type || 'application/octet-stream',
+        filename: primary.name,
+        file_size_bytes: primary.size,
+        citizen_description: draftInput.trim() || primary.name,
       })
       setEvidenceAnalysis(result)
     } catch (err) {
-      setEvidenceError(err instanceof Error ? err.message : String(err))
+      setEvidenceError((prev) =>
+        [prev, err instanceof Error ? err.message : String(err)].filter(Boolean).join('; '),
+      )
     } finally {
       setEvidenceLoading(false)
     }
@@ -194,6 +236,27 @@ const CitizenAssistantContent: React.FC<{ initialVoiceMode?: boolean; embedded?:
     }
   }
 
+  const uploadPendingEvidenceToGrievance = async (grievanceId: string, files: File[]) => {
+    if (files.length === 0) return
+    const failed: File[] = []
+    for (const file of files) {
+      try {
+        await uploadGrievanceEvidence(grievanceId, file)
+      } catch {
+        failed.push(file)
+      }
+    }
+    setFailedUploadFiles(failed)
+    if (failed.length > 0) {
+      setEvidenceError(
+        `Grievance created, but ${failed.length} attachment(s) failed to upload (${failed.map((f) => f.name).join(', ')}). Retry upload below without resubmitting.`,
+      )
+    } else {
+      setEvidenceError(null)
+      setStagedFiles([])
+    }
+  }
+
   const handleExplicitSubmit = async () => {
     if (!draft) return
     setIsPreparing(true)
@@ -206,12 +269,53 @@ const CitizenAssistantContent: React.FC<{ initialVoiceMode?: boolean; embedded?:
         locality: localityInput.trim() || undefined,
       })
       setSubmittedRef(res.grievance_reference)
+      setSubmittedGrievanceId(res.grievance_id ?? null)
       setDraft({ ...draft, is_submitted: true })
+      if (stagedFiles.length > 0) {
+        if (res.grievance_id) {
+          await uploadPendingEvidenceToGrievance(res.grievance_id, stagedFiles)
+        } else {
+          setFailedUploadFiles(stagedFiles)
+          setEvidenceError(
+            `Grievance ${res.grievance_reference} created, but evidence upload requires opening the saved grievance.`,
+          )
+        }
+      }
     } catch (err) {
       setActionError(err instanceof Error ? err.message : String(err))
     } finally {
       setIsPreparing(false)
     }
+  }
+
+  const handleOpenStandardFormWithDraft = async () => {
+    const titleVal = (editedTitle || draft?.title || draftInput.trim().slice(0, 120)).trim()
+    const descVal = (draft?.description || draftInput.trim()).trim()
+    if (titleVal || descVal || stagedFiles.length > 0) {
+      const bridgeRes = await publishAgentPrefillDraft(
+        {
+          createdAt: new Date().toISOString(),
+          source: 'sahayak_agent',
+          ...(activeUserId ? { userId: activeUserId } : {}),
+          title: titleVal,
+          description: descVal,
+          categoryName: '',
+          categoryId: triage?.recommended_category_id || draft?.suggested_category_id || '',
+          categoryHint: triage?.recommended_subcategory || draft?.suggested_subcategory || undefined,
+          jurisdictionId: '',
+          locality: localityInput.trim(),
+          confirmedRouting: false,
+        },
+        stagedFiles,
+        activeUserId,
+      )
+      if (bridgeRes.failedFiles.length > 0) {
+        setEvidenceError(
+          `Some staged files need manual reattachment in the form: ${bridgeRes.failedFiles.map((f) => f.name).join(', ')}`,
+        )
+      }
+    }
+    window.location.assign('/portal/report')
   }
 
   const modeToggle = (
@@ -331,10 +435,17 @@ const CitizenAssistantContent: React.FC<{ initialVoiceMode?: boolean; embedded?:
               <input
                 id={evidenceInputId}
                 type="file"
-                accept="image/jpeg,image/png,image/webp,application/pdf"
+                multiple
+                accept={EVIDENCE_INPUT_ACCEPT}
                 onChange={(e) => void handleEvidenceFileChange(e)}
                 className="mt-1 block w-full text-xs text-slate-600"
               />
+              {stagedFiles.length > 0 && (
+                <p className="mt-1 text-[11px] text-[var(--ls-muted)]">
+                  Staged ({stagedFiles.length}/{MAX_EVIDENCE_FILES_PER_GRIEVANCE}):{' '}
+                  {stagedFiles.map((f) => f.name).join(', ')}
+                </p>
+              )}
             </div>
           </div>
 
@@ -363,12 +474,13 @@ const CitizenAssistantContent: React.FC<{ initialVoiceMode?: boolean; embedded?:
               {showHumanSupport ? 'Hide Human Support Info' : 'Request Human Support'}
             </button>
             <div className="flex items-center gap-2">
-              <a
-                href="/portal/report"
+              <button
+                type="button"
+                onClick={() => void handleOpenStandardFormWithDraft()}
                 className="rounded-md border border-[var(--ls-border)] bg-white px-3.5 py-2 text-xs font-semibold text-[var(--ls-ink)] hover:bg-[var(--ls-brand-50)]"
               >
                 Open Standard Form
-              </a>
+              </button>
               <button
                 type="button"
                 disabled={isPreparing || draftInput.trim().length < 5}
@@ -444,9 +556,22 @@ const CitizenAssistantContent: React.FC<{ initialVoiceMode?: boolean; embedded?:
             ) : (
               <div
                 role="status"
-                className="rounded-md border border-emerald-200 bg-emerald-50 p-3 text-xs font-semibold text-emerald-900"
+                className="space-y-2 rounded-md border border-emerald-200 bg-emerald-50 p-3 text-xs font-semibold text-emerald-900"
               >
-                Grievance submitted! Reference: <span className="font-mono">{submittedRef}</span>
+                <div>
+                  Grievance submitted! Reference: <span className="font-mono">{submittedRef}</span>
+                </div>
+                {submittedGrievanceId && failedUploadFiles.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      void uploadPendingEvidenceToGrievance(submittedGrievanceId, failedUploadFiles)
+                    }
+                    className="rounded border border-amber-400 bg-white px-2.5 py-1 text-xs font-semibold text-amber-900 hover:bg-amber-50"
+                  >
+                    Retry Failed Attachment ({failedUploadFiles.length})
+                  </button>
+                )}
               </div>
             )}
           </section>

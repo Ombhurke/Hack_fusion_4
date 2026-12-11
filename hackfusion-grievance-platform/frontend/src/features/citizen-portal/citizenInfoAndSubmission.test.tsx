@@ -384,6 +384,7 @@ describe('Citizen Profile & Structured Grievance Flow', () => {
     await publishAgentPrefillDraft({
       createdAt: '2026-12-07T09:00:00Z',
       source: 'sahayak_agent',
+      userId: 'citizen-1',
       title: 'Streetlight outage in Vazirabad lane 3',
       description: 'Four LED streetlights have stopped working for two weeks causing dark stretch.',
       categoryName: 'Water Supply',

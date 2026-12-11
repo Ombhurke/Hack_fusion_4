@@ -160,9 +160,7 @@ def manual_payload_digest(payload: CreateGrievanceRequest) -> str:
             "description": payload.description,
             "jurisdiction_id": str(payload.jurisdiction_id),
             "locality": payload.locality,
-            "incident_date": (
-                payload.incident_date.isoformat() if payload.incident_date else None
-            ),
+            "incident_date": (payload.incident_date.isoformat() if payload.incident_date else None),
             "incident_duration": payload.incident_duration,
             "reference_number": payload.reference_number,
             "desired_outcome": payload.desired_outcome,
@@ -199,6 +197,12 @@ def create_grievance_record_in_tx(
     longitude: float | None = None,
     accuracy_metres: float | None = None,
     captured_at: datetime | None = None,
+    location_source: Literal[
+        "BROWSER_GPS_CONFIRMED",
+        "GEOCODED_SEARCH_CONFIRMED",
+        "MANUAL_MAP_PIN_CONFIRMED",
+    ] = "BROWSER_GPS_CONFIRMED",
+    location_consent_granted: bool | None = None,
     incident_date: Any = None,
     incident_duration: str | None = None,
     reference_number: str | None = None,
@@ -420,6 +424,26 @@ def create_grievance_record_in_tx(
             )
             captured_ts = min(aware_captured, server_now_utc)
 
+        effective_location_source: Literal[
+            "BROWSER_GPS_CONFIRMED",
+            "GEOCODED_SEARCH_CONFIRMED",
+            "MANUAL_MAP_PIN_CONFIRMED",
+        ] = (
+            location_source
+            if location_source
+            in {
+                "BROWSER_GPS_CONFIRMED",
+                "GEOCODED_SEARCH_CONFIRMED",
+                "MANUAL_MAP_PIN_CONFIRMED",
+            }
+            else "BROWSER_GPS_CONFIRMED"
+        )
+        consent_granted_ts = (
+            server_now_utc
+            if effective_location_source == "BROWSER_GPS_CONFIRMED"
+            and location_consent_granted is not False
+            else None
+        )
         # PostGIS geography Point expects (longitude, latitude) in EPSG:4326 (WGS84).
         conn.execute(
             """
@@ -437,7 +461,7 @@ def create_grievance_record_in_tx(
                 extensions.ST_SetSRID(
                     extensions.ST_MakePoint(%s, %s), 4326
                 )::extensions.geography,
-                'BROWSER_GPS_CONFIRMED',
+                %s,
                 %s,
                 %s,
                 %s,
@@ -448,14 +472,15 @@ def create_grievance_record_in_tx(
                 grievance_id,
                 longitude,
                 latitude,
+                effective_location_source,
                 accuracy_metres,
-                server_now_utc,
+                consent_granted_ts,
                 captured_ts,
                 server_now_utc,
             ),
         )
         location_detail = GrievanceLocationDetail(
-            location_source="BROWSER_GPS_CONFIRMED",
+            location_source=effective_location_source,
             latitude=latitude,
             longitude=longitude,
             accuracy_metres=accuracy_metres,
@@ -727,6 +752,12 @@ def create_manual_grievance_idempotent(
             longitude=payload.location.longitude if payload.location else None,
             accuracy_metres=payload.location.accuracy_metres if payload.location else None,
             captured_at=payload.location.captured_at if payload.location else None,
+            location_source=(
+                payload.location.location_source if payload.location else "BROWSER_GPS_CONFIRMED"
+            ),
+            location_consent_granted=(
+                payload.location.consent_granted if payload.location else None
+            ),
             incident_date=payload.incident_date,
             incident_duration=payload.incident_duration,
             reference_number=payload.reference_number,

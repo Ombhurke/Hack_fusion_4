@@ -203,14 +203,18 @@ class JurisdictionItem(BaseModel):
 
 
 class GrievanceLocationInput(BaseModel):
-    """Citizen-confirmed browser GPS point payload (EPSG:4326 WGS84)."""
+    """Citizen-confirmed coordinate point payload (EPSG:4326 WGS84) with honest provenance."""
 
     model_config = ConfigDict(extra="forbid")
 
     latitude: float
     longitude: float
     accuracy_metres: float | None = Field(default=None, ge=0.0, le=100_000.0)
-    location_source: Literal["BROWSER_GPS_CONFIRMED"] = "BROWSER_GPS_CONFIRMED"
+    location_source: Literal[
+        "BROWSER_GPS_CONFIRMED",
+        "GEOCODED_SEARCH_CONFIRMED",
+        "MANUAL_MAP_PIN_CONFIRMED",
+    ] = "BROWSER_GPS_CONFIRMED"
     consent_granted: bool
     confirmed_by_citizen: bool
     captured_at: datetime | None = None
@@ -239,10 +243,10 @@ class GrievanceLocationInput(BaseModel):
 
     @model_validator(mode="after")
     def _require_explicit_consent_and_confirmation(self) -> GrievanceLocationInput:
-        if not self.consent_granted:
-            raise ValueError("Explicit citizen GPS consent is required before saving coordinates.")
         if not self.confirmed_by_citizen:
             raise ValueError("Citizen confirmation of the selected map pin is required.")
+        if self.location_source == "BROWSER_GPS_CONFIRMED" and not self.consent_granted:
+            raise ValueError("Explicit citizen GPS consent is required before saving coordinates.")
         return self
 
 
@@ -375,7 +379,13 @@ class EvidenceSignedUrlResponse(BaseModel):
 class GrievanceLocationDetail(BaseModel):
     """Owner/assigned-officer restricted location metadata for a grievance."""
 
-    location_source: Literal["BROWSER_GPS_CONFIRMED", "LOCALITY_FALLBACK", "UNKNOWN"]
+    location_source: Literal[
+        "BROWSER_GPS_CONFIRMED",
+        "GEOCODED_SEARCH_CONFIRMED",
+        "MANUAL_MAP_PIN_CONFIRMED",
+        "LOCALITY_FALLBACK",
+        "UNKNOWN",
+    ]
     latitude: float | None = None
     longitude: float | None = None
     accuracy_metres: float | None = None

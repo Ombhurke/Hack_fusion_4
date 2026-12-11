@@ -305,8 +305,12 @@ describe('LokSuno Sahayak interactive grievance pre-filling', () => {
     await waitFor(() => {
       expect(screen.getByText(/Do you want to upload a photo\?/i)).toBeInTheDocument()
     })
-    expect(loadCitizenDraftMemory()?.locality).toBe('Station Road, Vazirabad, Rui, Nanded')
-    expect(loadCitizenDraftMemory()?.talukaName).toBe('Nanded')
+    const testUserId = '00000000-0000-4000-8000-000000000011'
+    expect(loadCitizenDraftMemory(testUserId)?.locality).toBe(
+      'Station Road, Vazirabad, Rui, Nanded',
+    )
+    expect(loadCitizenDraftMemory(testUserId)?.talukaName).toBe('Nanded')
+    expect(loadCitizenDraftMemory()).toBeNull()
 
     // User chooses Yes to upload photo -> uploads an evidence photo right in chat
     fireEvent.click(screen.getByRole('button', { name: 'Yes, upload photo' }))
@@ -418,8 +422,9 @@ describe('LokSuno Sahayak interactive grievance pre-filling', () => {
     await waitFor(() => {
       expect(screen.getByText(/Do you want to upload a photo\?/i)).toBeInTheDocument()
     })
-    expect(loadCitizenDraftMemory()?.talukaName).toBe('Mudkhed')
-    expect(loadCitizenDraftMemory()?.locality).toBe('Near Shivaji Chowk, Mudkhed')
+    const testUserId = '00000000-0000-4000-8000-000000000011'
+    expect(loadCitizenDraftMemory(testUserId)?.talukaName).toBe('Mudkhed')
+    expect(loadCitizenDraftMemory(testUserId)?.locality).toBe('Near Shivaji Chowk, Mudkhed')
 
     // Choose No -> immediately pre-fills form
     fireEvent.click(screen.getByRole('button', { name: 'No, fill form now' }))
@@ -428,8 +433,11 @@ describe('LokSuno Sahayak interactive grievance pre-filling', () => {
     })
     unmount()
 
-    // Second draft later with location still OFF reuses saved Mudkhed + Near Shivaji Chowk without asking again!
-    saveCitizenDraftMemory({ talukaName: 'Mudkhed', locality: 'Near Shivaji Chowk, Mudkhed' })
+    // Second draft later with location still OFF reuses saved Mudkhed + Near Shivaji Chowk for this user without asking again!
+    saveCitizenDraftMemory(
+      { talukaName: 'Mudkhed', locality: 'Near Shivaji Chowk, Mudkhed' },
+      testUserId,
+    )
     render(<CitizenSupportCompanion onNavigateRoute={onNavigateRoute} />)
     fireEvent.click(screen.getByRole('button', { name: /Open LokSuno Support Assistant/i }))
     fireEvent.change(screen.getByPlaceholderText('Ask LokSuno Sahayak...'), {
@@ -500,11 +508,14 @@ describe('LokSuno Sahayak interactive grievance pre-filling', () => {
 
   it('unifies LangGraph grievance_draft seed with interactive Raise Grievance pre-filling without duplicate split buttons', async () => {
     mockCitizenSession()
-    saveCitizenDraftMemory({
-      jurisdictionId: '00000000-0000-4000-8000-000000000101',
-      talukaName: 'Nanded',
-      locality: 'Shivaji Nagar, Nanded',
-    })
+    saveCitizenDraftMemory(
+      {
+        jurisdictionId: '00000000-0000-4000-8000-000000000101',
+        talukaName: 'Nanded',
+        locality: 'Shivaji Nagar, Nanded',
+      },
+      '00000000-0000-4000-8000-000000000011',
+    )
 
     Object.defineProperty(navigator, 'geolocation', {
       configurable: true,

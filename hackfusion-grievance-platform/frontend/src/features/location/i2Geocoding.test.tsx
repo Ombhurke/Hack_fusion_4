@@ -109,7 +109,7 @@ describe('LokSuno I2 Geocoding Provider Integration & Address Search', () => {
     window.localStorage.clear()
   })
 
-  it('keeps location_source honest by never exporting geocoded search pins as BROWSER_GPS_CONFIRMED', () => {
+  it('keeps location_source honest by preserving searched and manual map pins without claiming BROWSER_GPS_CONFIRMED', () => {
     const selected = locationReducer(INITIAL_LOCATION_STATE, {
       type: 'SELECT_GEOCODED_LOCATION',
       coords: { lat: 19.1523, lng: 77.3189 },
@@ -118,6 +118,17 @@ describe('LokSuno I2 Geocoding Provider Integration & Address Search', () => {
     expect(selected.selectionOrigin).toBe('geocoded_search')
     expect(selected.consentGranted).toBe(false)
 
+    const confirmedSearch = locationReducer(selected, { type: 'CONFIRM_PIN' })
+    expect(buildGrievanceLocationSubmission(confirmedSearch)).toEqual({
+      latitude: 19.1523,
+      longitude: 77.3189,
+      accuracy_metres: null,
+      location_source: 'GEOCODED_SEARCH_CONFIRMED',
+      consent_granted: false,
+      confirmed_by_citizen: true,
+      captured_at: null,
+    })
+
     const moved = locationReducer(selected, {
       type: 'MOVE_PIN',
       coords: { lat: 19.1531, lng: 77.3194 },
@@ -125,10 +136,27 @@ describe('LokSuno I2 Geocoding Provider Integration & Address Search', () => {
     expect(moved.selectionOrigin).toBe('manual_map_pin')
     expect(moved.consentGranted).toBe(false)
 
-    const confirmed = locationReducer(moved, { type: 'CONFIRM_PIN' })
-    expect(confirmed.status).toBe('pin_confirmed')
-    // Database location_source schema does not allow ADDRESS_GEOCODED_CONFIRMED yet -> never fake GPS!
-    expect(buildGrievanceLocationSubmission(confirmed)).toBeNull()
+    const confirmedManual = locationReducer(moved, { type: 'CONFIRM_PIN' })
+    expect(confirmedManual.status).toBe('pin_confirmed')
+    // BL-06 fix: manual map pins persist with MANUAL_MAP_PIN_CONFIRMED and never spoof GPS consent
+    expect(buildGrievanceLocationSubmission(confirmedManual)).toEqual({
+      latitude: 19.1531,
+      longitude: 77.3194,
+      accuracy_metres: null,
+      location_source: 'MANUAL_MAP_PIN_CONFIRMED',
+      consent_granted: false,
+      confirmed_by_citizen: true,
+      captured_at: null,
+    })
+
+    // GPS provenance still requires explicit consentGranted: true
+    expect(
+      buildGrievanceLocationSubmission({
+        ...confirmedManual,
+        selectionOrigin: 'browser_gps',
+        consentGranted: false,
+      }),
+    ).toBeNull()
   })
 
   it('requires explicit search/reverse actions, never auto-replaces locality, and submits honestly without blocking manual fallback', async () => {
@@ -322,9 +350,17 @@ describe('LokSuno I2 Geocoding Provider Integration & Address Search', () => {
     await waitFor(() => {
       expect(onCreated).toHaveBeenCalledTimes(1)
     })
-    // Crucially: address-searched pin MUST NOT claim location_source='BROWSER_GPS_CONFIRMED'
+    // Manually repositioned map pin preserves MANUAL_MAP_PIN_CONFIRMED provenance without claiming BROWSER_GPS_CONFIRMED
     expect(submittedPayloads).toHaveLength(1)
-    expect(submittedPayloads[0].location).toBeUndefined()
+    expect(submittedPayloads[0].location).toEqual({
+      latitude: 19.153111,
+      longitude: 77.319444,
+      accuracy_metres: null,
+      captured_at: null,
+      location_source: 'MANUAL_MAP_PIN_CONFIRMED',
+      consent_granted: false,
+      confirmed_by_citizen: true,
+    })
     expect(submittedPayloads[0].locality).toBe('Station Road, Vazirabad')
   })
 

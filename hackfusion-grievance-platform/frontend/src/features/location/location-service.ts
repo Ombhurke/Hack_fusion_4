@@ -102,29 +102,45 @@ export function mapGeolocationError(
 export function buildGrievanceLocationSubmission(
   state: LocationState,
 ): GrievanceLocationSubmission | null {
-  if (
-    state.status !== 'pin_confirmed' ||
-    state.selectionOrigin !== 'browser_gps' ||
-    !state.consentGranted ||
-    !state.pinCoords
-  ) {
+  if (state.status !== 'pin_confirmed' || !state.pinCoords || !state.selectionOrigin) {
     return null
   }
   const normalized = normalizeCoordinates(state.pinCoords)
   if (!normalized) {
     return null
   }
-  const accuracy =
-    state.accuracyMetres !== null && Number.isFinite(state.accuracyMetres) && state.accuracyMetres >= 0
-      ? Math.round(state.accuracyMetres * 100) / 100
-      : null
+
+  if (state.selectionOrigin === 'browser_gps') {
+    if (!state.consentGranted) {
+      return null
+    }
+    const accuracy =
+      state.accuracyMetres !== null && Number.isFinite(state.accuracyMetres) && state.accuracyMetres >= 0
+        ? Math.round(state.accuracyMetres * 100) / 100
+        : null
+
+    return {
+      latitude: normalized.lat,
+      longitude: normalized.lng,
+      accuracy_metres: accuracy,
+      location_source: 'BROWSER_GPS_CONFIRMED',
+      consent_granted: true,
+      confirmed_by_citizen: true,
+      captured_at: state.capturedAt,
+    }
+  }
+
+  const locationSource =
+    state.selectionOrigin === 'geocoded_search'
+      ? 'GEOCODED_SEARCH_CONFIRMED'
+      : 'MANUAL_MAP_PIN_CONFIRMED'
 
   return {
     latitude: normalized.lat,
     longitude: normalized.lng,
-    accuracy_metres: accuracy,
-    location_source: 'BROWSER_GPS_CONFIRMED',
-    consent_granted: true,
+    accuracy_metres: null,
+    location_source: locationSource,
+    consent_granted: false,
     confirmed_by_citizen: true,
     captured_at: state.capturedAt,
   }

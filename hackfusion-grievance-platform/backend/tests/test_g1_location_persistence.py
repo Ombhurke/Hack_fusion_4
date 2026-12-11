@@ -5,6 +5,7 @@ from __future__ import annotations
 import math
 import uuid
 from datetime import UTC, datetime, timedelta
+from typing import Literal
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -221,16 +222,16 @@ def test_create_grievance_persists_postgis_lon_lat_order_and_server_timestamps()
     loc_sql, loc_params = loc_calls[0]
     assert "extensions.ST_SetSRID(" in loc_sql
     assert "extensions.ST_MakePoint(%s, %s), 4326" in loc_sql
-    assert "'BROWSER_GPS_CONFIRMED'" in loc_sql
     assert loc_params is not None
     # Verify exact (longitude, latitude) parameter order for PostGIS ST_MakePoint(lon, lat)
     assert loc_params[0] == grievance_id
     assert loc_params[1] == 77.321045
     assert loc_params[2] == 19.138312
-    assert loc_params[3] == 24.5
-    consent_ts = loc_params[4]
-    captured_ts = loc_params[5]
-    confirm_ts = loc_params[6]
+    assert loc_params[3] == "BROWSER_GPS_CONFIRMED"
+    assert loc_params[4] == 24.5
+    consent_ts = loc_params[5]
+    captured_ts = loc_params[6]
+    confirm_ts = loc_params[7]
     assert isinstance(consent_ts, datetime)
     assert isinstance(captured_ts, datetime)
     assert isinstance(confirm_ts, datetime)
@@ -241,6 +242,97 @@ def test_create_grievance_persists_postgis_lon_lat_order_and_server_timestamps()
     assert res.location.latitude == 19.138312
     assert res.location.longitude == 77.321045
     assert res.location.accuracy_metres == 24.5
+
+
+@pytest.mark.parametrize(
+    "source_kind",
+    ["GEOCODED_SEARCH_CONFIRMED", "MANUAL_MAP_PIN_CONFIRMED"],
+)
+def test_create_grievance_persists_non_gps_confirmed_provenance_without_gps_consent(
+    source_kind: Literal["GEOCODED_SEARCH_CONFIRMED", "MANUAL_MAP_PIN_CONFIRMED"],
+) -> None:
+    """Geocoded search and manual map pin coordinates persist accurately without GPS consent."""
+    citizen = AuthenticatedCitizen(user_id=uuid.uuid4(), email="citizen@example.org")
+    settings = Settings(app_env="test", database_url="postgresql://unused")
+    dept_id = uuid.uuid4()
+    juris_id = uuid.uuid4()
+    grievance_id = uuid.uuid4()
+    hist_id = uuid.uuid4()
+    now = datetime.now(UTC)
+
+    executed: list[tuple[str, tuple[object, ...] | None]] = []
+
+    class _FakeCursor:
+        def __init__(self, row: tuple[object, ...] | None) -> None:
+            self._row = row
+
+        def fetchone(self) -> tuple[object, ...] | None:
+            return self._row
+
+    fake_conn = MagicMock()
+
+    def _fake_execute(sql: str, params: tuple[object, ...] | None = None) -> _FakeCursor:
+        executed.append((sql, params))
+        if "FROM app.user_profiles" in sql:
+            return _FakeCursor(("Citizen One", "en"))
+        if "FROM app.category_master" in sql:
+            return _FakeCursor(
+                (
+                    "C003",
+                    "Water Supply",
+                    "Pipeline leakage",
+                    dept_id,
+                    "Water Supply Dept",
+                    False,
+                    5,
+                    False,
+                    False,
+                    "NORMAL",
+                    True,
+                )
+            )
+        if "FROM app.jurisdictions" in sql:
+            return _FakeCursor((juris_id, "Nanded"))
+        if "INSERT INTO app.grievances" in sql:
+            return _FakeCursor((grievance_id, "LS-2026-PIN01", now, now))
+        if "INSERT INTO app.grievance_status_history" in sql:
+            return _FakeCursor((hist_id, now))
+        return _FakeCursor(None)
+
+    fake_conn.execute.side_effect = _fake_execute
+    fake_cm = MagicMock()
+    fake_cm.__enter__.return_value = fake_conn
+    fake_cm.__exit__.return_value = False
+
+    payload = CreateGrievanceRequest(
+        title="Broken water valve at crossroad",
+        category_id="C003",
+        subcategory="Pipeline leakage",
+        description="Main water supply pipe leaking continuously near junction.",
+        jurisdiction_id=juris_id,
+        locality="Shivaji Nagar",
+        location=GrievanceLocationInput(
+            latitude=19.138312,
+            longitude=77.321045,
+            location_source=source_kind,
+            consent_granted=False,
+            confirmed_by_citizen=True,
+        ),
+    )
+
+    with patch("app.services.citizen_service.open_rls_transaction", return_value=fake_cm):
+        res = create_manual_grievance(citizen, payload, settings)
+
+    loc_calls = [entry for entry in executed if "INSERT INTO app.grievance_locations" in entry[0]]
+    assert len(loc_calls) == 1
+    _, loc_params = loc_calls[0]
+    assert loc_params is not None
+    assert loc_params[3] == source_kind
+    assert loc_params[5] is None  # consent_granted_at stays NULL when device GPS not used
+    assert res.location is not None
+    assert res.location.location_source == source_kind
+    assert res.location.latitude == 19.138312
+    assert res.location.longitude == 77.321045
 
 
 def test_create_grievance_without_location_uses_locality_fallback() -> None:

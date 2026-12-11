@@ -60,7 +60,11 @@ def get_citizen_map_layers(
             WHERE g.citizen_user_id = %s
               AND g.is_sensitive = false
               AND g.identity_hiding = false
-              AND gl.location_source = 'BROWSER_GPS_CONFIRMED'
+              AND gl.location_source IN (
+                  'BROWSER_GPS_CONFIRMED',
+                  'GEOCODED_SEARCH_CONFIRMED',
+                  'MANUAL_MAP_PIN_CONFIRMED'
+              )
               AND gl.exact_point IS NOT NULL
               AND gl.confirmed_by_citizen_at IS NOT NULL
             ORDER BY g.created_at DESC
@@ -218,7 +222,11 @@ def get_citizen_heatmap(
                 WHERE g.citizen_user_id = %s
                   AND g.is_sensitive = false
                   AND g.identity_hiding = false
-                  AND gl.location_source = 'BROWSER_GPS_CONFIRMED'
+                  AND gl.location_source IN (
+                  'BROWSER_GPS_CONFIRMED',
+                  'GEOCODED_SEARCH_CONFIRMED',
+                  'MANUAL_MAP_PIN_CONFIRMED'
+              )
                   AND gl.exact_point IS NOT NULL
                   AND gl.confirmed_by_citizen_at IS NOT NULL
                   AND g.category_id = %s
@@ -243,7 +251,11 @@ def get_citizen_heatmap(
                 WHERE g.citizen_user_id = %s
                   AND g.is_sensitive = false
                   AND g.identity_hiding = false
-                  AND gl.location_source = 'BROWSER_GPS_CONFIRMED'
+                  AND gl.location_source IN (
+                  'BROWSER_GPS_CONFIRMED',
+                  'GEOCODED_SEARCH_CONFIRMED',
+                  'MANUAL_MAP_PIN_CONFIRMED'
+              )
                   AND gl.exact_point IS NOT NULL
                   AND gl.confirmed_by_citizen_at IS NOT NULL
                 GROUP BY 1, 2
@@ -382,7 +394,11 @@ def search_citizen_grievances_within_radius(
             WHERE g.citizen_user_id = %s
               AND g.is_sensitive = false
               AND g.identity_hiding = false
-              AND gl.location_source = 'BROWSER_GPS_CONFIRMED'
+              AND gl.location_source IN (
+                  'BROWSER_GPS_CONFIRMED',
+                  'GEOCODED_SEARCH_CONFIRMED',
+                  'MANUAL_MAP_PIN_CONFIRMED'
+              )
               AND gl.exact_point IS NOT NULL
               AND gl.confirmed_by_citizen_at IS NOT NULL
               AND extensions.ST_DWithin(
@@ -592,7 +608,11 @@ def search_citizen_grievances_within_area(
             WHERE g.citizen_user_id = %s
               AND g.is_sensitive = false
               AND g.identity_hiding = false
-              AND gl.location_source = 'BROWSER_GPS_CONFIRMED'
+              AND gl.location_source IN (
+                  'BROWSER_GPS_CONFIRMED',
+                  'GEOCODED_SEARCH_CONFIRMED',
+                  'MANUAL_MAP_PIN_CONFIRMED'
+              )
               AND gl.exact_point IS NOT NULL
               AND gl.confirmed_by_citizen_at IS NOT NULL
               AND extensions.ST_Covers(

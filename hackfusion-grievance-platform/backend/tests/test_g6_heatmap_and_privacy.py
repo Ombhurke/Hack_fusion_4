@@ -61,7 +61,10 @@ def test_heatmap_aggregates_via_postgis_snap_to_grid_and_suppresses_low_density(
     assert "g.citizen_user_id = %s" in sql
     assert "g.is_sensitive = false" in sql
     assert "g.identity_hiding = false" in sql
-    assert "gl.location_source = 'BROWSER_GPS_CONFIRMED'" in sql
+    assert "gl.location_source IN (" in sql
+    assert "'BROWSER_GPS_CONFIRMED'" in sql
+    assert "'GEOCODED_SEARCH_CONFIRMED'" in sql
+    assert "'MANUAL_MAP_PIN_CONFIRMED'" in sql
     assert "gl.exact_point IS NOT NULL" in sql
     assert "gl.confirmed_by_citizen_at IS NOT NULL" in sql
     assert "g.category_id = %s" in sql

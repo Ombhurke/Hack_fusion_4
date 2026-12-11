@@ -133,7 +133,10 @@ def test_area_search_uses_postgis_st_covers_and_read_only_semantics() -> None:
     assert "g.citizen_user_id = %s" in search_sql
     assert "g.is_sensitive = false" in search_sql
     assert "g.identity_hiding = false" in search_sql
-    assert "gl.location_source = 'BROWSER_GPS_CONFIRMED'" in search_sql
+    assert "gl.location_source IN (" in search_sql
+    assert "'BROWSER_GPS_CONFIRMED'" in search_sql
+    assert "'GEOCODED_SEARCH_CONFIRMED'" in search_sql
+    assert "'MANUAL_MAP_PIN_CONFIRMED'" in search_sql
     assert "ORDER BY g.created_at DESC, g.id ASC" in search_sql
 
     assert search_params[0] == citizen.user_id

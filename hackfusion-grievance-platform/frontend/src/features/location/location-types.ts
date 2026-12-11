@@ -64,12 +64,17 @@ export type LocationAction =
   | { type: 'USE_MANUAL_FALLBACK' }
   | { type: 'CLEAR_LOCATION' }
 
+export type GrievanceLocationSource =
+  | 'BROWSER_GPS_CONFIRMED'
+  | 'GEOCODED_SEARCH_CONFIRMED'
+  | 'MANUAL_MAP_PIN_CONFIRMED'
+
 export interface GrievanceLocationSubmission {
   latitude: number
   longitude: number
   accuracy_metres: number | null
-  location_source: 'BROWSER_GPS_CONFIRMED'
-  consent_granted: true
+  location_source: GrievanceLocationSource
+  consent_granted: boolean
   confirmed_by_citizen: true
   captured_at: string | null
 }

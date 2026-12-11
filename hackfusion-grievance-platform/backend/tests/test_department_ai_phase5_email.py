@@ -443,6 +443,43 @@ class InMemoryEmailRepo:
         self.intake_items[item_id] = updated
         return updated
 
+    def claim_and_convert_intake_by_token(
+        self,
+        actor_user_id: UUID,
+        *,
+        actor_email: str | None,
+        claim_token_hash: str,
+    ) -> tuple[EmailIntakeItemView, UUID, str]:
+        entry = self.claim_hashes.get(claim_token_hash)
+        if not entry:
+            raise HTTPException(status_code=404, detail="Invalid or unknown claim token.")
+        item_id, exp = entry
+        if exp < datetime.now(UTC):
+            raise HTTPException(status_code=409, detail="Claim token has expired.")
+        item = self.intake_items[item_id]
+        sender_email = (item.sender_email or "").strip().lower()
+        normalized_actor = (actor_email or "").strip().lower()
+        if not sender_email or not normalized_actor or sender_email != normalized_actor:
+            raise HTTPException(
+                status_code=403,
+                detail=(
+                    "Claim rejected: signed-in citizen email does not match the email complaint "
+                    "sender."
+                ),
+            )
+        # Convert BEFORE consuming token so failed conversions leave token intact (atomic rollback)
+        updated, g_id, t_ref = self.convert_intake_to_grievance(
+            actor_user_id,
+            intake_item_id=item_id,
+            citizen_user_id=actor_user_id,
+            category_code=None,
+            jurisdiction_id=None,
+            priority=None,
+            use_system_actor=True,
+        )
+        self.claim_hashes.pop(claim_token_hash, None)
+        return updated, g_id, t_ref
+
     def convert_intake_to_grievance(
         self,
         actor_user_id: UUID,
@@ -791,11 +828,18 @@ def _build_env() -> tuple[
     )
     current_actor: dict[str, UUID] = {"uid": ADMIN_ID}
 
+    actor_emails: dict[UUID, str] = {
+        CITIZEN_ID: "citizen@example.org",
+        ATTACKER_CITIZEN_ID: "attacker@example.org",
+        UNKNOWN_CITIZEN_ID: "citizen@example.org",
+    }
+
     app = FastAPI()
     app.include_router(router, prefix="/api/v1")
     app.dependency_overrides[get_department_email_service] = lambda: service
     app.dependency_overrides[get_current_citizen] = lambda: AuthenticatedCitizen(
-        user_id=current_actor["uid"], email="actor@example.org"
+        user_id=current_actor["uid"],
+        email=actor_emails.get(current_actor["uid"], "actor@example.org"),
     )
     return TestClient(app), repo, gmail, model, current_actor
 
@@ -1028,14 +1072,43 @@ def test_spoof_guard_provider_outage_citizen_claim_and_outbound_reconcile() -> N
         == 404
     )
 
-    # Valid authenticated citizen claims -> converts to grievance + classifies + dispatches work
-    # item
+    # Mismatched citizen email attempting to claim genuine token is rejected (403) without
+    # consuming the token
+    actor["uid"] = ATTACKER_CITIZEN_ID
+    assert (
+        client.post(
+            "/api/v1/citizen/email-intake/claim",
+            json={"claim_token": claim_token},
+        ).status_code
+        == 403
+    )
+
+    # Conversion failure (missing citizen profile -> 422) does NOT consume the claim token
+    actor["uid"] = UNKNOWN_CITIZEN_ID
+    assert (
+        client.post(
+            "/api/v1/citizen/email-intake/claim",
+            json={"claim_token": claim_token},
+        ).status_code
+        == 422
+    )
+
+    # Valid authenticated citizen with matching email claims atomically -> converts to grievance +
+    # classifies + dispatches work item
     actor["uid"] = CITIZEN_ID
     claimed = client.post(
         "/api/v1/citizen/email-intake/claim",
         json={"claim_token": claim_token},
     )
     assert claimed.status_code == 200
+    # Replay of consumed single-use claim token fails cleanly without duplicate conversion
+    assert (
+        client.post(
+            "/api/v1/citizen/email-intake/claim",
+            json={"claim_token": claim_token},
+        ).status_code
+        == 404
+    )
     claim_body = claimed.json()
     assert claim_body["processing_status"] == "CONVERTED_TO_GRIEVANCE"
     assert claim_body["triage_run_id"] is not None
