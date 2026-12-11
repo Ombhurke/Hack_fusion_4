@@ -53,6 +53,7 @@ export const EvidenceAttachmentSection: React.FC<EvidenceAttachmentSectionProps>
   const [detailError, setDetailError] = useState<string | null>(null)
   const [isUploadingDetail, setIsUploadingDetail] = useState(false)
   const [openingId, setOpeningId] = useState<string | null>(null)
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null)
   const [deletingId, setDeletingId] = useState<string | null>(null)
 
   const openFilePicker = () => {
@@ -228,6 +229,7 @@ export const EvidenceAttachmentSection: React.FC<EvidenceAttachmentSectionProps>
     setDeletingId(attachmentId)
     try {
       await deleteGrievanceEvidence(props.grievanceId, attachmentId)
+      setConfirmDeleteId(null)
       props.onAttachmentsChanged(props.attachments.filter((item) => item.id !== attachmentId))
     } catch (err) {
       setDetailError(
@@ -528,14 +530,35 @@ export const EvidenceAttachmentSection: React.FC<EvidenceAttachmentSectionProps>
                     ? t('evidence.openingLink')
                     : t('evidence.viewDownloadButton')}
                 </button>
-                <button
-                  type="button"
-                  disabled={deletingId === att.id}
-                  onClick={() => void handleDeleteAttachment(att.id)}
-                  className="rounded-md border border-[var(--ls-border)] bg-white px-2.5 py-1.5 text-xs font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-surface-paper)] disabled:opacity-50"
-                >
-                  {deletingId === att.id ? t('evidence.deletingButton') : t('evidence.deleteButton')}
-                </button>
+                {confirmDeleteId === att.id ? (
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      disabled={deletingId === att.id}
+                      onClick={() => void handleDeleteAttachment(att.id)}
+                      className="rounded-md bg-red-700 px-2.5 py-1.5 text-xs font-medium text-white hover:bg-red-800 disabled:opacity-50"
+                    >
+                      {deletingId === att.id ? t('evidence.deletingButton') : 'Confirm removal'}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={deletingId === att.id}
+                      onClick={() => setConfirmDeleteId(null)}
+                      className="rounded-md border border-[var(--ls-border)] bg-white px-2.5 py-1.5 text-xs font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-surface-paper)] disabled:opacity-50"
+                    >
+                      {t('common.cancel')}
+                    </button>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={deletingId === att.id}
+                    onClick={() => setConfirmDeleteId(att.id)}
+                    className="rounded-md border border-[var(--ls-border)] bg-white px-2.5 py-1.5 text-xs font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-surface-paper)] disabled:opacity-50"
+                  >
+                    {t('evidence.deleteButton')}
+                  </button>
+                )}
               </div>
             </li>
           ))}

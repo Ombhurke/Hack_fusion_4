@@ -2456,6 +2456,15 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
                   <option value="hi">HI</option>
                   <option value="mr">MR</option>
                 </select>
+                {onOpenManualForm ? (
+                  <button
+                    type="button"
+                    onClick={onOpenManualForm}
+                    className="rounded-lg border border-[var(--ls-divider)] bg-white px-2.5 py-1.5 text-xs font-medium text-[#24586D] hover:bg-[var(--ls-hover)]"
+                  >
+                    Fill a grievance form instead
+                  </button>
+                ) : null}
                 <button
                   type="button"
                   onClick={() => {

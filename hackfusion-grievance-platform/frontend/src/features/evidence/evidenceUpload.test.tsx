@@ -264,8 +264,10 @@ describe('LokSuno C1 Secure Evidence Upload UI & Validation', () => {
       ),
     )
 
-    // Authorized removal
+    // Authorized removal requires explicit confirmation before calling DELETE (F-13)
     fireEvent.click(screen.getByRole('button', { name: 'Remove' }))
+    expect(screen.getByText('pipe_photo.webp')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm removal' }))
     await waitFor(() => expect(screen.queryByText('pipe_photo.webp')).toBeNull())
     expect(screen.getByText(/No supporting photos or documents attached yet/i)).toBeInTheDocument()
   })
