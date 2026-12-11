@@ -322,8 +322,17 @@ export function App() {
   const hash = typeof window !== 'undefined' ? window.location.hash : ''
   const searchParams = new URLSearchParams(search)
 
+  const rawCitizenView = (searchParams.get('view') ?? '').trim().toLowerCase()
+  const hasInlineSahayakSurface =
+    (pathname === '/portal' &&
+      (!rawCitizenView || rawCitizenView === 'dashboard' || rawCitizenView === 'assistant')) ||
+    pathname.startsWith('/assistant') ||
+    pathname.startsWith('/portal/assistant')
+
   const showCitizenCompanion =
-    !pathname.startsWith('/admin') && !pathname.startsWith('/officer')
+    !pathname.startsWith('/admin') &&
+    !pathname.startsWith('/officer') &&
+    !hasInlineSahayakSurface
 
   useEffect(() => {
     if (showCitizenCompanion) {

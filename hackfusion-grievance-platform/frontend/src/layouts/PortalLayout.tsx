@@ -197,6 +197,7 @@ export const PortalLayout: React.FC<PortalLayoutProps> = ({
               <div ref={userMenuRef} className="relative">
                 <button
                   type="button"
+                  data-support-target="citizen.account.menu"
                   onClick={() => setUserMenuOpen((prev) => !prev)}
                   aria-haspopup="menu"
                   aria-expanded={userMenuOpen}
@@ -261,6 +262,7 @@ export const PortalLayout: React.FC<PortalLayoutProps> = ({
                         <a
                           href="/portal/settings"
                           role="menuitem"
+                          data-support-target="citizen.nav.settings"
                           onClick={(e) => {
                             setUserMenuOpen(false)
                             if (

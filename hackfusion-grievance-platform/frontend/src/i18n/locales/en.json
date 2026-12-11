@@ -158,7 +158,18 @@
     "emptyDescription": "You have not raised any civic grievances under this account.",
     "createFirstGrievance": "Create First Grievance",
     "submittedOn": "Submitted {date}",
-    "viewDetails": "View details"
+    "viewDetails": "View details",
+    "homeHeroTitle": "How can we help you?",
+    "homeHeroSubtitle": "Report a civic issue in your own words.",
+    "homeHeroSubtitleNamed": "Welcome, {name}. Report a civic issue in your own words.",
+    "composerPlaceholder": "Describe your issue...",
+    "replyPlaceholder": "Reply to Sahayak...",
+    "manualFormAction": "Fill a grievance form instead",
+    "needsAttention": "Needs your attention",
+    "resolvedConfirmationNeeded": "Resolution feedback requested",
+    "clarificationRequested": "More information requested",
+    "respondAction": "Respond",
+    "reviewAction": "Review"
   },
   "newGrievance": {
     "title": "Raise a new grievance",

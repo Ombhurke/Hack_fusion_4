@@ -5,6 +5,7 @@ import { resolveCategoryLabel } from '../../i18n/controlledCatalog'
 import { translateCanonicalStatus } from '../../i18n/i18n'
 import { useLocale } from '../../i18n/localeContextState'
 import type { CitizenProfile, GrievanceListResponse } from '../../types/citizen'
+import { CitizenSupportCompanion } from '../ai-support/CitizenSupportCompanion'
 import {
   OfflineDraftBanner,
   useOfflineDraft,
@@ -21,6 +22,7 @@ interface DashboardScreenProps {
   onResumeDraft?: () => void
   onViewAll: () => void
   onOpenDetail: (refOrId: string) => void
+  onNavigateRoute?: (route: string) => void
   draftStorage?: OfflineDraftStorage
 }
 
@@ -34,6 +36,7 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
   onResumeDraft,
   onViewAll,
   onOpenDetail,
+  onNavigateRoute,
   draftStorage,
 }) => {
   const { t, tDynamic, nativeLanguage, formatDate } = useLocale()
@@ -42,92 +45,38 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
     userId: profile.id,
     storage: draftStorage,
   })
-  const counts = grievanceData?.counts ?? {
-    total: 0,
-    under_review: 0,
-    in_progress: 0,
-    resolved: 0,
-    closed: 0,
-  }
-  const recent = grievanceData?.items.slice(0, 5) ?? []
 
-  const renderWelcomeHeading = () => {
-    if (!profile.display_name) {
-      return t('dashboard.welcome', { name: t('dashboard.defaultCitizenName') })
-    }
-    const template = t('dashboard.welcome', { name: '__CITIZEN_NAME__' })
-    const [before, after = ''] = template.split('__CITIZEN_NAME__')
-    return (
-      <>
-        {before}
-        <span translate="no" className="notranslate">
-          {profile.display_name}
-        </span>
-        {after}
-      </>
+  const allItems = grievanceData?.items ?? []
+  const recent = allItems.slice(0, 5)
+  const attentionItems = allItems
+    .filter(
+      (item) =>
+        item.canonical_status === 'RESOLVED' ||
+        /clarif|more info|information requested|action required/i.test(item.status_label),
     )
-  }
+    .slice(0, 3)
 
-  return (
-    <div className="space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-[var(--ls-border)] bg-white/95 px-5 py-4 shadow-xs backdrop-blur-sm">
-        <div>
-          <h1 className="ls-serif text-3xl font-bold tracking-tight text-[var(--ls-ink)]">
-            {renderWelcomeHeading()}
-          </h1>
-          <p className="mt-1 text-sm text-[var(--ls-muted)]">{t('dashboard.subtitle')}</p>
-        </div>
-        <button
-          type="button"
-          onClick={onRaiseGrievance}
-          className="rounded-md bg-[var(--ls-brand-800)] px-4 py-2.5 text-sm font-semibold text-white hover:bg-[var(--ls-brand-700)]"
-        >
-          {t('dashboard.raiseGrievance')}
-        </button>
-      </div>
+  const subtitle = profile.display_name
+    ? t('dashboard.homeHeroSubtitleNamed', { name: profile.display_name })
+    : t('dashboard.homeHeroSubtitle')
 
+  const belowComposerContent = (
+    <div className="space-y-6 pt-2">
       {errorMessage ? (
         <div
           role="alert"
-          className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-red-300 bg-[#FDECEC] px-4 py-3 text-sm text-red-900"
+          className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-red-300 bg-[#FDECEC] px-4 py-3 text-sm text-red-900"
         >
           <span>{errorMessage}</span>
           <button
             type="button"
             onClick={onRetry}
-            className="rounded border border-red-300 bg-white px-3 py-1 text-xs font-semibold text-red-900 hover:bg-red-50"
+            className="rounded-lg border border-red-300 bg-white px-3 py-1 text-xs font-semibold text-red-900 hover:bg-red-50"
           >
             {t('common.retry')}
           </button>
         </div>
       ) : null}
-
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        <div className="rounded-lg border border-[var(--ls-border)] bg-[var(--ls-surface)] p-4">
-          <p className="text-xs font-medium text-[var(--ls-muted)]">{t('dashboard.totalGrievances')}</p>
-          <p className="mt-2 text-3xl font-bold tabular-nums text-[var(--ls-ink)]">
-            {isLoading ? '—' : counts.total}
-          </p>
-        </div>
-        <div className="rounded-lg border border-[var(--ls-border)] bg-[var(--ls-surface)] p-4">
-          <p className="text-xs font-medium text-[var(--ls-muted)]">{t('dashboard.underReview')}</p>
-          <p className="mt-2 text-3xl font-bold tabular-nums text-[var(--ls-ink)]">
-            {isLoading ? '—' : counts.under_review}
-          </p>
-        </div>
-        <div className="rounded-lg border border-[var(--ls-border)] bg-[var(--ls-surface)] p-4">
-          <p className="text-xs font-medium text-[var(--ls-muted)]">{t('dashboard.inProgress')}</p>
-          <p className="mt-2 text-3xl font-bold tabular-nums text-[var(--ls-ink)]">
-            {isLoading ? '—' : counts.in_progress}
-          </p>
-        </div>
-        <div className="rounded-lg border border-[var(--ls-border)] bg-[var(--ls-surface)] p-4">
-          <p className="text-xs font-medium text-[var(--ls-muted)]">{t('dashboard.resolved')}</p>
-          <p className="mt-2 text-3xl font-bold tabular-nums text-[var(--ls-ink)]">
-            {isLoading ? '—' : counts.resolved + counts.closed}
-          </p>
-        </div>
-      </div>
 
       {existingDraft ? (
         <OfflineDraftBanner
@@ -144,16 +93,58 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
         />
       ) : null}
 
-      <section className="rounded-lg border border-[var(--ls-border)] bg-[var(--ls-surface)]">
-        <div className="flex items-center justify-between border-b border-[var(--ls-border-strong)] px-5 py-4">
-          <h2 className="ls-serif text-lg font-bold text-[var(--ls-ink)]">
+      {!isLoading && attentionItems.length > 0 ? (
+        <section aria-label={t('dashboard.needsAttention')} className="space-y-2.5">
+          <h2 className="text-sm font-semibold text-[var(--ls-ink)]">
+            {t('dashboard.needsAttention')}
+          </h2>
+          <div className="space-y-2">
+            {attentionItems.map((item) => {
+              const isResolved = item.canonical_status === 'RESOLVED'
+              const promptLabel = isResolved
+                ? t('dashboard.resolvedConfirmationNeeded')
+                : t('dashboard.clarificationRequested')
+              return (
+                <div
+                  key={`attn-${item.id}`}
+                  className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#D4E2E7] bg-[#F2F7F9] px-4 py-3"
+                >
+                  <div className="min-w-0">
+                    <p className="text-sm font-semibold text-[var(--ls-ink)]">{promptLabel}</p>
+                    <p className="mt-0.5 truncate text-xs text-[var(--ls-muted)]">
+                      <span translate="no" className="notranslate">
+                        {item.title}
+                      </span>{' '}
+                      ·{' '}
+                      <span translate="no" className="notranslate font-mono">
+                        {item.tracking_ref}
+                      </span>
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => onOpenDetail(item.tracking_ref)}
+                    className="rounded-lg bg-[#24586D] px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-[#1E4B5D]"
+                  >
+                    {isResolved ? t('dashboard.reviewAction') : t('dashboard.respondAction')}
+                  </button>
+                </div>
+              )
+            })}
+          </div>
+        </section>
+      ) : null}
+
+      <section aria-label={t('dashboard.recentGrievances')} className="space-y-2.5">
+        <div className="flex items-center justify-between">
+          <h2 className="text-sm font-semibold text-[var(--ls-ink)]">
             {t('dashboard.recentGrievances')}
           </h2>
           {recent.length > 0 ? (
             <button
               type="button"
               onClick={onViewAll}
-              className="rounded border border-[var(--ls-brand-800)]/40 bg-white px-3 py-1 text-xs font-semibold text-[var(--ls-brand-800)] hover:bg-[var(--ls-brand-50)]"
+              className="text-xs font-medium text-[#24586D] hover:text-[#1E4B5D] hover:underline"
             >
               {t('dashboard.viewAll')}
             </button>
@@ -163,39 +154,51 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
         {receiptError ? (
           <p
             role="alert"
-            className="border-b border-red-300 bg-[#FDECEC] px-5 py-2.5 text-sm text-red-900"
+            className="rounded-lg border border-red-300 bg-[#FDECEC] px-4 py-2.5 text-sm text-red-900"
           >
             {receiptError}
           </p>
         ) : null}
 
         {isLoading ? (
-          <div role="status" aria-live="polite" aria-label={t('dashboard.loadingGrievances')} className="divide-y divide-[#e5e5e5] p-5 animate-pulse">
+          <div
+            role="status"
+            aria-live="polite"
+            aria-label={t('dashboard.loadingGrievances')}
+            className="divide-y divide-[var(--ls-divider)] rounded-xl border border-[var(--ls-divider)] bg-white p-4 motion-safe:animate-pulse"
+          >
             {[0, 1, 2].map((row) => (
-              <div key={row} className="flex items-center justify-between gap-4 py-3.5 first:pt-0 last:pb-0">
-                <div className="space-y-2 flex-1">
-                  <div className="h-4 w-44 rounded bg-[#e5e5e5]" />
-                  <div className="h-3 w-64 max-w-full rounded bg-[#e5e5e5]" />
+              <div
+                key={row}
+                className="flex items-center justify-between gap-4 py-3 first:pt-0 last:pb-0"
+              >
+                <div className="flex-1 space-y-2">
+                  <div className="h-4 w-48 rounded bg-[var(--ls-hover)]" />
+                  <div className="h-3 w-64 max-w-full rounded bg-[var(--ls-hover)]" />
                 </div>
-                <div className="h-6 w-20 rounded-full bg-[#fff4dc]" />
+                <div className="h-6 w-20 rounded-full bg-[var(--ls-selected)]" />
               </div>
             ))}
             <span className="sr-only">{t('dashboard.loadingGrievances')}</span>
           </div>
         ) : recent.length === 0 ? (
-          <div className="px-5 py-10 text-center">
-            <p className="text-sm font-semibold text-[var(--ls-ink)]">{t('dashboard.emptyTitle')}</p>
-            <p className="mt-1 text-sm text-[var(--ls-muted)]">{t('dashboard.emptyDescription')}</p>
+          <div className="rounded-xl border border-[var(--ls-divider)] bg-white px-5 py-8 text-center">
+            <p className="text-sm font-semibold text-[var(--ls-ink)]">
+              {t('dashboard.emptyTitle')}
+            </p>
+            <p className="mt-1 text-xs text-[var(--ls-muted)]">
+              {t('dashboard.emptyDescription')}
+            </p>
             <button
               type="button"
               onClick={onRaiseGrievance}
-              className="mt-4 rounded-md bg-[var(--ls-brand-800)] px-4 py-2 text-sm font-semibold text-white hover:bg-[var(--ls-brand-700)]"
+              className="mt-4 rounded-lg bg-[#24586D] px-4 py-2 text-xs font-semibold text-white hover:bg-[#1E4B5D]"
             >
               {t('dashboard.createFirstGrievance')}
             </button>
           </div>
         ) : (
-          <ul className="divide-y divide-[var(--ls-border)]">
+          <ul className="divide-y divide-[var(--ls-divider)] rounded-xl border border-[var(--ls-divider)] bg-white">
             {recent.map((item) => {
               const categoryLabel = resolveCategoryLabel(
                 item.category_id,
@@ -205,43 +208,35 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
               return (
                 <li
                   key={item.id}
-                  className="flex flex-wrap items-center justify-between gap-3 px-5 py-4 hover:bg-[var(--ls-surface-paper)]/40"
+                  className="flex flex-wrap items-center justify-between gap-3 px-4 py-3.5 transition-colors hover:bg-[var(--ls-canvas)]"
                 >
-                  <div className="min-w-0">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span
-                        translate="no"
-                        className="notranslate rounded border border-[var(--ls-border)] bg-[var(--ls-surface-paper)] px-2 py-0.5 font-mono text-xs font-semibold text-[var(--ls-ink)]"
-                      >
-                        {item.tracking_ref}
-                      </span>
-                      <StatusPill
-                        canonicalStatus={item.canonical_status}
-                        label={translateCanonicalStatus(
-                          tDynamic,
-                          item.canonical_status,
-                          item.status_label,
-                        )}
-                      />
-                    </div>
+                  <div className="min-w-0 flex-1">
                     <p
                       translate="no"
-                      className="notranslate mt-1.5 text-sm font-semibold text-[var(--ls-ink)]"
+                      className="notranslate truncate text-sm font-semibold text-[var(--ls-ink)]"
                     >
                       {item.title}
                     </p>
                     <p className="mt-0.5 text-xs text-[var(--ls-muted)]">
-                      <span translate="no" className="notranslate">
-                        {categoryLabel}
+                      <span translate="no" className="notranslate font-mono">
+                        {item.tracking_ref}
                       </span>{' '}
                       ·{' '}
                       <span translate="no" className="notranslate">
-                        {item.department_name}
+                        {categoryLabel}
                       </span>{' '}
                       · {t('dashboard.submittedOn', { date: formatDate(item.created_at) })}
                     </p>
                   </div>
                   <div className="flex flex-wrap items-center gap-2">
+                    <StatusPill
+                      canonicalStatus={item.canonical_status}
+                      label={translateCanonicalStatus(
+                        tDynamic,
+                        item.canonical_status,
+                        item.status_label,
+                      )}
+                    />
                     <ReceiptDownloadButton
                       trackingRef={item.tracking_ref}
                       variant="compact"
@@ -250,7 +245,7 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
                     <button
                       type="button"
                       onClick={() => onOpenDetail(item.tracking_ref)}
-                      className="rounded-md border border-[var(--ls-border)] bg-white px-3 py-1.5 text-xs font-semibold text-[var(--ls-ink)] hover:bg-[var(--ls-brand-50)] hover:border-[var(--ls-brand-800)]"
+                      className="rounded-lg border border-[var(--ls-divider)] bg-white px-3 py-1.5 text-xs font-medium text-[var(--ls-ink)] hover:border-[#24586D] hover:text-[#24586D]"
                     >
                       {t('dashboard.viewDetails')}
                     </button>
@@ -261,6 +256,21 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
           </ul>
         )}
       </section>
+    </div>
+  )
+
+  return (
+    <div className="py-2 sm:py-4">
+      <CitizenSupportCompanion
+        variant="inline"
+        userId={profile.id}
+        initialLocale={nativeLanguage}
+        heroTitle={t('dashboard.homeHeroTitle')}
+        heroSubtitle={subtitle}
+        onOpenManualForm={onRaiseGrievance}
+        onNavigateRoute={onNavigateRoute}
+        belowComposerSlot={belowComposerContent}
+      />
     </div>
   )
 }

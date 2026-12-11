@@ -186,7 +186,7 @@ export const APPROVED_TOURS: Record<string, ApprovedTourDefinition> = {
     requiresAuth: true,
     steps: [
       {
-        targetId: 'citizen.nav.settings',
+        targetId: 'citizen.account.menu',
         route: '/portal/settings',
         title: {
           en: 'View Notifications & Alerts',
@@ -246,7 +246,7 @@ export const APPROVED_TOURS: Record<string, ApprovedTourDefinition> = {
     requiresAuth: true,
     steps: [
       {
-        targetId: 'citizen.nav.profile',
+        targetId: 'citizen.account.menu',
         route: '/portal/settings?section=profile',
         title: {
           en: 'Edit Your Citizen Profile',
@@ -266,7 +266,7 @@ export const APPROVED_TOURS: Record<string, ApprovedTourDefinition> = {
     requiresAuth: false,
     steps: [
       {
-        targetId: 'citizen.nav.settings',
+        targetId: 'citizen.account.menu',
         route: '/portal/settings',
         title: {
           en: 'Manage Settings & Privacy Controls',
@@ -286,7 +286,7 @@ export const APPROVED_TOURS: Record<string, ApprovedTourDefinition> = {
     requiresAuth: true,
     steps: [
       {
-        targetId: 'citizen.nav.citizen_map',
+        targetId: 'citizen.nav.my_grievances',
         route: '/portal/grievances?view=map',
         title: {
           en: 'Explore the Citizen Map View',

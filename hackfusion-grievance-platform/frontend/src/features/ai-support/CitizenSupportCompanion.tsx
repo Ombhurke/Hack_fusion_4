@@ -72,15 +72,26 @@ export interface CitizenSupportCompanionProps {
   authToken?: string | null
   userId?: string | null
   initialLocale?: SupportedLocale
+  variant?: 'floating' | 'inline'
+  initialVoiceMode?: boolean
   onStartTour?: (tourId: string, locale: SupportedLocale) => void
   onNavigateRoute?: (route: string) => void
+  onOpenManualForm?: () => void
+  belowComposerSlot?: React.ReactNode
+  heroTitle?: string
+  heroSubtitle?: string
 }
 
 export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = ({
   authToken = null,
   userId = null,
   initialLocale = 'en',
+  variant = 'floating',
   onNavigateRoute,
+  onOpenManualForm,
+  belowComposerSlot,
+  heroTitle = 'How can we help you?',
+  heroSubtitle = 'Report a civic issue in your own words.',
 }) => {
   const [isOpen, setIsOpen] = useState(false)
   const [locale, setLocale] = useState<SupportedLocale>(initialLocale)
@@ -2232,6 +2243,388 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
       stopObserver()
     }
   }, [sessionId, guidanceStatus, resolveActiveAuthToken, anonToken, pathname, search, speakStepHint])
+
+  if (variant === 'inline') {
+    const hasConversation = messages.length > 0 || showHandoff || recording
+    return (
+      <div
+        data-support-companion-root="true"
+        data-private-content="true"
+        className="notranslate mx-auto w-full max-w-[780px] space-y-6"
+      >
+        {!hasConversation ? (
+          <>
+            <div className="space-y-2 pt-2 text-center">
+              <h1 className="ls-serif text-3xl font-bold tracking-tight text-[var(--ls-ink)] sm:text-4xl">
+                {heroTitle}
+              </h1>
+              <p className="text-sm text-[var(--ls-muted)] sm:text-base">{heroSubtitle}</p>
+            </div>
+
+            <div className="rounded-2xl border border-[var(--ls-border)] bg-white p-4 shadow-xs transition-colors focus-within:border-[#24586D] focus-within:ring-1 focus-within:ring-[#24586D]/20">
+              {(pendingAttachments.length > 0 || attachmentInputError) && (
+                <div className="mb-3 space-y-1.5">
+                  {pendingAttachments.length > 0 && (
+                    <div className="flex flex-wrap gap-1.5" aria-label="Selected attachments">
+                      {pendingAttachments.map((file, idx) => (
+                        <span
+                          key={`${file.name}-${file.size}-${idx}`}
+                          className="inline-flex items-center gap-1 rounded border border-[#D4E2E7] bg-[#F2F7F9] px-2.5 py-1 text-xs text-[var(--ls-ink)]"
+                        >
+                          <span className="max-w-[160px] truncate">{file.name}</span>
+                          <button
+                            type="button"
+                            onClick={() => handleRemovePendingAttachment(idx)}
+                            aria-label={`Remove ${file.name}`}
+                            className="ml-0.5 text-[var(--ls-muted)] hover:text-red-700"
+                          >
+                            ×
+                          </button>
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                  {attachmentInputError && (
+                    <p role="alert" className="text-xs text-amber-800">
+                      {attachmentInputError}
+                    </p>
+                  )}
+                </div>
+              )}
+
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault()
+                  void handleSend()
+                }}
+                className="space-y-3"
+              >
+                <input
+                  ref={chatAttachmentInputRef}
+                  type="file"
+                  multiple
+                  accept={EVIDENCE_INPUT_ACCEPT}
+                  aria-label="Attach photos or PDF documents"
+                  onChange={handleChatFilesSelected}
+                  className="hidden"
+                />
+                <label htmlFor="inline-sahayak-input" className="sr-only">
+                  Describe your issue
+                </label>
+                <textarea
+                  id="inline-sahayak-input"
+                  rows={3}
+                  value={input}
+                  onChange={(e) => setInput(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' && !e.shiftKey) {
+                      e.preventDefault()
+                      if (input.trim() || pendingAttachments.length > 0) {
+                        void handleSend()
+                      }
+                    }
+                  }}
+                  placeholder="Describe your issue..."
+                  className="w-full resize-none bg-transparent text-sm text-[var(--ls-ink)] placeholder:text-[var(--ls-muted)] focus:outline-none sm:text-base"
+                />
+                <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--ls-divider)] pt-2.5">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => chatAttachmentInputRef.current?.click()}
+                      disabled={loading}
+                      aria-label="Attach photos or PDF"
+                      title="Attach photos or PDF receipt (up to 5 files, 10 MB each)"
+                      className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-[var(--ls-divider)] bg-white text-[var(--ls-ink-secondary)] transition hover:border-[#24586D] hover:text-[#24586D] disabled:opacity-45"
+                    >
+                      <svg viewBox="0 0 20 20" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="1.75" aria-hidden="true">
+                        <path
+                          d="M14.5 9.5 8.8 15.2a3.2 3.2 0 1 1-4.5-4.5l6.4-6.4a2.2 2.2 0 1 1 3.1 3.1l-6.4 6.4a1.1 1.1 0 1 1-1.6-1.6l5.7-5.7"
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                        />
+                      </svg>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void handleShareLiveLocation()}
+                      disabled={loading}
+                      aria-label="Use Live Location"
+                      title="Share device location for Sahayak draft"
+                      className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-[var(--ls-divider)] bg-white text-[var(--ls-ink-secondary)] transition hover:border-[#24586D] hover:text-[#24586D] disabled:opacity-45"
+                    >
+                      <svg viewBox="0 0 20 20" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="1.75" aria-hidden="true">
+                        <path d="M10 17s5-4.5 5-8.5a5 5 0 1 0-10 0C5 12.5 10 17 10 17Z" />
+                        <circle cx="10" cy="8.5" r="1.75" />
+                      </svg>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void handleToggleVoice()}
+                      aria-label={recording ? 'Stop voice agent' : 'Start hands-free voice agent'}
+                      className={`inline-flex h-8 w-8 items-center justify-center rounded-lg border transition ${
+                        recording
+                          ? 'border-red-600 bg-red-600 text-white'
+                          : 'border-[var(--ls-divider)] bg-white text-[var(--ls-ink-secondary)] hover:border-[#24586D] hover:text-[#24586D]'
+                      }`}
+                    >
+                      <svg viewBox="0 0 20 20" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="1.75" aria-hidden="true">
+                        <rect x="7" y="2.5" width="6" height="9" rx="3" />
+                        <path d="M4.5 9.5a5.5 5.5 0 0 0 11 0M10 15v2.5M7.5 17.5h5" strokeLinecap="round" />
+                      </svg>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        snapshotVoicePlaybackBeforeHide()
+                        setShowHandoff(true)
+                      }}
+                      className="ml-1 text-xs font-medium text-[var(--ls-muted)] underline-offset-2 hover:text-[#24586D] hover:underline"
+                    >
+                      Talk to a person / Callback
+                    </button>
+                  </div>
+                  <button
+                    type="submit"
+                    aria-label="Send"
+                    disabled={loading || (!input.trim() && pendingAttachments.length === 0)}
+                    className="inline-flex h-9 w-9 items-center justify-center rounded-full bg-[#24586D] text-white transition hover:bg-[#1E4B5D] disabled:opacity-45"
+                  >
+                    <svg viewBox="0 0 20 20" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+                      <path d="M10 15V5M5.5 9.5 10 5l4.5 4.5" strokeLinecap="round" strokeLinejoin="round" />
+                    </svg>
+                  </button>
+                </div>
+              </form>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-center gap-4 text-sm">
+              <button
+                type="button"
+                onClick={() => {
+                  if (onOpenManualForm) {
+                    onOpenManualForm()
+                    return
+                  }
+                  requestCitizenPortalNewGrievance(onNavigateRoute)
+                }}
+                className="inline-flex items-center gap-1.5 font-medium text-[#24586D] hover:text-[#1E4B5D] hover:underline"
+              >
+                <span>Fill a grievance form instead</span>
+              </button>
+            </div>
+
+            {belowComposerSlot}
+          </>
+        ) : (
+          <section aria-label="Sahayak AI Assistant" className="space-y-4">
+            <header className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--ls-divider)] pb-3">
+              <div className="flex items-center gap-2.5">
+                <span
+                  aria-hidden="true"
+                  className="inline-flex h-7 w-7 items-center justify-center rounded-full border border-[#D4E2E7] bg-[#F2F7F9] text-sm font-semibold text-[#24586D]"
+                >
+                  ✦
+                </span>
+                <div>
+                  <h1 className="text-base font-semibold text-[var(--ls-ink)]">
+                    Sahayak <span className="font-normal text-[var(--ls-muted)]">· AI assistant</span>
+                  </h1>
+                </div>
+              </div>
+              <div className="flex items-center gap-2">
+                <select
+                  aria-label="Assistant language"
+                  value={locale}
+                  onChange={(e) => setLocale(e.target.value as SupportedLocale)}
+                  className="rounded-lg border border-[var(--ls-divider)] bg-white px-2.5 py-1.5 text-xs font-medium text-[var(--ls-ink)] focus:border-[#24586D] focus:outline-none"
+                >
+                  <option value="en">EN</option>
+                  <option value="hi">HI</option>
+                  <option value="mr">MR</option>
+                </select>
+                <button
+                  type="button"
+                  onClick={() => {
+                    snapshotVoicePlaybackBeforeHide()
+                    setShowHandoff((s) => !s)
+                  }}
+                  className="rounded-lg border border-[var(--ls-divider)] bg-white px-2.5 py-1.5 text-xs font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-hover)]"
+                >
+                  {showHandoff ? 'Back to Sahayak' : 'Human Support'}
+                </button>
+                <button
+                  type="button"
+                  onClick={handleNewConversation}
+                  className="rounded-lg border border-[var(--ls-divider)] bg-white px-3 py-1.5 text-xs font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-hover)]"
+                >
+                  + New conversation
+                </button>
+              </div>
+            </header>
+
+            {showHandoff ? (
+              <div className="rounded-xl border border-[var(--ls-border)] bg-white p-2">
+                <SupportHandoffPanel
+                  activeTicket={activeTicket}
+                  consentChecked={consentChecked}
+                  setConsentChecked={setConsentChecked}
+                  callbackPhone={callbackPhone}
+                  setCallbackPhone={setCallbackPhone}
+                  callbackWindow={callbackWindow}
+                  setCallbackWindow={setCallbackWindow}
+                  handoffError={handoffError}
+                  onBackToAi={() => setShowHandoff(false)}
+                  onCancelTicket={handleCancelTicket}
+                  onJoinHumanQueue={handleJoinHumanQueue}
+                  onScheduleCallback={handleScheduleCallback}
+                />
+              </div>
+            ) : (
+              <>
+                <SupportMessageBubbleList
+                  variant="inline"
+                  messages={messages}
+                  draftFlow={draftFlow}
+                  setDraftFlow={setDraftFlow}
+                  draftFileInputRef={draftFileInputRef}
+                  loading={loading}
+                  audioUrl={audioUrl}
+                  audioPlayerRef={audioPlayerRef}
+                  onAudioLoadedMetadata={handleAudioLoadedMetadata}
+                  onAudioTimeUpdate={handleAudioTimeUpdate}
+                  onAudioEnded={handleAudioEnded}
+                  voiceStatus={voiceStatus}
+                  onNavigateSafe={navigateSafe}
+                  onTriggerDraftWorkflow={triggerDraftWorkflowFromButton}
+                  onOpenPrefilledDraft={handleOpenPrefilledDraft}
+                  onShareLiveLocation={handleShareLiveLocation}
+                  onSelectTaluka={handleSelectTalukaAnswer}
+                  onRetryLocationForAddress={handleRetryLocationForAddress}
+                  onPhotoChoice={handlePhotoChoice}
+                  onDraftPhotoSelected={handleDraftPhotoSelected}
+                  onFinalizeAndFillRaiseGrievance={finalizeAndFillRaiseGrievance}
+                  onSendMessage={handleSend}
+                />
+
+                <div className="rounded-2xl border border-[var(--ls-border)] bg-white p-3.5 shadow-xs focus-within:border-[#24586D]">
+                  {(pendingAttachments.length > 0 || attachmentInputError) && (
+                    <div className="mb-2 space-y-1">
+                      {pendingAttachments.length > 0 && (
+                        <div className="flex flex-wrap gap-1.5" aria-label="Selected attachments">
+                          {pendingAttachments.map((file, idx) => (
+                            <span
+                              key={`${file.name}-${file.size}-${idx}`}
+                              className="inline-flex items-center gap-1 rounded border border-[#D4E2E7] bg-[#F2F7F9] px-2 py-0.5 text-xs text-[var(--ls-ink)]"
+                            >
+                              <span className="max-w-[140px] truncate">{file.name}</span>
+                              <button
+                                type="button"
+                                onClick={() => handleRemovePendingAttachment(idx)}
+                                aria-label={`Remove ${file.name}`}
+                                className="ml-0.5 text-[var(--ls-muted)] hover:text-red-700"
+                              >
+                                ×
+                              </button>
+                            </span>
+                          ))}
+                        </div>
+                      )}
+                      {attachmentInputError && (
+                        <p role="alert" className="text-xs text-amber-800">
+                          {attachmentInputError}
+                        </p>
+                      )}
+                    </div>
+                  )}
+                  <form
+                    onSubmit={(e) => {
+                      e.preventDefault()
+                      void handleSend()
+                    }}
+                    className="space-y-2"
+                  >
+                    <input
+                      ref={chatAttachmentInputRef}
+                      type="file"
+                      multiple
+                      accept={EVIDENCE_INPUT_ACCEPT}
+                      aria-label="Attach photos or PDF documents"
+                      onChange={handleChatFilesSelected}
+                      className="hidden"
+                    />
+                    <input
+                      type="text"
+                      value={input}
+                      onChange={(e) => setInput(e.target.value)}
+                      placeholder="Reply to Sahayak..."
+                      className="w-full bg-transparent px-1 py-1 text-sm text-[var(--ls-ink)] placeholder:text-[var(--ls-muted)] focus:outline-none"
+                    />
+                    <div className="flex items-center justify-between pt-1">
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => chatAttachmentInputRef.current?.click()}
+                          disabled={loading}
+                          aria-label="Attach photos or PDF"
+                          className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-[var(--ls-divider)] bg-white text-[var(--ls-ink-secondary)] hover:border-[#24586D]"
+                        >
+                          <svg viewBox="0 0 20 20" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="1.75" aria-hidden="true">
+                            <path
+                              d="M14.5 9.5 8.8 15.2a3.2 3.2 0 1 1-4.5-4.5l6.4-6.4a2.2 2.2 0 1 1 3.1 3.1l-6.4 6.4a1.1 1.1 0 1 1-1.6-1.6l5.7-5.7"
+                              strokeLinecap="round"
+                              strokeLinejoin="round"
+                            />
+                          </svg>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void handleShareLiveLocation()}
+                          disabled={loading}
+                          aria-label="Use Live Location"
+                          className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-[var(--ls-divider)] bg-white text-[var(--ls-ink-secondary)] hover:border-[#24586D]"
+                        >
+                          <svg viewBox="0 0 20 20" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="1.75" aria-hidden="true">
+                            <path d="M10 17s5-4.5 5-8.5a5 5 0 1 0-10 0C5 12.5 10 17 10 17Z" />
+                            <circle cx="10" cy="8.5" r="1.75" />
+                          </svg>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void handleToggleVoice()}
+                          aria-label={recording ? 'Stop voice agent' : 'Start hands-free voice agent'}
+                          className={`inline-flex h-8 w-8 items-center justify-center rounded-lg border transition ${
+                            recording
+                              ? 'border-red-600 bg-red-600 text-white'
+                              : 'border-[var(--ls-divider)] bg-white text-[var(--ls-ink-secondary)] hover:border-[#24586D]'
+                          }`}
+                        >
+                          <svg viewBox="0 0 20 20" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="1.75" aria-hidden="true">
+                            <rect x="7" y="2.5" width="6" height="9" rx="3" />
+                            <path d="M4.5 9.5a5.5 5.5 0 0 0 11 0M10 15v2.5M7.5 17.5h5" strokeLinecap="round" />
+                          </svg>
+                        </button>
+                      </div>
+                      <button
+                        type="submit"
+                        aria-label="Send"
+                        disabled={loading || (!input.trim() && pendingAttachments.length === 0)}
+                        className="inline-flex h-8 w-8 items-center justify-center rounded-full bg-[#24586D] text-white transition hover:bg-[#1E4B5D] disabled:opacity-45"
+                      >
+                        <svg viewBox="0 0 20 20" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+                          <path d="M10 15V5M5.5 9.5 10 5l4.5 4.5" strokeLinecap="round" strokeLinejoin="round" />
+                        </svg>
+                      </button>
+                    </div>
+                  </form>
+                </div>
+              </>
+            )}
+          </section>
+        )}
+      </div>
+    )
+  }
 
   return (
     <div

@@ -9,6 +9,7 @@ import type { PrefilledGrievanceDraft } from './supportTypes'
 
 interface SupportMessageBubbleListProps {
   messages: ChatEntry[]
+  variant?: 'floating' | 'inline'
   draftFlow: AgentDraftFlowState
   setDraftFlow: React.Dispatch<React.SetStateAction<AgentDraftFlowState>>
   draftFileInputRef: React.RefObject<HTMLInputElement | null>
@@ -33,6 +34,7 @@ interface SupportMessageBubbleListProps {
 
 export const SupportMessageBubbleList: React.FC<SupportMessageBubbleListProps> = ({
   messages,
+  variant = 'floating',
   draftFlow,
   setDraftFlow,
   draftFileInputRef,
@@ -54,8 +56,8 @@ export const SupportMessageBubbleList: React.FC<SupportMessageBubbleListProps> =
   onFinalizeAndFillRaiseGrievance,
   onSendMessage,
 }) => (
-  <div className="flex-1 space-y-3 overflow-y-auto p-3 text-xs">
-    {messages.length === 0 && (
+  <div className={variant === 'inline' ? 'space-y-4 py-2 text-sm' : 'flex-1 space-y-3 overflow-y-auto p-3 text-xs'}>
+    {messages.length === 0 && variant !== 'inline' && (
       <p className="rounded-lg border border-[var(--ls-border)] bg-stone-50 p-3 text-[var(--ls-muted)]">
         Ask in English, Hindi, or Marathi about filing a grievance, checking status, departments, or
         navigating LokSuno.
@@ -64,16 +66,32 @@ export const SupportMessageBubbleList: React.FC<SupportMessageBubbleListProps> =
     {messages.map((m) => (
       <div
         key={m.id}
-        className={`flex flex-col gap-1 ${m.role === 'citizen' ? 'items-end' : 'items-start'}`}
+        className={`flex flex-col gap-1.5 ${m.role === 'citizen' ? 'items-end' : 'items-start'}`}
       >
         <div
-          className={`max-w-[88%] whitespace-pre-wrap rounded-lg px-3 py-2 leading-relaxed ${
+          className={`max-w-[88%] whitespace-pre-wrap leading-relaxed ${
             m.role === 'citizen'
-              ? 'bg-[#15803d] text-white'
-              : 'border border-[var(--ls-border)] bg-stone-50 text-[var(--ls-ink)]'
+              ? variant === 'inline'
+                ? 'rounded-2xl border border-[#D4E2E7] bg-[#EDF3F5] px-4 py-2.5 text-[#0F172A]'
+                : 'rounded-lg bg-[#24586D] px-3 py-2 text-white'
+              : variant === 'inline'
+                ? 'rounded-xl bg-transparent px-1 py-1 text-[#1E293B]'
+                : 'rounded-lg border border-[var(--ls-border)] bg-stone-50 px-3 py-2 text-[var(--ls-ink)]'
           }`}
         >
-          {m.content}
+          {m.role === 'assistant' && variant === 'inline' ? (
+            <div className="flex items-start gap-2.5">
+              <span
+                aria-hidden="true"
+                className="mt-0.5 inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full border border-[#D4E2E7] bg-[#F2F7F9] text-xs font-semibold text-[#24586D]"
+              >
+                ✦
+              </span>
+              <span className="min-w-0 flex-1">{m.content}</span>
+            </div>
+          ) : (
+            m.content
+          )}
         </div>
 
         {m.attachments && m.attachments.length > 0 && (
@@ -140,6 +158,51 @@ export const SupportMessageBubbleList: React.FC<SupportMessageBubbleListProps> =
 
         {!m.draftPromptKind &&
           !m.draftActiveQa &&
+          m.grievanceDraft?.ready_to_prefill &&
+          variant === 'inline' ? (
+          <div className="ml-8 w-full max-w-[440px] rounded-xl border border-[var(--ls-border)] bg-white p-4 shadow-xs">
+            <p className="text-xs font-medium text-[var(--ls-muted)]">Grievance draft</p>
+            <p className="mt-1 text-base font-semibold text-[var(--ls-ink)]">
+              {m.grievanceDraft.title}
+            </p>
+            {(m.grievanceDraft.category_name || m.grievanceDraft.category_hint) && (
+              <div className="mt-3 border-t border-[var(--ls-border)] pt-2.5">
+                <p className="text-[11px] font-medium text-[var(--ls-muted)]">Category</p>
+                <p className="text-xs font-medium text-[var(--ls-ink)]">
+                  {m.grievanceDraft.category_name || m.grievanceDraft.category_hint}
+                </p>
+              </div>
+            )}
+            {(m.grievanceDraft.taluka_name || m.grievanceDraft.locality) && (
+              <div className="mt-2.5 border-t border-[var(--ls-border)] pt-2.5">
+                <p className="text-[11px] font-medium text-[var(--ls-muted)]">Incident location</p>
+                <p className="text-xs font-medium text-[var(--ls-ink)]">
+                  {[m.grievanceDraft.locality, m.grievanceDraft.taluka_name]
+                    .filter(Boolean)
+                    .join(', ')}
+                </p>
+              </div>
+            )}
+            <div className="mt-3.5">
+              <button
+                type="button"
+                onClick={() => {
+                  if (m.grievanceDraft && onOpenPrefilledDraft) {
+                    void onOpenPrefilledDraft(m.grievanceDraft)
+                    return
+                  }
+                  onTriggerDraftWorkflow(m.grievanceDraft)
+                }}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-[#24586D] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#1E4B5D]"
+              >
+                <span aria-hidden="true">→</span>
+                <span>Review grievance</span>
+              </button>
+            </div>
+          </div>
+        ) : (
+          !m.draftPromptKind &&
+          !m.draftActiveQa &&
           (Boolean(m.grievanceDraft) ||
             m.canDraftGrievance ||
             m.intent === 'support.submission_guidance' ||
@@ -154,11 +217,12 @@ export const SupportMessageBubbleList: React.FC<SupportMessageBubbleListProps> =
                 }
                 onTriggerDraftWorkflow(m.grievanceDraft)
               }}
-              className="rounded border border-[#15803d] bg-[#f0fdf4] px-2.5 py-1 text-[11px] font-semibold text-[#14532d] hover:bg-[#dcfce7]"
+              className="rounded border border-[#24586D] bg-[#EDF3F5] px-2.5 py-1 text-[11px] font-semibold text-[#1E4B5D] hover:bg-[#DFECEF]"
             >
               Draft the grievance for me
             </button>
-          )}
+          )
+        )}
 
         {m.draftPromptKind === 'taluka' && draftFlow.step === 'asking_taluka' && (
           <div className="flex flex-wrap gap-1">

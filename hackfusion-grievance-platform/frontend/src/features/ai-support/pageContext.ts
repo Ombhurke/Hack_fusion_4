@@ -69,13 +69,14 @@ export function resolveCurrentPageMetadata(
     ((pathname === '/' || pathname === '/portal') && view === 'my_grievances') ||
     (pathname.startsWith('/portal/grievances') && view !== 'map' && view !== 'citizen_map')
   ) {
+    const isDetailRoute = /^\/portal\/grievances\/[^/]+/.test(pathname)
     return {
       context: {
-        route: '/portal/grievances',
-        page_title: 'My Grievances',
+        route: isDetailRoute ? pathname : '/portal/grievances',
+        page_title: isDetailRoute ? 'Grievance Detail' : 'My Grievances',
         help_topic: 'my_grievances',
       },
-      guideTargets: ['citizen.grievance_list', 'citizen.download_receipt', 'citizen.track_reference'],
+      guideTargets: ['citizen.nav.my_grievances', 'citizen.grievance_list', 'citizen.download_receipt'],
       quickActions: [
         { id: 'status', label: l.explainStatus, prompt: l.explainStatus },
         { id: 'latest', label: l.findLatest, prompt: l.findLatest },
@@ -90,6 +91,26 @@ export function resolveCurrentPageMetadata(
   }
 
   if (
+    ((pathname === '/' || pathname === '/portal' || pathname.startsWith('/portal/grievances')) &&
+      (view === 'map' || view === 'citizen_map')) ||
+    pathname.startsWith('/citizen/map') ||
+    pathname.startsWith('/portal/map')
+  ) {
+    return {
+      context: {
+        route: '/portal/grievances?view=map',
+        page_title: 'Personal Grievance Map',
+        help_topic: 'citizen_dashboard',
+      },
+      guideTargets: ['citizen.nav.my_grievances', 'citizen.map.view_selector'],
+      quickActions: [
+        { id: 'track', label: l.trackRequest, prompt: l.trackRequest, tourId: 'track_grievance' },
+        { id: 'file', label: l.fileNew, prompt: l.fileNew, tourId: 'create_grievance' },
+      ],
+    }
+  }
+
+  if (
     ((pathname === '/' || pathname === '/portal') && view === 'new_grievance') ||
     pathname.startsWith('/portal/report')
   ) {
@@ -99,7 +120,7 @@ export function resolveCurrentPageMetadata(
         page_title: 'Submit New Grievance',
         help_topic: 'submit_grievance',
       },
-      guideTargets: ['citizen.new_grievance', 'citizen.upload_evidence', 'citizen.submit_grievance'],
+      guideTargets: ['citizen.nav.new_grievance', 'citizen.grievance.submit', 'citizen.upload_evidence'],
       quickActions: [
         { id: 'form', label: l.helpForm, prompt: l.helpForm, tourId: 'create_grievance' },
         { id: 'req', label: l.explainRequired, prompt: l.explainRequired },
@@ -124,7 +145,7 @@ export function resolveCurrentPageMetadata(
         page_title: 'Citizen Settings & Privacy',
         help_topic: 'privacy_policy',
       },
-      guideTargets: ['citizen.language_selector', 'citizen.notification_settings'],
+      guideTargets: ['citizen.language_selector', 'citizen.account.menu', 'citizen.settings.heading'],
       quickActions: [
         { id: 'lang', label: l.changeLang, prompt: l.changeLang, tourId: 'change_language' },
         { id: 'priv', label: l.explainPrivacy, prompt: l.explainPrivacy, tourId: 'privacy_controls' },

@@ -158,7 +158,18 @@
     "emptyDescription": "आपने इस खाते से अभी तक कोई नागरिक शिकायत दर्ज नहीं की है।",
     "createFirstGrievance": "पहली शिकायत दर्ज करें",
     "submittedOn": "दर्ज तिथि {date}",
-    "viewDetails": "विवरण देखें"
+    "viewDetails": "विवरण देखें",
+    "homeHeroTitle": "हम आपकी क्या मदद कर सकते हैं?",
+    "homeHeroSubtitle": "अपनी समस्या को अपने शब्दों में बताएं।",
+    "homeHeroSubtitleNamed": "स्वागत है, {name}। अपनी समस्या को अपने शब्दों में बताएं।",
+    "composerPlaceholder": "अपनी समस्या का वर्णन करें...",
+    "replyPlaceholder": "सहायक को उत्तर दें...",
+    "manualFormAction": "इसके बजाय मानक फ़ॉर्म भरें",
+    "needsAttention": "आपके ध्यान की आवश्यकता है",
+    "resolvedConfirmationNeeded": "समाधान पर प्रतिक्रिया अपेक्षित है",
+    "clarificationRequested": "अतिरिक्त जानकारी आवश्यक है",
+    "respondAction": "उत्तर दें",
+    "reviewAction": "समीक्षा करें"
   },
   "newGrievance": {
     "title": "नई शिकायत दर्ज करें",

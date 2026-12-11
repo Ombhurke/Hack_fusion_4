@@ -220,10 +220,11 @@ describe('LokSuno Phase 1 Citizen Portal End-to-End UI Flow', () => {
     fireEvent.change(screen.getByLabelText(/Full name/i), { target: { value: 'Rohan Kulkarni' } })
     fireEvent.click(screen.getByRole('button', { name: /Save & Continue to Dashboard/i }))
 
-    // 2. Dashboard with empty state and primary citizen nav actions + user menu Profile/Sign Out
+    // 2. Dashboard with Sahayak home hero + empty state + primary citizen nav actions + user menu Profile/Sign Out
     await waitFor(() => {
-      expect(screen.getByRole('heading', { name: /Welcome, Rohan Kulkarni/i })).toBeInTheDocument()
+      expect(screen.getByRole('heading', { name: /How can we help you\?/i })).toBeInTheDocument()
     })
+    expect(screen.getByText(/Welcome, Rohan Kulkarni\./i)).toBeInTheDocument()
     expect(screen.getByText(/No grievances registered yet/i)).toBeInTheDocument()
     const navButtons = screen.getByRole('navigation', { name: 'Citizen navigation' }).querySelectorAll('button')
     expect(Array.from(navButtons).map((b) => b.textContent)).toEqual([
@@ -236,8 +237,8 @@ describe('LokSuno Phase 1 Citizen Portal End-to-End UI Flow', () => {
     expect(screen.getByRole('menuitem', { name: 'Sign Out' })).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'User menu' }))
 
-    // 3. Manual grievance form
-    fireEvent.click(screen.getByRole('button', { name: /Raise a Grievance/i }))
+    // 3. Manual grievance form via inline secondary action
+    fireEvent.click(screen.getByRole('button', { name: /Fill a grievance form instead/i }))
     await waitFor(() => {
       expect(screen.getByRole('heading', { name: /Raise a new grievance/i })).toBeInTheDocument()
     })

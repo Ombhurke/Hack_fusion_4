@@ -42,7 +42,8 @@ import type {
 } from '../../types/citizen'
 import { RadiusSearchPanel } from '../location/RadiusSearchPanel'
 import { OPEN_NEW_GRIEVANCE_EVENT } from '../ai-support/grievanceDraftBridge'
-import { CitizenAssistantWorkspace } from './CitizenAssistantPage'
+import { CitizenSupportCompanion } from '../ai-support/CitizenSupportCompanion'
+import { navigateSpa } from '../ai-support/tourEngine'
 import { DashboardScreen } from './DashboardScreen'
 import { GrievanceDetailScreen } from './GrievanceDetailScreen'
 import { MyGrievancesScreen } from './MyGrievancesScreen'
@@ -137,11 +138,13 @@ const CitizenPortalContent: React.FC<PortalBridgeCallbacks> = ({
   const [detailError, setDetailError] = useState<string | null>(null)
   const [justSubmittedRef, setJustSubmittedRef] = useState<string | null>(null)
   const [autoResumeDraft, setAutoResumeDraft] = useState(false)
+  const [routeVoiceMode, setRouteVoiceMode] = useState<boolean>(initialResolved.voiceMode)
 
   useEffect(() => {
     if (typeof window === 'undefined') return
     const syncViewFromUrl = () => {
       const resolved = resolveCitizenRoute(window.location.pathname, window.location.search)
+      setRouteVoiceMode(resolved.voiceMode)
       const nextRoute: PortalRoute =
         resolved.view === 'new_grievance' ||
         resolved.view === 'my_grievances' ||
@@ -703,32 +706,21 @@ const CitizenPortalContent: React.FC<PortalBridgeCallbacks> = ({
           role="status"
           aria-live="polite"
           aria-label={t('nav.loadingDashboard')}
-          className="space-y-6 animate-pulse"
+          className="mx-auto max-w-[780px] space-y-6 py-4 motion-safe:animate-pulse"
         >
-          <div className="rounded-xl border border-[#e5e5e5] bg-white p-6 shadow-xs space-y-3">
-            <div className="h-3 w-28 rounded bg-[#e5e5e5]" />
-            <div className="h-7 w-64 rounded bg-[#e5e5e5]" />
-            <div className="h-4 w-80 max-w-full rounded bg-[#e5e5e5]" />
+          <div className="space-y-3 text-center">
+            <div className="mx-auto h-8 w-64 rounded bg-[var(--ls-hover)]" />
+            <div className="mx-auto h-4 w-80 max-w-full rounded bg-[var(--ls-hover)]" />
           </div>
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-            {[0, 1, 2, 3].map((idx) => (
-              <div key={idx} className="rounded-xl border border-[#e5e5e5] bg-white p-5 shadow-xs space-y-3">
-                <div className="h-3 w-24 rounded bg-[#e5e5e5]" />
-                <div className="h-8 w-16 rounded bg-[#14213d]/15" />
-                <div className="h-2.5 w-32 rounded bg-[#e5e5e5]" />
+          <div className="h-32 rounded-2xl border border-[var(--ls-divider)] bg-white p-5" />
+          <div className="rounded-xl border border-[var(--ls-divider)] bg-white p-5 space-y-3">
+            <div className="h-5 w-40 rounded bg-[var(--ls-hover)]" />
+            {[0, 1, 2].map((row) => (
+              <div key={row} className="flex items-center justify-between gap-4 border-t border-[var(--ls-divider)] pt-3">
+                <div className="h-4 w-48 rounded bg-[var(--ls-hover)]" />
+                <div className="h-6 w-20 rounded-full bg-[var(--ls-selected)]" />
               </div>
             ))}
-          </div>
-          <div className="rounded-xl border border-[#e5e5e5] bg-white p-6 shadow-xs space-y-4">
-            <div className="h-5 w-44 rounded bg-[#e5e5e5]" />
-            <div className="space-y-3">
-              {[0, 1, 2].map((row) => (
-                <div key={row} className="flex items-center justify-between gap-4 border-t border-[#e5e5e5] pt-3">
-                  <div className="h-4 w-48 rounded bg-[#e5e5e5]" />
-                  <div className="h-6 w-20 rounded-full bg-[#fff4dc]" />
-                </div>
-              ))}
-            </div>
           </div>
           <span className="sr-only">{t('portal.loadingAccount')}</span>
         </div>
@@ -817,6 +809,7 @@ const CitizenPortalContent: React.FC<PortalBridgeCallbacks> = ({
               navigateTo('my_grievances')
             }}
             onOpenDetail={(refOrId) => handleOpenDetail(refOrId, false)}
+            onNavigateRoute={navigateSpa}
           />
         )
       case 'new_grievance':
@@ -880,7 +873,18 @@ const CitizenPortalContent: React.FC<PortalBridgeCallbacks> = ({
           />
         )
       case 'assistant':
-        return <CitizenAssistantWorkspace />
+        return (
+          <div className="py-2 sm:py-4">
+            <CitizenSupportCompanion
+              variant="inline"
+              userId={profile.id}
+              initialLocale={profile.preferred_language}
+              initialVoiceMode={routeVoiceMode}
+              onOpenManualForm={() => navigateTo('new_grievance')}
+              onNavigateRoute={navigateSpa}
+            />
+          </div>
+        )
       case 'citizen_map':
         return (
           <div className="space-y-4">

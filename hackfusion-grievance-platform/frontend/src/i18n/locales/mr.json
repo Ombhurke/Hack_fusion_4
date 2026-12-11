@@ -158,7 +158,18 @@
     "emptyDescription": "तुम्ही या खात्यावरून अद्याप कोणतीही नागरी तक्रार नोंदवलेली नाही.",
     "createFirstGrievance": "पहिली तक्रार नोंदवा",
     "submittedOn": "नोंदवली: {date}",
-    "viewDetails": "तपशील पहा"
+    "viewDetails": "तपशील पहा",
+    "homeHeroTitle": "आम्ही तुम्हाला कशी मदत करू शकतो?",
+    "homeHeroSubtitle": "तुमच्या शब्दांत नागरी समस्या नोंदवा.",
+    "homeHeroSubtitleNamed": "स्वागत आहे, {name}. तुमच्या शब्दांत नागरी समस्या नोंदवा.",
+    "composerPlaceholder": "तुमची समस्या लिहा...",
+    "replyPlaceholder": "सहायकला उत्तर द्या...",
+    "manualFormAction": "त्याऐवजी मानक तक्रार फॉर्म भरा",
+    "needsAttention": "तुमच्या लक्ष देण्याची गरज आहे",
+    "resolvedConfirmationNeeded": "निवारणावर अभिप्राय अपेक्षित आहे",
+    "clarificationRequested": "अधिक माहिती मागवली आहे",
+    "respondAction": "उत्तर द्या",
+    "reviewAction": "पुनरावलोकन करा"
   },
   "newGrievance": {
     "title": "नवीन तक्रार नोंदवा",
