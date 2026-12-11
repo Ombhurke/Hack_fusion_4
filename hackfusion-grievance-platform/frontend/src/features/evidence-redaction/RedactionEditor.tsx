@@ -38,38 +38,39 @@ export const RedactionEditor: React.FC<RedactionEditorProps> = ({
   const [dragDraft, setDragDraft] = useState<BoundingBox | null>(null)
 
   useEffect(() => {
-    if (imageBase64) {
-      setPreview(null)
-      setPreviewError(null)
-      setPreviewLoading(false)
+    if (imageBase64 || !attachmentId) {
       return
     }
     let active = true
-    setPreviewLoading(true)
-    setPreviewError(null)
-    import('./api')
-      .then(({ fetchEvidencePreview }) => fetchEvidencePreview(attachmentId))
-      .then((res) => {
-        if (!active) return
-        setPreview(res)
-        setBoxes([
-          {
-            x: Math.min(20, Math.max(0, res.width - 2)),
-            y: Math.min(20, Math.max(0, res.height - 2)),
-            width: Math.max(1, Math.min(120, res.width - Math.min(20, res.width - 2))),
-            height: Math.max(1, Math.min(80, res.height - Math.min(20, res.height - 2))),
-          },
-        ])
-      })
-      .catch((err: unknown) => {
-        if (!active) return
-        setPreviewError(err instanceof Error ? err.message : String(err))
-      })
-      .finally(() => {
-        if (active) setPreviewLoading(false)
-      })
+    const timer = window.setTimeout(() => {
+      if (!active) return
+      setPreviewLoading(true)
+      setPreviewError(null)
+      import('./api')
+        .then(({ fetchEvidencePreview }) => fetchEvidencePreview(attachmentId))
+        .then((res) => {
+          if (!active) return
+          setPreview(res)
+          setBoxes([
+            {
+              x: Math.min(20, Math.max(0, res.width - 2)),
+              y: Math.min(20, Math.max(0, res.height - 2)),
+              width: Math.max(1, Math.min(120, res.width - Math.min(20, res.width - 2))),
+              height: Math.max(1, Math.min(80, res.height - Math.min(20, res.height - 2))),
+            },
+          ])
+        })
+        .catch((err: unknown) => {
+          if (!active) return
+          setPreviewError(err instanceof Error ? err.message : String(err))
+        })
+        .finally(() => {
+          if (active) setPreviewLoading(false)
+        })
+    }, 0)
     return () => {
       active = false
+      window.clearTimeout(timer)
     }
   }, [attachmentId, imageBase64])
 

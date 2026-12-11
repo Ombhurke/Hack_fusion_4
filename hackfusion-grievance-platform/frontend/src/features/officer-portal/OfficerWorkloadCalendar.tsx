@@ -74,7 +74,13 @@ function shiftAnchor(view: CalendarViewMode, anchorIso: string, delta: -1 | 1): 
   return toIsoDateUTC(d)
 }
 
-export const OfficerWorkloadCalendarContent: React.FC = () => {
+export interface OfficerWorkloadCalendarProps {
+  embedded?: boolean
+}
+
+export const OfficerWorkloadCalendarContent: React.FC<OfficerWorkloadCalendarProps> = ({
+  embedded = false,
+}) => {
   const { t } = useLocale()
 
   const [authSession, setAuthSession] = useState<CitizenAuthSession | null>(null)
@@ -198,6 +204,128 @@ export const OfficerWorkloadCalendarContent: React.FC = () => {
           {t('officerQueue.authNotice')}
         </div>
         <CitizenLoginPage initialMode="officer" />
+      </div>
+    )
+  }
+
+  if (embedded) {
+    return (
+      <div className="space-y-5">
+        {loadError ? (
+          <div
+            role="alert"
+            className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-red-200 bg-red-50 p-4 text-xs text-red-900"
+          >
+            <span>{loadError}</span>
+            <button
+              type="button"
+              onClick={() => void loadCalendar()}
+              className="rounded-md border border-red-300 bg-white px-3 py-1.5 text-xs font-medium text-red-900"
+            >
+              {t('common.retry')}
+            </button>
+          </div>
+        ) : null}
+
+        {!accessDenied && (
+          <section className="rounded-lg border border-[var(--ls-border)] bg-white p-4 shadow-xs space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-2" role="group" aria-label={t('officerCalendar.heading')}>
+                {(['month', 'week', 'day'] as CalendarViewMode[]).map((mode) => (
+                  <button
+                    key={mode}
+                    type="button"
+                    aria-pressed={view === mode}
+                    onClick={() => setView(mode)}
+                    className={`rounded-md px-3 py-1.5 text-xs font-semibold transition-colors ${
+                      view === mode
+                        ? 'bg-[var(--ls-brand-800)] text-white'
+                        : 'border border-[var(--ls-border)] bg-white text-[var(--ls-ink)] hover:bg-[var(--ls-surface-paper)]'
+                    }`}
+                  >
+                    {t(`officerCalendar.views.${mode}`)}
+                  </button>
+                ))}
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setAnchorDate((prev) => shiftAnchor(view, prev, -1))}
+                  className="rounded-md border border-[var(--ls-border)] bg-white px-3 py-1.5 text-xs font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-surface-paper)]"
+                >
+                  {t('officerCalendar.prevPeriod')}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setAnchorDate(getTodayIso())}
+                  className="rounded-md border border-[var(--ls-border)] bg-white px-3 py-1.5 text-xs font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-surface-paper)]"
+                >
+                  {t('officerCalendar.today')}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setAnchorDate((prev) => shiftAnchor(view, prev, 1))}
+                  className="rounded-md border border-[var(--ls-border)] bg-white px-3 py-1.5 text-xs font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-surface-paper)]"
+                >
+                  {t('officerCalendar.nextPeriod')}
+                </button>
+              </div>
+            </div>
+            <CalendarFilters
+              filters={filters}
+              filterOptions={data?.filter_options}
+              officerOptions={data?.officer_filter_options}
+              onChangeFilter={handleChangeFilter}
+              onReset={handleResetFilters}
+            />
+          </section>
+        )}
+
+        {isLoading ? (
+          <div className="p-4 text-xs text-[var(--ls-muted)]">{t('officerCalendar.loading')}</div>
+        ) : data && !accessDenied ? (
+          <>
+            {view === 'month' ? (
+              <CalendarMonthView
+                startDate={data.start_date}
+                dailySummaries={data.daily_summaries}
+                events={data.events}
+                onSelectDay={handleSelectDay}
+                onSelectEvent={setSelectedEvent}
+              />
+            ) : view === 'week' ? (
+              <CalendarWeekView
+                dailySummaries={data.daily_summaries}
+                events={data.events}
+                onSelectDay={handleSelectDay}
+                onSelectEvent={setSelectedEvent}
+              />
+            ) : (
+              <CalendarDayView
+                selectedDate={anchorDate}
+                events={data.events}
+                onSelectEvent={setSelectedEvent}
+              />
+            )}
+            {selectedEvent ? (
+              <section className="rounded-lg border border-[var(--ls-border)] bg-white p-5 shadow-xs">
+                <div className="mb-3 flex items-center justify-between">
+                  <h2 className="text-sm font-semibold text-[var(--ls-ink)]">
+                    {t('officerCalendar.selectedEventHeading')}
+                  </h2>
+                  <button
+                    type="button"
+                    onClick={() => setSelectedEvent(null)}
+                    className="rounded-md border border-[var(--ls-border)] bg-white px-2.5 py-1 text-xs font-medium text-[var(--ls-ink)]"
+                  >
+                    {t('officerQueue.closePreview')}
+                  </button>
+                </div>
+                <CalendarEventCard event={selectedEvent} />
+              </section>
+            ) : null}
+          </>
+        ) : null}
       </div>
     )
   }
@@ -443,10 +571,12 @@ export const OfficerWorkloadCalendarContent: React.FC = () => {
   )
 }
 
-export const OfficerWorkloadCalendar: React.FC = () => (
+export const OfficerWorkloadCalendar: React.FC<OfficerWorkloadCalendarProps> = ({
+  embedded = false,
+}) => (
   <AccessibilityProvider>
     <LocaleProvider>
-      <OfficerWorkloadCalendarContent />
+      <OfficerWorkloadCalendarContent embedded={embedded} />
     </LocaleProvider>
   </AccessibilityProvider>
 )

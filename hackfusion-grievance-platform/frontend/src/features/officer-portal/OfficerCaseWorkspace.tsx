@@ -1,5 +1,7 @@
-import React, { useEffect, useState } from 'react'
+import React, { useContext, useEffect, useState } from 'react'
+import { StatusBadge } from '../../components/ui'
 import { useLocale } from '../../i18n/localeContextState'
+import { StaffScopeContext } from '../../services/staffScopeContext'
 import type { ConversationPageResponse, GrievanceAttachmentItem } from '../../types/citizen'
 import type { OfficerQueueCaseCardItem } from '../../types/officer'
 import {
@@ -57,6 +59,8 @@ export const OfficerCaseWorkspace: React.FC<OfficerCaseWorkspaceProps> = ({
   onCaseUpdated,
 }) => {
   const { t, formatDateTime } = useLocale()
+  const staffScope = useContext(StaffScopeContext)
+  const isSupervisor = Boolean(staffScope?.isSupervisor)
   const [activeTab, setActiveTab] = useState<WorkspaceTab>('operations')
   const [staffOptions, setStaffOptions] = useState<OfficerOption[]>([])
   const [caseDetailMeta, setCaseDetailMeta] = useState<OfficerCaseDetailMetadata | null>(null)
@@ -135,7 +139,7 @@ export const OfficerCaseWorkspace: React.FC<OfficerCaseWorkspaceProps> = ({
       void featureAuthFetch(`/officer/grievances/${encodeURIComponent(item.tracking_ref)}/attachments`)
         .then(async (r) => (r.ok ? ((await r.json()) as GrievanceAttachmentItem[]) : []))
         .then((atts) => {
-          if (active) setCaseAttachments(atts)
+          if (active) setCaseAttachments(Array.isArray(atts) ? atts : [])
         })
         .catch(() => {
           if (active) setCaseAttachments([])
@@ -300,7 +304,12 @@ export const OfficerCaseWorkspace: React.FC<OfficerCaseWorkspaceProps> = ({
                     {t('grievanceDetail.incidentDuration')}:{' '}
                   </dt>
                   <dd className="inline">
-                    {t(`newGrievance.durationOptions.${caseDetailMeta.incident_duration}` as Parameters<typeof t>[0])}
+                    {t(
+                      `newGrievance.durationOptions.${caseDetailMeta.incident_duration.toLowerCase()}` as Parameters<
+                        typeof t
+                      >[0],
+                      { defaultValue: caseDetailMeta.incident_duration },
+                    )}
                   </dd>
                 </div>
               ) : null}
@@ -330,17 +339,17 @@ export const OfficerCaseWorkspace: React.FC<OfficerCaseWorkspaceProps> = ({
 
         <div className="flex flex-wrap items-center gap-2">
           <a
-            href={`/officer/ai-capabilities?trackingRef=${encodeURIComponent(item.tracking_ref)}`}
-            className="rounded-md border border-[#14213d] bg-[#14213d] px-3 py-1.5 text-xs font-medium text-white hover:opacity-95"
+            href={`/officer/ai?trackingRef=${encodeURIComponent(item.tracking_ref)}`}
+            className="rounded-md border border-[var(--ls-brand-800)] bg-[var(--ls-brand-800)] px-3 py-1.5 text-xs font-medium text-white hover:opacity-95"
           >
-            Ask Department AI
+            Ask AI Companion
           </a>
           <button
             type="button"
             onClick={() => setActiveTab('audit_diff')}
             className="rounded-md border border-[var(--ls-border)] bg-white px-3 py-1.5 text-xs font-semibold text-[var(--ls-ink)] hover:bg-[var(--ls-surface-paper)]"
           >
-            Audit Diff (P2)
+            Audit History
           </button>
           <button
             type="button"
@@ -356,11 +365,11 @@ export const OfficerCaseWorkspace: React.FC<OfficerCaseWorkspaceProps> = ({
       <div className="flex flex-wrap gap-1.5 border-b border-[var(--ls-border)] pb-2" role="tablist">
         {(
           [
-            ['operations', 'Assignment, Status & SLA (O2/O3/O5/O11)'],
-            ['communication', 'Internal Notes & Citizen Thread (O12/C8)'],
-            ['privacy_evidence', 'Privacy & Evidence Redaction (P4/P5/C2)'],
-            ['replay_ai', 'Event Replay & AI Copilot (V10/B06)'],
-            ['audit_diff', 'Audit History & Diff'],
+            ['operations', 'Overview & Actions'],
+            ['communication', 'Communication'],
+            ['privacy_evidence', 'Evidence & Privacy'],
+            ['replay_ai', 'Activity & Copilot'],
+            ['audit_diff', 'Audit History'],
           ] as Array<[WorkspaceTab, string]>
         ).map(([tabKey, label]) => (
           <button
@@ -394,37 +403,58 @@ export const OfficerCaseWorkspace: React.FC<OfficerCaseWorkspaceProps> = ({
             onTransitioned={() => onCaseUpdated?.()}
           />
           <SlaBreakdownCard grievanceRefOrId={item.tracking_ref} />
-          <ReassignmentPanel
-            grievanceRefOrId={item.tracking_ref}
-            officerOptions={staffOptions}
-            onReassigned={() => onCaseUpdated?.()}
-          />
           <TriageRoutingReviewCard
             grievanceRefOrId={item.tracking_ref}
             onRoutingUpdated={() => onCaseUpdated?.()}
           />
-          <CaseApprovalsAndDelegationPanel
-            grievanceRefOrId={item.tracking_ref}
-            onActionExecuted={() => onCaseUpdated?.()}
-          />
+          {isSupervisor && (
+            <>
+              <ReassignmentPanel
+                grievanceRefOrId={item.tracking_ref}
+                officerOptions={staffOptions}
+                onReassigned={() => onCaseUpdated?.()}
+              />
+              <CaseApprovalsAndDelegationPanel
+                grievanceRefOrId={item.tracking_ref}
+                onActionExecuted={() => onCaseUpdated?.()}
+              />
+            </>
+          )}
         </div>
       )}
 
       {activeTab === 'communication' && (
         <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
-          <InternalOfficerNotesPanel grievanceRefOrId={item.tracking_ref} />
+          <section className="rounded-lg border border-[var(--ls-border)] bg-white p-4 shadow-sm space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="text-sm font-semibold text-[var(--ls-ink)]">
+                Private Internal Staff Notes
+              </h3>
+              <StatusBadge label="Staff only" tone="neutral" />
+            </div>
+            <p className="text-[11px] text-[var(--ls-muted)]">
+              Internal coordination notes are never shown to citizens.
+            </p>
+            <InternalOfficerNotesPanel grievanceRefOrId={item.tracking_ref} />
+          </section>
 
           <section className="rounded-lg border border-[var(--ls-border)] bg-white p-4 shadow-sm space-y-3">
-            <h3 className="text-sm font-semibold text-[var(--ls-ink)]">
-              Citizen–Department Thread (C8)
-            </h3>
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="text-sm font-semibold text-[var(--ls-ink)]">
+                Citizen–Department Thread
+              </h3>
+              <StatusBadge label="Visible to complainant" tone="info" />
+            </div>
+            <p className="text-[11px] text-[var(--ls-muted)]">
+              Replies sent here are shared directly with the complainant and stored immutably.
+            </p>
             {replyError && (
               <div role="alert" className="rounded border border-red-200 bg-red-50 p-2 text-xs text-red-900">
                 {replyError}
               </div>
             )}
             <div className="max-h-56 space-y-2 overflow-y-auto rounded border border-slate-100 bg-slate-50 p-3 text-xs">
-              {!messagesPage || messagesPage.items.length === 0 ? (
+              {!messagesPage || !Array.isArray(messagesPage.items) || messagesPage.items.length === 0 ? (
                 <p className="text-[var(--ls-muted)]">No messages recorded on this thread yet.</p>
               ) : (
                 messagesPage.items.map((msg) => (
@@ -538,7 +568,7 @@ export const OfficerCaseWorkspace: React.FC<OfficerCaseWorkspaceProps> = ({
           <div className="rounded-lg border border-[var(--ls-border)] bg-slate-50 p-4 space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h3 className="text-sm font-semibold text-[var(--ls-ink)]">
-                Evidence Derivatives (C2) &amp; Visual Redaction (P5)
+                Evidence Derivatives &amp; Visual Redaction
               </h3>
               <div className="flex flex-wrap items-center gap-2">
                 <input
@@ -595,7 +625,7 @@ export const OfficerCaseWorkspace: React.FC<OfficerCaseWorkspaceProps> = ({
           <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 bg-slate-50 p-4">
             <div>
               <h3 className="text-sm font-semibold text-slate-900">
-                Officer Investigation Copilot (B06)
+                Officer Investigation Copilot
               </h3>
               <p className="text-xs text-slate-600">
                 Generate SOP-grounded investigation checklist &amp; draft citizen reply for this case.

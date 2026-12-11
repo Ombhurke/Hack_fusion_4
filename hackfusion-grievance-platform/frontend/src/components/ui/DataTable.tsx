@@ -164,7 +164,7 @@ export const Toolbar: React.FC<ToolbarProps> = ({ title, leading, actions, class
       {title ? <div className="min-w-0">{title}</div> : null}
       {leading ? <div className="flex min-w-0 flex-wrap items-center gap-2">{leading}</div> : null}
     </div>
-    {actions ? <div className="flex shrink-0 flex-wrap items-center gap-2">{actions}</div> : null}
+    {actions ? <div className="flex min-w-0 max-w-full flex-wrap items-center gap-2">{actions}</div> : null}
   </div>
 )
 

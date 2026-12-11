@@ -92,8 +92,9 @@ export const WorkspaceShell: React.FC<WorkspaceShellProps> = ({
       return false
     }
   })
+  const avatarScopeKey = staffScope?.actorUserId || userLabel || null
   const [userMenuOpen, setUserMenuOpen] = useState(false)
-  const [avatarUrl, setAvatarUrl] = useState<string | null>(() => getStoredAvatar())
+  const [avatarUrl, setAvatarUrl] = useState<string | null>(() => getStoredAvatar(avatarScopeKey))
   const userMenuRef = useRef<HTMLDivElement | null>(null)
   const mobileDrawerRef = useRef<HTMLElement | null>(null)
   const mobileCloseBtnRef = useRef<HTMLButtonElement | null>(null)
@@ -107,8 +108,16 @@ export const WorkspaceShell: React.FC<WorkspaceShellProps> = ({
   })
 
   useEffect(() => {
-    return subscribeAvatarUpdates(setAvatarUrl)
-  }, [])
+    let active = true
+    void Promise.resolve().then(() => {
+      if (active) setAvatarUrl(getStoredAvatar(avatarScopeKey))
+    })
+    const unsub = subscribeAvatarUpdates(setAvatarUrl, avatarScopeKey)
+    return () => {
+      active = false
+      unsub()
+    }
+  }, [avatarScopeKey])
 
   const toggleDesktopSidebar = () => {
     setSidebarCollapsed((prev) => {
@@ -262,10 +271,10 @@ export const WorkspaceShell: React.FC<WorkspaceShellProps> = ({
   }
 
   return (
-    <div className="flex min-h-screen flex-col bg-[var(--ls-canvas)] text-[var(--ls-ink)] lg:h-screen lg:supports-[height:100dvh]:h-dvh lg:overflow-hidden print:h-auto print:overflow-visible">
+    <div className="flex min-h-screen min-w-0 max-w-full flex-col overflow-x-hidden bg-[var(--ls-canvas)] text-[var(--ls-ink)] lg:h-screen lg:supports-[height:100dvh]:h-dvh lg:overflow-hidden print:h-auto print:overflow-visible">
       {/* Top Masthead */}
       <header className="sticky top-0 z-30 shrink-0 border-b border-[var(--ls-divider)] bg-[var(--ls-surface)] lg:static">
-        <div className="flex min-h-14 items-center justify-between gap-3 px-4 py-2 sm:px-6">
+        <div className="flex min-h-14 flex-wrap items-center justify-between gap-2 px-3 py-2 sm:flex-nowrap sm:gap-3 sm:px-6">
           <div className="flex items-center gap-3">
             <button
               type="button"
@@ -283,7 +292,7 @@ export const WorkspaceShell: React.FC<WorkspaceShellProps> = ({
             </a>
           </div>
 
-          <div className="flex items-center gap-2 sm:gap-3">
+          <div className="flex min-w-0 max-w-full flex-wrap items-center justify-end gap-2 sm:gap-3">
             <div className="hidden xl:block">
               <NandedSkylineArtwork variant="compact" className="h-9 w-auto opacity-75" />
             </div>
@@ -420,7 +429,7 @@ export const WorkspaceShell: React.FC<WorkspaceShellProps> = ({
         </div>
       </header>
 
-      <div className="flex min-h-[calc(100vh-3.6rem)] flex-1 lg:min-h-0">
+      <div className="flex min-h-[calc(100vh-3.6rem)] min-w-0 max-w-full flex-1 overflow-x-hidden lg:min-h-0">
         {/* Desktop Sidebar (Collapsible 240px <-> 60px, Linear Neutral Rail) */}
         <aside
           aria-label={workspaceLabel}
@@ -573,7 +582,7 @@ export const WorkspaceShell: React.FC<WorkspaceShellProps> = ({
           ref={mainRef}
           id="main-content"
           tabIndex={-1}
-          className="ls-workspace-pattern-bg min-w-0 flex-1 px-4 py-5 pb-24 focus:outline-none sm:px-6 lg:min-h-0 lg:overflow-y-auto lg:px-8 lg:pb-10 print:overflow-visible"
+          className="ls-workspace-pattern-bg min-w-0 max-w-full flex-1 overflow-x-hidden px-4 py-5 pb-24 focus:outline-none sm:px-6 lg:min-h-0 lg:overflow-y-auto lg:px-8 lg:pb-10 print:overflow-visible"
         >
           <div className={`${fluid ? 'w-full' : 'mx-auto max-w-[1360px]'} min-w-0 space-y-5`}>
             {bannerContent}

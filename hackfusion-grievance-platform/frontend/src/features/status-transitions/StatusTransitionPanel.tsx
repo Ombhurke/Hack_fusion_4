@@ -71,7 +71,23 @@ export const StatusTransitionPanel: React.FC<StatusTransitionPanelProps> = ({
       setSelectedStatus(refreshed.allowed_transitions[0]?.to_status ?? '')
       onTransitioned?.(updated)
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : t('statusTransitions.submitError'))
+      const status =
+        err && typeof err === 'object' && 'status' in err ? Number((err as { status: unknown }).status) : 0
+      if (status === 409) {
+        try {
+          const refreshed = await fetchAllowedTransitions(grievanceRefOrId)
+          setData(refreshed)
+          setSelectedStatus(refreshed.allowed_transitions[0]?.to_status ?? '')
+          onTransitioned?.(undefined as unknown as TransitionResponse)
+        } catch {
+          // Keep existing notice if refresh also fails
+        }
+        setErrorMsg(
+          'Case state changed concurrently (409). Latest status and version loaded — please review before submitting again.',
+        )
+      } else {
+        setErrorMsg(err instanceof Error ? err.message : t('statusTransitions.submitError'))
+      }
     } finally {
       setSubmitting(false)
     }
