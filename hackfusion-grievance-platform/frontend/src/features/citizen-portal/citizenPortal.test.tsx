@@ -237,10 +237,10 @@ describe('LokSuno Phase 1 Citizen Portal End-to-End UI Flow', () => {
     expect(screen.getByRole('menuitem', { name: 'Sign Out' })).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'User menu' }))
 
-    // 3. Manual grievance form via inline secondary action
+    // 3. Manual 4-step grievance form via inline secondary action
     fireEvent.click(screen.getByRole('button', { name: /Fill a grievance form instead/i }))
     await waitFor(() => {
-      expect(screen.getByRole('heading', { name: /Raise a new grievance/i })).toBeInTheDocument()
+      expect(screen.getByLabelText(/Complaint title/i)).toBeInTheDocument()
     })
 
     fireEvent.change(screen.getByLabelText(/Complaint title/i), {
@@ -255,10 +255,15 @@ describe('LokSuno Phase 1 Citizen Portal End-to-End UI Flow', () => {
     fireEvent.change(screen.getByLabelText(/Complaint description/i), {
       target: { value: 'Drinking water supply pipe burst near school gate since 6 AM today.' },
     })
+    fireEvent.click(screen.getByRole('button', { name: /→ Continue/ }))
+
     fireEvent.change(screen.getByLabelText(/Taluka/i), { target: { value: 'jur-nanded' } })
     fireEvent.change(screen.getByLabelText(/Locality \/ Area/i), {
       target: { value: 'Shivaji Nagar' },
     })
+    fireEvent.click(screen.getByRole('button', { name: /→ Continue/ }))
+    // Step 3 (Supporting info) -> Step 4 (Review & Submit)
+    fireEvent.click(screen.getByRole('button', { name: /→ Continue/ }))
     fireEvent.click(screen.getByRole('checkbox'))
     fireEvent.click(screen.getByRole('button', { name: /Submit Grievance/i }))
 

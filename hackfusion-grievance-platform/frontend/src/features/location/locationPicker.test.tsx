@@ -145,7 +145,7 @@ function mockSession() {
   })
 }
 
-function fillRequiredGrievanceFields() {
+function fillStep1AndAdvance() {
   fireEvent.change(screen.getByLabelText(/Complaint title/i), {
     target: { value: 'Main water pipeline burst near junction' },
   })
@@ -158,13 +158,23 @@ function fillRequiredGrievanceFields() {
   fireEvent.change(screen.getByLabelText(/Complaint description/i), {
     target: { value: 'Clean water has been flooding the street outside school since 6 AM.' },
   })
+  fireEvent.click(screen.getByRole('button', { name: /→ Continue/ }))
+}
+
+function fillStep2ManualFields() {
   fireEvent.change(screen.getByLabelText(/^Taluka/i), {
     target: { value: '00000000-0000-4000-8000-000000000020' },
   })
   fireEvent.change(screen.getByLabelText(/Locality \/ Area/i), {
     target: { value: 'Shivaji Nagar' },
   })
+}
+
+function advanceFromStep2ToSubmit() {
+  fireEvent.click(screen.getByRole('button', { name: /→ Continue/ })) // -> Step 3
+  fireEvent.click(screen.getByRole('button', { name: /→ Continue/ })) // -> Step 4 Review
   fireEvent.click(screen.getByRole('checkbox'))
+  fireEvent.click(screen.getByRole('button', { name: 'Submit Grievance' }))
 }
 
 describe('LokSuno G1 Location Service, Reducer & Map Picker', () => {
@@ -317,7 +327,8 @@ describe('LokSuno G1 Location Service, Reducer & Map Picker', () => {
       </LocaleProvider>,
     )
 
-    // No automatic GPS call on mount
+    // Navigate to Step 2 first; verify no automatic GPS call on mount
+    fireEvent.click(screen.getByRole('button', { name: /Incident Location/i }))
     expect(getCurrentPosition).not.toHaveBeenCalled()
     expect(watchPosition).not.toHaveBeenCalled()
 
@@ -350,19 +361,20 @@ describe('LokSuno G1 Location Service, Reducer & Map Picker', () => {
     fireEvent.click(screen.getByTestId('leaflet-map-click-surface'))
     expect(screen.getByText(/19\.145555, 77\.329999/)).toBeTruthy()
 
-    // Trying to submit before confirming pin blocks submission
-    fillRequiredGrievanceFields()
-    fireEvent.click(screen.getByRole('button', { name: 'Submit Grievance' }))
+    // Trying to advance before confirming pin blocks transition
+    fillStep2ManualFields()
+    fireEvent.click(screen.getByRole('button', { name: /→ Continue/ }))
     expect(
       screen.getAllByText(/Please confirm your map location pin/i).length,
     ).toBeGreaterThanOrEqual(1)
     expect(onCreated).not.toHaveBeenCalled()
 
-    // Confirm pin and submit
+    // Confirm pin, fill Step 1, then advance cleanly through Step 3 -> Step 4 Submit
     fireEvent.click(screen.getByRole('button', { name: 'Confirm grievance location' }))
     expect(screen.getByText('Location confirmed')).toBeTruthy()
-
-    fireEvent.click(screen.getByRole('button', { name: 'Submit Grievance' }))
+    fireEvent.click(screen.getByRole('button', { name: /Issue & Category/i }))
+    fillStep1AndAdvance()
+    advanceFromStep2ToSubmit()
     await waitFor(() => {
       expect(onCreated).toHaveBeenCalledTimes(1)
     })
@@ -439,12 +451,13 @@ describe('LokSuno G1 Location Service, Reducer & Map Picker', () => {
       </LocaleProvider>,
     )
 
+    fillStep1AndAdvance()
     fireEvent.click(screen.getByRole('button', { name: 'Use my current location' }))
     fireEvent.click(screen.getByRole('button', { name: 'Allow & detect location' }))
     expect(screen.getByRole('alert').textContent).toMatch(expectedMsg)
 
-    fillRequiredGrievanceFields()
-    fireEvent.click(screen.getByRole('button', { name: 'Submit Grievance' }))
+    fillStep2ManualFields()
+    advanceFromStep2ToSubmit()
     await waitFor(() => {
       expect(onCreated).toHaveBeenCalledTimes(1)
     })
@@ -468,6 +481,7 @@ describe('LokSuno G1 Location Service, Reducer & Map Picker', () => {
       </LocaleProvider>,
     )
 
+    fireEvent.click(screen.getByRole('button', { name: /Incident Location/i }))
     fireEvent.click(screen.getByRole('button', { name: 'Use my current location' }))
     fireEvent.click(screen.getByRole('button', { name: 'Allow & detect location' }))
     expect(screen.getByRole('alert').textContent).toMatch(/does not support GPS geolocation/i)
@@ -512,6 +526,8 @@ describe('LokSuno G1 Location Service, Reducer & Map Picker', () => {
       </LocaleProvider>,
     )
 
+    const stepsHi = screen.getByRole('navigation').querySelectorAll('button')
+    fireEvent.click(stepsHi[1])
     fireEvent.click(screen.getByRole('button', { name: 'मेरा वर्तमान स्थान उपयोग करें' }))
     fireEvent.click(screen.getByRole('button', { name: 'सहमति दें और स्थान खोजें' }))
     expect(screen.getByText(/कम GPS सटीकता/)).toBeTruthy()

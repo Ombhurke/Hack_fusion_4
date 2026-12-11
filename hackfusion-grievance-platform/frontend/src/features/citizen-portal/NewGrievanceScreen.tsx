@@ -125,6 +125,9 @@ export const NewGrievanceScreen: React.FC<NewGrievanceScreenProps> = ({
   const [draftAnnouncement, setDraftAnnouncement] = useState('')
   const [agentPrefilledApplied, setAgentPrefilledApplied] = useState(false)
   const [agentPrefilledLocationMissing, setAgentPrefilledLocationMissing] = useState(false)
+  const [activeStep, setActiveStep] = useState<1 | 2 | 3 | 4>(1)
+  const [showOptionalDetails, setShowOptionalDetails] = useState(false)
+  const [confirmingDiscard, setConfirmingDiscard] = useState(false)
   const [resolvedSessionUserId, setResolvedSessionUserId] = useState<string | null>(null)
   const [resolvedSessionChecked, setResolvedSessionChecked] = useState(false)
   const appliedAgentDraftRef = useRef<string | null>(null)
@@ -286,6 +289,14 @@ export const NewGrievanceScreen: React.FC<NewGrievanceScreenProps> = ({
       if (draft.incidentDuration) setIncidentDuration(draft.incidentDuration)
       if (draft.referenceNumber) setReferenceNumber(draft.referenceNumber)
       if (draft.desiredOutcome) setDesiredOutcome(draft.desiredOutcome)
+      if (
+        draft.incidentDate ||
+        draft.incidentDuration ||
+        draft.referenceNumber ||
+        draft.desiredOutcome
+      ) {
+        setShowOptionalDetails(true)
+      }
       if (draft.categoryId && categories.length > 0) {
         const directMatch = categories.find((c) => c.category_id === draft.categoryId)
         if (directMatch) {
@@ -401,10 +412,31 @@ export const NewGrievanceScreen: React.FC<NewGrievanceScreenProps> = ({
       setIncidentDuration(draft.incidentDuration ?? '')
       setReferenceNumber(draft.referenceNumber ?? '')
       setDesiredOutcome(draft.desiredOutcome ?? '')
+      if (
+        draft.incidentDate ||
+        draft.incidentDuration ||
+        draft.referenceNumber ||
+        draft.desiredOutcome
+      ) {
+        setShowOptionalDetails(true)
+      }
       setAgentPrefilledLocationMissing(!sanitizedLocality)
       setConfirmedRouting(Boolean(resolvedCategoryId && draft.confirmedRouting))
       setErrorMessage(null)
       setInvalidField(null)
+
+      const step1Complete =
+        draft.title.trim().length >= 5 &&
+        Boolean(resolvedCategoryId) &&
+        draft.description.trim().length >= 15
+      const step2Complete = Boolean(resolvedJurisdictionId) && sanitizedLocality.trim().length >= 2
+      if (step1Complete && step2Complete) {
+        setActiveStep(4)
+      } else if (step1Complete) {
+        setActiveStep(2)
+      } else {
+        setActiveStep(1)
+      }
 
       if (draft.gpsLocation) {
         applyAgentGpsLocation({
@@ -668,20 +700,113 @@ export const NewGrievanceScreen: React.FC<NewGrievanceScreenProps> = ({
     setDraftAnnouncement(t('newGrievance.savedHomeAppliedAnnouncement'))
   }
 
+  const validateStep = (step: 1 | 2 | 3): boolean => {
+    setErrorMessage(null)
+    setInvalidField(null)
+
+    if (step === 1) {
+      const cleanTitle = title.trim()
+      const cleanDesc = description.trim()
+      if (cleanTitle.length < 5) {
+        setErrorMessage(t('newGrievance.validationTitleLength'))
+        setInvalidField('title')
+        titleRef.current?.focus()
+        return false
+      }
+      if (!selectedCategoryName) {
+        setErrorMessage(t('newGrievance.validationCategory'))
+        setInvalidField('category')
+        categoryRef.current?.focus()
+        return false
+      }
+      if (!selectedEntry) {
+        setErrorMessage(t('newGrievance.validationCategory'))
+        setInvalidField('subcategory')
+        subcategoryRef.current?.focus()
+        return false
+      }
+      if (cleanDesc.length < 15) {
+        setErrorMessage(t('newGrievance.validationDescriptionLength'))
+        setInvalidField('description')
+        descriptionRef.current?.focus()
+        return false
+      }
+      return true
+    }
+
+    if (step === 2) {
+      const cleanLocality = locality.trim()
+      if (!jurisdictionId) {
+        setErrorMessage(t('newGrievance.validationTaluka'))
+        setInvalidField('taluka')
+        talukaRef.current?.focus()
+        return false
+      }
+      if (cleanLocality.length < 2) {
+        setErrorMessage(t('newGrievance.validationLocality'))
+        setInvalidField('locality')
+        localityRef.current?.focus()
+        return false
+      }
+      if (geolocation.state.status === 'pin_unconfirmed') {
+        setErrorMessage(t('newGrievance.validationConfirmPin'))
+        setInvalidField('locationPin')
+        locationConfirmRef.current?.focus()
+        return false
+      }
+      return true
+    }
+
+    if (incidentDate && (incidentDate < '1950-01-01' || incidentDate > todayIst)) {
+      setShowOptionalDetails(true)
+      setErrorMessage(t('newGrievance.validationIncidentDateFuture'))
+      setInvalidField('incidentDate')
+      incidentDateRef.current?.focus()
+      return false
+    }
+    return true
+  }
+
   const jumpToStep = (step: 1 | 2 | 3 | 4) => {
-    const targetRef =
-      step === 1
-        ? section1Ref.current
-        : step === 2
-          ? section2Ref.current
-          : step === 3
-            ? section3Ref.current
-            : section4Ref.current
-    targetRef?.scrollIntoView?.({ behavior: 'smooth', block: 'start' })
-    if (step === 1) titleRef.current?.focus()
-    else if (step === 2) talukaRef.current?.focus()
-    else if (step === 3) incidentDateRef.current?.focus()
-    else confirmRef.current?.focus()
+    if (
+      step === 3 &&
+      (incidentDate || incidentDuration || referenceNumber.trim() || desiredOutcome.trim())
+    ) {
+      setShowOptionalDetails(true)
+    }
+    setActiveStep(step)
+    setErrorMessage(null)
+    setInvalidField(null)
+    window.setTimeout(() => {
+      if (step === 1) titleRef.current?.focus()
+      else if (step === 2) talukaRef.current?.focus()
+      else if (step === 3) incidentDateRef.current?.focus()
+      else confirmRef.current?.focus()
+    }, 0)
+  }
+
+  const handleContinueStep = (nextStep: 2 | 3 | 4) => {
+    const current = (nextStep - 1) as 1 | 2 | 3
+    if (!validateStep(current)) return
+    if (
+      nextStep === 3 &&
+      (incidentDate || incidentDuration || referenceNumber.trim() || desiredOutcome.trim())
+    ) {
+      setShowOptionalDetails(true)
+    }
+    setActiveStep(nextStep)
+    window.setTimeout(() => {
+      if (nextStep === 2) talukaRef.current?.focus()
+      else if (nextStep === 3) incidentDateRef.current?.focus()
+      else confirmRef.current?.focus()
+    }, 0)
+  }
+
+  const handleSaveAndExit = async () => {
+    if (citizenUserId && hasUserEditedRef.current && !submittedRef.current) {
+      await saveNow(latestFieldsRef.current)
+    }
+    onCancel()
   }
 
   const handleCategoryChange = (categoryName: string) => {
@@ -716,56 +841,16 @@ export const NewGrievanceScreen: React.FC<NewGrievanceScreenProps> = ({
     setErrorMessage(null)
     setInvalidField(null)
 
-    const cleanTitle = title.trim()
-    const cleanDesc = description.trim()
-    const cleanLocality = locality.trim()
-
-    if (cleanTitle.length < 5) {
-      setErrorMessage(t('newGrievance.validationTitleLength'))
-      setInvalidField('title')
-      titleRef.current?.focus()
+    if (!validateStep(1)) {
+      setActiveStep(1)
       return
     }
-    if (!selectedCategoryName) {
-      setErrorMessage(t('newGrievance.validationCategory'))
-      setInvalidField('category')
-      categoryRef.current?.focus()
+    if (!validateStep(2)) {
+      setActiveStep(2)
       return
     }
-    if (!selectedEntry) {
-      setErrorMessage(t('newGrievance.validationCategory'))
-      setInvalidField('subcategory')
-      subcategoryRef.current?.focus()
-      return
-    }
-    if (cleanDesc.length < 15) {
-      setErrorMessage(t('newGrievance.validationDescriptionLength'))
-      setInvalidField('description')
-      descriptionRef.current?.focus()
-      return
-    }
-    if (!jurisdictionId) {
-      setErrorMessage(t('newGrievance.validationTaluka'))
-      setInvalidField('taluka')
-      talukaRef.current?.focus()
-      return
-    }
-    if (cleanLocality.length < 2) {
-      setErrorMessage(t('newGrievance.validationLocality'))
-      setInvalidField('locality')
-      localityRef.current?.focus()
-      return
-    }
-    if (incidentDate && (incidentDate < '1950-01-01' || incidentDate > todayIst)) {
-      setErrorMessage(t('newGrievance.validationIncidentDateFuture'))
-      setInvalidField('incidentDate')
-      incidentDateRef.current?.focus()
-      return
-    }
-    if (geolocation.state.status === 'pin_unconfirmed') {
-      setErrorMessage(t('newGrievance.validationConfirmPin'))
-      setInvalidField('locationPin')
-      locationConfirmRef.current?.focus()
+    if (!validateStep(3)) {
+      setActiveStep(3)
       return
     }
     if (!confirmedRouting) {
@@ -774,6 +859,13 @@ export const NewGrievanceScreen: React.FC<NewGrievanceScreenProps> = ({
       confirmRef.current?.focus()
       return
     }
+    if (!selectedEntry) {
+      setActiveStep(1)
+      return
+    }
+    const cleanTitle = title.trim()
+    const cleanDesc = description.trim()
+    const cleanLocality = locality.trim()
 
     const locationPayload = buildGrievanceLocationSubmission(geolocation.state)
     const cleanRefNumber = referenceNumber.trim()
@@ -956,14 +1048,20 @@ export const NewGrievanceScreen: React.FC<NewGrievanceScreenProps> = ({
   }
 
   return (
-    <section className="w-full rounded-xl border border-[var(--ls-border)] bg-[var(--ls-surface)] p-6 sm:p-8 shadow-xs">
+    <section className="mx-auto w-full max-w-[780px] space-y-6">
       <p role="status" aria-live="polite" className="sr-only">
         {draftAnnouncement}
       </p>
 
-      <div className="border-b border-[var(--ls-border-strong)] pb-4">
-        <h1 className="ls-serif text-3xl font-bold text-[var(--ls-ink)]">{t('newGrievance.title')}</h1>
-        <p className="mt-1 text-sm text-[var(--ls-muted)]">{t('newGrievance.subtitle')}</p>
+      <div>
+        <button
+          type="button"
+          onClick={onCancel}
+          className="inline-flex items-center gap-1.5 text-xs font-medium text-[var(--ls-muted)] hover:text-[var(--ls-ink)]"
+        >
+          <span aria-hidden="true">←</span>
+          <span>{t('nav.dashboard')}</span>
+        </button>
       </div>
 
       {agentPrefilledApplied ? (
@@ -1094,10 +1192,10 @@ export const NewGrievanceScreen: React.FC<NewGrievanceScreenProps> = ({
           </button>
         </div>
       ) : (
-        <form onSubmit={(e) => void handleSubmit(e)} className="mt-5 space-y-6" noValidate>
+        <form onSubmit={(e) => void handleSubmit(e)} className="space-y-6" noValidate>
           <nav
             aria-label={t('newGrievance.stepsNavAriaLabel')}
-            className="grid grid-cols-2 gap-2 rounded-lg border border-[var(--ls-border)] bg-[var(--ls-surface-paper)] p-2 sm:grid-cols-4"
+            className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--ls-divider)] pb-4"
           >
             {(
               [
@@ -1106,39 +1204,57 @@ export const NewGrievanceScreen: React.FC<NewGrievanceScreenProps> = ({
                 [3, t('newGrievance.step3Short')],
                 [4, t('newGrievance.step4Short')],
               ] as const
-            ).map(([stepNum, label]) => (
-              <button
-                key={stepNum}
-                type="button"
-                onClick={() => jumpToStep(stepNum)}
-                className="flex items-center gap-2 rounded-md border border-transparent bg-white px-2.5 py-1.5 text-left text-xs font-medium text-[var(--ls-ink)] transition hover:border-[var(--ls-brand-800)]/40 hover:bg-[var(--ls-brand-50)]"
-              >
-                <span className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-[var(--ls-brand-800)]/10 font-mono text-[11px] font-bold text-[var(--ls-brand-800)]">
-                  {stepNum}
-                </span>
-                <span className="truncate">{label}</span>
-              </button>
-            ))}
+            ).map(([stepNum, label]) => {
+              const isCurrent = activeStep === stepNum
+              const isCompleted = activeStep > stepNum
+              return (
+                <button
+                  key={stepNum}
+                  type="button"
+                  aria-current={isCurrent ? 'step' : undefined}
+                  onClick={() => jumpToStep(stepNum)}
+                  className={`flex items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs transition ${
+                    isCurrent
+                      ? 'font-semibold text-[var(--ls-ink)]'
+                      : 'font-medium text-[var(--ls-muted)] hover:text-[var(--ls-ink)]'
+                  }`}
+                >
+                  <span
+                    className={`inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-[11px] font-semibold ${
+                      isCompleted
+                        ? 'bg-emerald-100 text-emerald-800'
+                        : isCurrent
+                          ? 'bg-[#24586D] text-white'
+                          : 'border border-[var(--ls-divider)] bg-white text-[var(--ls-muted)]'
+                    }`}
+                  >
+                    {isCompleted ? '✓' : stepNum}
+                  </span>{' '}
+                  <span className="truncate">{label}</span>
+                </button>
+              )
+            })}
           </nav>
 
           {errorMessage ? (
             <p
               id={errorAlertId}
               role="alert"
-              className="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-900"
+              className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-xs text-red-900"
             >
               {errorMessage}
             </p>
           ) : null}
 
+          {activeStep === 1 ? (
           <section
             ref={section1Ref}
             aria-label={t('newGrievance.step1Heading')}
-            className="space-y-4 rounded-lg border border-[var(--ls-border)] bg-white p-4 sm:p-5"
+            className="space-y-5"
           >
-            <h2 className="ls-serif text-base font-bold text-[var(--ls-ink)]">
+            <h1 className="ls-serif text-2xl font-bold tracking-tight text-[var(--ls-ink)] sm:text-[28px]">
               {t('newGrievance.step1Heading')}
-            </h2>
+            </h1>
             <div>
               <label htmlFor={titleId} className="block text-sm font-medium text-[var(--ls-ink)]">
               {t('newGrievance.complaintTitleLabel')}{' '}
@@ -1166,7 +1282,7 @@ export const NewGrievanceScreen: React.FC<NewGrievanceScreenProps> = ({
                 queueDraftSave({ ...latestFieldsRef.current, title: nextTitle })
               }}
               placeholder={t('newGrievance.complaintTitlePlaceholder')}
-              className="notranslate mt-1.5 w-full rounded-md border border-[var(--ls-border)] bg-white px-3 py-2 text-sm text-[var(--ls-ink)] focus:border-[var(--ls-brand-800)] focus:outline-none focus:ring-2 focus:ring-[var(--ls-brand-800)]/20"
+              className="notranslate mt-1.5 w-full rounded-lg border border-[var(--ls-divider)] bg-white px-3.5 py-2.5 text-sm text-[var(--ls-ink)] focus:border-[#24586D] focus:outline-none focus:ring-2 focus:ring-[#24586D]/20"
             />
           </div>
 
@@ -1191,7 +1307,7 @@ export const NewGrievanceScreen: React.FC<NewGrievanceScreenProps> = ({
                 }
                 value={selectedCategoryName}
                 onChange={(e) => handleCategoryChange(e.target.value)}
-                className="mt-1.5 w-full rounded-md border border-[var(--ls-border)] bg-white px-3 py-2 text-sm text-[var(--ls-ink)] focus:border-[var(--ls-brand-800)] focus:outline-none focus:ring-2 focus:ring-[var(--ls-brand-800)]/20"
+                className="mt-1.5 w-full rounded-lg border border-[var(--ls-divider)] bg-white px-3.5 py-2.5 text-sm text-[var(--ls-ink)] focus:border-[#24586D] focus:outline-none focus:ring-2 focus:ring-[#24586D]/20"
               >
                 <option value="">{t('newGrievance.selectCategory')}</option>
                 {distinctCategoryEntries.map((entry) => (
@@ -1230,7 +1346,7 @@ export const NewGrievanceScreen: React.FC<NewGrievanceScreenProps> = ({
                 disabled={!selectedCategoryName}
                 value={selectedCategoryId}
                 onChange={(e) => handleSubcategoryChange(e.target.value)}
-                className="mt-1.5 w-full rounded-md border border-[var(--ls-border)] bg-white px-3 py-2 text-sm text-[var(--ls-ink)] disabled:bg-[var(--ls-surface-paper)] disabled:text-[var(--ls-muted)] focus:border-[var(--ls-brand-800)] focus:outline-none focus:ring-2 focus:ring-[var(--ls-brand-800)]/20"
+                className="mt-1.5 w-full rounded-lg border border-[var(--ls-divider)] bg-white px-3.5 py-2.5 text-sm text-[var(--ls-ink)] disabled:bg-[var(--ls-surface-paper)] disabled:text-[var(--ls-muted)] focus:border-[#24586D] focus:outline-none focus:ring-2 focus:ring-[#24586D]/20"
               >
                 <option value="">{t('newGrievance.selectSubcategory')}</option>
                 {filteredSubcategories.map((item) => (
@@ -1282,22 +1398,35 @@ export const NewGrievanceScreen: React.FC<NewGrievanceScreenProps> = ({
                 queueDraftSave({ ...latestFieldsRef.current, description: nextDescription })
               }}
               placeholder={t('newGrievance.descriptionPlaceholder')}
-              className="notranslate mt-1.5 w-full rounded-md border border-[var(--ls-border)] bg-white px-3 py-2 text-sm text-[var(--ls-ink)] focus:border-[var(--ls-brand-800)] focus:outline-none focus:ring-2 focus:ring-[var(--ls-brand-800)]/20"
+              className="notranslate mt-1.5 w-full rounded-lg border border-[var(--ls-divider)] bg-white px-3.5 py-2.5 text-sm text-[var(--ls-ink)] focus:border-[#24586D] focus:outline-none focus:ring-2 focus:ring-[#24586D]/20"
             />
             </div>
-          </section>
 
+            <div>
+              <button
+                type="button"
+                onClick={onCancel}
+                className="inline-flex items-center gap-1.5 text-xs font-medium text-[#24586D] hover:underline"
+              >
+                <span aria-hidden="true">✦</span>
+                <span>Ask Sahayak for help</span>
+              </button>
+            </div>
+          </section>
+          ) : null}
+
+          {activeStep === 2 ? (
           <section
             ref={section2Ref}
             aria-label={t('newGrievance.step2Heading')}
-            className="space-y-4 rounded-lg border border-[var(--ls-border)] bg-white p-4 sm:p-5"
+            className="space-y-5"
           >
             <div className="flex flex-wrap items-start justify-between gap-2">
               <div>
-                <h2 className="ls-serif text-base font-bold text-[var(--ls-ink)]">
+                <h1 className="ls-serif text-2xl font-bold tracking-tight text-[var(--ls-ink)] sm:text-[28px]">
                   {t('newGrievance.step2Heading')}
-                </h2>
-                <p className="mt-0.5 text-xs text-[var(--ls-muted)]">
+                </h1>
+                <p className="mt-1 text-xs text-[var(--ls-muted)]">
                   {t('newGrievance.step2Subtitle')}
                 </p>
               </div>
@@ -1306,7 +1435,7 @@ export const NewGrievanceScreen: React.FC<NewGrievanceScreenProps> = ({
                   type="button"
                   data-support-target="citizen.grievance_saved_location"
                   onClick={handleUseSavedHomeLocation}
-                  className="rounded-md border border-[var(--ls-brand-800)] bg-white px-3 py-1.5 text-xs font-semibold text-[var(--ls-brand-800)] hover:bg-[var(--ls-brand-50)]"
+                  className="rounded-lg border border-[#24586D]/40 bg-white px-3 py-1.5 text-xs font-semibold text-[#24586D] hover:bg-[#EDF3F5]"
                 >
                   {t('newGrievance.useSavedHomeLocation')}
                 </button>
@@ -1314,7 +1443,7 @@ export const NewGrievanceScreen: React.FC<NewGrievanceScreenProps> = ({
             </div>
 
             {hasSavedHomeLocation ? (
-              <p className="rounded-md border border-[var(--ls-border)] bg-[var(--ls-surface-paper)] px-3 py-2 text-xs text-[var(--ls-muted)]">
+              <p className="rounded-lg border border-[var(--ls-divider)] bg-white px-3.5 py-2 text-xs text-[var(--ls-muted)]">
                 {t('newGrievance.savedHomeHelper', {
                   summary:
                     [profile?.home_taluka_name, profile?.home_locality]
@@ -1356,7 +1485,7 @@ export const NewGrievanceScreen: React.FC<NewGrievanceScreenProps> = ({
                     jurisdictionId: nextJurisdictionId,
                   })
                 }}
-                className="mt-1.5 w-full rounded-md border border-[var(--ls-border)] bg-white px-3 py-2 text-sm text-[var(--ls-ink)] focus:border-[var(--ls-brand-800)] focus:outline-none focus:ring-2 focus:ring-[var(--ls-brand-800)]/20"
+                className="mt-1.5 w-full rounded-lg border border-[var(--ls-divider)] bg-white px-3.5 py-2.5 text-sm text-[var(--ls-ink)] focus:border-[#24586D] focus:outline-none focus:ring-2 focus:ring-[#24586D]/20"
               >
                 <option value="">{t('newGrievance.selectTaluka')}</option>
                 {jurisdictions.map((j) => (
@@ -1400,7 +1529,7 @@ export const NewGrievanceScreen: React.FC<NewGrievanceScreenProps> = ({
                   queueDraftSave({ ...latestFieldsRef.current, locality: nextLocality })
                 }}
                 placeholder={t('newGrievance.localityPlaceholder')}
-                className="notranslate mt-1.5 w-full rounded-md border border-[var(--ls-border)] bg-white px-3 py-2 text-sm text-[var(--ls-ink)] focus:border-[var(--ls-brand-800)] focus:outline-none focus:ring-2 focus:ring-[var(--ls-brand-800)]/20"
+                className="notranslate mt-1.5 w-full rounded-lg border border-[var(--ls-divider)] bg-white px-3.5 py-2.5 text-sm text-[var(--ls-ink)] focus:border-[#24586D] focus:outline-none focus:ring-2 focus:ring-[#24586D]/20"
               />
             </div>
           </div>
@@ -1429,7 +1558,7 @@ export const NewGrievanceScreen: React.FC<NewGrievanceScreenProps> = ({
           {mismatchSuggestion ? (
             <div
               role="status"
-              className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-amber-300 bg-[#FFF8E6] px-3.5 py-2.5 text-xs text-[var(--ls-ink)]"
+              className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-300 bg-[#FFF8E6] px-4 py-3 text-xs text-[var(--ls-ink)]"
             >
               <p className="font-medium">
                 {t('newGrievance.locationMismatchWarning', {
@@ -1454,7 +1583,7 @@ export const NewGrievanceScreen: React.FC<NewGrievanceScreenProps> = ({
                       jurisdictionId: nextJurId,
                     })
                   }}
-                  className="rounded border border-[var(--ls-brand-800)] bg-white px-2.5 py-1 text-xs font-semibold text-[var(--ls-brand-800)] hover:bg-[var(--ls-brand-50)]"
+                  className="rounded-lg border border-[#24586D] bg-white px-2.5 py-1 text-xs font-semibold text-[#24586D] hover:bg-[#EDF3F5]"
                 >
                   {t('newGrievance.switchToDetectedTaluka', {
                     taluka: resolveJurisdictionLabel(
@@ -1466,7 +1595,7 @@ export const NewGrievanceScreen: React.FC<NewGrievanceScreenProps> = ({
                 <button
                   type="button"
                   onClick={() => setDismissedMismatchKey(mismatchSuggestion.pairKey)}
-                  className="rounded border border-[var(--ls-border)] bg-white px-2.5 py-1 text-xs font-medium text-[var(--ls-muted)] hover:bg-slate-50"
+                  className="rounded-lg border border-[var(--ls-divider)] bg-white px-2.5 py-1 text-xs font-medium text-[var(--ls-muted)] hover:bg-slate-50"
                 >
                   {t('newGrievance.keepSelectedTaluka', {
                     taluka: resolveJurisdictionLabel(
@@ -1479,22 +1608,54 @@ export const NewGrievanceScreen: React.FC<NewGrievanceScreenProps> = ({
             </div>
           ) : null}
           </section>
+          ) : null}
 
+          {activeStep === 3 ? (
           <section
             ref={section3Ref}
             data-support-target="citizen.grievance_details_optional"
             aria-label={t('newGrievance.step3Heading')}
-            className="space-y-4 rounded-lg border border-[var(--ls-border)] bg-white p-4 sm:p-5"
+            className="space-y-5"
           >
             <div>
-              <h2 className="ls-serif text-base font-bold text-[var(--ls-ink)]">
+              <h1 className="ls-serif text-2xl font-bold tracking-tight text-[var(--ls-ink)] sm:text-[28px]">
                 {t('newGrievance.step3Heading')}
-              </h2>
-              <p className="mt-0.5 text-xs text-[var(--ls-muted)]">
+              </h1>
+              <p className="mt-1 text-xs text-[var(--ls-muted)]">
                 {t('newGrievance.step3Subtitle')}
               </p>
             </div>
 
+            <EvidenceAttachmentSection
+              mode="staging"
+              disabled={isSubmitting}
+              stagedItems={stagedEvidence}
+              onAddFiles={handleAddStagedFiles}
+              onRemoveStaged={handleRemoveStagedFile}
+              validationMessage={evidenceValidationMsg}
+            />
+
+            {citizenUserId && stagedEvidence.length > 0 ? (
+              <p className="text-xs text-[var(--ls-muted)]">
+                {t('offlineDraft.localOnlyAttachmentsNote')}
+              </p>
+            ) : null}
+
+            <div className="border-t border-[var(--ls-divider)] pt-4">
+              <button
+                type="button"
+                aria-expanded={showOptionalDetails}
+                onClick={() => setShowOptionalDetails((prev) => !prev)}
+                className="flex w-full items-center justify-between text-left text-sm font-semibold text-[var(--ls-ink)]"
+              >
+                <span>Additional information</span>
+                <span className="text-xs font-normal text-[var(--ls-muted)]">
+                  {t('profile.optionalTag')} {showOptionalDetails ? '▴' : '▾'}
+                </span>
+              </button>
+
+              {showOptionalDetails ? (
+              <div className="mt-4 space-y-4">
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
               <div>
                 <label
@@ -1522,7 +1683,7 @@ export const NewGrievanceScreen: React.FC<NewGrievanceScreenProps> = ({
                     if (invalidField === 'incidentDate') setInvalidField(null)
                     queueDraftSave({ ...latestFieldsRef.current, incidentDate: nextDate })
                   }}
-                  className="mt-1.5 w-full rounded-md border border-[var(--ls-border)] bg-white px-3 py-2 text-sm text-[var(--ls-ink)] focus:border-[var(--ls-brand-800)] focus:outline-none focus:ring-2 focus:ring-[var(--ls-brand-800)]/20"
+                  className="mt-1.5 w-full rounded-lg border border-[var(--ls-divider)] bg-white px-3.5 py-2 text-sm text-[var(--ls-ink)] focus:border-[#24586D] focus:outline-none focus:ring-2 focus:ring-[#24586D]/20"
                 />
               </div>
 
@@ -1544,7 +1705,7 @@ export const NewGrievanceScreen: React.FC<NewGrievanceScreenProps> = ({
                     setIncidentDuration(nextDur)
                     queueDraftSave({ ...latestFieldsRef.current, incidentDuration: nextDur })
                   }}
-                  className="mt-1.5 w-full rounded-md border border-[var(--ls-border)] bg-white px-3 py-2 text-sm text-[var(--ls-ink)] focus:border-[var(--ls-brand-800)] focus:outline-none focus:ring-2 focus:ring-[var(--ls-brand-800)]/20"
+                  className="mt-1.5 w-full rounded-lg border border-[var(--ls-divider)] bg-white px-3.5 py-2 text-sm text-[var(--ls-ink)] focus:border-[#24586D] focus:outline-none focus:ring-2 focus:ring-[#24586D]/20"
                 >
                   <option value="">{t('newGrievance.selectDuration')}</option>
                   {INCIDENT_DURATION_OPTIONS.map((code) => (
@@ -1578,7 +1739,7 @@ export const NewGrievanceScreen: React.FC<NewGrievanceScreenProps> = ({
                   queueDraftSave({ ...latestFieldsRef.current, referenceNumber: nextRef })
                 }}
                 placeholder={t('newGrievance.referenceNumberPlaceholder')}
-                className="notranslate mt-1.5 w-full rounded-md border border-[var(--ls-border)] bg-white px-3 py-2 text-sm text-[var(--ls-ink)] focus:border-[var(--ls-brand-800)] focus:outline-none focus:ring-2 focus:ring-[var(--ls-brand-800)]/20"
+                className="notranslate mt-1.5 w-full rounded-lg border border-[var(--ls-divider)] bg-white px-3.5 py-2 text-sm text-[var(--ls-ink)] focus:border-[#24586D] focus:outline-none focus:ring-2 focus:ring-[#24586D]/20"
               />
             </div>
 
@@ -1604,150 +1765,165 @@ export const NewGrievanceScreen: React.FC<NewGrievanceScreenProps> = ({
                   queueDraftSave({ ...latestFieldsRef.current, desiredOutcome: nextOutcome })
                 }}
                 placeholder={t('newGrievance.desiredOutcomePlaceholder')}
-                className="notranslate mt-1.5 w-full rounded-md border border-[var(--ls-border)] bg-white px-3 py-2 text-sm text-[var(--ls-ink)] focus:border-[var(--ls-brand-800)] focus:outline-none focus:ring-2 focus:ring-[var(--ls-brand-800)]/20"
+                className="notranslate mt-1.5 w-full rounded-lg border border-[var(--ls-divider)] bg-white px-3.5 py-2 text-sm text-[var(--ls-ink)] focus:border-[#24586D] focus:outline-none focus:ring-2 focus:ring-[#24586D]/20"
               />
             </div>
-
-            <EvidenceAttachmentSection
-              mode="staging"
-              disabled={isSubmitting}
-              stagedItems={stagedEvidence}
-              onAddFiles={handleAddStagedFiles}
-              onRemoveStaged={handleRemoveStagedFile}
-              validationMessage={evidenceValidationMsg}
-            />
-
-            {citizenUserId && stagedEvidence.length > 0 ? (
-              <p className="text-xs text-[var(--ls-muted)]">
-                {t('offlineDraft.localOnlyAttachmentsNote')}
-              </p>
-            ) : null}
+              </div>
+              ) : null}
+            </div>
           </section>
+          ) : null}
 
+          {activeStep === 4 ? (
           <section
             ref={section4Ref}
             aria-label={t('newGrievance.step4Heading')}
-            className="space-y-4 rounded-lg border border-[var(--ls-border)] bg-[var(--ls-surface-paper)]/70 p-4 sm:p-5"
+            className="space-y-5"
           >
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <h2 className="ls-serif text-base font-bold text-[var(--ls-ink)]">
-                {t('newGrievance.step4Heading')}
-              </h2>
-              <div className="flex flex-wrap gap-2 text-xs">
+            <h1 className="ls-serif text-2xl font-bold tracking-tight text-[var(--ls-ink)] sm:text-[28px]">
+              {t('newGrievance.step4Heading')}
+            </h1>
+
+            <dl className="divide-y divide-[var(--ls-divider)] rounded-xl border border-[var(--ls-divider)] bg-white px-5">
+              <div className="flex items-start justify-between gap-4 py-3.5">
+                <div className="min-w-0">
+                  <dt className="text-xs text-[var(--ls-muted)]">
+                    {t('newGrievance.complaintTitleLabel')}
+                  </dt>
+                  <dd translate="no" className="notranslate mt-0.5 text-sm font-semibold text-[var(--ls-ink)]">
+                    {title.trim() || '-'}
+                  </dd>
+                </div>
                 <button
                   type="button"
                   onClick={() => jumpToStep(1)}
-                  className="font-medium text-[var(--ls-brand-800)] underline hover:text-[var(--ls-ink)]"
+                  className="shrink-0 text-xs font-medium text-[#24586D] hover:underline"
                 >
                   {t('newGrievance.editIssueButton')}
                 </button>
+              </div>
+
+              <div className="flex items-start justify-between gap-4 py-3.5">
+                <div className="min-w-0">
+                  <dt className="text-xs text-[var(--ls-muted)]">
+                    {t('grievanceDetail.responsibleDepartment')}
+                  </dt>
+                  <dd translate="no" className="notranslate mt-0.5 text-sm font-medium text-[var(--ls-ink)]">
+                    {selectedEntry
+                      ? `${resolveCategoryLabel(selectedEntry.category_id, selectedEntry.category_name, nativeLanguage)} / ${resolveSubcategoryLabel(selectedEntry.category_id, selectedEntry.subcategory, nativeLanguage)} · ${selectedEntry.responsible_department_name}`
+                      : '-'}
+                  </dd>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => jumpToStep(1)}
+                  className="shrink-0 text-xs font-medium text-[#24586D] hover:underline"
+                >
+                  Edit
+                </button>
+              </div>
+
+              <div className="flex items-start justify-between gap-4 py-3.5">
+                <div className="min-w-0">
+                  <dt className="text-xs text-[var(--ls-muted)]">
+                    {t('newGrievance.descriptionLabel')}
+                  </dt>
+                  <dd translate="no" className="notranslate mt-0.5 whitespace-pre-wrap text-sm text-[var(--ls-ink)]">
+                    {description.trim() || '-'}
+                  </dd>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => jumpToStep(1)}
+                  className="shrink-0 text-xs font-medium text-[#24586D] hover:underline"
+                >
+                  Edit
+                </button>
+              </div>
+
+              <div className="flex items-start justify-between gap-4 py-3.5">
+                <div className="min-w-0">
+                  <dt className="text-xs text-[var(--ls-muted)]">
+                    {t('grievanceDetail.talukaLocality')}
+                  </dt>
+                  <dd translate="no" className="notranslate mt-0.5 text-sm font-medium text-[var(--ls-ink)]">
+                    {[
+                      locality.trim(),
+                      selectedJurisdiction
+                        ? resolveJurisdictionLabel(selectedJurisdiction, nativeLanguage)
+                        : '',
+                    ]
+                      .filter(Boolean)
+                      .join(', ') || '-'}
+                    {geolocation.state.status === 'pin_confirmed' && geolocation.state.pinCoords
+                      ? ` · ${geolocation.state.pinCoords.lat.toFixed(5)}, ${geolocation.state.pinCoords.lng.toFixed(5)} (Location confirmed)`
+                      : ''}
+                  </dd>
+                </div>
                 <button
                   type="button"
                   onClick={() => jumpToStep(2)}
-                  className="font-medium text-[var(--ls-brand-800)] underline hover:text-[var(--ls-ink)]"
+                  className="shrink-0 text-xs font-medium text-[#24586D] hover:underline"
                 >
                   {t('newGrievance.editLocationButton')}
                 </button>
+              </div>
+
+              <div className="flex items-start justify-between gap-4 py-3.5">
+                <div className="min-w-0">
+                  <dt className="text-xs text-[var(--ls-muted)]">
+                    {t('newGrievance.reviewEvidenceLabel')}
+                  </dt>
+                  <dd className="mt-0.5 text-sm text-[var(--ls-ink)]">
+                    {stagedEvidence.length > 0
+                      ? `${stagedEvidence.map((f) => f.file.name).join(', ')} (${t('newGrievance.reviewEvidenceCount', { count: stagedEvidence.length })})`
+                      : t('newGrievance.reviewNoEvidence')}
+                  </dd>
+                </div>
                 <button
                   type="button"
                   onClick={() => jumpToStep(3)}
-                  className="font-medium text-[var(--ls-brand-800)] underline hover:text-[var(--ls-ink)]"
+                  className="shrink-0 text-xs font-medium text-[#24586D] hover:underline"
                 >
                   {t('newGrievance.editDetailsButton')}
                 </button>
               </div>
-            </div>
 
-            <dl className="grid grid-cols-1 gap-3 text-xs sm:grid-cols-2">
-              <div>
-                <dt className="font-semibold text-[var(--ls-muted)]">
-                  {t('newGrievance.complaintTitleLabel')}
-                </dt>
-                <dd translate="no" className="notranslate mt-0.5 text-[var(--ls-ink)]">
-                  {title.trim() || '-'}
-                </dd>
-              </div>
-              <div>
-                <dt className="font-semibold text-[var(--ls-muted)]">
-                  {t('grievanceDetail.responsibleDepartment')}
-                </dt>
-                <dd translate="no" className="notranslate mt-0.5 text-[var(--ls-ink)]">
-                  {selectedEntry
-                    ? `${resolveCategoryLabel(selectedEntry.category_id, selectedEntry.category_name, nativeLanguage)} · ${selectedEntry.responsible_department_name}`
-                    : '-'}
-                </dd>
-              </div>
-              <div>
-                <dt className="font-semibold text-[var(--ls-muted)]">
-                  {t('grievanceDetail.talukaLocality')}
-                </dt>
-                <dd translate="no" className="notranslate mt-0.5 text-[var(--ls-ink)]">
-                  {[
-                    selectedJurisdiction
-                      ? resolveJurisdictionLabel(selectedJurisdiction, nativeLanguage)
-                      : '',
-                    locality.trim(),
-                  ]
-                    .filter(Boolean)
-                    .join(', ') || '-'}
-                </dd>
-              </div>
-              <div>
-                <dt className="font-semibold text-[var(--ls-muted)]">
-                  {t('newGrievance.reviewEvidenceLabel')}
-                </dt>
-                <dd className="mt-0.5 text-[var(--ls-ink)]">
-                  {stagedEvidence.length > 0
-                    ? t('newGrievance.reviewEvidenceCount', { count: stagedEvidence.length })
-                    : t('newGrievance.reviewNoEvidence')}
-                </dd>
-              </div>
-              {incidentDate ? (
-                <div>
-                  <dt className="font-semibold text-[var(--ls-muted)]">
-                    {t('grievanceDetail.incidentDate')}
-                  </dt>
-                  <dd translate="no" className="notranslate mt-0.5 font-mono text-[var(--ls-ink)]">
-                    {incidentDate}
-                  </dd>
+              {incidentDate || incidentDuration || referenceNumber.trim() || desiredOutcome.trim() ? (
+                <div className="flex items-start justify-between gap-4 py-3.5">
+                  <div className="min-w-0 space-y-1 text-xs text-[var(--ls-ink)]">
+                    <dt className="text-[var(--ls-muted)]">Additional details</dt>
+                    {incidentDate ? <p className="font-mono">Incident date: {incidentDate}</p> : null}
+                    {incidentDuration ? (
+                      <p>
+                        Duration:{' '}
+                        {t(`newGrievance.durationOptions.${incidentDuration}` as Parameters<typeof t>[0])}
+                      </p>
+                    ) : null}
+                    {referenceNumber.trim() ? (
+                      <p className="font-mono">Reference: {referenceNumber.trim()}</p>
+                    ) : null}
+                    {desiredOutcome.trim() ? <p>Desired outcome: {desiredOutcome.trim()}</p> : null}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowOptionalDetails(true)
+                      jumpToStep(3)
+                    }}
+                    className="shrink-0 text-xs font-medium text-[#24586D] hover:underline"
+                  >
+                    Edit
+                  </button>
                 </div>
               ) : null}
-              {incidentDuration ? (
-                <div>
-                  <dt className="font-semibold text-[var(--ls-muted)]">
-                    {t('grievanceDetail.incidentDuration')}
-                  </dt>
-                  <dd className="mt-0.5 text-[var(--ls-ink)]">
-                    {t(`newGrievance.durationOptions.${incidentDuration}` as Parameters<typeof t>[0])}
-                  </dd>
-                </div>
-              ) : null}
-              {referenceNumber.trim() ? (
-                <div>
-                  <dt className="font-semibold text-[var(--ls-muted)]">
-                    {t('grievanceDetail.referenceNumber')}
-                  </dt>
-                  <dd translate="no" className="notranslate mt-0.5 font-mono text-[var(--ls-ink)]">
-                    {referenceNumber.trim()}
-                  </dd>
-                </div>
-              ) : null}
-              {desiredOutcome.trim() ? (
-                <div className="sm:col-span-2">
-                  <dt className="font-semibold text-[var(--ls-muted)]">
-                    {t('grievanceDetail.desiredOutcome')}
-                  </dt>
-                  <dd translate="no" className="notranslate mt-0.5 text-[var(--ls-ink)]">
-                    {desiredOutcome.trim()}
-                  </dd>
-                </div>
-              ) : null}
+
               {profile ? (
-                <div className="sm:col-span-2">
-                  <dt className="font-semibold text-[var(--ls-muted)]">
+                <div className="py-3.5">
+                  <dt className="text-xs text-[var(--ls-muted)]">
                     {t('newGrievance.reviewContactSummaryLabel')}
                   </dt>
-                  <dd translate="no" className="notranslate mt-0.5 text-[var(--ls-ink)]">
+                  <dd translate="no" className="notranslate mt-0.5 text-xs text-[var(--ls-ink)]">
                     {[profile.display_name, profile.email, profile.contact_phone]
                       .filter(Boolean)
                       .join(' · ') || '-'}
@@ -1755,73 +1931,118 @@ export const NewGrievanceScreen: React.FC<NewGrievanceScreenProps> = ({
                 </div>
               ) : null}
             </dl>
-          </section>
 
-          {selectedEntry ? (
-            <div className="flex items-start gap-2.5 rounded-lg border border-[var(--ls-border)] bg-[var(--ls-surface-paper)] p-3.5 text-xs text-[var(--ls-ink)]">
-              <input
-                ref={confirmRef}
-                id={confirmId}
-                type="checkbox"
-                required
-                aria-required="true"
-                aria-invalid={invalidField === 'confirm'}
-                aria-describedby={
-                  invalidField === 'confirm' && errorMessage ? errorAlertId : undefined
-                }
-                checked={confirmedRouting}
-                onChange={(e) => {
-                  setConfirmedRouting(e.target.checked)
-                  if (invalidField === 'confirm') setInvalidField(null)
-                }}
-                className="mt-0.5 h-4 w-4 shrink-0 accent-[var(--ls-brand-800)]"
-              />
-              <label htmlFor={confirmId} className="cursor-pointer">
-                <ConfirmRoutingLabel entry={selectedEntry} />
-              </label>
-            </div>
+            {selectedEntry ? (
+              <div className="flex items-start gap-2.5 rounded-xl border border-[var(--ls-divider)] bg-white p-4 text-xs text-[var(--ls-ink)]">
+                <input
+                  ref={confirmRef}
+                  id={confirmId}
+                  type="checkbox"
+                  required
+                  aria-required="true"
+                  aria-invalid={invalidField === 'confirm'}
+                  aria-describedby={
+                    invalidField === 'confirm' && errorMessage ? errorAlertId : undefined
+                  }
+                  checked={confirmedRouting}
+                  onChange={(e) => {
+                    setConfirmedRouting(e.target.checked)
+                    if (invalidField === 'confirm') setInvalidField(null)
+                  }}
+                  className="mt-0.5 h-4 w-4 shrink-0 accent-[#24586D]"
+                />
+                <label htmlFor={confirmId} className="cursor-pointer">
+                  <ConfirmRoutingLabel entry={selectedEntry} />
+                </label>
+              </div>
+            ) : null}
+          </section>
           ) : null}
 
-          {citizenUserId ? (
-            <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-[var(--ls-border)] bg-[var(--ls-surface-paper)] px-3 py-2 text-xs text-[var(--ls-muted)]">
-              <span>
-                {saveState === 'unavailable'
-                  ? t('offlineDraft.storageUnavailable')
-                  : saveState === 'saving'
-                    ? t('offlineDraft.savingLocal')
-                    : saveState === 'saved' && lastSavedAt
-                      ? t('offlineDraft.savedLocal', { time: formatDateTime(lastSavedAt) })
-                      : t('offlineDraft.localOnlyNotice')}
-              </span>
-              {lastSavedAt ? (
+          <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[var(--ls-divider)] pt-4">
+            <div className="flex flex-wrap items-center gap-2 text-xs text-[var(--ls-muted)]">
+              {activeStep > 1 ? (
                 <button
                   type="button"
-                  onClick={() => void handleDiscardActiveDraft()}
-                  className="font-medium text-[var(--ls-ink)] underline hover:text-[var(--ls-ink)]"
+                  onClick={() => jumpToStep((activeStep - 1) as 1 | 2 | 3)}
+                  className="rounded-lg border border-[var(--ls-divider)] bg-white px-3.5 py-2 text-xs font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-hover)]"
                 >
-                  {t('offlineDraft.discardButton')}
+                  ← Back
                 </button>
+              ) : citizenUserId ? (
+                <span>
+                  {saveState === 'unavailable'
+                    ? t('offlineDraft.storageUnavailable')
+                    : saveState === 'saving'
+                      ? t('offlineDraft.savingLocal')
+                      : saveState === 'saved' && lastSavedAt
+                        ? t('offlineDraft.savedLocal', { time: formatDateTime(lastSavedAt) })
+                        : t('offlineDraft.localOnlyNotice')}
+                </span>
+              ) : null}
+
+              {citizenUserId && lastSavedAt ? (
+                confirmingDiscard ? (
+                  <span className="inline-flex items-center gap-1.5">
+                    <span>Discard draft?</span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setConfirmingDiscard(false)
+                        void handleDiscardActiveDraft()
+                      }}
+                      className="font-semibold text-red-700 underline"
+                    >
+                      Confirm discard
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setConfirmingDiscard(false)}
+                      className="text-[var(--ls-ink)] underline"
+                    >
+                      Keep
+                    </button>
+                  </span>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => setConfirmingDiscard(true)}
+                    className="font-medium text-[var(--ls-ink)] underline"
+                  >
+                    {t('offlineDraft.discardButton')}
+                  </button>
+                )
               ) : null}
             </div>
-          ) : null}
 
-          <div className="flex flex-wrap items-center justify-end gap-3 pt-2">
-            <button
-              type="button"
-              onClick={onCancel}
-              className="rounded-md border border-[var(--ls-border)] bg-white px-4 py-2 text-sm font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-brand-50)]"
-            >
-              {t('common.cancel')}
-            </button>
-            <button
-              type="submit"
-              data-support-target="citizen.grievance.submit"
-              disabled={isSubmitting}
-              aria-busy={isSubmitting}
-              className="rounded-md bg-[var(--ls-brand-800)] px-5 py-2 text-sm font-semibold text-white hover:bg-[var(--ls-brand-700)] disabled:opacity-50"
-            >
-              {isSubmitting ? t('newGrievance.submitting') : t('newGrievance.submit')}
-            </button>
+            <div className="flex flex-wrap items-center gap-3">
+              <button
+                type="button"
+                onClick={() => void handleSaveAndExit()}
+                className="text-xs font-medium text-[var(--ls-ink)] hover:text-[#24586D] hover:underline"
+              >
+                Save and exit
+              </button>
+              {activeStep < 4 ? (
+                <button
+                  type="button"
+                  onClick={() => handleContinueStep((activeStep + 1) as 2 | 3 | 4)}
+                  className="rounded-lg bg-[#24586D] px-4 py-2 text-sm font-semibold text-white hover:bg-[#1E4B5D]"
+                >
+                  → Continue
+                </button>
+              ) : (
+                <button
+                  type="submit"
+                  data-support-target="citizen.grievance.submit"
+                  disabled={isSubmitting}
+                  aria-busy={isSubmitting}
+                  className="rounded-lg bg-[#24586D] px-5 py-2 text-sm font-semibold text-white hover:bg-[#1E4B5D] disabled:opacity-50"
+                >
+                  {isSubmitting ? t('newGrievance.submitting') : t('newGrievance.submit')}
+                </button>
+              )}
+            </div>
           </div>
         </form>
       )}

@@ -302,6 +302,17 @@ describe('Citizen Profile & Structured Grievance Flow', () => {
       </LocaleProvider>,
     )
 
+    // Step 1: Fill issue details and advance to Step 2
+    fireEvent.change(screen.getByLabelText(/Complaint title/i), {
+      target: { value: 'Major main water supply pipe leak' },
+    })
+    fireEvent.change(screen.getByLabelText(/^Category/i), { target: { value: 'Water Supply' } })
+    fireEvent.change(screen.getByLabelText(/Subcategory/i), { target: { value: 'C003' } })
+    fireEvent.change(screen.getByLabelText(/Complaint description/i), {
+      target: { value: 'Water gushing out near main gate flooding road continuously.' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: /Continue/i }))
+
     // Incident location starts blank even though saved home location exists
     expect((screen.getByLabelText(/Locality \/ Area/i) as HTMLInputElement).value).toBe('')
 
@@ -321,18 +332,12 @@ describe('Citizen Profile & Structured Grievance Flow', () => {
     fireEvent.click(screen.getByRole('button', { name: /Select on map/i }))
     expect(await screen.findByText(/appears to be in Mudkhed, whereas Taluka is set to Nanded/i)).toBeInTheDocument()
 
-    // Dismissing keeps selected taluka; confirm map pin cleanly
+    // Dismissing keeps selected taluka; confirm map pin cleanly and advance to Step 3
     fireEvent.click(screen.getByRole('button', { name: /Confirm grievance location/i }))
+    fireEvent.click(screen.getByRole('button', { name: /Continue/i }))
 
-    // Fill issue + optional details + stage file
-    fireEvent.change(screen.getByLabelText(/Complaint title/i), {
-      target: { value: 'Major main water supply pipe leak' },
-    })
-    fireEvent.change(screen.getByLabelText(/^Category/i), { target: { value: 'Water Supply' } })
-    fireEvent.change(screen.getByLabelText(/Subcategory/i), { target: { value: 'C003' } })
-    fireEvent.change(screen.getByLabelText(/Complaint description/i), {
-      target: { value: 'Water gushing out near main gate flooding road continuously.' },
-    })
+    // Step 3: Expand additional info + enter optional details + stage file -> advance to Step 4 Review
+    fireEvent.click(screen.getByRole('button', { name: /Additional information/i }))
     fireEvent.change(screen.getByLabelText(/Incident date/i), {
       target: { value: '2026-12-01' },
     })
@@ -355,7 +360,8 @@ describe('Citizen Profile & Structured Grievance Flow', () => {
       expect(screen.getAllByText('pipe-photo.png').length).toBeGreaterThanOrEqual(1)
     })
 
-    // Confirm and submit -> grievance created once, file fails -> enters partial recovery screen!
+    fireEvent.click(screen.getByRole('button', { name: /Continue/i }))
+    // Step 4 Review: Confirm and submit -> grievance created once, file fails -> enters partial recovery screen!
     fireEvent.click(screen.getByRole('checkbox'))
     fireEvent.click(screen.getByRole('button', { name: /Submit Grievance/i }))
 
@@ -415,8 +421,10 @@ describe('Citizen Profile & Structured Grievance Flow', () => {
     )
 
     await waitFor(() => {
-      expect((screen.getByLabelText(/Incident date/i) as HTMLInputElement).value).toBe('2026-11-24')
+      expect(screen.getByText('2026-11-24', { exact: false })).toBeInTheDocument()
     })
+    fireEvent.click(screen.getByRole('button', { name: /Edit details/i }))
+    expect((screen.getByLabelText(/Incident date/i) as HTMLInputElement).value).toBe('2026-11-24')
     expect((screen.getByLabelText(/How long has this been happening/i) as HTMLSelectElement).value).toBe('weeks_1_4')
     expect((screen.getByLabelText(/Related application, receipt, or grievance number/i) as HTMLInputElement).value).toBe('MSEDCL-209')
     expect((screen.getByLabelText(/What would help resolve this/i) as HTMLTextAreaElement).value).toBe('Replace damaged feeder switch.')

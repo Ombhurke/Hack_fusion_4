@@ -203,7 +203,8 @@ describe('LokSuno LS-203 Accessibility Controls & Compliance', () => {
     const { unmount } = render(<CitizenPortal />)
 
     await waitFor(() => {
-      expect(screen.getByRole('heading', { name: 'Welcome, Asha Patil' })).toBeInTheDocument()
+      expect(screen.getByRole('heading', { name: /How can we help you\?/i })).toBeInTheDocument()
+      expect(screen.getByText(/Welcome, Asha Patil/i)).toBeInTheDocument()
     })
 
     // System prefers-reduced-motion applied by default
@@ -244,7 +245,8 @@ describe('LokSuno LS-203 Accessibility Controls & Compliance', () => {
     unmount()
     render(<CitizenPortal />)
     await waitFor(() => {
-      expect(screen.getByRole('heading', { name: 'Welcome, Asha Patil' })).toBeInTheDocument()
+      expect(screen.getByRole('heading', { name: /How can we help you\?/i })).toBeInTheDocument()
+      expect(screen.getByText(/Welcome, Asha Patil/i)).toBeInTheDocument()
     })
     expect(document.documentElement.dataset.textSize).toBe('large')
     expect(document.documentElement.dataset.highContrast).toBe('true')
@@ -376,7 +378,7 @@ describe('LokSuno LS-203 Accessibility Controls & Compliance', () => {
 
     const titleField = screen.getByLabelText(/Complaint title/i)
     expect(titleField).toHaveAttribute('aria-required', 'true')
-    fireEvent.click(screen.getByRole('button', { name: 'Submit Grievance' }))
+    fireEvent.click(screen.getByRole('button', { name: /Continue/i }))
     expect(titleField).toHaveAttribute('aria-invalid', 'true')
     expect(document.activeElement).toBe(titleField)
 

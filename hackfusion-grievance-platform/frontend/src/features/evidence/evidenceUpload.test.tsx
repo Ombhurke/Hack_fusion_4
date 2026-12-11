@@ -158,6 +158,25 @@ describe('LokSuno C1 Secure Evidence Upload UI & Validation', () => {
       </LocaleProvider>,
     )
 
+    // Step 1 -> Step 2 -> Step 3 (attach files) -> Step 4 (confirm & submit)
+    fireEvent.change(screen.getByLabelText(/Complaint title/i), {
+      target: { value: 'Water pipeline leakage near Ward 4' },
+    })
+    fireEvent.change(screen.getByLabelText(/^Category/i), { target: { value: 'Water Supply' } })
+    fireEvent.change(screen.getByLabelText(/Subcategory/i), { target: { value: 'C003' } })
+    fireEvent.change(screen.getByLabelText(/Complaint description/i), {
+      target: { value: 'Water pipeline is leaking heavily since morning across main lane.' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: /→ Continue/ }))
+
+    fireEvent.change(screen.getByLabelText(/^Taluka/i), {
+      target: { value: SAMPLE_JURISDICTIONS[0].id },
+    })
+    fireEvent.change(screen.getByLabelText(/Locality \/ Area/i), {
+      target: { value: 'Shivaji Nagar' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: /→ Continue/ }))
+
     const fileInput = document.querySelector('input[type="file"]') as HTMLInputElement
     const f1 = new File([new Uint8Array([0xff, 0xd8, 0xff])], 'leak.jpg', { type: 'image/jpeg' })
     const f2 = new File([new Uint8Array([0x25, 0x50, 0x44, 0x46])], 'bill.pdf', {
@@ -174,21 +193,7 @@ describe('LokSuno C1 Secure Evidence Upload UI & Validation', () => {
     fireEvent.click(removeButtons[1])
     expect(screen.queryByText('bill.pdf')).toBeNull()
 
-    // Fill manual grievance fields & submit
-    fireEvent.change(screen.getByLabelText(/Complaint title/i), {
-      target: { value: 'Water pipeline leakage near Ward 4' },
-    })
-    fireEvent.change(screen.getByLabelText(/^Category/i), { target: { value: 'Water Supply' } })
-    fireEvent.change(screen.getByLabelText(/Subcategory/i), { target: { value: 'C003' } })
-    fireEvent.change(screen.getByLabelText(/Complaint description/i), {
-      target: { value: 'Water pipeline is leaking heavily since morning across main lane.' },
-    })
-    fireEvent.change(screen.getByLabelText(/^Taluka/i), {
-      target: { value: SAMPLE_JURISDICTIONS[0].id },
-    })
-    fireEvent.change(screen.getByLabelText(/Locality \/ Area/i), {
-      target: { value: 'Shivaji Nagar' },
-    })
+    fireEvent.click(screen.getByRole('button', { name: /→ Continue/ }))
     fireEvent.click(screen.getByRole('checkbox'))
     fireEvent.click(screen.getByRole('button', { name: /Submit Grievance/i }))
 

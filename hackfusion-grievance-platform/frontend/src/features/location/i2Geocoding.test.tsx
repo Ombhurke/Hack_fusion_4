@@ -273,6 +273,9 @@ describe('LokSuno I2 Geocoding Provider Integration & Address Search', () => {
       </LocaleProvider>,
     )
 
+    // Navigate to Step 2 (Incident Location) to enter locality and run geocoding
+    fireEvent.click(screen.getByRole('button', { name: /Incident Location/i }))
+
     // Citizen enters manual locality first
     const localityInput = screen.getByLabelText(/Locality \/ Area/i) as HTMLInputElement
     fireEvent.change(localityInput, { target: { value: 'Old Mondha Lane' } })
@@ -333,6 +336,11 @@ describe('LokSuno I2 Geocoding Provider Integration & Address Search', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Confirm grievance location' }))
     expect(screen.getByText('Location confirmed')).toBeInTheDocument()
 
+    // Select Taluka in Step 2 then complete Step 1 -> Step 2 -> Step 3 -> Step 4
+    fireEvent.change(screen.getByLabelText(/^Taluka/i), {
+      target: { value: '00000000-0000-4000-8000-000000000101' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: /Issue & Category/i }))
     fireEvent.change(screen.getByLabelText(/Complaint title/i), {
       target: { value: 'Water main leakage near Station Road' },
     })
@@ -341,9 +349,9 @@ describe('LokSuno I2 Geocoding Provider Integration & Address Search', () => {
     fireEvent.change(screen.getByLabelText(/Complaint description/i), {
       target: { value: 'Continuous water leakage observed along Station Road corner.' },
     })
-    fireEvent.change(screen.getByLabelText(/^Taluka/i), {
-      target: { value: '00000000-0000-4000-8000-000000000101' },
-    })
+    fireEvent.click(screen.getByRole('button', { name: /→ Continue/ }))
+    fireEvent.click(screen.getByRole('button', { name: /→ Continue/ }))
+    fireEvent.click(screen.getByRole('button', { name: /→ Continue/ }))
     fireEvent.click(screen.getByRole('checkbox'))
     fireEvent.click(screen.getByRole('button', { name: 'Submit Grievance' }))
 
@@ -381,6 +389,8 @@ describe('LokSuno I2 Geocoding Provider Integration & Address Search', () => {
       </LocaleProvider>,
     )
 
+    const stepsNavHi = screen.getByRole('navigation').querySelectorAll('button')
+    fireEvent.click(stepsNavHi[1])
     expect(screen.getByText('या पता / स्थल से स्थान खोजें')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'पता खोजें' })).toBeInTheDocument()
   })
@@ -402,6 +412,8 @@ describe('LokSuno I2 Geocoding Provider Integration & Address Search', () => {
       </LocaleProvider>,
     )
 
+    const stepsNavMr = screen.getByRole('navigation').querySelectorAll('button')
+    fireEvent.click(stepsNavMr[1])
     expect(screen.getByText('किंवा पत्ता / ओळखीच्या ठिकाणावरून शोधा')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'पत्ता शोधा' })).toBeInTheDocument()
   })

@@ -1,4 +1,4 @@
-import { forwardRef, useId, useState } from 'react'
+import { forwardRef, useEffect, useId, useState } from 'react'
 import type { UseBrowserGeolocationResult } from '../features/location/useBrowserGeolocation'
 import { useLocale } from '../i18n/localeContextState'
 import {
@@ -55,6 +55,16 @@ export const LocationPicker = forwardRef<HTMLButtonElement, LocationPickerProps>
     const [reverseLoading, setReverseLoading] = useState(false)
     const [reverseError, setReverseError] = useState<string | null>(null)
     const [reverseResult, setReverseResult] = useState<ReverseGeocodeResponse | null>(null)
+    const [mapExpanded, setMapExpanded] = useState(false)
+
+    useEffect(() => {
+      if (!mapExpanded) return
+      const handleKeyDown = (event: KeyboardEvent) => {
+        if (event.key === 'Escape') setMapExpanded(false)
+      }
+      window.addEventListener('keydown', handleKeyDown)
+      return () => window.removeEventListener('keydown', handleKeyDown)
+    }, [mapExpanded])
 
     const isMapActive =
       (state.status === 'pin_unconfirmed' || state.status === 'pin_confirmed') &&
@@ -365,23 +375,56 @@ export const LocationPicker = forwardRef<HTMLButtonElement, LocationPickerProps>
                   </span>
                 ) : null}
               </div>
-              <span translate="no" className="notranslate font-mono text-xs text-[var(--ls-ink)]">
-                {t('newGrievance.coordinatesLabel')}: {state.pinCoords.lat.toFixed(6)},{' '}
-                {state.pinCoords.lng.toFixed(6)}
-              </span>
+              <div className="flex items-center gap-2">
+                <span translate="no" className="notranslate font-mono text-xs text-[var(--ls-ink)]">
+                  {t('newGrievance.coordinatesLabel')}: {state.pinCoords.lat.toFixed(6)},{' '}
+                  {state.pinCoords.lng.toFixed(6)}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setMapExpanded(true)}
+                  className="rounded-md border border-[var(--ls-border)] bg-white px-2.5 py-1 text-[11px] font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-surface-paper)] sm:hidden"
+                >
+                  Expand map
+                </button>
+              </div>
             </div>
 
-            <LocationMapPicker
-              pinCoords={state.pinCoords}
-              gpsOrigin={state.gpsOrigin}
-              accuracyMetres={state.accuracyMetres}
-              categories={categories}
-              onMovePin={(coords) => {
-                onClearValidation?.()
-                setReverseResult(null)
-                movePin(coords)
-              }}
-            />
+            <div
+              className={
+                mapExpanded
+                  ? 'fixed inset-0 z-50 flex flex-col gap-3 bg-[var(--ls-surface-paper)] p-4 sm:static sm:inset-auto sm:z-auto sm:block sm:bg-transparent sm:p-0'
+                  : undefined
+              }
+            >
+              {mapExpanded ? (
+                <div className="flex items-center justify-between border-b border-[var(--ls-divider)] pb-2.5 sm:hidden">
+                  <span className="text-sm font-semibold text-[var(--ls-ink)]">
+                    {t('newGrievance.locationSectionHeading')}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setMapExpanded(false)}
+                    className="rounded-md bg-[#24586D] px-3 py-1.5 text-xs font-medium text-white"
+                  >
+                    Done
+                  </button>
+                </div>
+              ) : null}
+              <div className={mapExpanded ? 'min-h-0 flex-1 overflow-auto sm:overflow-visible' : undefined}>
+                <LocationMapPicker
+                  pinCoords={state.pinCoords}
+                  gpsOrigin={state.gpsOrigin}
+                  accuracyMetres={state.accuracyMetres}
+                  categories={categories}
+                  onMovePin={(coords) => {
+                    onClearValidation?.()
+                    setReverseResult(null)
+                    movePin(coords)
+                  }}
+                />
+              </div>
+            </div>
 
             <p className="text-xs text-[var(--ls-muted)]">{t('newGrievance.mapHelper')}</p>
 

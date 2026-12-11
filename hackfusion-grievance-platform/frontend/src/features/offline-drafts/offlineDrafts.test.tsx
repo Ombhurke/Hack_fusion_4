@@ -341,6 +341,7 @@ describe('LS-202 C7 Offline Draft Preservation', () => {
     fireEvent.change(screen.getByLabelText(/Complaint description/i), {
       target: { value: 'Drinking water supply pipe burst near school gate since 6 AM.' },
     })
+    fireEvent.click(screen.getByRole('button', { name: /→ Continue/ }))
     fireEvent.change(screen.getByLabelText(/Taluka/i), { target: { value: 'jur-nanded' } })
     fireEvent.change(screen.getByLabelText(/Locality \/ Area/i), {
       target: { value: 'Shivaji Nagar' },
@@ -376,7 +377,10 @@ describe('LS-202 C7 Offline Draft Preservation', () => {
     fireEvent.click(screen.getByRole('button', { name: /Resume Draft/i }))
 
     expect(screen.getByLabelText(/Complaint title/i)).toHaveValue('Main pipe burst near school')
+    fireEvent.click(screen.getByRole('button', { name: /→ Continue/ }))
     expect(screen.getByLabelText(/Locality \/ Area/i)).toHaveValue('Shivaji Nagar')
+    fireEvent.click(screen.getByRole('button', { name: /→ Continue/ }))
+    fireEvent.click(screen.getByRole('button', { name: /→ Continue/ }))
     // Confirmation checkbox must remain unchecked until citizen reviews and confirms
     expect(screen.getByRole('checkbox')).not.toBeChecked()
 

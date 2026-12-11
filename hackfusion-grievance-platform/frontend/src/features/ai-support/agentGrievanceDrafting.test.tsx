@@ -347,12 +347,12 @@ describe('LokSuno Sahayak interactive grievance pre-filling', () => {
 
     await waitFor(() => {
       expect(
-        screen.getByDisplayValue('Dangerous fallen electric pole hazard blocking the street'),
+        screen.getByText('Dangerous fallen electric pole hazard blocking the street'),
       ).toBeInTheDocument()
     })
-    expect(screen.getByDisplayValue('Station Road, Vazirabad, Rui, Nanded')).toBeInTheDocument()
-    expect(screen.getByText('pole-hazard.png')).toBeInTheDocument()
-    expect(screen.getByText('Location confirmed')).toBeInTheDocument()
+    expect(screen.getAllByText(/Station Road, Vazirabad, Rui, Nanded/i).length).toBeGreaterThanOrEqual(1)
+    expect(screen.getByText(/pole-hazard\.png/)).toBeInTheDocument()
+    expect(screen.getByText(/Location confirmed/)).toBeInTheDocument()
     expect((screen.getByRole('checkbox') as HTMLInputElement).checked).toBe(true)
 
     fireEvent.click(screen.getByRole('button', { name: 'Submit Grievance' }))
@@ -661,10 +661,10 @@ describe('LokSuno Sahayak interactive grievance pre-filling', () => {
     )
     await waitFor(() => {
       expect(
-        screen.getByDisplayValue('Urgent Repair Needed for Fallen Electric Pole Hazard'),
+        screen.getByText('Urgent Repair Needed for Fallen Electric Pole Hazard'),
       ).toBeInTheDocument()
     })
-    expect(screen.getByDisplayValue('Shivaji Nagar, Nanded')).toBeInTheDocument()
+    expect(screen.getByText(/Shivaji Nagar, Nanded/i)).toBeInTheDocument()
   })
 
   it('runs grouped Q&A, uses live location, suppresses button spotlights, and prefills in place when already on new_grievance', async () => {
@@ -829,11 +829,11 @@ describe('LokSuno Sahayak interactive grievance pre-filling', () => {
 
     await waitFor(() => {
       expect(
-        screen.getByDisplayValue('Severe limited water supply at residence near Station Road'),
+        screen.getByText('Severe limited water supply at residence near Station Road'),
       ).toBeInTheDocument()
     })
-    expect(screen.getByDisplayValue('Station Road, Vazirabad, Rui, Nanded')).toBeInTheDocument()
-    expect(screen.getByText('Location confirmed')).toBeInTheDocument()
+    expect(screen.getAllByText(/Station Road, Vazirabad, Rui, Nanded/i).length).toBeGreaterThanOrEqual(1)
+    expect(screen.getByText(/Location confirmed/)).toBeInTheDocument()
     expect((screen.getByRole('checkbox') as HTMLInputElement).checked).toBe(true)
     // Already on new_grievance -> must NOT redirect/reload away, and must NOT run UI spotlight tour
     expect(onNavigateRoute).not.toHaveBeenCalled()
@@ -978,7 +978,7 @@ describe('LokSuno Sahayak interactive grievance pre-filling', () => {
 
     await waitFor(() => {
       expect(
-        screen.getByDisplayValue('Irregular household water supply complaint'),
+        screen.getByText(/Locality \/ Area was not filled automatically — please fill it manually/i),
       ).toBeInTheDocument()
     })
 
@@ -986,14 +986,12 @@ describe('LokSuno Sahayak interactive grievance pre-filling', () => {
     expect(capturedBodies.length).toBeGreaterThanOrEqual(2)
     expect((capturedBodies[1].client_context as Record<string, unknown>)?.gps_available).toBe(false)
 
-    // Clear manual-fill instruction shown directly on the form banner
-    expect(
-      screen.getByText(/Locality \/ Area was not filled automatically — please fill it manually/i),
-    ).toBeInTheDocument()
-
-    // Locality / Area input MUST stay blank (NEVER "Current GPS Location")
+    // Missing locality automatically lands citizen on Step 2 (Locality input MUST stay blank, NEVER "Current GPS Location")
     const localityInput = screen.getByLabelText(/Locality \/ Area/i) as HTMLInputElement
     expect(localityInput.value).toBe('')
+
+    fireEvent.click(screen.getByRole('button', { name: /Issue & Category/i }))
+    expect(screen.getByDisplayValue('Irregular household water supply complaint')).toBeInTheDocument()
 
     // Sahayak remains open so voice playback is not cut off after prefill
     expect(
@@ -1138,13 +1136,13 @@ describe('LokSuno Sahayak interactive grievance pre-filling', () => {
     await waitFor(() => {
       expect(attachmentRequestCount).toBe(1)
       expect(
-        screen.getByDisplayValue('Broken municipal water pipe flooding Vazirabad lane'),
+        screen.getByText('Broken municipal water pipe flooding Vazirabad lane'),
       ).toBeInTheDocument()
     })
 
-    // Both photos appear automatically in NewGrievanceScreen's Evidence Attachments section!
-    expect(screen.getAllByText('pipe-1.png').length).toBeGreaterThanOrEqual(1)
-    expect(screen.getAllByText('pipe-2.png').length).toBeGreaterThanOrEqual(1)
+    // Both photos appear automatically in Review & Step 3 Evidence Attachments!
+    expect(screen.getAllByText(/pipe-1\.png/).length).toBeGreaterThanOrEqual(1)
+    expect(screen.getAllByText(/pipe-2\.png/).length).toBeGreaterThanOrEqual(1)
     expect(screen.getByText(/automatically attached 2 file\(s\)/i)).toBeInTheDocument()
   })
 
@@ -1326,8 +1324,10 @@ describe('LokSuno Sahayak interactive grievance pre-filling', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Send' }))
 
     await waitFor(() => {
-      expect(screen.getByDisplayValue('2026-12-08')).toBeInTheDocument()
+      expect(screen.getAllByText(/2026-12-08/).length).toBeGreaterThanOrEqual(1)
     })
+    fireEvent.click(screen.getByRole('button', { name: /Edit details/i }))
+    expect(screen.getByDisplayValue('2026-12-08')).toBeInTheDocument()
     expect(screen.getByDisplayValue('WARD-REQ-204')).toBeInTheDocument()
     expect(
       screen.getByDisplayValue('Inspect and repair the leaking supply valve'),
