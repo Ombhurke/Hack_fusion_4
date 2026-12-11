@@ -36,7 +36,7 @@ export const LanguageSelector: React.FC<LanguageSelectorProps> = ({
         onChange={(e) => {
           void selectLanguage(e.target.value)
         }}
-        className="notranslate max-w-[11rem] rounded-md border border-[var(--ls-border)] bg-white px-2.5 py-1.5 text-xs font-medium text-[var(--ls-ink)] shadow-2xs transition-colors hover:border-[var(--ls-border)] focus:border-[var(--ls-brand-800)] focus:outline-none focus:ring-2 focus:ring-[var(--ls-brand-800)]/20 disabled:opacity-60 sm:max-w-[13rem]"
+        className="notranslate min-w-0 max-w-[7.25rem] rounded-md border border-[var(--ls-border)] bg-white px-2 py-1.5 text-xs font-medium text-[var(--ls-ink)] shadow-2xs transition-colors hover:border-[var(--ls-border)] focus:border-[var(--ls-brand-800)] focus:outline-none focus:ring-2 focus:ring-[var(--ls-brand-800)]/20 disabled:opacity-60 sm:max-w-[11rem] sm:px-2.5 md:max-w-[13rem]"
       >
         <optgroup label={t('languageSelector.primaryGroup')}>
           {NATIVE_LANGUAGES.map((lang) => (

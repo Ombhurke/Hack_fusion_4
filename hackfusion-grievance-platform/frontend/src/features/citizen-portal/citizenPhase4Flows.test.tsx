@@ -399,4 +399,60 @@ describe('Phase 4 Citizen & Sahayak Redesign Regressions', () => {
     await signOutCitizenSession()
     expect(getStoredAvatar('citizen-phase4-1')).toBeNull()
   })
+
+  it('preserves canonical /portal/report route when Supabase emits INITIAL_SESSION auth event', async () => {
+    window.history.replaceState({}, '', '/portal/report')
+    let onAuthCb: ((event: string, session: unknown) => void) | undefined
+    setAuthClientForTests({
+      signInWithOtp: vi.fn().mockResolvedValue({ data: { user: null, session: null }, error: null }),
+      getSession: vi.fn().mockResolvedValue({
+        data: {
+          session: {
+            access_token: 'mock-jwt',
+            user: { id: 'citizen-phase4-1', email: 'asha.patil@example.com' },
+          },
+        },
+        error: null,
+      }),
+      signOut: vi.fn().mockResolvedValue({ error: null }),
+      onAuthStateChange: vi.fn().mockImplementation((cb) => {
+        onAuthCb = cb
+        return { data: { subscription: { unsubscribe: vi.fn() } } }
+      }),
+      exchangeCodeForSession: vi.fn().mockResolvedValue({ data: { session: null }, error: null }),
+      verifyOtp: vi.fn().mockResolvedValue({ data: { session: null }, error: null }),
+    })
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = typeof input === 'string' ? input : input.toString()
+      if (url.endsWith('/api/v1/admin/me') || url.includes('/api/v1/officer/')) {
+        return new Response(JSON.stringify({ detail: 'Forbidden' }), { status: 403 })
+      }
+      if (url.endsWith('/api/v1/me/profile')) {
+        return new Response(JSON.stringify(SAMPLE_PROFILE), { status: 200 })
+      }
+      if (url.endsWith('/api/v1/catalog/categories')) {
+        return new Response(JSON.stringify(SAMPLE_CATEGORIES), { status: 200 })
+      }
+      if (url.endsWith('/api/v1/catalog/jurisdictions')) {
+        return new Response(JSON.stringify(SAMPLE_JURISDICTIONS), { status: 200 })
+      }
+      return new Response(JSON.stringify({ counts: {}, items: [] }), { status: 200 })
+    })
+
+    const { CitizenPortal } = await import('./CitizenPortal')
+    render(<CitizenPortal />)
+
+    // Simulate Supabase emitting INITIAL_SESSION right after mount
+    onAuthCb?.('INITIAL_SESSION', {
+      access_token: 'mock-jwt',
+      user: { id: 'citizen-phase4-1', email: 'asha.patil@example.com' },
+    })
+
+    await waitFor(() => {
+      expect(
+        screen.getByRole('heading', { name: '1. Describe the issue and category' }),
+      ).toBeInTheDocument()
+    })
+  })
 })

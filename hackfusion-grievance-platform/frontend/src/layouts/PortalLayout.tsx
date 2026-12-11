@@ -51,7 +51,7 @@ export const PortalLayout: React.FC<PortalLayoutProps> = ({
 }) => {
   const { t, isGoogleTranslated, googleTranslateUnavailable, preferenceError, clearPreferenceError } =
     useLocale()
-  const isDesktop = useMediaQuery('(min-width: 768px)', true)
+  const isDesktop = useMediaQuery('(min-width: 1024px)', true)
 
   const [fetchedUserLabel, setFetchedUserLabel] = useState<string | null>(null)
   const [fetchedUserId, setFetchedUserId] = useState<string | null>(null)
@@ -156,8 +156,8 @@ export const PortalLayout: React.FC<PortalLayoutProps> = ({
     <div className="flex min-h-screen flex-col bg-[var(--ls-canvas)] text-[var(--ls-ink)]">
       {/* Citizen Civic Modern Horizontal Top Header */}
       <header className="sticky top-0 z-30 shrink-0 border-b border-[var(--ls-divider)] bg-[var(--ls-surface)]">
-        <div className="mx-auto flex min-h-14 w-full max-w-[1440px] items-center justify-between gap-3 px-4 py-2 sm:px-6 lg:px-8">
-          <div className="flex items-center gap-6">
+        <div className="mx-auto flex min-h-14 w-full max-w-[1440px] flex-wrap items-center justify-between gap-2 px-3 py-2 sm:px-6 lg:px-8">
+          <div className="flex min-w-0 items-center gap-4 lg:gap-6">
             <a
               href="/portal"
               onClick={(e) => {
@@ -203,7 +203,7 @@ export const PortalLayout: React.FC<PortalLayoutProps> = ({
             ) : null}
           </div>
 
-          <div className="flex items-center gap-2 sm:gap-3">
+          <div className="flex min-w-0 flex-wrap items-center justify-end gap-1.5 sm:gap-2.5">
             <div className="hidden sm:block">
               <EmergencyCallButton size="sm" variant="outline" />
             </div>
@@ -382,7 +382,7 @@ export const PortalLayout: React.FC<PortalLayoutProps> = ({
         id="main-content"
         tabIndex={-1}
         className={`ls-workspace-pattern-bg min-w-0 flex-1 px-4 py-5 focus:outline-none sm:px-6 lg:px-8 ${
-          showNavigation && !isDesktop ? 'pb-24' : 'pb-10'
+          showNavigation && !isDesktop ? 'pb-28' : 'pb-24'
         }`}
       >
         <div className="mx-auto w-full max-w-[1440px] min-w-0 space-y-5">

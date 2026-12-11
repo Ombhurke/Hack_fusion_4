@@ -504,12 +504,15 @@ const CitizenPortalContent: React.FC<PortalBridgeCallbacks> = ({
       if (!active || callbackPending) return
       const nextUid = nextSession?.userId ?? null
       const prevUid = activeUserIdRef.current
-      if (!nextSession || (prevUid && nextUid && prevUid !== nextUid) || (!prevUid && nextUid)) {
+      if (!nextSession || (prevUid && nextUid && prevUid !== nextUid)) {
         activeUserIdRef.current = nextUid
         resetAuthenticatedData()
         if (!nextSession) {
           resetOnSignOut()
         }
+      } else if (!prevUid && nextUid) {
+        activeUserIdRef.current = nextUid
+        sessionEpochRef.current += 1
       }
       setAuthSession(nextSession)
     })

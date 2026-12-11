@@ -2651,7 +2651,7 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
   return (
     <div
       data-support-companion-root="true"
-      className="fixed bottom-5 right-5 z-40 flex flex-col items-end gap-2"
+      className="fixed bottom-20 right-4 z-40 flex flex-col items-end gap-2 lg:bottom-5 lg:right-5"
     >
       {isOpen && (
         <section
