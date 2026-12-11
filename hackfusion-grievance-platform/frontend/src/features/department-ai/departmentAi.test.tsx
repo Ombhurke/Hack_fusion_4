@@ -423,9 +423,9 @@ describe('Department AI Employees Admin & Officer Views', () => {
     await waitFor(() => {
       expect(screen.getByText('Water Triage Coordinator')).toBeInTheDocument()
     })
-    expect(screen.getByText(/Published Revision v2/i)).toBeInTheDocument()
+    expect(screen.getByText(/^v2$/i)).toBeInTheDocument()
     expect(screen.getByText('Water Valve GIS')).toBeInTheDocument()
-    expect(screen.getByText(/Configured \(Unverified\)/i)).toBeInTheDocument()
+    expect(screen.getAllByText(/^Unverified$/i).length).toBeGreaterThanOrEqual(1)
     expect(screen.getByText(/Get Grievance Record/i)).toBeInTheDocument()
   })
 
@@ -599,7 +599,7 @@ describe('Department AI Employees Admin & Officer Views', () => {
       ).toBeInTheDocument()
     })
     expect(screen.getByText('Pinned Rev v2')).toBeInTheDocument()
-    expect(screen.getAllByText('SUCCEEDED').length).toBeGreaterThanOrEqual(1)
+    expect(screen.getAllByText('Completed').length).toBeGreaterThanOrEqual(1)
     expect(screen.getByText(/2 steps · 1 tool call/i)).toBeInTheDocument()
     expect(screen.getByText('department_ai.tool_executed')).toBeInTheDocument()
   })

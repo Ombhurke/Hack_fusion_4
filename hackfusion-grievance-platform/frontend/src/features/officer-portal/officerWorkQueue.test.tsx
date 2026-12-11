@@ -214,7 +214,8 @@ describe('LokSuno O7 Department Work Queue UI', () => {
     expect(screen.getByText('Assigned to you')).toBeInTheDocument()
     expect(screen.getByText('Showing 1–1 of 25 cases')).toBeInTheDocument()
 
-    // Apply status filter, search, sort, and pagination
+    // Open Filters popover, apply status/sort, search, and paginate
+    fireEvent.click(screen.getByRole('button', { name: /Filters/ }))
     fireEvent.change(screen.getByLabelText('Status'), { target: { value: 'ASSIGNED' } })
     fireEvent.change(screen.getByLabelText('Sort order'), { target: { value: 'oldest' } })
     fireEvent.change(screen.getByLabelText('Search cases'), { target: { value: 'Ward 7' } })
@@ -232,23 +233,15 @@ describe('LokSuno O7 Department Work Queue UI', () => {
       expect(screen.getByText('LS-2026-W021')).toBeInTheDocument()
     })
 
-    // Open integrated case workspace (O2, O3, O5, O11, O12, C8, P4, P5, C2, V10, B06)
+    // Open integrated case workspace cleanly without dev-code labels
     fireEvent.click(screen.getByRole('button', { name: 'Open case' }))
     expect(
       screen.getByRole('region', { name: 'Authorized queue case summary' }),
     ).toBeInTheDocument()
-    expect(
-      screen.getByRole('tab', { name: 'Assignment, Status & SLA (O2/O3/O5/O11)' }),
-    ).toBeInTheDocument()
-    expect(
-      screen.getByRole('tab', { name: 'Internal Notes & Citizen Thread (O12/C8)' }),
-    ).toBeInTheDocument()
-    expect(
-      screen.getByRole('tab', { name: 'Privacy & Evidence Redaction (P4/P5/C2)' }),
-    ).toBeInTheDocument()
-    expect(
-      screen.getByRole('tab', { name: 'Event Replay & AI Copilot (V10/B06)' }),
-    ).toBeInTheDocument()
+    expect(screen.getByRole('tab', { name: 'Overview & Actions' })).toBeInTheDocument()
+    expect(screen.getByRole('tab', { name: 'Communication' })).toBeInTheDocument()
+    expect(screen.getByRole('tab', { name: 'Evidence & Privacy' })).toBeInTheDocument()
+    expect(screen.getByRole('tab', { name: 'Activity & Copilot' })).toBeInTheDocument()
 
     const results = await axe.run(container, {
       rules: { 'color-contrast': { enabled: false } },
@@ -280,7 +273,7 @@ describe('LokSuno O7 Department Work Queue UI', () => {
 
     await waitFor(() => {
       expect(
-        screen.getByRole('heading', { name: 'No matching cases in your department queue' }),
+        screen.getByText('No matching cases in your department queue'),
       ).toBeInTheDocument()
     })
   })

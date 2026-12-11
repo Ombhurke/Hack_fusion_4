@@ -221,17 +221,16 @@ describe('LokSuno O13 Priority Work Queue UI', () => {
     const { container } = render(<OfficerPriorityQueuePage />)
 
     await waitFor(() => {
-      expect(screen.getByRole('heading', { name: 'Critical (1)' })).toBeInTheDocument()
+      expect(
+        screen.getByRole('heading', { name: 'Priority & SLA Grievances' }),
+      ).toBeInTheDocument()
+      // Priority summary pills & unspecified count rendered inside unified priority workspace
+      expect(screen.getByRole('button', { name: /All priority tiers\s*3/i })).toBeInTheDocument()
     })
-
-    // Priority tier headings & empty group message visible
-    expect(screen.getByRole('heading', { name: 'Priority work queue' })).toBeInTheDocument()
-    expect(screen.getByRole('heading', { name: 'High (1)' })).toBeInTheDocument()
-    expect(screen.getByRole('heading', { name: 'Medium (0)' })).toBeInTheDocument()
-    expect(screen.getByRole('heading', { name: 'Unspecified priority (1)' })).toBeInTheDocument()
-    expect(screen.getAllByText('No cases in this priority tier under current filters.').length).toBe(
-      2,
-    )
+    expect(screen.getByRole('button', { name: /Critical\s*1/i })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /High\s*1/i })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /Medium\s*0/i })).toBeInTheDocument()
+    expect(screen.getByText('Unspecified priority')).toBeInTheDocument()
 
     // Missing priority & missing SLA badges rendered cleanly
     expect(screen.getByText('Priority not set')).toBeInTheDocument()
@@ -244,7 +243,8 @@ describe('LokSuno O13 Priority Work Queue UI', () => {
       ),
     ).toBeInTheDocument()
 
-    // Change secondary sort to Earliest SLA due & filter by Critical summary card
+    // Open Filters popover, change secondary sort to Earliest SLA due, and filter by Critical pill
+    fireEvent.click(screen.getByRole('button', { name: /Filters/ }))
     fireEvent.change(screen.getByLabelText('Sort order'), {
       target: { value: 'priority_sla_due' },
     })
@@ -296,7 +296,7 @@ describe('LokSuno O13 Priority Work Queue UI', () => {
 
     await waitFor(() => {
       expect(
-        screen.getByRole('heading', { name: 'No matching cases in your department queue' }),
+        screen.getByText('No matching cases in your department queue'),
       ).toBeInTheDocument()
     })
   })

@@ -7,7 +7,7 @@ import type { OfficerQueueCaseCardItem } from '../../types/officer'
 import { AdminOperationsPage } from '../admin/AdminOperationsPage'
 import { OfficerAnalyticsHubPage } from './OfficerAnalyticsHubPage'
 import { OfficerCaseWorkspace } from './OfficerCaseWorkspace'
-import { OfficerEscalationsReviewPage } from './OfficerEscalationsReviewPage'
+import { OfficerInboxPage } from './OfficerInboxPage'
 import { getOfficerNavItems } from './officerNav'
 
 function mockOfficerAuth() {
@@ -102,30 +102,30 @@ describe('Officer Portal unified abstraction & Admin Ops separation', () => {
     )
 
     expect(screen.getByText('LS-2026-W001')).toBeInTheDocument()
-    const askAiLink = screen.getByRole('link', { name: 'Ask Department AI' })
+    const askAiLink = screen.getByRole('link', { name: 'Ask AI Companion' })
     expect(askAiLink).toHaveAttribute(
       'href',
-      '/officer/ai-capabilities?trackingRef=LS-2026-W001',
+      '/officer/ai?trackingRef=LS-2026-W001',
     )
 
-    fireEvent.click(screen.getByRole('tab', { name: 'Internal Notes & Citizen Thread (O12/C8)' }))
-    expect(screen.getByRole('heading', { name: 'Citizen–Department Thread (C8)' })).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('tab', { name: 'Communication' }))
+    expect(screen.getByRole('heading', { name: 'Citizen–Department Thread' })).toBeInTheDocument()
 
-    fireEvent.click(screen.getByRole('tab', { name: 'Privacy & Evidence Redaction (P4/P5/C2)' }))
+    fireEvent.click(screen.getByRole('tab', { name: 'Evidence & Privacy' }))
     expect(screen.getByRole('button', { name: 'Generate Safe Derivatives' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Open Redaction Editor' })).toBeInTheDocument()
 
-    fireEvent.click(screen.getByRole('tab', { name: 'Event Replay & AI Copilot (V10/B06)' }))
+    fireEvent.click(screen.getByRole('tab', { name: 'Activity & Copilot' }))
     expect(screen.getByRole('button', { name: 'Run Officer Copilot' })).toBeInTheDocument()
 
-    fireEvent.click(screen.getByRole('button', { name: 'Audit Diff (P2)' }))
-    expect(screen.getByRole('tab', { name: 'Audit History & Diff' })).toHaveAttribute(
+    fireEvent.click(screen.getByRole('button', { name: 'Audit History' }))
+    expect(screen.getByRole('tab', { name: 'Audit History' })).toHaveAttribute(
       'aria-selected',
       'true',
     )
   })
 
-  it('renders unified Reviews & Escalations, Analytics Hub, and Admin Operations tabs', async () => {
+  it('renders unified Inbox, Insights Hub, and Admin Operations views', async () => {
     mockOfficerAuth()
     vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(JSON.stringify({}), { status: 200 }))
     vi.spyOn(adminApi, 'verifyAdminMe').mockResolvedValue({
@@ -134,27 +134,23 @@ describe('Officer Portal unified abstraction & Admin Ops separation', () => {
       is_admin: true,
     })
 
-    const escalationsRender = render(<OfficerEscalationsReviewPage />)
-    expect(
-      screen.getByRole('heading', { name: 'Reviews, Approvals & SLA Escalations' }),
-    ).toBeInTheDocument()
-    expect(screen.getByRole('tab', { name: 'Triage & Routing' })).toBeInTheDocument()
-    expect(screen.getByRole('tab', { name: 'SLA Escalations' })).toBeInTheDocument()
-    expect(screen.getByRole('tab', { name: 'Closure & Disputes' })).toBeInTheDocument()
-    expect(screen.getByRole('tab', { name: 'Citizen Corrections' })).toBeInTheDocument()
-    expect(screen.getByRole('tab', { name: 'AI Approvals' })).toBeInTheDocument()
-    expect(screen.getByRole('tab', { name: 'Related Incidents' })).toBeInTheDocument()
-    escalationsRender.unmount()
+    const inboxRender = render(<OfficerInboxPage />)
+    expect(screen.getByRole('heading', { name: 'Inbox' })).toBeInTheDocument()
+    expect(screen.getByRole('combobox', { name: 'Inbox source filter' })).toBeInTheDocument()
+    inboxRender.unmount()
 
     const analyticsRender = render(<OfficerAnalyticsHubPage />)
     await waitFor(() => {
-      expect(screen.getByRole('heading', { name: 'Analytics & Geo Reports' })).toBeInTheDocument()
+      expect(screen.getByRole('heading', { name: 'Insights' })).toBeInTheDocument()
     })
-    expect(screen.getByRole('tab', { name: 'Performance' })).toBeInTheDocument()
-    expect(screen.getByRole('tab', { name: 'Scorecards' })).toBeInTheDocument()
-    expect(screen.getByRole('tab', { name: 'Trends' })).toBeInTheDocument()
-    expect(screen.getByRole('tab', { name: 'Pivot & Drilldown' })).toBeInTheDocument()
-    expect(screen.getByRole('tab', { name: 'Map Operations' })).toBeInTheDocument()
+    const insightsSelect = screen.getByRole('combobox', { name: 'Insights report view' })
+    expect(insightsSelect).toBeInTheDocument()
+    expect(screen.getByRole('option', { name: 'Performance' })).toBeInTheDocument()
+    expect(screen.getByRole('option', { name: 'Scorecards' })).toBeInTheDocument()
+    expect(screen.getByRole('option', { name: 'Trends' })).toBeInTheDocument()
+    expect(screen.getByRole('option', { name: 'Workload' })).toBeInTheDocument()
+    expect(screen.getByRole('option', { name: 'Explore (Pivot)' })).toBeInTheDocument()
+    expect(screen.getByRole('option', { name: 'Geography' })).toBeInTheDocument()
     analyticsRender.unmount()
 
     render(<AdminOperationsPage />)
