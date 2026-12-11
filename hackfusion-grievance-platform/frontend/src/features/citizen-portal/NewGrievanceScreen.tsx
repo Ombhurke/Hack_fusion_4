@@ -1409,7 +1409,7 @@ export const NewGrievanceScreen: React.FC<NewGrievanceScreenProps> = ({
                 className="inline-flex items-center gap-1.5 text-xs font-medium text-[#24586D] hover:underline"
               >
                 <span aria-hidden="true">✦</span>
-                <span>Ask Sahayak for help</span>
+                <span>{t('newGrievance.askSahayakHelp')}</span>
               </button>
             </div>
           </section>
@@ -1648,7 +1648,7 @@ export const NewGrievanceScreen: React.FC<NewGrievanceScreenProps> = ({
                 onClick={() => setShowOptionalDetails((prev) => !prev)}
                 className="flex w-full items-center justify-between text-left text-sm font-semibold text-[var(--ls-ink)]"
               >
-                <span>Additional information</span>
+                <span>{t('newGrievance.additionalInformation')}</span>
                 <span className="text-xs font-normal text-[var(--ls-muted)]">
                   {t('profile.optionalTag')} {showOptionalDetails ? '▴' : '▾'}
                 </span>
@@ -1892,7 +1892,7 @@ export const NewGrievanceScreen: React.FC<NewGrievanceScreenProps> = ({
               {incidentDate || incidentDuration || referenceNumber.trim() || desiredOutcome.trim() ? (
                 <div className="flex items-start justify-between gap-4 py-3.5">
                   <div className="min-w-0 space-y-1 text-xs text-[var(--ls-ink)]">
-                    <dt className="text-[var(--ls-muted)]">Additional details</dt>
+                    <dt className="text-[var(--ls-muted)]">{t('newGrievance.additionalDetails')}</dt>
                     {incidentDate ? <p className="font-mono">Incident date: {incidentDate}</p> : null}
                     {incidentDuration ? (
                       <p>
@@ -1984,7 +1984,7 @@ export const NewGrievanceScreen: React.FC<NewGrievanceScreenProps> = ({
               {citizenUserId && lastSavedAt ? (
                 confirmingDiscard ? (
                   <span className="inline-flex items-center gap-1.5">
-                    <span>Discard draft?</span>
+                    <span>{t('newGrievance.discardDraftQuestion')}</span>
                     <button
                       type="button"
                       onClick={() => {

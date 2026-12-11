@@ -204,7 +204,7 @@ describe('LokSuno LS-203 Accessibility Controls & Compliance', () => {
 
     await waitFor(() => {
       expect(screen.getByRole('heading', { name: /How can we help you\?/i })).toBeInTheDocument()
-      expect(screen.getByText(/Welcome, Asha Patil/i)).toBeInTheDocument()
+      expect(screen.getByText('Asha Patil')).toBeInTheDocument()
     })
 
     // System prefers-reduced-motion applied by default
@@ -246,7 +246,7 @@ describe('LokSuno LS-203 Accessibility Controls & Compliance', () => {
     render(<CitizenPortal />)
     await waitFor(() => {
       expect(screen.getByRole('heading', { name: /How can we help you\?/i })).toBeInTheDocument()
-      expect(screen.getByText(/Welcome, Asha Patil/i)).toBeInTheDocument()
+      expect(screen.getByText('Asha Patil')).toBeInTheDocument()
     })
     expect(document.documentElement.dataset.textSize).toBe('large')
     expect(document.documentElement.dataset.highContrast).toBe('true')

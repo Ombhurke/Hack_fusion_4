@@ -255,7 +255,8 @@ describe('LokSuno LS-201 Multilingual Citizen Experience', () => {
 
     // 1. Authenticated restore -> Marathi UI applied cleanly
     await waitFor(() => {
-      expect(screen.getByRole('heading', { name: 'स्वागत आहे, Meera Deshmukh' })).toBeInTheDocument()
+      expect(screen.getByRole('heading', { level: 1 })).toBeInTheDocument()
+      expect(screen.getByText(/स्वागत आहे/i)).toBeInTheDocument()
       expect(screen.getByText('नोंदवली')).toBeInTheDocument()
     })
     expect(document.documentElement.lang).toBe('mr')
@@ -278,10 +279,13 @@ describe('LokSuno LS-201 Multilingual Citizen Experience', () => {
     // Navigate to New Grievance screen in Marathi
     fireEvent.click(screen.getByRole('button', { name: 'नवीन तक्रार' }))
     await waitFor(() => {
-      expect(screen.getByRole('heading', { name: 'नवीन तक्रार नोंदवा' })).toBeInTheDocument()
+      expect(
+        screen.getByRole('heading', { name: '1. तक्रारीचे स्वरूप आणि वर्गवारी निवडा' }),
+      ).toBeInTheDocument()
       expect(screen.getByText('Street Lighting')).toBeInTheDocument()
-      expect(screen.getByText('Nanded')).toBeInTheDocument()
     })
+    fireEvent.click(screen.getByRole('button', { name: /घटना ठिकाण/i }))
+    expect(screen.getByText('Nanded')).toBeInTheDocument()
 
     // Navigate to My Grievances in Marathi
     fireEvent.click(screen.getByRole('button', { name: 'माझ्या तक्रारी' }))
@@ -369,7 +373,9 @@ describe('LokSuno LS-201 Multilingual Citizen Experience', () => {
     window.history.replaceState({}, '', '/portal')
     render(<CitizenPortal />)
     await waitFor(() => {
-      expect(screen.getByRole('heading', { name: 'स्वागत है, Meera Deshmukh' })).toBeInTheDocument()
+      expect(screen.getByRole('heading', { level: 1 })).toBeInTheDocument()
+      expect(screen.getByText(/स्वागत है/i)).toBeInTheDocument()
+      expect(screen.getByText('Meera Deshmukh')).toBeInTheDocument()
     })
     expect(document.documentElement.lang).toBe('hi')
   })

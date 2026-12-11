@@ -141,7 +141,7 @@ export const MyGrievancesScreen: React.FC<MyGrievancesScreenProps> = ({
         <div className="flex flex-wrap items-center gap-2.5">
           <div
             role="group"
-            aria-label="Display view"
+            aria-label={t('myGrievances.displayViewAria')}
             className="inline-flex rounded-lg border border-[var(--ls-border)] bg-[var(--ls-surface-paper)] p-0.5 text-xs"
           >
             <button

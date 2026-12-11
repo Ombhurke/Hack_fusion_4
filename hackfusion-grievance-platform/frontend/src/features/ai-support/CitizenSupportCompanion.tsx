@@ -79,7 +79,7 @@ export interface CitizenSupportCompanionProps {
   onOpenManualForm?: () => void
   belowComposerSlot?: React.ReactNode
   heroTitle?: string
-  heroSubtitle?: string
+  heroSubtitle?: React.ReactNode
 }
 
 export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = ({

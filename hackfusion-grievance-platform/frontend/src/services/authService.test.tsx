@@ -157,7 +157,8 @@ describe('LokSuno Supabase Magic Link Auth (mocked client, no real emails sent)'
 
     await waitFor(
       () => {
-        expect(screen.getByRole('heading', { name: /Welcome, Asha Patil/i })).toBeInTheDocument()
+        expect(screen.getByRole('heading', { name: /How can we help you\?/i })).toBeInTheDocument()
+        expect(screen.getByText('Asha Patil')).toBeInTheDocument()
       },
       { timeout: 4000 },
     )
@@ -220,7 +221,8 @@ describe('LokSuno Supabase Magic Link Auth (mocked client, no real emails sent)'
 
     await waitFor(
       () => {
-        expect(screen.getByRole('heading', { name: /Welcome, Restored Citizen/i })).toBeInTheDocument()
+        expect(screen.getByRole('heading', { name: /How can we help you\?/i })).toBeInTheDocument()
+        expect(screen.getByText('Restored Citizen')).toBeInTheDocument()
       },
       { timeout: 4000 },
     )
@@ -304,7 +306,8 @@ describe('LokSuno Supabase Magic Link Auth (mocked client, no real emails sent)'
     )
 
     await waitFor(() => {
-      expect(screen.getByRole('heading', { name: /Welcome, Strict Mode Citizen/i })).toBeInTheDocument()
+      expect(screen.getByRole('heading', { name: /How can we help you\?/i })).toBeInTheDocument()
+      expect(screen.getByText('Strict Mode Citizen')).toBeInTheDocument()
     })
     expect(exchangeCodeForSession).toHaveBeenCalledTimes(1)
   })
@@ -419,7 +422,8 @@ describe('LokSuno Supabase Magic Link Auth (mocked client, no real emails sent)'
     )
 
     await waitFor(() => {
-      expect(screen.getByRole('heading', { name: /Welcome, PKCE Citizen/i })).toBeInTheDocument()
+      expect(screen.getByRole('heading', { name: /How can we help you\?/i })).toBeInTheDocument()
+      expect(screen.getByText('PKCE Citizen')).toBeInTheDocument()
     })
     expect(tokenPostCount).toBe(1)
     expect(window.location.pathname).toBe('/portal')

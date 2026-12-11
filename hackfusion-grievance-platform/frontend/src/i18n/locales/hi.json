@@ -237,6 +237,10 @@
     "referenceNumberPlaceholder": "यदि यह किसी पिछले अनुरोध से जुड़ा है (वैकल्पिक)",
     "desiredOutcomeLabel": "समाधान के लिए क्या अपेक्षित है?",
     "desiredOutcomePlaceholder": "मरम्मत, निरीक्षण या आवश्यक कार्रवाई संक्षेप में लिखें (वैकल्पिक)",
+    "askSahayakHelp": "सहायक से मदद लें",
+    "additionalInformation": "अतिरिक्त जानकारी",
+    "additionalDetails": "अतिरिक्त विवरण",
+    "discardDraftQuestion": "ड्राफ्ट हटाएँ?",
     "step4Heading": "4. सबमिट करने से पहले समीक्षा और पुष्टि करें",
     "editIssueButton": "समस्या बदलें",
     "editLocationButton": "स्थान बदलें",
@@ -478,6 +482,7 @@
     "sortRef": "ट्रैकिंग संदर्भ",
     "resolutionReviewNeeded": "कार्रवाई आवश्यक: समाधान की समीक्षा करें",
     "showingRange": "{total} में से {start}–{end} दिखाए जा रहे हैं",
+    "displayViewAria": "प्रदर्शन दृश्य",
     "radiusSearch": {
       "toggleOpen": "मानचित्र पर दायरे में खोजें",
       "toggleClose": "दायरा खोज बंद करें",
@@ -1566,7 +1571,9 @@
   },
   "citizenSettings": {
     "title": "सेटिंग्स और गोपनीयता प्राथमिकताएँ",
-    "preferredLanguage": "पसंदीदा भाषा"
+    "preferredLanguage": "पसंदीदा भाषा",
+    "sectionsAria": "सेटिंग्स अनुभाग",
+    "emailClaimPlaceholder": "ईमेल से प्राप्त क्लेम टोकन पेस्ट करें"
   },
   "aiCase": {
     "evidenceHeading": "AI साक्ष्य सारांश",

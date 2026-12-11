@@ -87,7 +87,7 @@ const CitizenSettingsContent: React.FC = () => {
           </div>
         </div>
 
-        <div role="group" aria-label="Settings sections" className="flex flex-wrap gap-1.5">
+        <div role="group" aria-label={t('citizenSettings.sectionsAria')} className="flex flex-wrap gap-1.5">
           {(
             [
               ['all', 'All settings'],

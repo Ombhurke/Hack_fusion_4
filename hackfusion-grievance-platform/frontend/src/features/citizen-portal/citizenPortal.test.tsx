@@ -224,7 +224,7 @@ describe('LokSuno Phase 1 Citizen Portal End-to-End UI Flow', () => {
     await waitFor(() => {
       expect(screen.getByRole('heading', { name: /How can we help you\?/i })).toBeInTheDocument()
     })
-    expect(screen.getByText(/Welcome, Rohan Kulkarni\./i)).toBeInTheDocument()
+    expect(screen.getByText('Rohan Kulkarni')).toBeInTheDocument()
     expect(screen.getByText(/No grievances registered yet/i)).toBeInTheDocument()
     const navButtons = screen.getByRole('navigation', { name: 'Citizen navigation' }).querySelectorAll('button')
     expect(Array.from(navButtons).map((b) => b.textContent)).toEqual([

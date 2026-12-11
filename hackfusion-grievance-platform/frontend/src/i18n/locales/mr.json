@@ -237,6 +237,10 @@
     "referenceNumberPlaceholder": "आधीच्या अर्जाशी संबंधित असल्यास संदर्भ क्रमांक (ऐच्छिक)",
     "desiredOutcomeLabel": "निवारणासाठी काय अपेक्षित आहे?",
     "desiredOutcomePlaceholder": "दुरुस्ती, तपासणी किंवा आवश्यक कार्यवाही थोडक्यात लिहा (ऐच्छिक)",
+    "askSahayakHelp": "सहायकची मदत घ्या",
+    "additionalInformation": "अतिरिक्त माहिती",
+    "additionalDetails": "अतिरिक्त तपशील",
+    "discardDraftQuestion": "मसुदा रद्द करायचा?",
     "step4Heading": "4. पाठवण्यापूर्वी तपासणी व पुष्टी करा",
     "editIssueButton": "समस्या बदला",
     "editLocationButton": "ठिकाण बदला",
@@ -478,6 +482,7 @@
     "sortRef": "ट्रॅकिंग संदर्भ",
     "resolutionReviewNeeded": "कृती आवश्यक: निवारणाचे पुनरावलोकन करा",
     "showingRange": "{total} पैकी {start}–{end} दाखवत आहे",
+    "displayViewAria": "प्रदर्शन मोड",
     "radiusSearch": {
       "toggleOpen": "नकाशावर परिघात शोधा",
       "toggleClose": "परिघ शोध लपवा",
@@ -1566,7 +1571,9 @@
   },
   "citizenSettings": {
     "title": "सेटिंग्ज आणि गोपनीयता प्राधान्ये",
-    "preferredLanguage": "पसंतीची भाषा"
+    "preferredLanguage": "पसंतीची भाषा",
+    "sectionsAria": "सेटिंग्ज विभाग",
+    "emailClaimPlaceholder": "ईमेलमधील क्लेम टोकन पेस्ट करा"
   },
   "aiCase": {
     "evidenceHeading": "AI पुरावा सारांश",

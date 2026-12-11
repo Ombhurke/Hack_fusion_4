@@ -56,9 +56,20 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
     )
     .slice(0, 3)
 
-  const subtitle = profile.display_name
-    ? t('dashboard.homeHeroSubtitleNamed', { name: profile.display_name })
-    : t('dashboard.homeHeroSubtitle')
+  const subtitle = (() => {
+    if (!profile.display_name) return t('dashboard.homeHeroSubtitle')
+    const template = t('dashboard.homeHeroSubtitleNamed', { name: '__CITIZEN_NAME__' })
+    const [before, after = ''] = template.split('__CITIZEN_NAME__')
+    return (
+      <>
+        {before}
+        <span translate="no" className="notranslate">
+          {profile.display_name}
+        </span>
+        {after}
+      </>
+    )
+  })()
 
   const belowComposerContent = (
     <div className="space-y-6 pt-2">
@@ -224,7 +235,16 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
                       ·{' '}
                       <span translate="no" className="notranslate">
                         {categoryLabel}
-                      </span>{' '}
+                      </span>
+                      {item.department_name ? (
+                        <>
+                          {' '}
+                          ·{' '}
+                          <span translate="no" className="notranslate">
+                            {item.department_name}
+                          </span>
+                        </>
+                      ) : null}{' '}
                       · {t('dashboard.submittedOn', { date: formatDate(item.created_at) })}
                     </p>
                   </div>

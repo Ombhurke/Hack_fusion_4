@@ -357,7 +357,7 @@ describe('Phase 2 Navigation, Route Compatibility, and Guard Boundaries', () => 
     fireEvent(window, new PopStateEvent('popstate'))
     await waitFor(() => {
       expect(screen.getByRole('heading', { name: /How can we help you\?/i })).toBeInTheDocument()
-      expect(screen.getByText(/Welcome, Meera Joshi/i)).toBeInTheDocument()
+      expect(screen.getByText('Meera Joshi')).toBeInTheDocument()
     })
   })
 

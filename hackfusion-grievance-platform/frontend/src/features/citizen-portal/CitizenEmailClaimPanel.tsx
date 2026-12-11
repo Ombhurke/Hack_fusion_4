@@ -1,4 +1,5 @@
 import React, { useId, useState } from 'react'
+import { useLocale } from '../../i18n/localeContextState'
 import { navigateSpa } from '../ai-support/tourEngine'
 import { claimCitizenEmailIntake } from '../department-ai/api'
 import type { ClaimEmailIntakeResponse } from '../department-ai/types'
@@ -10,6 +11,7 @@ interface CitizenEmailClaimPanelProps {
 export const CitizenEmailClaimPanel: React.FC<CitizenEmailClaimPanelProps> = ({
   onClaimed,
 }) => {
+  const { t } = useLocale()
   const inputId = useId()
   const [claimToken, setClaimToken] = useState<string>(() => {
     if (typeof window === 'undefined') return ''
@@ -75,7 +77,7 @@ export const CitizenEmailClaimPanel: React.FC<CitizenEmailClaimPanelProps> = ({
                 setClaimToken(e.target.value)
                 if (errorMessage) setErrorMessage(null)
               }}
-              placeholder="Paste claim token from your email"
+              placeholder={t('citizenSettings.emailClaimPlaceholder')}
               className="notranslate min-w-0 flex-1 rounded-lg border border-[var(--ls-border)] bg-white px-3 py-2 font-mono text-xs text-[var(--ls-ink)] placeholder:font-sans placeholder:text-[var(--ls-muted)] focus:border-[#24586D] focus:outline-none"
             />
             <button

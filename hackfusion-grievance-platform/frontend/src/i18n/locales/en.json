@@ -237,6 +237,10 @@
     "referenceNumberPlaceholder": "Optional reference ID if this follows an earlier request",
     "desiredOutcomeLabel": "What would help resolve this?",
     "desiredOutcomePlaceholder": "Briefly mention the repair, inspection, or action needed (optional)",
+    "askSahayakHelp": "Ask Sahayak for help",
+    "additionalInformation": "Additional information",
+    "additionalDetails": "Additional details",
+    "discardDraftQuestion": "Discard draft?",
     "step4Heading": "4. Review & confirm before submitting",
     "editIssueButton": "Edit issue",
     "editLocationButton": "Edit location",
@@ -478,6 +482,7 @@
     "sortRef": "Tracking reference",
     "resolutionReviewNeeded": "Action needed: review resolution",
     "showingRange": "Showing {start}–{end} of {total}",
+    "displayViewAria": "Display view",
     "radiusSearch": {
       "toggleOpen": "Search nearby on map",
       "toggleClose": "Hide radius search",
@@ -1566,7 +1571,9 @@
   },
   "citizenSettings": {
     "title": "Settings & Privacy Preferences",
-    "preferredLanguage": "Preferred Language"
+    "preferredLanguage": "Preferred Language",
+    "sectionsAria": "Settings sections",
+    "emailClaimPlaceholder": "Paste claim token from your email"
   },
   "aiCase": {
     "evidenceHeading": "AI Evidence Summary",
