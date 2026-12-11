@@ -95,3 +95,24 @@ export function subscribeAvatarUpdates(
     window.removeEventListener('storage', handleStorageEvent)
   }
 }
+
+export function clearAllStoredAvatars(): void {
+  if (typeof window === 'undefined') return
+  try {
+    const keysToRemove: string[] = []
+    for (let i = 0; i < window.localStorage.length; i += 1) {
+      const key = window.localStorage.key(i)
+      if (key && key.startsWith(AVATAR_STORAGE_PREFIX)) {
+        keysToRemove.push(key)
+      }
+    }
+    for (const key of keysToRemove) {
+      window.localStorage.removeItem(key)
+      window.dispatchEvent(
+        new CustomEvent(AVATAR_EVENT, { detail: { key, dataUrl: null } }),
+      )
+    }
+  } catch {
+    // ignore storage errors
+  }
+}

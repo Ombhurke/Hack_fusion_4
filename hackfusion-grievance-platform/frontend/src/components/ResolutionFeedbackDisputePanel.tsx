@@ -206,13 +206,17 @@ export const ResolutionFeedbackDisputePanel: React.FC<ResolutionFeedbackDisputeP
   return (
     <section
       aria-labelledby={`${baseId}-heading`}
-      className="rounded-lg border border-[var(--ls-border)] bg-white p-6 shadow-xs"
+      className="rounded-xl border border-[var(--ls-border)] bg-white p-6"
     >
-      <div className="border-b border-[var(--ls-border)] pb-4">
+      <div className="border-b border-[var(--ls-divider)] pb-4">
         <h2 id={`${baseId}-heading`} className="text-sm font-semibold text-[var(--ls-ink)]">
           {t('resolutionFeedback.heading')}
         </h2>
         <p className="mt-1 text-xs text-[var(--ls-muted)]">{t('resolutionFeedback.subheading')}</p>
+        <p className="mt-1 text-[11px] text-[var(--ls-muted)]">
+          Satisfaction feedback captures your rating separately. Filing a formal dispute submits a
+          review request to a supervisor without immediately modifying official grievance status.
+        </p>
       </div>
 
       {isLoading ? (

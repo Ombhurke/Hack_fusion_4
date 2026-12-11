@@ -767,6 +767,7 @@ const CitizenPortalContent: React.FC<PortalBridgeCallbacks> = ({
         key={`portal-setup-${domResetEpoch}`}
         activeRoute="profile"
         userLabel={authSession?.email ?? null}
+        userId={authSession?.userId ?? null}
         showNavigation={false}
         onNavigate={navigateTo}
         onSignOut={() => void handleSignOut()}
@@ -946,6 +947,7 @@ const CitizenPortalContent: React.FC<PortalBridgeCallbacks> = ({
       key={`portal-${domResetEpoch}`}
       activeRoute={route}
       userLabel={authSession?.email ?? null}
+      userId={profile?.id ?? authSession?.userId ?? null}
       showNavigation={true}
       routeAnnouncement={routeAnnouncement}
       routeChangeCount={routeChangeCount}

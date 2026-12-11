@@ -131,43 +131,44 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
 
   return (
     <div className="mx-auto w-full max-w-7xl space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-4 border-b border-[var(--ls-border-strong)] pb-4">
-        <div>
-          <h1 className="ls-serif text-3xl font-bold text-[var(--ls-ink)]">
-            {isFirstTimeSetup ? t('profile.firstTimeTitle') : t('profile.title')}
-          </h1>
-          <p className="mt-1 text-sm text-[var(--ls-muted)]">
-            {isFirstTimeSetup ? t('profile.firstTimeSubtitle') : t('profile.subtitle')}
-          </p>
+        <div className="flex flex-wrap items-center justify-between gap-4 border-b border-[var(--ls-divider)] pb-4">
+          <div>
+            <h1 className="ls-serif text-2xl font-bold tracking-tight text-[var(--ls-ink)] sm:text-[30px]">
+              {isFirstTimeSetup ? t('profile.firstTimeTitle') : t('profile.title')}
+            </h1>
+            <p className="mt-1 text-sm text-[var(--ls-muted)]">
+              {isFirstTimeSetup ? t('profile.firstTimeSubtitle') : t('profile.subtitle')}
+            </p>
+          </div>
+          {onBack && !isFirstTimeSetup ? (
+            <button
+              type="button"
+              onClick={onBack}
+              className="inline-flex shrink-0 items-center gap-2 rounded-lg border border-[var(--ls-border)] bg-white px-4 py-2 text-sm font-medium text-[var(--ls-ink)] transition hover:bg-[var(--ls-surface-paper)]"
+            >
+              <span aria-hidden="true">&larr;</span>
+              <span>{t('common.backToDashboard')}</span>
+            </button>
+          ) : null}
         </div>
-        {onBack && !isFirstTimeSetup ? (
-          <button
-            type="button"
-            onClick={onBack}
-            className="inline-flex shrink-0 items-center gap-2 rounded-md border border-[#e5e5e5] bg-white px-4 py-2 text-sm font-medium text-[#14213d] shadow-2xs transition hover:border-[#fca311] hover:bg-[#fffbeb]"
-          >
-            <span aria-hidden="true">&larr;</span>
-            <span>{t('common.backToDashboard')}</span>
-          </button>
-        ) : null}
-      </div>
 
-      <div
-        className={
-          isFirstTimeSetup
-            ? 'mx-auto w-full max-w-2xl'
-            : 'grid grid-cols-1 gap-6 lg:grid-cols-12 items-start'
-        }
-      >
-        <section
-          className={`rounded-xl border border-[var(--ls-border)] bg-[var(--ls-surface)] p-6 sm:p-8 shadow-xs ${
-            isFirstTimeSetup ? '' : 'lg:col-span-5'
-          }`}
+        <div
+          className={
+            isFirstTimeSetup
+              ? 'mx-auto w-full max-w-2xl'
+              : 'grid grid-cols-1 gap-6 lg:grid-cols-12 items-start'
+          }
         >
-        <ProfilePhotoUploader
-          initials={(displayName.trim() || profile.email || 'LS').slice(0, 2).toUpperCase()}
-          displayName={displayName.trim() || profile.email}
-        />
+          <section
+            className={`rounded-xl border border-[var(--ls-border)] bg-white p-6 sm:p-8 ${
+              isFirstTimeSetup ? '' : 'lg:col-span-5'
+            }`}
+          >
+          <ProfilePhotoUploader
+            initials={(displayName.trim() || profile.email || 'LS').slice(0, 2).toUpperCase()}
+            displayName={displayName.trim() || profile.email}
+            userId={profile.id}
+          />
         {errorMessage ? (
           <p
             id={errorId}
@@ -426,11 +427,11 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
         </form>
       </section>
 
-      {!isFirstTimeSetup ? (
-        <div className="lg:col-span-7">
-          <ConsentPreferencesPanel />
-        </div>
-      ) : null}
+        {!isFirstTimeSetup ? (
+          <div className="space-y-6 lg:col-span-7">
+            <ConsentPreferencesPanel />
+          </div>
+        ) : null}
       </div>
     </div>
   )

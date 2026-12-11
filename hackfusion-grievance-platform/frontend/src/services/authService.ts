@@ -3,6 +3,7 @@ import { clearGoogleTranslation } from '../i18n/googleTranslate'
 import {
   clearAllCitizenDraftBridges,
 } from '../features/ai-support/grievanceDraftBridge'
+import { clearAllStoredAvatars } from './avatarStorage'
 import {
   getMagicLinkRedirectUrl,
   getSupabaseClient,
@@ -653,6 +654,7 @@ export async function signOutCitizenSession(): Promise<{ ok: boolean; error?: Au
   inFlightCallbackPromise = null
   clearGoogleTranslation()
   clearAllCitizenDraftBridges()
+  clearAllStoredAvatars()
   if (!auth) return { ok: true }
   try {
     const { error } = await auth.signOut({ scope: 'local' })

@@ -19,6 +19,7 @@ export interface PortalLayoutProps {
   onNavigate?: (route: PortalRoute) => void
   onSignOut?: () => void
   userLabel?: string | null
+  userId?: string | null
   showNavigation?: boolean
   routeAnnouncement?: string
   routeChangeCount?: number
@@ -41,6 +42,7 @@ export const PortalLayout: React.FC<PortalLayoutProps> = ({
   onNavigate,
   onSignOut,
   userLabel: explicitUserLabel,
+  userId: explicitUserId,
   showNavigation = true,
   routeAnnouncement = '',
   routeChangeCount = 0,
@@ -52,8 +54,10 @@ export const PortalLayout: React.FC<PortalLayoutProps> = ({
   const isDesktop = useMediaQuery('(min-width: 768px)', true)
 
   const [fetchedUserLabel, setFetchedUserLabel] = useState<string | null>(null)
+  const [fetchedUserId, setFetchedUserId] = useState<string | null>(null)
+  const effectiveUserId = explicitUserId !== undefined ? explicitUserId : fetchedUserId
   const [userMenuOpen, setUserMenuOpen] = useState(false)
-  const [avatarUrl, setAvatarUrl] = useState<string | null>(() => getStoredAvatar())
+  const [avatarUrl, setAvatarUrl] = useState<string | null>(() => getStoredAvatar(effectiveUserId))
   const userMenuRef = useRef<HTMLDivElement | null>(null)
   const internalMainRef = useRef<HTMLElement | null>(null)
   const resolvedMainRef = mainRef ?? internalMainRef
@@ -68,19 +72,32 @@ export const PortalLayout: React.FC<PortalLayoutProps> = ({
   }
 
   useEffect(() => {
-    return subscribeAvatarUpdates(setAvatarUrl)
-  }, [])
+    const timer = window.setTimeout(() => {
+      setAvatarUrl(getStoredAvatar(effectiveUserId))
+    }, 0)
+    const unsub = subscribeAvatarUpdates(setAvatarUrl, effectiveUserId)
+    return () => {
+      window.clearTimeout(timer)
+      unsub()
+    }
+  }, [effectiveUserId])
 
   useEffect(() => {
-    if (explicitUserLabel !== undefined) return
+    if (explicitUserLabel !== undefined && explicitUserId !== undefined) return
     let active = true
     void getCurrentCitizenSession().then((session) => {
-      if (active) setFetchedUserLabel(session?.email ?? null)
+      if (!active) return
+      if (explicitUserLabel === undefined) {
+        setFetchedUserLabel(session?.email ?? null)
+      }
+      if (explicitUserId === undefined) {
+        setFetchedUserId(session?.userId ?? null)
+      }
     })
     return () => {
       active = false
     }
-  }, [explicitUserLabel])
+  }, [explicitUserLabel, explicitUserId])
 
   useEffect(() => {
     if (routeChangeCount > 0 && resolvedMainRef.current) {
