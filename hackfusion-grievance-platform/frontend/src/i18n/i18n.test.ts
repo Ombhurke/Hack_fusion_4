@@ -70,7 +70,7 @@ describe('LokSuno locale catalogs & parity (en, hi, mr)', () => {
     const { t, tDynamic } = createTranslator(partialCatalogs, 'hi')
     expect(t('nav.dashboard')).toBe('डैशबोर्ड')
     // Blank key falls back to English
-    expect(t('nav.newGrievance')).toBe('New Grievance')
+    expect(t('nav.newGrievance')).toBe('Report an issue')
     // Unknown key returns key string cleanly
     expect(tDynamic('unknown.missing.key')).toBe('unknown.missing.key')
   })

@@ -65,32 +65,24 @@ afterEach(() => {
 })
 
 describe('Officer Portal unified abstraction & Admin Ops separation', () => {
-  it('streamlines officer sidebar into 7 unified items without redundant page links', () => {
+  it('streamlines officer sidebar into unified canonical items and gates Supervisor Team link', () => {
     const items = getOfficerNavItems('/officer/escalations')
     const hrefs = items.map((i) => i.href)
-    expect(hrefs).toEqual([
+    expect(hrefs).toEqual(['/officer', '/officer/grievances', '/officer/ai', '/officer/insights'])
+    expect(items.find((i) => i.id === 'inbox')?.active).toBe(true)
+
+    const supervisorItems = getOfficerNavItems('/officer/team', { isSupervisor: true })
+    expect(supervisorItems.map((i) => i.href)).toEqual([
       '/officer',
-      '/officer/priority',
-      '/officer/workload',
-      '/officer/calendar',
-      '/officer/analytics',
-      '/officer/escalations',
-      '/officer/ai-capabilities',
+      '/officer/grievances',
+      '/officer/ai',
+      '/officer/insights',
+      '/officer/team',
     ])
-    expect(hrefs).not.toContain('/officer/ai-workbench')
-    expect(hrefs).not.toContain('/officer/field-capture')
-    expect(hrefs).not.toContain('/officer/ai-supervisor')
-    expect(hrefs).not.toContain('/officer/governance')
-    expect(hrefs).not.toContain('/officer/corrections')
-    expect(hrefs).not.toContain('/officer/audit')
-    expect(hrefs).not.toContain('/officer/scorecards')
-    expect(hrefs).not.toContain('/officer/trends')
-    expect(hrefs).not.toContain('/officer/pivot')
-    expect(hrefs).not.toContain('/officer/map')
-    expect(items.find((i) => i.href === '/officer/escalations')?.active).toBe(true)
+    expect(supervisorItems.find((i) => i.id === 'team')?.active).toBe(true)
 
     const analyticsItems = getOfficerNavItems('/officer/trends')
-    expect(analyticsItems.find((i) => i.href === '/officer/analytics')?.active).toBe(true)
+    expect(analyticsItems.find((i) => i.id === 'insights')?.active).toBe(true)
   })
 
   it('includes Ask Department AI deep-link and switches across all 5 case workspace tabs cleanly', () => {

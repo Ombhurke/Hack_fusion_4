@@ -1,9 +1,9 @@
 import React, { useEffect, useId, useState } from 'react'
 import { AccessibilityProvider } from '../../accessibility/AccessibilityContext'
 import { HumanSupportQueueCard } from '../../components/SystemStates'
-import { WorkspaceShell } from '../../components/WorkspaceShell'
 import { LocaleProvider } from '../../i18n/LocaleContext'
 import { useLocale } from '../../i18n/localeContextState'
+import { PortalLayout } from '../../layouts/PortalLayout'
 import { signOutCitizenSession } from '../../services/authService'
 import {
   analyseCaseEvidence,
@@ -19,7 +19,6 @@ import {
   type EvidenceAnalysisResult,
   type TriageRecommendationResult,
 } from '../ai-case'
-import { buildStandaloneCitizenNav } from './citizenNav'
 
 interface SpeechRecognitionAlternative {
   transcript: string
@@ -67,7 +66,6 @@ const CitizenAssistantContent: React.FC<{ initialVoiceMode?: boolean; embedded?:
   const evidenceInputId = useId()
   const localityId = useId()
   const titleEditId = useId()
-  const { navItems, extraNavItems, userMenuItems } = buildStandaloneCitizenNav('assistant')
 
   useEffect(() => {
     let active = true
@@ -245,22 +243,20 @@ const CitizenAssistantContent: React.FC<{ initialVoiceMode?: boolean; embedded?:
 
   const body = (
     <div className="space-y-5">
-      {embedded && (
-        <div className="flex flex-wrap items-start justify-between gap-4 rounded-xl border border-[var(--ls-border)] bg-white/95 px-5 py-4 shadow-xs backdrop-blur-sm">
-          <div className="min-w-0">
-            <p className="text-[11px] font-bold uppercase tracking-wider text-[var(--ls-brand-800)]">
-              LOKSUNO / CITIZEN
-            </p>
-            <h1 className="ls-serif mt-0.5 text-2xl font-bold tracking-tight text-[var(--ls-ink)] sm:text-[30px]">
-              {voiceMode ? 'LokSuno Voice Assistant' : t('assistant.heading')}
-            </h1>
-            <p className="mt-1 text-sm text-[var(--ls-muted)]">
-              Describe your issue in English, Hindi, or Marathi. Case Intelligence AI analyses evidence, prepares an editable draft, and suggests routing.
-            </p>
-          </div>
-          <div className="shrink-0">{modeToggle}</div>
+      <div className="flex flex-wrap items-start justify-between gap-4 rounded-xl border border-[var(--ls-border)] bg-white/95 px-5 py-4 shadow-xs backdrop-blur-sm">
+        <div className="min-w-0">
+          <p className="text-[11px] font-bold uppercase tracking-wider text-[var(--ls-brand-800)]">
+            LOKSUNO / CITIZEN
+          </p>
+          <h1 className="ls-serif mt-0.5 text-2xl font-bold tracking-tight text-[var(--ls-ink)] sm:text-[30px]">
+            {voiceMode ? 'LokSuno Voice Assistant' : t('assistant.heading')}
+          </h1>
+          <p className="mt-1 text-sm text-[var(--ls-muted)]">
+            Describe your issue in English, Hindi, or Marathi. Case Intelligence AI analyses evidence, prepares an editable draft, and suggests routing.
+          </p>
         </div>
-      )}
+        <div className="shrink-0">{modeToggle}</div>
+      </div>
         <div
           className={`rounded-md border px-4 py-3 text-xs space-y-1 ${
             runtimeOnline
@@ -286,7 +282,7 @@ const CitizenAssistantContent: React.FC<{ initialVoiceMode?: boolean; embedded?:
 
         {showHumanSupport && (
           <HumanSupportQueueCard
-            onUseStandardForm={() => window.location.assign('/?view=new_grievance')}
+            onUseStandardForm={() => window.location.assign('/portal/report')}
           />
         )}
 
@@ -368,7 +364,7 @@ const CitizenAssistantContent: React.FC<{ initialVoiceMode?: boolean; embedded?:
             </button>
             <div className="flex items-center gap-2">
               <a
-                href="/?view=new_grievance"
+                href="/portal/report"
                 className="rounded-md border border-[var(--ls-border)] bg-white px-3.5 py-2 text-xs font-semibold text-[var(--ls-ink)] hover:bg-[var(--ls-brand-50)]"
               >
                 Open Standard Form
@@ -463,20 +459,12 @@ const CitizenAssistantContent: React.FC<{ initialVoiceMode?: boolean; embedded?:
   }
 
   return (
-    <WorkspaceShell
-      workspaceLabel="CITIZEN WORKSPACE"
-      breadcrumb="LOKSUNO / CITIZEN"
-      title={voiceMode ? 'LokSuno Voice Assistant' : t('assistant.heading')}
-      subtitle="Describe your issue in English, Hindi, or Marathi. Case Intelligence AI analyses evidence, prepares an editable draft, and suggests routing."
-      navItems={navItems}
-      extraNavItems={extraNavItems}
-      userMenuItems={userMenuItems}
+    <PortalLayout
+      activeRoute="assistant"
       onSignOut={() => void signOutCitizenSession().finally(() => window.location.assign('/login'))}
-      showEmergencyCall={true}
-      headerAction={modeToggle}
     >
       {body}
-    </WorkspaceShell>
+    </PortalLayout>
   )
 }
 

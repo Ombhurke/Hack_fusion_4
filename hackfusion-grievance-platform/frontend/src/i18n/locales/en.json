@@ -70,9 +70,9 @@
   "nav": {
     "skipToContent": "Skip to main content",
     "ariaLabel": "Citizen navigation",
-    "dashboard": "Dashboard",
-    "newGrievance": "New Grievance",
-    "myGrievances": "My Grievances",
+    "dashboard": "Home",
+    "newGrievance": "Report an issue",
+    "myGrievances": "My grievances",
     "profile": "Profile",
     "signOut": "Sign Out",
     "verifyingSignIn": "Verifying sign-in",

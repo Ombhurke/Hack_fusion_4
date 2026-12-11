@@ -4,14 +4,19 @@ import { AccessibilitySettingsPanel } from '../../components/AccessibilitySettin
 import { LanguageSelector } from '../../components/LanguageSelector'
 import { LocaleProvider } from '../../i18n/LocaleContext'
 import { useLocale } from '../../i18n/localeContextState'
+import { PortalLayout } from '../../layouts/PortalLayout'
+import { signOutCitizenSession } from '../../services/authService'
 import { ConsentPreferencesPanel } from '../consent'
 
 const CitizenSettingsContent: React.FC = () => {
   const { t } = useLocale()
 
   return (
-    <main id="main-content" className="min-h-screen bg-[#f5f5f5] px-4 py-8 sm:px-8 lg:px-12">
-      <div className="mx-auto w-full max-w-7xl space-y-6">
+    <PortalLayout
+      activeRoute="profile"
+      onSignOut={() => void signOutCitizenSession().finally(() => window.location.assign('/login'))}
+    >
+      <div className="space-y-6">
         <div className="flex flex-wrap items-center justify-between gap-4 border-b border-[var(--ls-border-strong)] pb-4">
           <div>
             <p className="text-[11px] font-bold uppercase tracking-wider text-[var(--ls-brand-800)]">
@@ -63,7 +68,7 @@ const CitizenSettingsContent: React.FC = () => {
 
         <ConsentPreferencesPanel />
       </div>
-    </main>
+    </PortalLayout>
   )
 }
 

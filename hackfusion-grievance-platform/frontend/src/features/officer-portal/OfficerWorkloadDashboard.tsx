@@ -35,7 +35,13 @@ const INITIAL_WORKLOAD_FILTERS: OfficerWorkloadFilters = {
   sort: 'highest_workload',
 }
 
-export const OfficerWorkloadDashboardContent: React.FC = () => {
+export interface OfficerWorkloadDashboardProps {
+  activeNavPath?: string
+}
+
+export const OfficerWorkloadDashboardContent: React.FC<OfficerWorkloadDashboardProps> = ({
+  activeNavPath = '/officer/insights',
+}) => {
   const { t, tDynamic } = useLocale()
   const baseId = useId()
 
@@ -143,7 +149,7 @@ export const OfficerWorkloadDashboardContent: React.FC = () => {
       workspaceLabel="OFFICER WORKSPACE"
       breadcrumb="LOKSUNO / OFFICER"
       title={t('officerWorkload.heading')}
-      navItems={getOfficerNavItems('/officer/workload')}
+      navItems={getOfficerNavItems(activeNavPath)}
       userLabel={authSession.email}
       onSignOut={() => void signOutAndRedirectToLogin()}
       helpHref="/help"
@@ -154,9 +160,9 @@ export const OfficerWorkloadDashboardContent: React.FC = () => {
             role="alert"
             className="rounded-lg border border-red-200 bg-red-50 p-6 shadow-xs"
           >
-            <h1 className="text-base font-semibold text-red-900">
+            <h2 className="text-base font-semibold text-red-900">
               {t('officerQueue.accessDeniedHeading')}
-            </h1>
+            </h2>
             <p className="mt-1.5 text-sm text-red-800">{t('officerQueue.accessDeniedBody')}</p>
           </section>
         ) : (
@@ -627,11 +633,11 @@ export const OfficerWorkloadDashboardContent: React.FC = () => {
   )
 }
 
-export function OfficerWorkloadDashboard() {
+export function OfficerWorkloadDashboard({ activeNavPath }: OfficerWorkloadDashboardProps = {}) {
   return (
     <AccessibilityProvider>
       <LocaleProvider>
-        <OfficerWorkloadDashboardContent />
+        <OfficerWorkloadDashboardContent activeNavPath={activeNavPath} />
       </LocaleProvider>
     </AccessibilityProvider>
   )

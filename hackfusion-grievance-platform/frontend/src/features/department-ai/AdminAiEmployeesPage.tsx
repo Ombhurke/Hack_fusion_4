@@ -588,22 +588,12 @@ export function AdminAiEmployeesPage() {
       breadcrumb="LOKSUNO / ADMINISTRATOR / AI EMPLOYEES"
       title="Department AI Employees"
       subtitle="Configure per-department AI employee identity, jurisdiction scope, tool grants, and immutable published revisions."
-      showLanguageAndA11y={false}
-      navItems={getAdminNavItems('/admin/ai-employees')}
-      headerAction={
-        <div className="flex items-center gap-3">
-          {adminEmail ? (
-            <span className="hidden text-xs text-[var(--ls-muted)] sm:inline">{adminEmail}</span>
-          ) : null}
-          <button
-            type="button"
-            onClick={() => void handleSignOut()}
-            className="rounded-lg border border-[var(--ls-border)] bg-white px-3 py-1.5 text-xs font-medium text-[var(--ls-ink)] hover:bg-slate-50"
-          >
-            Sign Out
-          </button>
-        </div>
-      }
+      showLanguageAndA11y={true}
+      navItems={getAdminNavItems('/admin/departments')}
+      userLabel={adminEmail}
+      onSignOut={() => void handleSignOut()}
+      signOutLabel="Sign Out"
+      helpHref="/help"
     >
       <div className="space-y-4">
         <ValidationBanner

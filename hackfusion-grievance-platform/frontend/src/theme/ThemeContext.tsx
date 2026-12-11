@@ -1,14 +1,15 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react'
+import React, { useCallback, useContext, useEffect, useMemo, useState } from 'react'
 import {
   THEME_STORAGE_KEY,
   ThemeContext,
   loadStoredThemePreference,
   resolveEffectiveTheme,
   type PortalSurface,
+  type ThemeContextValue,
   type ThemePreference,
 } from './themeContextState'
 
-export const ThemeProvider: React.FC<{
+const ThemeProviderRoot: React.FC<{
   defaultSurface?: PortalSurface
   children: React.ReactNode
 }> = ({ defaultSurface = 'staff', children }) => {
@@ -50,4 +51,33 @@ export const ThemeProvider: React.FC<{
   )
 
   return <ThemeContext.Provider value={value}>{children}</ThemeContext.Provider>
+}
+
+const ThemeSurfaceBridge: React.FC<{
+  parent: ThemeContextValue
+  defaultSurface?: PortalSurface
+  children: React.ReactNode
+}> = ({ parent, defaultSurface, children }) => {
+  const { setPortalSurface } = parent
+  useEffect(() => {
+    if (defaultSurface) {
+      setPortalSurface(defaultSurface)
+    }
+  }, [defaultSurface, setPortalSurface])
+  return <>{children}</>
+}
+
+export const ThemeProvider: React.FC<{
+  defaultSurface?: PortalSurface
+  children: React.ReactNode
+}> = ({ defaultSurface, children }) => {
+  const existing = useContext(ThemeContext)
+  if (existing) {
+    return (
+      <ThemeSurfaceBridge parent={existing} defaultSurface={defaultSurface}>
+        {children}
+      </ThemeSurfaceBridge>
+    )
+  }
+  return <ThemeProviderRoot defaultSurface={defaultSurface}>{children}</ThemeProviderRoot>
 }

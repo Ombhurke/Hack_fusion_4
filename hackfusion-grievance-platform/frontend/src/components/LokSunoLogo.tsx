@@ -25,7 +25,7 @@ export const LokSunoLogo: React.FC<LokSunoLogoProps> = ({
       </span>
       {!compact && (
         <div
-          className={`min-w-0 ${
+          className={`hidden min-w-0 sm:block ${
             showDivider
               ? `border-l pl-3 ${
                   inverted ? 'border-white/30' : 'border-[var(--ls-divider)]'

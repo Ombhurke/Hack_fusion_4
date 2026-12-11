@@ -40,6 +40,7 @@ export {
   type SearchableSelectProps,
 } from './SearchCombobox'
 export { StatusBadge, type BadgeTone, type StatusBadgeProps } from './StatusBadge'
+export { STATUS_TONE_STYLES } from './statusTokens'
 export { InlineNotice, ToastRegion, type InlineNoticeProps, type ToastMessage, type ToastRegionProps } from './Toast'
 export { PageContainer, SplitWorkspace, type ContainerMeasure, type PageContainerProps, type SplitWorkspaceProps } from './WorkspaceGrid'
 export { useFocusTrap, type UseFocusTrapOptions } from './useFocusTrap'

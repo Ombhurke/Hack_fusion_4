@@ -326,9 +326,9 @@ export const AdminDashboardPage: React.FC = () => {
       breadcrumb="LOKSUNO / ADMINISTRATOR"
       title="User & Officer Management"
       subtitle="Manage citizens, officers and their access, departments and jurisdictions from one page."
-      navItems={getAdminNavItems('/admin')}
+      navItems={getAdminNavItems('/admin/people')}
       userLabel={adminEmail}
-      showLanguageAndA11y={false}
+      showLanguageAndA11y={true}
       onSignOut={() => void handleSignOut()}
       signOutLabel="Sign Out"
       helpHref="/help"

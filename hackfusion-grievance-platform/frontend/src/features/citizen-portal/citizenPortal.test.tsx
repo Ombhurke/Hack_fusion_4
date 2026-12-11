@@ -227,9 +227,9 @@ describe('LokSuno Phase 1 Citizen Portal End-to-End UI Flow', () => {
     expect(screen.getByText(/No grievances registered yet/i)).toBeInTheDocument()
     const navButtons = screen.getByRole('navigation', { name: 'Citizen navigation' }).querySelectorAll('button')
     expect(Array.from(navButtons).map((b) => b.textContent)).toEqual([
-      'Dashboard',
-      'New Grievance',
-      'My Grievances',
+      'Home',
+      'Report an issue',
+      'My grievances',
     ])
     fireEvent.click(screen.getByRole('button', { name: 'User menu' }))
     expect(screen.getByRole('menuitem', { name: 'Profile' })).toBeInTheDocument()
@@ -269,7 +269,7 @@ describe('LokSuno Phase 1 Citizen Portal End-to-End UI Flow', () => {
     expect(screen.getByText(/Grievance submitted via LokSuno citizen portal/i)).toBeInTheDocument()
 
     // 5. My Grievances list & filter tabs
-    fireEvent.click(screen.getByRole('button', { name: 'My Grievances' }))
+    fireEvent.click(screen.getByRole('button', { name: 'My grievances' }))
     await waitFor(() => {
       expect(screen.getByText('Main water pipe burst near Shivaji Nagar')).toBeInTheDocument()
     })
@@ -288,7 +288,7 @@ describe('LokSuno Phase 1 Citizen Portal End-to-End UI Flow', () => {
         locality: 'Shivaji Nagar',
       }),
     )
-    fireEvent.click(screen.getAllByRole('button', { name: 'New Grievance' })[0])
+    fireEvent.click(screen.getAllByRole('button', { name: 'Report an issue' })[0])
     await waitFor(() => {
       expect(screen.getByDisplayValue('Leaking street pipeline near Ward 4')).toBeInTheDocument()
       expect((screen.getByLabelText(/Subcategory/i) as HTMLSelectElement).value).toBe('C003')

@@ -1,13 +1,12 @@
 import React from 'react'
+import { STATUS_TONE_STYLES, type BadgeTone } from './ui/statusTokens'
 
 interface StatusPillProps {
   canonicalStatus: string
   label: string
 }
 
-type SemanticTone = 'neutral' | 'info' | 'success' | 'warning' | 'danger'
-
-const STATUS_TONE_MAP: Record<string, SemanticTone> = {
+const STATUS_TONE_MAP: Record<string, BadgeTone> = {
   DRAFT: 'neutral',
   SUBMITTED: 'info',
   TRIAGE_PENDING: 'warning',
@@ -18,18 +17,6 @@ const STATUS_TONE_MAP: Record<string, SemanticTone> = {
   RESOLVED: 'success',
   REOPENED: 'danger',
   CLOSED: 'neutral',
-}
-
-const TONE_CLASS_MAP: Record<SemanticTone, string> = {
-  neutral:
-    'border-[var(--ls-state-neutral-border)] bg-[var(--ls-state-neutral-bg)] text-[var(--ls-state-neutral-fg)]',
-  info: 'border-[var(--ls-state-info-border)] bg-[var(--ls-state-info-bg)] text-[var(--ls-state-info-fg)]',
-  success:
-    'border-[var(--ls-state-success-border)] bg-[var(--ls-state-success-bg)] text-[var(--ls-state-success-fg)]',
-  warning:
-    'border-[var(--ls-state-warning-border)] bg-[var(--ls-state-warning-bg)] text-[var(--ls-state-warning-fg)]',
-  danger:
-    'border-[var(--ls-state-danger-border)] bg-[var(--ls-state-danger-bg)] text-[var(--ls-state-danger-fg)]',
 }
 
 /**
@@ -91,7 +78,7 @@ export const StatusPill: React.FC<StatusPillProps> = ({ canonicalStatus, label }
     <span
       data-status-tone={tone}
       data-canonical-status={canonicalStatus}
-      className={`loksuno-status-pill inline-flex items-center gap-1.5 rounded-[var(--ls-radius-full)] border px-2.5 py-0.5 text-xs font-medium ${draftBorder} ${TONE_CLASS_MAP[tone]}`}
+      className={`loksuno-status-pill inline-flex items-center gap-1.5 rounded-[var(--ls-radius-full)] border px-2.5 py-0.5 text-xs font-medium ${draftBorder} ${STATUS_TONE_STYLES[tone]}`}
     >
       <StatusSymbol canonicalStatus={canonicalStatus} />
       <span>{label}</span>

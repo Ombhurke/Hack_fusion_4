@@ -1,6 +1,5 @@
 import React from 'react'
 import {
-  NavIconCalendar,
   NavIconInbox,
   NavIconPerformance,
   NavIconPriority,
@@ -11,66 +10,88 @@ import {
 } from '../../components/NavIcons'
 import type { WorkspaceNavItem } from '../../components/WorkspaceShell'
 
-export function getOfficerNavItems(activePath: string): WorkspaceNavItem[] {
-  return [
+export interface OfficerNavOptions {
+  isSupervisor?: boolean
+}
+
+export function getOfficerNavItems(
+  activePath: string,
+  options: OfficerNavOptions = {},
+): WorkspaceNavItem[] {
+  const isGrievances =
+    activePath.startsWith('/officer/grievances') ||
+    activePath === '/officer/priority' ||
+    activePath === '/officer/sla' ||
+    activePath === '/officer/calendar' ||
+    activePath.startsWith('/officer/audit')
+
+  const isAi =
+    activePath === '/officer/ai' || activePath.startsWith('/officer/ai-capabilities')
+
+  const isInsights =
+    activePath.startsWith('/officer/insights') ||
+    activePath === '/officer/analytics' ||
+    activePath === '/officer/performance' ||
+    activePath === '/officer/pivot' ||
+    activePath === '/officer/scorecards' ||
+    activePath === '/officer/trends' ||
+    activePath === '/officer/map' ||
+    activePath === '/officer/workload'
+
+  const isTeam =
+    activePath.startsWith('/officer/team') || activePath.startsWith('/officer/ai-supervisor')
+
+  const isInbox =
+    !isGrievances &&
+    !isAi &&
+    !isInsights &&
+    !isTeam &&
+    (activePath === '/officer' ||
+      activePath === '/officer/escalations' ||
+      activePath === '/officer/corrections')
+
+  const items: WorkspaceNavItem[] = [
     {
-      id: 'officer_queue',
-      label: 'Work Queue',
+      id: 'inbox',
+      label: 'Inbox',
       href: '/officer',
-      active: activePath === '/officer' || activePath === '/officer/grievances',
+      active: isInbox,
       icon: React.createElement(NavIconInbox),
     },
     {
-      id: 'officer_priority',
-      label: 'Priority & SLA Queue',
-      href: '/officer/priority',
-      active: activePath === '/officer/priority' || activePath === '/officer/sla',
+      id: 'grievances',
+      label: 'Grievances',
+      href: '/officer/grievances',
+      active: isGrievances,
       icon: React.createElement(NavIconPriority),
     },
     {
-      id: 'officer_workload',
-      label: 'Workload',
-      href: '/officer/workload',
-      active: activePath === '/officer/workload',
-      icon: React.createElement(NavIconWorkload),
-    },
-    {
-      id: 'officer_calendar',
-      label: 'Calendar',
-      href: '/officer/calendar',
-      active: activePath === '/officer/calendar',
-      icon: React.createElement(NavIconCalendar),
-    },
-    {
-      id: 'officer_analytics',
-      label: 'Analytics & Reports',
-      href: '/officer/analytics',
-      active:
-        activePath === '/officer/analytics' ||
-        activePath === '/officer/performance' ||
-        activePath === '/officer/pivot' ||
-        activePath === '/officer/scorecards' ||
-        activePath === '/officer/trends' ||
-        activePath === '/officer/map',
-      icon: React.createElement(NavIconPerformance),
-    },
-    {
-      id: 'officer_escalations',
-      label: 'Reviews & Escalations',
-      href: '/officer/escalations',
-      active:
-        activePath === '/officer/escalations' || activePath === '/officer/corrections',
-      icon: React.createElement(NavIconPriority),
-    },
-    {
-      id: 'officer_ai_capabilities',
-      label: 'Department AI & Mail',
-      href: '/officer/ai-capabilities',
-      active:
-        activePath === '/officer/ai-capabilities' || activePath === '/officer/ai-supervisor',
+      id: 'ai',
+      label: 'AI Companion',
+      href: '/officer/ai',
+      active: isAi,
       icon: React.createElement(NavIconScorecard),
     },
+    {
+      id: 'insights',
+      label: 'Insights',
+      href: '/officer/insights',
+      active: isInsights,
+      icon: React.createElement(NavIconPerformance),
+    },
   ]
+
+  if (options.isSupervisor) {
+    items.push({
+      id: 'team',
+      label: 'Team',
+      href: '/officer/team',
+      active: isTeam,
+      icon: React.createElement(NavIconWorkload),
+    })
+  }
+
+  return items
 }
 
 export function getOfficerUserMenuItems(): WorkspaceNavItem[] {
@@ -78,7 +99,7 @@ export function getOfficerUserMenuItems(): WorkspaceNavItem[] {
     {
       id: 'officer_profile',
       label: 'Profile',
-      href: '/officer/profile',
+      href: '/officer/settings?section=profile',
       icon: React.createElement(NavIconUser),
     },
     {

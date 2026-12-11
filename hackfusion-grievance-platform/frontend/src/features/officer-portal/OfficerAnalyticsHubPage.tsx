@@ -4,6 +4,7 @@ import { TemporalGeoViewPanel } from '../../components/TemporalGeoViewPanel'
 import { WorkspaceShell } from '../../components/WorkspaceShell'
 import { LocaleProvider } from '../../i18n/LocaleContext'
 import { useLocale } from '../../i18n/localeContextState'
+import { mapOfficerAnalyticsTab } from '../../routes/routeRegistry'
 import {
   processAuthCallbackAndRestoreSession,
   signOutAndRedirectToLogin,
@@ -40,17 +41,9 @@ export const OfficerAnalyticsHubContent: React.FC<OfficerAnalyticsHubPageProps> 
   const [authChecking, setAuthChecking] = useState<boolean>(true)
   const [activeTab, setActiveTab] = useState<AnalyticsTab>(() => {
     if (typeof window === 'undefined') return initialTab
-    const tab = new URLSearchParams(window.location.search).get('tab')
-    if (
-      tab === 'performance' ||
-      tab === 'scorecards' ||
-      tab === 'trends' ||
-      tab === 'pivot' ||
-      tab === 'map'
-    ) {
-      return tab
-    }
-    return initialTab
+    const params = new URLSearchParams(window.location.search)
+    const tabParam = params.get('view') ?? params.get('tab')
+    return tabParam ? mapOfficerAnalyticsTab(tabParam) : initialTab
   })
 
   useEffect(() => {
@@ -98,7 +91,7 @@ export const OfficerAnalyticsHubContent: React.FC<OfficerAnalyticsHubPageProps> 
       breadcrumb="LOKSUNO / OFFICER / ANALYTICS & REPORTS"
       title="Analytics & Geo Reports"
       subtitle="Department resolution performance, SLA scorecards, historical intake trends, cross-tab pivot drilldowns, and geographic cluster distribution."
-      navItems={getOfficerNavItems('/officer/analytics')}
+      navItems={getOfficerNavItems('/officer/insights')}
       userLabel={authSession.email}
       onSignOut={() => void signOutAndRedirectToLogin()}
       helpHref="/help"

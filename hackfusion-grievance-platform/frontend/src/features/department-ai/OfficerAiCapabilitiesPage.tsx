@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { WorkspaceShell } from '../../components/WorkspaceShell'
+import { mapOfficerAiTab } from '../../routes/routeRegistry'
+import { navigateSpa } from '../ai-support/tourEngine'
 import { getOfficerNavItems } from '../officer-portal/officerNav'
 import {
   createOfficerAiThread,
@@ -65,11 +67,9 @@ export function OfficerAiCapabilitiesPage() {
   })
   const [activeTab, setActiveTab] = useState<AiWorkspaceTab>(() => {
     if (typeof window === 'undefined') return 'assistant'
-    const tab = new URLSearchParams(window.location.search).get('tab')
-    if (tab === 'email_inbox' || tab === 'work_delegation' || tab === 'knowledge') {
-      return tab
-    }
-    return 'assistant'
+    const params = new URLSearchParams(window.location.search)
+    const tabParam = params.get('view') ?? params.get('tab')
+    return mapOfficerAiTab(tabParam)
   })
   const [composerText, setComposerText] = useState('')
   const [showNewSessionForm, setShowNewSessionForm] = useState(false)
@@ -316,8 +316,7 @@ export function OfficerAiCapabilitiesPage() {
   }
 
   const openGrievance = (ref: string) => {
-    window.history.pushState({}, '', `/officer?trackingRef=${encodeURIComponent(ref)}`)
-    window.dispatchEvent(new PopStateEvent('popstate'))
+    navigateSpa(`/officer/grievances/${encodeURIComponent(ref)}`)
   }
 
   return (
@@ -326,7 +325,7 @@ export function OfficerAiCapabilitiesPage() {
       breadcrumb="LOKSUNO / OFFICER / DEPARTMENT AI & MAIL"
       title="Department AI & Mail Workspace"
       subtitle="Consult your department AI assistant, process inbound Gmail intake, manage AI delegations, and inspect SOP knowledge."
-      navItems={getOfficerNavItems('/officer/ai-capabilities')}
+      navItems={getOfficerNavItems('/officer/ai')}
     >
       <div className="space-y-4">
         {loading ? (

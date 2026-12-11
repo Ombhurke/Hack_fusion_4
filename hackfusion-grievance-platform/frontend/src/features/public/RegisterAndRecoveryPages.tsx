@@ -42,7 +42,7 @@ export const CitizenRegisterPage: React.FC = () => {
   }
 
   return (
-    <PublicLayout activePath="/register" showAuthActions={false}>
+    <PublicLayout activePath="/register" variant="auth" showAuthActions={false}>
       <div className="mx-auto max-w-2xl px-4 py-10 sm:px-6 space-y-6">
         <div className="space-y-3 border-b border-[var(--ls-border)] pb-5">
           <h1 className="ls-serif text-3xl font-bold text-[var(--ls-ink)] sm:text-4xl">
@@ -131,7 +131,7 @@ export const CitizenRegisterPage: React.FC = () => {
 }
 
 export const EmailConfirmPage: React.FC = () => (
-  <PublicLayout activePath="/auth/confirm" showFooterArtwork={true}>
+  <PublicLayout activePath="/auth/confirm" variant="auth" showFooterArtwork={true}>
     <div className="mx-auto max-w-3xl px-4 py-10 sm:px-6 space-y-6">
       <div className="border-b border-[var(--ls-border-strong)] pb-4">
         <p className="text-[11px] font-bold uppercase tracking-widest text-[var(--ls-muted)]">
@@ -270,7 +270,7 @@ export const ForgotPasswordPage: React.FC = () => {
   }
 
   return (
-    <PublicLayout activePath="/forgot-password">
+    <PublicLayout activePath="/forgot-password" variant="auth">
       <div className="mx-auto max-w-2xl px-4 py-10 sm:px-6 space-y-6">
         <NandedSkylineArtwork />
         <div className="text-center">

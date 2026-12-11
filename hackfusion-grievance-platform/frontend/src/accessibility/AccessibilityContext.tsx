@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react'
+import React, { useCallback, useContext, useEffect, useMemo, useState } from 'react'
 import {
   AccessibilityContext,
   type AccessibilityContextValue,
@@ -19,7 +19,7 @@ interface AccessibilityProviderProps {
   children: React.ReactNode
 }
 
-export const AccessibilityProvider: React.FC<AccessibilityProviderProps> = ({ children }) => {
+const AccessibilityProviderRoot: React.FC<AccessibilityProviderProps> = ({ children }) => {
   const [preferences, setPreferences] = useState<AccessibilityPreferences>(() =>
     loadStoredAccessibilityPreferences(),
   )
@@ -113,4 +113,12 @@ export const AccessibilityProvider: React.FC<AccessibilityProviderProps> = ({ ch
   )
 
   return <AccessibilityContext.Provider value={value}>{children}</AccessibilityContext.Provider>
+}
+
+export const AccessibilityProvider: React.FC<AccessibilityProviderProps> = ({ children }) => {
+  const existing = useContext(AccessibilityContext)
+  if (existing) {
+    return <>{children}</>
+  }
+  return <AccessibilityProviderRoot>{children}</AccessibilityProviderRoot>
 }

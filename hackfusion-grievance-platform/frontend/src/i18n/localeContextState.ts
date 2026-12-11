@@ -32,7 +32,13 @@ export interface LocaleContextValue {
   resetOnSignOut: () => void
 }
 
+export interface LocaleSyncConfig {
+  isAuthenticated: boolean
+  onPersistNativeLanguage?: (lang: LanguageCode) => Promise<void>
+}
+
 export const LocaleContext = createContext<LocaleContextValue | null>(null)
+export const LocaleSyncContext = createContext<((config: LocaleSyncConfig | null) => void) | null>(null)
 
 export function useLocale(): LocaleContextValue {
   const ctx = useContext(LocaleContext)

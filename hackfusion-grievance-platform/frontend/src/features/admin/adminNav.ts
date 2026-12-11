@@ -1,24 +1,42 @@
 import type { WorkspaceNavItem } from '../../components/WorkspaceShell'
 
 export function getAdminNavItems(activePath: string): WorkspaceNavItem[] {
+  const isDepartments =
+    activePath.startsWith('/admin/departments') || activePath.startsWith('/admin/ai-employees')
+  const isOperations = activePath.startsWith('/admin/operations')
+  const isGovernance = activePath.startsWith('/admin/governance')
+  const isPeople =
+    !isDepartments &&
+    !isOperations &&
+    !isGovernance &&
+    (activePath === '/admin' ||
+      activePath.startsWith('/admin/people') ||
+      activePath.startsWith('/admin/settings'))
+
   return [
     {
-      id: 'admin_users',
-      label: 'User & Officer Management',
-      href: '/admin',
-      active: activePath === '/admin',
+      id: 'people',
+      label: 'People',
+      href: '/admin/people',
+      active: isPeople,
     },
     {
-      id: 'admin_ai_employees',
-      label: 'AI Employees',
-      href: '/admin/ai-employees',
-      active: activePath.startsWith('/admin/ai-employees'),
+      id: 'departments',
+      label: 'Departments',
+      href: '/admin/departments',
+      active: isDepartments,
     },
     {
-      id: 'admin_operations',
-      label: 'Compliance & System Ops',
+      id: 'operations',
+      label: 'Operations',
       href: '/admin/operations',
-      active: activePath.startsWith('/admin/operations'),
+      active: isOperations,
+    },
+    {
+      id: 'governance',
+      label: 'Governance',
+      href: '/admin/governance',
+      active: isGovernance,
     },
   ]
 }

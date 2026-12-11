@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import React, { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import type { LanguageCode } from '../types/citizen'
 import {
   activateGoogleIndianTranslation,
@@ -9,7 +9,12 @@ import {
   formatLocalizedDate,
   formatLocalizedDateTime,
 } from './i18n'
-import { LocaleContext, type LocaleContextValue } from './localeContextState'
+import {
+  LocaleContext,
+  LocaleSyncContext,
+  type LocaleContextValue,
+  type LocaleSyncConfig,
+} from './localeContextState'
 import {
   getLanguageOption,
   isNativeLanguageCode,
@@ -47,11 +52,21 @@ interface LocaleProviderProps {
   onPersistNativeLanguage?: (lang: LanguageCode) => Promise<void>
 }
 
-export const LocaleProvider: React.FC<LocaleProviderProps> = ({
+export const LocaleProviderRoot: React.FC<LocaleProviderProps> = ({
   children,
   isAuthenticated = false,
   onPersistNativeLanguage,
 }) => {
+  const [syncConfig, setSyncConfig] = useState<LocaleSyncConfig | null>(null)
+  const syncConfigRef = useRef<LocaleSyncConfig | null>(null)
+  const registerSync = useCallback((config: LocaleSyncConfig | null) => {
+    syncConfigRef.current = config
+    setSyncConfig(config)
+  }, [])
+  const effectiveIsAuthenticated = syncConfig ? syncConfig.isAuthenticated : isAuthenticated
+  const effectiveOnPersistNativeLanguage = syncConfig
+    ? syncConfig.onPersistNativeLanguage
+    : onPersistNativeLanguage
   const [nativeLanguage, setNativeLanguage] = useState<LanguageCode>(() => {
     const saved = readLocalStorageSafe(PREAUTH_LANG_STORAGE_KEY)
     return isNativeLanguageCode(saved) ? saved : 'en'
@@ -179,14 +194,21 @@ export const LocaleProvider: React.FC<LocaleProviderProps> = ({
         setDomResetEpoch((prev) => prev + 1)
       }
 
-      if (!isAuthenticated) {
+      const resolvedAuth = syncConfigRef.current
+        ? syncConfigRef.current.isAuthenticated
+        : effectiveIsAuthenticated
+      const resolvedPersist = syncConfigRef.current
+        ? syncConfigRef.current.onPersistNativeLanguage
+        : effectiveOnPersistNativeLanguage
+
+      if (!resolvedAuth) {
         committedNativeRef.current = nextCode
         setNativeLanguage(nextCode)
         writeLocalStorageSafe(PREAUTH_LANG_STORAGE_KEY, nextCode)
         return
       }
 
-      if (!onPersistNativeLanguage) {
+      if (!resolvedPersist) {
         setNativeLanguage(nextCode)
         if (typeof document !== 'undefined') {
           document.documentElement.lang = nextCode
@@ -207,7 +229,7 @@ export const LocaleProvider: React.FC<LocaleProviderProps> = ({
 
       setIsUpdatingPreference(true)
       try {
-        await onPersistNativeLanguage(nextCode)
+        await resolvedPersist(nextCode)
         committedNativeRef.current = nextCode
       } catch {
         // Restore previously saved preference on API failure
@@ -221,7 +243,7 @@ export const LocaleProvider: React.FC<LocaleProviderProps> = ({
         setIsUpdatingPreference(false)
       }
     },
-    [googleLanguage, isAuthenticated, onPersistNativeLanguage],
+    [googleLanguage, effectiveIsAuthenticated, effectiveOnPersistNativeLanguage],
   )
 
   const formatDate = useCallback(
@@ -269,5 +291,51 @@ export const LocaleProvider: React.FC<LocaleProviderProps> = ({
     ],
   )
 
-  return <LocaleContext.Provider value={value}>{children}</LocaleContext.Provider>
+  return (
+    <LocaleSyncContext.Provider value={registerSync}>
+      <LocaleContext.Provider value={value}>{children}</LocaleContext.Provider>
+    </LocaleSyncContext.Provider>
+  )
+}
+
+const LocaleSyncBridge: React.FC<LocaleProviderProps> = ({
+  children,
+  isAuthenticated = false,
+  onPersistNativeLanguage,
+}) => {
+  const registerSync = useContext(LocaleSyncContext)
+  useEffect(() => {
+    if (!registerSync) return
+    registerSync({ isAuthenticated, onPersistNativeLanguage })
+    return () => {
+      registerSync(null)
+    }
+  }, [registerSync, isAuthenticated, onPersistNativeLanguage])
+  return <>{children}</>
+}
+
+export const LocaleProvider: React.FC<LocaleProviderProps> = ({
+  children,
+  isAuthenticated = false,
+  onPersistNativeLanguage,
+}) => {
+  const existing = useContext(LocaleContext)
+  if (existing) {
+    return (
+      <LocaleSyncBridge
+        isAuthenticated={isAuthenticated}
+        onPersistNativeLanguage={onPersistNativeLanguage}
+      >
+        {children}
+      </LocaleSyncBridge>
+    )
+  }
+  return (
+    <LocaleProviderRoot
+      isAuthenticated={isAuthenticated}
+      onPersistNativeLanguage={onPersistNativeLanguage}
+    >
+      {children}
+    </LocaleProviderRoot>
+  )
 }

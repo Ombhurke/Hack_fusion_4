@@ -1,12 +1,14 @@
-import React, { useEffect, useRef, useState } from 'react'
+import React, { useContext, useEffect, useRef, useState } from 'react'
 import { getOfficerUserMenuItems } from '../features/officer-portal/officerNav'
 import { useLocale } from '../i18n/localeContextState'
 import { getStoredAvatar, subscribeAvatarUpdates } from '../services/avatarStorage'
+import { StaffScopeContext } from '../services/staffScopeContext'
 import { AccessibilityDialog } from './AccessibilityDialog'
 import { EmergencyCallButton } from './EmergencyCallButton'
 import { LanguageSelector } from './LanguageSelector'
 import { LokSunoLogo } from './LokSunoLogo'
 import { NandedSkylineArtwork } from './NandedSkylineArtwork'
+import { NavIconWorkload } from './NavIcons'
 import { useFocusTrap } from './ui/useFocusTrap'
 
 export interface WorkspaceNavItem {
@@ -76,10 +78,11 @@ export const WorkspaceShell: React.FC<WorkspaceShellProps> = ({
   helpLabel = 'Help & Support',
   mainRef,
   bannerContent,
-  fluid = false,
+  fluid = true,
   children,
 }) => {
   const { t } = useLocale()
+  const staffScope = useContext(StaffScopeContext)
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false)
   const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(() => {
     if (typeof window === 'undefined') return false
@@ -120,6 +123,26 @@ export const WorkspaceShell: React.FC<WorkspaceShellProps> = ({
       return next
     })
   }
+  const isOfficerWorkspace =
+    workspaceLabel.toUpperCase().includes('OFFICER') ||
+    workspaceLabel.toUpperCase().includes('SUPERVISOR')
+  const effectiveNavItems: WorkspaceNavItem[] =
+    isOfficerWorkspace && staffScope?.isSupervisor && !navItems.some((item) => item.id === 'team')
+      ? [
+          ...navItems,
+          {
+            id: 'team',
+            label: 'Team',
+            href: '/officer/team',
+            active:
+              typeof window !== 'undefined' &&
+              (window.location.pathname.startsWith('/officer/team') ||
+                window.location.pathname.startsWith('/officer/ai-supervisor')),
+            icon: React.createElement(NavIconWorkload),
+          },
+        ]
+      : navItems
+
   const effectiveUserMenuItems =
     userMenuItems.length > 0
       ? userMenuItems
@@ -197,7 +220,9 @@ export const WorkspaceShell: React.FC<WorkspaceShellProps> = ({
             if (closeDrawer) setMobileMenuOpen(false)
             if (
               item.href &&
-              item.href.startsWith('/officer') &&
+              (item.href.startsWith('/officer') ||
+                item.href.startsWith('/admin') ||
+                item.href.startsWith('/portal')) &&
               !e.metaKey &&
               !e.ctrlKey &&
               !e.shiftKey &&
@@ -205,7 +230,8 @@ export const WorkspaceShell: React.FC<WorkspaceShellProps> = ({
               e.button === 0
             ) {
               e.preventDefault()
-              if (window.location.pathname !== item.href) {
+              const currentFull = `${window.location.pathname}${window.location.search}`
+              if (currentFull !== item.href) {
                 window.history.pushState({}, '', item.href)
                 window.dispatchEvent(new PopStateEvent('popstate'))
               }
@@ -323,7 +349,27 @@ export const WorkspaceShell: React.FC<WorkspaceShellProps> = ({
                           key={item.id}
                           href={item.href}
                           role="menuitem"
-                          onClick={() => setUserMenuOpen(false)}
+                          onClick={(e) => {
+                            setUserMenuOpen(false)
+                            if (
+                              item.href &&
+                              (item.href.startsWith('/officer') ||
+                                item.href.startsWith('/admin') ||
+                                item.href.startsWith('/portal')) &&
+                              !e.metaKey &&
+                              !e.ctrlKey &&
+                              !e.shiftKey &&
+                              !e.altKey &&
+                              e.button === 0
+                            ) {
+                              e.preventDefault()
+                              const currentFull = `${window.location.pathname}${window.location.search}`
+                              if (currentFull !== item.href) {
+                                window.history.pushState({}, '', item.href)
+                                window.dispatchEvent(new PopStateEvent('popstate'))
+                              }
+                            }
+                          }}
                           className="flex items-center gap-2.5 px-3.5 py-2 text-sm text-[var(--ls-ink)] hover:bg-[var(--ls-hover)]"
                         >
                           {item.icon ? <span className="shrink-0">{item.icon}</span> : null}
@@ -422,7 +468,7 @@ export const WorkspaceShell: React.FC<WorkspaceShellProps> = ({
             </div>
             <div className="min-h-0 flex-1 space-y-4 overflow-y-auto pr-0.5">
               <nav aria-label={navAriaLabel ?? workspaceLabel} className="space-y-1">
-                {navItems.map((item) => renderSidebarItem(item, false, sidebarCollapsed))}
+                {effectiveNavItems.map((item) => renderSidebarItem(item, false, sidebarCollapsed))}
               </nav>
               {extraNavItems.length > 0 && (
                 <div className="space-y-1 border-t border-[var(--ls-border)] pt-3">
@@ -489,7 +535,7 @@ export const WorkspaceShell: React.FC<WorkspaceShellProps> = ({
                   {workspaceLabel}
                 </p>
                 <nav className="space-y-1">
-                  {navItems.map((item) => renderSidebarItem(item, true))}
+                  {effectiveNavItems.map((item) => renderSidebarItem(item, true))}
                 </nav>
                 {extraNavItems.length > 0 && (
                   <div className="space-y-1 border-t border-[var(--ls-divider)] pt-3">
