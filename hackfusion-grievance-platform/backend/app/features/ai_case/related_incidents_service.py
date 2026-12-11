@@ -3,11 +3,15 @@
 from __future__ import annotations
 
 import math
+import uuid
 from datetime import datetime
+from typing import Any
 
-from fastapi import HTTPException
+from fastapi import HTTPException, status
 from pydantic import BaseModel, Field
 
+from app.core.config import Settings
+from app.core.database import open_rls_transaction
 from app.features.ai_case.contracts import (
     CaseDomainToolName,
     RelatedIncidentDetectionResult,
@@ -20,6 +24,7 @@ from app.features.ai_case.runtime import (
     CaseIntelligenceOrchestrator,
     RegisteredTool,
 )
+from app.features.officer_dashboard.schemas import StaffScopeItem
 
 
 class CandidateGrievanceRecord(BaseModel):
@@ -197,6 +202,142 @@ def ensure_b05_tool_registered(orchestrator: CaseIntelligenceOrchestrator) -> No
                 ),
             )
         )
+
+
+def authorize_related_incidents_context(
+    actor_user_id: uuid.UUID,
+    req: RelatedIncidentsDetectRequest,
+    settings: Settings,
+) -> CaseExecutionContext:
+    """Verify authoritative DB ownership or staff scope for source and every candidate grievance."""
+    all_refs = [req.source_grievance_id.strip(), *(c.grievance_id.strip() for c in req.candidates)]
+    text_ids = list({ref for ref in all_refs if ref})
+    upper_refs = list({ref.upper() for ref in all_refs if ref})
+
+    with open_rls_transaction(actor_user_id, settings=settings) as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT
+                    sa.id,
+                    sa.role,
+                    sa.department_id,
+                    d.source_department_id,
+                    d.department_name,
+                    sa.jurisdiction_id,
+                    j.name,
+                    sa.is_active
+                FROM app.staff_assignments sa
+                LEFT JOIN app.departments d ON d.id = sa.department_id
+                LEFT JOIN app.jurisdictions j ON j.id = sa.jurisdiction_id
+                WHERE sa.user_id = %s
+                  AND sa.is_active = true
+                  AND sa.role IN ('officer', 'supervisor', 'admin')
+                ORDER BY sa.created_at ASC
+                """,
+                (actor_user_id,),
+            )
+            staff_rows = cur.fetchall()
+            scopes = [
+                StaffScopeItem(
+                    assignment_id=r[0],
+                    role=r[1],
+                    department_id=r[2],
+                    department_code=r[3],
+                    department_name=r[4],
+                    jurisdiction_id=r[5],
+                    jurisdiction_name=r[6],
+                    is_active=bool(r[7]),
+                )
+                for r in staff_rows
+            ]
+
+            cur.execute(
+                """
+                SELECT
+                    g.id,
+                    g.tracking_ref,
+                    g.citizen_user_id,
+                    g.department_id,
+                    g.jurisdiction_id,
+                    g.is_sensitive,
+                    g.assigned_officer_id
+                FROM app.grievances g
+                WHERE (g.id::text = ANY(%s) OR UPPER(g.tracking_ref) = ANY(%s))
+                  AND g.deleted_at IS NULL
+                """,
+                (text_ids, upper_refs),
+            )
+            grievance_rows = cur.fetchall()
+
+    by_key: dict[str, tuple[Any, ...]] = {}
+    for row in grievance_rows:
+        by_key[str(row[0]).lower()] = row
+        if row[1]:
+            by_key[str(row[1]).strip().upper()] = row
+
+    if not scopes:
+        derived_scope = ActorScope.CITIZEN
+    else:
+        prio = {"admin": 3, "supervisor": 2, "officer": 1}
+        best_role = max(scopes, key=lambda item: prio.get(item.role, 0)).role
+        derived_scope = (
+            ActorScope.SUPERVISOR if best_role in {"supervisor", "admin"} else ActorScope.OFFICER
+        )
+    is_admin_global = any(s.role == "admin" and s.department_id is None for s in scopes)
+
+    def _lookup_and_verify(ref: str, claimed_citizen_id: str) -> None:
+        cleaned = ref.strip()
+        row = by_key.get(cleaned.lower()) or by_key.get(cleaned.upper())
+        if row is None:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="One or more grievance identifiers are outside your authorized scope.",
+            )
+        _gid, _tref, db_cit_id, db_dept_id, db_jur_id, is_sens, assigned_officer = row
+        if str(db_cit_id) != claimed_citizen_id:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Claimed complainant identity does not match authoritative record.",
+            )
+        if derived_scope == ActorScope.CITIZEN:
+            if str(db_cit_id) != str(actor_user_id):
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="Citizen may only evaluate related incidents on their own grievances.",
+                )
+            return
+
+        if not is_admin_global:
+            in_scope = any(
+                s.department_id == db_dept_id
+                and (s.jurisdiction_id is None or s.jurisdiction_id == db_jur_id)
+                for s in scopes
+            )
+            if not in_scope:
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="Grievance candidate is outside your department or jurisdiction scope.",
+                )
+            if bool(is_sens):
+                if derived_scope == ActorScope.OFFICER and str(assigned_officer or "") != str(
+                    actor_user_id
+                ):
+                    raise HTTPException(
+                        status_code=status.HTTP_403_FORBIDDEN,
+                        detail="Sensitive grievance candidate requires assigned officer access.",
+                    )
+                if derived_scope == ActorScope.SUPERVISOR:
+                    raise HTTPException(
+                        status_code=status.HTTP_403_FORBIDDEN,
+                        detail="Sensitive grievance candidate restricted from supervisor scope.",
+                    )
+
+    _lookup_and_verify(req.source_grievance_id, req.source_citizen_user_id)
+    for cand in req.candidates:
+        _lookup_and_verify(cand.grievance_id, cand.citizen_user_id)
+
+    return CaseExecutionContext(actor_user_id=str(actor_user_id), actor_scope=derived_scope)
 
 
 def detect_related_incidents_for_actor(

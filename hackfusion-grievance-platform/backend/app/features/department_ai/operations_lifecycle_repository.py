@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID
 
@@ -395,11 +396,27 @@ class _OperationsLifecycleMixin:
                     status_code=409,
                     detail="Dead-letter job requires explicit force=true retry override.",
                 )
+            lease_until = j_row[9]
+            if (
+                j_row[6] == "LEASED"
+                and not force
+                and isinstance(lease_until, datetime)
+                and (
+                    (lease_until if lease_until.tzinfo else lease_until.replace(tzinfo=UTC))
+                    > datetime.now(UTC)
+                )
+            ):
+                raise HTTPException(
+                    status_code=409,
+                    detail="Workflow job currently holds an active lease; wait or pass force=true.",
+                )
 
+            reset_attempts = j_row[6] == "DEAD_LETTER" and force
             upd = conn.execute(
                 """
                 UPDATE app.workflow_jobs
                 SET status = 'PENDING',
+                    attempt_count = CASE WHEN %s THEN 0 ELSE attempt_count END,
                     lease_owner = NULL,
                     lease_until = NULL,
                     next_retry_at = now(),
@@ -409,7 +426,7 @@ class _OperationsLifecycleMixin:
                   AND status = ANY(%s)
                 RETURNING updated_at
                 """,
-                (str(job_id), list(allowed_retry_statuses)),
+                (reset_attempts, str(job_id), list(allowed_retry_statuses)),
             ).fetchone()
             if upd is None:
                 raise HTTPException(
@@ -437,7 +454,7 @@ class _OperationsLifecycleMixin:
                 department_id=j_row[4],
                 department_name=j_row[5],
                 status="PENDING",
-                attempt_count=int(j_row[7]),
+                attempt_count=0 if reset_attempts else int(j_row[7]),
                 last_error_code=None,
                 lease_until=None,
                 is_stale_lease=False,
@@ -466,6 +483,11 @@ class _OperationsLifecycleMixin:
                 raise HTTPException(status_code=404, detail="Workflow job not found.")
             if not is_admin and j_row[4] not in scoped_depts:
                 raise HTTPException(status_code=403, detail="Unauthorized workflow job scope.")
+            if j_row[6] in ("COMPLETED", "DEAD_LETTER"):
+                raise HTTPException(
+                    status_code=409,
+                    detail="Workflow job is already completed or dead-lettered.",
+                )
 
             upd = conn.execute(
                 """

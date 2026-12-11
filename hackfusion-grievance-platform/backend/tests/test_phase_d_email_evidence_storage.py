@@ -272,12 +272,18 @@ def test_evidence_derivatives_upload_and_rollback_on_db_failure(
     b64 = base64.b64encode(_png_bytes(400, 300)).decode("ascii")
 
     # 1. Success path uploads all 3 WEBP derivatives BEFORE persisting metadata
-    ok_conn = _ScriptedConn(
-        [_FakeResult(), _FakeResult(), _FakeResult(), _FakeResult(), _FakeResult()]
+    owner_auth_conn = _ScriptedConn(
+        [
+            _FakeResult(
+                one=(settings.evidence_storage_bucket, user_id, uuid.uuid4(), None, False, None)
+            )
+        ]
     )
+    ok_conn = _ScriptedConn([_FakeResult(), _FakeResult(), _FakeResult()])
+    conns_deriv = iter([owner_auth_conn, ok_conn])
     monkeypatch.setattr(
         "app.features.evidence_derivatives.service.open_rls_transaction",
-        lambda _uid, settings=None: contextlib.nullcontext(ok_conn),
+        lambda _uid, settings=None: contextlib.nullcontext(next(conns_deriv)),
     )
     out = validate_and_generate_derivatives(
         user_id=user_id,
@@ -295,7 +301,7 @@ def test_evidence_derivatives_upload_and_rollback_on_db_failure(
         assert d.storage_object_key is not None
         assert (settings.evidence_storage_bucket, d.storage_object_key) in storage.objects
 
-    # 2. If DB insert raises, uploaded storage objects are rolled back cleanly
+    # 2. If DB insert raises, uploaded storage objects are rolled back cleanly and raises 503
     class _ExplodingConn(_ScriptedConn):
         def execute(self, sql: str, params: tuple[Any, ...] = ()) -> _FakeResult:
             if "INSERT INTO app.grievance_attachment_derivatives" in sql:
@@ -303,34 +309,59 @@ def test_evidence_derivatives_upload_and_rollback_on_db_failure(
             return super().execute(sql, params)
 
     storage2 = _InMemoryStorageGateway()
+    conns_deriv_fail = iter(
+        [
+            _ScriptedConn(
+                [
+                    _FakeResult(
+                        one=(
+                            settings.evidence_storage_bucket,
+                            user_id,
+                            uuid.uuid4(),
+                            None,
+                            False,
+                            None,
+                        )
+                    )
+                ]
+            ),
+            _ExplodingConn(),
+        ]
+    )
     monkeypatch.setattr(
         "app.features.evidence_derivatives.service.open_rls_transaction",
-        lambda _uid, settings=None: contextlib.nullcontext(_ExplodingConn()),
+        lambda _uid, settings=None: contextlib.nullcontext(next(conns_deriv_fail)),
     )
-    res_fail = validate_and_generate_derivatives(
-        user_id=user_id,
-        filename="pothole.png",
-        declared_mime="image/png",
-        content_base64=b64,
-        attachment_id=att_id,
-        settings=settings,
-        actor_token="jwt-actor",
-        storage_gateway=storage2,
-    )
-    assert res_fail.storage_mode == "migration_pending"
+    with pytest.raises(HTTPException) as exc_deriv:
+        validate_and_generate_derivatives(
+            user_id=user_id,
+            filename="pothole.png",
+            declared_mime="image/png",
+            content_base64=b64,
+            attachment_id=att_id,
+            settings=settings,
+            actor_token="jwt-actor",
+            storage_gateway=storage2,
+        )
+    assert exc_deriv.value.status_code == 503
     assert len(storage2.objects) == 0
 
 
 def test_evidence_redaction_binds_to_authoritative_storage_and_rejects_tampered_bytes(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    from app.features.officer_dashboard.schemas import StaffScopeItem
+
     settings = Settings(app_env="test", _env_file=None)
     storage = _InMemoryStorageGateway()
     user_id = uuid.uuid4()
     att_id = uuid.uuid4()
+    g_id = uuid.uuid4()
+    dept_id = uuid.uuid4()
+    jur_id = uuid.uuid4()
     source_bytes = _png_bytes(100, 100, (180, 30, 30))
     source_sha = hashlib.sha256(source_bytes).hexdigest()
-    source_key = f"{user_id}/{uuid.uuid4()}/src.png"
+    source_key = f"{user_id}/{g_id}/src.png"
     storage.upload_object(
         bucket=settings.evidence_storage_bucket,
         object_key=source_key,
@@ -339,15 +370,37 @@ def test_evidence_redaction_binds_to_authoritative_storage_and_rejects_tampered_
         citizen_token="jwt-actor",
     )
 
+    staff_scope = StaffScopeItem(
+        assignment_id=uuid.uuid4(),
+        role="officer",
+        department_id=dept_id,
+        department_code="D001",
+        department_name="Roads",
+        jurisdiction_id=jur_id,
+        jurisdiction_name="Nanded",
+        is_active=True,
+    )
+    monkeypatch.setattr(
+        "app.features.evidence_redaction.service.resolve_staff_scopes",
+        lambda _conn, _uid: [staff_scope],
+    )
+    att_row = (
+        att_id,
+        g_id,
+        settings.evidence_storage_bucket,
+        source_key,
+        source_sha,
+        "image/png",
+        "CITIZEN_AND_STAFF",
+        dept_id,
+        jur_id,
+        False,
+        user_id,
+    )
+
     # 1. Supplying unrelated/forged caller bytes alongside stored attachment rejects with 409!
     forged_b64 = base64.b64encode(_png_bytes(100, 100, (10, 10, 10))).decode("ascii")
-    lookup_conn = _ScriptedConn(
-        [
-            _FakeResult(),  # SAVEPOINT p5_source_sp
-            _FakeResult(one=(settings.evidence_storage_bucket, source_key, source_sha)),
-            _FakeResult(),  # RELEASE SAVEPOINT
-        ]
-    )
+    lookup_conn = _ScriptedConn([_FakeResult(one=att_row)])
     monkeypatch.setattr(
         "app.features.evidence_redaction.service.open_rls_transaction",
         lambda _uid, settings=None: contextlib.nullcontext(lookup_conn),
@@ -370,13 +423,7 @@ def test_evidence_redaction_binds_to_authoritative_storage_and_rejects_tampered_
     # 2. Omitting image_base64 downloads authoritative bytes, redacts, & uploads output object
     conns = iter(
         [
-            _ScriptedConn(
-                [
-                    _FakeResult(),
-                    _FakeResult(one=(settings.evidence_storage_bucket, source_key, source_sha)),
-                    _FakeResult(),
-                ]
-            ),
+            _ScriptedConn([_FakeResult(one=att_row)]),
             _ScriptedConn([_FakeResult(), _FakeResult(), _FakeResult()]),
         ]
     )

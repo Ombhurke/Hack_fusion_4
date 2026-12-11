@@ -494,14 +494,28 @@ export const OfficerCaseWorkspace: React.FC<OfficerCaseWorkspaceProps> = ({
                         {att.verified_mime_type} · {Math.max(1, Math.round(att.file_size_bytes / 1024))} KB
                       </p>
                     </div>
-                    <button
-                      type="button"
-                      disabled={evidenceBusyId === att.id}
-                      onClick={() => void handleInspectAttachment(att.id)}
-                      className="rounded-md bg-[#14213d] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#1e2f56] disabled:opacity-50"
-                    >
-                      {evidenceBusyId === att.id ? 'Inspecting…' : 'Inspect with Visual AI'}
-                    </button>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        disabled={evidenceBusyId === att.id}
+                        onClick={() => void handleInspectAttachment(att.id)}
+                        className="rounded-md bg-[#14213d] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#1e2f56] disabled:opacity-50"
+                      >
+                        {evidenceBusyId === att.id ? 'Inspecting…' : 'Inspect with Visual AI'}
+                      </button>
+                      {(att.verified_mime_type || '').startsWith('image/') && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setAttachmentIdInput(att.id)
+                            setShowRedactor(true)
+                          }}
+                          className="rounded-md border border-[var(--ls-border)] bg-white px-2.5 py-1.5 text-xs font-medium text-[var(--ls-ink)] hover:bg-slate-50"
+                        >
+                          Redact Image
+                        </button>
+                      )}
+                    </div>
                   </li>
                 ))}
               </ul>
@@ -561,12 +575,16 @@ export const OfficerCaseWorkspace: React.FC<OfficerCaseWorkspaceProps> = ({
 
             {derivativeRes && <EvidenceDerivativeGallery validationResult={derivativeRes} />}
 
-            {showRedactor && (
+            {showRedactor && (attachmentIdInput.trim() || caseAttachments[0]?.id) && (
               <RedactionEditor
-                attachmentId={attachmentIdInput.trim() || item.id}
-                imageBase64="iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
+                attachmentId={attachmentIdInput.trim() || caseAttachments[0]?.id || ''}
                 onClose={() => setShowRedactor(false)}
               />
+            )}
+            {showRedactor && !(attachmentIdInput.trim() || caseAttachments[0]?.id) && (
+              <p className="text-xs text-[var(--ls-muted)]">
+                Select or enter a stored evidence attachment ID to open visual redaction.
+              </p>
             )}
           </div>
         </div>

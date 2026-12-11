@@ -43,6 +43,18 @@ class EvidenceRedactionResponse(BaseModel):
     storage_mode: Literal["persisted", "in_memory", "migration_pending"] = "in_memory"
 
 
+class EvidencePreviewResponse(BaseModel):
+    """Authorized staff preview of an uploaded image attachment with exact dimensions."""
+
+    attachment_id: uuid.UUID
+    grievance_id: uuid.UUID
+    mime_type: str
+    width: int
+    height: int
+    sha256: str
+    image_base64: str
+
+
 class RedactionEventRecord(BaseModel):
     """Historical redaction audit event."""
 

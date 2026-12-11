@@ -301,6 +301,81 @@ def download_storage_object_server_side(
     return _parse_storage_download_response(resp)
 
 
+def upload_storage_object_server_side(
+    *,
+    settings: Settings,
+    bucket: str,
+    object_key: str,
+    data: bytes,
+    content_type: str,
+    timeout_seconds: float = 20.0,
+) -> None:
+    """Upload authorized server-generated evidence derivative using Supabase secret key."""
+    if not settings.supabase_url or not settings.supabase_secret_key:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Server-side evidence storage upload is not configured.",
+        )
+    clean_key = object_key.strip().lstrip("/")
+    if not clean_key or ".." in clean_key.split("/"):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Invalid evidence storage object key.",
+        )
+    encoded_bucket = quote(bucket, safe="")
+    encoded_key = "/".join(quote(part, safe="") for part in clean_key.split("/"))
+    url = f"{settings.supabase_url.rstrip('/')}/storage/v1/object/{encoded_bucket}/{encoded_key}"
+    headers = {
+        "apikey": settings.supabase_secret_key,
+        "Authorization": f"Bearer {settings.supabase_secret_key}",
+        "Content-Type": content_type,
+        "x-upsert": "true",
+    }
+    try:
+        resp = httpx.post(url, content=data, headers=headers, timeout=timeout_seconds)
+    except httpx.HTTPError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Unable to upload evidence derivative to storage.",
+        ) from exc
+    if resp.status_code in {401, 403}:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Storage policy denied server-side derivative upload.",
+        )
+    if resp.status_code not in {200, 201}:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail="Failed to persist evidence derivative to storage.",
+        )
+
+
+def delete_storage_object_server_side(
+    *,
+    settings: Settings,
+    bucket: str,
+    object_key: str,
+    timeout_seconds: float = 20.0,
+) -> None:
+    """Best-effort server-side rollback delete for derivative objects when DB fails."""
+    if not settings.supabase_url or not settings.supabase_secret_key:
+        return
+    clean_key = object_key.strip().lstrip("/")
+    if not clean_key or ".." in clean_key.split("/"):
+        return
+    encoded_bucket = quote(bucket, safe="")
+    encoded_key = "/".join(quote(part, safe="") for part in clean_key.split("/"))
+    url = f"{settings.supabase_url.rstrip('/')}/storage/v1/object/{encoded_bucket}/{encoded_key}"
+    headers = {
+        "apikey": settings.supabase_secret_key,
+        "Authorization": f"Bearer {settings.supabase_secret_key}",
+    }
+    try:
+        httpx.delete(url, headers=headers, timeout=timeout_seconds)
+    except httpx.HTTPError:
+        return
+
+
 def normalize_image_for_vision(
     raw_bytes: bytes,
     verified_mime_type: str,

@@ -889,6 +889,7 @@ def test_operations_repository_retry_and_dead_letter_state_fencing(
     job_id = uuid.uuid4()
     g_id = uuid.uuid4()
     dept_id = uuid.uuid4()
+    other_dept = uuid.uuid4()
     now = datetime.now(UTC)
 
     monkeypatch.setattr(
@@ -896,40 +897,124 @@ def test_operations_repository_retry_and_dead_letter_state_fencing(
         "_resolve_staff_scope",
         lambda _conn, _uid, _dept: (True, []),
     )
-    rls_conn = _ScriptedConn(
-        [
-            _FakeResult(
-                one=(
-                    job_id,
-                    "classify_and_route_grievance",
-                    g_id,
-                    "LS-2026-OPS",
-                    dept_id,
-                    "Roads",
-                    "FAILED",
-                    2,
-                    "TIMEOUT",
-                    None,
-                    now,
-                )
-            )
-        ]
+    job_row = (
+        job_id,
+        "classify_and_route_grievance",
+        g_id,
+        "LS-2026-OPS",
+        dept_id,
+        "Roads",
+        "FAILED",
+        2,
+        "TIMEOUT",
+        None,
+        now,
     )
-    # Concurrent transition already completed job -> UPDATE RETURNING updated_at returns None ->
-    # 409!
-    worker_conn = _ScriptedConn([_FakeResult(one=None)])
+    dlq_select_row = (
+        job_id,
+        "classify_and_route_grievance",
+        g_id,
+        "LS-2026-OPS",
+        dept_id,
+        "Roads",
+        "FAILED",
+        2,
+        now,
+    )
+
     monkeypatch.setattr(
         "app.features.department_ai.operations_repository.open_rls_transaction",
-        lambda _uid, _s=None: contextlib.nullcontext(rls_conn),
+        lambda _uid, _s=None: contextlib.nullcontext(_ScriptedConn([])),
     )
+
+    # 1. Concurrent UPDATE sees status transition and returns None -> 409
+    worker_conn_race = _ScriptedConn([_FakeResult(one=job_row), _FakeResult(one=None)])
     monkeypatch.setattr(
         "app.features.department_ai.operations_repository.open_backend_service_transaction",
-        lambda _s, actor_user_id=None: contextlib.nullcontext(worker_conn),
+        lambda _s, actor_user_id=None: contextlib.nullcontext(worker_conn_race),
     )
     with pytest.raises(HTTPException) as exc_retry:
         repo.retry_workflow_job(admin_id, job_id, force=False, reason="Manual retry")
     assert exc_retry.value.status_code == 409
-    assert "status = ANY(%s)" in worker_conn.calls[0][0]
+    assert "status = ANY(%s)" in worker_conn_race.calls[1][0]
+
+    # 2. Retry DEAD_LETTER requires force=True -> 409 without force, 200 with force
+    dlq_row = (*job_row[:6], "DEAD_LETTER", 3, *job_row[8:])
+    dlq_check_conn = _ScriptedConn([_FakeResult(one=dlq_row)])
+    monkeypatch.setattr(
+        "app.features.department_ai.operations_repository.open_backend_service_transaction",
+        lambda _s, actor_user_id=None: contextlib.nullcontext(dlq_check_conn),
+    )
+    with pytest.raises(HTTPException) as exc_dlq_retry:
+        repo.retry_workflow_job(admin_id, job_id, force=False, reason="No force")
+    assert exc_dlq_retry.value.status_code == 409
+
+    force_conn = _ScriptedConn([_FakeResult(one=dlq_row), _FakeResult(one=(now,)), _FakeResult()])
+    monkeypatch.setattr(
+        "app.features.department_ai.operations_repository.open_backend_service_transaction",
+        lambda _s, actor_user_id=None: contextlib.nullcontext(force_conn),
+    )
+    retried = repo.retry_workflow_job(admin_id, job_id, force=True, reason="Upstream recovered")
+    assert retried.status == "PENDING"
+    assert retried.attempt_count == 0
+
+    # 3. Active future lease cannot be retried without force=True -> 409
+    active_lease_row = (*job_row[:6], "LEASED", 1, None, now + timedelta(minutes=2), now)
+    monkeypatch.setattr(
+        "app.features.department_ai.operations_repository.open_backend_service_transaction",
+        lambda _s, actor_user_id=None: contextlib.nullcontext(
+            _ScriptedConn([_FakeResult(one=active_lease_row)])
+        ),
+    )
+    with pytest.raises(HTTPException) as exc_leased:
+        repo.retry_workflow_job(admin_id, job_id, force=False, reason="Premature retry")
+    assert exc_leased.value.status_code == 409
+
+    # 4. move_job_to_dead_letter: success, completed -> 409, race -> 409, cross-dept -> 403
+    dlq_ok_conn = _ScriptedConn(
+        [_FakeResult(one=dlq_select_row), _FakeResult(one=(now,)), _FakeResult()]
+    )
+    monkeypatch.setattr(
+        "app.features.department_ai.operations_repository.open_backend_service_transaction",
+        lambda _s, actor_user_id=None: contextlib.nullcontext(dlq_ok_conn),
+    )
+    moved = repo.move_job_to_dead_letter(admin_id, job_id, reason="Poison payload")
+    assert moved.status == "DEAD_LETTER"
+
+    completed_dlq_row = (*dlq_select_row[:6], "COMPLETED", 1, now)
+    monkeypatch.setattr(
+        "app.features.department_ai.operations_repository.open_backend_service_transaction",
+        lambda _s, actor_user_id=None: contextlib.nullcontext(
+            _ScriptedConn([_FakeResult(one=completed_dlq_row)])
+        ),
+    )
+    with pytest.raises(HTTPException) as exc_dlq_completed:
+        repo.move_job_to_dead_letter(admin_id, job_id, reason="Late DLQ")
+    assert exc_dlq_completed.value.status_code == 409
+
+    dlq_race_conn = _ScriptedConn([_FakeResult(one=dlq_select_row), _FakeResult(one=None)])
+    monkeypatch.setattr(
+        "app.features.department_ai.operations_repository.open_backend_service_transaction",
+        lambda _s, actor_user_id=None: contextlib.nullcontext(dlq_race_conn),
+    )
+    with pytest.raises(HTTPException) as exc_dlq_race:
+        repo.move_job_to_dead_letter(admin_id, job_id, reason="Concurrent transition")
+    assert exc_dlq_race.value.status_code == 409
+
+    monkeypatch.setattr(
+        repo,
+        "_resolve_staff_scope",
+        lambda _conn, _uid, _dept: (False, [other_dept]),
+    )
+    monkeypatch.setattr(
+        "app.features.department_ai.operations_repository.open_backend_service_transaction",
+        lambda _s, actor_user_id=None: contextlib.nullcontext(
+            _ScriptedConn([_FakeResult(one=dlq_select_row)])
+        ),
+    )
+    with pytest.raises(HTTPException) as exc_scope:
+        repo.move_job_to_dead_letter(admin_id, job_id, reason="Cross dept")
+    assert exc_scope.value.status_code == 403
 
 
 def test_worker_priority_order_and_burst_pacing(

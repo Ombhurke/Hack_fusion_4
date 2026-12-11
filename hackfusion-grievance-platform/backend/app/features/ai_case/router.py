@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from fastapi import APIRouter, Depends, Header, Query
+from fastapi import APIRouter, Depends, Query
 
 from app.core.auth import AuthenticatedCitizen, get_current_citizen
 from app.core.config import Settings, get_settings
@@ -21,6 +21,8 @@ from app.features.ai_case.contracts import (
 )
 from app.features.ai_case.copilot_service import (
     CopilotBriefRequest,
+    authorize_copilot_case_context,
+    authorize_copilot_sops_access,
     generate_copilot_brief,
     retrieve_officer_sops,
 )
@@ -40,6 +42,7 @@ from app.features.ai_case.evidence_service import (
 )
 from app.features.ai_case.related_incidents_service import (
     RelatedIncidentsDetectRequest,
+    authorize_related_incidents_context,
     detect_related_incidents_for_actor,
 )
 from app.features.ai_case.resolution_service import (
@@ -229,43 +232,31 @@ def detect_related_incidents_endpoint(
         )
 
     orchestrator = get_case_orchestrator(settings)
-    context = CaseExecutionContext(
-        actor_user_id=str(actor.user_id),
-        actor_scope=ActorScope.OFFICER,
-    )
+    context = authorize_related_incidents_context(actor.user_id, payload, settings)
     return detect_related_incidents_for_actor(orchestrator, payload, context)
 
 
 @router.post("/copilot/brief", response_model=OfficerCopilotBrief)
 def copilot_brief_endpoint(
     payload: CopilotBriefRequest,
-    x_actor_scope: str = Header(default="officer"),
     actor: AuthenticatedCitizen = Depends(get_current_citizen),
     settings: Settings = Depends(get_settings),
 ) -> OfficerCopilotBrief:
-    """Generate an officer investigation brief (B06); citizens are denied."""
+    """Generate an officer investigation brief (B06) using DB-verified staff scope."""
     orchestrator = get_case_orchestrator(settings)
-    scope = (
-        ActorScope.CITIZEN
-        if x_actor_scope.lower() == "citizen"
-        else ActorScope.SUPERVISOR
-        if x_actor_scope.lower() == "supervisor"
-        else ActorScope.OFFICER
-    )
-    context = CaseExecutionContext(
-        actor_user_id=str(actor.user_id),
-        actor_scope=scope,
-    )
-    return generate_copilot_brief(orchestrator, payload, context)
+    context, authorized_payload = authorize_copilot_case_context(actor.user_id, payload, settings)
+    return generate_copilot_brief(orchestrator, authorized_payload, context)
 
 
 @router.get("/copilot/sops")
 def copilot_sops_endpoint(
     department_code: str = Query(default="DEPT-ROADS"),
-    _actor: AuthenticatedCitizen = Depends(get_current_citizen),
+    actor: AuthenticatedCitizen = Depends(get_current_citizen),
+    settings: Settings = Depends(get_settings),
 ) -> list[dict[str, str]]:
-    """Retrieve B06 officer-facing department SOPs."""
-    return retrieve_officer_sops(department_code)
+    """Retrieve B06 officer-facing department SOPs within authorized staff scope."""
+    authorized_dept_code = authorize_copilot_sops_access(actor.user_id, department_code, settings)
+    return retrieve_officer_sops(authorized_dept_code)
 
 
 @router.post("/resolution/verify", response_model=ResolutionVerificationResult)

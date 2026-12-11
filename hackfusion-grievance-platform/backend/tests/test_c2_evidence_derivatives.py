@@ -3,10 +3,9 @@
 from __future__ import annotations
 
 import base64
+import contextlib
 import io
 import uuid
-from collections.abc import Iterator
-from contextlib import contextmanager
 from unittest.mock import patch
 
 from fastapi.testclient import TestClient
@@ -111,35 +110,60 @@ def test_c2_malformed_image_rejected_400() -> None:
     assert res.status_code == 400
 
 
-def test_c2_get_derivatives_returns_fallback_when_migration_pending() -> None:
+def test_c2_get_derivatives_authorized_and_unauthorized_scope() -> None:
     user_id = uuid.uuid4()
+    other_citizen = uuid.uuid4()
     client = _make_client(user_id)
     att_id = uuid.uuid4()
+    dept_id = uuid.uuid4()
 
-    class _FakeCursor:
-        def __enter__(self) -> _FakeCursor:
+    class _AuthCursor:
+        def __init__(self, row: tuple[object, ...] | None, rows: list[tuple[object, ...]]) -> None:
+            self._row = row
+            self._rows = rows
+
+        def __enter__(self) -> _AuthCursor:
             return self
 
         def __exit__(self, *args: object) -> None:
             return None
 
-        def execute(self, sql: str, params: object = None) -> None:
-            if "SAVEPOINT" in sql:
-                return
-            raise RuntimeError("Table does not exist")
+        def execute(self, _sql: str, _params: object = None) -> None:
+            return None
 
-    class _FakeConn:
-        def cursor(self) -> _FakeCursor:
-            return _FakeCursor()
+        def fetchone(self) -> tuple[object, ...] | None:
+            return self._row
 
-    @contextmanager
-    def _fake_rls(_uid: uuid.UUID, settings: Settings | None = None) -> Iterator[_FakeConn]:
-        yield _FakeConn()
+        def fetchall(self) -> list[tuple[object, ...]]:
+            return self._rows
 
-    with patch("app.features.evidence_derivatives.service.open_rls_transaction", _fake_rls):
+    class _AuthConn:
+        def __init__(self, row: tuple[object, ...] | None, rows: list[tuple[object, ...]]) -> None:
+            self._row = row
+            self._rows = rows
+
+        def cursor(self) -> _AuthCursor:
+            return _AuthCursor(self._row, self._rows)
+
+    # 1. Unauthorized non-owner citizen with no staff assignment -> 403
+    foreign_row = ("Greviance_uploads", other_citizen, dept_id, None, False, None)
+    with patch(
+        "app.features.evidence_derivatives.service.open_rls_transaction",
+        lambda _uid, settings=None: contextlib.nullcontext(_AuthConn(foreign_row, [])),
+    ):
+        denied = client.get(f"/api/v1/evidence/{att_id}/derivatives")
+        assert denied.status_code == 403
+
+    # 2. Owning citizen -> 200 persisted derivatives list
+    own_row = ("Greviance_uploads", user_id, dept_id, None, False, None)
+    deriv_row = ("THUMBNAIL", "image/webp", 200, 150, 1234, "a" * 64, "derivatives/test/thumb.webp")
+    with patch(
+        "app.features.evidence_derivatives.service.open_rls_transaction",
+        lambda _uid, settings=None: contextlib.nullcontext(_AuthConn(own_row, [deriv_row])),
+    ):
         res = client.get(f"/api/v1/evidence/{att_id}/derivatives")
         assert res.status_code == 200
         data = res.json()
         assert data["attachment_id"] == str(att_id)
-        assert data["storage_mode"] == "migration_pending"
-        assert data["derivatives"] == []
+        assert data["storage_mode"] == "persisted"
+        assert len(data["derivatives"]) == 1

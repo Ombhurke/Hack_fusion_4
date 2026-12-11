@@ -12,6 +12,16 @@ export interface EvidenceRedactionRequest {
   reason: string
   redaction_style: RedactionStyle
   bounding_boxes: BoundingBox[]
+  image_base64?: string
+}
+
+export interface EvidencePreviewResponse {
+  attachment_id: string
+  grievance_id: string
+  mime_type: string
+  width: number
+  height: number
+  sha256: string
   image_base64: string
 }
 

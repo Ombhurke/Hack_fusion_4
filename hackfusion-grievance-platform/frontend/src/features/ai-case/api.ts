@@ -224,7 +224,7 @@ export async function generateOfficerCopilotBrief(payload: {
   const headers = await aiCaseHeaders()
   const res = await fetch(`${API_BASE_URL}/api/v1/ai/case/copilot/brief`, {
     method: 'POST',
-    headers: { ...headers, 'X-Actor-Scope': 'officer' },
+    headers,
     body: JSON.stringify(payload),
   })
   if (!res.ok) {

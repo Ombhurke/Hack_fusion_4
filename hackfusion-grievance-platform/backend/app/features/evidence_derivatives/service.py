@@ -20,7 +20,12 @@ from app.features.evidence_derivatives.schemas import (
     DerivativeSpec,
     EvidenceValidationResponse,
 )
-from app.services.evidence_service import StorageGateway, SupabaseStorageGateway
+from app.features.officer_dashboard.schemas import StaffScopeItem
+from app.services.evidence_service import (
+    StorageGateway,
+    delete_storage_object_server_side,
+    upload_storage_object_server_side,
+)
 
 _CONTROL_CHARS_RE = re.compile(r"[\x00-\x1f\x7f]")
 _ALLOWED_EXTENSIONS = {"jpg", "jpeg", "png", "webp", "pdf"}
@@ -198,6 +203,111 @@ def process_and_derive_image(
     return [orig_w, orig_h], True, has_exif, derivatives
 
 
+def _authorize_attachment_for_derivatives(
+    conn: Connection[Any],
+    user_id: uuid.UUID,
+    attachment_id: uuid.UUID,
+) -> str:
+    """Verify the actor is the owning citizen or authorized department staff for attachment_id."""
+    with conn.cursor() as cur:
+        cur.execute(
+            """
+            SELECT
+                a.storage_bucket,
+                g.citizen_user_id,
+                g.department_id,
+                g.jurisdiction_id,
+                g.is_sensitive,
+                g.assigned_officer_id
+            FROM app.grievance_attachments a
+            JOIN app.grievances g ON g.id = a.grievance_id
+            WHERE a.id = %s
+              AND a.deleted_at IS NULL
+              AND g.deleted_at IS NULL
+            LIMIT 1
+            """,
+            (attachment_id,),
+        )
+        row = cur.fetchone() if hasattr(cur, "fetchone") else None
+        if row is None:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Evidence attachment not found or outside authorized grievance scope.",
+            )
+
+        bucket, citizen_user_id, dept_id, jur_id, is_sensitive, assigned_officer_id = row
+        if str(citizen_user_id) == str(user_id):
+            return str(bucket)
+
+        cur.execute(
+            """
+            SELECT
+                sa.id,
+                sa.role,
+                sa.department_id,
+                d.source_department_id,
+                d.department_name,
+                sa.jurisdiction_id,
+                j.name,
+                sa.is_active
+            FROM app.staff_assignments sa
+            LEFT JOIN app.departments d ON d.id = sa.department_id
+            LEFT JOIN app.jurisdictions j ON j.id = sa.jurisdiction_id
+            WHERE sa.user_id = %s
+              AND sa.is_active = true
+              AND sa.role IN ('officer', 'supervisor', 'admin')
+            """,
+            (user_id,),
+        )
+        staff_rows = cur.fetchall() if hasattr(cur, "fetchall") else []
+
+    scopes = [
+        StaffScopeItem(
+            assignment_id=r[0],
+            role=r[1],
+            department_id=r[2],
+            department_code=r[3],
+            department_name=r[4],
+            jurisdiction_id=r[5],
+            jurisdiction_name=r[6],
+            is_active=bool(r[7]),
+        )
+        for r in staff_rows
+    ]
+    if not scopes:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Attachment access requires complainant ownership or active staff role.",
+        )
+
+    is_admin_global = any(s.role == "admin" and s.department_id is None for s in scopes)
+    if not is_admin_global:
+        in_scope = any(
+            s.department_id == dept_id
+            and (s.jurisdiction_id is None or s.jurisdiction_id == jur_id)
+            for s in scopes
+        )
+        if not in_scope:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Evidence attachment is outside your department or jurisdiction scope.",
+            )
+        prio = {"admin": 3, "supervisor": 2, "officer": 1}
+        primary_role = max(scopes, key=lambda item: prio.get(item.role, 0)).role
+        if bool(is_sensitive):
+            if primary_role == "officer" and str(assigned_officer_id or "") != str(user_id):
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="Sensitive grievance evidence requires assigned officer access.",
+                )
+            if primary_role == "supervisor":
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="Sensitive grievance evidence is restricted from supervisor access.",
+                )
+    return str(bucket)
+
+
 def persist_derivatives_if_possible(
     conn: Connection[Any],
     attachment_id: uuid.UUID,
@@ -205,46 +315,37 @@ def persist_derivatives_if_possible(
     *,
     bucket: str = "evidence_derivatives",
 ) -> str:
-    """Save uploaded derivatives to app.grievance_attachment_derivatives if table exists."""
+    """Save uploaded derivatives to app.grievance_attachment_derivatives atomically."""
     with conn.cursor() as cur:
-        try:
-            cur.execute("SAVEPOINT c2_derivatives_sp;")
-            for d in derivatives:
-                if not d.storage_object_key:
-                    raise HTTPException(
-                        status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-                        detail="Derivative binary must be stored before persisting DB metadata.",
-                    )
-                cur.execute(
-                    """
-                    INSERT INTO app.grievance_attachment_derivatives (
-                        attachment_id, derivative_type, storage_bucket,
-                        storage_object_key, mime_type, width, height,
-                        file_size_bytes, sha256, exif_stripped, orientation_corrected
-                    ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
-                    """,
-                    (
-                        attachment_id,
-                        d.derivative_type,
-                        bucket,
-                        d.storage_object_key,
-                        d.mime_type,
-                        d.width,
-                        d.height,
-                        d.file_size_bytes,
-                        d.sha256,
-                        True,
-                        True,
-                    ),
+        for d in derivatives:
+            if not d.storage_object_key:
+                raise HTTPException(
+                    status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                    detail="Derivative binary must be stored before persisting DB metadata.",
                 )
-            cur.execute("RELEASE SAVEPOINT c2_derivatives_sp;")
-            return "persisted"
-        except HTTPException:
-            cur.execute("ROLLBACK TO SAVEPOINT c2_derivatives_sp;")
-            raise
-        except Exception:
-            cur.execute("ROLLBACK TO SAVEPOINT c2_derivatives_sp;")
-            return "migration_pending"
+            cur.execute(
+                """
+                INSERT INTO app.grievance_attachment_derivatives (
+                    attachment_id, derivative_type, storage_bucket,
+                    storage_object_key, mime_type, width, height,
+                    file_size_bytes, sha256, exif_stripped, orientation_corrected
+                ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                """,
+                (
+                    attachment_id,
+                    d.derivative_type,
+                    bucket,
+                    d.storage_object_key,
+                    d.mime_type,
+                    d.width,
+                    d.height,
+                    d.file_size_bytes,
+                    d.sha256,
+                    True,
+                    True,
+                ),
+            )
+    return "persisted"
 
 
 def validate_and_generate_derivatives(
@@ -281,25 +382,10 @@ def validate_and_generate_derivatives(
 
     storage_mode: Any = "in_memory"
     if attachment_id is not None:
-        gateway: StorageGateway | None = storage_gateway
-        if (
-            gateway is None
-            and (settings.supabase_url or "").strip()
-            and (settings.supabase_publishable_key or "").strip()
-        ):
-            gateway = SupabaseStorageGateway(settings)
+        with open_rls_transaction(user_id, settings=settings) as auth_conn:
+            auth_bucket = _authorize_attachment_for_derivatives(auth_conn, user_id, attachment_id)
 
-        token = actor_token or (settings.supabase_secret_key or "").strip() or None
-        bucket = settings.evidence_storage_bucket
-        if gateway is None or not token:
-            raise HTTPException(
-                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-                detail=(
-                    "Evidence storage gateway is not configured to persist attachment "
-                    "derivatives."
-                ),
-            )
-
+        bucket = auth_bucket or settings.evidence_storage_bucket
         uploaded_keys: list[str] = []
         stored_derivatives: list[DerivativeSpec] = []
         try:
@@ -308,33 +394,65 @@ def validate_and_generate_derivatives(
                     f"derivatives/{attachment_id}/{d.derivative_type.lower()}_{d.sha256[:12]}.webp"
                 )
                 raw_deriv = base64.b64decode(d.content_base64 or "")
-                gateway.upload_object(
-                    bucket=bucket,
-                    object_key=obj_key,
-                    data=raw_deriv,
-                    content_type=d.mime_type,
-                    citizen_token=token,
-                )
+                if storage_gateway is not None:
+                    storage_gateway.upload_object(
+                        bucket=bucket,
+                        object_key=obj_key,
+                        data=raw_deriv,
+                        content_type=d.mime_type,
+                        citizen_token=actor_token or "server-authorized",
+                    )
+                else:
+                    upload_storage_object_server_side(
+                        settings=settings,
+                        bucket=bucket,
+                        object_key=obj_key,
+                        data=raw_deriv,
+                        content_type=d.mime_type,
+                    )
                 uploaded_keys.append(obj_key)
                 stored_derivatives.append(d.model_copy(update={"storage_object_key": obj_key}))
+
             with open_rls_transaction(user_id, settings=settings) as conn:
                 storage_mode = persist_derivatives_if_possible(
                     conn, attachment_id, stored_derivatives, bucket=bucket
                 )
-            if storage_mode != "persisted":
-                for k in uploaded_keys:
+            derivatives = stored_derivatives
+        except HTTPException:
+            for k in uploaded_keys:
+                if storage_gateway is not None:
                     try:
-                        gateway.delete_object(bucket=bucket, object_key=k, citizen_token=token)
+                        storage_gateway.delete_object(
+                            bucket=bucket,
+                            object_key=k,
+                            citizen_token=actor_token or "server-authorized",
+                        )
                     except Exception:
                         pass
-            derivatives = stored_derivatives
-        except Exception:
-            for k in uploaded_keys:
-                try:
-                    gateway.delete_object(bucket=bucket, object_key=k, citizen_token=token)
-                except Exception:
-                    pass
+                else:
+                    delete_storage_object_server_side(
+                        settings=settings, bucket=bucket, object_key=k
+                    )
             raise
+        except Exception as exc:
+            for k in uploaded_keys:
+                if storage_gateway is not None:
+                    try:
+                        storage_gateway.delete_object(
+                            bucket=bucket,
+                            object_key=k,
+                            citizen_token=actor_token or "server-authorized",
+                        )
+                    except Exception:
+                        pass
+                else:
+                    delete_storage_object_server_side(
+                        settings=settings, bucket=bucket, object_key=k
+                    )
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="Failed to persist attachment derivative metadata.",
+            ) from exc
 
     return EvidenceValidationResponse(
         is_valid=True,
@@ -354,44 +472,35 @@ def list_attachment_derivatives(
     attachment_id: uuid.UUID,
     settings: Settings,
 ) -> AttachmentDerivativesResponse:
-    """Fetch derivatives for an attachment with savepoint-isolated fallback."""
+    """Fetch derivatives for an authorized attachment (owner citizen or scoped staff)."""
     with open_rls_transaction(user_id, settings=settings) as conn:
+        _authorize_attachment_for_derivatives(conn, user_id, attachment_id)
         with conn.cursor() as cur:
-            try:
-                cur.execute("SAVEPOINT c2_query_sp;")
-                cur.execute(
-                    """
-                    SELECT derivative_type, mime_type, width, height,
-                           file_size_bytes, sha256, storage_object_key
-                    FROM app.grievance_attachment_derivatives
-                    WHERE attachment_id = %s
-                    ORDER BY width ASC
-                    """,
-                    (attachment_id,),
+            cur.execute(
+                """
+                SELECT derivative_type, mime_type, width, height,
+                       file_size_bytes, sha256, storage_object_key
+                FROM app.grievance_attachment_derivatives
+                WHERE attachment_id = %s
+                ORDER BY width ASC
+                """,
+                (attachment_id,),
+            )
+            rows = cur.fetchall()
+            derivatives = [
+                DerivativeSpec(
+                    derivative_type=r[0],
+                    mime_type=r[1],
+                    width=r[2],
+                    height=r[3],
+                    file_size_bytes=r[4],
+                    sha256=r[5],
+                    storage_object_key=r[6],
                 )
-                rows = cur.fetchall()
-                cur.execute("RELEASE SAVEPOINT c2_query_sp;")
-                derivatives = [
-                    DerivativeSpec(
-                        derivative_type=r[0],
-                        mime_type=r[1],
-                        width=r[2],
-                        height=r[3],
-                        file_size_bytes=r[4],
-                        sha256=r[5],
-                        storage_object_key=r[6],
-                    )
-                    for r in rows
-                ]
-                return AttachmentDerivativesResponse(
-                    attachment_id=attachment_id,
-                    derivatives=derivatives,
-                    storage_mode="persisted",
-                )
-            except Exception:
-                cur.execute("ROLLBACK TO SAVEPOINT c2_query_sp;")
-                return AttachmentDerivativesResponse(
-                    attachment_id=attachment_id,
-                    derivatives=[],
-                    storage_mode="migration_pending",
-                )
+                for r in rows
+            ]
+            return AttachmentDerivativesResponse(
+                attachment_id=attachment_id,
+                derivatives=derivatives,
+                storage_mode="persisted",
+            )

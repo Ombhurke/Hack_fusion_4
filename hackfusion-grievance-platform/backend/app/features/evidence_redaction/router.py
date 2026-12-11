@@ -10,11 +10,13 @@ from app.core.auth import AuthenticatedCitizen, get_current_citizen
 from app.core.config import Settings, get_settings
 from app.features.evidence_redaction.schemas import (
     AttachmentRedactionHistoryResponse,
+    EvidencePreviewResponse,
     EvidenceRedactionRequest,
     EvidenceRedactionResponse,
 )
 from app.features.evidence_redaction.service import (
     get_attachment_redactions,
+    get_staff_attachment_preview,
     process_redaction,
 )
 
@@ -41,6 +43,22 @@ def redact_evidence(
     return process_redaction(
         user_id=actor.user_id,
         payload=payload,
+        settings=settings,
+        actor_token=_extract_bearer(authorization),
+    )
+
+
+@router.get("/{attachment_id}/preview", response_model=EvidencePreviewResponse)
+def get_attachment_preview_route(
+    attachment_id: uuid.UUID,
+    actor: AuthenticatedCitizen = Depends(get_current_citizen),
+    authorization: str | None = Header(default=None),
+    settings: Settings = Depends(get_settings),
+) -> EvidencePreviewResponse:
+    """Fetch authorized stored attachment preview with verified pixel dimensions for redaction."""
+    return get_staff_attachment_preview(
+        user_id=actor.user_id,
+        attachment_id=attachment_id,
         settings=settings,
         actor_token=_extract_bearer(authorization),
     )
