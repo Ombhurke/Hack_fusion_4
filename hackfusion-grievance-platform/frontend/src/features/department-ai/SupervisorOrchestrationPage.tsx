@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useState } from 'react'
 import { AccessibilityProvider } from '../../accessibility/AccessibilityContext'
 import { WorkspaceShell } from '../../components/WorkspaceShell'
 import { LocaleProvider } from '../../i18n/LocaleContext'
+import { navigateSpa } from '../ai-support/tourEngine'
 import { getOfficerNavItems } from '../officer-portal/officerNav'
 import { fetchStaffAiOverview } from './api'
 import { DepartmentEmailIntakePanel } from './components/DepartmentEmailIntakePanel'
@@ -52,8 +53,7 @@ const SupervisorOrchestrationContent: React.FC = () => {
   }, [])
 
   const openGrievance = (ref: string) => {
-    window.history.pushState({}, '', `/officer?trackingRef=${encodeURIComponent(ref)}`)
-    window.dispatchEvent(new PopStateEvent('popstate'))
+    navigateSpa(`/officer/grievances/${encodeURIComponent(ref)}`)
   }
 
   return (
@@ -62,7 +62,7 @@ const SupervisorOrchestrationContent: React.FC = () => {
       breadcrumb="LOKSUNO / OFFICER / SUPERVISOR AI"
       title="Supervisor AI, Approvals & Task Orchestration"
       subtitle="Authorize approval-gated AI proposals, delegate cross-department verification tasks, and audit every execution step."
-      navItems={getOfficerNavItems('/officer/ai-supervisor')}
+      navItems={getOfficerNavItems('/officer/team', { isSupervisor: true })}
       showEmergencyCall={false}
     >
       <div className="space-y-6">

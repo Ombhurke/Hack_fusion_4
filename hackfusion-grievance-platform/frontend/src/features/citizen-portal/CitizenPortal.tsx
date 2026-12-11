@@ -5,7 +5,14 @@ import { LocaleProvider } from '../../i18n/LocaleContext'
 import { useLocale } from '../../i18n/localeContextState'
 import { PortalLayout } from '../../layouts/PortalLayout'
 import { CitizenLoginPage } from '../public/AuthPages'
-import { verifyAdminMe } from '../../services/adminApi'
+import {
+  getCanonicalPathForCitizenView,
+  resolveCitizenRoute,
+} from '../../routes/routeRegistry'
+import {
+  classifyRoleLookupError,
+  resolveAuthenticatedPortalRole,
+} from '../../services/roleResolution'
 import {
   mapFriendlyAuthError,
   processAuthCallbackAndRestoreSession,
@@ -15,7 +22,6 @@ import {
   type CitizenAuthSession,
 } from '../../services/authService'
 import {
-  checkIsActiveOfficer,
   fetchCategoryCatalog,
   fetchGrievanceDetail,
   fetchJurisdictionCatalog,
@@ -76,39 +82,39 @@ const CitizenPortalContent: React.FC<PortalBridgeCallbacks> = ({
   )
   const [authCallbackError, setAuthCallbackError] = useState<AuthActionError | null>(null)
 
+  const initialResolved =
+    typeof window !== 'undefined'
+      ? resolveCitizenRoute(window.location.pathname, window.location.search)
+      : {
+          view: 'dashboard' as const,
+          trackingRef: null,
+          voiceMode: false,
+          settingsSection: 'profile',
+          citizenViewIntent: false,
+          canonicalPath: '/portal',
+        }
+
   const [route, setRoute] = useState<PortalRoute>(() => {
-    if (typeof window === 'undefined') return 'dashboard'
-    const view = new URLSearchParams(window.location.search).get('view')
     if (
-      view === 'new_grievance' ||
-      view === 'my_grievances' ||
-      view === 'profile' ||
-      view === 'assistant' ||
-      view === 'citizen_map'
+      initialResolved.view === 'new_grievance' ||
+      initialResolved.view === 'my_grievances' ||
+      initialResolved.view === 'grievance_detail' ||
+      initialResolved.view === 'profile' ||
+      initialResolved.view === 'assistant' ||
+      initialResolved.view === 'citizen_map'
     ) {
-      return view
+      return initialResolved.view
     }
     return 'dashboard'
   })
 
-  useEffect(() => {
-    if (typeof window === 'undefined') return
-    const syncViewFromUrl = () => {
-      const view = new URLSearchParams(window.location.search).get('view')
-      if (view === 'new_grievance' || view === 'my_grievances' || view === 'profile') {
-        setRoute(view)
-      } else {
-        setRoute('dashboard')
-      }
-    }
-    window.addEventListener('popstate', syncViewFromUrl)
-    return () => window.removeEventListener('popstate', syncViewFromUrl)
-  }, [])
   const [routeChangeCount, setRouteChangeCount] = useState(0)
   const [routeAnnouncement, setRouteAnnouncement] = useState('')
   const [profile, setProfile] = useState<CitizenProfile | null>(null)
   const [profileLoading, setProfileLoading] = useState(false)
   const [profileError, setProfileError] = useState<string | null>(null)
+  const [roleError, setRoleError] = useState<string | null>(null)
+  const [roleCheckNonce, setRoleCheckNonce] = useState(0)
   const [signOutError, setSignOutError] = useState<string | null>(null)
   const sessionEpochRef = useRef(0)
   const activeUserIdRef = useRef<string | null>(null)
@@ -125,12 +131,39 @@ const CitizenPortalContent: React.FC<PortalBridgeCallbacks> = ({
   const [catalogLoading, setCatalogLoading] = useState(false)
   const [catalogError, setCatalogError] = useState<string | null>(null)
 
-  const [selectedRef, setSelectedRef] = useState<string | null>(null)
+  const [selectedRef, setSelectedRef] = useState<string | null>(initialResolved.trackingRef)
   const [detail, setDetail] = useState<GrievanceDetail | null>(null)
   const [detailLoading, setDetailLoading] = useState(false)
   const [detailError, setDetailError] = useState<string | null>(null)
   const [justSubmittedRef, setJustSubmittedRef] = useState<string | null>(null)
   const [autoResumeDraft, setAutoResumeDraft] = useState(false)
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return
+    const syncViewFromUrl = () => {
+      const resolved = resolveCitizenRoute(window.location.pathname, window.location.search)
+      const nextRoute: PortalRoute =
+        resolved.view === 'new_grievance' ||
+        resolved.view === 'my_grievances' ||
+        resolved.view === 'grievance_detail' ||
+        resolved.view === 'profile' ||
+        resolved.view === 'assistant' ||
+        resolved.view === 'citizen_map'
+          ? resolved.view
+          : 'dashboard'
+      setRoute(nextRoute)
+      if (nextRoute === 'grievance_detail' && resolved.trackingRef) {
+        setSelectedRef(resolved.trackingRef)
+        setDetailError(null)
+      } else if (nextRoute !== 'grievance_detail') {
+        setSelectedRef(null)
+        setDetail(null)
+        setDetailError(null)
+      }
+    }
+    window.addEventListener('popstate', syncViewFromUrl)
+    return () => window.removeEventListener('popstate', syncViewFromUrl)
+  }, [])
 
   const routeTitleForAnnouncement = useCallback((nextRoute: PortalRoute): string => {
     const tr = tRef.current
@@ -153,20 +186,25 @@ const CitizenPortalContent: React.FC<PortalBridgeCallbacks> = ({
   }, [])
 
   const navigateTo = useCallback(
-    (nextRoute: PortalRoute) => {
+    (nextRoute: PortalRoute, explicitRef?: string | null) => {
       setRoute(nextRoute)
-      if (typeof window !== 'undefined' && window.history?.replaceState) {
-        const url = new URL(window.location.href)
-        if (nextRoute === 'dashboard') {
-          url.searchParams.delete('view')
-        } else if (
-          nextRoute === 'new_grievance' ||
-          nextRoute === 'my_grievances' ||
-          nextRoute === 'profile'
-        ) {
-          url.searchParams.set('view', nextRoute)
+      if (typeof window !== 'undefined' && window.history?.pushState) {
+        const currentUrl = `${window.location.pathname}${window.location.search}`
+        const isSetupRoute = window.location.pathname.startsWith('/portal/setup')
+        const targetBase = getCanonicalPathForCitizenView(
+          nextRoute,
+          explicitRef ?? selectedRef,
+        )
+        const currentParams = new URLSearchParams(window.location.search)
+        const citizenIntent = currentParams.get('view') === 'citizen'
+        const parsedTarget = new URL(targetBase, window.location.origin)
+        if (citizenIntent && !parsedTarget.searchParams.has('view')) {
+          parsedTarget.searchParams.set('view', 'citizen')
         }
-        window.history.replaceState({}, '', `${url.pathname}${url.search}${url.hash}`)
+        const nextUrl = `${parsedTarget.pathname}${parsedTarget.search}${window.location.hash}`
+        if (!isSetupRoute && currentUrl !== `${parsedTarget.pathname}${parsedTarget.search}`) {
+          window.history.pushState({}, '', nextUrl)
+        }
       }
       setRouteChangeCount((prev) => prev + 1)
       setRouteAnnouncement(
@@ -175,7 +213,7 @@ const CitizenPortalContent: React.FC<PortalBridgeCallbacks> = ({
         }),
       )
     },
-    [routeTitleForAnnouncement],
+    [routeTitleForAnnouncement, selectedRef],
   )
 
   useEffect(() => {
@@ -219,6 +257,7 @@ const CitizenPortalContent: React.FC<PortalBridgeCallbacks> = ({
     detailReqSeqRef.current += 1
     setProfile(null)
     setProfileError(null)
+    setRoleError(null)
     setSignOutError(null)
     setGrievanceList(null)
     setListError(null)
@@ -488,20 +527,23 @@ const CitizenPortalContent: React.FC<PortalBridgeCallbacks> = ({
     const stayInCitizenView = params?.get('view') === 'citizen'
 
     if (!stayInCitizenView) {
-      void verifyAdminMe()
-        .then((me) => {
+      void resolveAuthenticatedPortalRole()
+        .then((resolvedRole) => {
           if (!active) return
-          if (me?.is_admin && typeof window !== 'undefined') {
+          setRoleError(null)
+          if (resolvedRole === 'admin' && typeof window !== 'undefined') {
             window.location.assign('/admin')
+          } else if (resolvedRole === 'officer' && typeof window !== 'undefined') {
+            window.location.assign('/officer')
           }
         })
-        .catch(() => undefined)
-      void checkIsActiveOfficer().then((isOfficer) => {
-        if (!active) return
-        if (isOfficer && typeof window !== 'undefined') {
-          window.location.assign('/officer')
-        }
-      })
+        .catch((err) => {
+          if (!active) return
+          const classified = classifyRoleLookupError(err)
+          if (classified.kind !== 'unauthenticated') {
+            setRoleError(classified.message)
+          }
+        })
     }
 
     const timer = window.setTimeout(() => {
@@ -511,7 +553,7 @@ const CitizenPortalContent: React.FC<PortalBridgeCallbacks> = ({
       active = false
       window.clearTimeout(timer)
     }
-  }, [authSession?.isAuthenticated, authSession?.userId, loadProfile])
+  }, [authSession?.isAuthenticated, authSession?.userId, loadProfile, roleCheckNonce])
 
   useEffect(() => {
     if (!authSession?.isAuthenticated || !profile?.profile_complete) return
@@ -520,6 +562,15 @@ const CitizenPortalContent: React.FC<PortalBridgeCallbacks> = ({
         void loadGrievances('all')
       } else if (route === 'my_grievances') {
         void loadGrievances(grievanceFilter)
+      } else if (
+        route === 'grievance_detail' &&
+        selectedRef &&
+        !detailLoading &&
+        !detailError &&
+        detail?.tracking_ref !== selectedRef &&
+        detail?.id !== selectedRef
+      ) {
+        void loadDetail(selectedRef)
       } else if (
         (route === 'new_grievance' || route === 'profile') &&
         (categories.length === 0 || jurisdictions.length === 0)
@@ -531,12 +582,18 @@ const CitizenPortalContent: React.FC<PortalBridgeCallbacks> = ({
   }, [
     authSession?.isAuthenticated,
     categories.length,
+    detail?.id,
+    detail?.tracking_ref,
+    detailError,
+    detailLoading,
     grievanceFilter,
     jurisdictions.length,
     loadCatalogs,
+    loadDetail,
     loadGrievances,
     profile?.profile_complete,
     route,
+    selectedRef,
   ])
 
   const handleSignOut = async () => {
@@ -558,8 +615,43 @@ const CitizenPortalContent: React.FC<PortalBridgeCallbacks> = ({
   const handleOpenDetail = (refOrId: string, submittedNow = false) => {
     setSelectedRef(refOrId)
     setJustSubmittedRef(submittedNow ? refOrId : null)
-    navigateTo('grievance_detail')
+    navigateTo('grievance_detail', refOrId)
     void loadDetail(refOrId)
+  }
+
+  if (roleError && authSession?.isAuthenticated) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-[var(--ls-canvas)] p-6">
+        <section
+          role="alert"
+          className="w-full max-w-md space-y-4 rounded-[var(--ls-radius-panel)] border border-[var(--ls-state-warning-border)] bg-[var(--ls-surface)] p-6 text-center shadow-xs"
+        >
+          <h1 className="text-lg font-semibold text-[var(--ls-ink)]">
+            Unable to Verify Account Access
+          </h1>
+          <p className="text-sm text-[var(--ls-muted)]">{roleError}</p>
+          <div className="flex justify-center gap-3">
+            <button
+              type="button"
+              onClick={() => {
+                setRoleError(null)
+                setRoleCheckNonce((prev) => prev + 1)
+              }}
+              className="rounded-[var(--ls-radius-control)] bg-[var(--ls-brand)] px-4 py-2 text-sm font-medium text-[var(--ls-on-brand)] hover:bg-[var(--ls-brand-hover)]"
+            >
+              {t('common.retry')}
+            </button>
+            <button
+              type="button"
+              onClick={() => void handleSignOut()}
+              className="rounded-[var(--ls-radius-control)] border border-[var(--ls-divider)] bg-[var(--ls-surface)] px-4 py-2 text-sm font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-hover)]"
+            >
+              {t('nav.signOut')}
+            </button>
+          </div>
+        </section>
+      </div>
+    )
   }
 
   if (!authSession?.isAuthenticated) {
@@ -602,6 +694,7 @@ const CitizenPortalContent: React.FC<PortalBridgeCallbacks> = ({
       <PortalLayout
         key={`portal-loading-${domResetEpoch}`}
         activeRoute={route}
+        userLabel={authSession?.email ?? null}
         showNavigation={true}
         onNavigate={navigateTo}
         onSignOut={() => void handleSignOut()}
@@ -678,6 +771,7 @@ const CitizenPortalContent: React.FC<PortalBridgeCallbacks> = ({
       <PortalLayout
         key={`portal-setup-${domResetEpoch}`}
         activeRoute="profile"
+        userLabel={authSession?.email ?? null}
         showNavigation={false}
         onNavigate={navigateTo}
         onSignOut={() => void handleSignOut()}
@@ -834,6 +928,7 @@ const CitizenPortalContent: React.FC<PortalBridgeCallbacks> = ({
     <PortalLayout
       key={`portal-${domResetEpoch}`}
       activeRoute={route}
+      userLabel={authSession?.email ?? null}
       showNavigation={true}
       routeAnnouncement={routeAnnouncement}
       routeChangeCount={routeChangeCount}

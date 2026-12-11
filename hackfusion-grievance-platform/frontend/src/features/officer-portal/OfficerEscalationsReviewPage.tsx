@@ -1,7 +1,10 @@
-import React, { useState } from 'react'
+import React, { useContext, useState } from 'react'
 import { AccessibilityProvider } from '../../accessibility/AccessibilityContext'
 import { WorkspaceShell } from '../../components/WorkspaceShell'
 import { LocaleProvider } from '../../i18n/LocaleContext'
+import { mapOfficerReviewTab } from '../../routes/routeRegistry'
+import { StaffScopeContext } from '../../services/staffScopeContext'
+import { navigateSpa } from '../ai-support/tourEngine'
 import { RelatedIncidentsReviewPanel } from '../department-ai/components/RelatedIncidentsReviewPanel'
 import { StaffTriageQueueSection } from '../department-ai/components/StaffTriageQueueSection'
 import { SupervisorApprovalsSection } from '../department-ai/components/SupervisorOverviewPanels'
@@ -34,26 +37,26 @@ export interface OfficerEscalationsReviewPageProps {
 const OfficerEscalationsReviewContent: React.FC<OfficerEscalationsReviewPageProps> = ({
   initialTab = 'triage',
 }) => {
-  const navItems = getOfficerNavItems('/officer/escalations')
+  const staffScope = useContext(StaffScopeContext)
+  const showSupervisorTabs = staffScope === null || staffScope.isSupervisor
+  const visibleTabs = showSupervisorTabs
+    ? REVIEW_TABS
+    : REVIEW_TABS.filter(([key]) => key !== 'closure_disputes' && key !== 'ai_approvals')
+
+  const navItems = getOfficerNavItems('/officer')
   const [activeTab, setActiveTab] = useState<ReviewTab>(() => {
     if (typeof window === 'undefined') return initialTab
-    const tab = new URLSearchParams(window.location.search).get('tab')
-    if (
-      tab === 'triage' ||
-      tab === 'escalations' ||
-      tab === 'closure_disputes' ||
-      tab === 'corrections' ||
-      tab === 'ai_approvals' ||
-      tab === 'related_incidents'
-    ) {
-      return tab
+    const params = new URLSearchParams(window.location.search)
+    const tabParam = params.get('tab') ?? params.get('view')
+    const mapped = tabParam ? mapOfficerReviewTab(tabParam) : initialTab
+    if (!showSupervisorTabs && (mapped === 'closure_disputes' || mapped === 'ai_approvals')) {
+      return 'triage'
     }
-    return initialTab
+    return mapped
   })
 
   const openGrievance = (ref: string) => {
-    window.history.pushState({}, '', `/officer?trackingRef=${encodeURIComponent(ref)}`)
-    window.dispatchEvent(new PopStateEvent('popstate'))
+    navigateSpa(`/officer/grievances/${encodeURIComponent(ref)}`)
   }
 
   return (
@@ -71,7 +74,7 @@ const OfficerEscalationsReviewContent: React.FC<OfficerEscalationsReviewPageProp
           role="tablist"
           aria-label="Review queue sections"
         >
-          {REVIEW_TABS.map(([key, label]) => (
+          {visibleTabs.map(([key, label]) => (
             <button
               key={key}
               type="button"

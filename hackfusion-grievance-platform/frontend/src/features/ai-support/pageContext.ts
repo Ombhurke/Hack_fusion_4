@@ -65,10 +65,13 @@ export function resolveCurrentPageMetadata(
   const view = params.get('view')
   const l = LABELS[locale] ?? LABELS.en
 
-  if (pathname === '/' && view === 'my_grievances') {
+  if (
+    ((pathname === '/' || pathname === '/portal') && view === 'my_grievances') ||
+    (pathname.startsWith('/portal/grievances') && view !== 'map' && view !== 'citizen_map')
+  ) {
     return {
       context: {
-        route: '/portal?view=my_grievances',
+        route: '/portal/grievances',
         page_title: 'My Grievances',
         help_topic: 'my_grievances',
       },
@@ -86,10 +89,13 @@ export function resolveCurrentPageMetadata(
     }
   }
 
-  if (pathname === '/' && view === 'new_grievance') {
+  if (
+    ((pathname === '/' || pathname === '/portal') && view === 'new_grievance') ||
+    pathname.startsWith('/portal/report')
+  ) {
     return {
       context: {
-        route: '/portal?view=new_grievance',
+        route: '/portal/report',
         page_title: 'Submit New Grievance',
         help_topic: 'submit_grievance',
       },
@@ -107,10 +113,14 @@ export function resolveCurrentPageMetadata(
     }
   }
 
-  if (pathname.startsWith('/citizen/settings') || pathname.startsWith('/citizen/privacy')) {
+  if (
+    pathname.startsWith('/citizen/settings') ||
+    pathname.startsWith('/citizen/privacy') ||
+    pathname.startsWith('/portal/settings')
+  ) {
     return {
       context: {
-        route: pathname,
+        route: '/portal/settings',
         page_title: 'Citizen Settings & Privacy',
         help_topic: 'privacy_policy',
       },

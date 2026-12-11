@@ -1,8 +1,10 @@
 import React, { useCallback, useEffect, useId, useMemo, useState } from 'react'
 import { AccessibilityProvider } from '../../accessibility/AccessibilityContext'
 import { CitizenLoginPage } from '../public/AuthPages'
+import { InlineNotice } from '../../components/ui'
 import { WorkspaceShell } from '../../components/WorkspaceShell'
 import { useAutoRefresh } from '../../hooks/useAutoRefresh'
+import { resolveOfficerTrackingRef } from '../../routes/routeRegistry'
 import { getOfficerNavItems } from './officerNav'
 import { OfficerShellSkeleton } from './OfficerSkeleton'
 import { LocaleProvider } from '../../i18n/LocaleContext'
@@ -15,7 +17,11 @@ import {
   type AuthActionError,
   type CitizenAuthSession,
 } from '../../services/authService'
-import { fetchOfficerWorkQueue, LokSunoApiError } from '../../services/loksunoApi'
+import {
+  fetchOfficerGrievanceDetail,
+  fetchOfficerWorkQueue,
+  LokSunoApiError,
+} from '../../services/loksunoApi'
 import type { PriorityLevel } from '../../types/citizen'
 import type {
   AssignmentFilterScope,
@@ -70,11 +76,13 @@ function buildInitialFilters(viewMode: OfficerQueueViewMode): OfficerQueueFilter
 export interface OfficerWorkQueueContentProps {
   onOpenCase?: (item: OfficerQueueCaseCardItem) => void
   initialViewMode?: OfficerQueueViewMode
+  initialTrackingRef?: string | null
 }
 
 export const OfficerWorkQueueContent: React.FC<OfficerWorkQueueContentProps> = ({
   onOpenCase,
   initialViewMode = 'work_queue',
+  initialTrackingRef = null,
 }) => {
   const { t, tDynamic } = useLocale()
   const baseId = useId()
@@ -93,6 +101,13 @@ export const OfficerWorkQueueContent: React.FC<OfficerWorkQueueContentProps> = (
   const [accessDenied, setAccessDenied] = useState<boolean>(false)
   const [loadError, setLoadError] = useState<string | null>(null)
   const [selectedCase, setSelectedCase] = useState<OfficerQueueCaseCardItem | null>(null)
+  const [targetTrackingRef, setTargetTrackingRef] = useState<string | null>(() => {
+    if (initialTrackingRef) return initialTrackingRef
+    if (typeof window === 'undefined') return null
+    return resolveOfficerTrackingRef(window.location.pathname, window.location.search)
+  })
+  const [directCaseLoading, setDirectCaseLoading] = useState(false)
+  const [directCaseError, setDirectCaseError] = useState<string | null>(null)
   const [showBulkAssign, setShowBulkAssign] = useState(false)
   const [bulkOfficers, setBulkOfficers] = useState<BulkOfficerOption[]>([])
 
@@ -208,12 +223,99 @@ export const OfficerWorkQueueContent: React.FC<OfficerWorkQueueContentProps> = (
     setFilters(buildInitialFilters(viewMode))
   }
 
+  useEffect(() => {
+    if (typeof window === 'undefined') return
+    const syncRefFromUrl = () => {
+      const nextRef = resolveOfficerTrackingRef(window.location.pathname, window.location.search)
+      setTargetTrackingRef(nextRef)
+      if (!nextRef) {
+        setSelectedCase(null)
+        setDirectCaseError(null)
+      }
+    }
+    window.addEventListener('popstate', syncRefFromUrl)
+    return () => window.removeEventListener('popstate', syncRefFromUrl)
+  }, [])
+
+  useEffect(() => {
+    if (!authSession?.isAuthenticated || !targetTrackingRef) return
+    if (
+      selectedCase &&
+      (selectedCase.tracking_ref === targetTrackingRef || selectedCase.id === targetTrackingRef)
+    ) {
+      return
+    }
+    let active = true
+    const timer = window.setTimeout(() => {
+      if (!active) return
+      const existing = queueData?.items.find(
+        (item) => item.tracking_ref === targetTrackingRef || item.id === targetTrackingRef,
+      )
+      if (existing) {
+        setDirectCaseError(null)
+        setSelectedCase(existing)
+        return
+      }
+      setDirectCaseLoading(true)
+      setDirectCaseError(null)
+      void fetchOfficerGrievanceDetail(targetTrackingRef, authSession.userId ?? undefined)
+        .then((loadedCase) => {
+          if (!active) return
+          setSelectedCase(loadedCase)
+        })
+        .catch((err) => {
+          if (!active) return
+          if (err instanceof LokSunoApiError) {
+            setDirectCaseError(err.message)
+          } else {
+            setDirectCaseError('Unable to load the requested grievance case.')
+          }
+        })
+        .finally(() => {
+          if (active) setDirectCaseLoading(false)
+        })
+    }, 0)
+    return () => {
+      active = false
+      window.clearTimeout(timer)
+    }
+  }, [authSession?.isAuthenticated, authSession?.userId, queueData?.items, selectedCase, targetTrackingRef])
+
   const handleOpenCase = (item: OfficerQueueCaseCardItem) => {
     if (onOpenCase) {
       onOpenCase(item)
       return
     }
+    setDirectCaseError(null)
     setSelectedCase(item)
+    setTargetTrackingRef(item.tracking_ref)
+    if (
+      typeof window !== 'undefined' &&
+      window.history?.pushState &&
+      window.location.pathname.startsWith('/officer')
+    ) {
+      const targetUrl = `/officer/grievances/${encodeURIComponent(item.tracking_ref)}`
+      if (window.location.pathname !== targetUrl) {
+        window.history.pushState({}, '', targetUrl)
+      }
+    }
+  }
+
+  const handleCloseCaseWorkspace = () => {
+    setSelectedCase(null)
+    setTargetTrackingRef(null)
+    setDirectCaseError(null)
+    if (typeof window !== 'undefined' && window.history?.pushState) {
+      const currentPath = window.location.pathname
+      const params = new URLSearchParams(window.location.search)
+      if (currentPath.startsWith('/officer/grievances/') || params.has('trackingRef') || params.has('ref')) {
+        params.delete('trackingRef')
+        params.delete('ref')
+        const nextPath = currentPath.startsWith('/officer/grievances/') ? '/officer/grievances' : currentPath
+        const nextQs = params.toString()
+        window.history.pushState({}, '', nextQs ? `${nextPath}?${nextQs}` : nextPath)
+      }
+    }
   }
 
   if (authChecking) {
@@ -252,7 +354,12 @@ export const OfficerWorkQueueContent: React.FC<OfficerWorkQueueContentProps> = (
     }
   }
 
-  const activeNavPath = viewMode === 'priority_queue' ? '/officer/priority' : '/officer'
+  const activeNavPath =
+    viewMode === 'priority_queue'
+      ? '/officer/priority'
+      : typeof window !== 'undefined' && window.location.pathname.startsWith('/officer/grievances')
+        ? '/officer/grievances'
+        : '/officer'
 
   return (
     <WorkspaceShell
@@ -266,14 +373,31 @@ export const OfficerWorkQueueContent: React.FC<OfficerWorkQueueContentProps> = (
       helpHref="/help"
     >
       <div className="space-y-6">
+        {directCaseLoading ? (
+          <InlineNotice
+            tone="info"
+            title="Loading requested grievance case"
+            description={`Fetching server-authorized case record for ${targetTrackingRef ?? ''}...`}
+          />
+        ) : null}
+
+        {directCaseError ? (
+          <InlineNotice
+            tone="danger"
+            title="Unable to open grievance case"
+            description={directCaseError}
+            onDismiss={handleCloseCaseWorkspace}
+          />
+        ) : null}
+
         {accessDenied ? (
           <section
             role="alert"
             className="rounded-lg border border-red-200 bg-red-50 p-6 shadow-xs"
           >
-            <h1 className="text-base font-semibold text-red-900">
+            <h2 className="text-base font-semibold text-red-900">
               {t('officerQueue.accessDeniedHeading')}
-            </h1>
+            </h2>
             <p className="mt-1.5 text-sm text-red-800">{t('officerQueue.accessDeniedBody')}</p>
           </section>
         ) : (
@@ -281,11 +405,11 @@ export const OfficerWorkQueueContent: React.FC<OfficerWorkQueueContentProps> = (
             <section className="rounded-lg border border-[var(--ls-border)] bg-white p-6 shadow-xs">
               <div className="flex flex-wrap items-start justify-between gap-3">
                 <div>
-                  <h1 className="text-lg font-semibold text-[var(--ls-ink)]">
+                  <h2 className="text-lg font-semibold text-[var(--ls-ink)]">
                     {viewMode === 'priority_queue'
                       ? t('officerPriority.heading')
                       : t('officerQueue.heading')}
-                  </h1>
+                  </h2>
                   {viewMode === 'priority_queue' ? (
                     <p className="mt-1 text-xs text-[var(--ls-muted)]">{t('officerPriority.subheading')}</p>
                   ) : null}
@@ -809,7 +933,7 @@ export const OfficerWorkQueueContent: React.FC<OfficerWorkQueueContentProps> = (
             {selectedCase ? (
               <OfficerCaseWorkspace
                 item={selectedCase}
-                onClose={() => setSelectedCase(null)}
+                onClose={handleCloseCaseWorkspace}
                 onCaseUpdated={() => void loadQueue()}
               />
             ) : null}
@@ -823,11 +947,16 @@ export const OfficerWorkQueueContent: React.FC<OfficerWorkQueueContentProps> = (
 export function OfficerWorkQueuePage({
   onOpenCase,
   initialViewMode = 'work_queue',
+  initialTrackingRef = null,
 }: OfficerWorkQueueContentProps) {
   return (
     <AccessibilityProvider>
       <LocaleProvider>
-        <OfficerWorkQueueContent onOpenCase={onOpenCase} initialViewMode={initialViewMode} />
+        <OfficerWorkQueueContent
+          onOpenCase={onOpenCase}
+          initialViewMode={initialViewMode}
+          initialTrackingRef={initialTrackingRef}
+        />
       </LocaleProvider>
     </AccessibilityProvider>
   )

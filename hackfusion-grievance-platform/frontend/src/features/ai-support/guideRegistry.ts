@@ -42,7 +42,7 @@ export const APPROVED_TOURS: Record<string, ApprovedTourDefinition> = {
     steps: [
       {
         targetId: 'citizen.nav.new_grievance',
-        route: '/portal?view=new_grievance',
+        route: '/portal/report',
         title: {
           en: 'Open New Grievance Form',
           hi: 'नई शिकायत फॉर्म खोलें',
@@ -67,7 +67,7 @@ export const APPROVED_TOURS: Record<string, ApprovedTourDefinition> = {
     steps: [
       {
         targetId: 'citizen.nav.new_grievance',
-        route: '/portal?view=new_grievance',
+        route: '/portal/report',
         title: {
           en: 'Attach Supporting Evidence',
           hi: 'सहायक सबूत संलग्न करें',
@@ -87,7 +87,7 @@ export const APPROVED_TOURS: Record<string, ApprovedTourDefinition> = {
     steps: [
       {
         targetId: 'citizen.nav.new_grievance',
-        route: '/portal?view=new_grievance',
+        route: '/portal/report',
         title: {
           en: 'Select Location & Jurisdiction',
           hi: 'स्थान और क्षेत्र चुनें',
@@ -127,7 +127,7 @@ export const APPROVED_TOURS: Record<string, ApprovedTourDefinition> = {
     steps: [
       {
         targetId: 'citizen.nav.my_grievances',
-        route: '/portal?view=my_grievances',
+        route: '/portal/grievances',
         title: {
           en: 'Search & Filter Your Grievances',
           hi: 'अपनी शिकायतें खोजें और फ़िल्टर करें',
@@ -147,7 +147,7 @@ export const APPROVED_TOURS: Record<string, ApprovedTourDefinition> = {
     steps: [
       {
         targetId: 'citizen.nav.my_grievances',
-        route: '/portal?view=my_grievances',
+        route: '/portal/grievances',
         title: {
           en: 'View Grievance Details & Timeline',
           hi: 'शिकायत विवरण और समयरेखा देखें',
@@ -167,7 +167,7 @@ export const APPROVED_TOURS: Record<string, ApprovedTourDefinition> = {
     steps: [
       {
         targetId: 'citizen.nav.my_grievances',
-        route: '/portal?view=my_grievances',
+        route: '/portal/grievances',
         title: {
           en: 'Download Acknowledgement PDF Receipt',
           hi: 'PDF रसीद डाउनलोड करें',
@@ -187,7 +187,7 @@ export const APPROVED_TOURS: Record<string, ApprovedTourDefinition> = {
     steps: [
       {
         targetId: 'citizen.nav.settings',
-        route: '/citizen/settings',
+        route: '/portal/settings',
         title: {
           en: 'View Notifications & Alerts',
           hi: 'सूचनाएं और अलर्ट देखें',
@@ -207,7 +207,7 @@ export const APPROVED_TOURS: Record<string, ApprovedTourDefinition> = {
     steps: [
       {
         targetId: 'citizen.nav.my_grievances',
-        route: '/portal?view=my_grievances',
+        route: '/portal/grievances',
         title: {
           en: 'Submit Feedback or Dispute Review',
           hi: 'प्रतिक्रिया दें या विवाद समीक्षा का अनुरोध करें',
@@ -247,7 +247,7 @@ export const APPROVED_TOURS: Record<string, ApprovedTourDefinition> = {
     steps: [
       {
         targetId: 'citizen.nav.profile',
-        route: '/portal?view=profile',
+        route: '/portal/settings?section=profile',
         title: {
           en: 'Edit Your Citizen Profile',
           hi: 'अपनी नागरिक प्रोफ़ाइल संपादित करें',
@@ -267,7 +267,7 @@ export const APPROVED_TOURS: Record<string, ApprovedTourDefinition> = {
     steps: [
       {
         targetId: 'citizen.nav.settings',
-        route: '/citizen/settings',
+        route: '/portal/settings',
         title: {
           en: 'Manage Settings & Privacy Controls',
           hi: 'सेटिंग्स और गोपनीयता नियंत्रण प्रबंधित करें',
@@ -287,7 +287,7 @@ export const APPROVED_TOURS: Record<string, ApprovedTourDefinition> = {
     steps: [
       {
         targetId: 'citizen.nav.citizen_map',
-        route: '/citizen/map',
+        route: '/portal/grievances?view=map',
         title: {
           en: 'Explore the Citizen Map View',
           hi: 'नागरिक मानचित्र दृश्य देखें',

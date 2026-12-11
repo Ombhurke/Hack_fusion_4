@@ -42,6 +42,7 @@ import type {
   DepartmentPerformanceResponse,
   DepartmentScorecardsResponse,
   HistoricalTrendsResponse,
+  OfficerQueueCaseCardItem,
   OfficerQueueFilters,
   OfficerWorkQueueResponse,
   OfficerWorkloadCalendarFilters,
@@ -762,12 +763,67 @@ export async function decideOfficerCorrectionRequest(
   )
 }
 
+export async function fetchOfficerGrievanceDetail(
+  refOrId: string,
+  actorUserId?: string,
+): Promise<OfficerQueueCaseCardItem> {
+  const payload = await apiRequest<{
+    id: string
+    tracking_ref: string
+    title: string
+    description: string
+    category_id: string
+    category_name: string
+    subcategory: string | null
+    department_id: string | null
+    department_name: string | null
+    jurisdiction_id: string | null
+    taluka_name: string | null
+    locality: string
+    canonical_status: string
+    status_label: string
+    priority: string | null
+    sla_due_at: string | null
+    assigned_officer_id: string | null
+    is_sensitive: boolean
+    created_at: string
+    updated_at: string
+  }>(`/api/v1/officer/grievances/${encodeURIComponent(refOrId)}`)
+
+  return {
+    id: payload.id,
+    tracking_ref: payload.tracking_ref,
+    title: payload.title,
+    public_summary: payload.description,
+    category_id: payload.category_id,
+    category_name: payload.category_name,
+    subcategory: payload.subcategory ?? '',
+    department_id: payload.department_id ?? '',
+    department_name: payload.department_name ?? '',
+    jurisdiction_id: payload.jurisdiction_id,
+    taluka_name: payload.taluka_name ?? '',
+    locality: payload.locality ?? '',
+    canonical_status: payload.canonical_status,
+    status_label: payload.status_label,
+    priority: (payload.priority as OfficerQueueCaseCardItem['priority']) ?? null,
+    sla_due_at: payload.sla_due_at,
+    assigned_officer_id: payload.assigned_officer_id,
+    is_assigned_to_me: Boolean(actorUserId && payload.assigned_officer_id === actorUserId),
+    is_sensitive: Boolean(payload.is_sensitive),
+    created_at: payload.created_at,
+    updated_at: payload.updated_at,
+  }
+}
+
 export async function checkIsActiveOfficer(): Promise<boolean> {
   try {
     const resp = await authorizedFetch('/api/v1/role')
     const data = (await resp.json()) as { is_officer?: boolean }
     return Boolean(data.is_officer)
-  } catch {
-    return false
+  } catch (err) {
+    if (err instanceof LokSunoApiError && (err.status === 403 || err.status === 404)) {
+      return false
+    }
+    throw err
   }
 }

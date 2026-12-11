@@ -223,6 +223,9 @@ describe('LokSuno Handoff Regressions (U/O/A)', () => {
     )
 
     const resolveHolder: { fn: ((val: CitizenProfile) => void) | null } = { fn: null }
+    vi.spyOn(adminApi, 'verifyAdminMe').mockRejectedValue(
+      new LokSunoApiError(403, 'Not admin'),
+    )
     vi.spyOn(loksunoApi, 'checkIsActiveOfficer').mockResolvedValue(false)
     vi.spyOn(loksunoApi, 'fetchCategoryCatalog').mockResolvedValue([])
     vi.spyOn(loksunoApi, 'fetchJurisdictionCatalog').mockResolvedValue([])

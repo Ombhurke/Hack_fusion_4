@@ -49,14 +49,16 @@ export const AuditComparisonSection: React.FC<AuditComparisonPanelProps> = ({
   const [refDraft, setRefDraft] = useState<string>(() => {
     if (initialRefOrId) return initialRefOrId
     if (typeof window !== 'undefined') {
-      return new URLSearchParams(window.location.search).get('ref') ?? ''
+      const params = new URLSearchParams(window.location.search)
+      return params.get('ref') ?? params.get('trackingRef') ?? ''
     }
     return ''
   })
   const [activeRef, setActiveRef] = useState<string>(() => {
     if (initialRefOrId) return initialRefOrId
     if (typeof window !== 'undefined') {
-      return new URLSearchParams(window.location.search).get('ref') ?? ''
+      const params = new URLSearchParams(window.location.search)
+      return params.get('ref') ?? params.get('trackingRef') ?? ''
     }
     return ''
   })

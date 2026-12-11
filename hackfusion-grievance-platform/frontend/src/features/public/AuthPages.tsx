@@ -2,7 +2,11 @@ import React, { useEffect, useRef, useState } from 'react'
 import './auth-theme.css'
 import { AccessibilityDialog } from '../../components/AccessibilityDialog'
 import { LanguageSelector } from '../../components/LanguageSelector'
-import { verifyAdminMe } from '../../services/adminApi'
+import {
+  classifyRoleLookupError,
+  resolveAuthenticatedPortalRole,
+} from '../../services/roleResolution'
+import { validateSafeReturnPath } from '../../routes/routeRegistry'
 import {
   processAuthCallbackAndRestoreSession,
   signInWithEmailPassword,
@@ -10,18 +14,21 @@ import {
   signUpWithEmailPassword,
   subscribeCitizenAuthState,
 } from '../../services/authService'
-import { checkIsActiveOfficer } from '../../services/loksunoApi'
 export { CitizenRegisterPage, EmailConfirmPage, ForgotPasswordPage } from './RegisterAndRecoveryPages'
 
 export interface CitizenLoginPageProps {
   onRedirect?: (path: string) => void
   initialMode?: 'citizen' | 'officer'
+  returnTo?: string
 }
 
 const FALCON_VIDEO_URL =
   'https://d8j0ntlcm91z4.cloudfront.net/user_38xzZboKViGWJOttwIXH07lWA1P/hf_20260813_052122_e77a27e6-17f1-4794-889b-3ceaa0e9e8cb.mp4'
 
-export const CitizenLoginPage: React.FC<CitizenLoginPageProps> = ({ onRedirect }) => {
+export const CitizenLoginPage: React.FC<CitizenLoginPageProps> = ({
+  onRedirect,
+  returnTo,
+}) => {
   const [isSignUp, setIsSignUp] = useState(false)
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
@@ -41,13 +48,27 @@ export const CitizenLoginPage: React.FC<CitizenLoginPageProps> = ({ onRedirect }
     }
   }
 
-  const resolvePostLoginRoute = async (): Promise<'/admin' | '/officer' | '/portal'> => {
-    const isAdmin = await verifyAdminMe()
-      .then(() => true)
-      .catch(() => false)
-    if (isAdmin) return '/admin'
-    const isOfficer = await checkIsActiveOfficer().catch(() => false)
-    return isOfficer ? '/officer' : '/portal'
+  const resolvePostLoginRoute = async (): Promise<string | null> => {
+    try {
+      const role = await resolveAuthenticatedPortalRole()
+      const searchCandidate =
+        typeof window !== 'undefined'
+          ? new URLSearchParams(window.location.search).get('returnTo')
+          : null
+      const safeReturn = validateSafeReturnPath(returnTo ?? searchCandidate, role)
+      if (safeReturn) {
+        return safeReturn
+      }
+      if (role === 'admin') return '/admin'
+      if (role === 'officer') return '/officer'
+      return '/portal'
+    } catch (err) {
+      const classified = classifyRoleLookupError(err)
+      setErrorMsg(
+        `${classified.message} Please try signing in again instead of assuming citizen access.`,
+      )
+      return null
+    }
   }
 
   useEffect(() => {
@@ -55,7 +76,7 @@ export const CitizenLoginPage: React.FC<CitizenLoginPageProps> = ({ onRedirect }
 
     const redirectAuthenticatedUser = async () => {
       const target = await resolvePostLoginRoute()
-      if (!active) return
+      if (!active || !target) return
       navigateToDashboard(target)
     }
 
@@ -108,7 +129,10 @@ export const CitizenLoginPage: React.FC<CitizenLoginPageProps> = ({ onRedirect }
           return
         }
         if (res.session?.isAuthenticated) {
-          navigateToDashboard('/portal')
+          const target = await resolvePostLoginRoute()
+          if (target) {
+            navigateToDashboard(target)
+          }
         }
         return
       }
@@ -120,7 +144,9 @@ export const CitizenLoginPage: React.FC<CitizenLoginPageProps> = ({ onRedirect }
       }
 
       const target = await resolvePostLoginRoute()
-      navigateToDashboard(target)
+      if (target) {
+        navigateToDashboard(target)
+      }
     } finally {
       manualSubmitInFlightRef.current = false
       setSubmitting(false)

@@ -1,8 +1,21 @@
 import { Component, type ErrorInfo, type ReactNode, Suspense, lazy, useEffect, useState } from 'react'
 import { AccessibilityProvider } from './accessibility/AccessibilityContext'
-import { OfficerRouteGuard } from './features/officer-portal/OfficerRouteGuard'
+import { CitizenRouteGuard } from './features/citizen-portal/CitizenRouteGuard'
+import { OfficerRouteGuard, SupervisorRouteGuard } from './features/officer-portal/OfficerRouteGuard'
 import { getOfficerNavItems } from './features/officer-portal/officerNav'
 import { navigateSpa, resumePendingTour, startApprovedTour } from './features/ai-support/tourEngine'
+import { LocaleProvider } from './i18n/LocaleContext'
+import {
+  CITIZEN_LEGACY_VIEW_KEYS,
+  isAuthCallbackLocation,
+  isRecoveryOrInviteCallbackLocation,
+  mapAdminOpsTab,
+  mapOfficerAnalyticsTab,
+  mapOfficerReviewTab,
+  resolveOfficerTrackingRef,
+  splitPathAndQuery,
+} from './routes/routeRegistry'
+import { getCurrentCitizenSession, subscribeCitizenAuthState } from './services/authService'
 import { ThemeProvider } from './theme/ThemeContext'
 
 const OfficerEscalationsReviewPage = lazy(() =>
@@ -180,9 +193,9 @@ const RouteLoadingFallback = () => {
             ) : (
               <>
                 <nav className="space-y-1 text-sm font-medium">
-                  <div className="rounded-[var(--ls-radius-control)] px-3 py-2 text-[var(--ls-ink-secondary)]">Dashboard</div>
-                  <div className="rounded-[var(--ls-radius-control)] px-3 py-2 text-[var(--ls-ink-secondary)]">New Grievance</div>
-                  <div className="rounded-[var(--ls-radius-control)] px-3 py-2 text-[var(--ls-ink-secondary)]">My Grievances</div>
+                  <div className="rounded-[var(--ls-radius-control)] px-3 py-2 text-[var(--ls-ink-secondary)]">Home</div>
+                  <div className="rounded-[var(--ls-radius-control)] px-3 py-2 text-[var(--ls-ink-secondary)]">Report an issue</div>
+                  <div className="rounded-[var(--ls-radius-control)] px-3 py-2 text-[var(--ls-ink-secondary)]">My grievances</div>
                 </nav>
                 <div className="space-y-1 border-t border-[var(--ls-divider)] pt-3 text-sm font-medium">
                   <div
@@ -286,143 +299,270 @@ export function App() {
     }
   }, [])
 
+  const [isAuthenticated, setIsAuthenticated] = useState(false)
+
+  useEffect(() => {
+    let active = true
+    void getCurrentCitizenSession().then((session) => {
+      if (active) {
+        setIsAuthenticated(Boolean(session?.isAuthenticated))
+      }
+    })
+    const unsubscribe = subscribeCitizenAuthState((session) => {
+      if (active) {
+        setIsAuthenticated(Boolean(session?.isAuthenticated))
+      }
+    })
+    return () => {
+      active = false
+      unsubscribe()
+    }
+  }, [])
+
+  const { pathname: rawPathname, search } = splitPathAndQuery(locationUrl)
   const pathname =
-    typeof window !== 'undefined' ? window.location.pathname : locationUrl.split('?')[0] || '/'
+    rawPathname.length > 1 && rawPathname.endsWith('/')
+      ? rawPathname.slice(0, -1)
+      : rawPathname || '/'
+  const hash = typeof window !== 'undefined' ? window.location.hash : ''
+  const searchParams = new URLSearchParams(search)
+
   const showCitizenCompanion =
     !pathname.startsWith('/admin') && !pathname.startsWith('/officer')
 
   useEffect(() => {
     if (showCitizenCompanion) {
-      void resumePendingTour(true)
+      void resumePendingTour(isAuthenticated)
     }
-  }, [showCitizenCompanion, locationUrl])
+  }, [showCitizenCompanion, locationUrl, isAuthenticated])
 
   const renderPage = () => {
-    // Admin Portal
-  if (pathname.startsWith('/admin/login')) {
-    return <AdminLoginPage />
-  }
-  if (pathname.startsWith('/admin/ai-employees')) {
-    return <AdminAiEmployeesPage />
-  }
-  if (pathname.startsWith('/admin/operations')) {
-    return <AdminOperationsPage />
-  }
-  if (pathname.startsWith('/admin')) {
-    return <AdminDashboardPage />
-  }
-
-  // Public & Auth Routes
-  if (pathname.startsWith('/services/')) {
-    const slug = pathname.slice('/services/'.length).split('/')[0]
-    return <ServicesDirectoryPage slug={slug} />
-  }
-  if (pathname === '/services') {
-    return <ServicesDirectoryPage />
-  }
-  if (pathname.startsWith('/track')) {
-    return <PublicTrackPage />
-  }
-  if (pathname.startsWith('/login')) {
-    return <CitizenLoginPage />
-  }
-  if (pathname.startsWith('/register')) {
-    return <CitizenRegisterPage />
-  }
-  if (pathname.startsWith('/auth/confirm')) {
-    return <EmailConfirmPage />
-  }
-  if (pathname.startsWith('/forgot-password') || pathname.startsWith('/reset-password')) {
-    return <ForgotPasswordPage />
-  }
-  if (
-    (pathname.endsWith('/auth/callback') || pathname === '/' || pathname === '') &&
-    typeof window !== 'undefined' &&
-    (window.location.search.includes('recovery=1') ||
-      window.location.search.includes('type=recovery') ||
-      window.location.hash.includes('type=recovery') ||
-      window.location.search.includes('type=invite') ||
-      window.location.hash.includes('type=invite'))
-  ) {
-    return <ForgotPasswordPage />
-  }
-
-  // Policies & Support
-  if (pathname.startsWith('/help')) {
-    return <HelpAndSupportPage />
-  }
-  if (pathname.startsWith('/policies/privacy')) {
-    return <PrivacyPolicyPage />
-  }
-  if (pathname.startsWith('/policies/terms')) {
-    return <TermsOfUsePage />
-  }
-  if (pathname.startsWith('/accessibility')) {
-    return <AccessibilityStatementPage />
-  }
-
-  // Citizen Standalone Pages (Assistant, Map, Settings/Privacy)
-  if (pathname.startsWith('/assistant/voice')) {
-    return <CitizenAssistantPage initialVoiceMode={true} />
-  }
-  if (pathname.startsWith('/assistant')) {
-    return <CitizenAssistantPage />
-  }
-  if (pathname.startsWith('/citizen/map')) {
-    return <CitizenMapPage />
-  }
-  if (pathname.startsWith('/citizen/settings') || pathname.startsWith('/citizen/privacy')) {
-    return <CitizenSettingsPage />
-  }
-
-    // Officer Portal (strictly guarded before any officer UI mounts)
-    if (pathname.startsWith('/officer')) {
-      let officerView: React.ReactNode = <OfficerWorkQueuePage />
-      if (pathname.startsWith('/officer/ai-capabilities')) {
-        officerView = <OfficerAiCapabilitiesPage />
-      } else if (pathname.startsWith('/officer/ai-supervisor')) {
-        officerView = <SupervisorOrchestrationPage />
-      } else if (pathname.startsWith('/officer/escalations')) {
-        officerView = <OfficerEscalationsReviewPage />
-      } else if (pathname.startsWith('/officer/analytics')) {
-        officerView = <OfficerAnalyticsHubPage key="analytics" />
-      } else if (pathname.startsWith('/officer/map')) {
-        officerView = <OfficerAnalyticsHubPage key="map" initialTab="map" />
-      } else if (pathname.startsWith('/officer/profile')) {
-        officerView = <OfficerProfileSettingsPage mode="profile" />
-      } else if (pathname.startsWith('/officer/settings')) {
-        officerView = <OfficerProfileSettingsPage mode="settings" />
-      } else if (pathname.startsWith('/officer/trends')) {
-        officerView = <OfficerAnalyticsHubPage key="trends" initialTab="trends" />
-      } else if (pathname.startsWith('/officer/scorecards')) {
-        officerView = <OfficerAnalyticsHubPage key="scorecards" initialTab="scorecards" />
-      } else if (pathname.startsWith('/officer/pivot')) {
-        officerView = <OfficerAnalyticsHubPage key="pivot" initialTab="pivot" />
-      } else if (pathname.startsWith('/officer/corrections')) {
-        officerView = <OfficerEscalationsReviewPage key="corrections" initialTab="corrections" />
-      } else if (pathname.startsWith('/officer/audit')) {
-        officerView = <AuditComparisonPanel />
-      } else if (pathname.startsWith('/officer/calendar')) {
-        officerView = <OfficerWorkloadCalendar />
-      } else if (pathname.startsWith('/officer/performance')) {
-        officerView = <OfficerAnalyticsHubPage key="performance" initialTab="performance" />
-      } else if (pathname.startsWith('/officer/workload')) {
-        officerView = <OfficerWorkloadDashboard />
-      } else if (pathname.startsWith('/officer/priority') || pathname.startsWith('/officer/sla')) {
-        officerView = <OfficerPriorityQueuePage />
-      }
-      return <OfficerRouteGuard>{officerView}</OfficerRouteGuard>
+    // Admin Portal (legacy /admin kept on directory component until Phase 5 Operations overview redesign)
+    if (pathname.startsWith('/admin/login')) {
+      return <AdminLoginPage />
+    }
+    if (
+      pathname.startsWith('/admin/ai-employees') ||
+      pathname.startsWith('/admin/departments')
+    ) {
+      return <AdminAiEmployeesPage />
+    }
+    if (pathname.startsWith('/admin/operations')) {
+      return (
+        <AdminOperationsPage
+          key="admin-ops"
+          initialTab={mapAdminOpsTab(searchParams.get('view') ?? searchParams.get('tab'))}
+          activeNavPath="/admin/operations"
+        />
+      )
+    }
+    if (pathname.startsWith('/admin/governance')) {
+      return (
+        <AdminOperationsPage
+          key="admin-governance"
+          initialTab={mapAdminOpsTab(
+            searchParams.get('view') ?? searchParams.get('tab') ?? 'permissions',
+          )}
+          activeNavPath="/admin/governance"
+        />
+      )
+    }
+    if (pathname.startsWith('/admin')) {
+      return <AdminDashboardPage />
     }
 
+    // Auth Callbacks & Recovery / Invite Links
+    if (isRecoveryOrInviteCallbackLocation(pathname, search, hash)) {
+      return <ForgotPasswordPage />
+    }
     if (
-      pathname.startsWith('/portal') ||
       pathname.endsWith('/auth/callback') ||
-      (typeof window !== 'undefined' &&
-        (window.location.search.includes('view=') ||
-          window.location.search.includes('code=') ||
-          window.location.search.includes('token_hash=') ||
-          window.location.hash.includes('access_token=')))
+      ((pathname === '/' || pathname === '') && isAuthCallbackLocation(pathname, search, hash))
     ) {
+      return <CitizenPortal />
+    }
+
+    // Public & Auth Routes
+    if (pathname.startsWith('/services/')) {
+      const slug = pathname.slice('/services/'.length).split('/')[0]
+      return <ServicesDirectoryPage slug={slug} />
+    }
+    if (pathname === '/services') {
+      return <ServicesDirectoryPage />
+    }
+    if (pathname.startsWith('/track')) {
+      return <PublicTrackPage />
+    }
+    if (pathname.startsWith('/login')) {
+      return <CitizenLoginPage onRedirect={navigateSpa} />
+    }
+    if (pathname.startsWith('/register')) {
+      return <CitizenRegisterPage />
+    }
+    if (pathname.startsWith('/auth/confirm')) {
+      return <EmailConfirmPage />
+    }
+
+    // Policies & Support
+    if (pathname.startsWith('/help')) {
+      return <HelpAndSupportPage />
+    }
+    if (pathname.startsWith('/policies/privacy')) {
+      return <PrivacyPolicyPage />
+    }
+    if (pathname.startsWith('/policies/terms')) {
+      return <TermsOfUsePage />
+    }
+    if (pathname.startsWith('/accessibility')) {
+      return <AccessibilityStatementPage />
+    }
+
+    // Guarded Citizen Standalone & Canonical Subroutes (BL-02)
+    if (pathname.startsWith('/assistant/voice') || pathname.startsWith('/portal/assistant/voice')) {
+      return (
+        <CitizenRouteGuard currentPath={locationUrl}>
+          <CitizenAssistantPage initialVoiceMode={true} />
+        </CitizenRouteGuard>
+      )
+    }
+    if (pathname.startsWith('/assistant') || pathname.startsWith('/portal/assistant')) {
+      return (
+        <CitizenRouteGuard currentPath={locationUrl}>
+          <CitizenAssistantPage />
+        </CitizenRouteGuard>
+      )
+    }
+    if (pathname.startsWith('/citizen/map') || pathname.startsWith('/portal/map')) {
+      return (
+        <CitizenRouteGuard currentPath={locationUrl}>
+          <CitizenMapPage />
+        </CitizenRouteGuard>
+      )
+    }
+    if (
+      pathname.startsWith('/citizen/privacy') ||
+      pathname.startsWith('/citizen/settings') ||
+      (pathname.startsWith('/portal/settings') && searchParams.get('section') !== 'profile')
+    ) {
+      return (
+        <CitizenRouteGuard currentPath={locationUrl}>
+          <CitizenSettingsPage />
+        </CitizenRouteGuard>
+      )
+    }
+
+    // Officer & Supervisor Portal (strictly guarded before any officer UI mounts)
+    if (pathname.startsWith('/officer')) {
+      const officerView = (searchParams.get('view') ?? '').trim().toLowerCase()
+      const officerLayout = (searchParams.get('layout') ?? '').trim().toLowerCase()
+      const officerTab = searchParams.get('tab')
+      const officerTrackingRef = resolveOfficerTrackingRef(pathname, search)
+
+      let officerNode: React.ReactNode = (
+        <OfficerWorkQueuePage initialTrackingRef={officerTrackingRef} />
+      )
+
+      if (pathname.startsWith('/officer/grievances/')) {
+        officerNode = (
+          <OfficerWorkQueuePage
+            key={`case-${officerTrackingRef ?? 'unknown'}`}
+            initialTrackingRef={officerTrackingRef}
+          />
+        )
+      } else if (pathname === '/officer/grievances') {
+        if (officerLayout === 'calendar') {
+          officerNode = <OfficerWorkloadCalendar />
+        } else if (officerView === 'priority' || officerView === 'sla') {
+          officerNode = <OfficerPriorityQueuePage />
+        } else {
+          officerNode = <OfficerWorkQueuePage initialTrackingRef={officerTrackingRef} />
+        }
+      } else if (
+        pathname.startsWith('/officer/ai-supervisor') ||
+        pathname.startsWith('/officer/team')
+      ) {
+        officerNode = (
+          <SupervisorRouteGuard>
+            {pathname.startsWith('/officer/team') ? (
+              <OfficerWorkloadDashboard activeNavPath="/officer/team" />
+            ) : (
+              <SupervisorOrchestrationPage />
+            )}
+          </SupervisorRouteGuard>
+        )
+      } else if (pathname.startsWith('/officer/ai')) {
+        officerNode = <OfficerAiCapabilitiesPage />
+      } else if (pathname.startsWith('/officer/escalations')) {
+        officerNode = (
+          <OfficerEscalationsReviewPage
+            initialTab={mapOfficerReviewTab(officerTab ?? officerView)}
+          />
+        )
+      } else if (pathname.startsWith('/officer/corrections')) {
+        officerNode = <OfficerEscalationsReviewPage key="corrections" initialTab="corrections" />
+      } else if (pathname.startsWith('/officer/insights')) {
+        if (officerView === 'workload') {
+          officerNode = <OfficerWorkloadDashboard activeNavPath="/officer/insights" />
+        } else {
+          officerNode = (
+            <OfficerAnalyticsHubPage
+              key={`insights-${officerView || officerTab || 'overview'}`}
+              initialTab={mapOfficerAnalyticsTab(officerTab ?? officerView)}
+            />
+          )
+        }
+      } else if (pathname.startsWith('/officer/analytics')) {
+        officerNode = (
+          <OfficerAnalyticsHubPage
+            key="analytics"
+            initialTab={mapOfficerAnalyticsTab(officerTab)}
+          />
+        )
+      } else if (pathname.startsWith('/officer/map')) {
+        officerNode = <OfficerAnalyticsHubPage key="map" initialTab="map" />
+      } else if (pathname.startsWith('/officer/profile')) {
+        officerNode = <OfficerProfileSettingsPage mode="profile" />
+      } else if (pathname.startsWith('/officer/settings')) {
+        officerNode = (
+          <OfficerProfileSettingsPage
+            mode={searchParams.get('section') === 'profile' ? 'profile' : 'settings'}
+          />
+        )
+      } else if (pathname.startsWith('/officer/trends')) {
+        officerNode = <OfficerAnalyticsHubPage key="trends" initialTab="trends" />
+      } else if (pathname.startsWith('/officer/scorecards')) {
+        officerNode = <OfficerAnalyticsHubPage key="scorecards" initialTab="scorecards" />
+      } else if (pathname.startsWith('/officer/pivot')) {
+        officerNode = <OfficerAnalyticsHubPage key="pivot" initialTab="pivot" />
+      } else if (pathname.startsWith('/officer/performance')) {
+        officerNode = <OfficerAnalyticsHubPage key="performance" initialTab="performance" />
+      } else if (pathname.startsWith('/officer/audit')) {
+        officerNode = <AuditComparisonPanel />
+      } else if (pathname.startsWith('/officer/calendar')) {
+        officerNode = <OfficerWorkloadCalendar />
+      } else if (pathname.startsWith('/officer/workload')) {
+        officerNode = <OfficerWorkloadDashboard activeNavPath="/officer/insights" />
+      } else if (pathname.startsWith('/officer/priority') || pathname.startsWith('/officer/sla')) {
+        officerNode = <OfficerPriorityQueuePage />
+      } else if (
+        pathname === '/officer' &&
+        ['reviews', 'escalations', 'disputes', 'approvals', 'triage'].includes(officerView)
+      ) {
+        officerNode = (
+          <OfficerEscalationsReviewPage initialTab={mapOfficerReviewTab(officerView)} />
+        )
+      }
+
+      return <OfficerRouteGuard>{officerNode}</OfficerRouteGuard>
+    }
+
+    const legacyCitizenView = (searchParams.get('view') ?? '').trim().toLowerCase()
+    const hasLegacyCitizenIntent =
+      (pathname === '/' || pathname === '') &&
+      (CITIZEN_LEGACY_VIEW_KEYS.has(legacyCitizenView) ||
+        Boolean(searchParams.get('trackingRef') || searchParams.get('ref')))
+
+    if (pathname.startsWith('/portal') || hasLegacyCitizenIntent) {
       return <CitizenPortal />
     }
 
@@ -439,22 +579,24 @@ export function App() {
   return (
     <AccessibilityProvider>
       <ThemeProvider defaultSurface={portalSurface}>
-        <AppErrorBoundary>
-          <Suspense fallback={<RouteLoadingFallback />}>{renderPage()}</Suspense>
-          {showCitizenCompanion && (
-            <Suspense fallback={null}>
-              <CitizenSupportCompanion
-                onNavigateRoute={navigateSpa}
-                onStartTour={(tourId, lang) => {
-                  void startApprovedTour(tourId, lang, {
-                    isAuthenticated: true,
-                    onNavigate: navigateSpa,
-                  })
-                }}
-              />
-            </Suspense>
-          )}
-        </AppErrorBoundary>
+        <LocaleProvider>
+          <AppErrorBoundary>
+            <Suspense fallback={<RouteLoadingFallback />}>{renderPage()}</Suspense>
+            {showCitizenCompanion && (
+              <Suspense fallback={null}>
+                <CitizenSupportCompanion
+                  onNavigateRoute={navigateSpa}
+                  onStartTour={(tourId, lang) => {
+                    void startApprovedTour(tourId, lang, {
+                      isAuthenticated,
+                      onNavigate: navigateSpa,
+                    })
+                  }}
+                />
+              </Suspense>
+            )}
+          </AppErrorBoundary>
+        </LocaleProvider>
       </ThemeProvider>
     </AccessibilityProvider>
   )

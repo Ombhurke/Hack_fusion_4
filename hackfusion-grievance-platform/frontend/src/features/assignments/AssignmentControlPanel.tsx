@@ -35,7 +35,7 @@ export const AssignmentControlPanel: React.FC<AssignmentControlPanelProps> = ({
       .then((res) => {
         if (cancelled) return
         setDirectory(res)
-        setSelectedOfficerId((prev) => prev || currentAssigneeId || res.staff[0]?.user_id || '')
+        setSelectedOfficerId((prev) => prev || currentAssigneeId || res.staff?.[0]?.user_id || '')
         setErrorMsg(null)
       })
       .catch((err) => {

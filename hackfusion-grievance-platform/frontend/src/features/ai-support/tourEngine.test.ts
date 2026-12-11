@@ -47,7 +47,7 @@ describe('A08 Interactive UI Guide & Tour Engine', () => {
       onNavigate: navSpy,
     })
     expect(started).toBe(true)
-    expect(navSpy).toHaveBeenCalledWith('/portal?view=my_grievances')
+    expect(navSpy).toHaveBeenCalledWith('/portal/grievances')
     expect(window.sessionStorage.getItem('loksuno_active_tour_v1')).toContain('download_receipt')
   })
 })

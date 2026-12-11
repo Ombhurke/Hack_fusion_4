@@ -458,6 +458,20 @@ export async function getCurrentAccessToken(): Promise<string | null> {
   }
 }
 
+export async function getCurrentCitizenSession(): Promise<CitizenAuthSession | null> {
+  const auth = resolveAuthClient()
+  if (!auth) return null
+  try {
+    const { data, error } = await auth.getSession()
+    if (error || !data.session) {
+      return null
+    }
+    return sessionToCitizenAuth(data.session, true)
+  } catch {
+    return null
+  }
+}
+
 export async function signInWithEmailPassword(
   email: string,
   password: string,

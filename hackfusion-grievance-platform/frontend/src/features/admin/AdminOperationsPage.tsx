@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react'
+import { InlineNotice } from '../../components/ui'
 import { WorkspaceShell } from '../../components/WorkspaceShell'
 import { verifyAdminMe } from '../../services/adminApi'
 import { signOutCitizenSession } from '../../services/authService'
@@ -27,11 +28,22 @@ const OPS_TABS: Array<[AdminOpsTab, string]> = [
   ['open311_i1', 'Open311 GeoReport Adapter'],
 ]
 
-export const AdminOperationsPage: React.FC = () => {
+export interface AdminOperationsPageProps {
+  initialTab?: AdminOpsTab
+  activeNavPath?: string
+}
+
+export const AdminOperationsPage: React.FC<AdminOperationsPageProps> = ({
+  initialTab = 'ops_control',
+  activeNavPath = '/admin/operations',
+}) => {
   const [adminEmail, setAdminEmail] = useState<string | null>(null)
   const [authChecking, setAuthChecking] = useState(true)
   const [accessDenied, setAccessDenied] = useState<string | null>(null)
-  const [activeTab, setActiveTab] = useState<AdminOpsTab>('ops_control')
+  const [authServiceError, setAuthServiceError] = useState<string | null>(null)
+  const [retryNonce, setRetryNonce] = useState(0)
+  const [activeTab, setActiveTab] = useState<AdminOpsTab>(initialTab)
+  const [caseRedirectNotice, setCaseRedirectNotice] = useState<string | null>(null)
 
   const [matrix, setMatrix] = useState<RolePermissionMatrixResponse | null>(null)
   const [retention, setRetention] = useState<RetentionPoliciesListResponse | null>(null)
@@ -47,17 +59,21 @@ export const AdminOperationsPage: React.FC = () => {
       })
       .catch((err) => {
         if (!active) return
-        setAccessDenied(
-          err instanceof LokSunoApiError
-            ? err.message
-            : 'Administrator privileges are required to view system compliance and operations.',
-        )
+        if (err instanceof LokSunoApiError && (err.status === 401 || err.status === 403)) {
+          setAccessDenied(err.message)
+        } else {
+          setAuthServiceError(
+            err instanceof Error
+              ? err.message
+              : 'Unable to verify administrator session right now.',
+          )
+        }
         setAuthChecking(false)
       })
     return () => {
       active = false
     }
-  }, [])
+  }, [retryNonce])
 
   useEffect(() => {
     if (authChecking || accessDenied) return
@@ -93,6 +109,33 @@ export const AdminOperationsPage: React.FC = () => {
     )
   }
 
+  if (authServiceError) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-[var(--ls-canvas)] p-6">
+        <div role="alert" className="w-full max-w-md space-y-4 rounded-lg border border-amber-300 bg-[var(--ls-surface)] p-6 text-center">
+          <h1 className="ls-serif text-xl font-bold text-[var(--ls-ink)]">
+            Unable to Verify Administrator Session
+          </h1>
+          <p className="text-sm text-[var(--ls-muted)]">{authServiceError}</p>
+          <div className="flex justify-center gap-3">
+            <button
+              type="button"
+              onClick={() => {
+                setAuthChecking(true)
+                setAccessDenied(null)
+                setAuthServiceError(null)
+                setRetryNonce((prev) => prev + 1)
+              }}
+              className="rounded-md bg-[var(--ls-brand-800)] px-4 py-2 text-sm font-medium text-white"
+            >
+              Retry
+            </button>
+          </div>
+        </div>
+      </div>
+    )
+  }
+
   if (accessDenied) {
     return (
       <div className="flex min-h-screen items-center justify-center bg-[var(--ls-canvas)] p-6">
@@ -116,14 +159,22 @@ export const AdminOperationsPage: React.FC = () => {
       breadcrumb="LOKSUNO / ADMINISTRATOR / COMPLIANCE & OPS"
       title="Compliance & System Operations"
       subtitle="Platform-level RBAC matrix, data retention schedules, notification outbox, job queue controls, and Open311 interoperability."
-      navItems={getAdminNavItems('/admin/operations')}
+      navItems={getAdminNavItems(activeNavPath)}
       userLabel={adminEmail}
-      showLanguageAndA11y={false}
+      showLanguageAndA11y={true}
       onSignOut={() => void handleSignOut()}
       signOutLabel="Sign Out"
       helpHref="/help"
     >
       <div className="space-y-5">
+        {caseRedirectNotice ? (
+          <InlineNotice
+            tone="warning"
+            title="Departmental assignment required for case workspace"
+            description={caseRedirectNotice}
+            onDismiss={() => setCaseRedirectNotice(null)}
+          />
+        ) : null}
         <div
           className="flex flex-wrap gap-2 border-b border-[var(--ls-border)] pb-3"
           role="tablist"
@@ -150,7 +201,11 @@ export const AdminOperationsPage: React.FC = () => {
         {activeTab === 'ops_control' && (
           <OperationsControlPanel
             scope="platform_admin"
-            onOpenGrievance={(ref) => navigateSpa(`/officer?trackingRef=${encodeURIComponent(ref)}`)}
+            onOpenGrievance={(ref) =>
+              setCaseRedirectNotice(
+                `Operational reference ${ref}: Grievance case detail is restricted to assigned municipal officers and supervisors.`,
+              )
+            }
           />
         )}
         {activeTab === 'access_p6' && <AccessHierarchyMatrix matrix={matrix} />}
