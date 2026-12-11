@@ -469,6 +469,15 @@
     "updatedOn": "Updated {date}",
     "openDetails": "Open details",
     "resultsCount": "Showing {count} grievances.",
+    "viewList": "List",
+    "viewMap": "Map",
+    "searchPlaceholder": "Search tracking ID, title, or locality...",
+    "sortLabel": "Sort",
+    "sortLatest": "Newest first",
+    "sortOldest": "Oldest first",
+    "sortRef": "Tracking reference",
+    "resolutionReviewNeeded": "Action needed: review resolution",
+    "showingRange": "Showing {start}–{end} of {total}",
     "radiusSearch": {
       "toggleOpen": "Search nearby on map",
       "toggleClose": "Hide radius search",
@@ -553,7 +562,15 @@
     "citizenSubmittedNote": "Grievance submitted via LokSuno citizen portal.",
     "downloadReceipt": "Download PDF Receipt",
     "downloadingReceipt": "Preparing receipt...",
-    "downloadReceiptError": "Could not download the PDF receipt. Please try again."
+    "downloadReceiptError": "Could not download the PDF receipt. Please try again.",
+    "registeredHeading": "Grievance registered",
+    "copyReference": "Copy reference",
+    "copiedReference": "Copied",
+    "askSahayak": "Ask Sahayak about this grievance",
+    "progressHeading": "Progress timeline",
+    "caseInfoHeading": "Case details",
+    "backToHome": "Back to home",
+    "trackGrievance": "Track grievance"
   },
   "communication": {
     "heading": "Citizen–Department communication",

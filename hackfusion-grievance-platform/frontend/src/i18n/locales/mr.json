@@ -469,6 +469,15 @@
     "updatedOn": "अद्ययावत: {date}",
     "openDetails": "तपशील उघडा",
     "resultsCount": "{count} तक्रारी दाखवल्या जात आहेत.",
+    "viewList": "यादी",
+    "viewMap": "नकाशा",
+    "searchPlaceholder": "ट्रॅकिंग आयडी, शीर्षक किंवा परिसराने शोधा...",
+    "sortLabel": "क्रमवारी",
+    "sortLatest": "नवीनतम प्रथम",
+    "sortOldest": "जुने प्रथम",
+    "sortRef": "ट्रॅकिंग संदर्भ",
+    "resolutionReviewNeeded": "कृती आवश्यक: निवारणाचे पुनरावलोकन करा",
+    "showingRange": "{total} पैकी {start}–{end} दाखवत आहे",
     "radiusSearch": {
       "toggleOpen": "नकाशावर परिघात शोधा",
       "toggleClose": "परिघ शोध लपवा",
@@ -553,7 +562,15 @@
     "citizenSubmittedNote": "LokSuno नागरिक पोर्टलद्वारे तक्रार नोंदवली.",
     "downloadReceipt": "PDF पावती डाउनलोड करा",
     "downloadingReceipt": "पावती तयार होत आहे...",
-    "downloadReceiptError": "PDF पावती डाउनलोड होऊ शकली नाही. कृपया पुन्हा प्रयत्न करा."
+    "downloadReceiptError": "PDF पावती डाउनलोड होऊ शकली नाही. कृपया पुन्हा प्रयत्न करा.",
+    "registeredHeading": "तक्रार नोंदवली गेली",
+    "copyReference": "संदर्भ कॉपी करा",
+    "copiedReference": "कॉपी केले",
+    "askSahayak": "या तक्रारीबद्दल सहायकला विचारा",
+    "progressHeading": "प्रगती कालक्रम",
+    "caseInfoHeading": "प्रकरणाचा तपशील",
+    "backToHome": "मुख्यपृष्ठावर परत जा",
+    "trackGrievance": "तक्रार ट्रॅक करा"
   },
   "communication": {
     "heading": "नागरिक–विभाग संवाद",

@@ -32,20 +32,32 @@ const CitizenMapContent: React.FC = () => {
       activeRoute="citizen_map"
       onSignOut={() => void signOutCitizenSession().finally(() => window.location.assign('/login'))}
     >
-      <div className="space-y-4">
-        <div className="border-b border-[var(--ls-divider)] pb-4">
-          <h1 className="text-xl font-semibold tracking-tight text-[var(--ls-ink)] sm:text-2xl">
-            {t('citizenMap.title')}
-          </h1>
-          <p className="mt-1 text-sm text-[var(--ls-muted)]">
-            {'Explore your own GPS-confirmed grievances and verified spatial layers. Coordinates from other citizens and sensitive cases are never exposed.'}
-          </p>
-        </div>
-        <div className="rounded-lg border border-[var(--ls-border)] bg-[var(--ls-surface)] p-4 text-xs text-[var(--ls-muted)]">
-          <p className="font-semibold text-[var(--ls-ink)]">{'Map Data & Privacy Notice'}</p>
-          <p className="mt-1">
-            {'Jurisdiction boundary polygons are shown only when verified geometries exist in the database (unavailable boundaries are never fabricated).'}
-          </p>
+      <div className="space-y-5">
+        <div className="flex flex-wrap items-center justify-between gap-4 border-b border-[var(--ls-divider)] pb-4">
+          <div>
+            <h1 className="ls-serif text-2xl font-bold tracking-tight text-[var(--ls-ink)] sm:text-[30px]">
+              {t('myGrievances.title')}
+            </h1>
+            <p className="mt-1 text-sm text-[var(--ls-muted)]">
+              {'Explore your own GPS-confirmed grievances and verified spatial layers. Sensitive cases and other citizens’ locations remain hidden.'}
+            </p>
+          </div>
+          <div className="inline-flex rounded-lg border border-[var(--ls-border)] bg-[var(--ls-surface-paper)] p-0.5 text-xs">
+            <button
+              type="button"
+              onClick={() => navigateSpa('/portal/grievances')}
+              className="rounded-md px-3 py-1.5 font-medium text-[var(--ls-muted)] hover:text-[var(--ls-ink)]"
+            >
+              {t('myGrievances.viewList')}
+            </button>
+            <button
+              type="button"
+              aria-current="page"
+              className="rounded-md bg-white px-3 py-1.5 font-semibold text-[var(--ls-ink)] shadow-2xs"
+            >
+              {t('myGrievances.viewMap')}
+            </button>
+          </div>
         </div>
         <RadiusSearchPanel
           categories={categories}

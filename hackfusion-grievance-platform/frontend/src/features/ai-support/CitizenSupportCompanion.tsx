@@ -282,6 +282,19 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
     }
   }, [resolveActiveAuthToken])
 
+  useEffect(() => {
+    if (typeof window === 'undefined') return
+    const handleOpenEvent = (event: Event) => {
+      const detail = (event as CustomEvent<{ prompt?: string }>).detail
+      setIsOpen(true)
+      if (detail?.prompt) {
+        setInput(detail.prompt)
+      }
+    }
+    window.addEventListener('loksuno:open-sahayak', handleOpenEvent)
+    return () => window.removeEventListener('loksuno:open-sahayak', handleOpenEvent)
+  }, [])
+
   const ensureSession = async (
     forceNew = false,
   ): Promise<{ sid: string; tok: string | null; jwt: string | null }> => {

@@ -40,7 +40,6 @@ import type {
   LanguageCode,
   PortalRoute,
 } from '../../types/citizen'
-import { RadiusSearchPanel } from '../location/RadiusSearchPanel'
 import { OPEN_NEW_GRIEVANCE_EVENT } from '../ai-support/grievanceDraftBridge'
 import { CitizenSupportCompanion } from '../ai-support/CitizenSupportCompanion'
 import { navigateSpa } from '../ai-support/tourEngine'
@@ -563,7 +562,7 @@ const CitizenPortalContent: React.FC<PortalBridgeCallbacks> = ({
     const timer = window.setTimeout(() => {
       if (route === 'dashboard') {
         void loadGrievances('all')
-      } else if (route === 'my_grievances') {
+      } else if (route === 'my_grievances' || route === 'citizen_map') {
         void loadGrievances(grievanceFilter)
       } else if (
         route === 'grievance_detail' &&
@@ -574,8 +573,12 @@ const CitizenPortalContent: React.FC<PortalBridgeCallbacks> = ({
         detail?.id !== selectedRef
       ) {
         void loadDetail(selectedRef)
-      } else if (
-        (route === 'new_grievance' || route === 'profile') &&
+      }
+      if (
+        (route === 'new_grievance' ||
+          route === 'profile' ||
+          route === 'my_grievances' ||
+          route === 'citizen_map') &&
         (categories.length === 0 || jurisdictions.length === 0)
       ) {
         void loadCatalogs()
@@ -842,9 +845,11 @@ const CitizenPortalContent: React.FC<PortalBridgeCallbacks> = ({
             data={grievanceList}
             categories={categories}
             activeFilter={grievanceFilter}
+            viewMode="list"
             isLoading={listLoading}
             errorMessage={listError}
             onChangeFilter={(filter) => setGrievanceFilter(filter)}
+            onChangeViewMode={(mode) => navigateTo(mode === 'map' ? 'citizen_map' : 'my_grievances')}
             onRetry={() => void loadGrievances(grievanceFilter)}
             onOpenDetail={(refOrId) => handleOpenDetail(refOrId, false)}
             onRaiseNew={() => {
@@ -867,6 +872,21 @@ const CitizenPortalContent: React.FC<PortalBridgeCallbacks> = ({
               setJustSubmittedRef(null)
               navigateTo('my_grievances')
             }}
+            onBackHome={() => {
+              setJustSubmittedRef(null)
+              navigateTo('dashboard')
+            }}
+            onAskSahayak={(trackingRef) => {
+              if (typeof window !== 'undefined') {
+                window.dispatchEvent(
+                  new CustomEvent('loksuno:open-sahayak', {
+                    detail: {
+                      prompt: `Explain the current status and next steps for grievance ${trackingRef}`,
+                    },
+                  }),
+                )
+              }
+            }}
             onRetry={() => {
               if (selectedRef) void loadDetail(selectedRef)
             }}
@@ -887,30 +907,23 @@ const CitizenPortalContent: React.FC<PortalBridgeCallbacks> = ({
         )
       case 'citizen_map':
         return (
-          <div className="space-y-4">
-            <div className="rounded-xl border border-[var(--ls-border)] bg-white/95 px-5 py-4 shadow-xs backdrop-blur-sm">
-              <p className="text-[11px] font-bold uppercase tracking-wider text-[var(--ls-brand-800)]">
-                LOKSUNO / CITIZEN
-              </p>
-              <h1 className="ls-serif mt-0.5 text-2xl font-bold tracking-tight text-[var(--ls-ink)] sm:text-[30px]">
-                {t('citizenMap.title')}
-              </h1>
-              <p className="mt-1 text-sm text-[var(--ls-muted)]">
-                Explore your own GPS-confirmed grievances and verified spatial layers. Coordinates from other citizens and sensitive cases are never exposed.
-              </p>
-            </div>
-            <div className="rounded-lg border border-[var(--ls-border)] bg-[var(--ls-surface)] p-4 text-xs text-[var(--ls-muted)]">
-              <p className="font-semibold text-[var(--ls-ink)]">Map Data &amp; Privacy Notice</p>
-              <p className="mt-1">
-                Jurisdiction boundary polygons are shown only when verified geometries exist in the
-                database (unavailable boundaries are never fabricated).
-              </p>
-            </div>
-            <RadiusSearchPanel
-              categories={categories}
-              onOpenDetail={(refOrId) => handleOpenDetail(refOrId, false)}
-            />
-          </div>
+          <MyGrievancesScreen
+            data={grievanceList}
+            categories={categories}
+            activeFilter={grievanceFilter}
+            viewMode="map"
+            isLoading={listLoading}
+            errorMessage={listError}
+            onChangeFilter={(filter) => setGrievanceFilter(filter)}
+            onChangeViewMode={(mode) => navigateTo(mode === 'map' ? 'citizen_map' : 'my_grievances')}
+            onRetry={() => void loadGrievances(grievanceFilter)}
+            onOpenDetail={(refOrId) => handleOpenDetail(refOrId, false)}
+            onRaiseNew={() => {
+              setJustSubmittedRef(null)
+              setAutoResumeDraft(false)
+              navigateTo('new_grievance')
+            }}
+          />
         )
       case 'profile':
         return (

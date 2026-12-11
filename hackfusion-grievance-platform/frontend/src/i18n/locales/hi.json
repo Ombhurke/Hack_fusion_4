@@ -469,6 +469,15 @@
     "updatedOn": "अद्यतन {date}",
     "openDetails": "विवरण खोलें",
     "resultsCount": "{count} शिकायतें दिखाई जा रही हैं।",
+    "viewList": "सूची",
+    "viewMap": "मानचित्र",
+    "searchPlaceholder": "ट्रैकिंग आईडी, शीर्षक या क्षेत्र से खोजें...",
+    "sortLabel": "क्रम",
+    "sortLatest": "नवीनतम पहले",
+    "sortOldest": "सबसे पुराना पहले",
+    "sortRef": "ट्रैकिंग संदर्भ",
+    "resolutionReviewNeeded": "कार्रवाई आवश्यक: समाधान की समीक्षा करें",
+    "showingRange": "{total} में से {start}–{end} दिखाए जा रहे हैं",
     "radiusSearch": {
       "toggleOpen": "मानचित्र पर दायरे में खोजें",
       "toggleClose": "दायरा खोज बंद करें",
@@ -553,7 +562,15 @@
     "citizenSubmittedNote": "LokSuno नागरिक पोर्टल के माध्यम से शिकायत दर्ज की गई।",
     "downloadReceipt": "PDF रसीद डाउनलोड करें",
     "downloadingReceipt": "रसीद तैयार की जा रही है...",
-    "downloadReceiptError": "PDF रसीद डाउनलोड नहीं हो सकी। कृपया पुनः प्रयास करें।"
+    "downloadReceiptError": "PDF रसीद डाउनलोड नहीं हो सकी। कृपया पुनः प्रयास करें।",
+    "registeredHeading": "शिकायत दर्ज हो गई",
+    "copyReference": "संदर्भ कॉपी करें",
+    "copiedReference": "कॉपी हो गया",
+    "askSahayak": "इस शिकायत के बारे में सहायक से पूछें",
+    "progressHeading": "प्रगति समयरेखा",
+    "caseInfoHeading": "मामले का विवरण",
+    "backToHome": "होम पर वापस जाएँ",
+    "trackGrievance": "शिकायत ट्रैक करें"
   },
   "communication": {
     "heading": "नागरिक–विभाग संवाद",
