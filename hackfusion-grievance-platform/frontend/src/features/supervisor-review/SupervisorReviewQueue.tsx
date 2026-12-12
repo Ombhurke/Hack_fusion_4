@@ -1,6 +1,26 @@
 import React, { useEffect, useId, useState } from 'react'
+import { LifecycleEvidenceGallery } from '../../components/LifecycleEvidenceGallery'
 import { useLocale } from '../../i18n/localeContextState'
 import { LokSunoApiError } from '../../services/loksunoApi'
+import type {
+  GrievanceAttachmentItem,
+  OfficerResolutionContextResponse,
+} from '../../types/citizen'
+import { featureAuthFetch } from '../sharedAuthFetch'
+import {
+  fetchOfficerResolutionContext,
+  requestStaffComplaintAttachmentSignedUrl,
+  requestStaffLifecycleSignedUrl,
+} from '../status-transitions/api'
+
+interface SupervisorReviewCaseDetail {
+  title: string
+  description: string
+  category_name?: string | null
+  department_name?: string | null
+  taluka_name?: string | null
+  version?: number
+}
 import { fetchSupervisorReviewQueue, submitSupervisorDecision } from './api'
 import type {
   ReviewQueueFilterMode,
@@ -16,6 +36,11 @@ export const SupervisorReviewQueue: React.FC = () => {
   const [items, setItems] = useState<SupervisorReviewQueueItem[]>([])
   const [selectedRef, setSelectedRef] = useState<string | null>(null)
   const [selectedVersion, setSelectedVersion] = useState<number | undefined>(undefined)
+  const [reviewDetail, setReviewDetail] = useState<SupervisorReviewCaseDetail | null>(null)
+  const [complaintAtts, setComplaintAtts] = useState<GrievanceAttachmentItem[]>([])
+  const [resolutionCtx, setResolutionCtx] = useState<OfficerResolutionContextResponse | null>(null)
+  const [contextLoading, setContextLoading] = useState(false)
+  const [complaintPreviewMap, setComplaintPreviewMap] = useState<Record<string, string>>({})
   const [decisionNote, setDecisionNote] = useState('')
   const [loading, setLoading] = useState(true)
   const [submitting, setSubmitting] = useState(false)
@@ -46,6 +71,45 @@ export const SupervisorReviewQueue: React.FC = () => {
     }
   }, [filterMode, t])
 
+  async function loadReviewCaseContext(ref: string) {
+    setContextLoading(true)
+    setComplaintPreviewMap({})
+    const [detailRes, attsRes, resCtxRes] = await Promise.allSettled([
+      featureAuthFetch(`/officer/grievances/${encodeURIComponent(ref)}`).then(async (r) =>
+        r.ok ? ((await r.json()) as SupervisorReviewCaseDetail) : null,
+      ),
+      featureAuthFetch(`/officer/grievances/${encodeURIComponent(ref)}/attachments`).then(
+        async (r) => (r.ok ? ((await r.json()) as GrievanceAttachmentItem[]) : []),
+      ),
+      fetchOfficerResolutionContext(ref),
+    ])
+    setReviewDetail(detailRes.status === 'fulfilled' ? detailRes.value : null)
+    setComplaintAtts(attsRes.status === 'fulfilled' && Array.isArray(attsRes.value) ? attsRes.value : [])
+    setResolutionCtx(resCtxRes.status === 'fulfilled' ? resCtxRes.value : null)
+    if (detailRes.status === 'fulfilled' && typeof detailRes.value?.version === 'number') {
+      setSelectedVersion(detailRes.value.version)
+    }
+    setContextLoading(false)
+  }
+
+  async function handleInspectComplaintAttachment(attachmentId: string) {
+    if (!selectedRef) return
+    if (complaintPreviewMap[attachmentId]) {
+      setComplaintPreviewMap((prev) => {
+        const next = { ...prev }
+        delete next[attachmentId]
+        return next
+      })
+      return
+    }
+    try {
+      const signed = await requestStaffComplaintAttachmentSignedUrl(selectedRef, attachmentId)
+      setComplaintPreviewMap((prev) => ({ ...prev, [attachmentId]: signed.signed_url }))
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Unable to preview complaint attachment.')
+    }
+  }
+
   async function handleDecision(decision: SupervisorDecisionKind) {
     if (!selectedRef || decisionNote.trim().length < 5) {
       setErrorMsg(t('supervisorReview.noteRequiredError'))
@@ -67,15 +131,37 @@ export const SupervisorReviewQueue: React.FC = () => {
         }),
       )
       setSelectedRef(null)
+      setReviewDetail(null)
+      setResolutionCtx(null)
+      setComplaintAtts([])
       setDecisionNote('')
       const refreshed = await fetchSupervisorReviewQueue(filterMode)
       setItems(refreshed.items)
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : t('supervisorReview.decisionError'))
+      const code =
+        err && typeof err === 'object' && 'status' in err ? Number((err as { status: unknown }).status) : 0
+      if (code === 409 && selectedRef) {
+        await loadReviewCaseContext(selectedRef)
+        setErrorMsg(
+          'Case state changed concurrently (409). Latest grievance details and evidence reloaded — please review and reconfirm decision.',
+        )
+      } else {
+        setErrorMsg(err instanceof Error ? err.message : t('supervisorReview.decisionError'))
+      }
     } finally {
       setSubmitting(false)
     }
   }
+
+  const latestSubmittedAttempt =
+    (resolutionCtx?.attempts ?? []).find(
+      (a) => a.review_outcome === 'SUBMITTED' || a.review_outcome === 'APPROVED',
+    ) ??
+    resolutionCtx?.attempts?.[0] ??
+    null
+  const priorAttempts = (resolutionCtx?.attempts ?? []).filter(
+    (a) => a.id !== latestSubmittedAttempt?.id,
+  )
 
   return (
     <section
@@ -84,7 +170,7 @@ export const SupervisorReviewQueue: React.FC = () => {
     >
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
-          <p className="text-xs font-semibold uppercase tracking-wide text-indigo-700">
+          <p className="text-xs font-semibold uppercase tracking-wide text-[var(--ls-brand-800)]">
             {t('supervisorReview.eyebrow')}
           </p>
           <h2 id="supervisor-review-heading" className="text-lg font-semibold text-[var(--ls-ink)]">
@@ -138,7 +224,7 @@ export const SupervisorReviewQueue: React.FC = () => {
                 className="flex flex-wrap items-center justify-between gap-3 rounded border border-[var(--ls-border)] p-3"
               >
                 <div>
-                  <p className="text-xs font-semibold text-indigo-700">{item.tracking_ref}</p>
+                  <p className="text-xs font-semibold text-[var(--ls-brand-800)]">{item.tracking_ref}</p>
                   <p className="font-semibold text-[var(--ls-ink)]">{item.title}</p>
                   <p className="text-xs text-[var(--ls-muted)]">
                     {item.status_label} • {formatDateTime(item.updated_at)}
@@ -149,8 +235,10 @@ export const SupervisorReviewQueue: React.FC = () => {
                   onClick={() => {
                     setSelectedRef(item.tracking_ref)
                     setSelectedVersion(item.version)
+                    setErrorMsg(null)
+                    void loadReviewCaseContext(item.tracking_ref)
                   }}
-                  className="rounded-md bg-indigo-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-indigo-800"
+                  className="rounded-md bg-[var(--ls-brand-800)] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[var(--ls-brand-700)]"
                 >
                   {t('supervisorReview.reviewCaseAction')}
                 </button>
@@ -161,11 +249,129 @@ export const SupervisorReviewQueue: React.FC = () => {
       </div>
 
       {selectedRef ? (
-        <div className="mt-5 rounded border border-indigo-200 bg-indigo-50/40 p-4">
-          <h3 className="text-sm font-semibold text-[var(--ls-ink)]">
-            {t('supervisorReview.decisionPanelTitle', { ref: selectedRef })}
-          </h3>
-          <div className="mt-2">
+        <div className="mt-5 space-y-4 rounded border border-[var(--ls-border)] bg-[var(--ls-surface-paper)] p-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h3 className="text-sm font-semibold text-[var(--ls-ink)]">
+              {t('supervisorReview.decisionPanelTitle', { ref: selectedRef })}
+            </h3>
+            {selectedVersion ? (
+              <span className="text-xs text-[var(--ls-muted)]">Version v{selectedVersion}</span>
+            ) : null}
+          </div>
+
+          {contextLoading ? (
+            <p className="text-xs text-[var(--ls-muted)]">
+              Loading original grievance details and resolution evidence...
+            </p>
+          ) : null}
+
+          {reviewDetail ? (
+            <div className="space-y-2 rounded border border-[var(--ls-border)] bg-white p-3 text-xs">
+              <p className="font-semibold text-[var(--ls-ink)]">Original grievance summary</p>
+              <p translate="no" className="notranslate text-sm font-medium text-[var(--ls-ink)]">
+                {reviewDetail.title}
+              </p>
+              <p translate="no" className="notranslate whitespace-pre-wrap text-[var(--ls-ink)]">
+                {reviewDetail.description}
+              </p>
+              <p className="text-[11px] text-[var(--ls-muted)]">
+                {reviewDetail.category_name} · {reviewDetail.department_name || 'Department'} ·{' '}
+                {reviewDetail.taluka_name || 'Taluka'}
+              </p>
+              {complaintAtts.length > 0 ? (
+                <div className="space-y-1.5 border-t border-[var(--ls-border)] pt-2">
+                  <p className="font-medium text-[var(--ls-ink)]">
+                    Original complaint attachments ({complaintAtts.length})
+                  </p>
+                  <ul className="space-y-1.5">
+                    {complaintAtts.map((att) => (
+                      <li key={att.id} className="space-y-1.5 rounded bg-[var(--ls-surface-paper)] p-2">
+                        <div className="flex items-center justify-between gap-2">
+                          <span translate="no" className="notranslate truncate text-[var(--ls-ink)]">
+                            {att.original_filename} ({att.verified_mime_type})
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => void handleInspectComplaintAttachment(att.id)}
+                            className="rounded border border-[var(--ls-border)] bg-white px-2 py-0.5 text-[11px] font-medium text-[var(--ls-ink)]"
+                          >
+                            {complaintPreviewMap[att.id] ? 'Hide' : 'View'}
+                          </button>
+                        </div>
+                        {complaintPreviewMap[att.id] ? (
+                          <img
+                            src={complaintPreviewMap[att.id]}
+                            alt={att.original_filename}
+                            className="max-h-48 rounded border border-[var(--ls-border)] object-contain"
+                          />
+                        ) : null}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              ) : null}
+            </div>
+          ) : null}
+
+          {latestSubmittedAttempt ? (
+            <div className="space-y-2 rounded border border-[var(--ls-border)] bg-white p-3 text-xs">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="font-semibold text-[var(--ls-ink)]">
+                  Officer resolution attempt #{latestSubmittedAttempt.attempt_number} ·{' '}
+                  {latestSubmittedAttempt.review_outcome}
+                </p>
+                <span className="text-[11px] text-[var(--ls-muted)]">
+                  {formatDateTime(latestSubmittedAttempt.finalized_at || latestSubmittedAttempt.created_at)}
+                </span>
+              </div>
+              <p translate="no" className="notranslate whitespace-pre-wrap text-sm text-[var(--ls-ink)]">
+                {latestSubmittedAttempt.resolution_note || 'No officer explanation provided.'}
+              </p>
+              <LifecycleEvidenceGallery
+                title="Submitted resolution evidence"
+                items={latestSubmittedAttempt.evidence}
+                emptyText="No photos attached to this resolution attempt (text-only resolution)."
+                onRequestSignedUrl={(evId) => requestStaffLifecycleSignedUrl(selectedRef, evId)}
+              />
+            </div>
+          ) : null}
+
+          {priorAttempts.length > 0 ? (
+            <details className="rounded border border-[var(--ls-border)] bg-white p-3 text-xs">
+              <summary className="cursor-pointer font-semibold text-[var(--ls-ink)]">
+                Prior resolution attempts ({priorAttempts.length})
+              </summary>
+              <div className="mt-2 space-y-2">
+                {priorAttempts.map((att) => (
+                  <div key={att.id} className="space-y-1 rounded bg-[var(--ls-surface-paper)] p-2">
+                    <p className="font-semibold">
+                      Attempt #{att.attempt_number} · {att.review_outcome}
+                    </p>
+                    {att.resolution_note ? <p>{att.resolution_note}</p> : null}
+                    {att.review_note ? (
+                      <p className="text-[11px] text-[var(--ls-muted)]">Review: {att.review_note}</p>
+                    ) : null}
+                    <LifecycleEvidenceGallery
+                      items={att.evidence}
+                      onRequestSignedUrl={(evId) => requestStaffLifecycleSignedUrl(selectedRef, evId)}
+                    />
+                  </div>
+                ))}
+              </div>
+            </details>
+          ) : null}
+
+          {(resolutionCtx?.dispute_evidence?.length ?? 0) > 0 && resolutionCtx ? (
+            <div className="rounded border border-amber-200 bg-white p-3 text-xs">
+              <LifecycleEvidenceGallery
+                title="Citizen dispute counter-evidence"
+                items={resolutionCtx.dispute_evidence}
+                onRequestSignedUrl={(evId) => requestStaffLifecycleSignedUrl(selectedRef, evId)}
+              />
+            </div>
+          ) : null}
+
+          <div>
             <label htmlFor={noteInputId} className="block text-sm font-medium text-[var(--ls-ink)]">
               {t('supervisorReview.decisionNoteLabel')} *
             </label>
@@ -178,7 +384,7 @@ export const SupervisorReviewQueue: React.FC = () => {
               className="mt-1 w-full rounded-md border border-[var(--ls-border)] bg-white px-3 py-2 text-sm text-[var(--ls-ink)]"
             />
           </div>
-          <div className="mt-3 flex flex-wrap gap-2">
+          <div className="flex flex-wrap gap-2">
             <button
               type="button"
               disabled={submitting}
@@ -199,7 +405,7 @@ export const SupervisorReviewQueue: React.FC = () => {
               type="button"
               disabled={submitting}
               onClick={() => void handleDecision('CLOSE_CASE')}
-              className="rounded-md bg-slate-800 px-3 py-1.5 text-xs font-semibold text-white hover:bg-[var(--ls-brand-800)] disabled:opacity-60"
+              className="rounded-md bg-slate-800 px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-900 disabled:opacity-60"
             >
               {t('supervisorReview.closeAction')}
             </button>

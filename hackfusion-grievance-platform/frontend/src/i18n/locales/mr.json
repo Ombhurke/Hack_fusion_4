@@ -856,7 +856,18 @@
       "ACCEPTED_REOPENED": "मान्य आणि पुन्हा उघडली",
       "REJECTED": "आक्षेप नाकारला"
     },
-    "o3PendingTag": "अधिकारी पुनरावलोकन प्रक्रियेच्या प्रतीक्षेत"
+    "o3PendingTag": "अधिकारी पुनरावलोकन प्रक्रियेच्या प्रतीक्षेत",
+    "outcomeRequiredError": "मूळ समस्या सुटली आहे की नाही हे कृपया स्पष्ट निवडा.",
+    "evidenceSectionLabel": "सहायक पुरावा (पर्यायी)",
+    "evidenceSectionHint": "कमाल 3 फायली जोडा (JPEG, PNG, WebP किंवा PDF, प्रत्येक कमाल 10 MB). पाठवल्यानंतर फायली लॉक केल्या जातील.",
+    "evidenceAttachAction": "पुरावा जोडा",
+    "officialResolutionHeading": "अधिकृत निवारण सारांश",
+    "attemptLabel": "प्रयत्न #{number}",
+    "submittedResolutionDate": "सादर केले {date}",
+    "noResolutionEvidence": "या निर्णयासोबत कोणतेही निवारण फोटो जोडलेले नाहीत (फक्त लेखी निवारण).",
+    "resolutionEvidenceHeading": "अधिकृत निवारण पुरावा",
+    "physicalVerifyNotice": "येथे दाखवलेला पुरावा संबंधित विभागाने तुमच्या पुनरावलोकनासाठी सादर केला आहे; लोकसुनो प्रत्यक्ष काम पूर्ण झाल्याचे आपोआप प्रमाणित करत नाही.",
+    "disputeCounterEvidenceHeading": "सादर केलेला आक्षेप पुरावा"
   },
   "offlineDraft": {
     "bannerAriaLabel": "जतन केलेला स्थानिक तक्रार मसुदा",

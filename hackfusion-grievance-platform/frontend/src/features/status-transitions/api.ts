@@ -1,5 +1,12 @@
 import { getCurrentAccessToken } from '../../services/authService'
-import { LokSunoApiError } from '../../services/loksunoApi'
+import { LokSunoApiError, uploadMultipartWithProgress } from '../../services/loksunoApi'
+import type {
+  EvidenceSignedUrlResponse,
+  LifecycleEvidenceItem,
+  LifecycleSignedUrlResponse,
+  OfficerResolutionContextResponse,
+  ResolutionAttemptSummary,
+} from '../../types/citizen'
 import type { AllowedTransitionsResponse, TransitionResponse } from './types'
 
 const API_BASE_URL = (
@@ -43,6 +50,8 @@ export function commitStatusTransition(
     reason_code?: string
     safe_note?: string
     expected_version?: number
+    resolution_attempt_id?: string
+    staged_evidence_ids?: string[]
   },
 ): Promise<TransitionResponse> {
   return requestJson<TransitionResponse>(
@@ -51,5 +60,75 @@ export function commitStatusTransition(
       method: 'POST',
       body: JSON.stringify(payload),
     },
+  )
+}
+
+export function fetchOfficerResolutionContext(
+  refOrId: string,
+): Promise<OfficerResolutionContextResponse> {
+  return requestJson<OfficerResolutionContextResponse>(
+    `/api/v1/officer/grievances/${encodeURIComponent(refOrId)}/resolution-context`,
+  )
+}
+
+export function ensurePendingResolutionAttempt(
+  refOrId: string,
+): Promise<ResolutionAttemptSummary> {
+  return requestJson<ResolutionAttemptSummary>(
+    `/api/v1/officer/grievances/${encodeURIComponent(refOrId)}/resolution-attempts`,
+    { method: 'POST' },
+  )
+}
+
+export function stageOfficerResolutionEvidence(
+  refOrId: string,
+  attemptId: string,
+  file: File,
+  onProgress?: (percent: number) => void,
+): Promise<LifecycleEvidenceItem> {
+  return uploadMultipartWithProgress<LifecycleEvidenceItem>(
+    `/api/v1/officer/grievances/${encodeURIComponent(refOrId)}/resolution-attempts/${encodeURIComponent(attemptId)}/evidence`,
+    file,
+    onProgress,
+  )
+}
+
+export function deleteStagedOfficerResolutionEvidence(
+  refOrId: string,
+  attemptId: string,
+  evidenceId: string,
+): Promise<void> {
+  return getCurrentAccessToken().then(async (token) => {
+    if (!token) throw new LokSunoApiError(401, 'Session expired')
+    const resp = await fetch(
+      `${API_BASE_URL}/api/v1/officer/grievances/${encodeURIComponent(refOrId)}/resolution-attempts/${encodeURIComponent(attemptId)}/evidence/${encodeURIComponent(evidenceId)}`,
+      {
+        method: 'DELETE',
+        headers: { Authorization: `Bearer ${token}` },
+      },
+    )
+    if (!resp.ok) {
+      throw new LokSunoApiError(resp.status, 'Unable to remove staged resolution evidence')
+    }
+  })
+}
+
+export function requestStaffLifecycleSignedUrl(
+  refOrId: string,
+  evidenceId: string,
+): Promise<LifecycleSignedUrlResponse> {
+  return requestJson<LifecycleSignedUrlResponse>(
+    `/api/v1/officer/grievances/${encodeURIComponent(refOrId)}/lifecycle-evidence/${encodeURIComponent(evidenceId)}/signed-url`,
+    { method: 'POST' },
+  )
+}
+
+export function requestStaffComplaintAttachmentSignedUrl(
+  refOrId: string,
+  attachmentId: string,
+): Promise<EvidenceSignedUrlResponse> {
+  return requestJson<EvidenceSignedUrlResponse>(
+    `/api/v1/officer/grievances/${encodeURIComponent(refOrId)}/attachments/${encodeURIComponent(attachmentId)}/signed-url`,
+    { method: 'POST' },
   )
 }

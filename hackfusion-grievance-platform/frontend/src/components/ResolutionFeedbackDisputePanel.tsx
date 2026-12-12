@@ -1,15 +1,25 @@
 import React, { useCallback, useEffect, useId, useRef, useState } from 'react'
 import { useLocale } from '../i18n/localeContextState'
 import {
+  deleteStagedCitizenDisputeEvidence,
   fetchResolutionFeedbackOverview,
   LokSunoApiError,
+  requestCitizenLifecycleSignedUrl,
+  stageCitizenDisputeEvidence,
   submitResolutionDispute,
   submitResolutionFeedback,
 } from '../services/loksunoApi'
 import type {
   DisputeReviewStatus,
+  LifecycleEvidenceItem,
   ResolutionFeedbackOverviewResponse,
 } from '../types/citizen'
+import {
+  LifecycleEvidenceGallery,
+  StagedUploadQueueList,
+  type StagedLifecycleUploadRow,
+} from './LifecycleEvidenceGallery'
+import { validateClientLifecycleFile } from '../utils/lifecycleEvidenceFiles'
 
 const MAX_FEEDBACK_LENGTH = 2000
 const MIN_DISPUTE_REASON_LENGTH = 3
@@ -19,6 +29,8 @@ const RATING_VALUES = [1, 2, 3, 4, 5] as const
 export interface ResolutionFeedbackDisputePanelProps {
   grievanceRefOrId: string
   initialOverview?: ResolutionFeedbackOverviewResponse | null
+  initialStagedDisputeEvidence?: LifecycleEvidenceItem[]
+  targetResolutionAttemptId?: string | null
   onOverviewChange?: (overview: ResolutionFeedbackOverviewResponse | null) => void
 }
 
@@ -38,6 +50,8 @@ function disputeStatusBadgeClasses(status: DisputeReviewStatus): string {
 export const ResolutionFeedbackDisputePanel: React.FC<ResolutionFeedbackDisputePanelProps> = ({
   grievanceRefOrId,
   initialOverview = null,
+  initialStagedDisputeEvidence = [],
+  targetResolutionAttemptId = null,
   onOverviewChange,
 }) => {
   const { t, formatDateTime } = useLocale()
@@ -50,7 +64,7 @@ export const ResolutionFeedbackDisputePanel: React.FC<ResolutionFeedbackDisputeP
   const [loadError, setLoadError] = useState<string | null>(null)
 
   const [rating, setRating] = useState<number>(0)
-  const [resolutionConfirmed, setResolutionConfirmed] = useState<boolean>(true)
+  const [resolutionConfirmed, setResolutionConfirmed] = useState<boolean | null>(null)
   const [comment, setComment] = useState<string>('')
   const [feedbackError, setFeedbackError] = useState<string | null>(null)
   const [feedbackSuccess, setFeedbackSuccess] = useState<string | null>(null)
@@ -59,9 +73,16 @@ export const ResolutionFeedbackDisputePanel: React.FC<ResolutionFeedbackDisputeP
   const [isDisputeOpen, setIsDisputeOpen] = useState<boolean>(false)
   const [disputeReason, setDisputeReason] = useState<string>('')
   const [supportingExplanation, setSupportingExplanation] = useState<string>('')
+  const [stagedDisputeOverride, setStagedDisputeOverride] = useState<LifecycleEvidenceItem[] | null>(
+    null,
+  )
+  const [disputeUploadQueue, setDisputeUploadQueue] = useState<StagedLifecycleUploadRow[]>([])
+  const [disputeUploadError, setDisputeUploadError] = useState<string | null>(null)
   const [disputeError, setDisputeError] = useState<string | null>(null)
   const [disputeSuccess, setDisputeSuccess] = useState<string | null>(null)
   const [isSubmittingDispute, setIsSubmittingDispute] = useState<boolean>(false)
+
+  const stagedDisputeEvidence = stagedDisputeOverride ?? initialStagedDisputeEvidence
 
   const onOverviewChangeRef = useRef(onOverviewChange)
   useEffect(() => {
@@ -113,6 +134,10 @@ export const ResolutionFeedbackDisputePanel: React.FC<ResolutionFeedbackDisputeP
       )
       return
     }
+    if (resolutionConfirmed === null) {
+      setFeedbackError(t('resolutionFeedback.outcomeRequiredError'))
+      return
+    }
 
     setFeedbackError(null)
     setFeedbackSuccess(null)
@@ -123,17 +148,15 @@ export const ResolutionFeedbackDisputePanel: React.FC<ResolutionFeedbackDisputeP
         resolution_confirmed: resolutionConfirmed,
         feedback_comment: trimmedComment,
       })
-      setOverview((prev) => {
-        const next = prev
-          ? {
-              ...prev,
-              eligible_for_feedback: false,
-              feedback: created,
-            }
-          : prev
-        onOverviewChange?.(next)
-        return next
-      })
+      const nextOverview = overview
+        ? {
+            ...overview,
+            eligible_for_feedback: false,
+            feedback: created,
+          }
+        : overview
+      setOverview(nextOverview)
+      onOverviewChange?.(nextOverview)
       setComment('')
       setFeedbackSuccess(t('resolutionFeedback.submittedSuccess'))
     } catch (err) {
@@ -147,8 +170,85 @@ export const ResolutionFeedbackDisputePanel: React.FC<ResolutionFeedbackDisputeP
     }
   }
 
+  const uploadDisputeFile = async (localId: string, file: File) => {
+    setDisputeUploadError(null)
+    try {
+      const staged = await stageCitizenDisputeEvidence(grievanceRefOrId, file, (progress) => {
+        setDisputeUploadQueue((prev) =>
+          prev.map((row) => (row.localId === localId ? { ...row, progress } : row)),
+        )
+      })
+      setDisputeUploadQueue((prev) =>
+        prev.map((row) =>
+          row.localId === localId ? { ...row, status: 'staged', progress: 100, stagedItem: staged } : row,
+        ),
+      )
+      setStagedDisputeOverride((prev) => {
+        const current = prev ?? initialStagedDisputeEvidence
+        return [...current.filter((p) => p.id !== staged.id), staged]
+      })
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : t('resolutionFeedback.disputeSubmitError')
+      setDisputeUploadQueue((prev) =>
+        prev.map((row) => (row.localId === localId ? { ...row, status: 'failed', error: msg } : row)),
+      )
+      setDisputeUploadError(msg)
+    }
+  }
+
+  const handleDisputeFilesSelected = (event: React.ChangeEvent<HTMLInputElement>) => {
+    const files = Array.from(event.target.files ?? [])
+    event.target.value = ''
+    if (files.length === 0) return
+
+    const activeCount =
+      stagedDisputeEvidence.length +
+      disputeUploadQueue.filter((row) => row.status === 'uploading').length
+    if (activeCount + files.length > 3) {
+      setDisputeUploadError(t('resolutionFeedback.evidenceSectionHint'))
+      return
+    }
+
+    for (const file of files) {
+      const err = validateClientLifecycleFile(file, { allowPdf: true, maxImageMb: 10 })
+      if (err) {
+        setDisputeUploadError(err)
+        continue
+      }
+      const localId = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
+      const previewUrl =
+        file.type.startsWith('image/') && typeof URL.createObjectURL === 'function'
+          ? URL.createObjectURL(file)
+          : null
+      setDisputeUploadQueue((prev) => [
+        ...prev,
+        { localId, file, previewUrl, progress: 5, status: 'uploading' },
+      ])
+      void uploadDisputeFile(localId, file)
+    }
+  }
+
+  const handleRemoveStagedDispute = async (evidenceId: string) => {
+    setDisputeUploadError(null)
+    try {
+      await deleteStagedCitizenDisputeEvidence(grievanceRefOrId, evidenceId)
+      setStagedDisputeOverride((prev) => {
+        const current = prev ?? initialStagedDisputeEvidence
+        return current.filter((item) => item.id !== evidenceId)
+      })
+      setDisputeUploadQueue((prev) => prev.filter((row) => row.stagedItem?.id !== evidenceId))
+    } catch (err) {
+      setDisputeUploadError(
+        err instanceof Error ? err.message : t('resolutionFeedback.disputeSubmitError'),
+      )
+    }
+  }
+
   const handleDisputeSubmit = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault()
+    if (disputeUploadQueue.some((row) => row.status === 'uploading')) {
+      return
+    }
     const trimmedReason = disputeReason.trim()
     if (trimmedReason.length < MIN_DISPUTE_REASON_LENGTH) {
       setDisputeError(
@@ -175,21 +275,26 @@ export const ResolutionFeedbackDisputePanel: React.FC<ResolutionFeedbackDisputeP
       const created = await submitResolutionDispute(grievanceRefOrId, {
         dispute_reason: trimmedReason,
         supporting_explanation: trimmedExplanation || null,
+        resolution_attempt_id: targetResolutionAttemptId || undefined,
+        evidence_ids:
+          stagedDisputeEvidence.length > 0
+            ? stagedDisputeEvidence.map((item) => item.id)
+            : undefined,
       })
-      setOverview((prev) => {
-        const next = prev
-          ? {
-              ...prev,
-              eligible_for_dispute: false,
-              has_active_dispute: true,
-              disputes: [created, ...prev.disputes],
-            }
-          : prev
-        onOverviewChange?.(next)
-        return next
-      })
+      const nextOverview = overview
+        ? {
+            ...overview,
+            eligible_for_dispute: false,
+            has_active_dispute: true,
+            disputes: [created, ...overview.disputes],
+          }
+        : overview
+      setOverview(nextOverview)
+      onOverviewChange?.(nextOverview)
       setDisputeReason('')
       setSupportingExplanation('')
+      setStagedDisputeOverride([])
+      setDisputeUploadQueue([])
       setIsDisputeOpen(false)
       setDisputeSuccess(t('resolutionFeedback.disputeSubmittedSuccess'))
     } catch (err) {
@@ -370,8 +475,11 @@ export const ResolutionFeedbackDisputePanel: React.FC<ResolutionFeedbackDisputeP
                 <input
                   type="radio"
                   name={`${baseId}-outcome`}
-                  checked={resolutionConfirmed}
-                  onChange={() => setResolutionConfirmed(true)}
+                  checked={resolutionConfirmed === true}
+                  onChange={() => {
+                    setResolutionConfirmed(true)
+                    if (feedbackError) setFeedbackError(null)
+                  }}
                   className="h-4 w-4 accent-[var(--ls-brand-800)]"
                 />
                 <span>{t('resolutionFeedback.outcomeResolved')}</span>
@@ -380,8 +488,11 @@ export const ResolutionFeedbackDisputePanel: React.FC<ResolutionFeedbackDisputeP
                 <input
                   type="radio"
                   name={`${baseId}-outcome`}
-                  checked={!resolutionConfirmed}
-                  onChange={() => setResolutionConfirmed(false)}
+                  checked={resolutionConfirmed === false}
+                  onChange={() => {
+                    setResolutionConfirmed(false)
+                    if (feedbackError) setFeedbackError(null)
+                  }}
                   className="h-4 w-4 accent-[var(--ls-brand-800)]"
                 />
                 <span>{t('resolutionFeedback.outcomeUnresolved')}</span>
@@ -495,6 +606,61 @@ export const ResolutionFeedbackDisputePanel: React.FC<ResolutionFeedbackDisputeP
                 />
               </div>
 
+              <div className="space-y-2.5 rounded-lg border border-amber-200 bg-white p-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <p className="text-xs font-semibold text-[var(--ls-ink)]">
+                      {t('resolutionFeedback.evidenceSectionLabel')}
+                    </p>
+                    <p className="text-[11px] text-[var(--ls-muted)]">
+                      {t('resolutionFeedback.evidenceSectionHint')}
+                    </p>
+                  </div>
+                  <label
+                    htmlFor={`${baseId}-dispute-files`}
+                    className="cursor-pointer rounded border border-[var(--ls-border)] bg-[var(--ls-surface-paper)] px-2.5 py-1.5 text-xs font-medium text-[var(--ls-ink)] hover:bg-slate-100"
+                  >
+                    {t('resolutionFeedback.evidenceAttachAction')}
+                  </label>
+                  <input
+                    id={`${baseId}-dispute-files`}
+                    type="file"
+                    multiple
+                    accept="image/jpeg,image/png,image/webp,application/pdf"
+                    onChange={handleDisputeFilesSelected}
+                    className="sr-only"
+                  />
+                </div>
+                {disputeUploadError ? (
+                  <p role="alert" className="text-xs font-medium text-red-900">
+                    {disputeUploadError}
+                  </p>
+                ) : null}
+                <StagedUploadQueueList
+                  rows={disputeUploadQueue.filter((row) => row.status !== 'staged')}
+                  onRetry={(localId) => {
+                    const target = disputeUploadQueue.find((row) => row.localId === localId)
+                    if (!target) return
+                    setDisputeUploadQueue((prev) =>
+                      prev.map((row) =>
+                        row.localId === localId
+                          ? { ...row, status: 'uploading', progress: 5, error: undefined }
+                          : row,
+                      ),
+                    )
+                    void uploadDisputeFile(localId, target.file)
+                  }}
+                  onRemoveLocal={(localId) =>
+                    setDisputeUploadQueue((prev) => prev.filter((row) => row.localId !== localId))
+                  }
+                />
+                <LifecycleEvidenceGallery
+                  items={stagedDisputeEvidence}
+                  onRequestSignedUrl={(id) => requestCitizenLifecycleSignedUrl(grievanceRefOrId, id)}
+                  onRemoveStaged={handleRemoveStagedDispute}
+                />
+              </div>
+
               {disputeError ? (
                 <p role="alert" className="text-xs font-medium text-red-900">
                   {disputeError}
@@ -571,6 +737,17 @@ export const ResolutionFeedbackDisputePanel: React.FC<ResolutionFeedbackDisputeP
                   >
                     {item.review_decision_note}
                   </p>
+                ) : null}
+                {item.evidence_items && item.evidence_items.length > 0 ? (
+                  <div className="mt-3 border-t border-[var(--ls-border)] pt-2.5">
+                    <LifecycleEvidenceGallery
+                      title={t('resolutionFeedback.disputeCounterEvidenceHeading')}
+                      items={item.evidence_items}
+                      onRequestSignedUrl={(evId) =>
+                        requestCitizenLifecycleSignedUrl(grievanceRefOrId, evId)
+                      }
+                    />
+                  </div>
                 ) : null}
               </li>
             ))}

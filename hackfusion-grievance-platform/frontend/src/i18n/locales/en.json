@@ -856,7 +856,18 @@
       "ACCEPTED_REOPENED": "Accepted and reopened",
       "REJECTED": "Dispute rejected"
     },
-    "o3PendingTag": "Awaiting officer review workflow"
+    "o3PendingTag": "Awaiting officer review workflow",
+    "outcomeRequiredError": "Please select whether the underlying issue has been resolved.",
+    "evidenceSectionLabel": "Supporting counter-evidence (optional)",
+    "evidenceSectionHint": "Attach up to 3 files (JPEG, PNG, WebP, or PDF, max 10 MB each). Files are locked once submitted.",
+    "evidenceAttachAction": "Attach Counter-Evidence",
+    "officialResolutionHeading": "Official resolution summary",
+    "attemptLabel": "Attempt #{number}",
+    "submittedResolutionDate": "Submitted {date}",
+    "noResolutionEvidence": "No resolution photos attached (text-only resolution submitted).",
+    "resolutionEvidenceHeading": "Authorized resolution evidence",
+    "physicalVerifyNotice": "Evidence shown here was submitted by the resolving department for your review. LokSuno does not automatically certify physical completion.",
+    "disputeCounterEvidenceHeading": "Submitted counter-evidence"
   },
   "offlineDraft": {
     "bannerAriaLabel": "Saved local grievance draft",

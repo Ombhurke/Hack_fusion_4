@@ -1,3 +1,5 @@
+import type { LifecycleEvidenceItem } from '../../types/citizen'
+
 export type SupervisorDecisionKind = 'APPROVE_RESOLUTION' | 'RETURN_TO_OFFICER' | 'CLOSE_CASE'
 export type ReviewQueueFilterMode = 'pending_review' | 'reopened' | 'escalated' | 'all'
 export type SupervisorDisputeDecisionKind = 'ACCEPT_REOPEN' | 'REJECT'
@@ -17,6 +19,8 @@ export interface SupervisorReviewQueueItem {
   assigned_officer_id: string | null
   sla_due_at: string | null
   updated_at: string
+  latest_resolution_note?: string | null
+  resolution_evidence_count?: number
 }
 
 export interface SupervisorReviewQueueResponse {
@@ -55,6 +59,9 @@ export interface SupervisorDisputeQueueItem {
   related_status_history_id: string | null
   reviewed_at: string | null
   created_at: string
+  resolution_attempt_id?: string | null
+  dispute_evidence?: LifecycleEvidenceItem[]
+  resolution_evidence?: LifecycleEvidenceItem[]
 }
 
 export interface SupervisorDisputeQueueResponse {

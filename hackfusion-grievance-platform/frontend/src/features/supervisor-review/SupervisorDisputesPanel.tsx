@@ -1,6 +1,8 @@
 import React, { useEffect, useId, useState } from 'react'
+import { LifecycleEvidenceGallery } from '../../components/LifecycleEvidenceGallery'
 import { useLocale } from '../../i18n/localeContextState'
 import { LokSunoApiError } from '../../services/loksunoApi'
+import { requestStaffLifecycleSignedUrl } from '../status-transitions/api'
 import { fetchSupervisorDisputes, submitSupervisorDisputeDecision } from './api'
 import type {
   DisputeQueueFilterMode,
@@ -132,50 +134,81 @@ export const SupervisorDisputesPanel: React.FC = () => {
           <p className="text-sm text-[var(--ls-muted)]">{t('supervisorReview.disputes.empty')}</p>
         ) : (
           <ul className="space-y-3" aria-label={t('supervisorReview.disputes.listLabel')}>
-            {items.map((item) => (
-              <li
-                key={item.dispute_id}
-                className="flex flex-wrap items-start justify-between gap-3 rounded border border-[var(--ls-border)] p-3"
-              >
-                <div className="space-y-1">
-                  <p className="text-xs font-semibold text-slate-700">
-                    {item.tracking_ref} • {item.dispute_reason}
-                  </p>
-                  <p className="font-semibold text-[var(--ls-ink)]">{item.title}</p>
-                  {item.supporting_explanation ? (
-                    <p className="text-xs text-[var(--ls-ink)]">{item.supporting_explanation}</p>
+            {items.map((item) => {
+              const disputeEvCount = item.dispute_evidence?.length ?? 0
+              const resEvCount = item.resolution_evidence?.length ?? 0
+              return (
+                <li
+                  key={item.dispute_id}
+                  className="flex flex-wrap items-start justify-between gap-3 rounded border border-[var(--ls-border)] p-3"
+                >
+                  <div className="space-y-1">
+                    <p className="text-xs font-semibold text-slate-700">
+                      {item.tracking_ref} • {item.dispute_reason}
+                    </p>
+                    <p className="font-semibold text-[var(--ls-ink)]">{item.title}</p>
+                    {item.supporting_explanation ? (
+                      <p className="text-xs text-[var(--ls-ink)]">{item.supporting_explanation}</p>
+                    ) : null}
+                    <p className="text-xs text-[var(--ls-muted)]">
+                      {item.review_status} • {formatDateTime(item.created_at)}
+                      {disputeEvCount > 0 || resEvCount > 0
+                        ? ` · ${disputeEvCount} dispute proof • ${resEvCount} resolution proof`
+                        : ''}
+                    </p>
+                  </div>
+                  {item.review_status === 'PENDING' || item.review_status === 'UNDER_REVIEW' ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSelectedDispute(item)
+                        setErrorMsg(null)
+                        setStatusMsg(null)
+                      }}
+                      className="rounded-md bg-[var(--ls-brand-800)] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[var(--ls-brand-700)]"
+                    >
+                      {t('supervisorReview.disputes.reviewAction')}
+                    </button>
                   ) : null}
-                  <p className="text-xs text-[var(--ls-muted)]">
-                    {item.review_status} • {formatDateTime(item.created_at)}
-                  </p>
-                </div>
-                {item.review_status === 'PENDING' || item.review_status === 'UNDER_REVIEW' ? (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setSelectedDispute(item)
-                      setErrorMsg(null)
-                      setStatusMsg(null)
-                    }}
-                    className="rounded-md bg-[var(--ls-brand-800)] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[var(--ls-brand-700)]"
-                  >
-                    {t('supervisorReview.disputes.reviewAction')}
-                  </button>
-                ) : null}
-              </li>
-            ))}
+                </li>
+              )
+            })}
           </ul>
         )}
       </div>
 
       {selectedDispute ? (
-        <div className="mt-5 rounded border border-slate-300 bg-slate-50 p-4">
+        <div className="mt-5 space-y-4 rounded border border-slate-300 bg-slate-50 p-4">
           <h3 className="text-sm font-semibold text-[var(--ls-ink)]">
             {t('supervisorReview.disputes.decisionPanelTitle', {
               ref: selectedDispute.tracking_ref,
             })}
           </h3>
-          <div className="mt-2">
+
+          <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
+            <div className="rounded border border-[var(--ls-border)] bg-white p-3 text-xs">
+              <LifecycleEvidenceGallery
+                title="Original Officer Resolution Evidence"
+                items={selectedDispute.resolution_evidence ?? []}
+                emptyText="No resolution photos attached to this case."
+                onRequestSignedUrl={(evId) =>
+                  requestStaffLifecycleSignedUrl(selectedDispute.tracking_ref, evId)
+                }
+              />
+            </div>
+            <div className="rounded border border-amber-200 bg-white p-3 text-xs">
+              <LifecycleEvidenceGallery
+                title="Citizen Dispute Counter-Evidence"
+                items={selectedDispute.dispute_evidence ?? []}
+                emptyText="Citizen did not attach counter-evidence files."
+                onRequestSignedUrl={(evId) =>
+                  requestStaffLifecycleSignedUrl(selectedDispute.tracking_ref, evId)
+                }
+              />
+            </div>
+          </div>
+
+          <div>
             <label htmlFor={noteInputId} className="block text-sm font-medium text-[var(--ls-ink)]">
               {t('supervisorReview.decisionNoteLabel')} *
             </label>
@@ -188,7 +221,7 @@ export const SupervisorDisputesPanel: React.FC = () => {
               className="mt-1 w-full rounded-md border border-[var(--ls-border)] bg-white px-3 py-2 text-sm text-[var(--ls-ink)]"
             />
           </div>
-          <div className="mt-3 flex flex-wrap gap-2">
+          <div className="flex flex-wrap gap-2">
             <button
               type="button"
               disabled={submitting}

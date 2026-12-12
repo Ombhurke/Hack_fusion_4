@@ -856,7 +856,18 @@
       "ACCEPTED_REOPENED": "स्वीकृत व पुनः खोली गई",
       "REJECTED": "विवाद अस्वीकृत"
     },
-    "o3PendingTag": "अधिकारी समीक्षा कार्यप्रवाह की प्रतीक्षा"
+    "o3PendingTag": "अधिकारी समीक्षा कार्यप्रवाह की प्रतीक्षा",
+    "outcomeRequiredError": "कृपया चुनें कि मूल समस्या हल हुई है या नहीं।",
+    "evidenceSectionLabel": "सहायक प्रमाण (वैकल्पिक)",
+    "evidenceSectionHint": "अधिकतम 3 फ़ाइलें जोड़ें (JPEG, PNG, WebP या PDF, प्रत्येक अधिकतम 10 MB)। सबमिट करने के बाद फ़ाइलें लॉक हो जाएँगी।",
+    "evidenceAttachAction": "प्रमाण जोड़ें",
+    "officialResolutionHeading": "आधिकारिक निराकरण सारांश",
+    "attemptLabel": "प्रयास #{number}",
+    "submittedResolutionDate": "प्रस्तुत {date}",
+    "noResolutionEvidence": "इस निर्णय के साथ कोई निराकरण फ़ोटो संलग्न नहीं है (केवल लिखित निराकरण)।",
+    "resolutionEvidenceHeading": "अधिकृत निराकरण प्रमाण",
+    "physicalVerifyNotice": "यहाँ दिखाया गया प्रमाण संबंधित विभाग द्वारा आपकी समीक्षा के लिए प्रस्तुत किया गया है; लोकसुनो भौतिक पूर्णता का स्वतः प्रमाणन नहीं करता।",
+    "disputeCounterEvidenceHeading": "प्रस्तुत विवाद प्रमाण"
   },
   "offlineDraft": {
     "bannerAriaLabel": "सहेजा गया स्थानीय शिकायत प्रारूप",

@@ -1,13 +1,19 @@
-import React, { useState } from 'react'
+import React, { useEffect, useState } from 'react'
 import { EvidenceAttachmentSection } from '../../components/EvidenceAttachmentSection'
 import { GrievanceCommunicationThread } from '../../components/GrievanceCommunicationThread'
+import { LifecycleEvidenceGallery } from '../../components/LifecycleEvidenceGallery'
 import { ReceiptDownloadButton } from '../../components/ReceiptDownloadButton'
 import { ResolutionFeedbackDisputePanel } from '../../components/ResolutionFeedbackDisputePanel'
 import { StatusPill } from '../../components/StatusPill'
 import { resolveCategoryLabel, resolveSubcategoryLabel } from '../../i18n/controlledCatalog'
 import { translateCanonicalStatus } from '../../i18n/i18n'
 import { useLocale } from '../../i18n/localeContextState'
+import {
+  fetchCitizenResolutionEvidence,
+  requestCitizenLifecycleSignedUrl,
+} from '../../services/loksunoApi'
 import type {
+  CitizenResolutionViewResponse,
   ConversationPageResponse,
   GrievanceAttachmentItem,
   GrievanceDetail,
@@ -70,6 +76,33 @@ export const GrievanceDetailScreen: React.FC<GrievanceDetailScreenProps> = ({
     grievanceId: string
     items: GrievanceAttachmentItem[]
   } | null>(null)
+  const [resolutionView, setResolutionView] = useState<CitizenResolutionViewResponse | null>(null)
+
+  const currentDetailRef = detail?.tracking_ref
+  const currentDetailStatus = detail?.canonical_status
+  useEffect(() => {
+    if (!currentDetailRef || !showResolutionFeedback) {
+      return
+    }
+    const shouldFetch =
+      currentDetailStatus === 'RESOLVED' ||
+      currentDetailStatus === 'CLOSED' ||
+      currentDetailStatus === 'REOPENED'
+    if (!shouldFetch) {
+      return
+    }
+    let cancelled = false
+    void fetchCitizenResolutionEvidence(currentDetailRef)
+      .then((res) => {
+        if (!cancelled) setResolutionView(res)
+      })
+      .catch(() => {
+        if (!cancelled) setResolutionView(null)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [currentDetailRef, currentDetailStatus, showResolutionFeedback])
 
   const currentAttachments =
     detail && attachmentOverrides && attachmentOverrides.grievanceId === detail.id
@@ -184,12 +217,108 @@ export const GrievanceDetailScreen: React.FC<GrievanceDetailScreenProps> = ({
   const needsCitizenAction =
     detail.canonical_status === 'RESOLVED' || detail.canonical_status === 'NEEDS_CLARIFICATION'
 
+  const latestVisibleAttempt =
+    resolutionView && resolutionView.tracking_ref === detail.tracking_ref
+      ? (resolutionView.attempts[0] ?? null)
+      : null
+  const priorVisibleAttempts =
+    resolutionView && resolutionView.tracking_ref === detail.tracking_ref
+      ? resolutionView.attempts.slice(1)
+      : []
+
   const resolutionSection = showResolutionFeedback ? (
     <div className="space-y-4">
+      {latestVisibleAttempt ? (
+        <section className="space-y-3 rounded-xl border border-[var(--ls-border)] bg-white p-5">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--ls-divider)] pb-3">
+            <div className="flex flex-wrap items-center gap-2">
+              <h2 className="text-sm font-semibold text-[var(--ls-ink)]">
+                {t('resolutionFeedback.officialResolutionHeading')}
+              </h2>
+              <span className="rounded bg-[var(--ls-brand-100)] px-2 py-0.5 text-xs font-semibold text-[var(--ls-brand-900)]">
+                {t('resolutionFeedback.attemptLabel', {
+                  number: latestVisibleAttempt.attempt_number,
+                })}
+              </span>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <StatusPill canonicalStatus={detail.canonical_status} label={localizedStatus} />
+              <span className="font-mono text-xs text-[var(--ls-muted)]">
+                {t('resolutionFeedback.submittedResolutionDate', {
+                  date: formatDateTime(
+                    latestVisibleAttempt.finalized_at || latestVisibleAttempt.created_at,
+                  ),
+                })}
+              </span>
+            </div>
+          </div>
+
+          {latestVisibleAttempt.resolution_note ? (
+            <p
+              translate="no"
+              className="notranslate whitespace-pre-wrap text-sm text-[var(--ls-ink)]"
+            >
+              {latestVisibleAttempt.resolution_note}
+            </p>
+          ) : null}
+
+          <LifecycleEvidenceGallery
+            title={t('resolutionFeedback.resolutionEvidenceHeading')}
+            items={latestVisibleAttempt.evidence}
+            emptyText={t('resolutionFeedback.noResolutionEvidence')}
+            onRequestSignedUrl={(evId) => requestCitizenLifecycleSignedUrl(detail.tracking_ref, evId)}
+          />
+
+          <p className="text-[11px] text-[var(--ls-muted)]">
+            {t('resolutionFeedback.physicalVerifyNotice')}
+          </p>
+
+          {priorVisibleAttempts.length > 0 ? (
+            <details className="rounded-lg border border-[var(--ls-border)] bg-[var(--ls-surface-paper)] p-3 text-xs">
+              <summary className="cursor-pointer font-semibold text-[var(--ls-ink)]">
+                {t('resolutionFeedback.attemptLabel', {
+                  number: priorVisibleAttempts[0].attempt_number,
+                })}{' '}
+                (+{priorVisibleAttempts.length - 1})
+              </summary>
+              <div className="mt-2 space-y-2.5">
+                {priorVisibleAttempts.map((att) => (
+                  <div key={att.id} className="space-y-1.5 rounded bg-white p-2.5">
+                    <div className="flex justify-between gap-2 text-[11px] text-[var(--ls-muted)]">
+                      <span className="font-semibold text-[var(--ls-ink)]">
+                        {t('resolutionFeedback.attemptLabel', { number: att.attempt_number })}
+                      </span>
+                      <span>{formatDateTime(att.finalized_at || att.created_at)}</span>
+                    </div>
+                    {att.resolution_note ? (
+                      <p translate="no" className="notranslate text-[var(--ls-ink)]">
+                        {att.resolution_note}
+                      </p>
+                    ) : null}
+                    <LifecycleEvidenceGallery
+                      items={att.evidence}
+                      onRequestSignedUrl={(evId) =>
+                        requestCitizenLifecycleSignedUrl(detail.tracking_ref, evId)
+                      }
+                    />
+                  </div>
+                ))}
+              </div>
+            </details>
+          ) : null}
+        </section>
+      ) : null}
+
       <ResolutionFeedbackDisputePanel
         key={detail.tracking_ref}
         grievanceRefOrId={detail.tracking_ref}
         initialOverview={initialResolutionOverview}
+        initialStagedDisputeEvidence={
+          resolutionView && resolutionView.tracking_ref === detail.tracking_ref
+            ? resolutionView.staged_dispute_evidence
+            : []
+        }
+        targetResolutionAttemptId={latestVisibleAttempt?.id ?? null}
         onOverviewChange={(next) => {
           if (next) {
             setResolutionOverviewOverride({

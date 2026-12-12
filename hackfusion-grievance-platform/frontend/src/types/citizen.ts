@@ -247,6 +247,106 @@ export interface ResolutionFeedbackItem {
   created_at: string
 }
 
+export interface LifecycleEvidenceItem {
+  id: string
+  grievance_id: string
+  evidence_purpose: 'RESOLUTION_EVIDENCE' | 'DISPUTE_EVIDENCE'
+  resolution_attempt_id?: string | null
+  dispute_id?: string | null
+  uploaded_by: string
+  actor_role: 'officer' | 'supervisor' | 'admin' | 'citizen'
+  original_filename: string
+  verified_mime_type: string
+  media_kind: 'image' | 'document' | 'video'
+  file_size_bytes: number
+  sha256: string
+  exif_stripped: boolean
+  metadata_sanitized: boolean
+  image_width?: number | null
+  image_height?: number | null
+  visibility:
+    | 'STAFF_ONLY_STAGED'
+    | 'STAFF_REVIEW_ONLY'
+    | 'CITIZEN_OWNER_STAGED'
+    | 'CASE_PARTICIPANTS'
+  upload_state: 'STAGED' | 'FINALIZED' | 'ABANDONED' | 'CLEANED_UP'
+  created_at: string
+  finalized_at?: string | null
+}
+
+export interface VideoCapabilityStatus {
+  enabled: boolean
+  max_file_size_mb: number
+  max_duration_seconds: number
+  allowed_mime_types: string[]
+  gated_reason?: string | null
+}
+
+export interface LifecycleEvidenceCapabilities {
+  max_resolution_files_per_attempt: number
+  max_dispute_files_per_dispute: number
+  max_image_file_size_mb: number
+  max_image_dimension_px: number
+  allowed_resolution_mime_types: string[]
+  allowed_dispute_mime_types: string[]
+  video: VideoCapabilityStatus
+}
+
+export interface ResolutionAttemptSummary {
+  id: string
+  grievance_id: string
+  attempt_number: number
+  submitted_by_user_id: string
+  resolution_note: string
+  target_status?: 'RESOLUTION_PENDING_REVIEW' | 'RESOLVED' | null
+  status_history_id?: string | null
+  review_outcome:
+    | 'PENDING'
+    | 'SUBMITTED'
+    | 'APPROVED'
+    | 'RETURNED'
+    | 'CLOSED'
+    | 'DISPUTED'
+    | 'REOPENED'
+    | 'SUPERSEDED'
+    | 'ABANDONED'
+  is_citizen_visible: boolean
+  review_note?: string | null
+  created_at: string
+  finalized_at?: string | null
+  reviewed_at?: string | null
+  evidence: LifecycleEvidenceItem[]
+}
+
+export interface CitizenResolutionViewResponse {
+  grievance_id: string
+  tracking_ref: string
+  canonical_status: string
+  capabilities: LifecycleEvidenceCapabilities
+  attempts: ResolutionAttemptSummary[]
+  staged_dispute_evidence: LifecycleEvidenceItem[]
+  finalized_dispute_evidence: LifecycleEvidenceItem[]
+}
+
+export interface OfficerResolutionContextResponse {
+  grievance_id: string
+  tracking_ref: string
+  canonical_status: string
+  version: number
+  capabilities: LifecycleEvidenceCapabilities
+  active_attempt: ResolutionAttemptSummary | null
+  attempts: ResolutionAttemptSummary[]
+  dispute_evidence: LifecycleEvidenceItem[]
+}
+
+export interface LifecycleSignedUrlResponse {
+  evidence_id: string
+  signed_url: string
+  expires_in_seconds: number
+  filename: string
+  verified_mime_type: string
+}
+
 export interface GrievanceDisputeItem {
   id: string
   grievance_id: string
@@ -260,6 +360,8 @@ export interface GrievanceDisputeItem {
   reviewed_at: string | null
   created_at: string
   o3_transition_applied: boolean
+  resolution_attempt_id?: string | null
+  evidence_items?: LifecycleEvidenceItem[]
 }
 
 export interface ResolutionFeedbackOverviewResponse {

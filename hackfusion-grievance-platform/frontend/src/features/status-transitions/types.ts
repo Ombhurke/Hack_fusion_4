@@ -23,6 +23,7 @@ export interface TransitionResponse {
   status_label: string
   version: number
   status_history_id: string
+  resolution_attempt_id?: string | null
   resolved_at: string | null
   closed_at: string | null
   updated_at: string

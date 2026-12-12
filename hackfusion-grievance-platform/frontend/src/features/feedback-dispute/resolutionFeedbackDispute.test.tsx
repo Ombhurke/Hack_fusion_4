@@ -159,7 +159,15 @@ describe('LokSuno C9 Resolution Feedback & Dispute UI', () => {
       expect(screen.getByRole('button', { name: 'Submit Feedback' })).toBeInTheDocument()
     })
 
-    // Validation rejects missing rating & empty comment
+    // Neither resolution confirmation radio may be preselected by default
+    const resolvedYes = screen.getByRole('radio', { name: 'Yes, problem resolved' }) as HTMLInputElement
+    const resolvedNo = screen.getByRole('radio', {
+      name: 'No, problem remains unresolved',
+    }) as HTMLInputElement
+    expect(resolvedYes.checked).toBe(false)
+    expect(resolvedNo.checked).toBe(false)
+
+    // Validation rejects missing rating, omitted resolution confirmation, & empty comment
     fireEvent.click(screen.getByRole('button', { name: 'Submit Feedback' }))
     expect(
       screen.getByText('Please select a satisfaction rating from 1 to 5.'),
@@ -171,11 +179,17 @@ describe('LokSuno C9 Resolution Feedback & Dispute UI', () => {
       screen.getByText('Please enter brief written feedback before submitting.'),
     ).toBeInTheDocument()
 
-    // Select unresolved + submit valid feedback
-    fireEvent.click(screen.getByRole('radio', { name: 'No, problem remains unresolved' }))
+    // Comment filled without selecting confirmation radio must still reject
     fireEvent.change(screen.getByLabelText('Written feedback'), {
       target: { value: 'Valve pressure is still too low.' },
     })
+    fireEvent.click(screen.getByRole('button', { name: 'Submit Feedback' }))
+    expect(
+      screen.getByText('Please select whether the underlying issue has been resolved.'),
+    ).toBeInTheDocument()
+
+    // Select unresolved + submit valid feedback
+    fireEvent.click(resolvedNo)
     fireEvent.click(screen.getByRole('button', { name: 'Submit Feedback' }))
 
     await waitFor(() => {
@@ -259,5 +273,192 @@ describe('LokSuno C9 Resolution Feedback & Dispute UI', () => {
         ),
       ).toBeInTheDocument()
     })
+  })
+
+  it('stages optional citizen dispute counter-evidence and sends evidence_ids with immutable dispute submission', async () => {
+    mockAuthenticatedSession()
+
+    const capturedDisputePayload: {
+      value: {
+        dispute_reason?: string
+        resolution_attempt_id?: string | null
+        evidence_ids?: string[]
+      } | null
+    } = { value: null }
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = typeof input === 'string' ? input : input.toString()
+      const method = (init?.method ?? 'GET').toUpperCase()
+
+      if (url.endsWith('/resolution-feedback') && method === 'GET') {
+        return new Response(
+          JSON.stringify({
+            grievance_id: '00000000-0000-4000-8000-000000009101',
+            tracking_ref: 'LS-2026-RES0001',
+            canonical_status: 'RESOLVED',
+            eligible_for_feedback: false,
+            eligible_for_dispute: true,
+            feedback: null,
+            disputes: [],
+            has_active_dispute: false,
+            o3_integration_status: 'PENDING_O3_ENGINE',
+          }),
+          { status: 200 },
+        )
+      }
+      if (url.endsWith('/resolution-evidence') && method === 'GET') {
+        return new Response(
+          JSON.stringify({
+            grievance_id: '00000000-0000-4000-8000-000000009101',
+            tracking_ref: 'LS-2026-RES0001',
+            canonical_status: 'RESOLVED',
+            attempts: [
+              {
+                id: 'attempt-res-99',
+                attempt_number: 1,
+                resolution_note: 'Replaced leaking gasket.',
+                review_outcome: 'APPROVED',
+                review_note: 'Approved after review.',
+                is_citizen_visible: true,
+                created_at: '2026-11-29T10:00:00Z',
+                finalized_at: '2026-11-29T11:00:00Z',
+                evidence: [],
+              },
+            ],
+            staged_dispute_evidence: [],
+            capabilities: {
+              max_resolution_files_per_attempt: 5,
+              max_image_file_size_mb: 10,
+              max_dispute_files: 3,
+              video: {
+                enabled: false,
+                gated_reason: 'Video gated.',
+                max_file_size_mb: 25,
+                max_duration_seconds: 60,
+              },
+            },
+          }),
+          { status: 200 },
+        )
+      }
+      if (url.endsWith('/disputes') && method === 'POST') {
+        capturedDisputePayload.value = JSON.parse(String(init?.body))
+        return new Response(
+          JSON.stringify({
+            id: 'disp-ev-1',
+            grievance_id: '00000000-0000-4000-8000-000000009101',
+            tracking_ref: 'LS-2026-RES0001',
+            dispute_reason: capturedDisputePayload.value?.dispute_reason ?? '',
+            supporting_explanation: null,
+            grievance_status_at_dispute: 'RESOLVED',
+            review_status: 'PENDING',
+            related_status_history_id: null,
+            review_decision_note: null,
+            reviewed_at: null,
+            created_at: '2026-11-30T12:00:00Z',
+            o3_transition_applied: false,
+            resolution_attempt_id: 'attempt-res-99',
+            evidence: [
+              {
+                id: 'ev-disp-1',
+                grievance_id: '00000000-0000-4000-8000-000000009101',
+                resolution_attempt_id: 'attempt-res-99',
+                dispute_id: 'disp-ev-1',
+                evidence_role: 'DISPUTE_COUNTER_PROOF',
+                upload_state: 'FINALIZED',
+                original_filename: 'still-leaking.jpg',
+                verified_mime_type: 'image/jpeg',
+                file_size_bytes: 12000,
+                media_kind: 'IMAGE',
+                image_width: 640,
+                image_height: 480,
+                is_citizen_visible: true,
+                created_at: '2026-11-30T11:59:00Z',
+              },
+            ],
+          }),
+          { status: 201 },
+        )
+      }
+      return new Response(JSON.stringify({ detail: 'Not found' }), { status: 404 })
+    })
+
+    const OriginalXhr = globalThis.XMLHttpRequest
+    class MockUploadXhr {
+      status = 201
+      responseText = JSON.stringify({
+        id: 'ev-disp-1',
+        grievance_id: '00000000-0000-4000-8000-000000009101',
+        resolution_attempt_id: null,
+        dispute_id: null,
+        evidence_role: 'DISPUTE_COUNTER_PROOF',
+        upload_state: 'STAGED',
+        original_filename: 'still-leaking.jpg',
+        verified_mime_type: 'image/jpeg',
+        file_size_bytes: 12000,
+        media_kind: 'IMAGE',
+        image_width: 640,
+        image_height: 480,
+        is_citizen_visible: false,
+        created_at: '2026-11-30T11:58:00Z',
+      })
+      upload: { onprogress?: (ev: ProgressEvent) => void } = {}
+      onload: (() => void) | null = null
+      onerror: (() => void) | null = null
+      open() {}
+      setRequestHeader() {}
+      send() {
+        this.upload.onprogress?.({ lengthComputable: true, loaded: 100, total: 100 } as ProgressEvent)
+        Promise.resolve().then(() => this.onload?.())
+      }
+    }
+    vi.stubGlobal('XMLHttpRequest', MockUploadXhr)
+
+    try {
+      render(
+        <LocaleProvider>
+          <GrievanceDetailScreen
+            detail={buildSampleGrievance('RESOLVED')}
+            isLoading={false}
+            errorMessage={null}
+            justSubmitted={false}
+            showResolutionFeedback={true}
+            onBack={vi.fn()}
+            onRetry={vi.fn()}
+          />
+        </LocaleProvider>,
+      )
+
+      await waitFor(() => {
+        expect(screen.getByText('Replaced leaking gasket.')).toBeInTheDocument()
+      })
+      expect(
+        screen.getByText(/LokSuno does not automatically certify physical completion/i),
+      ).toBeInTheDocument()
+
+      fireEvent.click(screen.getByRole('button', { name: 'Dispute this resolution' }))
+      const fileInput = document.querySelector('input[type="file"]') as HTMLInputElement
+      const file = new File([new Uint8Array([0xff, 0xd8, 0xff])], 'still-leaking.jpg', {
+        type: 'image/jpeg',
+      })
+      fireEvent.change(fileInput, { target: { files: [file] } })
+
+      await waitFor(() => {
+        expect(screen.getByText(/still-leaking\.jpg/)).toBeInTheDocument()
+      })
+
+      fireEvent.change(screen.getByLabelText('Dispute reason'), {
+        target: { value: 'Water still pooling at gate' },
+      })
+      fireEvent.click(screen.getByRole('button', { name: 'Submit Dispute Request' }))
+
+      await waitFor(() => {
+        expect(capturedDisputePayload.value).not.toBeNull()
+      })
+      expect(capturedDisputePayload.value?.resolution_attempt_id).toBe('attempt-res-99')
+      expect(capturedDisputePayload.value?.evidence_ids).toEqual(['ev-disp-1'])
+    } finally {
+      vi.stubGlobal('XMLHttpRequest', OriginalXhr)
+    }
   })
 })

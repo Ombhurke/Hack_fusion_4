@@ -5,6 +5,7 @@ import type {
   CitizenMapLayersResponse,
   CitizenMessageKind,
   CitizenProfile,
+  CitizenResolutionViewResponse,
   ConversationPageResponse,
   CorrectionRequestItem,
   CreateGrievancePayload,
@@ -19,6 +20,8 @@ import type {
   GrievanceMessageItem,
   JurisdictionItem,
   LanguageCode,
+  LifecycleEvidenceItem,
+  LifecycleSignedUrlResponse,
   AreaSearchResponse,
   AreaShapeKind,
   ForwardGeocodeResponse,
@@ -223,11 +226,11 @@ export async function fetchGrievanceEvidence(
   )
 }
 
-export async function uploadGrievanceEvidence(
-  grievanceId: string,
+export async function uploadMultipartWithProgress<T>(
+  path: string,
   file: File,
   onProgress?: (percent: number) => void,
-): Promise<GrievanceAttachmentItem> {
+): Promise<T> {
   const token = await getCurrentAccessToken()
   if (!token) {
     throw new LokSunoApiError(401, 'Your session has expired. Please sign in again.')
@@ -235,9 +238,9 @@ export async function uploadGrievanceEvidence(
 
   const formData = new FormData()
   formData.append('file', file)
-  const url = `${API_BASE_URL}/api/v1/grievances/${encodeURIComponent(grievanceId)}/evidence`
+  const url = `${API_BASE_URL}${path}`
 
-  return new Promise<GrievanceAttachmentItem>((resolve, reject) => {
+  return new Promise<T>((resolve, reject) => {
     const xhr = new XMLHttpRequest()
     xhr.open('POST', url, true)
     xhr.setRequestHeader('Authorization', `Bearer ${token}`)
@@ -254,7 +257,7 @@ export async function uploadGrievanceEvidence(
       if (xhr.status >= 200 && xhr.status < 300) {
         onProgress?.(100)
         try {
-          resolve(JSON.parse(xhr.responseText) as GrievanceAttachmentItem)
+          resolve(JSON.parse(xhr.responseText) as T)
         } catch {
           reject(new LokSunoApiError(502, 'Invalid server response after evidence upload.'))
         }
@@ -278,6 +281,18 @@ export async function uploadGrievanceEvidence(
 
     xhr.send(formData)
   })
+}
+
+export async function uploadGrievanceEvidence(
+  grievanceId: string,
+  file: File,
+  onProgress?: (percent: number) => void,
+): Promise<GrievanceAttachmentItem> {
+  return uploadMultipartWithProgress<GrievanceAttachmentItem>(
+    `/api/v1/grievances/${encodeURIComponent(grievanceId)}/evidence`,
+    file,
+    onProgress,
+  )
 }
 
 export async function requestEvidenceSignedUrl(
@@ -609,6 +624,8 @@ export async function submitResolutionDispute(
   payload: {
     dispute_reason: string
     supporting_explanation?: string | null
+    resolution_attempt_id?: string | null
+    evidence_ids?: string[]
   },
 ): Promise<GrievanceDisputeItem> {
   return apiRequest<GrievanceDisputeItem>(
@@ -617,6 +634,46 @@ export async function submitResolutionDispute(
       method: 'POST',
       body: JSON.stringify(payload),
     },
+  )
+}
+
+export async function fetchCitizenResolutionEvidence(
+  refOrId: string,
+): Promise<CitizenResolutionViewResponse> {
+  return apiRequest<CitizenResolutionViewResponse>(
+    `/api/v1/grievances/${encodeURIComponent(refOrId)}/resolution-evidence`,
+  )
+}
+
+export async function stageCitizenDisputeEvidence(
+  refOrId: string,
+  file: File,
+  onProgress?: (percent: number) => void,
+): Promise<LifecycleEvidenceItem> {
+  return uploadMultipartWithProgress<LifecycleEvidenceItem>(
+    `/api/v1/grievances/${encodeURIComponent(refOrId)}/disputes/evidence`,
+    file,
+    onProgress,
+  )
+}
+
+export async function deleteStagedCitizenDisputeEvidence(
+  refOrId: string,
+  evidenceId: string,
+): Promise<void> {
+  await authorizedFetch(
+    `/api/v1/grievances/${encodeURIComponent(refOrId)}/disputes/evidence/${encodeURIComponent(evidenceId)}`,
+    { method: 'DELETE' },
+  )
+}
+
+export async function requestCitizenLifecycleSignedUrl(
+  refOrId: string,
+  evidenceId: string,
+): Promise<LifecycleSignedUrlResponse> {
+  return apiRequest<LifecycleSignedUrlResponse>(
+    `/api/v1/grievances/${encodeURIComponent(refOrId)}/lifecycle-evidence/${encodeURIComponent(evidenceId)}/signed-url`,
+    { method: 'POST' },
   )
 }
 
