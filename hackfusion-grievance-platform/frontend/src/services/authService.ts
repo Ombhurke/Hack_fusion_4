@@ -655,6 +655,13 @@ export async function signOutCitizenSession(): Promise<{ ok: boolean; error?: Au
   clearGoogleTranslation()
   clearAllCitizenDraftBridges()
   clearAllStoredAvatars()
+  if (typeof window !== 'undefined') {
+    try {
+      window.sessionStorage.removeItem('loksuno_pending_auth_return_to')
+    } catch {
+      // ignore storage access issues
+    }
+  }
   if (!auth) return { ok: true }
   try {
     const { error } = await auth.signOut({ scope: 'local' })

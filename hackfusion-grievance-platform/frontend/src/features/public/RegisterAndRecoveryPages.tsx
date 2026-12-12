@@ -1,6 +1,5 @@
 import React, { useEffect, useState } from 'react'
-import { NandedSkylineArtwork } from '../../components/NandedSkylineArtwork'
-import { PublicLayout } from '../../layouts/PublicLayout'
+import { AuthSplitShell } from '../../components/AuthSplitShell'
 import { getSupabaseClient } from '../../lib/supabaseClient'
 import {
   processAuthCallbackAndRestoreSession,
@@ -11,17 +10,28 @@ import {
 export const CitizenRegisterPage: React.FC = () => {
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
+  const [confirmPassword, setConfirmPassword] = useState('')
   const [showPassword, setShowPassword] = useState(false)
   const [submitting, setSubmitting] = useState(false)
   const [createdMsg, setCreatedMsg] = useState<string | null>(null)
+  const [needsConfirmation, setNeedsConfirmation] = useState(false)
   const [errorMsg, setErrorMsg] = useState<string | null>(null)
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
     setErrorMsg(null)
     setCreatedMsg(null)
+    setNeedsConfirmation(false)
     if (!email.trim() || !password) {
       setErrorMsg('Please enter both your email address and a password.')
+      return
+    }
+    if (password.length < 6) {
+      setErrorMsg('Password must be at least 6 characters long to meet account requirements.')
+      return
+    }
+    if (password !== confirmPassword) {
+      setErrorMsg('Passwords do not match. Please re-enter carefully.')
       return
     }
     setSubmitting(true)
@@ -35,142 +45,313 @@ export const CitizenRegisterPage: React.FC = () => {
         window.location.assign('/portal')
         return
       }
-      setCreatedMsg('Account created. You can now sign in with your email and password.')
+      setNeedsConfirmation(Boolean(res.needsConfirmation))
+      setCreatedMsg(
+        res.needsConfirmation
+          ? 'Check your email and open the confirmation link in this browser to verify your account.'
+          : 'Account created. You can now sign in with your email and password.',
+      )
     } finally {
       setSubmitting(false)
     }
   }
 
   return (
-    <PublicLayout activePath="/register" variant="auth" showAuthActions={false}>
-      <div className="mx-auto max-w-2xl px-4 py-10 sm:px-6 space-y-6">
-        <div className="space-y-3 border-b border-[var(--ls-border)] pb-5">
-          <h1 className="ls-serif text-3xl font-bold text-[var(--ls-ink)] sm:text-4xl">
-            Create a Citizen Account
-          </h1>
-          <p className="text-sm leading-relaxed text-[var(--ls-muted)]">
-            Get started with LokSuno using your email address and password. Public registration
-            never creates officer or administrator accounts.
-          </p>
-        </div>
+    <AuthSplitShell
+      activePath="/register"
+      asideTitle="Public services, made simpler."
+      asideDescription="Report civic concerns and follow their progress in one place."
+    >
+      <div className="space-y-1">
+        <h1 className="text-2xl font-semibold tracking-tight text-[var(--ls-ink)]">
+          Create Citizen Account
+        </h1>
+        <p className="text-sm text-[var(--ls-muted)]">
+          Public registration creates citizen accounts only and never grants officer or
+          administrator roles.
+        </p>
+      </div>
 
-        <div className="rounded-lg border border-[var(--ls-border)] bg-[var(--ls-surface)] p-6 space-y-4">
-          {createdMsg ? (
-            <div className="rounded-md border border-emerald-300 bg-[#E6F4EA] p-4 text-sm text-[#166534]">
-              <p className="font-semibold">Account created</p>
-              <p className="mt-1">{createdMsg}</p>
+      {createdMsg ? (
+        <div
+          role="status"
+          className="space-y-3 rounded-[var(--ls-radius-panel)] border border-[var(--ls-state-info-border)] bg-[var(--ls-state-info-bg)] p-4 text-sm text-[var(--ls-state-info-fg)]"
+        >
+          <p className="font-semibold">
+            {needsConfirmation ? 'Email verification pending' : 'Account created'}
+          </p>
+          <p className="text-xs leading-relaxed">{createdMsg}</p>
+          <div className="flex flex-wrap gap-3 pt-1 text-xs">
+            <a href="/login" className="font-semibold underline">
+              Go to Sign In →
+            </a>
+            {needsConfirmation ? (
+              <a href="/auth/confirm?pending=1" className="font-medium underline">
+                Verification guidance
+              </a>
+            ) : null}
+          </div>
+        </div>
+      ) : (
+        <form onSubmit={handleSubmit} className="space-y-4" noValidate>
+          {errorMsg && (
+            <div
+              role="alert"
+              className="rounded-[var(--ls-radius-control)] border border-[var(--ls-state-danger-border)] bg-[var(--ls-state-danger-bg)] px-3.5 py-2.5 text-xs font-medium text-[var(--ls-state-danger-fg)]"
+            >
+              {errorMsg}
             </div>
-          ) : (
-            <form onSubmit={handleSubmit} className="space-y-4">
-              <div>
-                <label htmlFor="register-email" className="block text-sm font-semibold text-[var(--ls-ink)]">
-                  Email address <span className="text-[var(--ls-danger)]">*</span>
-                </label>
-                <input
-                  id="register-email"
-                  type="email"
-                  required
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  placeholder="Enter your email (e.g. you@example.com)"
-                  className="mt-1.5 w-full rounded-md border border-[var(--ls-border-strong)]/40 bg-white px-3.5 py-2.5 text-sm text-[var(--ls-ink)] focus:border-[var(--ls-brand-800)] focus:outline-none"
-                />
-              </div>
-              <div>
-                <label htmlFor="register-password" className="block text-sm font-semibold text-[var(--ls-ink)]">
-                  Password <span className="text-[var(--ls-danger)]">*</span>
-                </label>
-                <div className="relative mt-1.5">
-                  <input
-                    id="register-password"
-                    type={showPassword ? 'text' : 'password'}
-                    required
-                    minLength={6}
-                    autoComplete="new-password"
-                    value={password}
-                    onChange={(e) => setPassword(e.target.value)}
-                    placeholder="Choose a password (min 6 characters)"
-                    className="w-full rounded-md border border-[var(--ls-border-strong)]/40 bg-white px-3.5 py-2.5 pr-16 text-sm text-[var(--ls-ink)] focus:border-[var(--ls-brand-800)] focus:outline-none"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setShowPassword((prev) => !prev)}
-                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-xs font-semibold text-[var(--ls-muted)] hover:text-[var(--ls-ink)]"
-                  >
-                    {showPassword ? 'Hide' : 'Show'}
-                  </button>
-                </div>
-              </div>
-              {errorMsg && (
-                <p role="alert" className="text-xs font-medium text-[var(--ls-danger)]">
-                  {errorMsg}
-                </p>
-              )}
-              <button
-                type="submit"
-                disabled={submitting}
-                className="rounded-md bg-[var(--ls-brand-800)] px-5 py-2.5 text-sm font-semibold text-white hover:bg-[var(--ls-brand-700)] disabled:opacity-60"
-              >
-                {submitting ? 'Creating account...' : 'Create Account'}
-              </button>
-            </form>
           )}
 
-          <p className="text-sm text-[var(--ls-muted)]">
-            Already have an account?{' '}
-            <a href="/login" className="font-semibold text-[var(--ls-brand-800)] underline underline-offset-4">
-              Sign in
-            </a>
-          </p>
-        </div>
+          <div className="space-y-1.5">
+            <label
+              htmlFor="register-email"
+              className="block text-sm font-medium text-[var(--ls-ink)]"
+            >
+              Email address
+            </label>
+            <input
+              id="register-email"
+              type="email"
+              autoComplete="email"
+              required
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+              placeholder="Enter your email"
+              className="min-h-11 w-full rounded-[var(--ls-radius-control)] border border-[var(--ls-border-strong)] bg-[var(--ls-surface)] px-3.5 py-2.5 text-sm text-[var(--ls-ink)] placeholder:text-[var(--ls-muted)] focus:border-[var(--ls-brand)] focus:outline-none focus:ring-2 focus:ring-[var(--ls-focus)]/20"
+            />
+          </div>
 
-        <NandedSkylineArtwork />
-      </div>
-    </PublicLayout>
+          <div className="space-y-1.5">
+            <label
+              htmlFor="register-password"
+              className="block text-sm font-medium text-[var(--ls-ink)]"
+            >
+              Password
+            </label>
+            <div className="relative">
+              <input
+                id="register-password"
+                type={showPassword ? 'text' : 'password'}
+                required
+                minLength={6}
+                autoComplete="new-password"
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                placeholder="Create a password (min 6 characters)"
+                className="min-h-11 w-full rounded-[var(--ls-radius-control)] border border-[var(--ls-border-strong)] bg-[var(--ls-surface)] px-3.5 py-2.5 pr-16 text-sm text-[var(--ls-ink)] placeholder:text-[var(--ls-muted)] focus:border-[var(--ls-brand)] focus:outline-none focus:ring-2 focus:ring-[var(--ls-focus)]/20"
+              />
+              <button
+                type="button"
+                onClick={() => setShowPassword((prev) => !prev)}
+                aria-label={showPassword ? 'Hide password' : 'Show password'}
+                className="absolute right-2 top-1/2 -translate-y-1/2 rounded px-2 py-1 text-xs font-medium text-[var(--ls-muted)] hover:text-[var(--ls-ink)]"
+              >
+                {showPassword ? 'Hide' : 'Show'}
+              </button>
+            </div>
+          </div>
+
+          <div className="space-y-1.5">
+            <label
+              htmlFor="register-confirm-password"
+              className="block text-sm font-medium text-[var(--ls-ink)]"
+            >
+              Confirm password
+            </label>
+            <input
+              id="register-confirm-password"
+              type={showPassword ? 'text' : 'password'}
+              required
+              minLength={6}
+              autoComplete="new-password"
+              value={confirmPassword}
+              onChange={(e) => setConfirmPassword(e.target.value)}
+              placeholder="Repeat your password"
+              className="min-h-11 w-full rounded-[var(--ls-radius-control)] border border-[var(--ls-border-strong)] bg-[var(--ls-surface)] px-3.5 py-2.5 text-sm text-[var(--ls-ink)] placeholder:text-[var(--ls-muted)] focus:border-[var(--ls-brand)] focus:outline-none focus:ring-2 focus:ring-[var(--ls-focus)]/20"
+            />
+            <p className="text-xs text-[var(--ls-muted)]">
+              Use a password that meets the current account policy (at least 6 characters).
+            </p>
+          </div>
+
+          <button
+            type="submit"
+            disabled={submitting}
+            className="min-h-11 w-full rounded-[var(--ls-radius-control)] bg-[var(--ls-brand)] px-4 py-2.5 text-sm font-semibold text-[var(--ls-on-brand)] hover:bg-[var(--ls-brand-hover)] disabled:opacity-60"
+          >
+            {submitting ? 'Creating account...' : 'Create account'}
+          </button>
+        </form>
+      )}
+
+      <p className="text-xs text-[var(--ls-muted)]">
+        Already registered?{' '}
+        <a href="/login" className="font-semibold text-[var(--ls-brand)] hover:underline">
+          Sign in
+        </a>
+      </p>
+    </AuthSplitShell>
   )
 }
 
-export const EmailConfirmPage: React.FC = () => (
-  <PublicLayout activePath="/auth/confirm" variant="auth" showFooterArtwork={true}>
-    <div className="mx-auto max-w-3xl px-4 py-10 sm:px-6 space-y-6">
-      <div className="border-b border-[var(--ls-border-strong)] pb-4">
-        <p className="text-[11px] font-bold uppercase tracking-widest text-[var(--ls-muted)]">
-          EMAIL CONFIRMATION
-        </p>
-        <h1 className="ls-serif mt-1 text-3xl font-bold text-[var(--ls-ink)]">
-          Email Confirmation
-        </h1>
-      </div>
+export const EmailConfirmPage: React.FC = () => {
+  const [confirmState, setConfirmState] = useState<'verifying' | 'confirmed' | 'pending' | 'error'>(
+    () => {
+      if (typeof window === 'undefined') return 'pending'
+      const params = new URLSearchParams(window.location.search)
+      const hash = window.location.hash
+      const hasTokenOrError =
+        params.has('code') ||
+        params.has('token_hash') ||
+        params.has('error') ||
+        params.has('error_code') ||
+        hash.includes('access_token=') ||
+        hash.includes('error=')
+      return hasTokenOrError ? 'verifying' : 'pending'
+    },
+  )
+  const [statusMessage, setStatusMessage] = useState<string | null>(null)
 
-      <div className="rounded-lg border border-[var(--ls-border)] bg-[var(--ls-surface)] p-8 text-center space-y-4">
-        <span className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-[var(--ls-brand-800)] text-white">
-          <svg viewBox="0 0 24 24" className="h-6 w-6" fill="none" stroke="currentColor" strokeWidth={2.5} aria-hidden="true">
-            <polyline points="20 6 9 17 4 12" strokeLinecap="round" strokeLinejoin="round" />
-          </svg>
-        </span>
-        <h2 className="ls-serif text-2xl font-bold text-[var(--ls-ink)]">Email confirmed</h2>
-        <p className="mx-auto max-w-md text-sm text-[var(--ls-muted)]">
-          Open the verification or sign-in link sent to your email address in the same browser to
-          complete sign-in and access LokSuno.
+  useEffect(() => {
+    let active = true
+    const hasPendingOnly =
+      typeof window !== 'undefined' &&
+      new URLSearchParams(window.location.search).get('pending') === '1' &&
+      !new URLSearchParams(window.location.search).has('code') &&
+      !new URLSearchParams(window.location.search).has('token_hash') &&
+      !window.location.hash.includes('access_token=')
+
+    if (hasPendingOnly) {
+      return undefined
+    }
+
+    void processAuthCallbackAndRestoreSession().then((res) => {
+      if (!active) return
+      if (res.error) {
+        setConfirmState('error')
+        setStatusMessage(res.error.message)
+        return
+      }
+      if (res.session?.isAuthenticated) {
+        setConfirmState('confirmed')
+        setStatusMessage('Your email verification succeeded and your session is active.')
+        return
+      }
+      setConfirmState('pending')
+      setStatusMessage(
+        'Open the confirmation link sent to your email address in this browser to complete verification.',
+      )
+    })
+
+    return () => {
+      active = false
+    }
+  }, [])
+
+  return (
+    <AuthSplitShell
+      activePath="/auth/confirm"
+      asideTitle="Public services, made simpler."
+      asideDescription="Verify your email address to activate citizen grievance tracking and notifications."
+    >
+      <div className="space-y-4 rounded-[var(--ls-radius-panel)] border border-[var(--ls-divider)] bg-[var(--ls-surface)] p-6">
+        <p className="text-xs font-medium uppercase tracking-wider text-[var(--ls-muted)]">
+          Email verification
         </p>
-        <div className="pt-2">
-          <a
-            href="/login"
-            className="inline-flex text-sm font-semibold text-[var(--ls-brand-800)] underline underline-offset-4 hover:text-[var(--ls-brand-700)]"
-          >
-            Continue to LokSuno &rarr;
-          </a>
-        </div>
+
+        {confirmState === 'verifying' && (
+          <div role="status" className="space-y-2">
+            <h1 className="text-2xl font-semibold text-[var(--ls-ink)]">
+              Verifying confirmation link...
+            </h1>
+            <p className="text-sm text-[var(--ls-muted)]">
+              Checking your verification token with the authentication service.
+            </p>
+          </div>
+        )}
+
+        {confirmState === 'confirmed' && (
+          <div role="status" className="space-y-3">
+            <h1 className="text-2xl font-semibold text-[var(--ls-ink)]">Email confirmed</h1>
+            <p className="text-sm text-[var(--ls-muted)]">
+              {statusMessage ??
+                'Your account is verified. Continue to your portal to report or track grievances.'}
+            </p>
+            <div className="pt-1">
+              <a
+                href="/portal"
+                className="inline-flex min-h-10 items-center rounded-[var(--ls-radius-control)] bg-[var(--ls-brand)] px-4 py-2 text-sm font-semibold text-[var(--ls-on-brand)] hover:bg-[var(--ls-brand-hover)]"
+              >
+                Continue to LokSuno →
+              </a>
+            </div>
+          </div>
+        )}
+
+        {confirmState === 'pending' && (
+          <div className="space-y-3">
+            <h1 className="text-2xl font-semibold text-[var(--ls-ink)]">Verification pending</h1>
+            <p className="text-sm text-[var(--ls-muted)]">
+              {statusMessage ??
+                'Open the verification link sent to your email address in the same browser to confirm your account.'}
+            </p>
+            <div className="flex flex-wrap gap-3 pt-1 text-xs">
+              <a
+                href="/login"
+                className="font-semibold text-[var(--ls-brand)] hover:underline"
+              >
+                Return to Sign In →
+              </a>
+              <a href="/register" className="font-medium text-[var(--ls-muted)] hover:underline">
+                Register a different email
+              </a>
+            </div>
+          </div>
+        )}
+
+        {confirmState === 'error' && (
+          <div role="alert" className="space-y-3">
+            <h1 className="text-2xl font-semibold text-[var(--ls-state-danger-fg)]">
+              Verification link expired or invalid
+            </h1>
+            <p className="text-sm text-[var(--ls-muted)]">
+              {statusMessage ??
+                'This confirmation link is invalid or has expired. Sign in or register again to request a fresh confirmation email.'}
+            </p>
+            <div className="flex flex-wrap gap-3 pt-1">
+              <a
+                href="/login"
+                className="inline-flex min-h-10 items-center rounded-[var(--ls-radius-control)] bg-[var(--ls-brand)] px-4 py-2 text-sm font-semibold text-[var(--ls-on-brand)] hover:bg-[var(--ls-brand-hover)]"
+              >
+                Back to Sign In
+              </a>
+              <a
+                href="/register"
+                className="inline-flex min-h-10 items-center rounded-[var(--ls-radius-control)] border border-[var(--ls-border-strong)] px-4 py-2 text-sm font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-hover)]"
+              >
+                Create account
+              </a>
+            </div>
+          </div>
+        )}
       </div>
-    </div>
-  </PublicLayout>
-)
+    </AuthSplitShell>
+  )
+}
 
 export const ForgotPasswordPage: React.FC = () => {
   const [email, setEmail] = useState('')
   const [newPassword, setNewPassword] = useState('')
   const [confirmPassword, setConfirmPassword] = useState('')
+  const [showNewPassword, setShowNewPassword] = useState(false)
   const [recoveryReady, setRecoveryReady] = useState(false)
+  const [isInviteFlow] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false
+    return (
+      window.location.search.includes('type=invite') || window.location.hash.includes('type=invite')
+    )
+  })
   const [passwordUpdated, setPasswordUpdated] = useState(false)
   const [sending, setSending] = useState(false)
   const [statusMsg, setStatusMsg] = useState<string | null>(null)
@@ -194,7 +375,10 @@ export const ForgotPasswordPage: React.FC = () => {
         setErrorMsg(res.error.message)
         return
       }
-      if (res.callbackOutcome === 'password_recovery' || (hasResetSignal && res.session?.isAuthenticated)) {
+      if (
+        res.callbackOutcome === 'password_recovery' ||
+        (hasResetSignal && res.session?.isAuthenticated)
+      ) {
         setRecoveryReady(true)
         setErrorMsg(null)
       }
@@ -259,7 +443,9 @@ export const ForgotPasswordPage: React.FC = () => {
     try {
       const res = await updateRecoveredPassword(newPassword)
       if (!res.ok) {
-        setErrorMsg(res.error?.message ?? 'Unable to update password. Please request a fresh recovery link.')
+        setErrorMsg(
+          res.error?.message ?? 'Unable to update password. Please request a fresh recovery link.',
+        )
         return
       }
       setPasswordUpdated(true)
@@ -269,138 +455,184 @@ export const ForgotPasswordPage: React.FC = () => {
     }
   }
 
-  return (
-    <PublicLayout activePath="/forgot-password" variant="auth">
-      <div className="mx-auto max-w-2xl px-4 py-10 sm:px-6 space-y-6">
-        <NandedSkylineArtwork />
-        <div className="text-center">
-          <h1 className="ls-serif text-3xl font-bold text-[var(--ls-ink)]">
-            {recoveryReady ? 'Set New Password' : 'Reset Password / Account Recovery'}
-          </h1>
-        </div>
+  const headingText = recoveryReady
+    ? 'Set New Password'
+    : 'Reset Password / Account Recovery'
 
-        <div className="rounded-lg border border-[var(--ls-border)] bg-[var(--ls-surface)] p-6 sm:p-8 space-y-5">
-          {recoveryReady ? (
-            passwordUpdated ? (
-              <div className="space-y-4 text-center">
-                <p role="status" className="text-sm font-medium text-[#166534]">
-                  {statusMsg}
-                </p>
-                <a
-                  href="/login"
-                  className="inline-flex rounded-md bg-[var(--ls-brand-800)] px-5 py-2.5 text-sm font-semibold text-white hover:bg-[var(--ls-brand-700)]"
+  return (
+    <AuthSplitShell
+      activePath="/forgot-password"
+      asideTitle={isInviteFlow ? 'Staff invitation onboarding' : 'Account recovery'}
+      asideDescription={
+        isInviteFlow
+          ? 'Set a password for your invited LokSuno staff account to access your assigned department workspace.'
+          : 'Recover access to your registered citizen, officer, or administrator account.'
+      }
+    >
+      <div className="space-y-1">
+        <h1 className="text-2xl font-semibold tracking-tight text-[var(--ls-ink)]">
+          {headingText}
+        </h1>
+        {recoveryReady && isInviteFlow ? (
+          <p className="text-sm text-[var(--ls-muted)]">
+            Complete your invited officer onboarding by choosing an 8+ character password.
+          </p>
+        ) : null}
+      </div>
+
+      <div className="space-y-4">
+        {recoveryReady ? (
+          passwordUpdated ? (
+            <div className="space-y-4 rounded-[var(--ls-radius-panel)] border border-[var(--ls-state-success-border)] bg-[var(--ls-state-success-bg)] p-5">
+              <p role="status" className="text-sm font-medium text-[var(--ls-state-success-fg)]">
+                {statusMsg}
+              </p>
+              <a
+                href="/login"
+                className="inline-flex min-h-10 items-center rounded-[var(--ls-radius-control)] bg-[var(--ls-brand)] px-5 py-2 text-sm font-semibold text-[var(--ls-on-brand)] hover:bg-[var(--ls-brand-hover)]"
+              >
+                Continue to Sign In
+              </a>
+            </div>
+          ) : (
+            <form onSubmit={handlePasswordUpdate} className="space-y-4">
+              <div className="space-y-1.5">
+                <label
+                  htmlFor="recovery-new-password"
+                  className="block text-sm font-medium text-[var(--ls-ink)]"
                 >
-                  Continue to Sign In
-                </a>
-              </div>
-            ) : (
-              <form onSubmit={handlePasswordUpdate} className="space-y-4">
-                <div>
-                  <label htmlFor="recovery-new-password" className="block text-sm font-semibold text-[var(--ls-ink)]">
-                    New password <span className="text-[var(--ls-danger)]">*</span>
-                  </label>
+                  New password
+                </label>
+                <div className="relative">
                   <input
                     id="recovery-new-password"
-                    type="password"
+                    type={showNewPassword ? 'text' : 'password'}
                     required
                     minLength={8}
+                    autoComplete="new-password"
                     value={newPassword}
                     onChange={(e) => setNewPassword(e.target.value)}
                     placeholder="Minimum 8 characters"
-                    className="mt-1.5 w-full rounded-md border border-[var(--ls-border-strong)]/40 bg-white px-3.5 py-2.5 text-sm text-[var(--ls-ink)] focus:border-[var(--ls-brand-800)] focus:outline-none"
+                    className="min-h-11 w-full rounded-[var(--ls-radius-control)] border border-[var(--ls-border-strong)] bg-[var(--ls-surface)] px-3.5 py-2.5 pr-16 text-sm text-[var(--ls-ink)] focus:border-[var(--ls-brand)] focus:outline-none focus:ring-2 focus:ring-[var(--ls-focus)]/20"
                   />
+                  <button
+                    type="button"
+                    onClick={() => setShowNewPassword((prev) => !prev)}
+                    aria-label={showNewPassword ? 'Hide password' : 'Show password'}
+                    className="absolute right-2 top-1/2 -translate-y-1/2 rounded px-2 py-1 text-xs font-medium text-[var(--ls-muted)] hover:text-[var(--ls-ink)]"
+                  >
+                    {showNewPassword ? 'Hide' : 'Show'}
+                  </button>
                 </div>
-                <div>
-                  <label htmlFor="recovery-confirm-password" className="block text-sm font-semibold text-[var(--ls-ink)]">
-                    Confirm new password <span className="text-[var(--ls-danger)]">*</span>
-                  </label>
-                  <input
-                    id="recovery-confirm-password"
-                    type="password"
-                    required
-                    minLength={8}
-                    value={confirmPassword}
-                    onChange={(e) => setConfirmPassword(e.target.value)}
-                    placeholder="Re-enter your new password"
-                    className="mt-1.5 w-full rounded-md border border-[var(--ls-border-strong)]/40 bg-white px-3.5 py-2.5 text-sm text-[var(--ls-ink)] focus:border-[var(--ls-brand-800)] focus:outline-none"
-                  />
-                </div>
-                {errorMsg && (
-                  <p role="alert" className="text-xs font-medium text-[var(--ls-danger)]">
-                    {errorMsg}
-                  </p>
-                )}
-                <button
-                  type="submit"
-                  disabled={sending}
-                  className="w-full rounded-md bg-[var(--ls-brand-800)] px-4 py-2.5 text-sm font-semibold text-white hover:bg-[var(--ls-brand-700)] disabled:opacity-60"
-                >
-                  {sending ? 'Updating password...' : 'Update Password'}
-                </button>
-              </form>
-            )
-          ) : (
-            <>
-              <div className="rounded-md border border-[var(--ls-border)] bg-[var(--ls-surface-paper)] p-4 text-xs leading-relaxed text-[var(--ls-ink)] space-y-1.5">
-                <p className="font-semibold">Account recovery guidance for LokSuno:</p>
-                <ul className="list-disc pl-5 space-y-1 text-[var(--ls-muted)]">
-                  <li>
-                    <strong className="text-[var(--ls-ink)]">Citizens:</strong> Enter your registered
-                    email address and we will send a password reset link.
-                  </li>
-                  <li>
-                    <strong className="text-[var(--ls-ink)]">Staff / Admin:</strong> Use the recovery
-                    form below or contact the Municipal IT Helpdesk for credential assistance.
-                  </li>
-                </ul>
               </div>
 
-              <form onSubmit={handleSubmit} className="space-y-4">
-                <div>
-                  <label htmlFor="recovery-email" className="block text-sm font-semibold text-[var(--ls-ink)]">
-                    Email address <span className="text-[var(--ls-danger)]">*</span>
-                  </label>
-                  <input
-                    id="recovery-email"
-                    type="email"
-                    required
-                    value={email}
-                    onChange={(e) => setEmail(e.target.value)}
-                    placeholder="Enter your registered email address"
-                    className="mt-1.5 w-full rounded-md border border-[var(--ls-border-strong)]/40 bg-white px-3.5 py-2.5 text-sm text-[var(--ls-ink)] focus:border-[var(--ls-brand-800)] focus:outline-none"
-                  />
-                </div>
-                {errorMsg && (
-                  <p role="alert" className="text-xs font-medium text-[var(--ls-danger)]">
-                    {errorMsg}
-                  </p>
-                )}
-                {statusMsg && (
-                  <p role="status" className="text-xs font-medium text-[#166534]">
-                    {statusMsg}
-                  </p>
-                )}
-                <button
-                  type="submit"
-                  disabled={sending}
-                  className="w-full rounded-md bg-[var(--ls-brand-800)] px-4 py-2.5 text-sm font-semibold text-white hover:bg-[var(--ls-brand-700)] disabled:opacity-60"
+              <div className="space-y-1.5">
+                <label
+                  htmlFor="recovery-confirm-password"
+                  className="block text-sm font-medium text-[var(--ls-ink)]"
                 >
-                  {sending ? 'Sending...' : 'Send Recovery Link'}
-                </button>
-              </form>
-            </>
-          )}
+                  Confirm new password
+                </label>
+                <input
+                  id="recovery-confirm-password"
+                  type={showNewPassword ? 'text' : 'password'}
+                  required
+                  minLength={8}
+                  autoComplete="new-password"
+                  value={confirmPassword}
+                  onChange={(e) => setConfirmPassword(e.target.value)}
+                  placeholder="Re-enter your new password"
+                  className="min-h-11 w-full rounded-[var(--ls-radius-control)] border border-[var(--ls-border-strong)] bg-[var(--ls-surface)] px-3.5 py-2.5 text-sm text-[var(--ls-ink)] focus:border-[var(--ls-brand)] focus:outline-none focus:ring-2 focus:ring-[var(--ls-focus)]/20"
+                />
+              </div>
 
-          <div className="pt-1 text-center">
-            <a
-              href="/login"
-              className="text-sm font-semibold text-[var(--ls-brand-800)] underline underline-offset-4 hover:text-[var(--ls-brand-700)]"
-            >
-              &larr; Back to Sign In
-            </a>
-          </div>
+              {errorMsg && (
+                <p role="alert" className="text-xs font-medium text-[var(--ls-state-danger-fg)]">
+                  {errorMsg}
+                </p>
+              )}
+
+              <button
+                type="submit"
+                disabled={sending}
+                className="min-h-11 w-full rounded-[var(--ls-radius-control)] bg-[var(--ls-brand)] px-4 py-2.5 text-sm font-semibold text-[var(--ls-on-brand)] hover:bg-[var(--ls-brand-hover)] disabled:opacity-60"
+              >
+                {sending
+                  ? 'Updating password...'
+                  : isInviteFlow
+                    ? 'Activate Account'
+                    : 'Update Password'}
+              </button>
+            </form>
+          )
+        ) : (
+          <>
+            <div className="space-y-1.5 rounded-[var(--ls-radius-panel)] border border-[var(--ls-divider)] bg-[var(--ls-surface-subtle)] p-4 text-xs leading-relaxed text-[var(--ls-muted)]">
+              <p className="font-semibold text-[var(--ls-ink)]">Account recovery guidance:</p>
+              <ul className="list-disc space-y-1 pl-5">
+                <li>
+                  <strong className="text-[var(--ls-ink)]">Citizens:</strong> Enter your registered
+                  email to request a password reset link.
+                </li>
+                <li>
+                  <strong className="text-[var(--ls-ink)]">Staff / Admin:</strong> Use the recovery
+                  form below or contact the Municipal IT Helpdesk if your invite expired.
+                </li>
+              </ul>
+            </div>
+
+            <form onSubmit={handleSubmit} className="space-y-4">
+              <div className="space-y-1.5">
+                <label
+                  htmlFor="recovery-email"
+                  className="block text-sm font-medium text-[var(--ls-ink)]"
+                >
+                  Email address
+                </label>
+                <input
+                  id="recovery-email"
+                  type="email"
+                  autoComplete="email"
+                  required
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  placeholder="Enter your registered email address"
+                  className="min-h-11 w-full rounded-[var(--ls-radius-control)] border border-[var(--ls-border-strong)] bg-[var(--ls-surface)] px-3.5 py-2.5 text-sm text-[var(--ls-ink)] focus:border-[var(--ls-brand)] focus:outline-none focus:ring-2 focus:ring-[var(--ls-focus)]/20"
+                />
+              </div>
+
+              {errorMsg && (
+                <p role="alert" className="text-xs font-medium text-[var(--ls-state-danger-fg)]">
+                  {errorMsg}
+                </p>
+              )}
+
+              {statusMsg && (
+                <p role="status" className="text-xs font-medium text-[var(--ls-state-success-fg)]">
+                  {statusMsg}
+                </p>
+              )}
+
+              <button
+                type="submit"
+                disabled={sending}
+                className="min-h-11 w-full rounded-[var(--ls-radius-control)] bg-[var(--ls-brand)] px-4 py-2.5 text-sm font-semibold text-[var(--ls-on-brand)] hover:bg-[var(--ls-brand-hover)] disabled:opacity-60"
+              >
+                {sending ? 'Sending...' : 'Send Recovery Link'}
+              </button>
+            </form>
+          </>
+        )}
+
+        <div className="pt-1 text-center">
+          <a
+            href="/login"
+            className="text-xs font-semibold text-[var(--ls-brand)] hover:underline"
+          >
+            ← Back to Sign In
+          </a>
         </div>
       </div>
-    </PublicLayout>
+    </AuthSplitShell>
   )
 }

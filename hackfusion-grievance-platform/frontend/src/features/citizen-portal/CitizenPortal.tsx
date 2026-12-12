@@ -8,6 +8,7 @@ import { CitizenLoginPage } from '../public/AuthPages'
 import {
   getCanonicalPathForCitizenView,
   resolveCitizenRoute,
+  validateSafeReturnPath,
 } from '../../routes/routeRegistry'
 import {
   classifyRoleLookupError,
@@ -482,7 +483,41 @@ const CitizenPortalContent: React.FC<PortalBridgeCallbacks> = ({
         }
         if (res.callbackOutcome === 'signed_in' && res.session) {
           setAuthCallbackError(null)
-          setRoute('dashboard')
+          let pendingReturn: string | null = null
+          if (typeof window !== 'undefined') {
+            try {
+              const raw = window.sessionStorage.getItem('loksuno_pending_auth_return_to')
+              window.sessionStorage.removeItem('loksuno_pending_auth_return_to')
+              pendingReturn = validateSafeReturnPath(raw, 'citizen')
+            } catch {
+              pendingReturn = null
+            }
+          }
+          if (pendingReturn && typeof window !== 'undefined') {
+            window.history.replaceState({}, '', pendingReturn)
+            const resolved = resolveCitizenRoute(
+              new URL(pendingReturn, window.location.origin).pathname,
+              new URL(pendingReturn, window.location.origin).search,
+            )
+            setRouteVoiceMode(resolved.voiceMode)
+            if (
+              resolved.view === 'new_grievance' ||
+              resolved.view === 'my_grievances' ||
+              resolved.view === 'grievance_detail' ||
+              resolved.view === 'profile' ||
+              resolved.view === 'assistant' ||
+              resolved.view === 'citizen_map'
+            ) {
+              setRoute(resolved.view)
+              if (resolved.view === 'grievance_detail' && resolved.trackingRef) {
+                setSelectedRef(resolved.trackingRef)
+              }
+            } else {
+              setRoute('dashboard')
+            }
+          } else {
+            setRoute('dashboard')
+          }
         } else if (res.callbackOutcome === 'error' && res.error) {
           setAuthCallbackError(res.error)
         }
