@@ -3,7 +3,6 @@ import { AccessibilityDialog } from '../components/AccessibilityDialog'
 import { EmergencyCallButton } from '../components/EmergencyCallButton'
 import { LanguageSelector } from '../components/LanguageSelector'
 import { LokSunoLogo } from '../components/LokSunoLogo'
-import { NandedSkylineArtwork } from '../components/NandedSkylineArtwork'
 import { useFocusTrap } from '../components/ui/useFocusTrap'
 import { useLocale } from '../i18n/localeContextState'
 
@@ -16,9 +15,8 @@ export interface PublicLayoutProps {
 }
 
 const PUBLIC_NAV = [
-  { href: '/', label: 'Home' },
   { href: '/services', label: 'Services' },
-  { href: '/track', label: 'Track Request' },
+  { href: '/track', label: 'Track' },
   { href: '/help', label: 'Help' },
 ]
 
@@ -26,7 +24,6 @@ export const PublicLayout: React.FC<PublicLayoutProps> = ({
   activePath = '/',
   variant = 'public',
   showAuthActions = true,
-  showFooterArtwork = false,
   children,
 }) => {
   const { t } = useLocale()
@@ -63,17 +60,14 @@ export const PublicLayout: React.FC<PublicLayoutProps> = ({
                 </svg>
               </button>
             ) : null}
-            <a href="/" className="shrink-0 focus:outline-none">
-              <LokSunoLogo />
+            <a href="/" aria-label={t('publicNav.homeAria')} className="shrink-0 focus:outline-none">
+              <LokSunoLogo compact />
             </a>
 
             {!isAuthVariant ? (
               <nav aria-label={t('publicNav.primaryAria')} className="hidden items-center gap-1 md:flex">
                 {PUBLIC_NAV.map((item) => {
-                  const isActive =
-                    item.href === '/'
-                      ? activePath === '/'
-                      : activePath.startsWith(item.href)
+                  const isActive = activePath.startsWith(item.href)
                   return (
                     <a
                       key={item.href}
@@ -94,24 +88,23 @@ export const PublicLayout: React.FC<PublicLayoutProps> = ({
           </div>
 
           <div className="flex items-center gap-2 sm:gap-3">
-            <div className="hidden sm:block">
-              <EmergencyCallButton size="sm" variant="outline" />
-            </div>
             <LanguageSelector compact />
             <AccessibilityDialog />
+            {isAuthVariant ? (
+              <a
+                href="/"
+                className="hidden rounded-[var(--ls-radius-control)] border border-[var(--ls-divider)] bg-[var(--ls-surface)] px-3 py-1.5 text-xs font-medium text-[var(--ls-ink-secondary)] hover:bg-[var(--ls-hover)] hover:text-[var(--ls-ink)] sm:inline-flex"
+              >
+                Public website
+              </a>
+            ) : null}
             {!isAuthVariant && showAuthActions ? (
-              <div className="hidden items-center gap-2 border-l border-[var(--ls-divider)] pl-3 sm:flex">
+              <div className="hidden items-center gap-2 sm:flex">
                 <a
                   href="/login"
-                  className="rounded-[var(--ls-radius-control)] border border-[var(--ls-divider)] bg-[var(--ls-surface)] px-3 py-1.5 text-xs font-semibold text-[var(--ls-ink)] hover:bg-[var(--ls-hover)]"
+                  className="rounded-[var(--ls-radius-control)] bg-[var(--ls-brand)] px-3.5 py-2 text-xs font-semibold text-[var(--ls-on-brand)] hover:bg-[var(--ls-brand-hover)]"
                 >
-                  {'Sign in'}
-                </a>
-                <a
-                  href="/register"
-                  className="rounded-[var(--ls-radius-control)] bg-[var(--ls-brand)] px-3 py-1.5 text-xs font-semibold text-[var(--ls-on-brand)] hover:bg-[var(--ls-brand-hover)]"
-                >
-                  {'Create account'}
+                  Sign in
                 </a>
               </div>
             ) : null}
@@ -120,7 +113,7 @@ export const PublicLayout: React.FC<PublicLayoutProps> = ({
 
         {/* Accessible Mobile Menu Drawer */}
         {mobileMenuOpen && !isAuthVariant ? (
-          <div className="fixed inset-0 z-40 flex md:hidden" role="dialog" aria-modal="true" aria-label={t('publicNav.mobileAria')}>
+          <div className="fixed inset-0 z-[60] flex md:hidden" role="dialog" aria-modal="true" aria-label={t('publicNav.mobileAria')}>
             <div
               className="fixed inset-0 bg-black/45"
               onClick={() => setMobileMenuOpen(false)}
@@ -128,7 +121,7 @@ export const PublicLayout: React.FC<PublicLayoutProps> = ({
             />
             <div
               ref={mobileDrawerRef}
-              className="relative z-50 flex w-72 max-w-[85vw] flex-col justify-between border-r border-[var(--ls-divider)] bg-[var(--ls-surface)] px-4 py-5 shadow-xl"
+              className="relative z-[70] flex w-72 max-w-[85vw] flex-col justify-between border-r border-[var(--ls-divider)] bg-[var(--ls-surface)] px-4 py-5 shadow-xl"
             >
               <div className="space-y-4">
                 <div className="flex items-center justify-between border-b border-[var(--ls-divider)] pb-3">
@@ -143,7 +136,7 @@ export const PublicLayout: React.FC<PublicLayoutProps> = ({
                   </button>
                 </div>
                 <nav aria-label={t('publicNav.mobileAria')} className="space-y-1">
-                  {PUBLIC_NAV.map((item) => {
+                  {[{ href: '/', label: 'Home' }, ...PUBLIC_NAV].map((item) => {
                     const isActive =
                       item.href === '/'
                         ? activePath === '/'
@@ -192,76 +185,40 @@ export const PublicLayout: React.FC<PublicLayoutProps> = ({
         ) : null}
       </header>
 
-      <main id="main-content" tabIndex={-1} className="flex-1 focus:outline-none">
+      <main id="main-content" tabIndex={-1} className="flex flex-1 flex-col focus:outline-none">
         {children}
       </main>
 
-      {showFooterArtwork ? (
-        <div className="mx-auto w-full max-w-[1440px] px-4 pt-4 sm:px-6 lg:px-8">
-          <NandedSkylineArtwork />
-        </div>
-      ) : null}
-
-      <footer className="mt-10 border-t border-[var(--ls-divider)] bg-[var(--ls-surface-subtle)] text-[var(--ls-ink)]">
-        <div className="mx-auto max-w-[1440px] px-4 py-8 sm:px-6 lg:px-8">
-          <div className="grid grid-cols-1 gap-6 border-b border-[var(--ls-divider)] pb-6 md:grid-cols-12">
-            <div className="space-y-2 md:col-span-5">
-              <span translate="no" className="notranslate ls-serif text-xl font-bold text-[var(--ls-brand)]">
-                LokSuno
-              </span>
-              <p className="max-w-sm text-xs leading-relaxed text-[var(--ls-muted)]">
-                {'Citizen grievance redressal portal for Nanded Municipal Corporation — structured intake, transparent SLA tracking, and accountable civic resolution.'}
-              </p>
-            </div>
-
-            <nav aria-label={t('publicNav.footerAria')} className="grid grid-cols-2 gap-6 text-xs sm:grid-cols-3 md:col-span-7">
-              <div className="space-y-1.5">
-                <p className="font-bold uppercase tracking-wider text-[var(--ls-ink)]">
-                  {'Public Links'}
-                </p>
-                <a href="/" className="block text-[var(--ls-muted)] hover:text-[var(--ls-brand)] hover:underline">
-                  {'Home'}
-                </a>
-                <a href="/services" className="block text-[var(--ls-muted)] hover:text-[var(--ls-brand)] hover:underline">
-                  {'Services'}
-                </a>
-                <a href="/track" className="block text-[var(--ls-muted)] hover:text-[var(--ls-brand)] hover:underline">
-                  {'Track Request'}
-                </a>
-              </div>
-              <div className="space-y-1.5">
-                <p className="font-bold uppercase tracking-wider text-[var(--ls-ink)]">
-                  {'Help & Support'}
-                </p>
-                <a href="/help" className="block text-[var(--ls-muted)] hover:text-[var(--ls-brand)] hover:underline">
-                  {'Help Center & FAQ'}
-                </a>
-                <a href="/accessibility" className="block text-[var(--ls-muted)] hover:text-[var(--ls-brand)] hover:underline">
-                  {'Accessibility'}
-                </a>
-                <a href="tel:112" className="block font-semibold text-red-700 hover:underline">
-                  {'Emergency Helpline: 112'}
-                </a>
-              </div>
-              <div className="space-y-1.5">
-                <p className="font-bold uppercase tracking-wider text-[var(--ls-ink)]">
-                  {'Legal & Portals'}
-                </p>
-                <a href="/policies/privacy" className="block text-[var(--ls-muted)] hover:text-[var(--ls-brand)] hover:underline">
-                  {'Privacy Policy'}
-                </a>
-                <a href="/policies/terms" className="block text-[var(--ls-muted)] hover:text-[var(--ls-brand)] hover:underline">
-                  {'Terms of Use'}
-                </a>
-                <a href="/login" className="block text-[var(--ls-muted)] hover:text-[var(--ls-brand)] hover:underline">
-                  {'Citizen & Officer Sign In'}
-                </a>
-              </div>
-            </nav>
+      <footer className="border-t border-[var(--ls-divider)] bg-[var(--ls-surface)] text-[var(--ls-ink)]">
+        <div
+          className={`mx-auto flex max-w-[1440px] flex-wrap items-center justify-between gap-4 px-4 py-4 text-xs text-[var(--ls-muted)] sm:px-6 lg:px-8 ${
+            isAuthVariant ? '' : 'pb-16 sm:pb-4 lg:pr-44'
+          }`}
+        >
+          <nav aria-label={t('publicNav.footerAria')} className="flex flex-wrap items-center gap-4 sm:gap-6">
+            <a href="/policies/privacy" className="hover:text-[var(--ls-ink)] hover:underline">
+              Privacy
+            </a>
+            <a href="/policies/terms" className="hover:text-[var(--ls-ink)] hover:underline">
+              Terms of use
+            </a>
+            <a href="/accessibility" className="hover:text-[var(--ls-ink)] hover:underline">
+              Accessibility
+            </a>
+            <a href="/help" className="hover:text-[var(--ls-ink)] hover:underline">
+              Help
+            </a>
+            <a href="/admin/login" className="hover:text-[var(--ls-ink)] hover:underline">
+              Admin sign-in
+            </a>
+          </nav>
+          <div className="flex flex-wrap items-center gap-3">
+            <a href="tel:112" className="font-medium text-red-700 hover:underline">
+              Emergency 112
+            </a>
+            <span aria-hidden="true">·</span>
+            <span>{t('publicNav.footerBrand')}</span>
           </div>
-          <p className="pt-4 text-[11px] text-[var(--ls-muted)]">
-            {'LokSuno Civic Redressal Platform · Government of Maharashtra District Service'}
-          </p>
         </div>
       </footer>
     </div>

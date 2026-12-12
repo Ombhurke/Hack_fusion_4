@@ -1567,7 +1567,10 @@
     "toggle": "सार्वजनिक नेविगेशन टॉगल करें",
     "primaryAria": "सार्वजनिक नेविगेशन",
     "mobileAria": "मोबाइल सार्वजनिक नेविगेशन",
-    "footerAria": "फ़ुटर नेविगेशन"
+    "footerAria": "फ़ुटर नेविगेशन",
+    "homeAria": "लोकसुनो होम",
+    "footerBrand": "लोकसुनो · नागरिक शिकायत सेवाएँ",
+    "serviceOverviewAria": "सेवा विवरण"
   },
   "assistant": {
     "heading": "लोकसुनो सहायक",

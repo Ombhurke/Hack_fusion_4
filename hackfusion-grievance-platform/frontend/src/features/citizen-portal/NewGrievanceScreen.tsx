@@ -42,6 +42,7 @@ import {
   matchJurisdictionFromText,
   sanitizeLocalityText,
 } from '../ai-support/agentDraftEngine'
+import { resolveServiceSlugFromCatalog } from '../public/ServicesDirectoryPage'
 import {
   AGENT_DRAFT_READY_EVENT,
   clearAgentPrefillDraft,
@@ -346,6 +347,42 @@ export const NewGrievanceScreen: React.FC<NewGrievanceScreenProps> = ({
       window.removeEventListener('loksuno:ai-prefill-grievance', onPrefill)
     }
   }, [categories])
+
+  const appliedUrlCategoryRef = useRef(false)
+  useEffect(() => {
+    if (
+      appliedUrlCategoryRef.current ||
+      categories.length === 0 ||
+      selectedCategoryId ||
+      hasUserEditedRef.current ||
+      typeof window === 'undefined'
+    ) {
+      return
+    }
+    const rawCatParam = new URLSearchParams(window.location.search).get('category')?.trim()
+    if (!rawCatParam) return
+    const lowerParam = rawCatParam.toLowerCase()
+    const catalogEntry = resolveServiceSlugFromCatalog(lowerParam)
+    const matched =
+      categories.find((c) => c.category_id.toLowerCase() === lowerParam) ??
+      categories.find((c) => c.category_name.toLowerCase() === lowerParam) ??
+      (catalogEntry
+        ? categories.find((c) => {
+            const hay = `${c.category_name} ${c.subcategory}`.toLowerCase()
+            return (
+              hay.includes(catalogEntry.categoryName.toLowerCase()) ||
+              catalogEntry.categoryMatchKeywords.some((kw) => hay.includes(kw))
+            )
+          })
+        : undefined)
+    if (!matched) return
+    appliedUrlCategoryRef.current = true
+    const timer = window.setTimeout(() => {
+      setSelectedCategoryId(matched.category_id)
+      setSelectedCategoryName(matched.category_name)
+    }, 0)
+    return () => window.clearTimeout(timer)
+  }, [categories, selectedCategoryId])
 
   const queueDraftSave = (next: OfflineDraftFields) => {
     hasUserEditedRef.current = true

@@ -1,5 +1,8 @@
-import { render, screen } from '@testing-library/react'
-import { describe, expect, it } from 'vitest'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { setAuthClientForTests } from '../../services/authService'
+import { CitizenLoginPage } from './AuthPages'
+import { EmailConfirmPage, ForgotPasswordPage } from './RegisterAndRecoveryPages'
 import { EmergencyCallButton } from '../../components/EmergencyCallButton'
 import { EmptyStateCard, ErrorStateCard, LoadingStateCard } from '../../components/SystemStates'
 import { WorkspaceShell } from '../../components/WorkspaceShell'
@@ -24,22 +27,129 @@ function wrapProviders(ui: React.ReactElement) {
 }
 
 describe('LokSuno Public, Support, AI Shell & System States', () => {
+  afterEach(() => {
+    setAuthClientForTests(null)
+    vi.restoreAllMocks()
+    window.history.replaceState({}, '', '/')
+    window.sessionStorage.clear()
+  })
+
   it('renders EmergencyCallButton as a direct tel:112 link', () => {
     render(<EmergencyCallButton />)
     const link = screen.getByRole('link', { name: /Call 112/i })
     expect(link).toHaveAttribute('href', 'tel:112')
   })
 
-  it('renders ServicesDirectoryPage and detail view', () => {
-    render(wrapProviders(<ServicesDirectoryPage />))
+  it('renders ServicesDirectoryPage, preserves category intent, and handles unknown slugs', () => {
+    const { unmount } = render(wrapProviders(<ServicesDirectoryPage />))
     expect(screen.getByRole('heading', { name: /Services & Departments/i })).toBeInTheDocument()
     expect(screen.getByText('Water supply')).toBeInTheDocument()
+    unmount()
 
-    render(wrapProviders(<ServicesDirectoryPage slug="water-supply" />))
+    const { unmount: unmountDetail } = render(wrapProviders(<ServicesDirectoryPage slug="water-supply" />))
     expect(screen.getByRole('link', { name: /Start this grievance/i })).toHaveAttribute(
       'href',
-      '/login',
+      '/login?returnTo=%2Fportal%2Freport%3Fcategory%3Dwater-supply',
     )
+    unmountDetail()
+
+    render(wrapProviders(<ServicesDirectoryPage slug="unknown-civic-category" />))
+    expect(screen.getByRole('heading', { name: /Service category not found/i })).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: /Browse all services/i })).toHaveAttribute(
+      'href',
+      '/services',
+    )
+  })
+
+  it('handles PublicTrackPage ?ref= prefill and fail-closed 503, 404, and 429 responses', async () => {
+    window.history.replaceState({}, '', '/track?ref=LS-2026-00012')
+    const fetchSpy = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce({
+        ok: false,
+        status: 503,
+        json: async () => ({ detail: 'disabled' }),
+      } as Response)
+      .mockResolvedValueOnce({
+        ok: false,
+        status: 404,
+        json: async () => ({ detail: 'not found' }),
+      } as Response)
+      .mockResolvedValueOnce({
+        ok: false,
+        status: 429,
+        json: async () => ({ detail: 'rate limited' }),
+      } as Response)
+
+    render(wrapProviders(<PublicTrackPage />))
+    const input = screen.getByLabelText(/Tracking reference/i) as HTMLInputElement
+    expect(input.value).toBe('LS-2026-00012')
+
+    fireEvent.click(screen.getByRole('button', { name: /Check status/i }))
+    expect(await screen.findByText(/Public tracking is unavailable/i)).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: /Sign in to track/i })).toHaveAttribute(
+      'href',
+      '/login?returnTo=%2Fportal%2Fgrievances',
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: /Check status/i }))
+    expect(await screen.findByText(/No public record matched that reference/i)).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: /Check status/i }))
+    expect(await screen.findByText(/Too many lookup attempts/i)).toBeInTheDocument()
+    expect(fetchSpy).toHaveBeenCalledTimes(3)
+  })
+
+  it('renders HelpAndSupportPage FAQ search inside PublicLayout with Emergency 112', () => {
+    render(wrapProviders(<HelpAndSupportPage />))
+    expect(screen.getByRole('heading', { name: /Help, FAQ & Human Support/i })).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: /Call 112/i })).toHaveAttribute('href', 'tel:112')
+    const search = screen.getByRole('searchbox')
+    fireEvent.change(search, { target: { value: 'track' } })
+    expect(screen.getByText(/How can I track my request\?/i)).toBeInTheDocument()
+  })
+
+  it('validates Confirm password mismatch and preserves ?returnTo= on CitizenLoginPage', async () => {
+    window.history.replaceState({}, '', '/login?returnTo=%2Fportal%2Freport%3Fcategory%3Dwater-supply')
+    setAuthClientForTests({
+      signInWithOtp: vi.fn().mockResolvedValue({ data: { user: null, session: null }, error: null }),
+      getSession: vi.fn().mockResolvedValue({ data: { session: null }, error: null }),
+      signOut: vi.fn().mockResolvedValue({ error: null }),
+      onAuthStateChange: vi.fn().mockReturnValue({
+        data: { subscription: { unsubscribe: vi.fn() } },
+      }),
+      exchangeCodeForSession: vi.fn().mockResolvedValue({ data: { session: null }, error: null }),
+      verifyOtp: vi.fn().mockResolvedValue({ data: { session: null }, error: null }),
+    })
+
+    render(wrapProviders(<CitizenLoginPage />))
+    await waitFor(() => {
+      expect(screen.getByRole('heading', { name: 'Citizen Sign In' })).toBeInTheDocument()
+    })
+    fireEvent.click(screen.getByRole('button', { name: /Create account/i }))
+    fireEvent.change(screen.getByLabelText('Email address'), { target: { value: 'test@example.com' } })
+    fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'secret123' } })
+    fireEvent.change(screen.getByLabelText('Confirm password'), { target: { value: 'different123' } })
+    fireEvent.click(screen.getByRole('button', { name: /Create Citizen Account/i }))
+    expect(await screen.findByText(/Passwords do not match/i)).toBeInTheDocument()
+  })
+
+  it('renders truthful EmailConfirmPage states and invite-vs-recovery ForgotPasswordPage', async () => {
+    window.history.replaceState({}, '', '/auth/confirm?pending=1')
+    const { unmount } = render(wrapProviders(<EmailConfirmPage />))
+    expect(await screen.findByRole('heading', { name: /Verification pending/i })).toBeInTheDocument()
+    unmount()
+
+    window.history.replaceState({}, '', '/auth/confirm?error=otp_expired')
+    const { unmount: unmountErr } = render(wrapProviders(<EmailConfirmPage />))
+    expect(
+      await screen.findByRole('heading', { name: /Verification link expired or invalid/i }),
+    ).toBeInTheDocument()
+    unmountErr()
+
+    window.history.replaceState({}, '', '/reset-password?type=invite')
+    render(wrapProviders(<ForgotPasswordPage />))
+    expect(await screen.findByText(/Staff invitation onboarding/i)).toBeInTheDocument()
   })
 
   it('renders PublicTrackPage, Help, Privacy, Terms, and Accessibility pages', () => {

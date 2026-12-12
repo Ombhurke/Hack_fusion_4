@@ -10,18 +10,22 @@ describe('LokSuno App Entry & Protected Boundary', () => {
     window.history.replaceState({}, '', '/')
   })
 
-  it('renders LokSuno Sky Tear landing page on root route', async () => {
+  it('renders redesigned LokSuno Civic Home landing page on root route', async () => {
     window.history.replaceState({}, '', '/')
     render(<App />)
 
     expect(
-      await screen.findByText('Marathi · Hindi · English Intake', {}, { timeout: 5000 }),
+      await screen.findByRole('heading', { name: /Your concerns deserve action\./i }, { timeout: 5000 }),
     ).toBeInTheDocument()
-    expect(screen.getByText('LokSuno')).toBeInTheDocument()
-    expect(screen.getByText('Agentic Redressal')).toBeInTheDocument()
-    expect(screen.getByText('for Every Citizen')).toBeInTheDocument()
-    expect(screen.getByText('Turn Complaints Into')).toBeInTheDocument()
-    expect(screen.getByText('Accountable Action')).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Report an issue' })).toHaveAttribute(
+      'href',
+      '/login?returnTo=%2Fportal%2Freport',
+    )
+    expect(screen.getByRole('button', { name: 'Ask Sahayak' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Browse civic services' })).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Services' })).toHaveAttribute('href', '/services')
+    expect(screen.queryByText('Marathi · Hindi · English Intake')).not.toBeInTheDocument()
+    expect(screen.queryByText('Agentic Redressal')).not.toBeInTheDocument()
   })
 
   it('renders dedicated authentication page at /login without exposing officer sign-in mode', async () => {
@@ -47,6 +51,10 @@ describe('LokSuno App Entry & Protected Boundary', () => {
     expect(screen.getByLabelText('Email address')).toBeInTheDocument()
     expect(screen.getByLabelText('Password')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Sign In' })).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Forgot password?' })).toHaveAttribute(
+      'href',
+      '/forgot-password',
+    )
   })
 
   it('renders LokSuno Citizen Grievance Portal login page at /portal and blocks protected navigation when signed out', async () => {

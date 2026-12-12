@@ -340,9 +340,18 @@ export function App() {
     pathname.startsWith('/assistant') ||
     pathname.startsWith('/portal/assistant')
 
+  const isAuthUtilityRoute =
+    pathname.startsWith('/login') ||
+    pathname.startsWith('/register') ||
+    pathname.startsWith('/forgot-password') ||
+    pathname.startsWith('/reset-password') ||
+    pathname.startsWith('/auth/confirm') ||
+    pathname.startsWith('/auth/callback')
+
   const showCitizenCompanion =
     !pathname.startsWith('/admin') &&
     !pathname.startsWith('/officer') &&
+    !isAuthUtilityRoute &&
     !hasInlineSahayakSurface
 
   useEffect(() => {
@@ -741,33 +750,41 @@ class AppErrorBoundary extends Component<{ children: ReactNode }, BoundaryState>
   }
 }
 
+const PublicLayout = lazy(() =>
+  import('./layouts/PublicLayout').then((m) => ({ default: m.PublicLayout })),
+)
+
 function NotFoundPage({ pathname }: { pathname: string }) {
   return (
-    <main className="flex min-h-screen items-center justify-center bg-[var(--ls-canvas)] px-4 py-12 text-[var(--ls-ink)]">
-      <div className="w-full max-w-md space-y-4 rounded-[var(--ls-radius-dialog)] border border-[var(--ls-divider)] bg-[var(--ls-surface)] p-6 text-center">
-        <p className="text-xs font-medium text-[var(--ls-brand)]">
-          404 · Route Not Found
-        </p>
-        <h1 className="text-xl font-semibold text-[var(--ls-ink)]">Page not found</h1>
-        <p className="text-sm text-[var(--ls-muted)]">
-          The requested path <code className="rounded bg-[var(--ls-surface-subtle)] px-1.5 py-0.5 text-xs">{pathname}</code> does not exist in LokSuno.
-        </p>
-        <div className="flex justify-center gap-3 pt-2">
-          <a
-            href="/"
-            className="rounded-[var(--ls-radius-control)] bg-[var(--ls-brand)] px-4 py-2 text-sm font-medium text-[var(--ls-on-brand)] hover:bg-[var(--ls-brand-hover)]"
-          >
-            Home
-          </a>
-          <a
-            href="/portal"
-            className="rounded-[var(--ls-radius-control)] border border-[var(--ls-border-strong)] px-4 py-2 text-sm font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-hover)]"
-          >
-            Citizen Portal
-          </a>
+    <PublicLayout activePath={pathname}>
+      <div className="mx-auto flex w-full max-w-lg flex-1 items-center justify-center px-4 py-16">
+        <div className="w-full space-y-4 rounded-[var(--ls-radius-dialog)] border border-[var(--ls-divider)] bg-[var(--ls-surface)] p-6 text-center">
+          <p className="text-xs font-medium text-[var(--ls-brand)]">404 · Route Not Found</p>
+          <h1 className="text-xl font-semibold text-[var(--ls-ink)]">Page not found</h1>
+          <p className="text-sm text-[var(--ls-muted)]">
+            The requested path{' '}
+            <code className="rounded bg-[var(--ls-surface-subtle)] px-1.5 py-0.5 text-xs">
+              {pathname}
+            </code>{' '}
+            does not exist in LokSuno.
+          </p>
+          <div className="flex justify-center gap-3 pt-2">
+            <a
+              href="/"
+              className="rounded-[var(--ls-radius-control)] bg-[var(--ls-brand)] px-4 py-2 text-sm font-medium text-[var(--ls-on-brand)] hover:bg-[var(--ls-brand-hover)]"
+            >
+              Return Home
+            </a>
+            <a
+              href="/services"
+              className="rounded-[var(--ls-radius-control)] border border-[var(--ls-border-strong)] px-4 py-2 text-sm font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-hover)]"
+            >
+              Browse Services
+            </a>
+          </div>
         </div>
       </div>
-    </main>
+    </PublicLayout>
   )
 }
 

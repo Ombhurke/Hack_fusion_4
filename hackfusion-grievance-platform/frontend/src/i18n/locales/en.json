@@ -1567,7 +1567,10 @@
     "toggle": "Toggle public navigation",
     "primaryAria": "Public navigation",
     "mobileAria": "Mobile public navigation",
-    "footerAria": "Footer navigation"
+    "footerAria": "Footer navigation",
+    "homeAria": "LokSuno home",
+    "footerBrand": "LokSuno · Civic grievance services",
+    "serviceOverviewAria": "Service overview"
   },
   "assistant": {
     "heading": "LokSuno Assistant",
