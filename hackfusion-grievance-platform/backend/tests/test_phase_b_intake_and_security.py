@@ -98,8 +98,7 @@ def test_manual_intake_idempotency_and_background_classifier(monkeypatch) -> Non
             sql = " ".join(raw_sql.split())
             if (
                 "SELECT payload_sha256, grievance_id, tracking_ref FROM "
-                "app.grievance_intake_idempotency"
-                in sql
+                "app.grievance_intake_idempotency" in sql
             ):
                 return _FakeRes(idem_store.get(str(params[1])))
             if "FROM app.user_profiles" in sql:

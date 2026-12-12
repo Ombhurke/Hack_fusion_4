@@ -233,9 +233,11 @@ class NavigationSubAgent:
             llm_succeeded = True
             llm_reply = llm_resp.reply
             if "GOAL_COMPLETED" in llm_resp.reply:
-                clean_msg = llm_resp.reply.replace("GOAL_COMPLETED:", "").replace(
-                    "GOAL_COMPLETED", ""
-                ).strip()
+                clean_msg = (
+                    llm_resp.reply.replace("GOAL_COMPLETED:", "")
+                    .replace("GOAL_COMPLETED", "")
+                    .strip()
+                )
                 return NavigationResolution(
                     action=None,
                     guidance_state=prior_guidance_state,
@@ -368,8 +370,10 @@ class NavigationSubAgent:
                 and m.enabled
                 and "loading" not in m.label.lower()
             ]
-            top = remaining[0] if remaining else resolve_bridging_element(
-                observation, goal, completed_set
+            top = (
+                remaining[0]
+                if remaining
+                else resolve_bridging_element(observation, goal, completed_set)
             )
             if top is not None:
                 purpose_text = top.purpose.strip().rstrip(".") if top.purpose else ""

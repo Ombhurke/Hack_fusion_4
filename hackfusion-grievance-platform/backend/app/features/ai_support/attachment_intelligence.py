@@ -486,9 +486,7 @@ class AttachmentAnalysisSubAgent:
         per_file_map: dict[str, str] = {}
         for item in result.get("per_file_notes") or []:
             if isinstance(item, dict) and item.get("filename"):
-                per_file_map[str(item["filename"]).strip()] = str(
-                    item.get("summary") or ""
-                ).strip()
+                per_file_map[str(item["filename"]).strip()] = str(item.get("summary") or "").strip()
 
         for idx in image_indices:
             existing = summaries[idx]

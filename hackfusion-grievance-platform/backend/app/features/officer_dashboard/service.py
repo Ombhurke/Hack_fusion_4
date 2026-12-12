@@ -466,9 +466,7 @@ def analyse_officer_grievance_attachment(
         object_key=str(row[5]),
     )
     actor_scope = (
-        ActorScope.SUPERVISOR
-        if primary_role in {"supervisor", "admin"}
-        else ActorScope.OFFICER
+        ActorScope.SUPERVISOR if primary_role in {"supervisor", "admin"} else ActorScope.OFFICER
     )
     orchestrator = get_case_orchestrator(settings)
     context = CaseExecutionContext(

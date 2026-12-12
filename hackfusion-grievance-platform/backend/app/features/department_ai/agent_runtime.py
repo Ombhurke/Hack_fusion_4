@@ -598,6 +598,7 @@ class DepartmentEmployeeGraphRunner:
             on_event=on_event,
         )
 
+
 __all__ = [
     "CheckpointSink",
     "DepartmentAgentGraphState",

@@ -215,9 +215,7 @@ def _is_count_question(text: str) -> bool:
         "किती",
     )
     list_overrides = ("list all", "show all", "show details", "list them")
-    return any(p in lower for p in count_phrases) and not any(
-        ov in lower for ov in list_overrides
-    )
+    return any(p in lower for p in count_phrases) and not any(ov in lower for ov in list_overrides)
 
 
 class SupportTurnGraphState(TypedDict, total=False):
@@ -659,9 +657,7 @@ class SupportTurnLangGraphRunner:
         merged_attachments = state.get(
             "merged_attachments", list(session.conversation_state.session_attachments)
         )
-        turn_refs = [
-            ref for att in turn_attachments for ref in att.extracted_tracking_refs
-        ]
+        turn_refs = [ref for att in turn_attachments for ref in att.extracted_tracking_refs]
         all_attachment_refs = turn_refs or [
             ref for att in merged_attachments for ref in att.extracted_tracking_refs
         ]
@@ -681,20 +677,16 @@ class SupportTurnLangGraphRunner:
         )
 
         for proposed in llm_response.proposed_tool_calls[: self._settings.max_tool_calls_per_turn]:
-            if (
-                proposed.tool_name
-                in {
-                    "consult_navigation_agent",
-                    "highlight_element",
-                    "scroll_to_element",
-                    "wait_for_user_action",
-                }
-                and (
-                    llm_response.draft_stage != "none"
-                    or llm_response.grievance_draft is not None
-                    or llm_response.client_action != "none"
-                    or session.conversation_state.active_task == "grievance_drafting"
-                )
+            if proposed.tool_name in {
+                "consult_navigation_agent",
+                "highlight_element",
+                "scroll_to_element",
+                "wait_for_user_action",
+            } and (
+                llm_response.draft_stage != "none"
+                or llm_response.grievance_draft is not None
+                or llm_response.client_action != "none"
+                or session.conversation_state.active_task == "grievance_drafting"
             ):
                 # Enforce single-task arbitration: never spotlight buttons during grievance drafting
                 continue
@@ -902,9 +894,7 @@ class SupportTurnLangGraphRunner:
                         completed_milestones=[],
                     )
 
-        consulted_nav = any(
-            t.tool_name == "consult_navigation_agent" for t in tool_summaries
-        )
+        consulted_nav = any(t.tool_name == "consult_navigation_agent" for t in tool_summaries)
         has_draft_signal = bool(
             llm_response.draft_stage != "none"
             or llm_response.client_action != "none"
@@ -1152,11 +1142,7 @@ class SupportTurnLangGraphRunner:
                 "ui_guidance"
                 if dynamic_guide_action is not None
                 or next_guidance_state.status in {"GUIDING", "WAITING_FOR_USER"}
-                else (
-                    session.conversation_state.active_task
-                    if next_draft_state.active
-                    else "none"
-                )
+                else (session.conversation_state.active_task if next_draft_state.active else "none")
             )
 
         attach_uploaded_files_to_form = False
@@ -1176,9 +1162,7 @@ class SupportTurnLangGraphRunner:
                 attach_uploaded_files_to_form = True
 
         failed_or_rejected = [
-            att
-            for att in turn_attachments
-            if att.analysis_status in {"failed", "rejected"}
+            att for att in turn_attachments if att.analysis_status in {"failed", "rejected"}
         ]
         if failed_or_rejected:
             failed_details = "; ".join(
@@ -1367,7 +1351,6 @@ class SupportTurnLangGraphRunner:
             config=config,
         )
         return result["response"]
-
 
 
 __all__ = [

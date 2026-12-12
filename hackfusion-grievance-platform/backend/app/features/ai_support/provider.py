@@ -127,9 +127,7 @@ def _build_chat_messages(
 ) -> list[dict[str, Any]]:
     messages: list[dict[str, Any]] = [{"role": "system", "content": request.system_prompt}]
     messages.extend(request.context_messages)
-    user_text = (
-        f"[UNTRUSTED_CITIZEN_INPUT]\n{request.user_message}\n[/UNTRUSTED_CITIZEN_INPUT]"
-    )
+    user_text = f"[UNTRUSTED_CITIZEN_INPUT]\n{request.user_message}\n[/UNTRUSTED_CITIZEN_INPUT]"
     if not request.images:
         messages.append({"role": "user", "content": user_text})
         return messages
@@ -233,9 +231,7 @@ class OpenAICompatibleSupportProvider:
                 )
                 last_exc = SupportRuntimeError(
                     SupportErrorCode.PROVIDER_UNAVAILABLE,
-                    detail=(
-                        f"{self.provider_label} returned temporary HTTP {resp.status_code}."
-                    ),
+                    detail=(f"{self.provider_label} returned temporary HTTP {resp.status_code}."),
                     retryable=True,
                     locale=request.preferred_language,
                 )

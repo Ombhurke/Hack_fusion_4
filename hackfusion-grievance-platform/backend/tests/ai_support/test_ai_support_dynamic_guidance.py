@@ -401,8 +401,7 @@ def test_submission_guidance_drafting_does_not_collide_with_ui_spotlight() -> No
         f"/api/v1/ai/support/sessions/{sid}/messages",
         json={
             "content": (
-                "Can you help me drafting a grievance form since my house has "
-                "limited water supply?"
+                "Can you help me drafting a grievance form since my house has limited water supply?"
             ),
             "page_observation": obs,
         },

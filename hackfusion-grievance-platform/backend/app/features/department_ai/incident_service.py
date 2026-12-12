@@ -227,7 +227,7 @@ class DepartmentIncidentMatchingService:
 
             if src.citizen_user_id == cand.citizen_user_id and clamped >= 0.58:
                 match_type = RelatedIncidentMatchType.SAME_CITIZEN_DUPLICATE
-                explanation=(
+                explanation = (
                     "Same citizen reported closely matching issue text and category; review for "
                     "duplicate link."
                 )
@@ -237,7 +237,7 @@ class DepartmentIncidentMatchingService:
                 and (time_close or same_category)
             ):
                 match_type = RelatedIncidentMatchType.MULTI_CITIZEN_SAME_INCIDENT
-                explanation=(
+                explanation = (
                     "Multiple reports with matching semantic topic near the same location/window "
                     "suggest one incident."
                 )

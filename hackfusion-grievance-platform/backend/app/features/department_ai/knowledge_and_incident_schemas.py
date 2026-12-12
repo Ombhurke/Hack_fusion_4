@@ -29,9 +29,7 @@ class DepartmentKnowledgeCreateInput(BaseModel):
 
     department_id: UUID
     jurisdiction_id: UUID | None = None
-    source_key: str = Field(
-        min_length=2, max_length=80, pattern=r"^[a-z0-9][a-z0-9_-]{1,79}$"
-    )
+    source_key: str = Field(min_length=2, max_length=80, pattern=r"^[a-z0-9][a-z0-9_-]{1,79}$")
     title: str = Field(min_length=2, max_length=240)
     source_type: KnowledgeSourceType = "procedure"
     content_body: str = Field(min_length=10, max_length=40000)

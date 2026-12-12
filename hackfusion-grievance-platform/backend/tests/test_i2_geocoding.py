@@ -187,9 +187,7 @@ def test_geocoding_error_handling_pii_blocking_and_provider_switching() -> None:
 
     # 429 Rate limit -> 429
     rate_client = httpx.Client(
-        transport=httpx.MockTransport(
-            lambda _r: httpx.Response(429, headers={"Retry-After": "10"})
-        )
+        transport=httpx.MockTransport(lambda _r: httpx.Response(429, headers={"Retry-After": "10"}))
     )
     with pytest.raises(HTTPException) as exc_429:
         forward_geocode_address(

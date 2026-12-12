@@ -69,9 +69,7 @@ class _ReceiptPersonalGateway:
         _ = status_filter
         return [self._item] if citizen.user_id == self._owner_id else []
 
-    def get_grievance_detail(
-        self, citizen: AuthenticatedCitizen, tracking_ref: str
-    ) -> dict | None:
+    def get_grievance_detail(self, citizen: AuthenticatedCitizen, tracking_ref: str) -> dict | None:
         if citizen.user_id != self._owner_id:
             return None
         if tracking_ref.upper() == self._item["tracking_ref"]:
@@ -150,9 +148,7 @@ def test_receipt_pdf_status_lookup_works_under_cloud_pii_scrubbing() -> None:
         )
 
     provider = FakeSupportProvider(responder=_responder)
-    orch, sessions = _build_orchestrator(
-        provider=provider, gateway=gateway, cloud_redaction=True
-    )
+    orch, sessions = _build_orchestrator(provider=provider, gateway=gateway, cloud_redaction=True)
     session = sessions.create_session(CreateSupportSessionRequest(), citizen=citizen)
     pdf_bytes = _make_receipt_pdf_bytes("LS-2026-0101")
 
@@ -185,9 +181,7 @@ def test_receipt_pdf_status_lookup_works_under_cloud_pii_scrubbing() -> None:
     assert resp.attachments[0].attachable_to_form is False
 
 
-def test_multiple_images_validate_locally_without_vision_and_auto_attach_draft() -> (
-    None
-):
+def test_multiple_images_validate_locally_without_vision_and_auto_attach_draft() -> None:
     citizen = AuthenticatedCitizen(user_id=uuid.uuid4(), email="citizen@example.com")
 
     def _turn_responder(req: SupportLLMRequest) -> SupportLLMResponse:

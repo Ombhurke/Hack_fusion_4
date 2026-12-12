@@ -144,9 +144,7 @@ def test_receipt_pdf_contains_persisted_fields_and_disclaimer_in_en_hi_mr() -> N
         assert "INITIAL_SUBMISSION" not in text
 
         # Strip HarfBuzz glyph-boundary control markers when checking PDF extracted text
-        cleaned_text = " ".join(
-            "".join(ch if ord(ch) >= 32 else " " for ch in text).split()
-        )
+        cleaned_text = " ".join("".join(ch if ord(ch) >= 32 else " " for ch in text).split())
         for marker in markers:
             assert marker in cleaned_text
 

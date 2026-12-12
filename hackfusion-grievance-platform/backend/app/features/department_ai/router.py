@@ -439,5 +439,3 @@ def decide_ai_action_approval(
     service: AiApprovalService = Depends(get_ai_approval_service),
 ) -> ApprovalDecisionResponse:
     return service.decide_approval(actor, approval_id, payload)
-
-

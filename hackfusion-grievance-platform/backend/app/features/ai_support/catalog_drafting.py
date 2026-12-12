@@ -208,9 +208,7 @@ def lookup_grievance_categories(query: str, limit: int = 5) -> list[dict[str, st
     tokens = [tok for tok in re.split(r"\W+", q) if len(tok) >= 3]
     for row in rows:
         score = 12 if row["category_id"] in matched_rule_ids else 0
-        haystack = (
-            f"{row['category_name']} {row['subcategory']} {row['department_name']}".lower()
-        )
+        haystack = f"{row['category_name']} {row['subcategory']} {row['department_name']}".lower()
         for tok in tokens:
             if tok in row["subcategory"].lower():
                 score += 5
@@ -386,14 +384,10 @@ def synthesize_unified_grievance_draft(
     )[:160]
 
     raw_desc = (
-        existing_draft.description.strip()
-        if existing_draft and existing_draft.description
-        else ""
+        existing_draft.description.strip() if existing_draft and existing_draft.description else ""
     )
     is_lazy_echo = (
-        not raw_desc
-        or len(raw_desc) < 40
-        or raw_desc.lower() == raw_text.strip().lower()
+        not raw_desc or len(raw_desc) < 40 or raw_desc.lower() == raw_text.strip().lower()
     )
     description = (
         _build_formal_description(cleaned or raw_text, resolved_locality)

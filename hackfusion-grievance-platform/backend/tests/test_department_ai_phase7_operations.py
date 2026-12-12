@@ -1056,9 +1056,7 @@ def test_operations_dashboard_dlq_retry_and_run_cancel_authorization() -> None:
     )
 
 
-def test_reviewed_department_split_preserves_history_and_midrun_pinning() -> (
-    None
-):
+def test_reviewed_department_split_preserves_history_and_midrun_pinning() -> None:
     repo = FakeOperationsRepository()
     queued_work_id = uuid4()
     running_work_id = uuid4()

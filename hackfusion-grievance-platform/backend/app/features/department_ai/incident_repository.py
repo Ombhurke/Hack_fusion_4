@@ -370,8 +370,7 @@ class PostgresIncidentRepository:
                     raise HTTPException(
                         status_code=status.HTTP_403_FORBIDDEN,
                         detail=(
-                            "Incident linking denied outside pinned AI employee jurisdiction "
-                            "scope."
+                            "Incident linking denied outside pinned AI employee jurisdiction scope."
                         ),
                     )
 

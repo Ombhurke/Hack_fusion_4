@@ -184,7 +184,6 @@ class _Phase4WorkRepoMixin:
             updated_at=row[41],
         )
 
-
     _WORK_ITEM_SELECT_SQL = """
         SELECT
             wi.id, wi.grievance_id, wi.triage_run_id, wi.department_id,
@@ -222,7 +221,6 @@ class _Phase4WorkRepoMixin:
         JOIN app.departments td ON td.id = a.target_department_id
         LEFT JOIN app.grievances g ON g.id = a.grievance_id
     """
-
 
     def list_work_items(
         self, actor_user_id: UUID, *, department_id: UUID | None = None
@@ -336,7 +334,7 @@ class _Phase4WorkRepoMixin:
                 limits = dict(cfg.get("operational_limits") or {})
                 try:
                     max_daily_runs = int(limits.get("max_daily_runs") or 0)
-                except (TypeError, ValueError):
+                except TypeError, ValueError:
                     max_daily_runs = 0
                 if (
                     bool(row[0])
@@ -590,7 +588,6 @@ class _Phase4WorkRepoMixin:
             ).fetchone()
             assert out_row is not None
             return self._row_to_work_execution(out_row)
-
 
     def create_supervisor_root_assignment(
         self,

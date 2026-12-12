@@ -1093,8 +1093,10 @@ async def _handle_request_user_location(
 ) -> dict[str, Any]:
     assert isinstance(args, RequestUserLocationInput)
     cc = ctx.client_context
-    if cc and cc.gps_available is True and (
-        cc.gps_address or (cc.gps_latitude is not None and cc.gps_longitude is not None)
+    if (
+        cc
+        and cc.gps_available is True
+        and (cc.gps_address or (cc.gps_latitude is not None and cc.gps_longitude is not None))
     ):
         return {
             "location_status": "granted",
@@ -1159,9 +1161,7 @@ async def _handle_lookup_landmark_address(
             for m in resp.results
         ]
         top_official = (
-            matches[0]["locality_hint"] or matches[0]["display_address"]
-            if matches
-            else ""
+            matches[0]["locality_hint"] or matches[0]["display_address"] if matches else ""
         )
         return {
             "found": len(matches) > 0,

@@ -243,9 +243,7 @@ async def send_support_message_with_attachments(
     client_ctx = _parse_optional_json_model(
         client_context_json, ClientSupportContext, "client_context_json"
     )
-    message_text = (
-        content.strip() or "Please inspect the attached file(s) and help me accordingly."
-    )
+    message_text = content.strip() or "Please inspect the attached file(s) and help me accordingly."
     try:
         payload = SendSupportMessageRequest(
             content=message_text[:4000],

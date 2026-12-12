@@ -70,13 +70,9 @@ def _build_citizen_profile_response(
         )
 
     display_name = (
-        row[1]
-        if isinstance(row[1], str)
-        else (str(row[1]) if row[1] is not None else None)
+        row[1] if isinstance(row[1], str) else (str(row[1]) if row[1] is not None else None)
     )
-    resolved_taluka = (
-        str(row[9]) if len(row) > 9 and row[9] is not None else home_taluka_name
-    )
+    resolved_taluka = str(row[9]) if len(row) > 9 and row[9] is not None else home_taluka_name
     return CitizenProfileResponse(
         id=row[0],  # type: ignore[arg-type]
         email=citizen.email,
@@ -230,12 +226,7 @@ def upsert_citizen_profile(
                     apply_postal,
                 ),
             ).fetchone()
-            if (
-                home_taluka_name is None
-                and row is not None
-                and len(row) > 6
-                and row[6] is not None
-            ):
+            if home_taluka_name is None and row is not None and len(row) > 6 and row[6] is not None:
                 jur_lookup = conn.execute(
                     "SELECT name FROM app.jurisdictions WHERE id = %s;",
                     (row[6],),
@@ -719,8 +710,6 @@ def get_citizen_grievance_detail(
         reference_number=row[20] if len(row) > 20 else None,
         desired_outcome=row[21] if len(row) > 21 else None,
     )
-
-
 
 
 def get_citizen_map_layers(

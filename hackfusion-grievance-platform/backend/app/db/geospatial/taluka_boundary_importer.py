@@ -804,9 +804,7 @@ def main(argv: list[str] | None = None) -> int:
         if not db_url:
             print("ERROR: SUPABASE_MIGRATION_DATABASE_URL required for --apply.", file=sys.stderr)
             return 2
-        result = apply_boundaries_to_postgres(
-            db_url, report, features, confirm_apply=True
-        )
+        result = apply_boundaries_to_postgres(db_url, report, features, confirm_apply=True)
         print("APPLY RESULT:")
         print(json.dumps(asdict(result), indent=2))
         return 0 if result.valid else 1

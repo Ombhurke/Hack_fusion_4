@@ -222,17 +222,13 @@ def test_area_search_rejects_invalid_self_intersecting_and_oversized_shapes() ->
         {
             "geometry": {
                 "type": "Polygon",
-                "coordinates": [
-                    [[77.31, 19.13], [77.32, 19.13], [77.32, 19.14], [77.31, 19.14]]
-                ],
+                "coordinates": [[[77.31, 19.13], [77.32, 19.13], [77.32, 19.14], [77.31, 19.14]]],
             }
         },
         {
             "geometry": {
                 "type": "Polygon",
-                "coordinates": [
-                    [[185.0, 19.13], [77.32, 19.13], [77.32, 19.14], [185.0, 19.13]]
-                ],
+                "coordinates": [[[185.0, 19.13], [77.32, 19.13], [77.32, 19.14], [185.0, 19.13]]],
             }
         },
         {"geometry": {"type": "Polygon", "coordinates": _sample_box_ring()}},

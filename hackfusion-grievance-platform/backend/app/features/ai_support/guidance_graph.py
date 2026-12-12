@@ -53,7 +53,6 @@ def _detect_loading_state(obs: SafePageObservationPayload) -> bool:
     return False
 
 
-
 class GuidanceLoopGraphState(TypedDict, total=False):
     """Typed LangGraph state for multi-step live DOM guidance observation & replanning."""
 
@@ -71,7 +70,6 @@ class GuidanceLoopGraphState(TypedDict, total=False):
     replan_needed: bool
     needs_next_step: bool
     response: GuidanceObserveResponse
-
 
 
 class GuidanceLoopLangGraphRunner:

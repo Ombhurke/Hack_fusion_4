@@ -171,9 +171,9 @@ class SessionAttachmentSummary(StrictSupportModel):
     size_bytes: int = Field(default=0, ge=0)
     file_kind: Literal["image", "pdf"]
     analysis_status: Literal["analyzed", "partial", "failed", "rejected"]
-    attachment_purpose: Literal[
-        "receipt_status", "complaint_evidence", "document", "unknown"
-    ] = "unknown"
+    attachment_purpose: Literal["receipt_status", "complaint_evidence", "document", "unknown"] = (
+        "unknown"
+    )
     attachable_to_form: bool = True
     extracted_tracking_refs: list[str] = Field(default_factory=list, max_length=10)
     summary_text: str = Field(default="", max_length=1200)

@@ -85,8 +85,7 @@ class SearchGrievancesArgs(BaseModel):
         default=None,
         max_length=20,
         description=(
-            "Optional priority filter: CRITICAL, HIGH, MEDIUM, or LOW. "
-            "Omit or pass null for all."
+            "Optional priority filter: CRITICAL, HIGH, MEDIUM, or LOW. Omit or pass null for all."
         ),
     )
     query_text: str | None = Field(
@@ -1702,9 +1701,10 @@ class Phase2ToolExecutor:
                     )
 
                 settings = getattr(self._reader, "_settings", None)
-                if settings is not None and (
-                    getattr(settings, "gemini_api_key", None) or ""
-                ).strip():
+                if (
+                    settings is not None
+                    and (getattr(settings, "gemini_api_key", None) or "").strip()
+                ):
                     provider_id = "google_gemini"
                 elif settings is not None and (getattr(settings, "llm_provider", "") or "").strip():
                     provider_id = (
@@ -1827,8 +1827,7 @@ class Phase2ToolExecutor:
                     allowed=True,
                     policy_outcome="SUCCEEDED",
                     safe_summary=(
-                        f"Read {int(payload.get('count', 0))} department email(s) "
-                        "(read-only)."
+                        f"Read {int(payload.get('count', 0))} department email(s) (read-only)."
                     ),
                     result_payload=_cap_and_sanitize_payload(payload),
                 )
@@ -1859,9 +1858,7 @@ class Phase2ToolExecutor:
                             "found": False,
                             "allowed": False,
                             "error_code": "OUT_OF_SCOPE_OR_NOT_FOUND",
-                            "message": (
-                                "Email not found in this department's connected mailbox."
-                            ),
+                            "message": ("Email not found in this department's connected mailbox."),
                         },
                     )
                 return ToolGateOutcome(

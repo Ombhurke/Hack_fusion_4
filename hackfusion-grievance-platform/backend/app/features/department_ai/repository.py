@@ -853,9 +853,7 @@ class PostgresDepartmentAiRepository:
                     ),
                 )
 
-            locked_employee = self._hydrate_employee_in_conn(
-                conn, locked_row, dept_map, jur_map
-            )
+            locked_employee = self._hydrate_employee_in_conn(conn, locked_row, dept_map, jur_map)
             try:
                 snapshot, content_sha256 = build_and_validate_publish_snapshot(
                     locked_employee,
@@ -867,9 +865,7 @@ class PostgresDepartmentAiRepository:
                 raise HTTPException(
                     status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
                     detail={
-                        "message": (
-                            "Draft cannot be published because validation errors remain."
-                        ),
+                        "message": ("Draft cannot be published because validation errors remain."),
                         "errors": json.loads(str(exc)),
                     },
                 ) from exc

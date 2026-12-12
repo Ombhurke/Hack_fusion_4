@@ -264,9 +264,7 @@ def score_and_find_elements(
             if len(qt) >= 4
             and qt not in hay_tokens
             and any(
-                ht.startswith(qt[:4]) or qt.startswith(ht[:4])
-                for ht in hay_tokens
-                if len(ht) >= 4
+                ht.startswith(qt[:4]) or qt.startswith(ht[:4]) for ht in hay_tokens if len(ht) >= 4
             )
         )
         score += stem_hits * 1.25
@@ -318,9 +316,7 @@ def search_application_features(query: str) -> list[dict[str, Any]]:
             f"{feat['feature_id']} {feat['title']} {feat['route']} "
             f"{' '.join(feat['controls'])} {feat['expected_outcome']}"
         ).lower()
-        hits = sum(
-            1 for tok in q_tokens if tok in text or (len(tok) >= 4 and tok[:4] in text)
-        )
+        hits = sum(1 for tok in q_tokens if tok in text or (len(tok) >= 4 and tok[:4] in text))
         if hits > 0:
             results.append((hits, feat))
     results.sort(key=lambda x: x[0], reverse=True)

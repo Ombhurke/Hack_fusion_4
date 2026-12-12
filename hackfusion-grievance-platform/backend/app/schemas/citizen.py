@@ -56,9 +56,7 @@ def normalize_postal_code(value: str | None) -> str | None:
     return cleaned
 
 
-def normalize_optional_text(
-    value: str | None, *, max_length: int, field_label: str
-) -> str | None:
+def normalize_optional_text(value: str | None, *, max_length: int, field_label: str) -> str | None:
     """Trim optional UTF-8 text (preserving Marathi/Hindi/English) or return None when blank."""
     if value is None:
         return None
@@ -80,6 +78,7 @@ def validate_incident_date(value: date | None) -> date | None:
     if value > today_ist:
         raise ValueError("Incident date cannot be in the future.")
     return value
+
 
 CANONICAL_STATUS_LABELS: dict[str, str] = {
     "DRAFT": "Draft",

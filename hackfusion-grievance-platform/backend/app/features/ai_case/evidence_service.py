@@ -182,9 +182,9 @@ def inspect_stored_grievance_attachment(
         citizen_description,
         "[Citizen description omitted due to untrusted instruction pattern]",
     )[:2000]
-    safe_name = (
-        _safe_untrusted_text(filename, "evidence_attachment") or "evidence_attachment"
-    )[:255]
+    safe_name = (_safe_untrusted_text(filename, "evidence_attachment") or "evidence_attachment")[
+        :255
+    ]
 
     req = EvidenceAnalysisRequest(
         evidence_id=attachment_id,

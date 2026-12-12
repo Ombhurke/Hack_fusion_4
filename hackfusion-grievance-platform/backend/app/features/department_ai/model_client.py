@@ -76,9 +76,7 @@ class ModelTurnResponse:
     total_tokens: int = 0
 
 
-def estimate_turn_tokens(
-    messages: list[ModelTurnMessage], response: ModelTurnResponse
-) -> int:
+def estimate_turn_tokens(messages: list[ModelTurnMessage], response: ModelTurnResponse) -> int:
     """Return provider-reported total tokens, or a conservative char/4 estimate when omitted."""
     reported = int(getattr(response, "total_tokens", 0) or 0)
     if reported > 0:
@@ -90,8 +88,7 @@ def estimate_turn_tokens(
         return reported_sum
     in_chars = sum(len(m.content or "") for m in messages)
     out_chars = len(response.text or "") + sum(
-        len(tc.tool_name) + len(json.dumps(tc.arguments, default=str))
-        for tc in response.tool_calls
+        len(tc.tool_name) + len(json.dumps(tc.arguments, default=str)) for tc in response.tool_calls
     )
     return max(1, (in_chars + out_chars + 3) // 4)
 
@@ -362,9 +359,7 @@ class HttpxDepartmentModelTransport:
             if msg.role == "user":
                 user_parts: list[dict[str, Any]] = [{"text": msg.content}]
                 for mime_type, b64_data in msg.images:
-                    user_parts.append(
-                        {"inlineData": {"mimeType": mime_type, "data": b64_data}}
-                    )
+                    user_parts.append({"inlineData": {"mimeType": mime_type, "data": b64_data}})
                 contents.append({"role": "user", "parts": user_parts})
             elif msg.role == "assistant":
                 parts: list[dict[str, Any]] = []
