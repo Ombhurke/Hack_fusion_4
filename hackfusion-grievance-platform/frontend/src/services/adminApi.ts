@@ -52,7 +52,7 @@ export async function fetchAdminSummary(): Promise<AdminSummary> {
 }
 
 export interface FetchAdminUsersParams {
-  user_type?: 'all' | 'citizen' | 'officer'
+  user_type?: 'all' | 'citizen' | 'officer' | 'admin'
   officer_status?: 'all' | 'active' | 'inactive'
   department_id?: string
   jurisdiction_id?: string

@@ -142,3 +142,24 @@ export const NavIconUsers = () => (
     <path d="M22 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75" />
   </IconWrap>
 )
+
+export const NavIconBuilding = () => (
+  <IconWrap>
+    <rect x="4" y="2" width="16" height="20" rx="2" />
+    <path d="M9 22v-4h6v4" />
+    <path d="M8 6h.01M12 6h.01M16 6h.01M8 10h.01M12 10h.01M16 10h.01M8 14h.01M12 14h.01M16 14h.01" />
+  </IconWrap>
+)
+
+export const NavIconActivity = () => (
+  <IconWrap>
+    <polyline points="22 12 18 12 15 21 9 3 6 12 2 12" />
+  </IconWrap>
+)
+
+export const NavIconShieldCheck = () => (
+  <IconWrap>
+    <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
+    <path d="m9 12 2 2 4-4" />
+  </IconWrap>
+)
