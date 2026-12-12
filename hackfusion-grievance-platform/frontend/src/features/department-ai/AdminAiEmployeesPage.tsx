@@ -1,8 +1,18 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { WorkspaceShell } from '../../components/WorkspaceShell'
-import { verifyAdminMe } from '../../services/adminApi'
-import { signOutCitizenSession } from '../../services/authService'
-import { LokSunoApiError } from '../../services/loksunoApi'
+import {
+  Button,
+  ConfirmDialog,
+  ContextualSelector,
+  DataTable,
+  InlineNotice,
+  StatusBadge,
+  type DataTableColumn,
+} from '../../components/ui'
+import { fetchAdminUsers } from '../../services/adminApi'
+import type { AdminUserListItem } from '../../types/admin'
+import { AdminAuthStateView } from '../admin/AdminAuthGate'
+import { useAdminSessionGate } from '../admin/useAdminSessionGate'
 import { getAdminNavItems } from '../admin/adminNav'
 import { navigateSpa } from '../ai-support/tourEngine'
 import {
@@ -29,7 +39,13 @@ import {
 } from './adminAiDraftHelpers'
 import { AdminEmployeeEditorSections } from './components/AdminEmployeeEditorSections'
 import { ValidationBanner } from './components/ValidationBanner'
-import { filterSectionsByQuery, type DepartmentAiSectionId } from './components/sections'
+import {
+  filterSectionsByQuery,
+  normalizeDepartmentSection,
+  normalizeEmployeeStudioSection,
+  type DepartmentAiSectionId,
+  type DepartmentSectionKey,
+} from './components/sections'
 import type {
   AdminAiCatalogResponse,
   AgentTemplateSummary,
@@ -51,22 +67,60 @@ interface PendingGmailOAuthMeta {
 // Share one in-flight OAuth callback exchange across React StrictMode dev remounts.
 const gmailOAuthCallbackCache = new Map<string, Promise<OAuthCallbackResponse>>()
 
-export function AdminAiEmployeesPage() {
-  const [adminEmail, setAdminEmail] = useState<string | null>(null)
-  const [accessError, setAccessError] = useState<string | null>(null)
-  const [isCheckingAccess, setIsCheckingAccess] = useState(true)
+export interface AdminAiEmployeesPageProps {
+  departmentKey?: string | null
+  initialSection?: string | null
+  employeeStudioMode?: boolean
+  activeNavPath?: string
+}
+
+export function AdminAiEmployeesPage({
+  departmentKey = null,
+  initialSection = null,
+  employeeStudioMode = false,
+  activeNavPath = '/admin/departments',
+}: AdminAiEmployeesPageProps = {}) {
+  const auth = useAdminSessionGate()
 
   const [catalog, setCatalog] = useState<AdminAiCatalogResponse | null>(null)
   const [templates, setTemplates] = useState<AgentTemplateSummary[]>([])
   const [employees, setEmployees] = useState<DepartmentAgentRecord[]>([])
   const [selectedDeptId, setSelectedDeptId] = useState<string | null>(null)
-  const [draft, setDraft] = useState<DepartmentEmployeeDraftInput | null>(null)
+  const [draft, setDraftState] = useState<DepartmentEmployeeDraftInput | null>(null)
+  const [baselineDraft, setBaselineDraft] = useState<DepartmentEmployeeDraftInput | null>(null)
   const [revisions, setRevisions] = useState<DepartmentAgentRevisionRecord[]>([])
 
+  const [deptSection, setDeptSection] = useState<DepartmentSectionKey>(() => {
+    if (employeeStudioMode || !departmentKey) return 'employee'
+    return normalizeDepartmentSection(initialSection)
+  })
   const [sectionQuery, setSectionQuery] = useState('')
-  const [activeSection, setActiveSection] = useState<DepartmentAiSectionId>('identity')
+  const [activeSection, setActiveSection] = useState<DepartmentAiSectionId>(() => {
+    if (employeeStudioMode && initialSection) {
+      return normalizeEmployeeStudioSection(initialSection)
+    }
+    return 'identity'
+  })
+  const routeSyncKey = `${departmentKey ?? ''}|${employeeStudioMode ? '1' : '0'}|${initialSection ?? ''}`
+  const [prevRouteSyncKey, setPrevRouteSyncKey] = useState(routeSyncKey)
+  if (prevRouteSyncKey !== routeSyncKey) {
+    setPrevRouteSyncKey(routeSyncKey)
+    if (employeeStudioMode || !departmentKey) {
+      setDeptSection('employee')
+      if (initialSection) {
+        setActiveSection(normalizeEmployeeStudioSection(initialSection))
+      }
+    } else if (initialSection) {
+      setDeptSection(normalizeDepartmentSection(initialSection))
+    }
+  }
   const [preview, setPreview] = useState<DraftValidationPreviewResponse | null>(null)
   const [publishNote, setPublishNote] = useState('')
+
+  // Department Members sub-view state
+  const [deptMembers, setDeptMembers] = useState<AdminUserListItem[]>([])
+  const [membersLoading, setMembersLoading] = useState(false)
+  const [membersError, setMembersError] = useState<string | null>(null)
 
   const [isLoadingData, setIsLoadingData] = useState(false)
   const [isValidating, setIsValidating] = useState(false)
@@ -84,153 +138,176 @@ export function AdminAiEmployeesPage() {
   const [validationIssues, setValidationIssues] = useState<ValidationIssue[]>([])
   const [mailboxRefreshKey, setMailboxRefreshKey] = useState(0)
 
+  // Dirty-state navigation guard + monotonic department switch token
+  const [pendingNavAction, setPendingNavAction] = useState<(() => void) | null>(null)
+  const deptSwitchSeqRef = useRef(0)
+
+  const isDirty = useMemo(() => {
+    if (!draft || !baselineDraft) return false
+    return JSON.stringify(draft) !== JSON.stringify(baselineDraft)
+  }, [baselineDraft, draft])
+
+  const updateDraft = (next: DepartmentEmployeeDraftInput) => {
+    setDraftState(next)
+    setPreview(null)
+  }
+
   useEffect(() => {
+    if (!isDirty || typeof window === 'undefined') return
+    const onBeforeUnload = (e: BeforeUnloadEvent) => {
+      e.preventDefault()
+      e.returnValue = ''
+    }
+    window.addEventListener('beforeunload', onBeforeUnload)
+    return () => window.removeEventListener('beforeunload', onBeforeUnload)
+  }, [isDirty])
+
+  useEffect(() => {
+    if (auth.status !== 'authorized') return
     let active = true
-    const init = async () => {
+    const load = async () => {
+      setIsLoadingData(true)
+      setErrorMessage(null)
       try {
-        const me = await verifyAdminMe()
+        const [cat, tmpl, emps] = await Promise.all([
+          fetchAdminAiCatalog(),
+          fetchAiTemplates(),
+          fetchDepartmentAiEmployees(),
+        ])
         if (!active) return
-        setAdminEmail(me.email)
-        setIsCheckingAccess(false)
+        setCatalog(cat)
+        setTemplates(tmpl)
+        setEmployees(emps)
 
-        setIsLoadingData(true)
-        setErrorMessage(null)
-        try {
-          const [cat, tmpl, emps] = await Promise.all([
-            fetchAdminAiCatalog(),
-            fetchAiTemplates(),
-            fetchDepartmentAiEmployees(),
-          ])
-          if (!active) return
-          setCatalog(cat)
-          setTemplates(tmpl)
-          setEmployees(emps)
+        let resolvedEmployees = emps
+        const matchedDept = departmentKey
+          ? cat.departments.find(
+              (d) =>
+                d.id === departmentKey ||
+                d.source_department_id.toLowerCase() === departmentKey.toLowerCase(),
+            )
+          : null
+        let targetDeptId =
+          matchedDept?.id || emps[0]?.department_id || cat.departments[0]?.id || null
 
-          let resolvedEmployees = emps
-          let targetDeptId = emps[0]?.department_id || cat.departments[0]?.id || null
+        if (typeof window !== 'undefined' && window.location.pathname.includes('/gmail/callback')) {
+          const search = new URLSearchParams(window.location.search)
+          const oauthCode = search.get('code')?.trim() || ''
+          const oauthState = search.get('state')?.trim() || ''
+          const oauthError = search.get('error')?.trim() || ''
+          const oauthErrorDesc = search.get('error_description')?.trim() || ''
 
-          if (typeof window !== 'undefined' && window.location.pathname.includes('/gmail/callback')) {
-            const search = new URLSearchParams(window.location.search)
-            const oauthCode = search.get('code')?.trim() || ''
-            const oauthState = search.get('state')?.trim() || ''
-            const oauthError = search.get('error')?.trim() || ''
-            const oauthErrorDesc = search.get('error_description')?.trim() || ''
+          let pendingMeta: PendingGmailOAuthMeta | null = null
+          try {
+            const rawPending = window.sessionStorage.getItem(PENDING_GMAIL_OAUTH_STORAGE_KEY)
+            if (rawPending) {
+              pendingMeta = JSON.parse(rawPending) as PendingGmailOAuthMeta
+            }
+          } catch {
+            pendingMeta = null
+          }
 
-            let pendingMeta: PendingGmailOAuthMeta | null = null
+          if (pendingMeta?.departmentId) {
+            targetDeptId = pendingMeta.departmentId
+          }
+
+          if (oauthError) {
+            setDeptSection('integrations')
+            setActiveSection('connectors')
+            setErrorMessage(
+              oauthErrorDesc
+                ? `Google Gmail authorization failed: ${oauthErrorDesc}`
+                : `Google Gmail authorization cancelled or denied (${oauthError}).`,
+            )
             try {
-              const rawPending = window.sessionStorage.getItem(PENDING_GMAIL_OAUTH_STORAGE_KEY)
-              if (rawPending) {
-                pendingMeta = JSON.parse(rawPending) as PendingGmailOAuthMeta
-              }
+              window.sessionStorage.removeItem(PENDING_GMAIL_OAUTH_STORAGE_KEY)
             } catch {
-              pendingMeta = null
+              // Ignore storage errors
             }
-
-            if (pendingMeta?.departmentId) {
-              targetDeptId = pendingMeta.departmentId
+            window.history.replaceState({}, '', '/admin/ai-employees')
+          } else if (oauthCode && oauthState) {
+            const redirectUri =
+              (pendingMeta?.state === oauthState ? pendingMeta.redirectUri : null) ||
+              getDefaultGmailOAuthRedirectUri() ||
+              null
+            const cacheKey = `${oauthState}:${oauthCode}`
+            let pendingCall = gmailOAuthCallbackCache.get(cacheKey)
+            if (!pendingCall) {
+              pendingCall = completeDepartmentMailboxOAuthCallback({
+                state: oauthState,
+                code: oauthCode,
+                redirect_uri: redirectUri,
+              })
+              gmailOAuthCallbackCache.set(cacheKey, pendingCall)
             }
-
-            if (oauthError) {
+            try {
+              const cbRes = await pendingCall
+              if (!active) return
+              targetDeptId = cbRes.mailbox.department_id
+              setDeptSection('integrations')
+              setActiveSection('connectors')
+              setMailboxRefreshKey((k) => k + 1)
+              setStatusBanner(
+                cbRes.watch_activated
+                  ? `Connected Gmail mailbox ${cbRes.mailbox.email_address ?? ''} with active push watch.`
+                  : `Connected Gmail mailbox ${cbRes.mailbox.email_address ?? ''}.`,
+              )
+              resolvedEmployees = await fetchDepartmentAiEmployees()
+              if (!active) return
+              setEmployees(resolvedEmployees)
+            } catch (cbErr) {
+              if (!active) return
+              setDeptSection('integrations')
               setActiveSection('connectors')
               setErrorMessage(
-                oauthErrorDesc
-                  ? `Google Gmail authorization failed: ${oauthErrorDesc}`
-                  : `Google Gmail authorization cancelled or denied (${oauthError}).`,
+                cbErr instanceof Error ? cbErr.message : 'Automatic Gmail OAuth completion failed.',
               )
+            } finally {
               try {
                 window.sessionStorage.removeItem(PENDING_GMAIL_OAUTH_STORAGE_KEY)
               } catch {
                 // Ignore storage errors
               }
-              window.history.replaceState({}, '', '/admin/ai-employees')
-            } else if (oauthCode && oauthState) {
-              const redirectUri =
-                (pendingMeta?.state === oauthState ? pendingMeta.redirectUri : null) ||
-                getDefaultGmailOAuthRedirectUri() ||
-                null
-              const cacheKey = `${oauthState}:${oauthCode}`
-              let pendingCall = gmailOAuthCallbackCache.get(cacheKey)
-              if (!pendingCall) {
-                pendingCall = completeDepartmentMailboxOAuthCallback({
-                  state: oauthState,
-                  code: oauthCode,
-                  redirect_uri: redirectUri,
-                })
-                gmailOAuthCallbackCache.set(cacheKey, pendingCall)
-              }
-              try {
-                const cbRes = await pendingCall
-                if (!active) return
-                targetDeptId = cbRes.mailbox.department_id
-                setActiveSection('connectors')
-                setMailboxRefreshKey((k) => k + 1)
-                setStatusBanner(
-                  cbRes.watch_activated
-                    ? `Connected Gmail mailbox ${cbRes.mailbox.email_address ?? ''} with active push watch.`
-                    : `Connected Gmail mailbox ${cbRes.mailbox.email_address ?? ''}.`,
-                )
-                resolvedEmployees = await fetchDepartmentAiEmployees()
-                if (!active) return
-                setEmployees(resolvedEmployees)
-              } catch (cbErr) {
-                if (!active) return
-                setActiveSection('connectors')
-                setErrorMessage(
-                  cbErr instanceof Error
-                    ? cbErr.message
-                    : 'Automatic Gmail OAuth completion failed.',
-                )
-              } finally {
-                try {
-                  window.sessionStorage.removeItem(PENDING_GMAIL_OAUTH_STORAGE_KEY)
-                } catch {
-                  // Ignore storage errors
-                }
-                if (active) {
-                  window.history.replaceState({}, '', '/admin/ai-employees')
-                }
+              if (active) {
+                window.history.replaceState({}, '', '/admin/ai-employees')
               }
             }
           }
+        }
 
-          if (targetDeptId) {
-            setSelectedDeptId(targetDeptId)
-            const existing = resolvedEmployees.find((e) => e.department_id === targetDeptId)
-            if (existing) {
-              setDraft(recordToDraft(existing))
-              const revList = await fetchDepartmentAiRevisions(targetDeptId)
-              if (active) setRevisions(revList)
-            } else {
-              const deptRef = cat.departments.find((d) => d.id === targetDeptId)
-              if (deptRef) {
-                setDraft(buildEmptyDraftForDepartment(deptRef, cat))
-              }
-              setRevisions([])
+        if (targetDeptId) {
+          setSelectedDeptId(targetDeptId)
+          const existing = resolvedEmployees.find((e) => e.department_id === targetDeptId)
+          if (existing) {
+            const initialDraft = recordToDraft(existing)
+            setDraftState(initialDraft)
+            setBaselineDraft(initialDraft)
+            const revList = await fetchDepartmentAiRevisions(targetDeptId)
+            if (active) setRevisions(revList)
+          } else {
+            const deptRef = cat.departments.find((d) => d.id === targetDeptId)
+            if (deptRef) {
+              const initialDraft = buildEmptyDraftForDepartment(deptRef, cat)
+              setDraftState(initialDraft)
+              setBaselineDraft(initialDraft)
             }
+            setRevisions([])
           }
-        } catch (loadErr) {
-          if (!active) return
-          setErrorMessage(
-            loadErr instanceof Error ? loadErr.message : 'Unable to load AI employee workspace.',
-          )
-        } finally {
-          if (active) setIsLoadingData(false)
         }
-      } catch (err) {
+      } catch (loadErr) {
         if (!active) return
-        if (err instanceof LokSunoApiError && (err.status === 401 || err.status === 403)) {
-          setAccessError(err.message)
-        } else {
-          setAccessError('Unable to verify platform administrator privileges.')
-        }
-        setIsCheckingAccess(false)
+        setErrorMessage(
+          loadErr instanceof Error ? loadErr.message : 'Unable to load department workspace.',
+        )
+      } finally {
+        if (active) setIsLoadingData(false)
       }
     }
-    void init()
+    void load()
     return () => {
       active = false
     }
-  }, [])
+  }, [auth.status, departmentKey])
 
   const employeeMap = useMemo(
     () => new Map(employees.map((e) => [e.department_id, e])),
@@ -253,12 +330,55 @@ export function AdminAiEmployeesPage() {
     return catalog.jurisdictions.filter((j) => allowed.has(j.id))
   }, [catalog, selectedDept])
 
+  const departmentCategories = useMemo(() => {
+    if (!catalog || !selectedDept) return []
+    return catalog.category_policies.filter((c) => c.responsible_department_id === selectedDept.id)
+  }, [catalog, selectedDept])
+
   const filteredSections = useMemo(
     () => filterSectionsByQuery(sectionQuery),
     [sectionQuery],
   )
 
-  const handleSelectDepartment = async (dept: DepartmentReferenceOption) => {
+  // Load department-scoped members when Members view is active
+  useEffect(() => {
+    if (auth.status !== 'authorized' || !selectedDept || deptSection !== 'members') return
+    let active = true
+    const timer = window.setTimeout(() => {
+      if (!active) return
+      setMembersLoading(true)
+      setMembersError(null)
+      void fetchAdminUsers({ department_id: selectedDept.id, limit: 50, offset: 0 })
+        .then((res) => {
+          if (!active) return
+          setDeptMembers(res.items)
+        })
+        .catch((err) => {
+          if (!active) return
+          setMembersError(
+            err instanceof Error ? err.message : 'Unable to load department members.',
+          )
+        })
+        .finally(() => {
+          if (active) setMembersLoading(false)
+        })
+    }, 0)
+    return () => {
+      active = false
+      window.clearTimeout(timer)
+    }
+  }, [auth.status, deptSection, selectedDept])
+
+  const guardDirtyNavigation = (action: () => void) => {
+    if (isDirty) {
+      setPendingNavAction(() => action)
+      return
+    }
+    action()
+  }
+
+  const executeSelectDepartment = async (dept: DepartmentReferenceOption) => {
+    const reqToken = ++deptSwitchSeqRef.current
     setSelectedDeptId(dept.id)
     setPreview(null)
     setErrorMessage(null)
@@ -266,26 +386,42 @@ export function AdminAiEmployeesPage() {
     setStatusBanner(null)
     const existing = employeeMap.get(dept.id)
     if (existing) {
-      setDraft(recordToDraft(existing))
+      const nextDraft = recordToDraft(existing)
+      setDraftState(nextDraft)
+      setBaselineDraft(nextDraft)
       try {
         const revs = await fetchDepartmentAiRevisions(dept.id)
-        setRevisions(revs)
+        if (deptSwitchSeqRef.current === reqToken) {
+          setRevisions(revs)
+        }
       } catch {
-        setRevisions([])
+        if (deptSwitchSeqRef.current === reqToken) {
+          setRevisions([])
+        }
       }
     } else if (catalog) {
-      setDraft(buildEmptyDraftForDepartment(dept, catalog))
+      const nextDraft = buildEmptyDraftForDepartment(dept, catalog)
+      setDraftState(nextDraft)
+      setBaselineDraft(nextDraft)
       setRevisions([])
     }
+  }
+
+  const handleSelectDepartment = (dept: DepartmentReferenceOption) => {
+    if (dept.id === selectedDeptId) return
+    guardDirtyNavigation(() => {
+      void executeSelectDepartment(dept)
+    })
   }
 
   const handleApplyTemplate = (templateId: string) => {
     if (!draft) return
     const tmpl = templates.find((t) => t.id === templateId)
     if (!tmpl?.latest_version) return
-    setDraft(applyTemplateToDraft(draft, tmpl))
-    setStatusBanner(`Applied template "${tmpl.display_name}" v${tmpl.latest_version.version_number} to draft.`)
-    setPreview(null)
+    updateDraft(applyTemplateToDraft(draft, tmpl))
+    setStatusBanner(
+      `Applied template "${tmpl.display_name}" v${tmpl.latest_version.version_number} to draft.`,
+    )
   }
 
   const handleSaveCurrentAsTemplate = async () => {
@@ -310,11 +446,13 @@ export function AdminAiEmployeesPage() {
         },
       })
       setTemplates((prev) => [...prev, created])
-      setDraft({
+      const updated = {
         ...draft,
         template_id: created.id,
         template_version_id: created.latest_version?.id ?? null,
-      })
+      }
+      setDraftState(updated)
+      setBaselineDraft(updated)
       setShowTemplateCreator(false)
       setTemplateKeyInput('')
       setTemplateNameInput('')
@@ -348,7 +486,7 @@ export function AdminAiEmployeesPage() {
       setTemplates((prev) =>
         prev.map((t) => (t.id === draft.template_id ? { ...t, latest_version: nextVer } : t)),
       )
-      setDraft({ ...draft, template_version_id: nextVer.id })
+      setDraftState({ ...draft, template_version_id: nextVer.id })
       setStatusBanner(`Published template version v${nextVer.version_number}.`)
     } catch (err) {
       if (err instanceof DepartmentAiValidationError) {
@@ -364,11 +502,14 @@ export function AdminAiEmployeesPage() {
 
   const handleValidatePreview = async () => {
     if (!draft) return
+    const targetDeptId = draft.department_id
+    const seq = deptSwitchSeqRef.current
     setIsValidating(true)
     setErrorMessage(null)
     setValidationIssues([])
     try {
       const res = await validateDepartmentAiDraft(draft)
+      if (deptSwitchSeqRef.current !== seq || selectedDeptId !== targetDeptId) return
       setPreview(res)
       if (!res.valid) {
         setValidationIssues(res.errors)
@@ -390,12 +531,13 @@ export function AdminAiEmployeesPage() {
 
   const handleSaveDraft = async () => {
     if (!draft) return
+    const targetDeptId = draft.department_id
     setIsSaving(true)
     setErrorMessage(null)
     setValidationIssues([])
     setStatusBanner(null)
     try {
-      const saved = await saveDepartmentAiDraft(draft.department_id, {
+      const saved = await saveDepartmentAiDraft(targetDeptId, {
         ...draft,
         expected_draft_version: selectedPersistedEmployee?.draft_version ?? null,
       })
@@ -403,11 +545,13 @@ export function AdminAiEmployeesPage() {
         const filtered = prev.filter((e) => e.department_id !== saved.department_id)
         return [saved, ...filtered]
       })
-      setDraft(recordToDraft(saved))
+      const savedDraft = recordToDraft(saved)
+      setDraftState(savedDraft)
+      setBaselineDraft(savedDraft)
       setStatusBanner(
         `Saved draft v${saved.draft_version} for ${saved.department_name}. Published revision was not altered.`,
       )
-      const valRes = await validateDepartmentAiDraft(recordToDraft(saved))
+      const valRes = await validateDepartmentAiDraft(savedDraft)
       setPreview(valRes)
     } catch (err) {
       if (err instanceof DepartmentAiValidationError) {
@@ -441,7 +585,9 @@ export function AdminAiEmployeesPage() {
         const filtered = prev.filter((e) => e.department_id !== pub.employee.department_id)
         return [pub.employee, ...filtered]
       })
-      setDraft(recordToDraft(pub.employee))
+      const publishedDraft = recordToDraft(pub.employee)
+      setDraftState(publishedDraft)
+      setBaselineDraft(publishedDraft)
       setPublishNote('')
       const revList = await fetchDepartmentAiRevisions(pub.employee.department_id)
       setRevisions(revList)
@@ -472,7 +618,7 @@ export function AdminAiEmployeesPage() {
         setSelectedDeptId(cat.departments[0].id)
       }
     } catch (err) {
-      setErrorMessage(err instanceof Error ? err.message : 'Unable to refresh department catalogue.')
+      setErrorMessage(err instanceof Error ? err.message : 'Unable to refresh department catalog.')
     }
   }
 
@@ -495,7 +641,9 @@ export function AdminAiEmployeesPage() {
         const filtered = prev.filter((e) => e.department_id !== updated.department_id)
         return [updated, ...filtered]
       })
-      setDraft(recordToDraft(updated))
+      const nextDraft = recordToDraft(updated)
+      setDraftState(nextDraft)
+      setBaselineDraft(nextDraft)
       setStatusBanner(
         nextAction === 'pause'
           ? `Paused ${updated.employee_name}. New automatic dispatch is suspended while running jobs finish on pinned revisions.`
@@ -523,11 +671,13 @@ export function AdminAiEmployeesPage() {
         const filtered = prev.filter((e) => e.department_id !== updated.department_id)
         return [updated, ...filtered]
       })
-      setDraft(recordToDraft(updated))
-      const revList = await fetchDepartmentAiRevisions(updated.department_id)
+      const rolledDraft = recordToDraft(updated)
+      setDraftState(rolledDraft)
+      setBaselineDraft(rolledDraft)
+      const revList = await fetchDepartmentAiRevisions(selectedDept.id)
       setRevisions(revList)
       setStatusBanner(
-        `Rolled back active revision pointer for ${updated.employee_name} to v${updated.active_published_revision?.revision_number ?? ''}. In-flight runs stay pinned to their original revision.`,
+        `Rolled back active published configuration of ${updated.department_name} to selected immutable revision (draft v${updated.draft_version}).`,
       )
     } catch (err) {
       setErrorMessage(err instanceof Error ? err.message : 'Failed to roll back revision.')
@@ -536,269 +686,390 @@ export function AdminAiEmployeesPage() {
     }
   }
 
-  const handleSignOut = async () => {
-    const res = await signOutCitizenSession()
-    if (!res.ok) {
-      setErrorMessage(res.error?.message || 'Sign-out failed. Please retry before leaving.')
-      return
-    }
-    navigateSpa('/admin/login')
+  const selectedProviderMeta = useMemo(() => {
+    if (!catalog || !draft) return undefined
+    return catalog.providers.find((p) => p.provider_id === draft.model_provider)
+  }, [catalog, draft])
+
+  if (auth.status !== 'authorized') {
+    return <AdminAuthStateView auth={auth} />
   }
 
-  if (isCheckingAccess) {
-    return (
-      <div className="flex min-h-screen items-center justify-center bg-[var(--ls-canvas)] text-sm text-[var(--ls-muted)]">
-        Verifying platform administrator session…
-      </div>
-    )
-  }
-
-  if (accessError) {
-    return (
-      <div className="flex min-h-screen items-center justify-center bg-[var(--ls-canvas)] px-4">
-        <div className="max-w-md rounded-xl border border-[var(--ls-border)] bg-[var(--ls-surface)] p-6 text-center">
-          <h1 className="text-lg font-bold text-[var(--ls-ink)]">Access Denied</h1>
-          <p className="mt-2 text-sm text-[var(--ls-muted)]">{accessError}</p>
-          <div className="mt-4 flex justify-center gap-3">
-            <button
-              type="button"
-              onClick={() => navigateSpa('/admin/login')}
-              className="rounded-lg bg-[#8b1e24] px-4 py-2 text-xs font-semibold text-white"
-            >
-              Admin Login
-            </button>
-            <button
-              type="button"
-              onClick={() => navigateSpa('/')}
-              className="rounded-lg border border-[var(--ls-border)] px-4 py-2 text-xs font-semibold text-[var(--ls-ink)]"
-            >
-              Public Portal
-            </button>
-          </div>
+  const memberColumns: DataTableColumn<AdminUserListItem>[] = [
+    {
+      id: 'name',
+      header: 'Member',
+      renderCell: (u) => (
+        <div>
+          <div className="font-medium text-[var(--ls-ink)]">{u.display_name}</div>
+          <div className="text-[11px] text-[var(--ls-muted)]">{u.email}</div>
         </div>
-      </div>
-    )
-  }
+      ),
+    },
+    {
+      id: 'role',
+      header: 'Role',
+      renderCell: (u) => <StatusBadge label={u.user_type} tone="info" />,
+    },
+    {
+      id: 'jurisdiction',
+      header: 'Jurisdiction',
+      renderCell: (u) => <span className="text-[var(--ls-muted)]">{u.jurisdiction_name || '—'}</span>,
+    },
+    {
+      id: 'status',
+      header: 'Status',
+      renderCell: (u) => (
+        <StatusBadge label={u.status} tone={u.status === 'Active' ? 'success' : 'warning'} />
+      ),
+    },
+  ]
 
-  const selectedProviderMeta = catalog?.providers.find((p) => p.provider_id === draft?.model_provider)
+  // Map high-level Department section (Knowledge, Integrations, Settings) to underlying sections cleanly
+  const effectiveEditorSection: DepartmentAiSectionId =
+    deptSection === 'knowledge'
+      ? 'knowledge'
+      : deptSection === 'integrations'
+        ? 'connectors'
+        : deptSection === 'settings'
+          ? 'departments'
+          : activeSection
 
   return (
     <WorkspaceShell
-      workspaceLabel="ADMIN WORKSPACE"
-      breadcrumb="LOKSUNO / ADMINISTRATOR / AI EMPLOYEES"
-      title="Department AI Employees"
-      subtitle="Configure per-department AI employee identity, jurisdiction scope, tool grants, and immutable published revisions."
-      showLanguageAndA11y={true}
-      navItems={getAdminNavItems('/admin/departments')}
-      userLabel={adminEmail}
-      onSignOut={() => void handleSignOut()}
-      signOutLabel="Sign Out"
-      helpHref="/help"
+      workspaceLabel="LokSuno Administration"
+      navAriaLabel="Administration navigation"
+      navItems={getAdminNavItems(activeNavPath)}
+      title={selectedDept ? selectedDept.department_name : 'Department AI Studio'}
+      subtitle={
+        selectedDept
+          ? `${selectedDept.source_department_id} · ${departmentJurisdictions.length} jurisdiction(s)`
+          : 'Configure per-department AI employee identity, tools, knowledge, integrations, and immutable revisions.'
+      }
+      headerAction={
+        <div className="flex flex-wrap items-center gap-2">
+          {departmentKey && (
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={() => guardDirtyNavigation(() => navigateSpa('/admin/departments'))}
+            >
+              All departments
+            </Button>
+          )}
+          {selectedPersistedEmployee?.active_published_revision ? (
+            <Button
+              variant={selectedPersistedEmployee.status === 'paused' ? 'primary' : 'secondary'}
+              size="sm"
+              onClick={() => void handleToggleLifecycle()}
+              disabled={isTogglingLifecycle}
+            >
+              {isTogglingLifecycle
+                ? 'Updating…'
+                : selectedPersistedEmployee.status === 'paused'
+                  ? 'Resume Employee'
+                  : 'Pause Employee'}
+            </Button>
+          ) : null}
+        </div>
+      }
+      userLabel={auth.email}
+      onSignOut={() =>
+        guardDirtyNavigation(() => {
+          void auth.signOutToLogin()
+        })
+      }
+      showEmergencyCall={false}
     >
       <div className="space-y-4">
+        {statusBanner ? <InlineNotice tone="success" description={statusBanner} /> : null}
+
+        {isDirty ? (
+          <InlineNotice
+            tone="warning"
+            description="You have unsaved AI employee draft changes. Save draft or discard before switching departments."
+          />
+        ) : null}
+
         <ValidationBanner
           errorMessage={errorMessage}
           issues={validationIssues}
-          warnings={preview?.warnings ?? []}
         />
 
-        {statusBanner ? (
-          <div
-            role="status"
-            className="rounded-lg border border-emerald-300 bg-emerald-50 px-3.5 py-2.5 text-xs font-medium text-emerald-900"
-          >
-            {statusBanner}
+        {isLoadingData ? (
+          <div className="rounded-[var(--ls-radius-panel)] border border-[var(--ls-divider)] bg-[var(--ls-surface)] p-8 text-center text-sm text-[var(--ls-muted)]">
+            Loading department catalog and AI configuration…
           </div>
-        ) : null}
-
-        {isLoadingData && !catalog ? (
-          <div className="rounded-lg border border-[var(--ls-border)] bg-[var(--ls-surface)] p-6 text-sm text-[var(--ls-muted)]">
-            Loading department catalog and AI configurations…
-          </div>
-        ) : null}
-
-        {catalog ? (
+        ) : catalog ? (
           <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
-            {/* Left Sidebar: Real Departments + Section Search */}
-            <aside className="space-y-4 lg:col-span-4 xl:col-span-3">
-              <div className="rounded-lg border border-[var(--ls-border)] bg-[var(--ls-surface)] p-3">
-                <div className="flex items-center justify-between border-b border-[var(--ls-border)] pb-2">
-                  <h2 className="text-xs font-bold uppercase tracking-wider text-[var(--ls-ink)]">
-                    Departments ({catalog.departments.length})
-                  </h2>
-                </div>
-                <div className="mt-2 max-h-80 space-y-1.5 overflow-y-auto">
-                  {catalog.departments.map((dept) => {
-                    const emp = employeeMap.get(dept.id)
-                    const isSelected = dept.id === selectedDeptId
-                    return (
-                      <button
-                        key={dept.id}
-                        type="button"
-                        onClick={() => void handleSelectDepartment(dept)}
-                        className={`w-full rounded-md border px-2.5 py-2 text-left text-xs transition-colors ${
-                          isSelected
-                            ? 'border-[#14213d] bg-[#14213d] text-white'
-                            : 'border-[var(--ls-border)] bg-white text-[var(--ls-ink)] hover:bg-slate-50'
-                        }`}
-                      >
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="font-semibold">{dept.department_name}</span>
-                          <span
-                            className={`rounded px-1.5 py-0.5 text-[10px] font-medium ${
-                              isSelected
-                                ? 'bg-white/15 text-white'
-                                : emp?.active_published_revision
-                                  ? 'bg-emerald-50 text-emerald-800'
+            {/* Department switcher sidebar on legacy /admin/ai-employees (hidden in dedicated /admin/departments/:key deep-link when unnecessary) */}
+            {!departmentKey ? (
+              <aside className="space-y-3 lg:col-span-3">
+                <div className="rounded-[var(--ls-radius-panel)] border border-[var(--ls-divider)] bg-[var(--ls-surface)] p-3">
+                  <div className="mb-2 flex items-center justify-between">
+                    <h2 className="text-xs font-semibold uppercase tracking-wider text-[var(--ls-muted)]">
+                      Departments ({catalog.departments.length})
+                    </h2>
+                  </div>
+                  <div className="max-h-72 space-y-1 overflow-y-auto pr-1">
+                    {catalog.departments.map((dept) => {
+                      const emp = employeeMap.get(dept.id)
+                      const isSel = dept.id === selectedDeptId
+                      return (
+                        <button
+                          key={dept.id}
+                          type="button"
+                          onClick={() => handleSelectDepartment(dept)}
+                          className={`w-full rounded-[var(--ls-radius-control)] border px-2.5 py-2 text-left transition-colors ${
+                            isSel
+                              ? 'border-[var(--ls-brand-800)] bg-[var(--ls-brand-50)]'
+                              : 'border-transparent hover:bg-[var(--ls-hover)]'
+                          }`}
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="truncate text-xs font-medium text-[var(--ls-ink)]">
+                              {dept.department_name}
+                            </span>
+                            <StatusBadge
+                              label={
+                                emp?.active_published_revision
+                                  ? `Rev v${emp.active_published_revision.revision_number}`
                                   : emp
-                                    ? 'bg-amber-50 text-amber-800'
-                                    : 'bg-slate-100 text-slate-600'
-                            }`}
-                          >
-                            {emp?.active_published_revision
-                              ? `v${emp.active_published_revision.revision_number} Published`
-                              : emp
-                                ? 'Draft'
-                                : 'Unconfigured'}
-                          </span>
-                        </div>
-                        <div
-                          className={`mt-0.5 font-mono text-[10px] ${
-                            isSelected ? 'text-slate-200' : 'text-[var(--ls-muted)]'
-                          }`}
-                        >
-                          {dept.source_department_id} · {dept.jurisdiction_ids.length} jurisdiction(s)
-                        </div>
-                      </button>
-                    )
-                  })}
+                                    ? 'Draft'
+                                    : 'Unconfigured'
+                              }
+                              tone={
+                                emp?.active_published_revision
+                                  ? 'success'
+                                  : emp
+                                    ? 'info'
+                                    : 'neutral'
+                              }
+                            />
+                          </div>
+                        </button>
+                      )
+                    })}
+                  </div>
                 </div>
-              </div>
+              </aside>
+            ) : null}
 
-              {/* Section Filter & Navigation (adapted from Ylar BotSettingsDialog) */}
-              <div className="rounded-lg border border-[var(--ls-border)] bg-[var(--ls-surface)] p-3">
-                <label
-                  htmlFor="section-search"
-                  className="block text-xs font-bold uppercase tracking-wider text-[var(--ls-ink)]"
-                >
-                  Configuration Sections
-                </label>
-                <input
-                  id="section-search"
-                  type="search"
-                  value={sectionQuery}
-                  onChange={(e) => setSectionQuery(e.target.value)}
-                  placeholder="Filter settings sections…"
-                  className="mt-2 w-full rounded border border-[var(--ls-border)] bg-white px-2.5 py-1.5 text-xs"
+            <div className={`min-w-0 space-y-4 ${departmentKey ? 'lg:col-span-12' : 'lg:col-span-9'}`}>
+              {selectedDept && !employeeStudioMode ? (
+                <ContextualSelector
+                  label="Department workspace sections"
+                  mode="segmented"
+                  value={deptSection}
+                  onChange={(next) => {
+                    const sec = next as DepartmentSectionKey
+                    setDeptSection(sec)
+                    if (departmentKey) {
+                      navigateSpa(
+                        `/admin/departments/${encodeURIComponent(departmentKey)}?section=${sec}`,
+                      )
+                    }
+                  }}
+                  options={[
+                    { value: 'overview', label: 'Overview' },
+                    { value: 'members', label: 'Members' },
+                    { value: 'employee', label: 'AI employee' },
+                    { value: 'knowledge', label: 'Knowledge' },
+                    { value: 'integrations', label: 'Integrations' },
+                    { value: 'settings', label: 'Department settings' },
+                  ]}
                 />
-                <nav className="mt-2 space-y-1" aria-label="Employee configuration sections">
-                  {filteredSections.map((sec) => (
-                    <button
-                      key={sec.id}
-                      type="button"
-                      onClick={() => setActiveSection(sec.id)}
-                      className={`w-full rounded px-2.5 py-1.5 text-left text-xs ${
-                        activeSection === sec.id
-                          ? 'bg-[#8b1e24] font-semibold text-white'
-                          : 'text-[var(--ls-ink)] hover:bg-slate-100'
-                      }`}
-                    >
-                      <div>{sec.label}</div>
-                    </button>
-                  ))}
-                </nav>
-              </div>
-            </aside>
+              ) : null}
 
-            {/* Right Main Editor */}
-            <div className="space-y-4 lg:col-span-8 xl:col-span-9">
-              {draft && selectedDept ? (
-                <>
-                  {/* Top Summary Bar */}
-                  <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-[var(--ls-border)] bg-[var(--ls-surface)] p-4">
+              {selectedDept && deptSection === 'overview' ? (
+                <div className="space-y-4">
+                  <div className="grid grid-cols-1 gap-4 rounded-[var(--ls-radius-panel)] border border-[var(--ls-divider)] bg-[var(--ls-surface)] p-4 sm:grid-cols-3">
                     <div>
-                      <div className="flex flex-wrap items-center gap-2">
-                        <h2 className="text-base font-bold text-[var(--ls-ink)]">
-                          {selectedDept.department_name}
-                        </h2>
-                        <span className="rounded border border-[var(--ls-border)] bg-slate-50 px-2 py-0.5 font-mono text-[11px] text-[var(--ls-muted)]">
-                          {selectedDept.source_department_id}
-                        </span>
-                        {selectedPersistedEmployee ? (
-                          <span className="rounded border border-slate-300 bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-slate-800">
-                            Draft v{selectedPersistedEmployee.draft_version}
-                          </span>
-                        ) : (
-                          <span className="rounded border border-amber-300 bg-amber-50 px-2 py-0.5 text-[11px] font-medium text-amber-800">
-                            Unsaved Draft
-                          </span>
-                        )}
-                        {selectedPersistedEmployee?.active_published_revision ? (
-                          <span className="rounded border border-emerald-300 bg-emerald-50 px-2 py-0.5 text-[11px] font-medium text-emerald-800">
-                            Active Revision: v
-                            {selectedPersistedEmployee.active_published_revision.revision_number}
-                          </span>
-                        ) : null}
+                      <div className="text-[11px] font-medium text-[var(--ls-muted)]">Code</div>
+                      <div className="mt-0.5 font-mono text-sm font-medium text-[var(--ls-ink)]">
+                        {selectedDept.source_department_id}
                       </div>
-                      <p className="mt-1 text-xs text-[var(--ls-muted)]">
-                        Editing draft fields never alters an already published revision until you explicitly publish.
-                      </p>
                     </div>
-
-                    <div className="flex flex-wrap items-center gap-2">
-                      {selectedPersistedEmployee?.active_published_revision ? (
-                        <button
-                          type="button"
-                          onClick={() => void handleToggleLifecycle()}
-                          disabled={isTogglingLifecycle}
-                          className={`rounded-lg border px-3 py-1.5 text-xs font-semibold disabled:opacity-50 ${
-                            selectedPersistedEmployee.status === 'paused'
-                              ? 'border-emerald-700 bg-emerald-700 text-white hover:bg-emerald-800'
-                              : 'border-[#8b1e24] bg-white text-[#8b1e24] hover:bg-rose-50'
-                          }`}
-                        >
-                          {isTogglingLifecycle
-                            ? 'Updating…'
-                            : selectedPersistedEmployee.status === 'paused'
-                              ? 'Resume Employee'
-                              : 'Pause Employee'}
-                        </button>
-                      ) : null}
-                      <button
-                        type="button"
-                        onClick={() => void handleValidatePreview()}
-                        disabled={isValidating}
-                        className="rounded-lg border border-[var(--ls-border)] bg-white px-3 py-1.5 text-xs font-semibold text-[var(--ls-ink)] hover:bg-slate-50 disabled:opacity-50"
-                      >
-                        {isValidating ? 'Validating…' : 'Validate & Preview'}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => void handleSaveDraft()}
-                        disabled={isSaving}
-                        className="rounded-lg border border-[#14213d] bg-[#14213d] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#1e2f56] disabled:opacity-50"
-                      >
-                        {isSaving ? 'Saving…' : 'Save Draft'}
-                      </button>
-                      {activeSection !== 'preview' ? (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setActiveSection('preview')
-                            void handleValidatePreview()
-                          }}
-                          className="rounded-lg border border-[#8b1e24] bg-[#8b1e24] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#73181d]"
-                        >
-                          Go to Publish →
-                        </button>
-                      ) : null}
+                    <div>
+                      <div className="text-[11px] font-medium text-[var(--ls-muted)]">
+                        Jurisdiction Coverage
+                      </div>
+                      <div className="mt-0.5 text-sm font-medium text-[var(--ls-ink)]">
+                        {departmentJurisdictions.length} mapped jurisdiction(s)
+                      </div>
+                    </div>
+                    <div>
+                      <div className="text-[11px] font-medium text-[var(--ls-muted)]">
+                        AI Employee State
+                      </div>
+                      <div className="mt-1">
+                        <StatusBadge
+                          label={
+                            selectedPersistedEmployee?.active_published_revision
+                              ? `Published v${selectedPersistedEmployee.active_published_revision.revision_number} (${selectedPersistedEmployee.status})`
+                              : selectedPersistedEmployee
+                                ? `Draft v${selectedPersistedEmployee.draft_version}`
+                                : 'Setup required'
+                          }
+                          tone={
+                            selectedPersistedEmployee?.active_published_revision
+                              ? 'success'
+                              : selectedPersistedEmployee
+                                ? 'info'
+                                : 'neutral'
+                          }
+                        />
+                      </div>
                     </div>
                   </div>
 
+                  <section className="rounded-[var(--ls-radius-panel)] border border-[var(--ls-divider)] bg-[var(--ls-surface)] p-4 text-xs">
+                    <h2 className="text-sm font-semibold text-[var(--ls-ink)]">
+                      Service Scope &amp; Category Policies ({departmentCategories.length})
+                    </h2>
+                    <p className="mt-1 text-[var(--ls-muted)]">
+                      {selectedDept.service_scope || 'No service scope description recorded.'}
+                    </p>
+                    {departmentCategories.length > 0 ? (
+                      <div className="mt-3 divide-y divide-[var(--ls-divider)] border-t border-[var(--ls-divider)]">
+                        {departmentCategories.map((c) => (
+                          <div key={c.category_id} className="flex items-center justify-between py-2">
+                            <span>
+                              <strong>{c.category_name}</strong>{' '}
+                              <code className="font-mono text-[11px] text-[var(--ls-muted)]">
+                                {c.category_id}
+                              </code>
+                            </span>
+                            <div className="flex gap-1.5">
+                              {c.sensitive && <StatusBadge label="Sensitive" tone="warning" />}
+                              <StatusBadge
+                                label={
+                                  c.auto_resolution_allowed ? 'Auto-propose' : 'Human review'
+                                }
+                                tone="neutral"
+                              />
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    ) : null}
+                    <div className="mt-4 flex justify-end">
+                      <Button
+                        variant="primary"
+                        size="sm"
+                        onClick={() => setDeptSection('employee')}
+                      >
+                        Configure AI employee
+                      </Button>
+                    </div>
+                  </section>
+                </div>
+              ) : null}
+
+              {selectedDept && deptSection === 'members' ? (
+                <section className="space-y-3 rounded-[var(--ls-radius-panel)] border border-[var(--ls-divider)] bg-[var(--ls-surface)] p-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <h2 className="text-sm font-semibold text-[var(--ls-ink)]">
+                        Assigned Department Staff ({deptMembers.length})
+                      </h2>
+                      <p className="text-xs text-[var(--ls-muted)]">
+                        Select any member to inspect scopes or manage role provisioning in People.
+                      </p>
+                    </div>
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      onClick={() => navigateSpa('/admin/people')}
+                    >
+                      Open People Directory
+                    </Button>
+                  </div>
+                  {membersError && <InlineNotice tone="danger" description={membersError} />}
+                  <DataTable<AdminUserListItem>
+                    ariaLabel="Department staff members"
+                    columns={memberColumns}
+                    rows={deptMembers}
+                    getRowKey={(m) => m.user_id}
+                    loading={membersLoading}
+                    onRowActivate={(m) =>
+                      navigateSpa(`/admin/people/${encodeURIComponent(m.user_id)}`)
+                    }
+                    emptyState={
+                      <p className="p-4 text-center text-xs text-[var(--ls-muted)]">
+                        No active staff assigned to this department yet.
+                      </p>
+                    }
+                  />
+                </section>
+              ) : null}
+
+              {selectedDept && draft && deptSection !== 'overview' && deptSection !== 'members' ? (
+                <>
+                  {deptSection === 'employee' ? (
+                    <div className="flex flex-wrap items-center justify-between gap-3 rounded-[var(--ls-radius-panel)] border border-[var(--ls-divider)] bg-[var(--ls-surface)] px-4 py-3">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {filteredSections.map((sec) => (
+                          <button
+                            key={sec.id}
+                            type="button"
+                            onClick={() => setActiveSection(sec.id)}
+                            className={`rounded-[var(--ls-radius-control)] border px-2.5 py-1.5 text-xs font-medium transition-colors ${
+                              activeSection === sec.id
+                                ? 'border-[var(--ls-brand-800)] bg-[var(--ls-brand-800)] text-white'
+                                : 'border-[var(--ls-divider)] bg-[var(--ls-surface-subtle)] text-[var(--ls-ink-secondary)] hover:bg-[var(--ls-hover)]'
+                            }`}
+                          >
+                            {sec.label}
+                          </button>
+                        ))}
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-2">
+                        <input
+                          type="search"
+                          aria-label="Filter studio sections"
+                          placeholder="Filter sections…"
+                          value={sectionQuery}
+                          onChange={(e) => setSectionQuery(e.target.value)}
+                          className="w-36 rounded-[var(--ls-radius-control)] border border-[var(--ls-border-strong)] bg-[var(--ls-surface)] px-2.5 py-1 text-xs"
+                        />
+                        <Button
+                          variant="secondary"
+                          size="sm"
+                          onClick={() => void handleValidatePreview()}
+                          disabled={isValidating}
+                        >
+                          {isValidating ? 'Validating…' : 'Validate & Preview'}
+                        </Button>
+                        <Button
+                          variant="secondary"
+                          size="sm"
+                          onClick={() => void handleSaveDraft()}
+                          disabled={isSaving}
+                        >
+                          {isSaving ? 'Saving…' : 'Save Draft'}
+                        </Button>
+                        {activeSection !== 'versions' && activeSection !== 'preview' ? (
+                          <Button
+                            variant="primary"
+                            size="sm"
+                            onClick={() => {
+                              setActiveSection('versions')
+                              void handleValidatePreview()
+                            }}
+                          >
+                            Go to Publish →
+                          </Button>
+                        ) : null}
+                      </div>
+                    </div>
+                  ) : null}
+
                   <AdminEmployeeEditorSections
-                    activeSection={activeSection}
+                    activeSection={effectiveEditorSection}
                     draft={draft}
-                    setDraft={setDraft}
+                    setDraft={updateDraft}
                     catalog={catalog}
                     templates={templates}
                     selectedDept={selectedDept}
@@ -834,6 +1105,21 @@ export function AdminAiEmployeesPage() {
           </div>
         ) : null}
       </div>
+
+      <ConfirmDialog
+        open={Boolean(pendingNavAction)}
+        onClose={() => setPendingNavAction(null)}
+        onConfirm={() => {
+          const act = pendingNavAction
+          setPendingNavAction(null)
+          act?.()
+        }}
+        title="Discard Unsaved Draft Changes?"
+        description="You have unsaved edits to this department AI employee draft. Discarding will lose unpersisted draft edits while keeping any published revision intact."
+        confirmLabel="Discard Changes"
+        cancelLabel="Stay & Keep Editing"
+        confirmVariant="danger"
+      />
     </WorkspaceShell>
   )
 }

@@ -210,9 +210,11 @@ export const DepartmentMailboxAdminPanel: React.FC<DepartmentMailboxAdminPanelPr
         </div>
         {mailbox && (
           <span
-            className={`rounded border px-2 py-0.5 text-[11px] font-semibold uppercase tracking-wide ${STATUS_BADGE[mailbox.status]}`}
+            className={`rounded border px-2 py-0.5 text-[11px] font-semibold uppercase tracking-wide ${
+              STATUS_BADGE[mailbox.status] ?? STATUS_BADGE.disconnected
+            }`}
           >
-            {mailbox.status.replace(/_/g, ' ')}
+            {(mailbox.status ?? 'disconnected').replace(/_/g, ' ')}
           </span>
         )}
       </div>
@@ -256,11 +258,11 @@ export const DepartmentMailboxAdminPanel: React.FC<DepartmentMailboxAdminPanelPr
                 : 'Not active'}
             </dd>
           </div>
-          {mailbox.oauth_scopes.length > 0 && (
+          {(mailbox.oauth_scopes ?? []).length > 0 && (
             <div className="sm:col-span-2">
               <dt className="text-[11px] font-medium text-[var(--ls-muted)]">Authorized Scopes</dt>
               <dd className="mt-1 flex flex-wrap gap-1.5">
-                {mailbox.oauth_scopes.map((s) => (
+                {(mailbox.oauth_scopes ?? []).map((s) => (
                   <code
                     key={s}
                     className="rounded border border-slate-200 bg-white px-1.5 py-0.5 font-mono text-[11px] text-slate-700"

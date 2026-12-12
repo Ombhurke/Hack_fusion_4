@@ -361,6 +361,9 @@ describe('Phase 7 Operations Controls, Rollback & Department Split UI', () => {
       />,
     )
 
+    fireEvent.change(screen.getByLabelText(/Department Code/i), {
+      target: { value: 'DEPT-STREETLIGHTS' },
+    })
     fireEvent.change(screen.getByLabelText('Department Name'), {
       target: { value: 'Streetlight Illumination' },
     })
@@ -374,6 +377,28 @@ describe('Phase 7 Operations Controls, Rollback & Department Split UI', () => {
       expect(onCatalogChanged).toHaveBeenCalled()
     })
 
+    fireEvent.change(screen.getByLabelText('Successor A code'), {
+      target: { value: 'DEPT-ROADS-NORTH' },
+    })
+    fireEvent.change(screen.getByLabelText('Successor A name'), {
+      target: { value: 'Roads & Bridges — North' },
+    })
+    fireEvent.change(screen.getByLabelText('Successor A scope'), {
+      target: { value: 'North roads' },
+    })
+    fireEvent.change(screen.getByLabelText('Successor B code'), {
+      target: { value: 'DEPT-ROADS-SOUTH' },
+    })
+    fireEvent.change(screen.getByLabelText('Successor B name'), {
+      target: { value: 'Roads & Bridges — South' },
+    })
+    fireEvent.change(screen.getByLabelText('Successor B scope'), {
+      target: { value: 'South roads' },
+    })
+    fireEvent.change(screen.getByLabelText(/Route Road Potholes to successor/i), {
+      target: { value: 'A' },
+    })
+
     fireEvent.click(screen.getByRole('button', { name: 'Preview Split Impact' }))
     await waitFor(() => {
       expect(screen.getByText('Split Plan v1')).toBeInTheDocument()
@@ -381,6 +406,10 @@ describe('Phase 7 Operations Controls, Rollback & Department Split UI', () => {
     })
 
     fireEvent.click(screen.getByRole('button', { name: 'Apply Reviewed Split' }))
+    await waitFor(() => {
+      expect(screen.getByRole('dialog', { name: /Confirm Department Split Cutover/i })).toBeInTheDocument()
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm Split' }))
     await waitFor(() => {
       expect(api.applyDepartmentSplit).toHaveBeenCalledWith('plan-1', {
         expected_plan_version: 1,

@@ -3,17 +3,29 @@
  * Copyright 2026 Milind Soni and OpenMausBot contributors — Apache License 2.0.
  */
 
+export type DepartmentSectionKey =
+  | 'overview'
+  | 'members'
+  | 'employee'
+  | 'knowledge'
+  | 'integrations'
+  | 'settings'
+
 export type DepartmentAiSectionId =
   | 'identity'
   | 'instructions'
-  | 'model'
+  | 'capabilities'
   | 'scope'
+  | 'limits'
+  | 'versions'
+  // Legacy section aliases preserved cleanly for compatibility
+  | 'model'
   | 'tools'
-  | 'connectors'
-  | 'knowledge'
   | 'safety'
   | 'preview'
   | 'revisions'
+  | 'connectors'
+  | 'knowledge'
   | 'operations'
   | 'departments'
 
@@ -24,88 +36,108 @@ export interface DepartmentAiSectionMeta {
   keywords: string[]
 }
 
-export const DEPARTMENT_AI_SECTIONS: readonly DepartmentAiSectionMeta[] = [
+/**
+ * Approved 6 progressive-disclosure sections for AI employee configuration
+ * (`/admin/departments/:departmentKey/employee?section=...`).
+ */
+export const AI_EMPLOYEE_STUDIO_SECTIONS: readonly DepartmentAiSectionMeta[] = [
   {
     id: 'identity',
-    label: 'Identity & Template',
-    description: 'Employee display name, operational status, purpose, and optional reusable template.',
+    label: 'Identity & purpose',
+    description: 'Employee display name, lifecycle status, purpose, and optional reusable template.',
     keywords: ['name', 'purpose', 'template', 'status', 'identity'],
   },
   {
     id: 'instructions',
     label: 'Instructions',
-    description: 'Department-specific guidance and triage conventions.',
+    description: 'Department triage conventions and optional compiled prompt preview.',
     keywords: ['prompt', 'instructions', 'guidance', 'rules'],
   },
   {
-    id: 'model',
-    label: 'Model & Limits',
-    description: 'Provider selection, model identifier, temperature, and per-run operational caps.',
-    keywords: ['model', 'provider', 'gemini', 'openai', 'limits', 'tokens', 'steps'],
-  },
-  {
-    id: 'scope',
-    label: 'Jurisdiction Scope',
-    description: 'Restrict employee operation to all or selected department jurisdictions.',
-    keywords: ['jurisdiction', 'scope', 'ward', 'taluka', 'department'],
-  },
-  {
-    id: 'tools',
-    label: 'Capabilities & Tools',
-    description: 'Allowlisted capabilities and per-tool allow / require approval / deny grants.',
+    id: 'capabilities',
+    label: 'Capabilities & tools',
+    description: 'Allowlisted capabilities, per-tool Allow / Require Approval / Deny / Clear grants, and scope patterns.',
     keywords: ['tools', 'grants', 'permissions', 'capabilities', 'approval'],
   },
   {
-    id: 'connectors',
-    label: 'Connectors (Refs)',
-    description: 'Non-secret connector endpoints and secret-ref pointers with verification state.',
-    keywords: ['connector', 'mcp', 'gmail', 'secret', 'health', 'verification'],
+    id: 'scope',
+    label: 'Scope & safety',
+    description: 'Department/jurisdiction boundaries, escalation policy, and immutable platform policy locks.',
+    keywords: ['jurisdiction', 'scope', 'ward', 'taluka', 'safety', 'escalation', 'sensitive', 'policy'],
   },
   {
-    id: 'knowledge',
-    label: 'Knowledge & RAG',
-    description: 'Manage department SOPs, policy documents, embedding index health, and revocations.',
-    keywords: ['knowledge', 'rag', 'policy', 'sop', 'embedding', 'reindex'],
+    id: 'limits',
+    label: 'Model & limits',
+    description: 'Model provider, model identifier, temperature, step/tool/token budgets, and timeout.',
+    keywords: ['model', 'provider', 'gemini', 'openai', 'limits', 'tokens', 'steps', 'timeout'],
   },
   {
-    id: 'safety',
-    label: 'Safety & Escalation',
-    description: 'Approval gates, escalation role, and non-weakening platform policy locks.',
-    keywords: ['safety', 'escalation', 'sensitive', 'policy', 'supervisor'],
-  },
-  {
-    id: 'preview',
+    id: 'versions',
     label: 'Preview & Publish',
-    description: 'Validate draft configuration, inspect effective prompt, and publish an immutable revision.',
-    keywords: ['preview', 'validate', 'publish', 'revision', 'sha256'],
-  },
-  {
-    id: 'revisions',
-    label: 'Revision History',
-    description: 'Immutable published revisions pinned by future department agent runs.',
-    keywords: ['history', 'revisions', 'audit', 'published'],
-  },
-  {
-    id: 'operations',
-    label: 'Operations & Budgets',
-    description: 'Real provider readiness, daily run budgets, queue/dead-letter controls, and run recovery.',
-    keywords: ['operations', 'health', 'budget', 'queue', 'dead-letter', 'retry', 'rollback', 'pause'],
-  },
-  {
-    id: 'departments',
-    label: 'Departments & Splits',
-    description: 'Add new departments from config and preview/apply reviewed department splits.',
-    keywords: ['department', 'add', 'split', 'routing', 'effective', 'provisioning'],
+    description: 'Validate draft, inspect before/after diff, publish immutable revisions, and roll back history.',
+    keywords: ['preview', 'validate', 'publish', 'diff', 'revision', 'history', 'rollback', 'sha256'],
   },
 ]
 
+export const DEPARTMENT_AI_SECTIONS = AI_EMPLOYEE_STUDIO_SECTIONS
+
+export function normalizeDepartmentSection(raw?: string | null): DepartmentSectionKey {
+  const key = (raw ?? '').trim().toLowerCase()
+  switch (key) {
+    case 'members':
+      return 'members'
+    case 'employee':
+    case 'ai':
+    case 'studio':
+      return 'employee'
+    case 'knowledge':
+    case 'rag':
+      return 'knowledge'
+    case 'integrations':
+    case 'connectors':
+    case 'mail':
+    case 'gmail':
+      return 'integrations'
+    case 'settings':
+    case 'splits':
+      return 'settings'
+    case 'overview':
+    default:
+      return 'overview'
+  }
+}
+
+export function normalizeEmployeeStudioSection(raw?: string | null): DepartmentAiSectionId {
+  const key = (raw ?? '').trim().toLowerCase()
+  switch (key) {
+    case 'instructions':
+      return 'instructions'
+    case 'capabilities':
+    case 'tools':
+      return 'capabilities'
+    case 'scope':
+    case 'safety':
+      return 'scope'
+    case 'limits':
+    case 'model':
+      return 'limits'
+    case 'versions':
+    case 'preview':
+    case 'revisions':
+      return 'versions'
+    case 'identity':
+    default:
+      return 'identity'
+  }
+}
+
 export function filterSectionsByQuery(query: string): DepartmentAiSectionMeta[] {
-  const q = query.trim().toLowerCase()
-  if (!q) return [...DEPARTMENT_AI_SECTIONS]
-  return DEPARTMENT_AI_SECTIONS.filter(
-    (section) =>
-      section.label.toLowerCase().includes(q) ||
-      section.description.toLowerCase().includes(q) ||
-      section.keywords.some((kw) => kw.includes(q)),
+  const clean = query.trim().toLowerCase()
+  if (!clean) return [...AI_EMPLOYEE_STUDIO_SECTIONS]
+  return AI_EMPLOYEE_STUDIO_SECTIONS.filter(
+    (s) =>
+      s.label.toLowerCase().includes(clean) ||
+      s.description.toLowerCase().includes(clean) ||
+      s.keywords.some((kw) => kw.includes(clean)),
   )
 }

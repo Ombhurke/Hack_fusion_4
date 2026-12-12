@@ -3,6 +3,7 @@
  * Copyright 2026 Milind Soni and OpenMausBot contributors — Apache License 2.0.
  */
 
+import { StatusBadge } from '../../../components/ui'
 import type { PermissionMode, ToolCatalogItem, ToolGrantInput } from '../types'
 
 interface ToolSelectionCardProps {
@@ -17,6 +18,8 @@ const MODES: Array<{ value: PermissionMode; label: string }> = [
   { value: 'require_approval', label: 'Require Approval' },
   { value: 'deny', label: 'Deny' },
 ]
+
+const UNAVAILABLE_RUNTIME_TOOLS = new Set(['recommend_triage'])
 
 export function ToolSelectionCard({
   tools,
@@ -40,7 +43,7 @@ export function ToolSelectionCard({
     onChange(nextList)
   }
 
-  const handleRemoveGrant = (toolName: string) => {
+  const handleClearGrant = (toolName: string) => {
     onChange(grants.filter((g) => g.tool_name !== toolName))
   }
 
@@ -68,16 +71,18 @@ export function ToolSelectionCard({
     <div className="space-y-2.5">
       {tools.map((tool) => {
         const current = grantMap.get(tool.tool_name)
+        const hasExplicitGrant = Boolean(current)
         const activeMode = current?.permission_mode ?? 'deny'
         const isHighRiskUnapproved =
           activeMode === 'allow' &&
           tool.requires_human_approval &&
           !approvalSet.has(tool.tool_name)
+        const isRuntimeUnavailable = UNAVAILABLE_RUNTIME_TOOLS.has(tool.tool_name)
 
         return (
           <div
             key={tool.tool_name}
-            className="rounded-lg border border-[var(--ls-border)] bg-[var(--ls-surface)] p-3"
+            className="rounded-[var(--ls-radius-panel)] border border-[var(--ls-divider)] bg-[var(--ls-surface)] p-3"
           >
             <div className="flex flex-wrap items-start justify-between gap-2">
               <div className="min-w-0 flex-1">
@@ -85,85 +90,79 @@ export function ToolSelectionCard({
                   <span className="text-sm font-medium text-[var(--ls-ink)]">
                     {tool.display_name}
                   </span>
-                  <code className="rounded bg-[#f1f5f9] px-1.5 py-0.5 font-mono text-[11px] text-[#334155]">
+                  <code className="rounded bg-[var(--ls-surface-subtle)] px-1.5 py-0.5 font-mono text-[11px] text-[var(--ls-ink-secondary)]">
                     {tool.tool_name}
                   </code>
-                  <span
-                    className={`rounded border px-1.5 py-0.5 text-[11px] font-medium ${
+                  <StatusBadge
+                    label={`${tool.risk_tier} risk`}
+                    tone={
                       tool.risk_tier === 'high'
-                        ? 'border-amber-300 bg-amber-50 text-amber-800'
+                        ? 'warning'
                         : tool.risk_tier === 'medium'
-                          ? 'border-slate-300 bg-slate-50 text-slate-700'
-                          : 'border-emerald-200 bg-emerald-50 text-emerald-800'
-                    }`}
-                  >
-                    {tool.risk_tier} risk
-                  </span>
-                  {!current ? (
-                    <span className="text-[11px] text-[var(--ls-muted)]">Not granted</span>
-                  ) : null}
+                          ? 'neutral'
+                          : 'success'
+                    }
+                  />
+                  {tool.requires_human_approval && (
+                    <StatusBadge label="Approval required" tone="info" />
+                  )}
+                  {isRuntimeUnavailable && (
+                    <StatusBadge label="Runtime unavailable" tone="warning" />
+                  )}
                 </div>
                 <p className="mt-1 text-xs text-[var(--ls-muted)]">{tool.description}</p>
               </div>
 
-              <div className="flex items-center gap-1" role="group" aria-label={`Permission for ${tool.tool_name}`}>
-                {MODES.map((m) => {
-                  const selected = current?.permission_mode === m.value
-                  return (
-                    <button
-                      key={m.value}
-                      type="button"
-                      onClick={() => handleModeChange(tool, m.value)}
-                      className={`rounded border px-2.5 py-1 text-xs font-medium transition-colors ${
-                        selected
-                          ? m.value === 'deny'
-                            ? 'border-rose-700 bg-rose-700 text-white'
-                            : m.value === 'require_approval'
-                              ? 'border-[#14213d] bg-[#14213d] text-white'
-                              : 'border-[#8b1e24] bg-[#8b1e24] text-white'
-                          : 'border-[var(--ls-border)] bg-white text-[var(--ls-ink)] hover:bg-slate-50'
-                      }`}
-                    >
-                      {m.label}
-                    </button>
-                  )
-                })}
-                {current ? (
+              <div className="flex flex-wrap items-center gap-1">
+                {MODES.map((m) => (
+                  <button
+                    key={m.value}
+                    type="button"
+                    onClick={() => handleModeChange(tool, m.value)}
+                    aria-pressed={hasExplicitGrant && activeMode === m.value}
+                    className={`rounded-[var(--ls-radius-control)] border px-2 py-1 text-xs font-medium transition-colors ${
+                      hasExplicitGrant && activeMode === m.value
+                        ? m.value === 'deny'
+                          ? 'border-[var(--ls-state-danger-fg)] bg-[var(--ls-state-danger-fg)] text-white'
+                          : 'border-[var(--ls-brand-800)] bg-[var(--ls-brand-800)] text-white'
+                        : 'border-[var(--ls-border)] bg-[var(--ls-surface)] text-[var(--ls-ink-secondary)] hover:bg-[var(--ls-hover)]'
+                    }`}
+                  >
+                    {m.label}
+                  </button>
+                ))}
+                {hasExplicitGrant && (
                   <button
                     type="button"
-                    onClick={() => handleRemoveGrant(tool.tool_name)}
-                    className="ml-1 rounded border border-[var(--ls-border)] px-2 py-1 text-xs text-[var(--ls-muted)] hover:bg-slate-100"
-                    title="Clear grant"
+                    onClick={() => handleClearGrant(tool.tool_name)}
+                    className="rounded-[var(--ls-radius-control)] border border-[var(--ls-divider)] px-2 py-1 text-xs text-[var(--ls-muted)] hover:bg-[var(--ls-hover)] hover:text-[var(--ls-ink)]"
+                    title="Clear explicit override and inherit server default deny"
                   >
                     Clear
                   </button>
-                ) : null}
+                )}
               </div>
             </div>
 
-            {current && tool.supports_scope_patterns ? (
-              <div className="mt-2.5 flex flex-wrap items-center gap-2">
-                <label
-                  htmlFor={`scope-${tool.tool_name}`}
-                  className="text-[11px] font-medium text-[var(--ls-muted)]"
-                >
-                  Scope patterns (comma-separated):
-                </label>
-                <input
-                  id={`scope-${tool.tool_name}`}
-                  type="text"
-                  value={current.scope_patterns.join(', ')}
-                  onChange={(e) => handleScopeChange(tool, e.target.value)}
-                  placeholder="e.g. ward:12, category:WATER_LEAK"
-                  className="min-w-[220px] flex-1 rounded border border-[var(--ls-border)] bg-white px-2.5 py-1 font-mono text-xs text-[var(--ls-ink)]"
-                />
-              </div>
+            {isHighRiskUnapproved ? (
+              <p className="mt-2 rounded border border-[var(--ls-state-warning-border)] bg-[var(--ls-state-warning-bg)] px-2.5 py-1.5 text-xs text-[var(--ls-state-warning-fg)]">
+                Publish blocked: {tool.tool_name} is high-risk and must use Require Approval or Deny unless listed in human approval policy.
+              </p>
             ) : null}
 
-            {isHighRiskUnapproved ? (
-              <p className="mt-2 text-xs font-medium text-rose-700">
-                High-risk tool requires &ldquo;Require Approval&rdquo; or inclusion in Human Approval policy before saving.
-              </p>
+            {tool.supports_scope_patterns ? (
+              <div className="mt-2.5">
+                <label className="block text-[11px] font-medium text-[var(--ls-muted)]">
+                  Scope patterns (comma-separated, optional)
+                </label>
+                <input
+                  type="text"
+                  value={(current?.scope_patterns ?? []).join(', ')}
+                  onChange={(e) => handleScopeChange(tool, e.target.value)}
+                  placeholder="e.g. dept:water, taluka:nanded"
+                  className="mt-1 w-full rounded-[var(--ls-radius-control)] border border-[var(--ls-border-strong)] bg-[var(--ls-surface)] px-2.5 py-1.5 font-mono text-xs text-[var(--ls-ink)]"
+                />
+              </div>
             ) : null}
           </div>
         )

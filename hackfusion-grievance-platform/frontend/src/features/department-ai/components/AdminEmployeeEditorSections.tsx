@@ -1,3 +1,5 @@
+import { useMemo, useState } from 'react'
+import { Button, ConfirmDialog, StatusBadge } from '../../../components/ui'
 import type {
   AdminAiCatalogResponse,
   AgentStatus,
@@ -55,6 +57,65 @@ interface AdminEmployeeEditorSectionsProps {
   onRollbackRevision: (revisionId: string) => Promise<void>
   onCatalogChanged: () => Promise<void>
   mailboxRefreshKey?: number
+  onBeforeGmailOAuthRedirect?: () => void
+}
+
+interface DiffField {
+  label: string
+  before: string
+  after: string
+}
+
+function computeDraftDiffs(
+  draft: DepartmentEmployeeDraftInput,
+  activeRevision: DepartmentAgentRevisionRecord | null | undefined,
+  persistedEmployee: DepartmentAgentRecord | null,
+): DiffField[] {
+  const snap = (activeRevision?.config_snapshot ?? {}) as Record<string, unknown>
+  const baseName = String(
+    snap.employee_name ?? persistedEmployee?.employee_name ?? '(not yet published)',
+  )
+  const baseProvider = String(
+    snap.model_provider ?? persistedEmployee?.model_provider ?? '(not set)',
+  )
+  const baseModel = String(snap.model_name ?? persistedEmployee?.model_name ?? '(not set)')
+  const baseScope = String(snap.scope_mode ?? persistedEmployee?.scope_mode ?? 'department_all')
+  const baseCaps = Array.isArray(snap.enabled_capabilities)
+    ? (snap.enabled_capabilities as string[]).join(', ') || 'none'
+    : persistedEmployee?.enabled_capabilities.join(', ') || 'none'
+  const baseTools = Array.isArray(snap.tool_grants)
+    ? `${(snap.tool_grants as unknown[]).length} grant(s)`
+    : `${persistedEmployee?.tool_grants.length ?? 0} grant(s)`
+
+  const diffs: DiffField[] = []
+  const pushIfChanged = (label: string, before: string, after: string) => {
+    if (before !== after) diffs.push({ label, before, after })
+  }
+
+  pushIfChanged('Employee name', baseName, draft.employee_name || '(empty)')
+  pushIfChanged(
+    'Model & provider',
+    `${baseProvider} / ${baseModel}`,
+    `${draft.model_provider} / ${draft.model_name}`,
+  )
+  pushIfChanged('Jurisdiction scope mode', baseScope, draft.scope_mode)
+  pushIfChanged(
+    'Enabled capabilities',
+    baseCaps,
+    draft.enabled_capabilities.join(', ') || 'none',
+  )
+  pushIfChanged('Explicit tool grants', baseTools, `${draft.tool_grants.length} grant(s)`)
+  const baseInst = String(snap.instructions ?? persistedEmployee?.instructions ?? '')
+  if (baseInst !== draft.instructions) {
+    diffs.push({
+      label: 'System instructions',
+      before: baseInst ? `${baseInst.slice(0, 60)}${baseInst.length > 60 ? '…' : ''}` : '(empty)',
+      after: draft.instructions
+        ? `${draft.instructions.slice(0, 60)}${draft.instructions.length > 60 ? '…' : ''}`
+        : '(empty)',
+    })
+  }
+  return diffs
 }
 
 export function AdminEmployeeEditorSections({
@@ -90,12 +151,33 @@ export function AdminEmployeeEditorSections({
   onCatalogChanged,
   mailboxRefreshKey = 0,
 }: AdminEmployeeEditorSectionsProps) {
+  const [showInlineInstructionsPreview, setShowInlineInstructionsPreview] = useState(false)
+  const [pendingRollbackRev, setPendingRollbackRev] = useState<DepartmentAgentRevisionRecord | null>(
+    null,
+  )
+
+  const diffs = useMemo(
+    () =>
+      computeDraftDiffs(
+        draft,
+        selectedPersistedEmployee?.active_published_revision ?? null,
+        selectedPersistedEmployee,
+      ),
+    [draft, selectedPersistedEmployee],
+  )
+
+  const showCapabilities = activeSection === 'capabilities' || activeSection === 'tools'
+  const showScope = activeSection === 'scope' || activeSection === 'safety'
+  const showLimits = activeSection === 'limits' || activeSection === 'model'
+  const showVersions =
+    activeSection === 'versions' || activeSection === 'preview' || activeSection === 'revisions'
+
   return (
     <>
       {activeSection === 'identity' ? (
-        <section className="space-y-4 rounded-lg border border-[var(--ls-border)] bg-[var(--ls-surface)] p-4">
+        <section className="space-y-4 rounded-[var(--ls-radius-panel)] border border-[var(--ls-divider)] bg-[var(--ls-surface)] p-4">
           <h3 className="text-sm font-semibold text-[var(--ls-ink)]">
-            Identity & Reusable Template
+            Identity &amp; Reusable Template
           </h3>
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div>
@@ -107,7 +189,7 @@ export function AdminEmployeeEditorSections({
                 type="text"
                 value={draft.employee_name}
                 onChange={(e) => setDraft({ ...draft, employee_name: e.target.value })}
-                className="mt-1 w-full rounded border border-[var(--ls-border)] bg-white px-3 py-2 text-xs"
+                className="mt-1 w-full rounded-[var(--ls-radius-control)] border border-[var(--ls-border-strong)] bg-[var(--ls-surface)] px-3 py-2 text-xs text-[var(--ls-ink)]"
               />
             </div>
             <div>
@@ -118,7 +200,7 @@ export function AdminEmployeeEditorSections({
                 id="employee-status"
                 value={draft.status}
                 onChange={(e) => setDraft({ ...draft, status: e.target.value as AgentStatus })}
-                className="mt-1 w-full rounded border border-[var(--ls-border)] bg-white px-3 py-2 text-xs"
+                className="mt-1 w-full rounded-[var(--ls-radius-control)] border border-[var(--ls-border-strong)] bg-[var(--ls-surface)] px-3 py-2 text-xs text-[var(--ls-ink)]"
               >
                 <option value="draft">Draft</option>
                 <option value="active">Active</option>
@@ -136,11 +218,11 @@ export function AdminEmployeeEditorSections({
               rows={2}
               value={draft.purpose}
               onChange={(e) => setDraft({ ...draft, purpose: e.target.value })}
-              className="mt-1 w-full rounded border border-[var(--ls-border)] bg-white px-3 py-2 text-xs"
+              className="mt-1 w-full rounded-[var(--ls-radius-control)] border border-[var(--ls-border-strong)] bg-[var(--ls-surface)] px-3 py-2 text-xs text-[var(--ls-ink)]"
             />
           </div>
 
-          <div className="border-t border-[var(--ls-border)] pt-3">
+          <div className="border-t border-[var(--ls-divider)] pt-3">
             <div className="flex flex-wrap items-end justify-between gap-2">
               <div className="min-w-[240px] flex-1">
                 <label htmlFor="template-select" className="block text-xs font-medium text-[var(--ls-ink)]">
@@ -150,7 +232,7 @@ export function AdminEmployeeEditorSections({
                   id="template-select"
                   value={draft.template_id ?? ''}
                   onChange={(e) => onApplyTemplate(e.target.value)}
-                  className="mt-1 w-full rounded border border-[var(--ls-border)] bg-white px-3 py-1.5 text-xs"
+                  className="mt-1 w-full rounded-[var(--ls-radius-control)] border border-[var(--ls-border-strong)] bg-[var(--ls-surface)] px-3 py-1.5 text-xs text-[var(--ls-ink)]"
                 >
                   <option value="">— Select template to load defaults —</option>
                   {templates.map((t) => (
@@ -162,39 +244,35 @@ export function AdminEmployeeEditorSections({
               </div>
               <div className="flex flex-wrap items-center gap-2">
                 {draft.template_id ? (
-                  <button
-                    type="button"
-                    onClick={() => void onSaveNewTemplateVersion()}
-                    className="rounded border border-[#14213d] bg-white px-3 py-1.5 text-xs font-medium text-[#14213d] hover:bg-slate-50"
-                  >
+                  <Button variant="secondary" size="sm" onClick={() => void onSaveNewTemplateVersion()}>
                     New Template Version
-                  </button>
+                  </Button>
                 ) : null}
-                <button
-                  type="button"
+                <Button
+                  variant="secondary"
+                  size="sm"
                   onClick={() => setShowTemplateCreator((v) => !v)}
-                  className="rounded border border-[var(--ls-border)] bg-white px-3 py-1.5 text-xs font-medium text-[var(--ls-ink)] hover:bg-slate-50"
                 >
                   {showTemplateCreator ? 'Cancel Template' : 'Save Draft as Template'}
-                </button>
+                </Button>
               </div>
             </div>
 
             {showTemplateCreator ? (
-              <div className="mt-3 grid grid-cols-1 gap-2 rounded border border-[var(--ls-border)] bg-[var(--ls-surface-paper)] p-3 sm:grid-cols-3">
+              <div className="mt-3 grid grid-cols-1 gap-2 rounded-[var(--ls-radius-panel)] border border-[var(--ls-divider)] bg-[var(--ls-surface-subtle)] p-3 sm:grid-cols-3">
                 <input
                   type="text"
                   placeholder="template_key (e.g. civic_field_ops)"
                   value={templateKeyInput}
                   onChange={(e) => setTemplateKeyInput(e.target.value)}
-                  className="rounded border border-[var(--ls-border)] bg-white px-2.5 py-1.5 font-mono text-xs"
+                  className="rounded border border-[var(--ls-border-strong)] bg-[var(--ls-surface)] px-2.5 py-1.5 font-mono text-xs"
                 />
                 <input
                   type="text"
                   placeholder="Template display name"
                   value={templateNameInput}
                   onChange={(e) => setTemplateNameInput(e.target.value)}
-                  className="rounded border border-[var(--ls-border)] bg-white px-2.5 py-1.5 text-xs"
+                  className="rounded border border-[var(--ls-border-strong)] bg-[var(--ls-surface)] px-2.5 py-1.5 text-xs"
                 />
                 <div className="flex gap-2">
                   <input
@@ -202,15 +280,11 @@ export function AdminEmployeeEditorSections({
                     placeholder="Short description"
                     value={templateDescInput}
                     onChange={(e) => setTemplateDescInput(e.target.value)}
-                    className="min-w-0 flex-1 rounded border border-[var(--ls-border)] bg-white px-2.5 py-1.5 text-xs"
+                    className="min-w-0 flex-1 rounded border border-[var(--ls-border-strong)] bg-[var(--ls-surface)] px-2.5 py-1.5 text-xs"
                   />
-                  <button
-                    type="button"
-                    onClick={() => void onSaveCurrentAsTemplate()}
-                    className="rounded bg-[#8b1e24] px-3 py-1.5 text-xs font-medium text-white"
-                  >
+                  <Button variant="primary" size="sm" onClick={() => void onSaveCurrentAsTemplate()}>
                     Create
-                  </button>
+                  </Button>
                 </div>
               </div>
             ) : null}
@@ -219,25 +293,50 @@ export function AdminEmployeeEditorSections({
       ) : null}
 
       {activeSection === 'instructions' ? (
-        <section className="space-y-3 rounded-lg border border-[var(--ls-border)] bg-[var(--ls-surface)] p-4">
-          <h3 className="text-sm font-semibold text-[var(--ls-ink)]">Department System Instructions</h3>
-          <p className="text-xs text-[var(--ls-muted)]">
-            Specify department triage conventions, escalation criteria, and domain reminders. Do not paste API keys or secrets.
-          </p>
+        <section className="space-y-3 rounded-[var(--ls-radius-panel)] border border-[var(--ls-divider)] bg-[var(--ls-surface)] p-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 className="text-sm font-semibold text-[var(--ls-ink)]">
+                Department System Instructions
+              </h3>
+              <p className="text-xs text-[var(--ls-muted)]">
+                Specify department triage conventions, escalation criteria, and domain reminders. Do not paste API keys or secrets.
+              </p>
+            </div>
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={() => setShowInlineInstructionsPreview((v) => !v)}
+            >
+              {showInlineInstructionsPreview ? 'Hide Compiled Preview' : 'Show Compiled Preview'}
+            </Button>
+          </div>
           <textarea
             aria-label="Department system instructions"
             rows={10}
             value={draft.instructions}
             onChange={(e) => setDraft({ ...draft, instructions: e.target.value })}
             placeholder="Enter role-specific operational guidance for this department…"
-            className="w-full rounded border border-[var(--ls-border)] bg-white px-3 py-2 font-mono text-xs leading-relaxed"
+            className="w-full rounded-[var(--ls-radius-control)] border border-[var(--ls-border-strong)] bg-[var(--ls-surface)] px-3 py-2 font-mono text-xs leading-relaxed text-[var(--ls-ink)]"
           />
+          {showInlineInstructionsPreview && (
+            <PromptPreview preview={preview} isValidating={isValidating} />
+          )}
         </section>
       ) : null}
 
-      {activeSection === 'model' ? (
-        <section className="space-y-4 rounded-lg border border-[var(--ls-border)] bg-[var(--ls-surface)] p-4">
-          <h3 className="text-sm font-semibold text-[var(--ls-ink)]">Model Selection & Operational Limits</h3>
+      {showLimits ? (
+        <section className="space-y-4 rounded-[var(--ls-radius-panel)] border border-[var(--ls-divider)] bg-[var(--ls-surface)] p-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 className="text-sm font-semibold text-[var(--ls-ink)]">
+                Model Selection &amp; Operational Limits
+              </h3>
+              <p className="text-xs text-[var(--ls-muted)]">
+                Listing a provider indicates supported integration schema; live credential readiness is verified separately under Operations.
+              </p>
+            </div>
+          </div>
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
             <div>
               <label htmlFor="model-provider" className="block text-xs font-medium text-[var(--ls-ink)]">
@@ -255,7 +354,7 @@ export function AdminEmployeeEditorSections({
                     model_name: nextMeta?.supported_models[0] ?? draft.model_name,
                   })
                 }}
-                className="mt-1 w-full rounded border border-[var(--ls-border)] bg-white px-3 py-2 text-xs"
+                className="mt-1 w-full rounded-[var(--ls-radius-control)] border border-[var(--ls-border-strong)] bg-[var(--ls-surface)] px-3 py-2 text-xs text-[var(--ls-ink)]"
               >
                 {catalog.providers.map((p) => (
                   <option key={p.provider_id} value={p.provider_id}>
@@ -274,7 +373,7 @@ export function AdminEmployeeEditorSections({
                 type="text"
                 value={draft.model_name}
                 onChange={(e) => setDraft({ ...draft, model_name: e.target.value })}
-                className="mt-1 w-full rounded border border-[var(--ls-border)] bg-white px-3 py-2 font-mono text-xs"
+                className="mt-1 w-full rounded-[var(--ls-radius-control)] border border-[var(--ls-border-strong)] bg-[var(--ls-surface)] px-3 py-2 font-mono text-xs text-[var(--ls-ink)]"
               />
               <datalist id="provider-model-options">
                 {(selectedProviderMeta?.supported_models ?? []).map((m) => (
@@ -294,12 +393,12 @@ export function AdminEmployeeEditorSections({
                 step={0.05}
                 value={draft.temperature}
                 onChange={(e) => setDraft({ ...draft, temperature: Number(e.target.value) || 0 })}
-                className="mt-1 w-full rounded border border-[var(--ls-border)] bg-white px-3 py-2 text-xs"
+                className="mt-1 w-full rounded-[var(--ls-radius-control)] border border-[var(--ls-border-strong)] bg-[var(--ls-surface)] px-3 py-2 text-xs text-[var(--ls-ink)]"
               />
             </div>
           </div>
 
-          <div className="grid grid-cols-2 gap-3 border-t border-[var(--ls-border)] pt-3 sm:grid-cols-5">
+          <div className="grid grid-cols-2 gap-3 border-t border-[var(--ls-divider)] pt-3 sm:grid-cols-5">
             <div>
               <label htmlFor="lim-steps" className="block text-xs text-[var(--ls-muted)]">
                 Max Steps / Run
@@ -319,7 +418,7 @@ export function AdminEmployeeEditorSections({
                     },
                   })
                 }
-                className="mt-1 w-full rounded border border-[var(--ls-border)] bg-white px-2.5 py-1.5 text-xs"
+                className="mt-1 w-full rounded border border-[var(--ls-border-strong)] bg-[var(--ls-surface)] px-2.5 py-1.5 text-xs"
               />
             </div>
             <div>
@@ -341,7 +440,7 @@ export function AdminEmployeeEditorSections({
                     },
                   })
                 }
-                className="mt-1 w-full rounded border border-[var(--ls-border)] bg-white px-2.5 py-1.5 text-xs"
+                className="mt-1 w-full rounded border border-[var(--ls-border-strong)] bg-[var(--ls-surface)] px-2.5 py-1.5 text-xs"
               />
             </div>
             <div>
@@ -363,7 +462,7 @@ export function AdminEmployeeEditorSections({
                     },
                   })
                 }
-                className="mt-1 w-full rounded border border-[var(--ls-border)] bg-white px-2.5 py-1.5 text-xs"
+                className="mt-1 w-full rounded border border-[var(--ls-border-strong)] bg-[var(--ls-surface)] px-2.5 py-1.5 text-xs"
               />
             </div>
             <div>
@@ -386,7 +485,7 @@ export function AdminEmployeeEditorSections({
                     },
                   })
                 }
-                className="mt-1 w-full rounded border border-[var(--ls-border)] bg-white px-2.5 py-1.5 text-xs"
+                className="mt-1 w-full rounded border border-[var(--ls-border-strong)] bg-[var(--ls-surface)] px-2.5 py-1.5 text-xs"
               />
             </div>
             <div>
@@ -408,87 +507,182 @@ export function AdminEmployeeEditorSections({
                     },
                   })
                 }
-                className="mt-1 w-full rounded border border-[var(--ls-border)] bg-white px-2.5 py-1.5 text-xs"
+                className="mt-1 w-full rounded border border-[var(--ls-border-strong)] bg-[var(--ls-surface)] px-2.5 py-1.5 text-xs"
               />
             </div>
           </div>
         </section>
       ) : null}
 
-      {activeSection === 'scope' ? (
-        <section className="space-y-3 rounded-lg border border-[var(--ls-border)] bg-[var(--ls-surface)] p-4">
-          <h3 className="text-sm font-semibold text-[var(--ls-ink)]">Jurisdiction Scope</h3>
-          <div className="flex flex-wrap gap-3 text-xs">
-            {(
-              [
-                ['department_all', 'All jurisdictions mapped to this department'],
-                ['selected_jurisdictions', 'Restrict to selected department jurisdictions'],
-              ] as Array<[ScopeMode, string]>
-            ).map(([mode, label]) => (
-              <label key={mode} className="flex items-center gap-2">
-                <input
-                  type="radio"
-                  name="scope-mode"
-                  checked={draft.scope_mode === mode}
-                  onChange={() =>
-                    setDraft({
-                      ...draft,
-                      scope_mode: mode,
-                      jurisdiction_ids: mode === 'department_all' ? [] : draft.jurisdiction_ids,
-                    })
-                  }
-                />
-                <span>{label}</span>
-              </label>
-            ))}
+      {showScope ? (
+        <section className="space-y-4 rounded-[var(--ls-radius-panel)] border border-[var(--ls-divider)] bg-[var(--ls-surface)] p-4">
+          <div className="space-y-3">
+            <h3 className="text-sm font-semibold text-[var(--ls-ink)]">Jurisdiction Scope</h3>
+            <div className="flex flex-wrap gap-3 text-xs">
+              {(
+                [
+                  ['department_all', 'All jurisdictions mapped to this department'],
+                  ['selected_jurisdictions', 'Restrict to selected department jurisdictions'],
+                ] as Array<[ScopeMode, string]>
+              ).map(([mode, label]) => (
+                <label key={mode} className="flex items-center gap-2">
+                  <input
+                    type="radio"
+                    name="scope-mode"
+                    checked={draft.scope_mode === mode}
+                    onChange={() =>
+                      setDraft({
+                        ...draft,
+                        scope_mode: mode,
+                        jurisdiction_ids: mode === 'department_all' ? [] : draft.jurisdiction_ids,
+                      })
+                    }
+                  />
+                  <span>{label}</span>
+                </label>
+              ))}
+            </div>
+
+            {draft.scope_mode === 'selected_jurisdictions' ? (
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                {departmentJurisdictions.length > 0 ? (
+                  departmentJurisdictions.map((jur) => {
+                    const checked = draft.jurisdiction_ids.includes(jur.id)
+                    return (
+                      <label
+                        key={jur.id}
+                        className="flex items-center gap-2 rounded-[var(--ls-radius-control)] border border-[var(--ls-divider)] bg-[var(--ls-surface-subtle)] px-3 py-2 text-xs"
+                      >
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={(e) => {
+                            const next = e.target.checked
+                              ? [...draft.jurisdiction_ids, jur.id]
+                              : draft.jurisdiction_ids.filter((id) => id !== jur.id)
+                            setDraft({ ...draft, jurisdiction_ids: next })
+                          }}
+                        />
+                        <span>
+                          {jur.name}{' '}
+                          <span className="font-mono text-[11px] text-[var(--ls-muted)]">
+                            ({jur.jurisdiction_code})
+                          </span>
+                        </span>
+                      </label>
+                    )
+                  })
+                ) : (
+                  <p className="text-xs text-[var(--ls-state-danger-fg)]">
+                    This department has no mapped jurisdictions in the database. Use &ldquo;All jurisdictions mapped to this department&rdquo; or map jurisdictions first.
+                  </p>
+                )}
+              </div>
+            ) : (
+              <p className="text-xs text-[var(--ls-muted)]">
+                Covers all {departmentJurisdictions.length} jurisdiction(s) mapped to{' '}
+                {selectedDept.department_name}.
+              </p>
+            )}
           </div>
 
-          {draft.scope_mode === 'selected_jurisdictions' ? (
-            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-              {departmentJurisdictions.length > 0 ? (
-                departmentJurisdictions.map((jur) => {
-                  const checked = draft.jurisdiction_ids.includes(jur.id)
-                  return (
-                    <label
-                      key={jur.id}
-                      className="flex items-center gap-2 rounded border border-[var(--ls-border)] bg-white px-3 py-2 text-xs"
-                    >
-                      <input
-                        type="checkbox"
-                        checked={checked}
-                        onChange={(e) => {
-                          const next = e.target.checked
-                            ? [...draft.jurisdiction_ids, jur.id]
-                            : draft.jurisdiction_ids.filter((id) => id !== jur.id)
-                          setDraft({ ...draft, jurisdiction_ids: next })
-                        }}
-                      />
-                      <span>
-                        {jur.name}{' '}
-                        <span className="font-mono text-[11px] text-[var(--ls-muted)]">
-                          ({jur.jurisdiction_code})
-                        </span>
-                      </span>
-                    </label>
-                  )
-                })
-              ) : (
-                <p className="text-xs text-rose-700">
-                  This department has no mapped jurisdictions in the database. Use &ldquo;All department jurisdictions&rdquo; or map jurisdictions first.
-                </p>
-              )}
+          <div className="space-y-3 border-t border-[var(--ls-divider)] pt-4">
+            <h3 className="text-sm font-semibold text-[var(--ls-ink)]">
+              Approval &amp; Escalation Settings
+            </h3>
+
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+              <div>
+                <label htmlFor="esc-mode" className="block text-xs font-medium text-[var(--ls-ink)]">
+                  Approval Mode
+                </label>
+                <select
+                  id="esc-mode"
+                  value={draft.escalation_policy.approval_mode}
+                  onChange={(e) =>
+                    setDraft({
+                      ...draft,
+                      escalation_policy: {
+                        ...draft.escalation_policy,
+                        approval_mode: e.target.value as ApprovalMode,
+                      },
+                    })
+                  }
+                  className="mt-1 w-full rounded-[var(--ls-radius-control)] border border-[var(--ls-border-strong)] bg-[var(--ls-surface)] px-3 py-2 text-xs"
+                >
+                  <option value="strict_human_approval">Strict Human Approval</option>
+                  <option value="low_risk_auto_propose">Low-Risk Auto Propose</option>
+                </select>
+              </div>
+              <div>
+                <label htmlFor="esc-role" className="block text-xs font-medium text-[var(--ls-ink)]">
+                  Escalation Target Role
+                </label>
+                <select
+                  id="esc-role"
+                  value={draft.escalation_policy.escalation_role}
+                  onChange={(e) =>
+                    setDraft({
+                      ...draft,
+                      escalation_policy: {
+                        ...draft.escalation_policy,
+                        escalation_role: e.target.value as EscalationRole,
+                      },
+                    })
+                  }
+                  className="mt-1 w-full rounded-[var(--ls-radius-control)] border border-[var(--ls-border-strong)] bg-[var(--ls-surface)] px-3 py-2 text-xs"
+                >
+                  <option value="supervisor">Department Supervisor</option>
+                  <option value="admin">Platform Admin</option>
+                </select>
+              </div>
+              <div>
+                <label htmlFor="esc-sla" className="block text-xs font-medium text-[var(--ls-ink)]">
+                  SLA Escalation Window (min)
+                </label>
+                <input
+                  id="esc-sla"
+                  type="number"
+                  min={5}
+                  max={1440}
+                  value={draft.escalation_policy.sla_breach_escalate_minutes}
+                  onChange={(e) =>
+                    setDraft({
+                      ...draft,
+                      escalation_policy: {
+                        ...draft.escalation_policy,
+                        sla_breach_escalate_minutes: Number(e.target.value) || 60,
+                      },
+                    })
+                  }
+                  className="mt-1 w-full rounded-[var(--ls-radius-control)] border border-[var(--ls-border-strong)] bg-[var(--ls-surface)] px-3 py-2 text-xs"
+                />
+              </div>
             </div>
-          ) : (
-            <p className="text-xs text-[var(--ls-muted)]">
-              Covers all {departmentJurisdictions.length} jurisdiction(s) mapped to{' '}
-              {selectedDept.department_name}.
-            </p>
-          )}
+
+            <div className="rounded-[var(--ls-radius-panel)] border border-[var(--ls-divider)] bg-[var(--ls-surface-subtle)] p-3 text-xs text-[var(--ls-ink)]">
+              <p className="font-semibold">Immutable Platform Policy Locks (Read-Only)</p>
+              <ul className="mt-1.5 list-disc space-y-1 pl-4 text-[var(--ls-muted)]">
+                <li>
+                  <code className="font-mono text-[var(--ls-ink)]">EMAIL_SEND_DISABLED</code> — AI
+                  employees may only read mailboxes or draft recommendations; all outbound sends require human officer approval.
+                </li>
+                <li>
+                  <code className="font-mono text-[var(--ls-ink)]">AUTO_REJECT_FORBIDDEN</code> —
+                  Automated rejection of citizen grievances is prohibited.
+                </li>
+                <li>
+                  <code className="font-mono text-[var(--ls-ink)]">SENSITIVE_AUTO_CLOSE_FORBIDDEN</code>{' '}
+                  — Sensitive grievances cannot be closed or resolved without human supervisor review.
+                </li>
+              </ul>
+            </div>
+          </div>
         </section>
       ) : null}
 
-      {activeSection === 'tools' ? (
-        <section className="space-y-4 rounded-lg border border-[var(--ls-border)] bg-[var(--ls-surface)] p-4">
+      {showCapabilities ? (
+        <section className="space-y-4 rounded-[var(--ls-radius-panel)] border border-[var(--ls-divider)] bg-[var(--ls-surface)] p-4">
           <div>
             <h3 className="text-sm font-semibold text-[var(--ls-ink)]">Enabled Capabilities</h3>
             <div className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-2">
@@ -497,7 +691,7 @@ export function AdminEmployeeEditorSections({
                 return (
                   <label
                     key={cap.capability_id}
-                    className="flex items-start gap-2 rounded border border-[var(--ls-border)] bg-white p-2.5 text-xs"
+                    className="flex items-start gap-2 rounded-[var(--ls-radius-control)] border border-[var(--ls-divider)] bg-[var(--ls-surface-subtle)] p-2.5 text-xs"
                   >
                     <input
                       type="checkbox"
@@ -519,8 +713,10 @@ export function AdminEmployeeEditorSections({
             </div>
           </div>
 
-          <div className="border-t border-[var(--ls-border)] pt-3">
-            <h3 className="mb-2 text-sm font-semibold text-[var(--ls-ink)]">Department Tool Grants</h3>
+          <div className="border-t border-[var(--ls-divider)] pt-3">
+            <h3 className="mb-2 text-sm font-semibold text-[var(--ls-ink)]">
+              Department Tool Grants
+            </h3>
             <ToolSelectionCard
               tools={catalog.tools}
               grants={draft.tool_grants}
@@ -532,20 +728,20 @@ export function AdminEmployeeEditorSections({
       ) : null}
 
       {activeSection === 'connectors' ? (
-        <section className="space-y-3 rounded-lg border border-[var(--ls-border)] bg-[var(--ls-surface)] p-4">
+        <section className="space-y-4 rounded-[var(--ls-radius-panel)] border border-[var(--ls-divider)] bg-[var(--ls-surface)] p-4">
           <h3 className="text-sm font-semibold text-[var(--ls-ink)]">
-            Connector References & Health State
+            Integrations, Mailbox &amp; External Connector Metadata
           </h3>
-          <ConnectorBindingsPanel
-            bindings={draft.connector_bindings}
-            persistedBindings={selectedPersistedEmployee?.connector_bindings}
-            onChange={(nextBindings) => setDraft({ ...draft, connector_bindings: nextBindings })}
+          <DepartmentMailboxAdminPanel
+            departmentId={draft.department_id}
+            departmentAgentId={selectedPersistedEmployee?.id}
+            refreshKey={mailboxRefreshKey}
           />
-          <div className="border-t border-[var(--ls-border)] pt-3">
-            <DepartmentMailboxAdminPanel
-              departmentId={draft.department_id}
-              departmentAgentId={selectedPersistedEmployee?.id}
-              refreshKey={mailboxRefreshKey}
+          <div className="border-t border-[var(--ls-divider)] pt-3">
+            <ConnectorBindingsPanel
+              bindings={draft.connector_bindings}
+              persistedBindings={selectedPersistedEmployee?.connector_bindings}
+              onChange={(nextBindings) => setDraft({ ...draft, connector_bindings: nextBindings })}
             />
           </div>
         </section>
@@ -555,98 +751,42 @@ export function AdminEmployeeEditorSections({
         <AdminKnowledgePanel departmentId={draft.department_id} jurisdictions={departmentJurisdictions} />
       ) : null}
 
-      {activeSection === 'safety' ? (
-        <section className="space-y-4 rounded-lg border border-[var(--ls-border)] bg-[var(--ls-surface)] p-4">
-          <h3 className="text-sm font-semibold text-[var(--ls-ink)]">
-            Approval & Escalation Settings
-          </h3>
-
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-            <div>
-              <label htmlFor="esc-mode" className="block text-xs font-medium">
-                Approval Mode
-              </label>
-              <select
-                id="esc-mode"
-                value={draft.escalation_policy.approval_mode}
-                onChange={(e) =>
-                  setDraft({
-                    ...draft,
-                    escalation_policy: {
-                      ...draft.escalation_policy,
-                      approval_mode: e.target.value as ApprovalMode,
-                    },
-                  })
-                }
-                className="mt-1 w-full rounded border border-[var(--ls-border)] bg-white px-3 py-2 text-xs"
-              >
-                <option value="strict_human_approval">Strict Human Approval</option>
-                <option value="low_risk_auto_propose">Low-Risk Auto Propose</option>
-              </select>
-            </div>
-            <div>
-              <label htmlFor="esc-role" className="block text-xs font-medium">
-                Escalation Target Role
-              </label>
-              <select
-                id="esc-role"
-                value={draft.escalation_policy.escalation_role}
-                onChange={(e) =>
-                  setDraft({
-                    ...draft,
-                    escalation_policy: {
-                      ...draft.escalation_policy,
-                      escalation_role: e.target.value as EscalationRole,
-                    },
-                  })
-                }
-                className="mt-1 w-full rounded border border-[var(--ls-border)] bg-white px-3 py-2 text-xs"
-              >
-                <option value="supervisor">Department Supervisor</option>
-                <option value="admin">Platform Admin</option>
-              </select>
-            </div>
-            <div>
-              <label htmlFor="esc-sla" className="block text-xs font-medium">
-                SLA Escalation Window (min)
-              </label>
-              <input
-                id="esc-sla"
-                type="number"
-                min={5}
-                max={1440}
-                value={draft.escalation_policy.sla_breach_escalate_minutes}
-                onChange={(e) =>
-                  setDraft({
-                    ...draft,
-                    escalation_policy: {
-                      ...draft.escalation_policy,
-                      sla_breach_escalate_minutes: Number(e.target.value) || 60,
-                    },
-                  })
-                }
-                className="mt-1 w-full rounded border border-[var(--ls-border)] bg-white px-3 py-2 text-xs"
+      {showVersions ? (
+        <div className="space-y-4">
+          {/* Before / After Diff Summary against Active Published Revision */}
+          <section className="rounded-[var(--ls-radius-panel)] border border-[var(--ls-divider)] bg-[var(--ls-surface)] p-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h3 className="text-sm font-semibold text-[var(--ls-ink)]">
+                Before / After Draft Changes
+              </h3>
+              <StatusBadge
+                label={diffs.length === 0 ? 'Matches published/saved baseline' : `${diffs.length} changed field(s)`}
+                tone={diffs.length === 0 ? 'neutral' : 'warning'}
               />
             </div>
-          </div>
+            {diffs.length > 0 ? (
+              <div className="mt-2.5 divide-y divide-[var(--ls-divider)] rounded-[var(--ls-radius-control)] border border-[var(--ls-divider)] text-xs">
+                {diffs.map((d) => (
+                  <div key={d.label} className="grid grid-cols-1 gap-1 px-3 py-2 sm:grid-cols-3">
+                    <span className="font-medium text-[var(--ls-ink)]">{d.label}</span>
+                    <span className="text-[var(--ls-muted)] line-through">{d.before}</span>
+                    <span className="font-medium text-[var(--ls-brand-800)]">{d.after}</span>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <p className="mt-2 text-xs text-[var(--ls-muted)]">
+                Current draft matches the active baseline configuration.
+              </p>
+            )}
+          </section>
 
-          <div className="rounded border border-slate-300 bg-slate-50 p-3 text-xs text-slate-800">
-            <p className="font-semibold">Immutable Platform Policy Locks</p>
-            <ul className="mt-1 list-disc space-y-0.5 pl-4">
-              <li>Auto-closing sensitive grievances: Prohibited (locked false)</li>
-              <li>Auto-rejecting citizen grievances: Prohibited (locked false)</li>
-              <li>Bypassing human review on sensitive cases: Prohibited (locked false)</li>
-            </ul>
-          </div>
-        </section>
-      ) : null}
-
-      {activeSection === 'preview' ? (
-        <div className="space-y-4">
           <PromptPreview preview={preview} isValidating={isValidating} />
 
-          <section className="rounded-lg border border-[var(--ls-border)] bg-[var(--ls-surface)] p-4">
-            <h3 className="text-sm font-semibold text-[var(--ls-ink)]">Publish Immutable Revision</h3>
+          <section className="rounded-[var(--ls-radius-panel)] border border-[var(--ls-divider)] bg-[var(--ls-surface)] p-4">
+            <h3 className="text-sm font-semibold text-[var(--ls-ink)]">
+              Publish Immutable Revision
+            </h3>
             <p className="mt-1 text-xs text-[var(--ls-muted)]">
               Publishing saves the validated draft and creates a permanent immutable snapshot that future department AI runs will pin to.
             </p>
@@ -656,32 +796,35 @@ export function AdminEmployeeEditorSections({
                 aria-label="Publish change note"
                 value={publishNote}
                 onChange={(e) => setPublishNote(e.target.value)}
-                placeholder="Optional release note (e.g. Enabled Ward 4 GIS read-only grant)"
-                className="min-w-[260px] flex-1 rounded border border-[var(--ls-border)] bg-white px-3 py-2 text-xs"
+                placeholder="Optional release note (e.g. Enabled jurisdiction scope)"
+                className="min-w-[260px] flex-1 rounded-[var(--ls-radius-control)] border border-[var(--ls-border-strong)] bg-[var(--ls-surface)] px-3 py-2 text-xs"
               />
-              <button
-                type="button"
+              <Button
+                variant="primary"
+                size="sm"
                 onClick={() => void onPublish()}
                 disabled={isPublishing}
-                className="rounded-lg bg-[#8b1e24] px-4 py-2 text-xs font-semibold text-white hover:bg-[#73181d] disabled:opacity-50"
               >
                 {isPublishing ? 'Publishing…' : 'Publish Revision'}
-              </button>
+              </Button>
             </div>
           </section>
-        </div>
-      ) : null}
 
-      {activeSection === 'revisions' ? (
-        <section className="space-y-3 rounded-lg border border-[var(--ls-border)] bg-[var(--ls-surface)] p-4">
-          <h3 className="text-sm font-semibold text-[var(--ls-ink)]">Published Revision History</h3>
-          <RevisionHistoryPanel
-            revisions={revisions}
-            activeRevisionId={selectedPersistedEmployee?.active_published_revision_id ?? null}
-            onRollback={(revId) => void onRollbackRevision(revId)}
-            rollingBackId={rollingBackId}
-          />
-        </section>
+          <section className="space-y-3 rounded-[var(--ls-radius-panel)] border border-[var(--ls-divider)] bg-[var(--ls-surface)] p-4">
+            <h3 className="text-sm font-semibold text-[var(--ls-ink)]">
+              Published Revision History
+            </h3>
+            <RevisionHistoryPanel
+              revisions={revisions}
+              activeRevisionId={selectedPersistedEmployee?.active_published_revision_id ?? null}
+              onRollback={(revId) => {
+                const found = revisions.find((r) => r.id === revId) ?? null
+                setPendingRollbackRev(found)
+              }}
+              rollingBackId={rollingBackId}
+            />
+          </section>
+        </div>
       ) : null}
 
       {activeSection === 'operations' ? (
@@ -695,8 +838,29 @@ export function AdminEmployeeEditorSections({
           categories={catalog.category_policies}
           templates={templates}
           onCatalogChanged={onCatalogChanged}
+          mode="split"
+          lockedSourceDepartmentId={selectedDept.id}
         />
       ) : null}
+
+      <ConfirmDialog
+        open={Boolean(pendingRollbackRev)}
+        onClose={() => setPendingRollbackRev(null)}
+        onConfirm={() => {
+          if (!pendingRollbackRev) return
+          const id = pendingRollbackRev.id
+          setPendingRollbackRev(null)
+          void onRollbackRevision(id)
+        }}
+        title="Confirm Revision Rollback"
+        description={
+          pendingRollbackRev
+            ? `Roll back active published configuration of ${selectedDept.department_name} to immutable revision v${pendingRollbackRev.revision_number}? Historical runs remain pinned to their recorded revisions.`
+            : ''
+        }
+        confirmLabel="Confirm Rollback"
+        confirmVariant="danger"
+      />
     </>
   )
 }
