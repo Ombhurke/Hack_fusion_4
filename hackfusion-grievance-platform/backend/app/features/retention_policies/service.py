@@ -376,26 +376,46 @@ def toggle_legal_hold(
                             user_id,
                         ),
                     )
-                    _sync_lifecycle_hold_flag(cur, payload.grievance_id, force_active=True)
-                else:
-                    cur.execute(
-                        """
-                        UPDATE app.retention_holds
-                        SET is_active = false,
-                            released_at = now()
-                        WHERE grievance_id = %s
-                          AND is_active = true
-                          AND (
-                              (%s::uuid IS NULL AND attachment_id IS NULL)
-                              OR attachment_id = %s::uuid
-                          )
-                        """,
-                        (
-                            payload.grievance_id,
-                            payload.attachment_id,
-                            payload.attachment_id,
-                        ),
+                    _sync_lifecycle_hold_flag(
+                        cur,
+                        payload.grievance_id,
+                        force_active=True if payload.attachment_id is None else None,
                     )
+                else:
+                    if payload.hold_id is not None:
+                        cur.execute(
+                            """
+                            UPDATE app.retention_holds
+                            SET is_active = false,
+                                released_at = now()
+                            WHERE id = %s
+                              AND grievance_id = %s
+                              AND is_active = true
+                            """,
+                            (
+                                payload.hold_id,
+                                payload.grievance_id,
+                            ),
+                        )
+                    else:
+                        cur.execute(
+                            """
+                            UPDATE app.retention_holds
+                            SET is_active = false,
+                                released_at = now()
+                            WHERE grievance_id = %s
+                              AND is_active = true
+                              AND (
+                                  (%s::uuid IS NULL AND attachment_id IS NULL)
+                                  OR attachment_id = %s::uuid
+                              )
+                            """,
+                            (
+                                payload.grievance_id,
+                                payload.attachment_id,
+                                payload.attachment_id,
+                            ),
+                        )
                     if getattr(cur, "rowcount", 1) == 0:
                         raise HTTPException(
                             status_code=status.HTTP_404_NOT_FOUND,
@@ -438,7 +458,9 @@ def toggle_legal_hold(
                 ) from exc
 
     return LegalHoldResponse(
-        hold_id=hold_id,
+        hold_id=payload.hold_id
+        if (not payload.is_active and payload.hold_id is not None)
+        else hold_id,
         grievance_id=payload.grievance_id,
         attachment_id=payload.attachment_id,
         is_active=payload.is_active,

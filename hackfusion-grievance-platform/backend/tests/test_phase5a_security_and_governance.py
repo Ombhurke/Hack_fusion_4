@@ -602,3 +602,312 @@ def test_lifecycle_hold_protects_evidence_and_worker_runs_cleanup_hook(monkeypat
     worker.run_once(max_jobs=1)
     worker.run_once(max_jobs=1)  # Second immediate call throttled by 60s interval
     assert len(cleanup_calls) == 1
+
+
+def test_overlapping_legal_holds_release_only_target_hold_and_preserve_protection() -> None:
+    """Releasing one hold_id targets only that row and re-evaluates remaining active holds."""
+    admin_id = uuid.uuid4()
+    g_id = uuid.uuid4()
+    hold_1 = uuid.uuid4()
+    client = _make_client(admin_id)
+    executed: list[tuple[str, object]] = []
+
+    class _OverlapCursor:
+        def __init__(self) -> None:
+            self._sql = ""
+            self.rowcount = 1
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return None
+
+        def execute(self, sql: str, params: object = None) -> None:
+            self._sql = sql
+            executed.append((" ".join(sql.split()), params))
+
+        def fetchone(self):
+            if "FROM app.platform_admins" in self._sql:
+                return (True,)
+            return None
+
+        def fetchall(self):
+            return []
+
+    class _OverlapConn:
+        def cursor(self):
+            return _OverlapCursor()
+
+    @contextmanager
+    def _overlap_rls(_uid: uuid.UUID, settings: Settings | None = None) -> Iterator[_OverlapConn]:
+        yield _OverlapConn()
+
+    with patch("app.features.retention_policies.service.open_rls_transaction", _overlap_rls):
+        res = client.post(
+            "/api/v1/retention/legal-hold",
+            json={
+                "grievance_id": str(g_id),
+                "hold_id": str(hold_1),
+                "hold_reason": "Release first hold while secondary hold remains active",
+                "is_active": False,
+            },
+        )
+    assert res.status_code == 200
+    assert res.json()["hold_id"] == str(hold_1)
+    release_stmt = [
+        (sql, params)
+        for sql, params in executed
+        if "UPDATE app.retention_holds SET is_active = false" in sql
+    ]
+    assert len(release_stmt) == 1
+    assert "WHERE id = %s AND grievance_id = %s AND is_active = true" in release_stmt[0][0]
+    assert release_stmt[0][1] == (hold_1, g_id)
+    assert any(
+        "legal_hold_protected = EXISTS ( SELECT 1 FROM app.retention_holds h" in sql
+        for sql, _ in executed
+    )
+
+
+def test_post_hold_staged_evidence_sets_hold_flag_and_cleanup_handles_concurrent_hold() -> None:
+    """Staged lifecycle evidence inherits grievance holds; cleanup skips concurrent holds."""
+    from io import BytesIO
+
+    from PIL import Image
+
+    from app.services import lifecycle_evidence_service
+
+    officer_id = uuid.uuid4()
+    citizen_id = uuid.uuid4()
+    g_id = uuid.uuid4()
+    attempt_id = uuid.uuid4()
+    settings = Settings(app_env="test", _env_file=None)
+
+    buf = BytesIO()
+    Image.new("RGB", (32, 32), (10, 80, 140)).save(buf, format="PNG")
+    png_bytes = buf.getvalue()
+
+    res_sql: list[str] = []
+
+    class _StageConn:
+        _supports_lifecycle_evidence = True
+
+        def __init__(self, row_tuple: tuple[object, ...], count_rows: bool = True) -> None:
+            self._row = row_tuple
+            self._count_rows = count_rows
+            self._step = 0
+
+        def execute(self, sql: str, params: object = None) -> _StageConn:
+            res_sql.append(" ".join(sql.split()))
+            self._step += 1
+            return self
+
+        def fetchone(self):
+            if self._step == 1:
+                return (True,)
+            if self._step == 2:
+                return (attempt_id, g_id, officer_id, "PENDING")
+            if self._step == 3:
+                return None
+            return self._row
+
+        def fetchall(self):
+            return []
+
+    now = datetime.now(UTC)
+    res_row = (
+        uuid.uuid4(),
+        g_id,
+        "RESOLUTION_EVIDENCE",
+        attempt_id,
+        None,
+        officer_id,
+        "officer",
+        "proof.png",
+        "image/png",
+        "image",
+        len(png_bytes),
+        "abc",
+        True,
+        True,
+        32,
+        32,
+        "STAFF_ONLY_STAGED",
+        "STAGED",
+        now,
+        None,
+    )
+
+    stage_rls_calls = {"n": 0}
+
+    @contextmanager
+    def _res_rls(_uid: uuid.UUID, settings: Settings | None = None):
+        stage_rls_calls["n"] += 1
+        if stage_rls_calls["n"] == 1:
+            yield _StageConn(res_row)
+        else:
+
+            class _InsertConn:
+                def execute(self, sql: str, params: object = None) -> _InsertConn:
+                    res_sql.append(" ".join(sql.split()))
+                    return self
+
+                def fetchone(self):
+                    return res_row
+
+            yield _InsertConn()
+
+    with (
+        patch.object(
+            lifecycle_evidence_service,
+            "_authorize_officer_grievance",
+            return_value=(g_id, "Leak", "Details", "officer"),
+        ),
+        patch.object(lifecycle_evidence_service, "open_rls_transaction", _res_rls),
+        patch.object(lifecycle_evidence_service, "upload_storage_object_server_side"),
+    ):
+        lifecycle_evidence_service.stage_resolution_evidence(
+            actor=AuthenticatedCitizen(user_id=officer_id, email="off@gov.in"),
+            ref_or_id=str(g_id),
+            attempt_id=attempt_id,
+            raw_bytes=png_bytes,
+            raw_filename="proof.png",
+            declared_mime_type="image/png",
+            settings=settings,
+        )
+
+    assert any(
+        "INSERT INTO app.grievance_lifecycle_evidence" in q and "legal_hold_protected" in q
+        for q in res_sql
+    )
+
+    # Also verify dispute staging propagates legal_hold_protected
+    dispute_sql: list[str] = []
+
+    class _DisputeStageConn:
+        _supports_lifecycle_evidence = True
+
+        def __init__(self, row_tuple: tuple[object, ...]) -> None:
+            self._row = row_tuple
+            self._step = 0
+
+        def execute(self, sql: str, params: object = None) -> _DisputeStageConn:
+            dispute_sql.append(" ".join(sql.split()))
+            self._step += 1
+            return self
+
+        def fetchone(self):
+            if self._step == 1:
+                return (True,)
+            if self._step == 2:
+                return (g_id, "LS-2026-D1", "RESOLVED")
+            if self._step in {3, 4}:
+                return None
+            return self._row
+
+        def fetchall(self):
+            return []
+
+    dispute_row = (
+        uuid.uuid4(),
+        g_id,
+        "DISPUTE_EVIDENCE",
+        None,
+        None,
+        citizen_id,
+        "citizen",
+        "counter.png",
+        "image/png",
+        "image",
+        len(png_bytes),
+        "def",
+        True,
+        True,
+        32,
+        32,
+        "CITIZEN_OWNER_STAGED",
+        "STAGED",
+        now,
+        None,
+    )
+
+    disp_rls_calls = {"n": 0}
+
+    @contextmanager
+    def _disp_rls(_uid: uuid.UUID, settings: Settings | None = None):
+        disp_rls_calls["n"] += 1
+        if disp_rls_calls["n"] == 1:
+            yield _DisputeStageConn(dispute_row)
+        else:
+
+            class _DispInsertConn:
+                def execute(self, sql: str, params: object = None) -> _DispInsertConn:
+                    dispute_sql.append(" ".join(sql.split()))
+                    return self
+
+                def fetchone(self):
+                    return dispute_row
+
+            yield _DispInsertConn()
+
+    with (
+        patch.object(lifecycle_evidence_service, "open_rls_transaction", _disp_rls),
+        patch.object(lifecycle_evidence_service, "upload_storage_object_server_side"),
+    ):
+        lifecycle_evidence_service.stage_dispute_evidence(
+            citizen=AuthenticatedCitizen(user_id=citizen_id, email="c@example.com"),
+            ref_or_id=str(g_id),
+            raw_bytes=png_bytes,
+            raw_filename="counter.png",
+            declared_mime_type="image/png",
+            settings=settings,
+        )
+
+    assert any(
+        "INSERT INTO app.grievance_lifecycle_evidence" in q and "legal_hold_protected" in q
+        for q in dispute_sql
+    )
+
+    # Concurrent finalization or hold during cleanup returns rowcount=0 and is counted as skipped
+    ev_race = uuid.uuid4()
+
+    class _RaceCleanupRes:
+        def __init__(self, rows: object = None, rowcount: int = 1) -> None:
+            self._rows = rows
+            self.rowcount = rowcount
+
+        def fetchone(self):
+            return self._rows
+
+        def fetchall(self):
+            return self._rows if isinstance(self._rows, list) else []
+
+    class _RaceCleanupConn:
+        _supports_lifecycle_evidence = True
+
+        def __init__(self) -> None:
+            self._step = 0
+
+        def execute(self, sql: str, params: object = None) -> _RaceCleanupRes:
+            self._step += 1
+            if self._step == 1:
+                return _RaceCleanupRes((True,))
+            if self._step == 2:
+                return _RaceCleanupRes(
+                    [(ev_race, g_id, "Greviance_uploads", "lifecycle/race.png", False)]
+                )
+            return _RaceCleanupRes(None, rowcount=0)
+
+    @contextmanager
+    def _race_tx(_settings: Settings, **_k: object):
+        yield _RaceCleanupConn()
+
+    with patch.object(lifecycle_evidence_service, "open_backend_service_transaction", _race_tx):
+        race_summary = lifecycle_evidence_service.cleanup_expired_staged_lifecycle_evidence(
+            settings=settings,
+            delete_fn=lambda **_k: None,
+        )
+
+    assert race_summary.cleaned_count == 0
+    assert race_summary.skipped_hold_count == 1
+    assert race_summary.storage_errors == 0

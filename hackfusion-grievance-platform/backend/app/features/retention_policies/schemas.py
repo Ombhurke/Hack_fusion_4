@@ -74,6 +74,7 @@ class LegalHoldRequest(BaseModel):
 
     grievance_id: uuid.UUID
     attachment_id: uuid.UUID | None = None
+    hold_id: uuid.UUID | None = None
     hold_reason: str = Field(..., min_length=5, max_length=500)
     is_active: bool = True
 

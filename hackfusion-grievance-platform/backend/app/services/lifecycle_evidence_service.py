@@ -212,10 +212,14 @@ def _load_attempt_bundle(
     ev_sql += "ORDER BY created_at ASC;"
     ev_rows = conn.execute(ev_sql, (grievance_id,)).fetchall()
 
+    attempt_by_id = {arow[0]: arow for arow in attempt_rows}
     by_attempt: dict[uuid.UUID, list[LifecycleEvidenceItem]] = {}
     for erow in ev_rows:
         item = _row_to_evidence_item(erow)
         if item.resolution_attempt_id is not None:
+            parent_attempt = attempt_by_id.get(item.resolution_attempt_id)
+            if item.upload_state == "STAGED" and parent_attempt and parent_attempt[7] != "PENDING":
+                continue
             by_attempt.setdefault(item.resolution_attempt_id, []).append(item)
 
     return [_row_to_attempt_summary(arow, by_attempt.get(arow[0], [])) for arow in attempt_rows]
@@ -493,11 +497,18 @@ def stage_resolution_evidence(
                     image_height,
                     visibility,
                     upload_state,
-                    staging_expires_at
+                    staging_expires_at,
+                    legal_hold_protected
                 )
                 VALUES (
                     %s, 'RESOLUTION_EVIDENCE', %s, %s, %s, %s, %s, %s, %s, %s, %s,
-                    %s, %s, %s, %s, %s, %s, 'STAFF_ONLY_STAGED', 'STAGED', %s
+                    %s, %s, %s, %s, %s, %s, 'STAFF_ONLY_STAGED', 'STAGED', %s,
+                    EXISTS (
+                        SELECT 1
+                        FROM app.retention_holds h
+                        WHERE h.grievance_id = %s
+                          AND h.is_active = true
+                    )
                 )
                 RETURNING
                     id, grievance_id, evidence_purpose, resolution_attempt_id, dispute_id,
@@ -523,6 +534,7 @@ def stage_resolution_evidence(
                     validated.image_width,
                     validated.image_height,
                     expires_at,
+                    grievance_id,
                 ),
             ).fetchone()
     except Exception as exc:
@@ -760,6 +772,18 @@ def finalize_resolution_attempt_in_tx(
             """,
             (final_visibility, now, target_ids),
         )
+        unselected_ids = sorted(staged_id_set - set(target_ids), key=str)
+        if unselected_ids:
+            conn.execute(
+                """
+                UPDATE app.grievance_lifecycle_evidence
+                SET upload_state = 'ABANDONED',
+                    staging_expires_at = COALESCE(staging_expires_at, %s)
+                WHERE id = ANY(%s::uuid[])
+                  AND upload_state = 'STAGED';
+                """,
+                (now, unselected_ids),
+            )
         record_audit_event(
             conn,
             AuditEventInput(
@@ -1157,11 +1181,18 @@ def stage_dispute_evidence(
                     image_height,
                     visibility,
                     upload_state,
-                    staging_expires_at
+                    staging_expires_at,
+                    legal_hold_protected
                 )
                 VALUES (
                     %s, 'DISPUTE_EVIDENCE', %s, 'citizen', %s, %s, %s, %s, %s, %s,
-                    %s, %s, %s, %s, %s, %s, 'CITIZEN_OWNER_STAGED', 'STAGED', %s
+                    %s, %s, %s, %s, %s, %s, 'CITIZEN_OWNER_STAGED', 'STAGED', %s,
+                    EXISTS (
+                        SELECT 1
+                        FROM app.retention_holds h
+                        WHERE h.grievance_id = %s
+                          AND h.is_active = true
+                    )
                 )
                 RETURNING
                     id, grievance_id, evidence_purpose, resolution_attempt_id, dispute_id,
@@ -1185,6 +1216,7 @@ def stage_dispute_evidence(
                     validated.image_width,
                     validated.image_height,
                     expires_at,
+                    grievance_id,
                 ),
             ).fetchone()
     except Exception as exc:
@@ -1472,15 +1504,26 @@ def cleanup_expired_staged_lifecycle_evidence(
                 )
                 continue
 
-            conn.execute(
+            res = conn.execute(
                 """
                 UPDATE app.grievance_lifecycle_evidence
                 SET upload_state = 'CLEANED_UP',
                     deleted_at = %s
-                WHERE id = %s AND upload_state = 'STAGED' AND legal_hold_protected = false;
+                WHERE id = %s
+                  AND upload_state = 'STAGED'
+                  AND legal_hold_protected = false
+                  AND NOT EXISTS (
+                      SELECT 1
+                      FROM app.retention_holds h
+                      WHERE (h.grievance_id = %s OR h.attachment_id = %s)
+                        AND h.is_active = true
+                  );
                 """,
-                (now, ev_id),
+                (now, ev_id, _g_id, ev_id),
             )
+            if getattr(res, "rowcount", 1) == 0:
+                skipped_hold += 1
+                continue
             cleaned += 1
 
     return StagedCleanupResponse(
