@@ -47,3 +47,15 @@ export interface SuppressionResponse {
   is_suppressed: boolean
   storage_mode: 'persisted' | 'migration_pending'
 }
+
+export interface SuppressionRecord {
+  email: string
+  reason: string
+  created_at: string
+}
+
+export interface SuppressionListResponse {
+  items: SuppressionRecord[]
+  total: number
+  storage_mode: 'persisted' | 'migration_pending'
+}

@@ -1,33 +1,37 @@
 import React, { useState } from 'react'
+import { Button, InlineNotice, StatusBadge } from '../../components/ui'
 import { useLocale } from '../../i18n/localeContextState'
 import type { OutboxDispatchResponse, OutboxListResponse } from './types'
 
 interface NotificationOutboxMonitorProps {
   initialOutbox: OutboxListResponse | null
   onClose?: () => void
+  onRefresh?: () => void | Promise<void>
 }
 
 export const NotificationOutboxMonitor: React.FC<NotificationOutboxMonitorProps> = ({
   initialOutbox,
   onClose,
+  onRefresh,
 }) => {
   const { t } = useLocale()
   const [dispatchResult, setDispatchResult] = useState<OutboxDispatchResponse | null>(null)
+  const [dispatchError, setDispatchError] = useState<string | null>(null)
   const [isDispatching, setIsDispatching] = useState(false)
 
   const handleRunDispatch = async () => {
     setIsDispatching(true)
+    setDispatchError(null)
     try {
       const { triggerOutboxDispatch } = await import('./api')
       const res = await triggerOutboxDispatch()
       setDispatchResult(res)
-    } catch {
-      setDispatchResult({
-        dispatched_count: 0,
-        failed_count: 0,
-        suppressed_count: 0,
-        storage_mode: 'migration_pending',
-      })
+      if (onRefresh) await onRefresh()
+    } catch (err) {
+      setDispatchResult(null)
+      setDispatchError(
+        err instanceof Error ? err.message : 'Unable to run notification outbox dispatch cycle.',
+      )
     } finally {
       setIsDispatching(false)
     }
@@ -35,7 +39,7 @@ export const NotificationOutboxMonitor: React.FC<NotificationOutboxMonitorProps>
 
   if (!initialOutbox) {
     return (
-      <div className="p-4 bg-gray-50 dark:bg-gray-800 rounded-lg text-sm text-gray-500">
+      <div className="rounded-[var(--ls-radius-panel)] border border-[var(--ls-divider)] bg-[var(--ls-surface)] p-4 text-sm text-[var(--ls-muted)]">
         {t('notifications.noOutbox')}
       </div>
     )
@@ -44,88 +48,99 @@ export const NotificationOutboxMonitor: React.FC<NotificationOutboxMonitorProps>
   return (
     <div
       data-testid="notification-outbox-monitor"
-      className="bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-800 rounded-lg p-5 shadow-sm space-y-4 max-w-2xl"
+      className="w-full space-y-4 rounded-[var(--ls-radius-panel)] border border-[var(--ls-divider)] bg-[var(--ls-surface)] p-5"
     >
-      <div className="flex items-center justify-between border-b pb-3 border-gray-100 dark:border-gray-800">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--ls-divider)] pb-3">
         <div>
-          <h3 className="font-semibold text-gray-900 dark:text-gray-100">
+          <h2 className="text-base font-semibold text-[var(--ls-ink)]">
             {t('notifications.outboxTitle')}
-          </h3>
-          <p className="text-xs text-gray-500">{t('notifications.outboxSubtitle')}</p>
+          </h2>
+          <p className="text-xs text-[var(--ls-muted)]">
+            {t('notifications.outboxSubtitle')} Separate from department Gmail OAuth mailboxes.
+          </p>
         </div>
         <div className="flex items-center gap-2">
-          <button
-            type="button"
+          {onRefresh && (
+            <Button variant="secondary" size="sm" onClick={() => void onRefresh()}>
+              Refresh Outbox
+            </Button>
+          )}
+          <Button
+            variant="primary"
+            size="sm"
             disabled={isDispatching}
-            onClick={handleRunDispatch}
-            className="px-3 py-1 bg-[var(--ls-brand-800)] hover:bg-[var(--ls-brand-800)] text-white rounded-lg text-xs font-medium disabled:opacity-50"
+            onClick={() => void handleRunDispatch()}
           >
-            {isDispatching ? '…' : t('notifications.dispatchButton')}
-          </button>
+            {isDispatching ? 'Dispatching…' : t('notifications.dispatchButton')}
+          </Button>
           {onClose && (
-            <button
-              type="button"
-              onClick={onClose}
-              className="text-xs px-2.5 py-1 text-gray-500 hover:text-gray-700 dark:text-gray-400"
-            >
+            <Button variant="ghost" size="sm" onClick={onClose}>
               {t('common.close')}
-            </button>
+            </Button>
           )}
         </div>
       </div>
 
+      {dispatchError && <InlineNotice tone="danger" description={dispatchError} />}
+
       {dispatchResult && (
-        <div className="p-3 bg-[var(--ls-brand-100)] dark:bg-blue-950 rounded-lg border border-[var(--ls-brand-800)]/30 dark:border-blue-900 text-xs text-[var(--ls-brand-900)] dark:text-blue-100 flex items-center justify-between">
-          <span>
-            {t('notifications.dispatchSummary')}: {dispatchResult.dispatched_count} sent,{' '}
-            {dispatchResult.failed_count} retrying, {dispatchResult.suppressed_count} suppressed.
-          </span>
-          <span className="font-mono text-[10px] uppercase font-bold text-blue-500">
-            {dispatchResult.storage_mode}
-          </span>
-        </div>
+        <InlineNotice
+          tone={dispatchResult.failed_count > 0 ? 'warning' : 'success'}
+          description={`${t('notifications.dispatchSummary')}: ${dispatchResult.dispatched_count} sent, ${dispatchResult.failed_count} failed/retrying, ${dispatchResult.suppressed_count} suppressed (${dispatchResult.storage_mode}).`}
+        />
       )}
 
       {/* Outbox Items Table */}
-      <div className="overflow-x-auto">
-        <table className="w-full text-left text-xs border border-gray-100 dark:border-gray-800 rounded-lg overflow-hidden">
-          <thead className="bg-gray-50 dark:bg-gray-800 text-gray-500 font-medium">
+      <div className="overflow-x-auto rounded-[var(--ls-radius-panel)] border border-[var(--ls-divider)]">
+        <table className="w-full text-left text-xs">
+          <thead className="border-b border-[var(--ls-divider)] bg-[var(--ls-surface-subtle)] font-medium text-[var(--ls-muted)]">
             <tr>
               <th className="p-2.5">Recipient</th>
               <th className="p-2.5">Subject</th>
               <th className="p-2.5">Status</th>
               <th className="p-2.5">Retries</th>
+              <th className="p-2.5">Last Error</th>
             </tr>
           </thead>
-          <tbody className="divide-y divide-gray-100 dark:divide-gray-800">
-            {initialOutbox.items.map((item) => (
-              <tr key={item.id} className="hover:bg-gray-50/50 dark:hover:bg-gray-800/50">
-                <td className="p-2.5 font-mono text-[11px] text-gray-700 dark:text-gray-300">
-                  {item.recipient_email}
-                </td>
-                <td className="p-2.5 font-medium text-gray-800 dark:text-gray-200 truncate max-w-xs">
-                  {item.subject}
-                </td>
-                <td className="p-2.5">
-                  <span
-                    className={`px-2 py-0.5 rounded text-[10px] font-bold ${
-                      item.status === 'SENT'
-                        ? 'bg-emerald-50 text-[var(--ls-brand-800)] dark:bg-emerald-950 dark:text-emerald-300'
-                        : item.status === 'PENDING'
-                          ? 'bg-[var(--ls-brand-100)] text-[var(--ls-brand-800)] dark:bg-blue-950 dark:text-blue-300'
-                          : item.status === 'SUPPRESSED'
-                            ? 'bg-gray-100 text-gray-600 dark:bg-gray-800 dark:text-gray-400'
-                            : 'bg-red-50 text-red-700 dark:bg-red-950 dark:text-red-300'
-                    }`}
-                  >
-                    {item.status}
-                  </span>
-                </td>
-                <td className="p-2.5 text-gray-500 text-[11px] font-mono">
-                  {item.retry_count}/{item.max_retries}
+          <tbody className="divide-y divide-[var(--ls-divider)]">
+            {initialOutbox.items.length === 0 ? (
+              <tr>
+                <td colSpan={5} className="p-4 text-center text-[var(--ls-muted)]">
+                  No outbox notifications recorded.
                 </td>
               </tr>
-            ))}
+            ) : (
+              initialOutbox.items.map((item) => (
+                <tr key={item.id} className="hover:bg-[var(--ls-hover)]">
+                  <td className="p-2.5 font-mono text-[11px] text-[var(--ls-ink)]">
+                    {item.recipient_email}
+                  </td>
+                  <td className="max-w-xs truncate p-2.5 font-medium text-[var(--ls-ink)]">
+                    {item.subject}
+                  </td>
+                  <td className="p-2.5">
+                    <StatusBadge
+                      label={item.status}
+                      tone={
+                        item.status === 'SENT'
+                          ? 'success'
+                          : item.status === 'PENDING'
+                            ? 'info'
+                            : item.status === 'SUPPRESSED'
+                              ? 'neutral'
+                              : 'danger'
+                      }
+                    />
+                  </td>
+                  <td className="p-2.5 font-mono text-[11px] ls-tabular text-[var(--ls-muted)]">
+                    {item.retry_count}/{item.max_retries}
+                  </td>
+                  <td className="max-w-xs truncate p-2.5 text-[11px] text-[var(--ls-muted)]">
+                    {item.last_error || '—'}
+                  </td>
+                </tr>
+              ))
+            )}
           </tbody>
         </table>
       </div>

@@ -3,6 +3,7 @@ import type {
   OutboxDispatchResponse,
   OutboxListResponse,
   OutboxNotificationItem,
+  SuppressionListResponse,
   SuppressionRequest,
   SuppressionResponse,
 } from './types'
@@ -57,6 +58,15 @@ export async function addSuppression(
   if (!res.ok) {
     const errorData = await res.json().catch(() => ({}))
     throw new Error(errorData.detail || `Suppression registration failed (${res.status})`)
+  }
+  return res.json()
+}
+
+export async function fetchSuppressions(): Promise<SuppressionListResponse> {
+  const res = await authFetch(`${API_BASE}/notifications/suppressions`)
+  if (!res.ok) {
+    const errorData = await res.json().catch(() => ({}))
+    throw new Error(errorData.detail || `Failed to load suppressions (${res.status})`)
   }
   return res.json()
 }

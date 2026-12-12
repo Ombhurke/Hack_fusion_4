@@ -354,13 +354,19 @@ export const OperationsControlPanel: React.FC<OperationsControlPanelProps> = ({
                           Attempts: {job.attempt_count}
                         </span>
                         {job.tracking_ref ? (
-                          <button
-                            type="button"
-                            onClick={() => onOpenGrievance?.(job.tracking_ref!)}
-                            className="font-mono text-[11px] text-[#14213d] underline"
-                          >
-                            {job.tracking_ref}
-                          </button>
+                          onOpenGrievance ? (
+                            <button
+                              type="button"
+                              onClick={() => onOpenGrievance(job.tracking_ref!)}
+                              className="font-mono text-[11px] text-[#14213d] underline"
+                            >
+                              {job.tracking_ref}
+                            </button>
+                          ) : (
+                            <code className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[11px] text-[#14213d]">
+                              {job.tracking_ref}
+                            </code>
+                          )
                         ) : null}
                       </div>
                       <p className="mt-0.5 text-[11px] text-slate-600">
@@ -430,13 +436,19 @@ export const OperationsControlPanel: React.FC<OperationsControlPanelProps> = ({
                           Pinned v{run.pinned_revision_number}
                         </span>
                         {run.tracking_ref ? (
-                          <button
-                            type="button"
-                            onClick={() => onOpenGrievance?.(run.tracking_ref!)}
-                            className="font-mono text-[11px] text-[#14213d] underline"
-                          >
-                            {run.tracking_ref}
-                          </button>
+                          onOpenGrievance ? (
+                            <button
+                              type="button"
+                              onClick={() => onOpenGrievance(run.tracking_ref!)}
+                              className="font-mono text-[11px] text-[#14213d] underline"
+                            >
+                              {run.tracking_ref}
+                            </button>
+                          ) : (
+                            <code className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[11px] text-[#14213d]">
+                              {run.tracking_ref}
+                            </code>
+                          )
                         ) : null}
                       </div>
                       <p className="mt-0.5 text-[11px] text-slate-600 tabular-nums">

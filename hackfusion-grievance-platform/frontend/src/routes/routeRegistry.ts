@@ -36,6 +36,7 @@ export type OfficerAiTabKey = 'assistant' | 'email_inbox' | 'work_delegation' | 
 export type AdminNavKey = 'people' | 'departments' | 'operations' | 'governance' | 'settings'
 
 export type AdminOpsTabKey =
+  | 'overview'
   | 'ops_control'
   | 'access_p6'
   | 'retention_p8'
@@ -446,11 +447,12 @@ export function mapAdminOpsTab(tabParam: string | null | undefined): AdminOpsTab
     case 'integrations':
     case 'open311_i1':
       return 'open311_i1'
-    case 'overview':
     case 'executions':
     case 'ops_control':
-    default:
       return 'ops_control'
+    case 'overview':
+    default:
+      return 'overview'
   }
 }
 

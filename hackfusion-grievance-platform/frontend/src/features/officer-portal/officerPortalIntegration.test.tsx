@@ -156,13 +156,12 @@ describe('Officer Portal unified abstraction & Admin Ops separation', () => {
     render(<AdminOperationsPage />)
     await waitFor(() => {
       expect(
-        screen.getByRole('heading', { name: 'Compliance & System Operations' }),
+        screen.getByRole('heading', { level: 1, name: /^Operations$/i }),
       ).toBeInTheDocument()
     })
-    expect(screen.getByRole('tab', { name: 'AI Jobs & Department Splits' })).toBeInTheDocument()
-    expect(screen.getByRole('tab', { name: 'RBAC Access Matrix' })).toBeInTheDocument()
-    expect(screen.getByRole('tab', { name: 'Retention & Legal Holds' })).toBeInTheDocument()
-    expect(screen.getByRole('tab', { name: 'Email Outbox Monitor' })).toBeInTheDocument()
-    expect(screen.getByRole('tab', { name: 'Open311 GeoReport Adapter' })).toBeInTheDocument()
+    expect(screen.getByRole('radio', { name: 'Overview' })).toBeInTheDocument()
+    expect(screen.getByRole('radio', { name: 'Executions' })).toBeInTheDocument()
+    expect(screen.getByRole('radio', { name: 'Delivery' })).toBeInTheDocument()
+    expect(screen.getByRole('radio', { name: 'Integrations' })).toBeInTheDocument()
   })
 })

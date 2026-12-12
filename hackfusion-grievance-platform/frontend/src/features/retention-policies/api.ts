@@ -1,4 +1,5 @@
 import type {
+  LegalHoldListResponse,
   LegalHoldRequest,
   LegalHoldResponse,
   RetentionExecutionRequest,
@@ -6,6 +7,7 @@ import type {
   RetentionPoliciesListResponse,
   RetentionSimulationRequest,
   RetentionSimulationResponse,
+  StagedCleanupExecutionResponse,
 } from './types'
 
 import { API_V1_BASE, featureAuthFetch as authFetch } from '../sharedAuthFetch'
@@ -62,6 +64,29 @@ export async function placeLegalHold(
   if (!res.ok) {
     const errorData = await res.json().catch(() => ({}))
     throw new Error(errorData.detail || `Legal hold failed (${res.status})`)
+  }
+  return res.json()
+}
+
+export async function fetchLegalHolds(
+  includeReleased = false
+): Promise<LegalHoldListResponse> {
+  const qs = includeReleased ? '?include_released=true' : ''
+  const res = await authFetch(`${API_BASE}/retention/legal-holds${qs}`)
+  if (!res.ok) {
+    const errorData = await res.json().catch(() => ({}))
+    throw new Error(errorData.detail || `Failed to load legal holds (${res.status})`)
+  }
+  return res.json()
+}
+
+export async function triggerStagedEvidenceCleanup(): Promise<StagedCleanupExecutionResponse> {
+  const res = await authFetch(`${API_BASE}/retention/cleanup-staged`, {
+    method: 'POST',
+  })
+  if (!res.ok) {
+    const errorData = await res.json().catch(() => ({}))
+    throw new Error(errorData.detail || `Staged cleanup failed (${res.status})`)
   }
   return res.json()
 }

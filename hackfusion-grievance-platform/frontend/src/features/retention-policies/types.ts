@@ -59,3 +59,26 @@ export interface LegalHoldResponse {
   is_active: boolean
   storage_mode: 'persisted' | 'migration_pending'
 }
+
+export interface LegalHoldRecord {
+  id: string
+  grievance_id: string
+  tracking_ref?: string | null
+  attachment_id?: string | null
+  hold_reason: string
+  placed_by_user_id: string
+  is_active: boolean
+  created_at: string
+  released_at?: string | null
+}
+
+export interface LegalHoldListResponse {
+  items: LegalHoldRecord[]
+  total: number
+}
+
+export interface StagedCleanupExecutionResponse {
+  cleaned_count: number
+  skipped_hold_count: number
+  storage_errors: number
+}

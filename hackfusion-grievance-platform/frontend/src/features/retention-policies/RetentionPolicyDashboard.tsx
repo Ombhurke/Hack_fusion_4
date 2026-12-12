@@ -1,27 +1,35 @@
 import React, { useState } from 'react'
+import { Button, ConfirmDialog, InlineNotice, Select, StatusBadge } from '../../components/ui'
 import { useLocale } from '../../i18n/localeContextState'
 import type {
   DataCategory,
   RetentionExecutionResponse,
   RetentionPoliciesListResponse,
   RetentionSimulationResponse,
+  StagedCleanupExecutionResponse,
 } from './types'
 
 interface RetentionPolicyDashboardProps {
   initialData: RetentionPoliciesListResponse | null
   onClose?: () => void
+  onChanged?: () => void | Promise<void>
 }
 
 export const RetentionPolicyDashboard: React.FC<RetentionPolicyDashboardProps> = ({
   initialData,
   onClose,
+  onChanged,
 }) => {
   const { t } = useLocale()
   const [selectedCategory, setSelectedCategory] = useState<DataCategory>('EVIDENCE_ATTACHMENTS')
   const [simulationResult, setSimulationResult] = useState<RetentionSimulationResponse | null>(null)
   const [executionResult, setExecutionResult] = useState<RetentionExecutionResponse | null>(null)
+  const [stagedCleanupResult, setStagedCleanupResult] =
+    useState<StagedCleanupExecutionResponse | null>(null)
   const [actionError, setActionError] = useState<string | null>(null)
   const [isLoading, setIsLoading] = useState(false)
+  const [confirmExecuteOpen, setConfirmExecuteOpen] = useState(false)
+  const [confirmCleanupOpen, setConfirmCleanupOpen] = useState(false)
 
   const handleSimulate = async () => {
     setIsLoading(true)
@@ -42,17 +50,38 @@ export const RetentionPolicyDashboard: React.FC<RetentionPolicyDashboardProps> =
   }
 
   const handleExecute = async () => {
+    setConfirmExecuteOpen(false)
     setIsLoading(true)
     setActionError(null)
     try {
       const { executeRetentionRun } = await import('./api')
       const res = await executeRetentionRun({ data_category: selectedCategory })
       setExecutionResult(res)
+      if (onChanged) await onChanged()
     } catch (err) {
       setExecutionResult(null)
       setActionError(
-        err instanceof Error ? err.message : 'Retention execution failed or is unsupported for this category.',
+        err instanceof Error
+          ? err.message
+          : 'Retention execution failed or is unsupported for this category.',
       )
+    } finally {
+      setIsLoading(false)
+    }
+  }
+
+  const handleRunStagedCleanup = async () => {
+    setConfirmCleanupOpen(false)
+    setIsLoading(true)
+    setActionError(null)
+    try {
+      const { triggerStagedEvidenceCleanup } = await import('./api')
+      const res = await triggerStagedEvidenceCleanup()
+      setStagedCleanupResult(res)
+      if (onChanged) await onChanged()
+    } catch (err) {
+      setStagedCleanupResult(null)
+      setActionError(err instanceof Error ? err.message : 'Staged cleanup sweep failed.')
     } finally {
       setIsLoading(false)
     }
@@ -60,87 +89,81 @@ export const RetentionPolicyDashboard: React.FC<RetentionPolicyDashboardProps> =
 
   if (!initialData) {
     return (
-      <div className="p-4 bg-gray-50 dark:bg-gray-800 rounded-lg text-sm text-gray-500">
+      <div className="rounded-[var(--ls-radius-panel)] border border-[var(--ls-divider)] bg-[var(--ls-surface)] p-4 text-sm text-[var(--ls-muted)]">
         {t('retention.noData')}
       </div>
     )
   }
 
+  const isSimulatedForCurrentCategory =
+    simulationResult !== null && simulationResult.data_category === selectedCategory
+
   return (
     <div
       data-testid="retention-policy-dashboard"
-      className="bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-800 rounded-lg p-5 shadow-sm space-y-5 max-w-3xl"
+      className="w-full space-y-5 rounded-[var(--ls-radius-panel)] border border-[var(--ls-divider)] bg-[var(--ls-surface)] p-5"
     >
-      <div className="flex items-center justify-between border-b pb-3 border-gray-100 dark:border-gray-800">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--ls-divider)] pb-3">
         <div>
-          <h3 className="font-semibold text-gray-900 dark:text-gray-100">
+          <h2 className="text-base font-semibold text-[var(--ls-ink)]">
             {t('retention.dashboardTitle')}
-          </h3>
-          <p className="text-xs text-gray-500">{t('retention.dashboardSubtitle')}</p>
+          </h2>
+          <p className="text-xs text-[var(--ls-muted)]">{t('retention.dashboardSubtitle')}</p>
         </div>
         {onClose && (
-          <button
-            type="button"
-            onClick={onClose}
-            className="text-xs px-2.5 py-1 text-gray-500 hover:text-gray-700 dark:text-gray-400"
-          >
+          <Button variant="ghost" size="sm" onClick={onClose}>
             {t('common.close')}
-          </button>
+          </Button>
         )}
       </div>
 
-      {/* Summary KPI Cards */}
-      {actionError && (
-        <div
-          role="alert"
-          className="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-800 dark:border-red-900 dark:bg-red-950/40 dark:text-red-200"
-        >
-          {actionError}
-        </div>
-      )}
-      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-        <div className="p-3 bg-[var(--ls-brand-100)] dark:bg-blue-950 rounded-lg border border-blue-100 dark:border-blue-900">
-          <div className="text-[10px] text-[var(--ls-brand-800)] dark:text-blue-400 font-semibold uppercase">
+      <InlineNotice
+        tone="info"
+        description="Automated execution currently supports EVIDENCE_ATTACHMENTS only and performs database soft-deletion (deleted_at) while enforcing active legal holds. It does not permanently purge Supabase Storage binaries or alter finalized resolution and dispute evidence."
+      />
+
+      {actionError && <InlineNotice tone="danger" description={actionError} />}
+
+      {/* Quiet hairline summary strip */}
+      <div className="grid grid-cols-2 divide-x divide-[var(--ls-divider)] rounded-[var(--ls-radius-panel)] border border-[var(--ls-divider)] bg-[var(--ls-surface-subtle)] sm:grid-cols-4">
+        <div className="px-4 py-3">
+          <div className="text-[11px] font-medium text-[var(--ls-muted)]">
             {t('retention.activePoliciesTitle')}
           </div>
-          <div className="text-xl font-bold text-[var(--ls-brand-900)] dark:text-blue-100">
+          <div className="mt-0.5 text-lg font-semibold ls-tabular text-[var(--ls-ink)]">
             {initialData.policies.length}
           </div>
         </div>
-        <div className="p-3 bg-purple-50 dark:bg-purple-950 rounded-lg border border-purple-100 dark:border-purple-900">
-          <div className="text-[10px] text-purple-600 dark:text-purple-400 font-semibold uppercase">
+        <div className="px-4 py-3">
+          <div className="text-[11px] font-medium text-[var(--ls-muted)]">
             {t('retention.activeHoldsTitle')}
           </div>
-          <div className="text-xl font-bold text-purple-900 dark:text-purple-100">
+          <div className="mt-0.5 text-lg font-semibold ls-tabular text-[var(--ls-ink)]">
             {initialData.active_holds_count}
           </div>
         </div>
-        <div className="p-3 bg-amber-50 dark:bg-amber-950 rounded-lg border border-amber-100 dark:border-amber-900">
-          <div className="text-[10px] text-amber-600 dark:text-amber-400 font-semibold uppercase">
+        <div className="px-4 py-3">
+          <div className="text-[11px] font-medium text-[var(--ls-muted)]">
             {t('retention.dpdpComplianceTitle')}
           </div>
-          <div className="text-sm font-bold text-amber-900 dark:text-amber-100 mt-1">
-            Section 8(7)
-          </div>
+          <div className="mt-1 text-xs font-semibold text-[var(--ls-ink)]">Section 8(7)</div>
         </div>
-        <div className="p-3 bg-emerald-50 dark:bg-emerald-950 rounded-lg border border-emerald-100 dark:border-emerald-900">
-          <div className="text-[10px] text-emerald-600 dark:text-emerald-400 font-semibold uppercase">
+        <div className="px-4 py-3">
+          <div className="text-[11px] font-medium text-[var(--ls-muted)]">
             {t('retention.auditPreserveTitle')}
           </div>
-          <div className="text-sm font-bold text-emerald-900 dark:text-emerald-100 mt-1">
-            10 Years
-          </div>
+          <div className="mt-1 text-xs font-semibold text-[var(--ls-ink)]">10 Years</div>
         </div>
       </div>
 
       {/* Statutory Schedules Table */}
       <div className="space-y-2">
-        <h4 className="text-xs font-semibold text-gray-800 dark:text-gray-200">
+        <h3 className="text-xs font-semibold text-[var(--ls-ink)]">
           {t('retention.schedulesTitle')}
-        </h4>
-        <div className="overflow-x-auto">
-          <table className="w-full text-left text-xs border border-gray-100 dark:border-gray-800 rounded-lg overflow-hidden">
-            <thead className="bg-gray-50 dark:bg-gray-800 text-gray-500 font-medium">
+        </h3>
+        <div className="overflow-x-auto rounded-[var(--ls-radius-panel)] border border-[var(--ls-divider)]">
+          <table className="w-full text-left text-xs">
+            <thead className="border-b border-[var(--ls-divider)] bg-[var(--ls-surface-subtle)] font-medium text-[var(--ls-muted)]">
               <tr>
                 <th className="p-2.5">Category</th>
                 <th className="p-2.5">Retention</th>
@@ -148,21 +171,19 @@ export const RetentionPolicyDashboard: React.FC<RetentionPolicyDashboardProps> =
                 <th className="p-2.5">Legal Basis</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-gray-100 dark:divide-gray-800">
+            <tbody className="divide-y divide-[var(--ls-divider)]">
               {initialData.policies.map((p) => (
-                <tr key={p.data_category} className="hover:bg-gray-50/50 dark:hover:bg-gray-800/50">
-                  <td className="p-2.5 font-mono text-[11px] font-semibold text-gray-800 dark:text-gray-200">
+                <tr key={p.data_category} className="hover:bg-[var(--ls-hover)]">
+                  <td className="p-2.5 font-mono text-[11px] font-semibold text-[var(--ls-ink)]">
                     {p.data_category}
                   </td>
-                  <td className="p-2.5 text-gray-600 dark:text-gray-400">
+                  <td className="p-2.5 ls-tabular text-[var(--ls-ink-secondary)]">
                     {p.retention_years_approx} yrs ({p.retention_days} d)
                   </td>
                   <td className="p-2.5">
-                    <span className="px-2 py-0.5 rounded text-[10px] font-medium bg-gray-100 dark:bg-gray-800 text-gray-700 dark:text-gray-300">
-                      {p.action_on_expiry}
-                    </span>
+                    <StatusBadge label={p.action_on_expiry} tone="neutral" />
                   </td>
-                  <td className="p-2.5 text-gray-500 text-[11px]">{p.legal_basis}</td>
+                  <td className="p-2.5 text-[11px] text-[var(--ls-muted)]">{p.legal_basis}</td>
                 </tr>
               ))}
             </tbody>
@@ -171,15 +192,20 @@ export const RetentionPolicyDashboard: React.FC<RetentionPolicyDashboardProps> =
       </div>
 
       {/* Simulation / Execution Action Panel */}
-      <div className="pt-3 border-t border-gray-100 dark:border-gray-800 space-y-3">
-        <h4 className="text-xs font-semibold text-gray-800 dark:text-gray-200">
+      <div className="space-y-3 border-t border-[var(--ls-divider)] pt-4">
+        <h3 className="text-xs font-semibold text-[var(--ls-ink)]">
           {t('retention.runSimulationTitle')}
-        </h4>
+        </h3>
         <div className="flex flex-wrap items-center gap-3">
-          <select
+          <Select
+            aria-label="Retention category"
             value={selectedCategory}
-            onChange={(e) => setSelectedCategory(e.target.value as DataCategory)}
-            className="text-xs p-2 border border-gray-200 dark:border-gray-700 rounded-lg bg-gray-50 dark:bg-gray-800 text-gray-800 dark:text-gray-200 font-mono"
+            onChange={(e) => {
+              setSelectedCategory(e.target.value as DataCategory)
+              setSimulationResult(null)
+              setExecutionResult(null)
+            }}
+            className="w-auto min-w-[240px] font-mono text-xs"
           >
             <option value="EVIDENCE_ATTACHMENTS">EVIDENCE_ATTACHMENTS</option>
             <option value="GRIEVANCE_CASE_DATA" disabled>
@@ -188,49 +214,75 @@ export const RetentionPolicyDashboard: React.FC<RetentionPolicyDashboardProps> =
             <option value="CITIZEN_PII_PRIVATE_DETAILS" disabled>
               CITIZEN_PII_PRIVATE_DETAILS (Manual review only)
             </option>
-          </select>
+          </Select>
 
-          <button
-            type="button"
+          <Button
+            variant="secondary"
+            size="sm"
             disabled={isLoading}
-            onClick={handleSimulate}
-            className="px-3.5 py-1.5 bg-gray-100 hover:bg-gray-200 dark:bg-gray-800 dark:hover:bg-gray-700 text-gray-800 dark:text-gray-200 rounded-lg text-xs font-medium disabled:opacity-50"
+            onClick={() => void handleSimulate()}
           >
             {t('retention.simulateButton')}
-          </button>
+          </Button>
 
-          <button
-            type="button"
+          <Button
+            variant="danger"
+            size="sm"
             disabled={isLoading}
-            onClick={handleExecute}
-            className="px-3.5 py-1.5 bg-red-600 hover:bg-red-700 text-white rounded-lg text-xs font-medium disabled:opacity-50"
+            onClick={() => {
+              if (!isSimulatedForCurrentCategory) {
+                setActionError(
+                  'Run dry-run simulation first to inspect live hold protections before executing soft-deletion.',
+                )
+                return
+              }
+              setConfirmExecuteOpen(true)
+            }}
           >
             {t('retention.executeButton')}
-          </button>
+          </Button>
+
+          <Button
+            variant="secondary"
+            size="sm"
+            disabled={isLoading}
+            onClick={() => setConfirmCleanupOpen(true)}
+          >
+            Run Staged Upload Cleanup
+          </Button>
         </div>
 
-        {/* Dry-run simulation preview card */}
+        {/* Dry-run simulation preview */}
         {simulationResult && (
-          <div className="p-3 bg-gray-50 dark:bg-gray-950 rounded-lg border border-gray-200 dark:border-gray-800 text-xs space-y-1">
-            <div className="font-semibold text-gray-800 dark:text-gray-200">
-              Simulation Preview: {simulationResult.data_category}
+          <div className="space-y-2 rounded-[var(--ls-radius-panel)] border border-[var(--ls-divider)] bg-[var(--ls-surface-subtle)] p-3 text-xs">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="font-semibold text-[var(--ls-ink)]">
+                Simulation Preview: {simulationResult.data_category}
+              </span>
+              <span className="text-[11px] text-[var(--ls-muted)]">
+                {new Date(simulationResult.simulation_timestamp).toLocaleString()}
+              </span>
             </div>
-            <div className="grid grid-cols-3 gap-2 text-center pt-2">
-              <div className="p-2 bg-white dark:bg-gray-900 rounded border border-gray-100 dark:border-gray-800">
-                <div className="text-[10px] text-gray-400">Total Evaluated</div>
-                <div className="text-sm font-bold text-gray-700 dark:text-gray-200">
+            <div className="grid grid-cols-3 gap-2 pt-1 text-center">
+              <div className="rounded border border-[var(--ls-divider)] bg-[var(--ls-surface)] p-2">
+                <div className="text-[11px] text-[var(--ls-muted)]">Total Evaluated</div>
+                <div className="text-sm font-semibold ls-tabular text-[var(--ls-ink)]">
                   {simulationResult.items_evaluated}
                 </div>
               </div>
-              <div className="p-2 bg-amber-50 dark:bg-amber-950 rounded border border-amber-200 dark:border-amber-900">
-                <div className="text-[10px] text-amber-600">Eligible to Purge</div>
-                <div className="text-sm font-bold text-amber-700 dark:text-amber-300">
+              <div className="rounded border border-[var(--ls-state-warning-border)] bg-[var(--ls-state-warning-bg)] p-2">
+                <div className="text-[11px] text-[var(--ls-state-warning-fg)]">
+                  Eligible for DB Soft-Delete
+                </div>
+                <div className="text-sm font-semibold ls-tabular text-[var(--ls-state-warning-fg)]">
                   {simulationResult.items_eligible_for_archival}
                 </div>
               </div>
-              <div className="p-2 bg-purple-50 dark:bg-purple-950 rounded border border-purple-200 dark:border-purple-900">
-                <div className="text-[10px] text-purple-600">Held by Legal Hold</div>
-                <div className="text-sm font-bold text-purple-700 dark:text-purple-300">
+              <div className="rounded border border-[var(--ls-state-info-border)] bg-[var(--ls-state-info-bg)] p-2">
+                <div className="text-[11px] text-[var(--ls-state-info-fg)]">
+                  Protected by Legal Hold
+                </div>
+                <div className="text-sm font-semibold ls-tabular text-[var(--ls-state-info-fg)]">
                   {simulationResult.items_protected_by_hold}
                 </div>
               </div>
@@ -240,14 +292,43 @@ export const RetentionPolicyDashboard: React.FC<RetentionPolicyDashboardProps> =
 
         {/* Execution outcome */}
         {executionResult && (
-          <div className="p-3 bg-emerald-50 dark:bg-emerald-950 rounded-lg border border-emerald-200 dark:border-emerald-800 text-xs text-[var(--ls-brand-800)] dark:text-emerald-200 space-y-1">
-            <div className="font-bold">✓ Archival Run Completed</div>
-            <div>
-              {executionResult.items_archived} items archived • {executionResult.items_held} items protected under legal hold.
-            </div>
-          </div>
+          <InlineNotice
+            tone="success"
+            title="Soft-Delete Run Completed"
+            description={`${executionResult.items_archived} expired attachment row(s) soft-deleted (${executionResult.items_held} protected by live legal holds · storage mode: ${executionResult.audit_storage_mode}). Storage binaries remain untouched.`}
+          />
+        )}
+
+        {stagedCleanupResult && (
+          <InlineNotice
+            tone="info"
+            title="Expired Staged Lifecycle Upload Sweep"
+            description={`Cleaned ${stagedCleanupResult.cleaned_count} abandoned staged item(s), skipped ${stagedCleanupResult.skipped_hold_count} under legal hold (${stagedCleanupResult.storage_errors} storage error(s)). Finalized evidence untouched.`}
+          />
         )}
       </div>
+
+      <ConfirmDialog
+        open={confirmExecuteOpen}
+        onClose={() => setConfirmExecuteOpen(false)}
+        onConfirm={() => void handleExecute()}
+        title="Confirm Attachment Soft-Delete Retention"
+        description={`Soft-delete eligible expired complaint attachment database rows (${simulationResult?.items_eligible_for_archival ?? 0} estimated in preview)? Server re-checks active legal holds before writing. Finalized resolution evidence and storage binaries are not purged.`}
+        confirmLabel="Confirm Soft-Delete"
+        confirmVariant="danger"
+        loading={isLoading}
+      />
+
+      <ConfirmDialog
+        open={confirmCleanupOpen}
+        onClose={() => setConfirmCleanupOpen(false)}
+        onConfirm={() => void handleRunStagedCleanup()}
+        title="Run Expired Staged Evidence Cleanup"
+        description="Clean only expired ABANDONED/STAGED lifecycle evidence uploads while skipping any item under active legal hold and preserving all finalized resolution/dispute evidence?"
+        confirmLabel="Run Sweep"
+        confirmVariant="primary"
+        loading={isLoading}
+      />
     </div>
   )
 }

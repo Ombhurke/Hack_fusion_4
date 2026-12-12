@@ -547,7 +547,7 @@ describe('Phase 2 Navigation, Route Compatibility, and Guard Boundaries', () => 
 
     await waitFor(() => {
       expect(
-        screen.getByRole('heading', { name: 'Compliance & System Operations' }),
+        screen.getByRole('heading', { level: 1, name: /^Operations$/i }),
       ).toBeInTheDocument()
     })
     expect(navigateSpy).not.toHaveBeenCalledWith(expect.stringContaining('/officer'))

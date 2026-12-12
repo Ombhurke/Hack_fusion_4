@@ -310,9 +310,9 @@ describe('LokSuno Handoff Regressions (U/O/A)', () => {
     expect(await screen.findByText(/Unable to Verify Administrator Session/i)).toBeInTheDocument()
     expect(screen.queryByText(/Access Denied/i)).not.toBeInTheDocument()
 
-    fireEvent.click(screen.getByRole('button', { name: /^Retry$/i }))
+    fireEvent.click(screen.getByRole('button', { name: /^Retry verification$/i }))
     expect(
-      await screen.findByRole('heading', { name: /User & Officer Management/i }),
+      await screen.findByRole('heading', { level: 1, name: /^People$/i }),
     ).toBeInTheDocument()
     expect(await screen.findByText(/Options API down/i)).toBeInTheDocument()
   })

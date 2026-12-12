@@ -31,8 +31,19 @@ const OfficerTeamPage = lazy(() =>
 const AdminOperationsPage = lazy(() =>
   import('./features/admin/AdminOperationsPage').then((m) => ({ default: m.AdminOperationsPage })),
 )
-const AdminDashboardPage = lazy(() =>
-  import('./features/admin/AdminDashboardPage').then((m) => ({ default: m.AdminDashboardPage })),
+const AdminPeoplePage = lazy(() =>
+  import('./features/admin/AdminPeoplePage').then((m) => ({ default: m.AdminPeoplePage })),
+)
+const AdminGovernancePage = lazy(() =>
+  import('./features/admin/AdminGovernancePage').then((m) => ({ default: m.AdminGovernancePage })),
+)
+const AdminSettingsPage = lazy(() =>
+  import('./features/admin/AdminSettingsPage').then((m) => ({ default: m.AdminSettingsPage })),
+)
+const AdminDepartmentsPage = lazy(() =>
+  import('./features/department-ai/AdminDepartmentsPage').then((m) => ({
+    default: m.AdminDepartmentsPage,
+  })),
 )
 const AdminAiEmployeesPage = lazy(() =>
   import('./features/department-ai/AdminAiEmployeesPage').then((m) => ({
@@ -341,15 +352,65 @@ export function App() {
   }, [showCitizenCompanion, locationUrl, isAuthenticated])
 
   const renderPage = () => {
-    // Admin Portal (legacy /admin kept on directory component until Phase 5 Operations overview redesign)
+    // Admin Portal (Phase 5 canonical workspaces + legacy query compatibility)
     if (pathname.startsWith('/admin/login')) {
       return <AdminLoginPage />
     }
-    if (
-      pathname.startsWith('/admin/ai-employees') ||
-      pathname.startsWith('/admin/departments')
-    ) {
-      return <AdminAiEmployeesPage />
+    if (pathname.startsWith('/admin/ai-employees')) {
+      return <AdminAiEmployeesPage key="admin-ai-legacy" activeNavPath="/admin/departments" />
+    }
+    if (pathname.startsWith('/admin/departments/')) {
+      const rest = pathname.slice('/admin/departments/'.length).replace(/\/+$/, '')
+      const parts = rest.split('/').filter(Boolean)
+      const rawKey = parts[0] ? decodeURIComponent(parts[0]) : null
+      const isEmployeeStudio = parts[1] === 'employee'
+      if (rawKey) {
+        return (
+          <AdminAiEmployeesPage
+            key={`admin-dept-${rawKey}-${isEmployeeStudio ? 'emp' : 'ws'}`}
+            departmentKey={rawKey}
+            initialSection={searchParams.get('section') ?? searchParams.get('tab')}
+            employeeStudioMode={isEmployeeStudio}
+            activeNavPath="/admin/departments"
+          />
+        )
+      }
+      return <AdminDepartmentsPage />
+    }
+    if (pathname === '/admin/departments') {
+      return <AdminDepartmentsPage />
+    }
+    if (pathname.startsWith('/admin/people/')) {
+      const rawMember = pathname.slice('/admin/people/'.length).split('/')[0]
+      const memberKey = rawMember ? decodeURIComponent(rawMember) : null
+      return (
+        <AdminPeoplePage
+          key={`admin-people-${memberKey ?? 'list'}`}
+          initialView={searchParams.get('view') ?? searchParams.get('tab')}
+          selectedMemberKey={memberKey}
+          activeNavPath="/admin/people"
+        />
+      )
+    }
+    if (pathname === '/admin/people') {
+      return (
+        <AdminPeoplePage
+          key="admin-people"
+          initialView={searchParams.get('view') ?? searchParams.get('tab')}
+          activeNavPath="/admin/people"
+        />
+      )
+    }
+    if (pathname.startsWith('/admin/governance')) {
+      return (
+        <AdminGovernancePage
+          key="admin-governance"
+          initialView={searchParams.get('view') ?? searchParams.get('tab') ?? 'permissions'}
+        />
+      )
+    }
+    if (pathname.startsWith('/admin/settings')) {
+      return <AdminSettingsPage key="admin-settings" />
     }
     if (pathname.startsWith('/admin/operations')) {
       return (
@@ -360,19 +421,25 @@ export function App() {
         />
       )
     }
-    if (pathname.startsWith('/admin/governance')) {
+    if (pathname === '/admin' || pathname === '/admin/' || pathname.startsWith('/admin')) {
+      const legacyTab = (searchParams.get('view') ?? searchParams.get('tab') ?? '').trim().toLowerCase()
+      if (
+        legacyTab === 'permissions' ||
+        legacyTab === 'access_p6' ||
+        legacyTab === 'retention' ||
+        legacyTab === 'retention_p8' ||
+        legacyTab === 'holds' ||
+        legacyTab === 'suppressions'
+      ) {
+        return <AdminGovernancePage key="admin-gov-legacy" initialView={legacyTab} />
+      }
       return (
         <AdminOperationsPage
-          key="admin-governance"
-          initialTab={mapAdminOpsTab(
-            searchParams.get('view') ?? searchParams.get('tab') ?? 'permissions',
-          )}
-          activeNavPath="/admin/governance"
+          key="admin-ops-default"
+          initialTab={mapAdminOpsTab(legacyTab || 'overview')}
+          activeNavPath="/admin/operations"
         />
       )
-    }
-    if (pathname.startsWith('/admin')) {
-      return <AdminDashboardPage />
     }
 
     // Auth Callbacks & Recovery / Invite Links
