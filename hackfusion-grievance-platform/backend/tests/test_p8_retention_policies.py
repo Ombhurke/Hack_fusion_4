@@ -41,6 +41,9 @@ def test_p8_list_retention_policies_returns_statutory_schedules() -> None:
     client = _make_client(user_id)
 
     class _FakeCursor:
+        def __init__(self) -> None:
+            self._last_sql = ""
+
         def __enter__(self) -> _FakeCursor:
             return self
 
@@ -48,10 +51,15 @@ def test_p8_list_retention_policies_returns_statutory_schedules() -> None:
             return None
 
         def execute(self, sql: str, params: object = None) -> None:
-            return None
+            self._last_sql = sql
 
         def fetchone(self) -> tuple[object, ...] | None:
+            if "FROM app.platform_admins" in self._last_sql:
+                return (True,)
             return (2,)  # 2 active holds
+
+        def fetchall(self) -> list[tuple[object, ...]]:
+            return []
 
     class _FakeConn:
         def cursor(self) -> _FakeCursor:
@@ -81,6 +89,7 @@ def test_p8_simulate_retention_run_returns_metrics() -> None:
     class _FakeCursor:
         def __init__(self) -> None:
             self._responses = [(100,), (15,), (3,)]
+            self._last_sql = ""
 
         def __enter__(self) -> _FakeCursor:
             return self
@@ -89,12 +98,17 @@ def test_p8_simulate_retention_run_returns_metrics() -> None:
             return None
 
         def execute(self, sql: str, params: object = None) -> None:
-            return None
+            self._last_sql = sql
 
         def fetchone(self) -> tuple[object, ...] | None:
+            if "FROM app.platform_admins" in self._last_sql:
+                return (True,)
             if self._responses:
                 return self._responses.pop(0)
             return (0,)
+
+        def fetchall(self) -> list[tuple[object, ...]]:
+            return []
 
     class _FakeConn:
         def cursor(self) -> _FakeCursor:
@@ -125,6 +139,7 @@ def test_p8_execute_retention_run() -> None:
     class _FakeCursor:
         def __init__(self) -> None:
             self.rowcount = 12
+            self._last_sql = ""
 
         def __enter__(self) -> _FakeCursor:
             return self
@@ -133,10 +148,15 @@ def test_p8_execute_retention_run() -> None:
             return None
 
         def execute(self, sql: str, params: object = None) -> None:
-            return None
+            self._last_sql = sql
 
         def fetchone(self) -> tuple[object, ...] | None:
+            if "FROM app.platform_admins" in self._last_sql:
+                return (True,)
             return (2,)  # 2 held
+
+        def fetchall(self) -> list[tuple[object, ...]]:
+            return []
 
     class _FakeConn:
         def cursor(self) -> _FakeCursor:
@@ -165,6 +185,9 @@ def test_p8_toggle_legal_hold() -> None:
     client = _make_client(user_id)
 
     class _FakeCursor:
+        def __init__(self) -> None:
+            self._last_sql = ""
+
         def __enter__(self) -> _FakeCursor:
             return self
 
@@ -172,7 +195,15 @@ def test_p8_toggle_legal_hold() -> None:
             return None
 
         def execute(self, sql: str, params: object = None) -> None:
+            self._last_sql = sql
+
+        def fetchone(self) -> tuple[object, ...] | None:
+            if "FROM app.platform_admins" in self._last_sql:
+                return (True,)
             return None
+
+        def fetchall(self) -> list[tuple[object, ...]]:
+            return []
 
     class _FakeConn:
         def cursor(self) -> _FakeCursor:

@@ -10,17 +10,32 @@ from typing import Protocol
 
 import psycopg
 from fastapi import HTTPException, status
+from psycopg import errors
 
 from app.core.config import Settings
 from app.core.database import open_rls_transaction
 from app.features.ai_case.guardrails import redact_secrets
+from app.features.governance_auth import (
+    require_governance_admin_or_supervisor,
+    require_staff_or_platform_admin,
+)
 from app.features.notifications.schemas import (
     EnqueueNotificationRequest,
     OutboxDispatchResponse,
     OutboxListResponse,
     OutboxNotificationItem,
+    SuppressionListResponse,
+    SuppressionRecord,
     SuppressionRequest,
     SuppressionResponse,
+)
+
+_STAFF_OUTBOX_AUTH_DETAIL = (
+    "Active departmental staff or platform administrator authorization "
+    "is required for outbox access."
+)
+_SUPPRESSION_WRITE_AUTH_DETAIL = (
+    "Active platform administrator or supervisor authorization is required to suppress recipients."
 )
 
 
@@ -114,7 +129,7 @@ def enqueue_notification(
     payload: EnqueueNotificationRequest,
     settings: Settings,
 ) -> OutboxNotificationItem:
-    """Persist an email notification into the outbox atomically without masking DB errors."""
+    """Persist an email notification into the outbox atomically without masking auth/DB errors."""
     outbox_id = uuid.uuid4()
     now = datetime.now(UTC)
     recipient = payload.recipient_email.strip().lower()
@@ -122,58 +137,79 @@ def enqueue_notification(
     initial_status = "PENDING"
 
     with open_rls_transaction(actor_id, settings=settings) as conn:
+        is_admin, active_dept_ids = require_staff_or_platform_admin(
+            conn, actor_id, detail=_STAFF_OUTBOX_AUTH_DETAIL
+        )
+        if not is_admin and payload.department_id is not None:
+            if payload.department_id not in active_dept_ids:
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="Cannot enqueue notifications for an unassigned department.",
+                )
+
         with conn.cursor() as cur:
-            cur.execute(
-                "SELECT 1 FROM app.notification_suppressions WHERE email = %s",
-                (recipient,),
-            )
-            if cur.fetchone():
-                initial_status = "SUPPRESSED"
+            try:
+                cur.execute(
+                    "SELECT 1 FROM app.notification_suppressions WHERE email = %s",
+                    (recipient,),
+                )
+                if cur.fetchone():
+                    initial_status = "SUPPRESSED"
 
-            cur.execute(
-                """
-                INSERT INTO app.notification_outbox (
-                    id, recipient_email, subject, body_html, body_text,
-                    status, retry_count, max_retries, idempotency_key,
-                    next_retry_at, created_at, department_id, grievance_id
-                ) VALUES (%s, %s, %s, %s, %s, %s, 0, 5, %s, %s, %s, %s, %s)
-                ON CONFLICT (idempotency_key) DO NOTHING
-                RETURNING id, recipient_email, subject, body_text, status,
-                          retry_count, max_retries, last_error, idempotency_key,
-                          next_retry_at, sent_at, created_at
-                """,
-                (
-                    outbox_id,
-                    recipient,
-                    payload.subject,
-                    html_content,
-                    payload.body_text,
-                    initial_status,
-                    payload.idempotency_key,
-                    now,
-                    now,
-                    payload.department_id,
-                    payload.grievance_id,
-                ),
-            )
-            inserted_row = cur.fetchone()
-            if inserted_row is not None:
-                return _row_to_outbox_item(inserted_row)
+                cur.execute(
+                    """
+                    INSERT INTO app.notification_outbox (
+                        id, recipient_email, subject, body_html, body_text,
+                        status, retry_count, max_retries, idempotency_key,
+                        next_retry_at, created_at, department_id, grievance_id
+                    ) VALUES (%s, %s, %s, %s, %s, %s, 0, 5, %s, %s, %s, %s, %s)
+                    ON CONFLICT (idempotency_key) DO NOTHING
+                    RETURNING id, recipient_email, subject, body_text, status,
+                              retry_count, max_retries, last_error, idempotency_key,
+                              next_retry_at, sent_at, created_at
+                    """,
+                    (
+                        outbox_id,
+                        recipient,
+                        payload.subject,
+                        html_content,
+                        payload.body_text,
+                        initial_status,
+                        payload.idempotency_key,
+                        now,
+                        now,
+                        payload.department_id,
+                        payload.grievance_id,
+                    ),
+                )
+                inserted_row = cur.fetchone()
+                if inserted_row is not None:
+                    return _row_to_outbox_item(inserted_row)
 
-            cur.execute(
-                """
-                SELECT id, recipient_email, subject, body_text, status,
-                       retry_count, max_retries, last_error, idempotency_key,
-                       next_retry_at, sent_at, created_at
-                FROM app.notification_outbox
-                WHERE idempotency_key = %s
-                LIMIT 1
-                """,
-                (payload.idempotency_key,),
-            )
-            existing_row = cur.fetchone()
-            if existing_row is not None:
-                return _row_to_outbox_item(existing_row)
+                cur.execute(
+                    """
+                    SELECT id, recipient_email, subject, body_text, status,
+                           retry_count, max_retries, last_error, idempotency_key,
+                           next_retry_at, sent_at, created_at
+                    FROM app.notification_outbox
+                    WHERE idempotency_key = %s
+                    LIMIT 1
+                    """,
+                    (payload.idempotency_key,),
+                )
+                existing_row = cur.fetchone()
+                if existing_row is not None:
+                    return _row_to_outbox_item(existing_row)
+            except errors.InsufficientPrivilege as exc:
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail=_STAFF_OUTBOX_AUTH_DETAIL,
+                ) from exc
+            except (errors.ForeignKeyViolation, errors.CheckViolation) as exc:
+                raise HTTPException(
+                    status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                    detail=str(exc).split("\n")[0],
+                ) from exc
 
     raise HTTPException(
         status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
@@ -196,27 +232,54 @@ def dispatch_outbox_batch(
     storage_mode = "persisted"
 
     with open_rls_transaction(actor_id, settings=settings) as conn:
+        is_admin, active_dept_ids = require_staff_or_platform_admin(
+            conn, actor_id, detail=_STAFF_OUTBOX_AUTH_DETAIL
+        )
         with conn.cursor() as cur:
             try:
-                cur.execute(
-                    """
-                    SELECT id, recipient_email, subject, body_html, body_text,
-                           retry_count, max_retries, idempotency_key
-                    FROM app.notification_outbox
-                    WHERE status = 'PENDING' AND next_retry_at <= now()
-                    ORDER BY next_retry_at ASC, created_at ASC
-                    LIMIT %s
-                    FOR UPDATE SKIP LOCKED
-                    """,
-                    (batch_size,),
-                )
+                cur.execute("SAVEPOINT i3_dispatch_sp;")
+                if is_admin or not active_dept_ids:
+                    cur.execute(
+                        """
+                        SELECT id, recipient_email, subject, body_html, body_text,
+                               retry_count, max_retries, idempotency_key
+                        FROM app.notification_outbox
+                        WHERE status = 'PENDING' AND next_retry_at <= now()
+                        ORDER BY next_retry_at ASC, created_at ASC
+                        LIMIT %s
+                        FOR UPDATE SKIP LOCKED
+                        """,
+                        (batch_size,),
+                    )
+                else:
+                    cur.execute(
+                        """
+                        SELECT id, recipient_email, subject, body_html, body_text,
+                               retry_count, max_retries, idempotency_key
+                        FROM app.notification_outbox
+                        WHERE status = 'PENDING' AND next_retry_at <= now()
+                          AND department_id = ANY(%s)
+                        ORDER BY next_retry_at ASC, created_at ASC
+                        LIMIT %s
+                        FOR UPDATE SKIP LOCKED
+                        """,
+                        (list(active_dept_ids), batch_size),
+                    )
+                cur.execute("RELEASE SAVEPOINT i3_dispatch_sp;")
             except psycopg.errors.UndefinedTable:
+                cur.execute("ROLLBACK TO SAVEPOINT i3_dispatch_sp;")
                 return OutboxDispatchResponse(
                     dispatched_count=0,
                     failed_count=0,
                     suppressed_count=0,
                     storage_mode="migration_pending",
                 )
+            except errors.InsufficientPrivilege as exc:
+                cur.execute("ROLLBACK TO SAVEPOINT i3_dispatch_sp;")
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail=_STAFF_OUTBOX_AUTH_DETAIL,
+                ) from exc
 
             pending_rows = cur.fetchall()
             for row in pending_rows:
@@ -280,28 +343,54 @@ def list_outbox_items(
     settings: Settings,
     limit: int = 50,
 ) -> OutboxListResponse:
-    """Retrieve recent notifications from the outbox."""
+    """Retrieve recent notifications from the outbox within caller's authorized scope."""
     items: list[OutboxNotificationItem] = []
     storage_mode = "persisted"
 
     with open_rls_transaction(actor_id, settings=settings) as conn:
+        is_admin, active_dept_ids = require_staff_or_platform_admin(
+            conn, actor_id, detail=_STAFF_OUTBOX_AUTH_DETAIL
+        )
         with conn.cursor() as cur:
             try:
-                cur.execute(
-                    """
-                    SELECT id, recipient_email, subject, body_text, status,
-                           retry_count, max_retries, last_error, idempotency_key,
-                           next_retry_at, sent_at, created_at
-                    FROM app.notification_outbox
-                    ORDER BY created_at DESC
-                    LIMIT %s
-                    """,
-                    (limit,),
-                )
+                cur.execute("SAVEPOINT i3_list_outbox_sp;")
+                if is_admin or not active_dept_ids:
+                    cur.execute(
+                        """
+                        SELECT id, recipient_email, subject, body_text, status,
+                               retry_count, max_retries, last_error, idempotency_key,
+                               next_retry_at, sent_at, created_at
+                        FROM app.notification_outbox
+                        ORDER BY created_at DESC
+                        LIMIT %s
+                        """,
+                        (limit,),
+                    )
+                else:
+                    cur.execute(
+                        """
+                        SELECT id, recipient_email, subject, body_text, status,
+                               retry_count, max_retries, last_error, idempotency_key,
+                               next_retry_at, sent_at, created_at
+                        FROM app.notification_outbox
+                        WHERE department_id = ANY(%s)
+                        ORDER BY created_at DESC
+                        LIMIT %s
+                        """,
+                        (list(active_dept_ids), limit),
+                    )
                 for r in cur.fetchall():
                     items.append(_row_to_outbox_item(r))
+                cur.execute("RELEASE SAVEPOINT i3_list_outbox_sp;")
             except psycopg.errors.UndefinedTable:
+                cur.execute("ROLLBACK TO SAVEPOINT i3_list_outbox_sp;")
                 storage_mode = "migration_pending"
+            except errors.InsufficientPrivilege as exc:
+                cur.execute("ROLLBACK TO SAVEPOINT i3_list_outbox_sp;")
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail=_STAFF_OUTBOX_AUTH_DETAIL,
+                ) from exc
 
     return OutboxListResponse(items=items, total=len(items), storage_mode=storage_mode)  # type: ignore[arg-type]
 
@@ -311,13 +400,17 @@ def add_suppression_entry(
     payload: SuppressionRequest,
     settings: Settings,
 ) -> SuppressionResponse:
-    """Register an address on the suppression list."""
+    """Register an address on the suppression list (platform admin or supervisor only)."""
     clean_email = payload.email.strip().lower()
     storage_mode = "persisted"
 
     with open_rls_transaction(actor_id, settings=settings) as conn:
+        require_governance_admin_or_supervisor(
+            conn, actor_id, detail=_SUPPRESSION_WRITE_AUTH_DETAIL
+        )
         with conn.cursor() as cur:
             try:
+                cur.execute("SAVEPOINT i3_suppress_sp;")
                 cur.execute(
                     """
                     INSERT INTO app.notification_suppressions (email, reason)
@@ -326,12 +419,75 @@ def add_suppression_entry(
                     """,
                     (clean_email, payload.reason),
                 )
+                cur.execute("RELEASE SAVEPOINT i3_suppress_sp;")
             except psycopg.errors.UndefinedTable:
+                cur.execute("ROLLBACK TO SAVEPOINT i3_suppress_sp;")
                 storage_mode = "migration_pending"
+            except errors.InsufficientPrivilege as exc:
+                cur.execute("ROLLBACK TO SAVEPOINT i3_suppress_sp;")
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail=_SUPPRESSION_WRITE_AUTH_DETAIL,
+                ) from exc
+            except errors.CheckViolation as exc:
+                cur.execute("ROLLBACK TO SAVEPOINT i3_suppress_sp;")
+                raise HTTPException(
+                    status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                    detail=str(exc).split("\n")[0],
+                ) from exc
 
     return SuppressionResponse(
         email=clean_email,
         reason=payload.reason,
         is_suppressed=True,
+        storage_mode=storage_mode,  # type: ignore[arg-type]
+    )
+
+
+def list_suppression_entries(
+    actor_id: uuid.UUID,
+    settings: Settings,
+    limit: int = 100,
+) -> SuppressionListResponse:
+    """List persisted email suppression entries for authorized staff/administrators."""
+    items: list[SuppressionRecord] = []
+    storage_mode = "persisted"
+
+    with open_rls_transaction(actor_id, settings=settings) as conn:
+        require_staff_or_platform_admin(conn, actor_id, detail=_STAFF_OUTBOX_AUTH_DETAIL)
+        with conn.cursor() as cur:
+            try:
+                cur.execute("SAVEPOINT i3_list_supp_sp;")
+                cur.execute(
+                    """
+                    SELECT email, reason, created_at
+                    FROM app.notification_suppressions
+                    ORDER BY created_at DESC
+                    LIMIT %s
+                    """,
+                    (limit,),
+                )
+                for r in cur.fetchall():
+                    items.append(
+                        SuppressionRecord(
+                            email=str(r[0]),
+                            reason=str(r[1]),
+                            created_at=r[2] or datetime.now(UTC),
+                        )
+                    )
+                cur.execute("RELEASE SAVEPOINT i3_list_supp_sp;")
+            except psycopg.errors.UndefinedTable:
+                cur.execute("ROLLBACK TO SAVEPOINT i3_list_supp_sp;")
+                storage_mode = "migration_pending"
+            except errors.InsufficientPrivilege as exc:
+                cur.execute("ROLLBACK TO SAVEPOINT i3_list_supp_sp;")
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail=_STAFF_OUTBOX_AUTH_DETAIL,
+                ) from exc
+
+    return SuppressionListResponse(
+        items=items,
+        total=len(items),
         storage_mode=storage_mode,  # type: ignore[arg-type]
     )

@@ -1,4 +1,4 @@
-"""Service layer for P8 Data Retention and Archival Policies."""
+"""Service layer for P8 Data Retention, Legal Holds, and Safe Archival Execution."""
 
 from __future__ import annotations
 
@@ -6,10 +6,16 @@ import uuid
 from datetime import UTC, datetime, timedelta
 
 from fastapi import HTTPException, status
+from psycopg import Connection, errors
 
 from app.core.config import Settings
 from app.core.database import open_rls_transaction
+from app.features.audit.schemas import AuditEventInput
+from app.features.audit.service import record_audit_event
+from app.features.governance_auth import require_governance_admin_or_supervisor
 from app.features.retention_policies.schemas import (
+    LegalHoldListResponse,
+    LegalHoldRecord,
     LegalHoldRequest,
     LegalHoldResponse,
     RetentionExecutionRequest,
@@ -18,6 +24,11 @@ from app.features.retention_policies.schemas import (
     RetentionPolicyItem,
     RetentionSimulationRequest,
     RetentionSimulationResponse,
+    StagedCleanupExecutionResponse,
+)
+
+_RETENTION_AUTH_DETAIL = (
+    "Active platform administrator or supervisor access is required for retention governance."
 )
 
 _DEFAULT_POLICIES: list[RetentionPolicyItem] = [
@@ -56,22 +67,78 @@ _DEFAULT_POLICIES: list[RetentionPolicyItem] = [
 ]
 
 
+def _sync_lifecycle_hold_flag(
+    cur: object,
+    grievance_id: uuid.UUID,
+    *,
+    force_active: bool | None = None,
+) -> None:
+    """Keep app.grievance_lifecycle_evidence.legal_hold_protected synchronized under lock."""
+    try:
+        cur.execute("SAVEPOINT p8_lifecycle_hold_sp;")  # type: ignore[attr-defined]
+        if force_active is True:
+            cur.execute(  # type: ignore[attr-defined]
+                """
+                UPDATE app.grievance_lifecycle_evidence
+                SET legal_hold_protected = true
+                WHERE grievance_id = %s
+                """,
+                (grievance_id,),
+            )
+        else:
+            cur.execute(  # type: ignore[attr-defined]
+                """
+                UPDATE app.grievance_lifecycle_evidence e
+                SET legal_hold_protected = EXISTS (
+                    SELECT 1 FROM app.retention_holds h
+                    WHERE h.grievance_id = e.grievance_id
+                      AND h.is_active = true
+                      AND (h.attachment_id IS NULL OR h.attachment_id = e.id)
+                )
+                WHERE e.grievance_id = %s
+                """,
+                (grievance_id,),
+            )
+        cur.execute("RELEASE SAVEPOINT p8_lifecycle_hold_sp;")  # type: ignore[attr-defined]
+    except errors.UndefinedTable, errors.UndefinedColumn:
+        cur.execute("ROLLBACK TO SAVEPOINT p8_lifecycle_hold_sp;")  # type: ignore[attr-defined]
+
+
+def _authorize_retention(conn: Connection[object], user_id: uuid.UUID) -> None:
+    require_governance_admin_or_supervisor(conn, user_id, detail=_RETENTION_AUTH_DETAIL)
+
+
 def list_retention_policies(
     user_id: uuid.UUID,
     settings: Settings,
 ) -> RetentionPoliciesListResponse:
-    """Return active statutory retention schedules and active hold count."""
-    active_holds = 0
+    """Return active statutory retention schedules and count of active legal holds."""
     with open_rls_transaction(user_id, settings=settings) as conn:
+        _authorize_retention(conn, user_id)
         with conn.cursor() as cur:
             try:
                 cur.execute("SAVEPOINT p8_holds_sp;")
                 cur.execute("SELECT COUNT(*) FROM app.retention_holds WHERE is_active = true")
                 active_holds = int((cur.fetchone() or (0,))[0])
                 cur.execute("RELEASE SAVEPOINT p8_holds_sp;")
-            except Exception:
+            except errors.InsufficientPrivilege as exc:
                 cur.execute("ROLLBACK TO SAVEPOINT p8_holds_sp;")
-                active_holds = 0
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail=_RETENTION_AUTH_DETAIL,
+                ) from exc
+            except (errors.UndefinedTable, errors.UndefinedColumn) as exc:
+                cur.execute("ROLLBACK TO SAVEPOINT p8_holds_sp;")
+                raise HTTPException(
+                    status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                    detail="Retention holds storage table is not provisioned on this database.",
+                ) from exc
+            except Exception as exc:
+                cur.execute("ROLLBACK TO SAVEPOINT p8_holds_sp;")
+                raise HTTPException(
+                    status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                    detail="Unable to load active retention hold count.",
+                ) from exc
 
     return RetentionPoliciesListResponse(
         policies=_DEFAULT_POLICIES,
@@ -98,11 +165,8 @@ def simulate_retention_run(
     retention_days = policy.retention_days if policy else 1095
 
     with open_rls_transaction(user_id, settings=settings) as conn:
+        _authorize_retention(conn, user_id)
         with conn.cursor() as cur:
-            total_items = 0
-            eligible_items = 0
-            held_items = 0
-
             try:
                 cur.execute("SAVEPOINT p8_sim_sp;")
                 cur.execute(
@@ -139,6 +203,12 @@ def simulate_retention_run(
                 )
                 held_items = int((cur.fetchone() or (0,))[0])
                 cur.execute("RELEASE SAVEPOINT p8_sim_sp;")
+            except errors.InsufficientPrivilege as exc:
+                cur.execute("ROLLBACK TO SAVEPOINT p8_sim_sp;")
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail=_RETENTION_AUTH_DETAIL,
+                ) from exc
             except Exception as exc:
                 cur.execute("ROLLBACK TO SAVEPOINT p8_sim_sp;")
                 raise HTTPException(
@@ -161,7 +231,11 @@ def execute_retention_policy(
     payload: RetentionExecutionRequest,
     settings: Settings,
 ) -> RetentionExecutionResponse:
-    """Execute archival/purging for an expired category with legal hold enforcement."""
+    """Soft-delete expired complaint attachment rows only while enforcing active legal holds.
+
+    Never touches `app.grievance_lifecycle_evidence`, `app.grievance_resolution_attempts`,
+    or `app.grievance_disputes`, and never deletes Supabase Storage binaries.
+    """
     if payload.data_category != "EVIDENCE_ATTACHMENTS":
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
@@ -177,6 +251,7 @@ def execute_retention_policy(
     storage_mode = "persisted"
 
     with open_rls_transaction(user_id, settings=settings) as conn:
+        _authorize_retention(conn, user_id)
         with conn.cursor() as cur:
             try:
                 cur.execute("SAVEPOINT p8_exec_sp;")
@@ -186,6 +261,8 @@ def execute_retention_policy(
                 days = policy.retention_days if policy else 1095
                 cutoff = datetime.now(UTC) - timedelta(days=days)
 
+                # Recheck active holds live inside the write transaction; never touch
+                # lifecycle resolution/dispute evidence or binary storage objects.
                 cur.execute(
                     """
                     UPDATE app.grievance_attachments a
@@ -204,7 +281,7 @@ def execute_retention_policy(
                 cur.execute(
                     """
                     SELECT COUNT(*) FROM app.grievance_attachments a
-                    WHERE a.created_at < %s
+                    WHERE a.deleted_at IS NULL AND a.created_at < %s
                       AND EXISTS (
                           SELECT 1 FROM app.retention_holds h
                           WHERE (h.attachment_id = a.id OR h.grievance_id = a.grievance_id)
@@ -232,11 +309,33 @@ def execute_retention_policy(
                     ),
                 )
                 cur.execute("RELEASE SAVEPOINT p8_exec_sp;")
-            except Exception:
+            except errors.InsufficientPrivilege as exc:
+                cur.execute("ROLLBACK TO SAVEPOINT p8_exec_sp;")
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail=_RETENTION_AUTH_DETAIL,
+                ) from exc
+            except errors.UndefinedTable, errors.UndefinedColumn:
                 cur.execute("ROLLBACK TO SAVEPOINT p8_exec_sp;")
                 archived_count = 0
                 held_count = 0
                 storage_mode = "migration_pending"
+            except (
+                errors.RaiseException,
+                errors.CheckViolation,
+                errors.ForeignKeyViolation,
+            ) as exc:
+                cur.execute("ROLLBACK TO SAVEPOINT p8_exec_sp;")
+                raise HTTPException(
+                    status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                    detail=str(exc).split("\n")[0],
+                ) from exc
+            except Exception as exc:
+                cur.execute("ROLLBACK TO SAVEPOINT p8_exec_sp;")
+                raise HTTPException(
+                    status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                    detail="Retention execution failed and rolled back cleanly.",
+                ) from exc
 
     return RetentionExecutionResponse(
         execution_id=exec_id,
@@ -257,6 +356,7 @@ def toggle_legal_hold(
     storage_mode = "persisted"
 
     with open_rls_transaction(user_id, settings=settings) as conn:
+        _authorize_retention(conn, user_id)
         with conn.cursor() as cur:
             try:
                 cur.execute("SAVEPOINT p8_hold_sp;")
@@ -276,6 +376,7 @@ def toggle_legal_hold(
                             user_id,
                         ),
                     )
+                    _sync_lifecycle_hold_flag(cur, payload.grievance_id, force_active=True)
                 else:
                     cur.execute(
                         """
@@ -300,13 +401,41 @@ def toggle_legal_hold(
                             status_code=status.HTTP_404_NOT_FOUND,
                             detail="No active legal hold found to release for that record.",
                         )
+                    _sync_lifecycle_hold_flag(cur, payload.grievance_id, force_active=None)
                 cur.execute("RELEASE SAVEPOINT p8_hold_sp;")
             except HTTPException:
                 cur.execute("ROLLBACK TO SAVEPOINT p8_hold_sp;")
                 raise
-            except Exception:
+            except errors.InsufficientPrivilege as exc:
                 cur.execute("ROLLBACK TO SAVEPOINT p8_hold_sp;")
-                storage_mode = "migration_pending"
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail=_RETENTION_AUTH_DETAIL,
+                ) from exc
+            except errors.ForeignKeyViolation as exc:
+                cur.execute("ROLLBACK TO SAVEPOINT p8_hold_sp;")
+                raise HTTPException(
+                    status_code=status.HTTP_404_NOT_FOUND,
+                    detail="Target grievance or attachment does not exist.",
+                ) from exc
+            except (errors.RaiseException, errors.CheckViolation) as exc:
+                cur.execute("ROLLBACK TO SAVEPOINT p8_hold_sp;")
+                raise HTTPException(
+                    status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                    detail=str(exc).split("\n")[0],
+                ) from exc
+            except (errors.UndefinedTable, errors.UndefinedColumn) as exc:
+                cur.execute("ROLLBACK TO SAVEPOINT p8_hold_sp;")
+                raise HTTPException(
+                    status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                    detail="Retention holds storage table is not provisioned on this database.",
+                ) from exc
+            except Exception as exc:
+                cur.execute("ROLLBACK TO SAVEPOINT p8_hold_sp;")
+                raise HTTPException(
+                    status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                    detail="Unable to update legal hold state.",
+                ) from exc
 
     return LegalHoldResponse(
         hold_id=hold_id,
@@ -314,4 +443,113 @@ def toggle_legal_hold(
         attachment_id=payload.attachment_id,
         is_active=payload.is_active,
         storage_mode=storage_mode,  # type: ignore[arg-type]
+    )
+
+
+def list_legal_holds(
+    user_id: uuid.UUID,
+    settings: Settings,
+    *,
+    include_released: bool = False,
+    limit: int = 100,
+) -> LegalHoldListResponse:
+    """List real persisted holds from app.retention_holds without synthesizing entries."""
+    with open_rls_transaction(user_id, settings=settings) as conn:
+        _authorize_retention(conn, user_id)
+        with conn.cursor() as cur:
+            try:
+                cur.execute("SAVEPOINT p8_list_holds_sp;")
+                where_clause = "" if include_released else "WHERE h.is_active = true"
+                cur.execute(
+                    f"""
+                    SELECT
+                        h.id,
+                        h.grievance_id,
+                        g.tracking_ref,
+                        h.attachment_id,
+                        h.hold_reason,
+                        h.placed_by_user_id,
+                        h.is_active,
+                        h.created_at,
+                        h.released_at
+                    FROM app.retention_holds h
+                    LEFT JOIN app.grievances g ON g.id = h.grievance_id
+                    {where_clause}
+                    ORDER BY h.is_active DESC, h.created_at DESC
+                    LIMIT %s
+                    """,
+                    (limit,),
+                )
+                rows = cur.fetchall()
+                cur.execute("RELEASE SAVEPOINT p8_list_holds_sp;")
+            except errors.InsufficientPrivilege as exc:
+                cur.execute("ROLLBACK TO SAVEPOINT p8_list_holds_sp;")
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail=_RETENTION_AUTH_DETAIL,
+                ) from exc
+            except (errors.UndefinedTable, errors.UndefinedColumn) as exc:
+                cur.execute("ROLLBACK TO SAVEPOINT p8_list_holds_sp;")
+                raise HTTPException(
+                    status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                    detail="Retention holds storage table is not provisioned on this database.",
+                ) from exc
+            except Exception as exc:
+                cur.execute("ROLLBACK TO SAVEPOINT p8_list_holds_sp;")
+                raise HTTPException(
+                    status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                    detail="Unable to retrieve persisted legal holds.",
+                ) from exc
+
+    items = [
+        LegalHoldRecord(
+            id=r[0],
+            grievance_id=r[1],
+            tracking_ref=str(r[2]) if r[2] is not None else None,
+            attachment_id=r[3],
+            hold_reason=str(r[4]),
+            placed_by_user_id=r[5],
+            is_active=bool(r[6]),
+            created_at=r[7],
+            released_at=r[8],
+        )
+        for r in rows
+    ]
+    return LegalHoldListResponse(items=items, total=len(items))
+
+
+def run_staged_evidence_cleanup(
+    user_id: uuid.UUID,
+    settings: Settings,
+) -> StagedCleanupExecutionResponse:
+    """Authorize governance admin/supervisor and clean expired STAGED lifecycle uploads."""
+    from app.services.lifecycle_evidence_service import cleanup_expired_staged_lifecycle_evidence
+
+    with open_rls_transaction(user_id, settings=settings) as conn:
+        _authorize_retention(conn, user_id)
+        result = cleanup_expired_staged_lifecycle_evidence(settings=settings)
+        record_audit_event(
+            conn,
+            AuditEventInput(
+                grievance_id=None,
+                actor_user_id=user_id,
+                actor_kind="system",
+                action="retention.cleanup_staged_lifecycle_evidence",
+                target_table="app.grievance_lifecycle_evidence",
+                target_id="staged-cleanup",
+                policy_version="RETENTION_P8_V2",
+                outcome="SUCCEEDED",
+                safe_metadata={
+                    "cleaned_count": result.cleaned_count,
+                    "skipped_hold_count": result.skipped_hold_count,
+                    "storage_errors": result.storage_errors,
+                },
+            ),
+            allow_unprovisioned_fallback=True,
+        )
+
+    return StagedCleanupExecutionResponse(
+        cleaned_count=result.cleaned_count,
+        skipped_hold_count=result.skipped_hold_count,
+        storage_errors=result.storage_errors,
     )

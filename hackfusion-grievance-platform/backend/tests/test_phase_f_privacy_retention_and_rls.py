@@ -13,6 +13,7 @@ from unittest.mock import patch
 
 import pytest
 from fastapi import HTTPException
+from psycopg import errors as pg_errors
 
 from app.core.config import Settings
 from app.features.identity_anonymisation.schemas import BatchSafeExportRequest
@@ -40,6 +41,7 @@ def test_legal_hold_release_updates_existing_hold_and_404s_when_missing() -> Non
     class _FakeCursor:
         def __init__(self, rowcount: int) -> None:
             self.rowcount = rowcount
+            self._last_sql = ""
 
         def __enter__(self) -> _FakeCursor:
             return self
@@ -48,7 +50,16 @@ def test_legal_hold_release_updates_existing_hold_and_404s_when_missing() -> Non
             return None
 
         def execute(self, sql: str, params: object = None) -> None:
+            self._last_sql = sql
             executed.append(" ".join(sql.split()))
+
+        def fetchone(self):
+            if "FROM app.platform_admins" in self._last_sql:
+                return (True,)
+            return None
+
+        def fetchall(self):
+            return []
 
     class _FakeConn:
         def __init__(self, rowcount: int) -> None:
@@ -99,6 +110,7 @@ def test_retention_execution_rejects_unsupported_category_and_zeros_on_rollback(
     class _FakeCursor:
         def __init__(self) -> None:
             self.rowcount = 7
+            self._last_sql = ""
 
         def __enter__(self) -> _FakeCursor:
             return self
@@ -107,11 +119,17 @@ def test_retention_execution_rejects_unsupported_category_and_zeros_on_rollback(
             return None
 
         def execute(self, sql: str, params: object = None) -> None:
+            self._last_sql = sql
             if "INSERT INTO app.retention_execution_logs" in sql:
-                raise RuntimeError("simulated missing table")
+                raise pg_errors.UndefinedTable("simulated missing table")
 
-        def fetchone(self) -> tuple[int]:
+        def fetchone(self) -> tuple[object, ...]:
+            if "FROM app.platform_admins" in self._last_sql:
+                return (True,)
             return (3,)
+
+        def fetchall(self):
+            return []
 
     class _FakeConn:
         def cursor(self) -> _FakeCursor:
@@ -163,6 +181,9 @@ def test_public_projection_scrubs_free_text_pii_and_reports_honest_audit_mode() 
     now = datetime.now(UTC)
 
     class _FakeCursor:
+        def __init__(self) -> None:
+            self._last_sql = ""
+
         def __enter__(self) -> _FakeCursor:
             return self
 
@@ -170,8 +191,9 @@ def test_public_projection_scrubs_free_text_pii_and_reports_honest_audit_mode() 
             return None
 
         def execute(self, sql: str, params: object = None) -> None:
+            self._last_sql = sql
             if "INSERT INTO app.data_disclosure_audit_logs" in sql:
-                raise RuntimeError("missing table")
+                raise pg_errors.UndefinedTable("missing table")
 
         def fetchone(self) -> tuple[object, ...]:
             return (
@@ -188,6 +210,9 @@ def test_public_projection_scrubs_free_text_pii_and_reports_honest_audit_mode() 
                 now,
                 now,
             )
+
+        def fetchall(self):
+            return [("supervisor", None, None)]
 
     class _FakeConn:
         def cursor(self) -> _FakeCursor:

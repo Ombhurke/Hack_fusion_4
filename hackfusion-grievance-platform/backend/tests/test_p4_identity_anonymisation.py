@@ -71,6 +71,9 @@ def test_p4_normal_grievance_anonymised_safely() -> None:
         def fetchone(self) -> tuple[object, ...] | None:
             return mock_row
 
+        def fetchall(self) -> list[tuple[object, ...]]:
+            return [("supervisor", None, None)]
+
     class _FakeConn:
         def cursor(self) -> _FakeCursor:
             return _FakeCursor()
@@ -126,6 +129,9 @@ def test_p4_sensitive_grievance_obfuscates_title_and_identity() -> None:
         def fetchone(self) -> tuple[object, ...] | None:
             return mock_row
 
+        def fetchall(self) -> list[tuple[object, ...]]:
+            return [("supervisor", None, None)]
+
     class _FakeConn:
         def cursor(self) -> _FakeCursor:
             return _FakeCursor()
@@ -160,6 +166,9 @@ def test_p4_not_found_returns_404() -> None:
 
         def fetchone(self) -> tuple[object, ...] | None:
             return None
+
+        def fetchall(self) -> list[tuple[object, ...]]:
+            return [("supervisor", None, None)]
 
     class _FakeConn:
         def cursor(self) -> _FakeCursor:

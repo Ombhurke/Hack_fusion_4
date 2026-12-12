@@ -736,6 +736,9 @@ def test_o09_retention_simulation_rejects_unsupported_category_and_db_errors() -
     assert exc_422.value.status_code == 422
 
     class _BrokenRetentionCur:
+        def __init__(self):
+            self._last_sql = ""
+
         def __enter__(self):
             return self
 
@@ -743,9 +746,18 @@ def test_o09_retention_simulation_rejects_unsupported_category_and_db_errors() -
             return False
 
         def execute(self, sql: str, *_args, **_kwargs):
+            self._last_sql = sql
             if "FROM app.grievance_attachments" in sql:
                 raise psycopg.errors.UndefinedTable("missing legal hold table")
             return self
+
+        def fetchone(self):
+            if "FROM app.platform_admins" in self._last_sql:
+                return (True,)
+            return None
+
+        def fetchall(self):
+            return []
 
     class _BrokenRetentionConn:
         def cursor(self):

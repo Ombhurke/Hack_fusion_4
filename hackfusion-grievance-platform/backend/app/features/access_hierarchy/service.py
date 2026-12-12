@@ -21,6 +21,7 @@ from app.features.access_hierarchy.schemas import (
 )
 from app.features.audit.schemas import AuditEventInput
 from app.features.audit.service import record_audit_event
+from app.features.governance_auth import is_active_platform_admin
 
 _CANONICAL_PERMISSIONS: dict[UserTier, list[tuple[str, str, str]]] = {
     "citizen": [
@@ -150,18 +151,7 @@ def evaluate_access(
 
 def _is_provisioning_admin(conn: Connection[Any], user_id: uuid.UUID) -> bool:
     """Authorize either active platform_admins or active staff_assignments admin role."""
-    with conn.cursor() as cur:
-        cur.execute(
-            """
-            SELECT EXISTS (
-                SELECT 1 FROM app.platform_admins
-                WHERE user_id = %s AND is_active = true
-            )
-            """,
-            (user_id,),
-        )
-        pa_row = cur.fetchone()
-    if pa_row is not None and isinstance(pa_row[0], bool) and pa_row[0]:
+    if is_active_platform_admin(conn, user_id):
         return True
     return resolve_actor_tier(conn, user_id) == "admin"
 
@@ -172,6 +162,13 @@ def provision_staff_role(
     settings: Settings,
 ) -> StaffProvisioningResponse:
     """Assign, modify, or scoped-revoke staff roles via canonical SECURITY DEFINER RPC."""
+    if payload.target_user_id == admin_id:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=(
+                "Administrators cannot modify their own staff assignments or escalate privileges."
+            ),
+        )
     if payload.department_id is None:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
@@ -208,26 +205,38 @@ def provision_staff_role(
                 )
                 row = cur.fetchone()
                 assignment_id = row[0] if row and row[0] is not None else None
+            except errors.InsufficientPrivilege as exc:
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail=str(exc).split("\n")[0]
+                    or "Insufficient privileges for requested provisioning operation.",
+                ) from exc
+            except errors.NoDataFound as exc:
+                raise HTTPException(
+                    status_code=status.HTTP_404_NOT_FOUND,
+                    detail=str(exc).split("\n")[0]
+                    or "No matching active staff assignment found for this scope.",
+                ) from exc
             except errors.UniqueViolation as exc:
                 raise HTTPException(
                     status_code=status.HTTP_409_CONFLICT,
                     detail="Target user already holds an active assignment for this scope.",
                 ) from exc
-            except errors.RaiseException as exc:
+            except (
+                errors.RaiseException,
+                errors.CheckViolation,
+                errors.ForeignKeyViolation,
+            ) as exc:
                 raise HTTPException(
                     status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
                     detail=str(exc).split("\n")[0],
                 ) from exc
 
-            if (
-                payload.action == "REVOKE"
-                and assignment_id is None
-                and row is not None
-                and row[0] is None
-            ):
-                # Only reject if RPC explicitly returned NULL for missing assignment (not empty test
-                # mock).
-                pass
+            if payload.action == "REVOKE" and row is not None and assignment_id is None:
+                raise HTTPException(
+                    status_code=status.HTTP_404_NOT_FOUND,
+                    detail="No active staff assignment found for target user in this scope.",
+                )
 
             prov_id = uuid.uuid4()
             try:
@@ -251,9 +260,21 @@ def provision_staff_role(
                 )
                 cur.execute("RELEASE SAVEPOINT p6_prov_sp;")
                 audit_mode = "persisted"
-            except Exception:
+            except errors.UndefinedTable, errors.UndefinedColumn:
                 cur.execute("ROLLBACK TO SAVEPOINT p6_prov_sp;")
                 audit_mode = "migration_pending"
+            except errors.InsufficientPrivilege as exc:
+                cur.execute("ROLLBACK TO SAVEPOINT p6_prov_sp;")
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="Administrator lacks RLS permission to record staff provisioning audit.",
+                ) from exc
+            except Exception as exc:
+                cur.execute("ROLLBACK TO SAVEPOINT p6_prov_sp;")
+                raise HTTPException(
+                    status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                    detail="Unable to persist immutable staff provisioning audit record.",
+                ) from exc
 
         record_audit_event(
             conn,

@@ -86,3 +86,32 @@ class LegalHoldResponse(BaseModel):
     attachment_id: uuid.UUID | None
     is_active: bool
     storage_mode: Literal["persisted", "migration_pending"]
+
+
+class LegalHoldRecord(BaseModel):
+    """Persisted retention legal-hold record returned by governance listing."""
+
+    id: uuid.UUID
+    grievance_id: uuid.UUID
+    tracking_ref: str | None = None
+    attachment_id: uuid.UUID | None = None
+    hold_reason: str
+    placed_by_user_id: uuid.UUID
+    is_active: bool
+    created_at: datetime
+    released_at: datetime | None = None
+
+
+class LegalHoldListResponse(BaseModel):
+    """List of legal holds persisted in app.retention_holds."""
+
+    items: list[LegalHoldRecord]
+    total: int
+
+
+class StagedCleanupExecutionResponse(BaseModel):
+    """Result of an authorized staged lifecycle evidence cleanup sweep."""
+
+    cleaned_count: int
+    skipped_hold_count: int
+    storage_errors: int

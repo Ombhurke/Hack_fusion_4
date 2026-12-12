@@ -49,6 +49,7 @@ def test_i3_enqueue_notification_returns_persisted_and_handles_conflict() -> Non
     class _FakeCursor:
         def __init__(self) -> None:
             self._one: tuple[object, ...] | None = None
+            self._rows: list[tuple[object, ...]] = []
 
         def __enter__(self) -> _FakeCursor:
             return self
@@ -58,7 +59,11 @@ def test_i3_enqueue_notification_returns_persisted_and_handles_conflict() -> Non
 
         def execute(self, sql: str, params: object = None) -> None:
             p = params if isinstance(params, tuple) else ()
-            if "FROM app.notification_suppressions" in sql:
+            if "FROM app.platform_admins" in sql:
+                self._one = (True,)
+            elif "FROM app.staff_assignments" in sql:
+                self._rows = [("admin", None, None)]
+            elif "FROM app.notification_suppressions" in sql:
                 self._one = None
             elif "INSERT INTO app.notification_outbox" in sql:
                 if rows:
@@ -87,6 +92,9 @@ def test_i3_enqueue_notification_returns_persisted_and_handles_conflict() -> Non
 
         def fetchone(self) -> tuple[object, ...] | None:
             return self._one
+
+        def fetchall(self) -> list[tuple[object, ...]]:
+            return self._rows
 
     class _FakeConn:
         def cursor(self) -> _FakeCursor:
@@ -174,6 +182,7 @@ def test_i3_suppressed_email_enqueues_as_suppressed() -> None:
     class _FakeCursor:
         def __init__(self) -> None:
             self._one: tuple[object, ...] | None = None
+            self._rows: list[tuple[object, ...]] = []
 
         def __enter__(self) -> _FakeCursor:
             return self
@@ -183,7 +192,11 @@ def test_i3_suppressed_email_enqueues_as_suppressed() -> None:
 
         def execute(self, sql: str, params: object = None) -> None:
             p = params if isinstance(params, tuple) else ()
-            if "FROM app.notification_suppressions" in sql:
+            if "FROM app.platform_admins" in sql:
+                self._one = (True,)
+            elif "FROM app.staff_assignments" in sql:
+                self._rows = [("admin", None, None)]
+            elif "FROM app.notification_suppressions" in sql:
                 self._one = (1,)
             elif "INSERT INTO app.notification_outbox" in sql:
                 self._one = (
@@ -203,6 +216,9 @@ def test_i3_suppressed_email_enqueues_as_suppressed() -> None:
 
         def fetchone(self) -> tuple[object, ...] | None:
             return self._one
+
+        def fetchall(self) -> list[tuple[object, ...]]:
+            return self._rows
 
     class _FakeConn:
         def cursor(self) -> _FakeCursor:
@@ -304,6 +320,9 @@ def test_i3_add_suppression_entry() -> None:
     client = _make_client(user_id)
 
     class _FakeCursor:
+        def __init__(self) -> None:
+            self._last_sql = ""
+
         def __enter__(self) -> _FakeCursor:
             return self
 
@@ -311,7 +330,15 @@ def test_i3_add_suppression_entry() -> None:
             return None
 
         def execute(self, sql: str, params: object = None) -> None:
+            self._last_sql = sql
+
+        def fetchone(self) -> tuple[object, ...] | None:
+            if "FROM app.platform_admins" in self._last_sql:
+                return (True,)
             return None
+
+        def fetchall(self) -> list[tuple[object, ...]]:
+            return []
 
     class _FakeConn:
         def cursor(self) -> _FakeCursor:

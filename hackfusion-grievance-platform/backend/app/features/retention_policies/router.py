@@ -7,6 +7,7 @@ from fastapi import APIRouter, Depends
 from app.core.auth import AuthenticatedCitizen, get_current_citizen
 from app.core.config import Settings, get_settings
 from app.features.retention_policies.schemas import (
+    LegalHoldListResponse,
     LegalHoldRequest,
     LegalHoldResponse,
     RetentionExecutionRequest,
@@ -14,10 +15,13 @@ from app.features.retention_policies.schemas import (
     RetentionPoliciesListResponse,
     RetentionSimulationRequest,
     RetentionSimulationResponse,
+    StagedCleanupExecutionResponse,
 )
 from app.features.retention_policies.service import (
     execute_retention_policy,
+    list_legal_holds,
     list_retention_policies,
+    run_staged_evidence_cleanup,
     simulate_retention_run,
     toggle_legal_hold,
 )
@@ -72,5 +76,31 @@ def place_hold(
     return toggle_legal_hold(
         user_id=actor.user_id,
         payload=payload,
+        settings=settings,
+    )
+
+
+@router.get("/legal-holds", response_model=LegalHoldListResponse)
+def get_legal_holds(
+    include_released: bool = False,
+    actor: AuthenticatedCitizen = Depends(get_current_citizen),
+    settings: Settings = Depends(get_settings),
+) -> LegalHoldListResponse:
+    """List persisted legal holds for governance inspection."""
+    return list_legal_holds(
+        user_id=actor.user_id,
+        include_released=include_released,
+        settings=settings,
+    )
+
+
+@router.post("/cleanup-staged", response_model=StagedCleanupExecutionResponse)
+def trigger_staged_cleanup(
+    actor: AuthenticatedCitizen = Depends(get_current_citizen),
+    settings: Settings = Depends(get_settings),
+) -> StagedCleanupExecutionResponse:
+    """Safely clean expired abandoned staged lifecycle evidence while enforcing legal holds."""
+    return run_staged_evidence_cleanup(
+        user_id=actor.user_id,
         settings=settings,
     )

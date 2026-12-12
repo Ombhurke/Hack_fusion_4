@@ -9,10 +9,14 @@ from datetime import datetime
 from typing import Any
 
 from fastapi import HTTPException, status
-from psycopg import Connection
+from psycopg import Connection, errors
 
 from app.core.config import Settings
 from app.core.database import open_rls_transaction
+from app.features.governance_auth import (
+    authorize_grievance_staff_scope,
+    get_active_staff_assignments,
+)
 from app.features.identity_anonymisation.schemas import (
     AnonymisedGrievanceProjection,
     BatchSafeExportRequest,
@@ -70,7 +74,7 @@ def log_disclosure_audit(
     redacted_fields: list[str],
     rule: str,
 ) -> str:
-    """Persist disclosure audit event with savepoint rollback fallback."""
+    """Persist disclosure audit event; fail closed on auth/DB errors rather than 200."""
     with conn.cursor() as cur:
         try:
             cur.execute("SAVEPOINT p4_audit_sp;")
@@ -85,9 +89,21 @@ def log_disclosure_audit(
             )
             cur.execute("RELEASE SAVEPOINT p4_audit_sp;")
             return "persisted"
-        except Exception:
+        except errors.UndefinedTable, errors.UndefinedColumn:
             cur.execute("ROLLBACK TO SAVEPOINT p4_audit_sp;")
             return "migration_pending"
+        except errors.InsufficientPrivilege as exc:
+            cur.execute("ROLLBACK TO SAVEPOINT p4_audit_sp;")
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Disclosure audit permission denied for active user scope.",
+            ) from exc
+        except Exception as exc:
+            cur.execute("ROLLBACK TO SAVEPOINT p4_audit_sp;")
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="Unable to record privacy disclosure audit log.",
+            ) from exc
 
 
 def _project_anonymised_grievance_with_audit(
@@ -96,8 +112,17 @@ def _project_anonymised_grievance_with_audit(
     audience: DisclosureAudience,
     settings: Settings,
 ) -> tuple[AnonymisedGrievanceProjection, str]:
-    """Fetch grievance and return privacy-safe projection along with disclosure audit status."""
+    """Fetch grievance for active scoped staff and return privacy-safe projection + audit status."""
     with open_rls_transaction(actor_id, settings=settings) as conn:
+        assignments = get_active_staff_assignments(conn, actor_id)
+        if not assignments:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail=(
+                    "Active departmental staff assignment is required for case privacy inspection."
+                ),
+            )
+
         with conn.cursor() as cur:
             cur.execute(
                 """
@@ -113,7 +138,9 @@ def _project_anonymised_grievance_with_audit(
                     g.is_sensitive,
                     g.identity_hiding,
                     g.created_at,
-                    g.updated_at
+                    g.updated_at,
+                    g.department_id,
+                    g.jurisdiction_id
                 FROM app.grievances g
                 LEFT JOIN app.category_master c ON c.category_id = g.category_id
                 WHERE g.tracking_ref = %s OR g.id::text = %s
@@ -130,7 +157,16 @@ def _project_anonymised_grievance_with_audit(
             )
 
         g_id, ref, raw_title, g_status, priority, cat_name, locality, taluka = row[:8]
-        is_sensitive, identity_hiding, created_at, updated_at = row[8:]
+        is_sensitive, identity_hiding, created_at, updated_at = row[8:12]
+        dept_id = row[12] if len(row) > 12 and isinstance(row[12], uuid.UUID) else None
+        juris_id = row[13] if len(row) > 13 and isinstance(row[13], uuid.UUID) else None
+
+        authorize_grievance_staff_scope(
+            assignments,
+            department_id=dept_id,
+            jurisdiction_id=juris_id,
+            is_sensitive=bool(is_sensitive),
+        )
 
         redacted_fields = [
             "exact_gps_coordinates",
@@ -197,7 +233,15 @@ def batch_safe_export(
     payload: BatchSafeExportRequest,
     settings: Settings,
 ) -> BatchSafeExportResponse:
-    """Project a list of grievance records for public open-data or transparency report."""
+    """Project grievances for authorized staff without leaking unauthorized items."""
+    with open_rls_transaction(actor_id, settings=settings) as conn:
+        assignments = get_active_staff_assignments(conn, actor_id)
+        if not assignments:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Active departmental staff assignment is required for safe batch export.",
+            )
+
     items: list[AnonymisedGrievanceProjection] = []
     audit_mode: str = "persisted"
 
@@ -209,8 +253,10 @@ def batch_safe_export(
             if item_audit != "persisted":
                 audit_mode = "migration_pending"
             items.append(proj)
-        except HTTPException:
-            continue
+        except HTTPException as exc:
+            if exc.status_code == status.HTTP_404_NOT_FOUND:
+                continue
+            raise
 
     return BatchSafeExportResponse(
         items=items,

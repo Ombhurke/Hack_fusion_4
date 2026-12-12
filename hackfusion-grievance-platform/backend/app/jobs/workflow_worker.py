@@ -13,6 +13,7 @@ import os
 import signal
 import socket
 import threading
+import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
@@ -74,6 +75,7 @@ class PostgresWorkflowWorker:
         base_backoff_seconds: float = 5.0,
         poll_interval_seconds: float = 1.0,
         min_job_interval_seconds: float | None = None,
+        staged_cleanup_interval_seconds: float | None = None,
         classification_runner: ClassificationJobRunner | None = None,
         work_item_runner: WorkItemJobRunner | None = None,
     ) -> None:
@@ -90,6 +92,12 @@ class PostgresWorkflowWorker:
             else min_job_interval_seconds
         )
         self._min_job_interval_seconds = max(0.0, float(configured_pacing))
+        self._staged_cleanup_interval_seconds = (
+            max(0.0, float(staged_cleanup_interval_seconds))
+            if staged_cleanup_interval_seconds is not None
+            else None
+        )
+        self._last_staged_cleanup_monotonic: float | None = None
         self._stop_event = threading.Event()
         self._classification_runner = classification_runner
         self._work_item_runner = work_item_runner
@@ -475,8 +483,28 @@ class PostgresWorkflowWorker:
 
         return self._complete_job(job)
 
+    def run_staged_evidence_cleanup(self) -> int:
+        """Clean expired staged lifecycle evidence while preserving holds and finalized rows."""
+        try:
+            from app.services.lifecycle_evidence_service import (
+                cleanup_expired_staged_lifecycle_evidence,
+            )
+
+            summary = cleanup_expired_staged_lifecycle_evidence(settings=self._settings)
+            if summary.cleaned_count or summary.storage_errors:
+                logger.info(
+                    "Staged evidence cleanup sweep: cleaned=%d skipped_hold=%d storage_errors=%d",
+                    summary.cleaned_count,
+                    summary.skipped_hold_count,
+                    summary.storage_errors,
+                )
+            return summary.cleaned_count
+        except Exception as exc:  # pragma: no cover - non-fatal when DB unavailable
+            logger.debug("Skipping staged evidence cleanup sweep: %s", exc)
+            return 0
+
     def run_once(self, *, max_jobs: int = 10) -> int:
-        """Activate due scheduled splits, then drain up to `max_jobs` ready jobs."""
+        """Activate due scheduled splits, sweep due staged uploads, then drain ready jobs."""
         try:
             from app.features.department_ai.operations_repository import (
                 PostgresOperationsRepository,
@@ -485,6 +513,19 @@ class PostgresWorkflowWorker:
             PostgresOperationsRepository(self._settings).activate_due_department_splits()
         except Exception as exc:  # pragma: no cover - non-fatal when split table absent
             logger.debug("Skipping scheduled split activation check: %s", exc)
+
+        now_mono = time.monotonic()
+        if (
+            self._staged_cleanup_interval_seconds is not None
+            and self._staged_cleanup_interval_seconds > 0
+            and (
+                self._last_staged_cleanup_monotonic is None
+                or (now_mono - self._last_staged_cleanup_monotonic)
+                >= self._staged_cleanup_interval_seconds
+            )
+        ):
+            self._last_staged_cleanup_monotonic = now_mono
+            self.run_staged_evidence_cleanup()
 
         processed = 0
         while processed < max_jobs and not self._stop_event.is_set():
@@ -522,6 +563,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--poll-interval", type=float, default=1.0)
     parser.add_argument("--lease-seconds", type=int, default=120)
     parser.add_argument("--max-attempts", type=int, default=5)
+    parser.add_argument("--staged-cleanup-interval", type=float, default=300.0)
     args = parser.parse_args(argv)
 
     logging.basicConfig(
@@ -532,6 +574,7 @@ def main(argv: list[str] | None = None) -> int:
         lease_seconds=args.lease_seconds,
         max_attempts=args.max_attempts,
         poll_interval_seconds=args.poll_interval,
+        staged_cleanup_interval_seconds=args.staged_cleanup_interval,
     )
 
     def _handle_sig(_signum: int, _frame: Any) -> None:

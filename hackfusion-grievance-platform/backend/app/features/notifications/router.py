@@ -11,6 +11,7 @@ from app.features.notifications.schemas import (
     OutboxDispatchResponse,
     OutboxListResponse,
     OutboxNotificationItem,
+    SuppressionListResponse,
     SuppressionRequest,
     SuppressionResponse,
 )
@@ -19,6 +20,7 @@ from app.features.notifications.service import (
     dispatch_outbox_batch,
     enqueue_notification,
     list_outbox_items,
+    list_suppression_entries,
 )
 
 router = APIRouter(prefix="/notifications", tags=["Email Notifications Outbox"])
@@ -60,3 +62,12 @@ def add_suppression(
 ) -> SuppressionResponse:
     """Add recipient address to permanent suppression list."""
     return add_suppression_entry(actor_id=actor.user_id, payload=payload, settings=settings)
+
+
+@router.get("/suppressions", response_model=SuppressionListResponse)
+def get_suppressions(
+    actor: AuthenticatedCitizen = Depends(get_current_citizen),
+    settings: Settings = Depends(get_settings),
+) -> SuppressionListResponse:
+    """List persisted recipient email suppressions."""
+    return list_suppression_entries(actor_id=actor.user_id, settings=settings)

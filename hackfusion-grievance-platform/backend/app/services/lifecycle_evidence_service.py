@@ -1477,7 +1477,7 @@ def cleanup_expired_staged_lifecycle_evidence(
                 UPDATE app.grievance_lifecycle_evidence
                 SET upload_state = 'CLEANED_UP',
                     deleted_at = %s
-                WHERE id = %s AND upload_state = 'STAGED';
+                WHERE id = %s AND upload_state = 'STAGED' AND legal_hold_protected = false;
                 """,
                 (now, ev_id),
             )

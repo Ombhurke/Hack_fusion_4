@@ -71,3 +71,19 @@ class SuppressionResponse(BaseModel):
     reason: str
     is_suppressed: bool
     storage_mode: Literal["persisted", "migration_pending"]
+
+
+class SuppressionRecord(BaseModel):
+    """Persisted suppression list entry."""
+
+    email: str
+    reason: str
+    created_at: datetime
+
+
+class SuppressionListResponse(BaseModel):
+    """List of active suppressed addresses."""
+
+    items: list[SuppressionRecord]
+    total: int
+    storage_mode: Literal["persisted", "migration_pending"]
