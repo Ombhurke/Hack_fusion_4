@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react'
+import { ConfirmDialog } from '../../../components/ui'
 import {
   cancelAiRun,
   deadLetterWorkflowJob,
@@ -27,6 +28,11 @@ export const OperationsControlPanel: React.FC<OperationsControlPanelProps> = ({
   const [banner, setBanner] = useState<string | null>(null)
   const [busyId, setBusyId] = useState<string | null>(null)
   const [reasonInput, setReasonInput] = useState('Operator intervention')
+  const [pendingAction, setPendingAction] = useState<{
+    kind: 'retry_dlq' | 'retry' | 'dead_letter' | 'cancel_run'
+    targetId: string
+    label: string
+  } | null>(null)
 
   const loadDashboard = useCallback(async () => {
     setLoading(true)
@@ -121,6 +127,21 @@ export const OperationsControlPanel: React.FC<OperationsControlPanelProps> = ({
       setError(err instanceof Error ? err.message : 'Failed to cancel active run.')
     } finally {
       setBusyId(null)
+    }
+  }
+
+  const handleConfirmPendingAction = async () => {
+    if (!pendingAction) return
+    const action = pendingAction
+    setPendingAction(null)
+    if (action.kind === 'retry_dlq') {
+      await handleRetryJob(action.targetId, true)
+    } else if (action.kind === 'retry') {
+      await handleRetryJob(action.targetId, false)
+    } else if (action.kind === 'dead_letter') {
+      await handleDeadLetterJob(action.targetId)
+    } else if (action.kind === 'cancel_run') {
+      await handleCancelRun(action.targetId)
     }
   }
 
@@ -378,7 +399,13 @@ export const OperationsControlPanel: React.FC<OperationsControlPanelProps> = ({
                         <button
                           type="button"
                           disabled={busyId === job.id}
-                          onClick={() => void handleRetryJob(job.id, true)}
+                          onClick={() =>
+                            setPendingAction({
+                              kind: 'retry_dlq',
+                              targetId: job.id,
+                              label: job.tracking_ref || job.job_type,
+                            })
+                          }
                           className="rounded border border-[#14213d] bg-[#14213d] px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-[#1e2f56] disabled:opacity-50"
                         >
                           {busyId === job.id ? 'Working…' : 'Force Retry DLQ'}
@@ -388,7 +415,13 @@ export const OperationsControlPanel: React.FC<OperationsControlPanelProps> = ({
                           <button
                             type="button"
                             disabled={busyId === job.id}
-                            onClick={() => void handleRetryJob(job.id, false)}
+                            onClick={() =>
+                              setPendingAction({
+                                kind: 'retry',
+                                targetId: job.id,
+                                label: job.tracking_ref || job.job_type,
+                              })
+                            }
                             className="rounded border border-[#14213d] bg-[#14213d] px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-[#1e2f56] disabled:opacity-50"
                           >
                             Retry Job
@@ -396,7 +429,13 @@ export const OperationsControlPanel: React.FC<OperationsControlPanelProps> = ({
                           <button
                             type="button"
                             disabled={busyId === job.id}
-                            onClick={() => void handleDeadLetterJob(job.id)}
+                            onClick={() =>
+                              setPendingAction({
+                                kind: 'dead_letter',
+                                targetId: job.id,
+                                label: job.tracking_ref || job.job_type,
+                              })
+                            }
                             className="rounded border border-[#8b1e24] bg-white px-2.5 py-1 text-[11px] font-semibold text-[#8b1e24] hover:bg-rose-50 disabled:opacity-50"
                           >
                             Move to DLQ
@@ -460,7 +499,13 @@ export const OperationsControlPanel: React.FC<OperationsControlPanelProps> = ({
                       <button
                         type="button"
                         disabled={busyId === run.run_id}
-                        onClick={() => void handleCancelRun(run.run_id)}
+                        onClick={() =>
+                          setPendingAction({
+                            kind: 'cancel_run',
+                            targetId: run.run_id,
+                            label: run.tracking_ref || run.department_name || run.run_kind,
+                          })
+                        }
                         className="rounded border border-[#8b1e24] bg-white px-2.5 py-1 text-[11px] font-semibold text-[#8b1e24] hover:bg-rose-50 disabled:opacity-50"
                       >
                         {busyId === run.run_id ? 'Cancelling…' : 'Cancel Run'}
@@ -496,6 +541,45 @@ export const OperationsControlPanel: React.FC<OperationsControlPanelProps> = ({
           ) : null}
         </div>
       ) : null}
+
+      <ConfirmDialog
+        open={Boolean(pendingAction)}
+        onClose={() => setPendingAction(null)}
+        onConfirm={() => void handleConfirmPendingAction()}
+        title={
+          pendingAction?.kind === 'retry_dlq'
+            ? `Confirm Force Retry DLQ (${pendingAction.label})`
+            : pendingAction?.kind === 'retry'
+              ? `Confirm Job Retry (${pendingAction.label})`
+              : pendingAction?.kind === 'dead_letter'
+                ? `Confirm Move to Dead Letter (${pendingAction?.label ?? ''})`
+                : `Confirm AI Run Cancellation (${pendingAction?.label ?? ''})`
+        }
+        description={
+          pendingAction?.kind === 'retry_dlq'
+            ? `Resets attempt_count to 0 and re-queues this dead-letter job for immediate worker execution (reason: "${reasonInput.trim() || 'Operator intervention'}"). Side effects from external tools/connectors may re-run if not idempotent.`
+            : pendingAction?.kind === 'retry'
+              ? `Re-queues workflow job for another worker attempt under its remaining retry budget (reason: "${reasonInput.trim() || 'Operator intervention'}").`
+              : pendingAction?.kind === 'dead_letter'
+                ? `Halts automatic worker retries and moves this job into DEAD_LETTER until an operator explicitly force-retries it.`
+                : `Terminates this active AI run immediately, records CANCELLED_BY_OPERATOR in immutable execution audit logs, and cannot be resumed.`
+        }
+        confirmLabel={
+          pendingAction?.kind === 'retry_dlq'
+            ? 'Confirm Force Retry'
+            : pendingAction?.kind === 'retry'
+              ? 'Confirm Retry'
+              : pendingAction?.kind === 'dead_letter'
+                ? 'Confirm Move to DLQ'
+                : 'Confirm Cancel Run'
+        }
+        confirmVariant={
+          pendingAction?.kind === 'dead_letter' || pendingAction?.kind === 'cancel_run'
+            ? 'danger'
+            : 'primary'
+        }
+        loading={Boolean(pendingAction && busyId === pendingAction.targetId)}
+      />
     </section>
   )
 }

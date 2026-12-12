@@ -277,4 +277,37 @@ describe('LokSuno O7 Department Work Queue UI', () => {
       ).toBeInTheDocument()
     })
   })
+
+  it('clears the direct-case loading banner when the queue resolves an existing ?trackingRef= case', async () => {
+    mockSignedInOfficer()
+    window.history.replaceState({}, '', '/officer/grievances?trackingRef=LS-2026-00042')
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = typeof input === 'string' ? input : input.toString()
+      if (url.includes('/staff')) {
+        return new Response(JSON.stringify({ staff: [] }), { status: 200 })
+      }
+      if (url.includes('/api/v1/officer/grievances/LS-2026-00042')) {
+        // Keep direct fetch slightly slower so the queue resolves first
+        await new Promise((resolve) => setTimeout(resolve, 60))
+        return new Response(
+          JSON.stringify(
+            sampleQueueResponse().items[0],
+          ),
+          { status: 200 },
+        )
+      }
+      if (url.includes('/api/v1/officer/grievances')) {
+        return new Response(JSON.stringify(sampleQueueResponse()), { status: 200 })
+      }
+      return new Response(JSON.stringify({ detail: 'Not found' }), { status: 404 })
+    })
+
+    render(<OfficerWorkQueuePage initialTrackingRef="LS-2026-00042" />)
+
+    await waitFor(() => {
+      expect(screen.getByText('Workflow status update')).toBeInTheDocument()
+    })
+    expect(screen.queryByText('Loading requested grievance case')).not.toBeInTheDocument()
+  })
 })

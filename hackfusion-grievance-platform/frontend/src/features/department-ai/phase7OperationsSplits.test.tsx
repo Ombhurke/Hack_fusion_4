@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import * as api from './api'
 import { DepartmentProvisioningAndSplitPanel } from './components/DepartmentProvisioningAndSplitPanel'
@@ -11,6 +11,7 @@ vi.mock('./api', async () => {
     ...actual,
     fetchAdminOperations: vi.fn(),
     retryWorkflowJob: vi.fn(),
+    deadLetterWorkflowJob: vi.fn(),
     cancelAiRun: vi.fn(),
     createAdminDepartment: vi.fn(),
     fetchDepartmentSplitPlans: vi.fn(),
@@ -171,6 +172,9 @@ describe('Phase 7 Operations Controls, Rollback & Department Split UI', () => {
     })
 
     fireEvent.click(screen.getByRole('button', { name: 'Force Retry DLQ' }))
+    const retryDialog = await screen.findByRole('dialog', { name: /Confirm Force Retry DLQ/i })
+    expect(within(retryDialog).getByText(/Resets attempt_count to 0/i)).toBeInTheDocument()
+    fireEvent.click(within(retryDialog).getByRole('button', { name: /Confirm Force Retry/i }))
     await waitFor(() => {
       expect(api.retryWorkflowJob).toHaveBeenCalledWith('job-dlq-1', {
         force: true,
@@ -179,6 +183,9 @@ describe('Phase 7 Operations Controls, Rollback & Department Split UI', () => {
     })
 
     fireEvent.click(screen.getByRole('button', { name: 'Cancel Run' }))
+    const cancelDialog = await screen.findByRole('dialog', { name: /Confirm AI Run Cancellation/i })
+    expect(within(cancelDialog).getByText(/CANCELLED_BY_OPERATOR/i)).toBeInTheDocument()
+    fireEvent.click(within(cancelDialog).getByRole('button', { name: /Confirm Cancel Run/i }))
     await waitFor(() => {
       expect(api.cancelAiRun).toHaveBeenCalledWith('run-wait-1', 'Operator intervention')
     })

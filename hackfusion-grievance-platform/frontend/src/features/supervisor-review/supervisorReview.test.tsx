@@ -317,4 +317,180 @@ describe('O14 SupervisorReviewQueue & SupervisorDisputesPanel', () => {
       expect(screen.getByRole('status')).toBeInTheDocument()
     })
   })
+
+  it('clears prior case context and discards stale in-flight response when switching cases', async () => {
+    mockSupervisorAuth()
+
+    let resolveCaseADetail!: (res: Response) => void
+    const caseADetailPromise = new Promise<Response>((resolve) => {
+      resolveCaseADetail = resolve
+    })
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = typeof input === 'string' ? input : input.toString()
+      const method = (init?.method ?? 'GET').toUpperCase()
+
+      if (url.includes('/api/v1/supervisor/review-queue') && method === 'GET') {
+        return new Response(
+          JSON.stringify({
+            filter_mode: 'pending_review',
+            total: 2,
+            items: [
+              {
+                id: 'g-case-a',
+                tracking_ref: 'LS-2026-CASE-A',
+                title: 'Case Alpha burst main',
+                canonical_status: 'RESOLUTION_PENDING_REVIEW',
+                status_label: 'Resolution Pending Review',
+                priority: 'HIGH',
+                version: 2,
+                department_id: null,
+                department_name: 'Water Supply',
+                taluka_name: 'Nanded',
+                assigned_officer_id: 'off-1',
+                sla_due_at: null,
+                updated_at: '2026-12-10T10:00:00Z',
+              },
+              {
+                id: 'g-case-b',
+                tracking_ref: 'LS-2026-CASE-B',
+                title: 'Case Beta broken valve chamber',
+                canonical_status: 'RESOLUTION_PENDING_REVIEW',
+                status_label: 'Resolution Pending Review',
+                priority: 'MEDIUM',
+                version: 5,
+                department_id: null,
+                department_name: 'Water Supply',
+                taluka_name: 'Nanded',
+                assigned_officer_id: 'off-1',
+                sla_due_at: null,
+                updated_at: '2026-12-10T11:00:00Z',
+              },
+            ],
+          }),
+          { status: 200 },
+        )
+      }
+
+      if (url.endsWith('/officer/grievances/LS-2026-CASE-A') && method === 'GET') {
+        return caseADetailPromise
+      }
+      if (url.endsWith('/officer/grievances/LS-2026-CASE-A/attachments')) {
+        return new Response(JSON.stringify([]), { status: 200 })
+      }
+      if (url.endsWith('/officer/grievances/LS-2026-CASE-A/resolution-context')) {
+        return new Response(
+          JSON.stringify({
+            grievance_id: 'g-case-a',
+            tracking_ref: 'LS-2026-CASE-A',
+            canonical_status: 'RESOLUTION_PENDING_REVIEW',
+            active_attempt: null,
+            attempts: [],
+            dispute_evidence: [],
+            capabilities: {
+              max_resolution_files_per_attempt: 5,
+              max_image_file_size_mb: 10,
+              max_dispute_files: 3,
+              video: { enabled: false, gated_reason: 'Gated', max_file_size_mb: 25, max_duration_seconds: 60 },
+            },
+          }),
+          { status: 200 },
+        )
+      }
+
+      if (url.endsWith('/officer/grievances/LS-2026-CASE-B') && method === 'GET') {
+        return new Response(
+          JSON.stringify({
+            title: 'Case Beta broken valve chamber',
+            description: 'Authoritative Case Beta description.',
+            category_name: 'Water Supply',
+            department_name: 'Water Supply',
+            taluka_name: 'Nanded',
+            version: 5,
+          }),
+          { status: 200 },
+        )
+      }
+      if (url.endsWith('/officer/grievances/LS-2026-CASE-B/attachments')) {
+        return new Response(JSON.stringify([]), { status: 200 })
+      }
+      if (url.endsWith('/officer/grievances/LS-2026-CASE-B/resolution-context')) {
+        return new Response(
+          JSON.stringify({
+            grievance_id: 'g-case-b',
+            tracking_ref: 'LS-2026-CASE-B',
+            canonical_status: 'RESOLUTION_PENDING_REVIEW',
+            active_attempt: null,
+            attempts: [
+              {
+                id: 'att-b-1',
+                attempt_number: 1,
+                resolution_note: 'Case Beta chamber sealed cleanly.',
+                review_outcome: 'SUBMITTED',
+                review_note: null,
+                is_citizen_visible: false,
+                created_at: '2026-12-10T10:30:00Z',
+                finalized_at: '2026-12-10T10:45:00Z',
+                evidence: [],
+              },
+            ],
+            dispute_evidence: [],
+            capabilities: {
+              max_resolution_files_per_attempt: 5,
+              max_image_file_size_mb: 10,
+              max_dispute_files: 3,
+              video: { enabled: false, gated_reason: 'Gated', max_file_size_mb: 25, max_duration_seconds: 60 },
+            },
+          }),
+          { status: 200 },
+        )
+      }
+
+      return new Response(JSON.stringify({ detail: 'Not mocked' }), { status: 404 })
+    })
+
+    render(
+      <LocaleProvider isAuthenticated>
+        <SupervisorReviewQueue />
+      </LocaleProvider>,
+    )
+
+    await waitFor(() => {
+      expect(screen.getByText('LS-2026-CASE-A')).toBeInTheDocument()
+      expect(screen.getByText('LS-2026-CASE-B')).toBeInTheDocument()
+    })
+
+    const reviewButtons = screen.getAllByRole('button', { name: 'Review case' })
+    // Click Case A (in-flight detail stays pending), then switch immediately to Case B
+    fireEvent.click(reviewButtons[0])
+    fireEvent.click(reviewButtons[1])
+
+    await waitFor(() => {
+      expect(screen.getByText('Authoritative Case Beta description.')).toBeInTheDocument()
+      expect(screen.getByText('Case Beta chamber sealed cleanly.')).toBeInTheDocument()
+    })
+
+    // Resolve delayed Case A response after Case B is already loaded
+    resolveCaseADetail(
+      new Response(
+        JSON.stringify({
+          title: 'Stale Case Alpha Title',
+          description: 'Stale Case Alpha description that must NOT overwrite Case Beta.',
+          category_name: 'Water Supply',
+          department_name: 'Water Supply',
+          taluka_name: 'Nanded',
+          version: 2,
+        }),
+        { status: 200 },
+      ),
+    )
+
+    await waitFor(() => {
+      expect(screen.getByText('Authoritative Case Beta description.')).toBeInTheDocument()
+      expect(
+        screen.queryByText('Stale Case Alpha description that must NOT overwrite Case Beta.'),
+      ).not.toBeInTheDocument()
+      expect(screen.getByText('Version v5')).toBeInTheDocument()
+    })
+  })
 })

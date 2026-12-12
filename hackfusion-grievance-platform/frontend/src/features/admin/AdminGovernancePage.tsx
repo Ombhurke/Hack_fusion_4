@@ -8,6 +8,7 @@ import {
   FormField,
   InlineNotice,
   Input,
+  Select,
   StatusBadge,
   type DataTableColumn,
 } from '../../components/ui'
@@ -167,6 +168,7 @@ export const AdminGovernancePage: React.FC<AdminGovernancePageProps> = ({
       await placeLegalHold({
         grievance_id: target.grievance_id,
         attachment_id: target.attachment_id ?? null,
+        hold_id: target.id,
         hold_reason: 'Released by administrator via Governance workspace',
         is_active: false,
       })
@@ -326,8 +328,37 @@ export const AdminGovernancePage: React.FC<AdminGovernancePageProps> = ({
             <section className="rounded-[var(--ls-radius-panel)] border border-[var(--ls-divider)] bg-[var(--ls-surface)] p-5">
               <h2 className="text-sm font-semibold text-[var(--ls-ink)]">Place Legal Hold</h2>
               <p className="mt-0.5 text-xs text-[var(--ls-muted)]">
-                Protects all grievance attachments and lifecycle resolution/dispute evidence from automated soft-deletion or expired staged cleanup.
+                Protects all grievance attachments and lifecycle resolution/dispute evidence from automated soft-deletion or expired staged cleanup. Full grievance browsing remains restricted to active case-handling staff; enter a Grievance UUID directly or quick-fill from an authorized persisted hold record below.
               </p>
+              {(holds?.items?.length ?? 0) > 0 && (
+                <div className="mt-3">
+                  <FormField
+                    label="Quick-fill from existing hold record"
+                    htmlFor="hold-quick-fill"
+                  >
+                    {({ id }) => (
+                      <Select
+                        id={id}
+                        value=""
+                        onChange={(e) => {
+                          const picked = holds?.items.find((item) => item.id === e.target.value)
+                          if (!picked) return
+                          setHoldGrievanceId(picked.grievance_id)
+                          setHoldAttachmentId(picked.attachment_id ?? '')
+                        }}
+                      >
+                        <option value="">Select a previously recorded case…</option>
+                        {holds?.items.map((item) => (
+                          <option key={item.id} value={item.id}>
+                            {(item.tracking_ref ?? item.grievance_id.slice(0, 8))} · {item.grievance_id}
+                            {item.is_active ? ' (Active)' : ' (Released)'}
+                          </option>
+                        ))}
+                      </Select>
+                    )}
+                  </FormField>
+                </div>
+              )}
               <form
                 onSubmit={(e) => void handlePlaceHold(e)}
                 className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-3"

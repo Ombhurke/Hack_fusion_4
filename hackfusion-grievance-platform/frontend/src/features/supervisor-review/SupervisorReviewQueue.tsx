@@ -1,4 +1,4 @@
-import React, { useEffect, useId, useState } from 'react'
+import React, { useEffect, useId, useRef, useState } from 'react'
 import { LifecycleEvidenceGallery } from '../../components/LifecycleEvidenceGallery'
 import { useLocale } from '../../i18n/localeContextState'
 import { LokSunoApiError } from '../../services/loksunoApi'
@@ -46,6 +46,7 @@ export const SupervisorReviewQueue: React.FC = () => {
   const [submitting, setSubmitting] = useState(false)
   const [errorMsg, setErrorMsg] = useState<string | null>(null)
   const [statusMsg, setStatusMsg] = useState<string | null>(null)
+  const caseSelectSeqRef = useRef(0)
 
   useEffect(() => {
     let cancelled = false
@@ -71,9 +72,15 @@ export const SupervisorReviewQueue: React.FC = () => {
     }
   }, [filterMode, t])
 
-  async function loadReviewCaseContext(ref: string) {
+  async function loadReviewCaseContext(ref: string, clearPrevious = true) {
+    const seq = ++caseSelectSeqRef.current
     setContextLoading(true)
     setComplaintPreviewMap({})
+    if (clearPrevious) {
+      setReviewDetail(null)
+      setComplaintAtts([])
+      setResolutionCtx(null)
+    }
     const [detailRes, attsRes, resCtxRes] = await Promise.allSettled([
       featureAuthFetch(`/officer/grievances/${encodeURIComponent(ref)}`).then(async (r) =>
         r.ok ? ((await r.json()) as SupervisorReviewCaseDetail) : null,
@@ -83,6 +90,7 @@ export const SupervisorReviewQueue: React.FC = () => {
       ),
       fetchOfficerResolutionContext(ref),
     ])
+    if (seq !== caseSelectSeqRef.current) return
     setReviewDetail(detailRes.status === 'fulfilled' ? detailRes.value : null)
     setComplaintAtts(attsRes.status === 'fulfilled' && Array.isArray(attsRes.value) ? attsRes.value : [])
     setResolutionCtx(resCtxRes.status === 'fulfilled' ? resCtxRes.value : null)
@@ -141,7 +149,7 @@ export const SupervisorReviewQueue: React.FC = () => {
       const code =
         err && typeof err === 'object' && 'status' in err ? Number((err as { status: unknown }).status) : 0
       if (code === 409 && selectedRef) {
-        await loadReviewCaseContext(selectedRef)
+        await loadReviewCaseContext(selectedRef, false)
         setErrorMsg(
           'Case state changed concurrently (409). Latest grievance details and evidence reloaded — please review and reconfirm decision.',
         )
@@ -236,7 +244,7 @@ export const SupervisorReviewQueue: React.FC = () => {
                     setSelectedRef(item.tracking_ref)
                     setSelectedVersion(item.version)
                     setErrorMsg(null)
-                    void loadReviewCaseContext(item.tracking_ref)
+                    void loadReviewCaseContext(item.tracking_ref, true)
                   }}
                   className="rounded-md bg-[var(--ls-brand-800)] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[var(--ls-brand-700)]"
                 >

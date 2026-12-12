@@ -416,6 +416,64 @@ describe('Phase 5 Administration Workspaces', () => {
     resolveDelayedLookup?.({ items: [], total: 0, limit: 100, offset: 0 })
   })
 
+  it('renders readable mobile People directory cards with full metadata below md breakpoint', async () => {
+    seedAuthorizedAdmin()
+    vi.mocked(adminApi.fetchAdminSummary).mockResolvedValue({
+      total_users: 1,
+      total_officers: 1,
+      active_officers: 1,
+    })
+    vi.mocked(adminApi.fetchAdminOptions).mockResolvedValue({
+      departments: [],
+      jurisdictions: [],
+    })
+    vi.mocked(adminApi.fetchAdminUsers).mockResolvedValue({
+      items: [
+        {
+          user_id: CITIZEN_USER_ID,
+          display_name: 'Asha Deshmukh',
+          email: 'asha@example.com',
+          user_type: 'Officer',
+          status: 'Active',
+          assignment_id: 'assign-42',
+          department_id: DEPT_WATER_ID,
+          department_name: 'Water Supply Department',
+          jurisdiction_id: JUR_NANDED_ID,
+          jurisdiction_name: 'Nanded',
+          created_at: '2026-12-02T00:00:00Z',
+        },
+      ],
+      total: 1,
+      limit: 20,
+      offset: 0,
+    })
+
+    const origMatchMedia = window.matchMedia
+    window.matchMedia = vi.fn().mockImplementation((query: string) => ({
+      matches: query.includes('max-width: 767px'),
+      media: query,
+      onchange: null,
+      addListener: vi.fn(),
+      removeListener: vi.fn(),
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      dispatchEvent: vi.fn(),
+    }))
+
+    try {
+      render(<AdminPeoplePage />)
+      const mobileList = await screen.findByRole('list', {
+        name: /People directory mobile cards/i,
+      })
+      expect(within(mobileList).getByText('Asha Deshmukh')).toBeInTheDocument()
+      expect(within(mobileList).getByText('asha@example.com')).toBeInTheDocument()
+      expect(within(mobileList).getByText(/Dept: Water Supply Department/i)).toBeInTheDocument()
+      expect(within(mobileList).getByText(/Jurisdiction: Nanded/i)).toBeInTheDocument()
+    } finally {
+      window.matchMedia = origMatchMedia
+    }
+  })
+
   it('renders /admin/departments directory and progressive disclosure + dirty guard in AI Employee Studio', async () => {
     seedAuthorizedAdmin()
     seedCatalog()
@@ -440,7 +498,14 @@ describe('Phase 5 Administration Workspaces', () => {
     // Progressive disclosure hides non-selected section until switched
     expect(screen.queryByLabelText(/Department system instructions/i)).not.toBeInTheDocument()
 
-    // Modify a tool permission -> triggers Before/After diff and dirty navigation guard
+    // Modify system instructions > 80 chars and tool permission -> triggers untruncated Before/After diff + dirty guard
+    fireEvent.click(screen.getByRole('button', { name: /^Instructions$/i }))
+    const longInstructionText =
+      'Follow strict statutory SLA escalation triage steps for every water contamination complaint without truncating audit notes.'
+    fireEvent.change(screen.getByLabelText(/Department system instructions/i), {
+      target: { value: longInstructionText },
+    })
+    fireEvent.click(screen.getByRole('button', { name: /Capabilities & tools/i }))
     fireEvent.click(screen.getAllByRole('button', { name: /^Deny$/i })[0])
     expect(screen.getByText(/unsaved AI employee draft changes/i)).toBeInTheDocument()
 
@@ -451,10 +516,11 @@ describe('Phase 5 Administration Workspaces', () => {
     expect(screen.getByText('AUTO_REJECT_FORBIDDEN')).toBeInTheDocument()
     expect(screen.getByText('SENSITIVE_AUTO_CLOSE_FORBIDDEN')).toBeInTheDocument()
 
-    // Switch to Preview & Publish to verify diff preview
+    // Switch to Preview & Publish to verify full untruncated diff preview
     fireEvent.click(screen.getByRole('button', { name: /Preview & Publish/i }))
     expect(await screen.findByText(/Before \/ After Draft Changes/i)).toBeInTheDocument()
     expect(screen.getByText(/changed field\(s\)/i)).toBeInTheDocument()
+    expect(screen.getByText(longInstructionText)).toBeInTheDocument()
 
     // Trying to navigate away while dirty prompts Discard confirmation
     fireEvent.click(screen.getByRole('button', { name: /All departments/i }))
@@ -500,6 +566,21 @@ describe('Phase 5 Administration Workspaces', () => {
       skipped_hold_count: 1,
       storage_errors: 0,
     })
+    vi.mocked(retentionApi.simulateRetentionRun).mockResolvedValue({
+      data_category: 'EVIDENCE_ATTACHMENTS',
+      retention_days: 365,
+      items_evaluated: 12,
+      items_eligible_for_archival: 4,
+      items_protected_by_hold: 2,
+      simulation_timestamp: '2026-12-12T08:00:00Z',
+    })
+    vi.mocked(retentionApi.executeRetentionRun).mockResolvedValue({
+      execution_id: 'exec-ret-1',
+      data_category: 'EVIDENCE_ATTACHMENTS',
+      items_archived: 4,
+      items_held: 2,
+      audit_storage_mode: 'persisted',
+    })
     vi.mocked(retentionApi.fetchLegalHolds).mockResolvedValue({
       items: [
         {
@@ -543,11 +624,24 @@ describe('Phase 5 Administration Workspaces', () => {
     render(<AdminGovernancePage initialView="permissions" />)
     expect(await screen.findByTestId('access-hierarchy-matrix')).toBeInTheDocument()
 
-    // Retention view: verifies honest DB soft-delete disclaimer & staged cleanup execution
+    // Retention view: verifies honest DB soft-delete disclaimer, simulate + confirm execute & staged cleanup
     fireEvent.click(screen.getByRole('radio', { name: /^Data retention$/i }))
     expect(
       await screen.findByText(/does not permanently purge Supabase Storage binaries/i),
     ).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: /Simulate \(Dry-Run\)/i }))
+    expect(await screen.findByText(/Eligible for DB Soft-Delete/i)).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: /Execute Archival/i }))
+    const execDialog = await screen.findByRole('dialog', {
+      name: /Confirm Attachment Soft-Delete Retention/i,
+    })
+    fireEvent.click(within(execDialog).getByRole('button', { name: /Confirm Soft-Delete/i }))
+    await waitFor(() => {
+      expect(retentionApi.executeRetentionRun).toHaveBeenCalledWith({
+        data_category: 'EVIDENCE_ATTACHMENTS',
+      })
+    })
+
     fireEvent.click(screen.getByRole('button', { name: /Run Staged Upload Cleanup/i }))
     const sweepDialog = await screen.findByRole('dialog', {
       name: /Run Expired Staged Evidence Cleanup/i,
@@ -557,15 +651,31 @@ describe('Phase 5 Administration Workspaces', () => {
       expect(retentionApi.triggerStagedEvidenceCleanup).toHaveBeenCalledTimes(1)
     })
 
-    // Legal holds view: persisted list + Release confirmation
+    // Legal holds view: persisted list, placement, + specific hold_id Release confirmation
     fireEvent.click(screen.getByRole('radio', { name: /^Legal holds$/i }))
     expect(await screen.findByText('LS-2026-00012')).toBeInTheDocument()
+    fireEvent.change(screen.getByLabelText(/Grievance UUID/i), {
+      target: { value: '99999999-1234-4123-8123-1234567890ab' },
+    })
+    fireEvent.change(screen.getByLabelText(/Hold Reason/i), {
+      target: { value: 'Vigilance inquiry audit hold' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: /Place Legal Hold/i }))
+    await waitFor(() => {
+      expect(retentionApi.placeLegalHold).toHaveBeenCalledWith(
+        expect.objectContaining({
+          grievance_id: '99999999-1234-4123-8123-1234567890ab',
+          is_active: true,
+        }),
+      )
+    })
+
     fireEvent.click(screen.getByRole('button', { name: /Release hold/i }))
     const releaseDialog = await screen.findByRole('dialog', { name: /Release Legal Hold/i })
     fireEvent.click(within(releaseDialog).getByRole('button', { name: /Confirm Release/i }))
     await waitFor(() => {
       expect(retentionApi.placeLegalHold).toHaveBeenCalledWith(
-        expect.objectContaining({ is_active: false }),
+        expect.objectContaining({ hold_id: 'hold-1', is_active: false }),
       )
     })
 

@@ -369,6 +369,7 @@ export const OfficerWorkQueueContent: React.FC<OfficerWorkQueueContentProps> = (
       const nextRef = resolveOfficerTrackingRef(window.location.pathname, window.location.search)
       setTargetTrackingRef(nextRef)
       if (!nextRef) {
+        setDirectCaseLoading(false)
         setSelectedCase(null)
         setDirectCaseError(null)
       }
@@ -392,6 +393,7 @@ export const OfficerWorkQueueContent: React.FC<OfficerWorkQueueContentProps> = (
         (item) => item.tracking_ref === targetTrackingRef || item.id === targetTrackingRef,
       )
       if (existing) {
+        setDirectCaseLoading(false)
         setDirectCaseError(null)
         setSelectedCase(existing)
         return
@@ -445,6 +447,7 @@ export const OfficerWorkQueueContent: React.FC<OfficerWorkQueueContentProps> = (
   }
 
   const handleCloseCaseWorkspace = () => {
+    setDirectCaseLoading(false)
     setSelectedCase(null)
     setTargetTrackingRef(null)
     setDirectCaseError(null)
@@ -1087,7 +1090,11 @@ export const OfficerWorkQueueContent: React.FC<OfficerWorkQueueContentProps> = (
         helpHref="/help"
       >
         <div className="space-y-4">
-          {directCaseLoading && (
+          {directCaseLoading &&
+            !(
+              selectedCase &&
+              (selectedCase.tracking_ref === targetTrackingRef || selectedCase.id === targetTrackingRef)
+            ) && (
             <InlineNotice
               tone="info"
               title="Loading requested grievance case"

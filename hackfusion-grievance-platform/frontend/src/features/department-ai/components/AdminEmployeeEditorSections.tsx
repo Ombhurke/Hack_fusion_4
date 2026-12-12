@@ -109,12 +109,23 @@ function computeDraftDiffs(
   if (baseInst !== draft.instructions) {
     diffs.push({
       label: 'System instructions',
-      before: baseInst ? `${baseInst.slice(0, 60)}${baseInst.length > 60 ? '…' : ''}` : '(empty)',
-      after: draft.instructions
-        ? `${draft.instructions.slice(0, 60)}${draft.instructions.length > 60 ? '…' : ''}`
-        : '(empty)',
+      before: baseInst || '(empty)',
+      after: draft.instructions || '(empty)',
     })
   }
+  const basePolicy = (snap.escalation_policy ?? persistedEmployee?.escalation_policy ?? {}) as {
+    escalation_role?: string
+    approval_mode?: string
+  }
+  const baseEscalation = String(basePolicy.escalation_role ?? 'supervisor')
+  pushIfChanged('Escalation role', baseEscalation, draft.escalation_policy.escalation_role)
+  const baseApproval = String(basePolicy.approval_mode ?? 'strict_human_approval')
+  pushIfChanged('Approval mode', baseApproval, draft.escalation_policy.approval_mode)
+  const baseLimits = (snap.operational_limits ?? persistedEmployee?.operational_limits ?? {}) as {
+    max_daily_runs?: number
+  }
+  const baseMaxRuns = String(baseLimits.max_daily_runs ?? 100)
+  pushIfChanged('Max daily runs', baseMaxRuns, String(draft.operational_limits.max_daily_runs))
   return diffs
 }
 
@@ -767,10 +778,14 @@ export function AdminEmployeeEditorSections({
             {diffs.length > 0 ? (
               <div className="mt-2.5 divide-y divide-[var(--ls-divider)] rounded-[var(--ls-radius-control)] border border-[var(--ls-divider)] text-xs">
                 {diffs.map((d) => (
-                  <div key={d.label} className="grid grid-cols-1 gap-1 px-3 py-2 sm:grid-cols-3">
-                    <span className="font-medium text-[var(--ls-ink)]">{d.label}</span>
-                    <span className="text-[var(--ls-muted)] line-through">{d.before}</span>
-                    <span className="font-medium text-[var(--ls-brand-800)]">{d.after}</span>
+                  <div key={d.label} className="grid grid-cols-1 gap-2 px-3 py-2.5 sm:grid-cols-12">
+                    <span className="font-medium text-[var(--ls-ink)] sm:col-span-3">{d.label}</span>
+                    <pre className="m-0 whitespace-pre-wrap break-words font-sans text-[var(--ls-muted)] line-through sm:col-span-4">
+                      {d.before}
+                    </pre>
+                    <pre className="m-0 whitespace-pre-wrap break-words font-sans font-medium text-[var(--ls-brand-800)] sm:col-span-5">
+                      {d.after}
+                    </pre>
                   </div>
                 ))}
               </div>

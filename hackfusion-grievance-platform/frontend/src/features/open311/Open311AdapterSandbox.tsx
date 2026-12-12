@@ -86,6 +86,12 @@ export const Open311AdapterSandbox: React.FC = () => {
         <p className="mt-1 text-sm text-[var(--ls-muted)]">
           {t('open311.sandboxSubtitle')}
         </p>
+        <div
+          role="note"
+          className="mt-3 rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-950"
+        >
+          <span className="font-semibold">Live database write warning:</span> Submitting this Open311 form creates a real persisted grievance record and audit trail in the active database — it is not a dry run.
+        </div>
       </div>
 
       {errorMsg && (
@@ -202,7 +208,7 @@ export const Open311AdapterSandbox: React.FC = () => {
           disabled={isSubmitting || !description}
           className="rounded-md bg-[var(--ls-brand-800)] px-4 py-2 text-sm font-medium text-white hover:bg-[var(--ls-brand-800)] disabled:opacity-50"
         >
-          {isSubmitting ? t('open311.submitting') : t('open311.submitButton')}
+          {isSubmitting ? t('open311.submitting') : `${t('open311.submitButton')} (Writes Live Record)`}
         </button>
       </form>
 

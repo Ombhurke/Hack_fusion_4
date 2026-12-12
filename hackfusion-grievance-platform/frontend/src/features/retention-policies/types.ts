@@ -48,6 +48,7 @@ export interface RetentionExecutionResponse {
 export interface LegalHoldRequest {
   grievance_id: string
   attachment_id?: string | null
+  hold_id?: string | null
   hold_reason: string
   is_active?: boolean
 }

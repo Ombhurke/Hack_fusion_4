@@ -106,6 +106,22 @@ export const AdminPeoplePage: React.FC<AdminPeoplePageProps> = ({
   const [offset, setOffset] = useState(0)
 
   const [loading, setLoading] = useState(false)
+  const [isMobileDirectory, setIsMobileDirectory] = useState<boolean>(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return false
+    return window.matchMedia('(max-width: 767px)').matches
+  })
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return
+    const mq = window.matchMedia('(max-width: 767px)')
+    const sync = () => setIsMobileDirectory(mq.matches)
+    sync()
+    if (typeof mq.addEventListener === 'function') {
+      mq.addEventListener('change', sync)
+      return () => mq.removeEventListener('change', sync)
+    }
+    return undefined
+  }, [])
   const [pageError, setPageError] = useState<string | null>(null)
   const [optionsError, setOptionsError] = useState<string | null>(null)
   const [bannerMessage, setBannerMessage] = useState<string | null>(null)
@@ -512,7 +528,7 @@ export const AdminPeoplePage: React.FC<AdminPeoplePageProps> = ({
         )}
 
         {/* Quiet hairline metric summary matching Linear Neutral baseline */}
-        <div className="grid grid-cols-3 divide-x divide-[var(--ls-divider)] rounded-[var(--ls-radius-panel)] border border-[var(--ls-divider)] bg-[var(--ls-surface)]">
+        <div className="grid grid-cols-1 divide-y divide-[var(--ls-divider)] rounded-[var(--ls-radius-panel)] border border-[var(--ls-divider)] bg-[var(--ls-surface)] sm:grid-cols-3 sm:divide-x sm:divide-y-0">
           <div className="px-4 py-3">
             <div className="text-xs font-medium text-[var(--ls-muted)]">Total Users</div>
             <div className="mt-0.5 text-xl font-semibold ls-tabular text-[var(--ls-ink)]">
@@ -629,25 +645,62 @@ export const AdminPeoplePage: React.FC<AdminPeoplePageProps> = ({
           />
 
           <div className="p-0">
-            <DataTable<AdminUserListItem>
-              ariaLabel="People directory"
-              columns={columns}
-              rows={users}
-              getRowKey={(u) => u.user_id}
-              selectedRowKey={selectedMemberKey}
-              onRowActivate={(u) => navigateSpa(`/admin/people/${encodeURIComponent(u.user_id)}`)}
-              loading={loading}
-              loadingState={
+            {isMobileDirectory ? (
+              loading && users.length === 0 ? (
                 <p className="p-6 text-center text-xs text-[var(--ls-muted)]">
                   Loading registered directory…
                 </p>
-              }
-              emptyState={
+              ) : users.length === 0 ? (
                 <p className="p-6 text-center text-xs text-[var(--ls-muted)]">
                   No matching registered accounts. Adjust filters or search query.
                 </p>
-              }
-            />
+              ) : (
+                <ul aria-label="People directory mobile cards" className="divide-y divide-[var(--ls-divider)]">
+                  {users.map((u) => (
+                    <li key={u.user_id}>
+                      <button
+                        type="button"
+                        onClick={() => navigateSpa(`/admin/people/${encodeURIComponent(u.user_id)}`)}
+                        className="flex w-full flex-col gap-1.5 px-4 py-3 text-left transition-colors hover:bg-[var(--ls-hover)]"
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span className="text-sm font-medium text-[var(--ls-ink)]">{u.display_name}</span>
+                          <div className="flex items-center gap-1.5">
+                            <StatusBadge label={u.user_type} tone={getRoleBadgeTone(u.user_type)} />
+                            <StatusBadge label={u.status} tone={getStatusBadgeTone(u.status)} />
+                          </div>
+                        </div>
+                        <div className="break-all text-xs text-[var(--ls-muted)]">{u.email}</div>
+                        <div className="flex flex-wrap gap-x-3 gap-y-1 text-[11px] text-[var(--ls-muted)]">
+                          <span>Dept: {u.department_name || '—'}</span>
+                          <span>Jurisdiction: {u.jurisdiction_name || '—'}</span>
+                        </div>
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              )
+            ) : (
+              <DataTable<AdminUserListItem>
+                ariaLabel="People directory"
+                columns={columns}
+                rows={users}
+                getRowKey={(u) => u.user_id}
+                selectedRowKey={selectedMemberKey}
+                onRowActivate={(u) => navigateSpa(`/admin/people/${encodeURIComponent(u.user_id)}`)}
+                loading={loading}
+                loadingState={
+                  <p className="p-6 text-center text-xs text-[var(--ls-muted)]">
+                    Loading registered directory…
+                  </p>
+                }
+                emptyState={
+                  <p className="p-6 text-center text-xs text-[var(--ls-muted)]">
+                    No matching registered accounts. Adjust filters or search query.
+                  </p>
+                }
+              />
+            )}
           </div>
         </div>
 
