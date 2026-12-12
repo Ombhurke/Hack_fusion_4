@@ -26,6 +26,7 @@ export interface SplitWorkspaceProps {
   listPane: React.ReactNode
   detailPane?: React.ReactNode
   inspectorPane?: React.ReactNode
+  hideListWhenDetailOnNarrow?: boolean
   className?: string
 }
 
@@ -33,6 +34,7 @@ export const SplitWorkspace: React.FC<SplitWorkspaceProps> = ({
   listPane,
   detailPane,
   inspectorPane,
+  hideListWhenDetailOnNarrow = true,
   className = '',
 }) => {
   const hasDetail = Boolean(detailPane)
@@ -46,7 +48,9 @@ export const SplitWorkspace: React.FC<SplitWorkspaceProps> = ({
 
   return (
     <div className={`grid min-w-0 gap-4 ${gridCols} ${className}`}>
-      <section className="min-w-0">{listPane}</section>
+      <section className={hasDetail && hideListWhenDetailOnNarrow ? 'hidden lg:block min-w-0' : 'min-w-0'}>
+        {listPane}
+      </section>
       {hasDetail && <section className="min-w-0">{detailPane}</section>}
       {hasInspector && <aside className="min-w-0">{inspectorPane}</aside>}
     </div>

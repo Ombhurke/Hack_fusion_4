@@ -598,6 +598,7 @@ export function App() {
             {showCitizenCompanion && (
               <Suspense fallback={null}>
                 <CitizenSupportCompanion
+                  hideLauncherButton={pathname.startsWith('/portal/grievances/')}
                   onNavigateRoute={navigateSpa}
                   onStartTour={(tourId, lang) => {
                     void startApprovedTour(tourId, lang, {

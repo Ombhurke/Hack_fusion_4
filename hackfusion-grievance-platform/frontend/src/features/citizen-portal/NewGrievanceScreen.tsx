@@ -788,6 +788,8 @@ export const NewGrievanceScreen: React.FC<NewGrievanceScreenProps> = ({
   const handleContinueStep = (nextStep: 2 | 3 | 4) => {
     const current = (nextStep - 1) as 1 | 2 | 3
     if (!validateStep(current)) return
+    setErrorMessage(null)
+    setInvalidField(null)
     if (
       nextStep === 3 &&
       (incidentDate || incidentDuration || referenceNumber.trim() || desiredOutcome.trim())
@@ -2025,6 +2027,7 @@ export const NewGrievanceScreen: React.FC<NewGrievanceScreenProps> = ({
               </button>
               {activeStep < 4 ? (
                 <button
+                  key="step-continue-btn"
                   type="button"
                   onClick={() => handleContinueStep((activeStep + 1) as 2 | 3 | 4)}
                   className="rounded-lg bg-[#24586D] px-4 py-2 text-sm font-semibold text-white hover:bg-[#1E4B5D]"
@@ -2033,6 +2036,7 @@ export const NewGrievanceScreen: React.FC<NewGrievanceScreenProps> = ({
                 </button>
               ) : (
                 <button
+                  key="step-submit-btn"
                   type="submit"
                   data-support-target="citizen.grievance.submit"
                   disabled={isSubmitting}

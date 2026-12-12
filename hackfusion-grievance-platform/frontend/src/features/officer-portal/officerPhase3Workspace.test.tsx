@@ -160,8 +160,9 @@ describe('Phase 3 Officer & Supervisor Workspace Redesign', () => {
     )
 
     await waitFor(() => {
-      expect(screen.getByText('Valve damage near market')).toBeInTheDocument()
+      expect(screen.getAllByText('Valve damage near market').length).toBeGreaterThan(0)
     })
+    expect(screen.getByRole('list', { name: 'Unified actionable officer inbox cards' })).toBeInTheDocument()
 
     expect(screen.getByText(/Some sources could not load/i)).toBeInTheDocument()
     expect(screen.queryByRole('option', { name: 'Closure & AI Approvals' })).not.toBeInTheDocument()
@@ -244,8 +245,32 @@ describe('Phase 3 Officer & Supervisor Workspace Redesign', () => {
   it('refreshes transitions automatically on 409 optimistic concurrency conflict', async () => {
     mockStaffAuth()
     let getCount = 0
-    vi.spyOn(globalThis, 'fetch').mockImplementation(async (_input, init) => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = typeof input === 'string' ? input : input.toString()
       const method = init?.method ?? 'GET'
+      if (url.includes('/resolution-context')) {
+        return new Response(
+          JSON.stringify({
+            grievance_id: 'case-1',
+            tracking_ref: 'LS-2026-W101',
+            canonical_status: getCount <= 1 ? 'ASSIGNED' : 'IN_PROGRESS',
+            active_attempt: null,
+            attempts: [],
+            capabilities: {
+              max_resolution_files_per_attempt: 5,
+              max_image_file_size_mb: 10,
+              max_dispute_files: 3,
+              video: {
+                enabled: false,
+                gated_reason: 'Video gated in test env.',
+                max_file_size_mb: 25,
+                max_duration_seconds: 60,
+              },
+            },
+          }),
+          { status: 200 },
+        )
+      }
       if (method === 'GET') {
         getCount += 1
         return new Response(
@@ -279,7 +304,8 @@ describe('Phase 3 Officer & Supervisor Workspace Redesign', () => {
     await waitFor(() => {
       expect(screen.getByRole('option', { name: 'Mark Resolved' })).toBeInTheDocument()
     })
-    fireEvent.submit(screen.getByRole('button', { name: /Update Status/i }).closest('form')!)
+    fireEvent.click(screen.getByRole('button', { name: /Review Resolution Submission/i }))
+    fireEvent.click(screen.getByRole('button', { name: /Confirm & Submit Resolution/i }))
 
     await waitFor(() => {
       expect(screen.getByText(/Case state changed concurrently \(409\)/i)).toBeInTheDocument()

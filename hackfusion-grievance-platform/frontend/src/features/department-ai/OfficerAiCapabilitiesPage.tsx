@@ -58,7 +58,14 @@ export function OfficerAiCapabilitiesPage() {
 
   const [threads, setThreads] = useState<DepartmentAiThreadSummary[]>([])
   const [selectedThreadId, setSelectedThreadId] = useState<string>('')
+  const [showRunActivity, setShowRunActivity] = useState(false)
   const [threadDetail, setThreadDetail] = useState<DepartmentAiThreadDetailResponse | null>(null)
+  const hasAttentionRun = Boolean(
+    threadDetail?.runs?.some(
+      (r) => r.status === 'failed' || r.status === 'interrupted' || Boolean(r.resumable),
+    ),
+  )
+  const activityPanelOpen = showRunActivity || hasAttentionRun
   const [threadsLoading, setThreadsLoading] = useState(false)
   const [refreshingDetail, setRefreshingDetail] = useState(false)
   const [sendingMessage, setSendingMessage] = useState(false)
@@ -466,9 +473,9 @@ export function OfficerAiCapabilitiesPage() {
 
               {activeTab === 'assistant' && (
                 <>
-                  <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
+                  <div className="space-y-4">
                     <section
-                      className="rounded-lg border border-[var(--ls-divider)] bg-[var(--ls-surface)] p-4 lg:col-span-7"
+                      className="rounded-lg border border-[var(--ls-divider)] bg-[var(--ls-surface)] p-4"
                       aria-label="Officer AI Employee Conversation"
                     >
                       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--ls-divider)] pb-3">
@@ -498,6 +505,16 @@ export function OfficerAiCapabilitiesPage() {
                               ))}
                             </select>
                           )}
+                          <Button
+                            size="sm"
+                            variant="secondary"
+                            aria-expanded={activityPanelOpen}
+                            onClick={() => setShowRunActivity((prev) => !prev)}
+                          >
+                            {activityPanelOpen
+                              ? 'Hide Activity'
+                              : `Activity & Traces (${threadDetail?.runs.length ?? 0})`}
+                          </Button>
                           <Button
                             size="sm"
                             variant="secondary"
@@ -627,7 +644,7 @@ export function OfficerAiCapabilitiesPage() {
                       </form>
                     </section>
 
-                    <div className="lg:col-span-5">
+                    {activityPanelOpen && (
                       <RunActivityPanel
                         runs={threadDetail?.runs ?? []}
                         executionEvents={threadDetail?.execution_events ?? []}
@@ -640,7 +657,7 @@ export function OfficerAiCapabilitiesPage() {
                           void handleResumeRun(runId)
                         }}
                       />
-                    </div>
+                    )}
                   </div>
 
                   {/* Advanced capabilities tucked cleanly into progressive disclosure */}

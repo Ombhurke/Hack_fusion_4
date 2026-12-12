@@ -229,7 +229,8 @@ describe('LokSuno O8 Officer Workload Distribution Dashboard', () => {
     ).toBeInTheDocument()
     expect(screen.getByText('2 active unassigned')).toBeInTheDocument()
 
-    // Apply SLA state & sort filters
+    // Expand contextual filters & apply SLA state & sort filters
+    fireEvent.click(screen.getByRole('button', { name: /^Filters/i }))
     fireEvent.change(screen.getByLabelText('SLA state'), { target: { value: 'overdue' } })
     fireEvent.change(screen.getByLabelText('Sort order'), { target: { value: 'most_overdue' } })
 

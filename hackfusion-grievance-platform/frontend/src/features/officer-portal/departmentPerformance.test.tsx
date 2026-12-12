@@ -263,7 +263,8 @@ describe('DepartmentPerformanceDashboard (O15)', () => {
       '/officer?department_id=00000000-0000-4000-8000-00000000d002',
     )
 
-    // Filter change triggers new API request
+    // Expand contextual filters and trigger new API request
+    fireEvent.click(screen.getByRole('button', { name: /^Filters/i }))
     fireEvent.change(screen.getByLabelText('Department'), {
       target: { value: '00000000-0000-4000-8000-00000000d001' },
     })

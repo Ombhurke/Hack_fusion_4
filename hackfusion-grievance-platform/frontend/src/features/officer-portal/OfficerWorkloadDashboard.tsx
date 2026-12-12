@@ -52,6 +52,7 @@ export const OfficerWorkloadDashboardContent: React.FC<OfficerWorkloadDashboardP
   const [, setAuthCallbackError] = useState<AuthActionError | null>(null)
 
   const [filters, setFilters] = useState<OfficerWorkloadFilters>(INITIAL_WORKLOAD_FILTERS)
+  const [filtersOpen, setFiltersOpen] = useState<boolean>(false)
   const [data, setData] = useState<OfficerWorkloadResponse | null>(null)
   const [isLoading, setIsLoading] = useState<boolean>(false)
   const [accessDenied, setAccessDenied] = useState<boolean>(false)
@@ -178,16 +179,27 @@ export const OfficerWorkloadDashboardContent: React.FC<OfficerWorkloadDashboardP
                     </p>
                   ) : null}
                 </div>
-                <button
-                  type="button"
-                  onClick={() => setFilters(INITIAL_WORKLOAD_FILTERS)}
-                  className="rounded-md border border-[var(--ls-border)] bg-white px-3 py-1.5 text-xs font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-surface-paper)]"
-                >
-                  {t('officerQueue.resetFilters')}
-                </button>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    aria-expanded={filtersOpen}
+                    onClick={() => setFiltersOpen((prev) => !prev)}
+                    className="rounded-md border border-[var(--ls-border)] bg-white px-3 py-1.5 text-xs font-semibold text-[var(--ls-ink)] hover:bg-[var(--ls-surface-paper)]"
+                  >
+                    {filtersOpen ? 'Hide filters' : 'Filters'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setFilters(INITIAL_WORKLOAD_FILTERS)}
+                    className="rounded-md border border-[var(--ls-border)] bg-white px-3 py-1.5 text-xs font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-surface-paper)]"
+                  >
+                    {t('officerQueue.resetFilters')}
+                  </button>
+                </div>
               </div>
 
-              <div className="mt-4 grid grid-cols-1 gap-3 border-t border-[var(--ls-border)] pt-4 sm:grid-cols-2 lg:grid-cols-4">
+              {filtersOpen ? (
+                <div className="mt-4 grid grid-cols-1 gap-3 border-t border-[var(--ls-border)] pt-4 sm:grid-cols-2 lg:grid-cols-4">
                 <div>
                   <label
                     htmlFor={`${baseId}-dept`}
@@ -374,7 +386,8 @@ export const OfficerWorkloadDashboardContent: React.FC<OfficerWorkloadDashboardP
                     ) : null}
                   </select>
                 </div>
-              </div>
+                </div>
+              ) : null}
             </section>
 
             {loadError ? (

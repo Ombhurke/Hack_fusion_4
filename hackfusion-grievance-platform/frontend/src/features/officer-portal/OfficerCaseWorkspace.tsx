@@ -62,6 +62,7 @@ export const OfficerCaseWorkspace: React.FC<OfficerCaseWorkspaceProps> = ({
   const staffScope = useContext(StaffScopeContext)
   const isSupervisor = Boolean(staffScope?.isSupervisor)
   const [activeTab, setActiveTab] = useState<WorkspaceTab>('operations')
+  const [commChannel, setCommChannel] = useState<'citizen' | 'internal'>('citizen')
   const [staffOptions, setStaffOptions] = useState<OfficerOption[]>([])
   const [caseDetailMeta, setCaseDetailMeta] = useState<OfficerCaseDetailMetadata | null>(null)
 
@@ -425,49 +426,83 @@ export const OfficerCaseWorkspace: React.FC<OfficerCaseWorkspaceProps> = ({
       )}
 
       {activeTab === 'communication' && (
-        <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
-          <section className="rounded-lg border border-[var(--ls-border)] bg-white p-4 shadow-sm space-y-3">
-            <div className="flex items-center justify-between gap-2">
-              <h3 className="text-sm font-semibold text-[var(--ls-ink)]">
-                Private Internal Staff Notes
-              </h3>
-              <StatusBadge label="Staff only" tone="neutral" />
-            </div>
-            <p className="text-[11px] text-[var(--ls-muted)]">
-              Internal coordination notes are never shown to citizens.
-            </p>
-            <InternalOfficerNotesPanel grievanceRefOrId={item.tracking_ref} />
-          </section>
+        <div className="space-y-4">
+          <div
+            role="tablist"
+            aria-label="Communication channel"
+            className="inline-flex flex-wrap gap-1.5 rounded-lg border border-[var(--ls-border)] bg-[var(--ls-surface-paper)] p-1"
+          >
+            <button
+              type="button"
+              role="tab"
+              aria-selected={commChannel === 'citizen'}
+              onClick={() => setCommChannel('citizen')}
+              className={`rounded-md px-3 py-1.5 text-xs font-semibold transition-colors ${
+                commChannel === 'citizen'
+                  ? 'bg-white text-[var(--ls-ink)] shadow-xs'
+                  : 'text-[var(--ls-muted)] hover:text-[var(--ls-ink)]'
+              }`}
+            >
+              Citizen–Department Thread (Public to complainant)
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={commChannel === 'internal'}
+              onClick={() => setCommChannel('internal')}
+              className={`rounded-md px-3 py-1.5 text-xs font-semibold transition-colors ${
+                commChannel === 'internal'
+                  ? 'bg-white text-[var(--ls-ink)] shadow-xs'
+                  : 'text-[var(--ls-muted)] hover:text-[var(--ls-ink)]'
+              }`}
+            >
+              Private Internal Staff Notes (Staff only)
+            </button>
+          </div>
 
-          <section className="rounded-lg border border-[var(--ls-border)] bg-white p-4 shadow-sm space-y-3">
-            <div className="flex items-center justify-between gap-2">
-              <h3 className="text-sm font-semibold text-[var(--ls-ink)]">
-                Citizen–Department Thread
-              </h3>
-              <StatusBadge label="Visible to complainant" tone="info" />
-            </div>
-            <p className="text-[11px] text-[var(--ls-muted)]">
-              Replies sent here are shared directly with the complainant and stored immutably.
-            </p>
-            {replyError && (
-              <div role="alert" className="rounded border border-red-200 bg-red-50 p-2 text-xs text-red-900">
-                {replyError}
+          {commChannel === 'internal' ? (
+            <section className="rounded-lg border border-[var(--ls-border)] bg-white p-4 shadow-sm space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <h3 className="text-sm font-semibold text-[var(--ls-ink)]">
+                  Private Internal Staff Notes
+                </h3>
+                <StatusBadge label="Staff only" tone="neutral" />
               </div>
-            )}
-            <div className="max-h-56 space-y-2 overflow-y-auto rounded border border-slate-100 bg-slate-50 p-3 text-xs">
-              {!messagesPage || !Array.isArray(messagesPage.items) || messagesPage.items.length === 0 ? (
-                <p className="text-[var(--ls-muted)]">No messages recorded on this thread yet.</p>
-              ) : (
-                messagesPage.items.map((msg) => (
-                  <div key={msg.id} className="rounded border border-slate-200 bg-white p-2.5">
-                    <div className="flex justify-between text-[11px] font-semibold text-slate-600">
-                      <span>{msg.sender_label || msg.sender_type}</span>
-                      <span>{formatDateTime(msg.created_at)}</span>
-                    </div>
-                    <p className="mt-1 text-slate-800">{msg.message_body}</p>
-                  </div>
-                ))
+              <p className="text-[11px] text-[var(--ls-muted)]">
+                Internal coordination notes are never shown to citizens.
+              </p>
+              <InternalOfficerNotesPanel grievanceRefOrId={item.tracking_ref} />
+            </section>
+          ) : (
+            <section className="rounded-lg border border-[var(--ls-border)] bg-white p-4 shadow-sm space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <h3 className="text-sm font-semibold text-[var(--ls-ink)]">
+                  Citizen–Department Thread
+                </h3>
+                <StatusBadge label="Visible to complainant" tone="info" />
+              </div>
+              <p className="text-[11px] text-[var(--ls-muted)]">
+                Replies sent here are shared directly with the complainant and stored immutably.
+              </p>
+              {replyError && (
+                <div role="alert" className="rounded border border-red-200 bg-red-50 p-2 text-xs text-red-900">
+                  {replyError}
+                </div>
               )}
+              <div className="max-h-72 space-y-2 overflow-y-auto rounded border border-slate-100 bg-slate-50 p-3 text-xs">
+                {!messagesPage || !Array.isArray(messagesPage.items) || messagesPage.items.length === 0 ? (
+                  <p className="text-[var(--ls-muted)]">No messages recorded on this thread yet.</p>
+                ) : (
+                  messagesPage.items.map((msg) => (
+                    <div key={msg.id} className="rounded border border-slate-200 bg-white p-2.5">
+                      <div className="flex justify-between gap-2 text-[11px] font-semibold text-slate-600">
+                        <span>{msg.sender_label || msg.sender_type}</span>
+                        <span>{formatDateTime(msg.created_at)}</span>
+                      </div>
+                      <p className="mt-1 whitespace-pre-wrap text-slate-800">{msg.message_body}</p>
+                    </div>
+                  ))
+                )}
             </div>
             <form onSubmit={(e) => void handleSendOfficerReply(e)} className="space-y-2">
               <textarea
@@ -484,8 +519,9 @@ export const OfficerCaseWorkspace: React.FC<OfficerCaseWorkspaceProps> = ({
               >
                 {replyBusy ? 'Sending...' : 'Send Reply to Citizen'}
               </button>
-            </form>
-          </section>
+              </form>
+            </section>
+          )}
         </div>
       )}
 
@@ -569,16 +605,55 @@ export const OfficerCaseWorkspace: React.FC<OfficerCaseWorkspaceProps> = ({
           <div className="rounded-lg border border-[var(--ls-border)] bg-slate-50 p-4 space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h3 className="text-sm font-semibold text-[var(--ls-ink)]">
-                Evidence Derivatives &amp; Visual Redaction
+                Stored Attachment Redaction
               </h3>
               <div className="flex flex-wrap items-center gap-2">
-                <input
-                  type="text"
-                  value={attachmentIdInput}
-                  onChange={(e) => setAttachmentIdInput(e.target.value)}
-                  placeholder="Attachment UUID..."
-                  className="rounded border border-slate-300 bg-white px-2.5 py-1 text-xs"
-                />
+                {caseAttachments.length > 0 ? (
+                  <select
+                    aria-label="Select stored attachment for redaction"
+                    value={attachmentIdInput || caseAttachments[0]?.id || ''}
+                    onChange={(e) => setAttachmentIdInput(e.target.value)}
+                    className="max-w-xs rounded border border-slate-300 bg-white px-2.5 py-1 text-xs text-[var(--ls-ink)]"
+                  >
+                    {caseAttachments.map((att) => (
+                      <option key={att.id} value={att.id}>
+                        {att.original_filename} ({att.verified_mime_type})
+                      </option>
+                    ))}
+                  </select>
+                ) : (
+                  <span className="text-xs text-[var(--ls-muted)]">
+                    No stored case attachments available.
+                  </span>
+                )}
+                <button
+                  type="button"
+                  disabled={!(attachmentIdInput.trim() || caseAttachments[0]?.id)}
+                  onClick={() => {
+                    if (!attachmentIdInput.trim() && caseAttachments[0]?.id) {
+                      setAttachmentIdInput(caseAttachments[0].id)
+                    }
+                    setShowRedactor((s) => !s)
+                  }}
+                  className="rounded border border-slate-300 bg-white px-3 py-1 text-xs font-semibold text-slate-800 disabled:opacity-50"
+                >
+                  {showRedactor ? 'Hide Redaction Editor' : 'Open Redaction Editor'}
+                </button>
+              </div>
+            </div>
+
+            {showRedactor && (attachmentIdInput.trim() || caseAttachments[0]?.id) && (
+              <RedactionEditor
+                attachmentId={attachmentIdInput.trim() || caseAttachments[0]?.id || ''}
+                onClose={() => setShowRedactor(false)}
+              />
+            )}
+
+            <details className="rounded border border-[var(--ls-border)] bg-white p-3">
+              <summary className="cursor-pointer text-xs font-medium text-[var(--ls-ink)]">
+                Pre-upload sample derivative check (optional)
+              </summary>
+              <div className="mt-2.5 flex flex-wrap items-center gap-2">
                 <input
                   type="file"
                   accept="image/jpeg,image/png,image/webp"
@@ -594,29 +669,13 @@ export const OfficerCaseWorkspace: React.FC<OfficerCaseWorkspaceProps> = ({
                 >
                   Generate Safe Derivatives
                 </button>
-                <button
-                  type="button"
-                  onClick={() => setShowRedactor((s) => !s)}
-                  className="rounded border border-slate-300 bg-white px-3 py-1 text-xs font-semibold text-slate-800"
-                >
-                  {showRedactor ? 'Hide Redaction Editor' : 'Open Redaction Editor'}
-                </button>
               </div>
-            </div>
-
-            {derivativeRes && <EvidenceDerivativeGallery validationResult={derivativeRes} />}
-
-            {showRedactor && (attachmentIdInput.trim() || caseAttachments[0]?.id) && (
-              <RedactionEditor
-                attachmentId={attachmentIdInput.trim() || caseAttachments[0]?.id || ''}
-                onClose={() => setShowRedactor(false)}
-              />
-            )}
-            {showRedactor && !(attachmentIdInput.trim() || caseAttachments[0]?.id) && (
-              <p className="text-xs text-[var(--ls-muted)]">
-                Select or enter a stored evidence attachment ID to open visual redaction.
-              </p>
-            )}
+              {derivativeRes ? (
+                <div className="mt-3">
+                  <EvidenceDerivativeGallery validationResult={derivativeRes} />
+                </div>
+              ) : null}
+            </details>
           </div>
         </div>
       )}

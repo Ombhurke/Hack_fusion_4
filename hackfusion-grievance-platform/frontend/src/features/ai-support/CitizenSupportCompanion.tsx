@@ -80,6 +80,7 @@ export interface CitizenSupportCompanionProps {
   belowComposerSlot?: React.ReactNode
   heroTitle?: string
   heroSubtitle?: React.ReactNode
+  hideLauncherButton?: boolean
 }
 
 export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = ({
@@ -92,6 +93,7 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
   belowComposerSlot,
   heroTitle = 'How can we help you?',
   heroSubtitle = 'Report a civic issue in your own words.',
+  hideLauncherButton = false,
 }) => {
   const [isOpen, setIsOpen] = useState(false)
   const [locale, setLocale] = useState<SupportedLocale>(initialLocale)
@@ -2582,8 +2584,8 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
                       placeholder="Reply to Sahayak..."
                       className="w-full bg-transparent px-1 py-1 text-sm text-[var(--ls-ink)] placeholder:text-[var(--ls-muted)] focus:outline-none"
                     />
-                    <div className="flex items-center justify-between pt-1">
-                      <div className="flex items-center gap-1.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                      <div className="flex flex-wrap items-center gap-1.5">
                         <button
                           type="button"
                           onClick={() => chatAttachmentInputRef.current?.click()}
@@ -2651,7 +2653,7 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
   return (
     <div
       data-support-companion-root="true"
-      className="fixed bottom-20 right-4 z-40 flex flex-col items-end gap-2 lg:bottom-5 lg:right-5"
+      className="fixed bottom-[4.5rem] right-3 z-40 flex flex-col items-end gap-2 sm:bottom-5 sm:right-5"
     >
       {isOpen && (
         <section
@@ -2843,7 +2845,7 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
                     e.preventDefault()
                     void handleSend()
                   }}
-                  className="flex items-center gap-1.5"
+                  className="flex min-w-0 items-center gap-1.5"
                 >
                   <input
                     ref={chatAttachmentInputRef}
@@ -2860,7 +2862,7 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
                     disabled={loading}
                     aria-label="Attach photos or PDF"
                     title="Attach photos or PDF receipt (up to 5 files, 10 MB each)"
-                    className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-[#e5e5e5] bg-white text-[#14213d] transition hover:border-[#fca311] hover:bg-[#fffbeb] disabled:opacity-45"
+                    className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-[#e5e5e5] bg-white text-[#14213d] transition hover:border-[#fca311] hover:bg-[#fffbeb] disabled:opacity-45"
                   >
                     <svg viewBox="0 0 20 20" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="1.75" aria-hidden="true">
                       <path
@@ -2875,13 +2877,13 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
                     value={input}
                     onChange={(e) => setInput(e.target.value)}
                     placeholder="Ask LokSuno Sahayak..."
-                    className="flex-1 rounded-lg border border-[#e5e5e5] bg-[#f5f5f5] px-3 py-2 text-xs text-[#000000] placeholder:text-[#4b5563] focus:border-[#14213d] focus:bg-white focus:outline-none"
+                    className="min-w-0 flex-1 rounded-lg border border-[#e5e5e5] bg-[#f5f5f5] px-2.5 py-2 text-xs text-[#000000] placeholder:text-[#4b5563] focus:border-[#14213d] focus:bg-white focus:outline-none"
                   />
                   <button
                     type="button"
                     onClick={() => void handleToggleVoice()}
                     aria-label={recording ? 'Stop voice agent' : 'Start hands-free voice agent'}
-                    className={`inline-flex h-8 w-8 items-center justify-center rounded-lg border text-xs font-medium transition ${
+                    className={`inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border text-xs font-medium transition ${
                       recording
                         ? 'border-red-600 bg-red-600 text-white'
                         : 'border-[#e5e5e5] bg-white text-[#14213d] hover:border-[#fca311] hover:bg-[#fffbeb]'
@@ -2901,7 +2903,7 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
                   <button
                     type="submit"
                     disabled={loading || (!input.trim() && pendingAttachments.length === 0)}
-                    className="rounded-lg bg-[#14213d] px-3.5 py-2 text-xs font-semibold text-white transition hover:bg-[#1f325c] disabled:opacity-45"
+                    className="shrink-0 rounded-lg bg-[#14213d] px-3 py-2 text-xs font-semibold text-white transition hover:bg-[#1f325c] disabled:opacity-45"
                   >
                     Send
                   </button>
@@ -2926,8 +2928,8 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
         </section>
       )}
 
-      {/* Floating 3D Bot Launcher */}
-      <MiniBotLauncher isOpen={isOpen} onClick={handleToggleOpen} />
+      {/* Minimal contextual Sahayak trigger (hidden when page provides a dedicated contextual button) */}
+      {!hideLauncherButton && <MiniBotLauncher isOpen={isOpen} onClick={handleToggleOpen} />}
     </div>
   )
 }

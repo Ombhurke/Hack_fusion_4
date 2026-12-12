@@ -122,7 +122,7 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
                 >
                   <div className="min-w-0">
                     <p className="text-sm font-semibold text-[var(--ls-ink)]">{promptLabel}</p>
-                    <p className="mt-0.5 truncate text-xs text-[var(--ls-muted)]">
+                    <p className="mt-0.5 break-words text-xs leading-snug text-[var(--ls-muted)]">
                       <span translate="no" className="notranslate">
                         {item.title}
                       </span>{' '}
@@ -224,7 +224,7 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
                   <div className="min-w-0 flex-1">
                     <p
                       translate="no"
-                      className="notranslate truncate text-sm font-semibold text-[var(--ls-ink)]"
+                      className="notranslate break-words text-sm font-semibold leading-snug text-[var(--ls-ink)]"
                     >
                       {item.title}
                     </p>

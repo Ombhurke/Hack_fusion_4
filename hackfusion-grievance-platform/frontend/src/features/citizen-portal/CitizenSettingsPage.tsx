@@ -58,8 +58,8 @@ const CitizenSettingsContent: React.FC = () => {
       userLabel={sessionInfo.email}
       onSignOut={() => void signOutCitizenSession().finally(() => window.location.assign('/login'))}
     >
-      <div className="space-y-6">
-        <div className="flex flex-wrap items-center justify-between gap-4 border-b border-[var(--ls-divider)] pb-4">
+      <div className="space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--ls-divider)] pb-3">
           <div>
             <h1 className="ls-serif text-2xl font-bold tracking-tight text-[var(--ls-ink)] sm:text-[30px]">
               {t('citizenSettings.title')}
@@ -116,9 +116,9 @@ const CitizenSettingsContent: React.FC = () => {
         </div>
 
         {section === 'all' || section === 'language' ? (
-          <div className="grid grid-cols-1 items-stretch gap-6 lg:grid-cols-2">
-            <section className="space-y-4 rounded-xl border border-[var(--ls-border)] bg-white p-6">
-              <div className="border-b border-[var(--ls-divider)] pb-3">
+          <div className="grid grid-cols-1 items-stretch gap-4 lg:grid-cols-2">
+            <section className="space-y-3 rounded-xl border border-[var(--ls-border)] bg-white p-4 sm:p-5">
+              <div className="border-b border-[var(--ls-divider)] pb-2.5">
                 <h2 className="ls-serif text-lg font-bold text-[var(--ls-ink)]">
                   {t('citizenSettings.preferredLanguage')}
                 </h2>
@@ -126,7 +126,7 @@ const CitizenSettingsContent: React.FC = () => {
                   Choose your preferred display language for the LokSuno portal.
                 </p>
               </div>
-              <div className="flex flex-wrap items-center justify-between gap-4 pt-2">
+              <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
                 <span className="text-sm font-medium text-[var(--ls-ink)]">
                   {t('citizenSettings.preferredLanguage')}
                 </span>
@@ -134,8 +134,8 @@ const CitizenSettingsContent: React.FC = () => {
               </div>
             </section>
 
-            <section className="space-y-4 rounded-xl border border-[var(--ls-border)] bg-white p-6">
-              <div className="border-b border-[var(--ls-divider)] pb-3">
+            <section className="space-y-3 rounded-xl border border-[var(--ls-border)] bg-white p-4 sm:p-5">
+              <div className="border-b border-[var(--ls-divider)] pb-2.5">
                 <h2 className="ls-serif text-lg font-bold text-[var(--ls-ink)]">
                   Accessibility Settings
                 </h2>

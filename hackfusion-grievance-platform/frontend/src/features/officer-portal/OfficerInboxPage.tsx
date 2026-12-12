@@ -628,33 +628,87 @@ const OfficerInboxContent: React.FC<OfficerInboxPageProps> = ({ initialSection =
               />
             )}
 
-            <DataTable
-              ariaLabel="Unified actionable officer inbox"
-              columns={columns}
-              rows={
-                section === 'replies'
+            {/* Mobile stacked card presentation preventing horizontal cutoff on 320px-430px */}
+            {!feedLoading &&
+            (section === 'replies'
+              ? feedItems.filter((item) => item.kind === 'case_reply')
+              : feedItems
+            ).length > 0 ? (
+              <ul
+                aria-label="Unified actionable officer inbox cards"
+                className="space-y-2 md:hidden"
+              >
+                {(section === 'replies'
                   ? feedItems.filter((item) => item.kind === 'case_reply')
                   : feedItems
+                ).map((row) => (
+                  <li key={`m-${row.key}`}>
+                    <button
+                      type="button"
+                      onClick={() => handleRowActivate(row)}
+                      className="w-full space-y-1.5 rounded-[var(--ls-radius-panel)] border border-[var(--ls-divider)] bg-[var(--ls-surface)] p-3 text-left transition-colors hover:bg-[var(--ls-hover)]"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-1.5">
+                        <StatusBadge label={row.kindLabel} tone={row.tone} />
+                        <StatusBadge label={row.statusLabel} tone={row.tone} />
+                      </div>
+                      <p className="text-sm font-medium text-[var(--ls-ink)] break-words">
+                        {row.title}
+                      </p>
+                      <p className="text-xs text-[var(--ls-muted)] break-words">{row.detail}</p>
+                      <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-[11px] text-[var(--ls-muted)]">
+                        <span className="font-mono font-medium text-[var(--ls-ink)]">
+                          {row.reference}
+                        </span>
+                        <span className="tabular-nums">
+                          {row.timestamp ? formatDateTime(row.timestamp) : 'Active'}
+                        </span>
+                      </div>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            ) : null}
+
+            <div
+              className={
+                !feedLoading &&
+                (section === 'replies'
+                  ? feedItems.filter((item) => item.kind === 'case_reply')
+                  : feedItems
+                ).length > 0
+                  ? 'hidden md:block'
+                  : 'block'
               }
-              getRowKey={(r) => r.key}
-              onRowActivate={handleRowActivate}
-              loading={feedLoading}
-              loadingState={
-                <div className="rounded-[var(--ls-radius-panel)] border border-[var(--ls-divider)] bg-[var(--ls-surface)] p-6 text-xs text-[var(--ls-muted)]">
-                  Checking authorized queues, escalations, corrections, and mail…
-                </div>
-              }
-              emptyState={
-                <div className="rounded-[var(--ls-radius-panel)] border border-[var(--ls-divider)] bg-[var(--ls-surface)] p-8 text-center">
-                  <p className="text-sm font-medium text-[var(--ls-ink)]">
-                    No pending items in your inbox
-                  </p>
-                  <p className="mt-1 text-xs text-[var(--ls-muted)]">
-                    Authorized triage items, SLA alerts, citizen corrections, and inbound emails appear here when action is needed.
-                  </p>
-                </div>
-              }
-            />
+            >
+              <DataTable
+                ariaLabel="Unified actionable officer inbox"
+                columns={columns}
+                rows={
+                  section === 'replies'
+                    ? feedItems.filter((item) => item.kind === 'case_reply')
+                    : feedItems
+                }
+                getRowKey={(r) => r.key}
+                onRowActivate={handleRowActivate}
+                loading={feedLoading}
+                loadingState={
+                  <div className="rounded-[var(--ls-radius-panel)] border border-[var(--ls-divider)] bg-[var(--ls-surface)] p-6 text-xs text-[var(--ls-muted)]">
+                    Checking authorized queues, escalations, corrections, and mail…
+                  </div>
+                }
+                emptyState={
+                  <div className="rounded-[var(--ls-radius-panel)] border border-[var(--ls-divider)] bg-[var(--ls-surface)] p-8 text-center">
+                    <p className="text-sm font-medium text-[var(--ls-ink)]">
+                      No pending items in your inbox
+                    </p>
+                    <p className="mt-1 text-xs text-[var(--ls-muted)]">
+                      Authorized triage items, SLA alerts, citizen corrections, and inbound emails appear here when action is needed.
+                    </p>
+                  </div>
+                }
+              />
+            </div>
           </div>
         )}
 

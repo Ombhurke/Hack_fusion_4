@@ -102,6 +102,7 @@ export const DepartmentPerformanceSection: React.FC<DepartmentPerformanceSection
   const [formFilters, setFormFilters] = useState<FilterFormState>(INITIAL_FORM)
   const [selectedMetric, setSelectedMetric] = useState<PerformanceMetricId>('resolution_rate_pct')
   const [sortBy, setSortBy] = useState<PerformanceSortOption>('department_name')
+  const [filtersOpen, setFiltersOpen] = useState<boolean>(false)
 
   const [data, setData] = useState<DepartmentPerformanceResponse | null>(null)
   const [isLoading, setIsLoading] = useState<boolean>(false)
@@ -234,12 +235,52 @@ export const DepartmentPerformanceSection: React.FC<DepartmentPerformanceSection
               </div>
             </section>
 
-            {/* Filter & Metric Controls */}
+            {/* Filter & Metric Controls (collapsed into contextual toggle) */}
             <section
               aria-label={t('officerPerformance.filtersHeading')}
-              className="rounded-lg border border-[var(--ls-border)] bg-white p-6 shadow-xs"
+              className="rounded-lg border border-[var(--ls-border)] bg-white p-4 shadow-xs"
             >
-              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    aria-expanded={filtersOpen}
+                    onClick={() => setFiltersOpen((prev) => !prev)}
+                    className="rounded-md border border-[var(--ls-border)] bg-white px-3 py-1.5 text-xs font-semibold text-[var(--ls-ink)] hover:bg-[var(--ls-surface-paper)]"
+                  >
+                    {filtersOpen ? 'Hide filters' : 'Filters'}
+                    {[
+                      formFilters.department_id,
+                      formFilters.category,
+                      formFilters.jurisdiction_id,
+                      formFilters.date_from,
+                      formFilters.date_to,
+                    ].filter(Boolean).length > 0
+                      ? ` (${
+                          [
+                            formFilters.department_id,
+                            formFilters.category,
+                            formFilters.jurisdiction_id,
+                            formFilters.date_from,
+                            formFilters.date_to,
+                          ].filter(Boolean).length
+                        })`
+                      : ''}
+                  </button>
+                  <span className="text-xs text-[var(--ls-muted)]">
+                    Metric: {t(`officerPerformance.metrics.${selectedMetric}`)}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={resetFilters}
+                  className="rounded-md border border-[var(--ls-border)] bg-white px-3 py-1.5 text-xs font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-surface-paper)]"
+                >
+                  {t('officerQueue.resetFilters')}
+                </button>
+              </div>
+              {filtersOpen ? (
+                <div className="mt-4 grid grid-cols-1 gap-4 border-t border-[var(--ls-border)] pt-4 sm:grid-cols-2 lg:grid-cols-4">
                 <div>
                   <label
                     htmlFor={`${baseId}-dept`}
@@ -403,17 +444,8 @@ export const DepartmentPerformanceSection: React.FC<DepartmentPerformanceSection
                     </option>
                   </select>
                 </div>
-
-                <div className="flex items-end">
-                  <button
-                    type="button"
-                    onClick={resetFilters}
-                    className="w-full rounded-md border border-[var(--ls-border)] bg-white px-3 py-1.5 text-sm font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-surface-paper)]"
-                  >
-                    {t('officerQueue.resetFilters')}
-                  </button>
                 </div>
-              </div>
+              ) : null}
             </section>
 
             {loadError ? (

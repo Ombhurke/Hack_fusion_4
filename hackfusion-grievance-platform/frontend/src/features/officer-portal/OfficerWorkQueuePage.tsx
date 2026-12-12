@@ -632,62 +632,66 @@ export const OfficerWorkQueueContent: React.FC<OfficerWorkQueueContentProps> = (
   const pageTitle =
     scopeTab === 'priority' ? 'Priority & SLA Grievances' : 'Grievances'
 
-  const listPane = (
-    <div ref={listScrollContainerRef} className="space-y-4">
-      <Toolbar
-        leading={
-          <div className="flex flex-wrap items-center gap-2">
-            <ContextualSelector
-              label="Assignment and SLA filter"
-              value={scopeTab}
-              options={scopeOptions}
-              onChange={(next) => handleScopeTabChange(next as QueueScopeOption)}
-            />
-            <ContextualSelector
-              label="Workspace layout"
-              mode="segmented"
-              value={layoutMode}
-              options={[
-                { value: 'list', label: 'List' },
-                { value: 'calendar', label: 'Calendar' },
-              ]}
-              onChange={(next) => setLayoutMode(next as QueueLayoutMode)}
-            />
-          </div>
-        }
-        actions={
-          <div className="flex flex-wrap items-center gap-2">
-            {layoutMode === 'list' && (
-              <>
-                <form
-                  onSubmit={(e) => {
-                    e.preventDefault()
-                    updateFilter('search', searchDraft)
-                  }}
-                  className="flex min-w-0 max-w-full flex-wrap items-center gap-1.5"
-                >
-                  <SearchInput
-                    value={searchDraft}
-                    onChange={setSearchDraft}
-                    ariaLabel={t('officerQueue.searchLabel')}
-                    placeholder={t('officerQueue.searchPlaceholder')}
-                    className="w-40 sm:w-48"
-                  />
-                  <Button type="submit" size="sm" variant="secondary">
-                    {t('officerQueue.applySearch')}
-                  </Button>
-                </form>
+  const isSplitPaneOpen = Boolean(selectedCase)
 
-                <Popover
-                  ariaLabel={t('officerQueue.filtersAriaLabel')}
-                  align="right"
-                  panelClassName="w-80 sm:w-96 p-4 space-y-3"
-                  trigger={(triggerProps) => (
-                    <Button size="sm" variant="secondary" {...triggerProps}>
-                      Filters{activeAdvancedFilterCount > 0 ? ` (${activeAdvancedFilterCount})` : ''}
-                    </Button>
-                  )}
-                >
+  const toolbarLeading = (
+    <div className="flex flex-wrap items-center gap-2">
+      <ContextualSelector
+        label="Assignment and SLA filter"
+        value={scopeTab}
+        options={scopeOptions}
+        onChange={(next) => handleScopeTabChange(next as QueueScopeOption)}
+      />
+      <ContextualSelector
+        label="Workspace layout"
+        mode="segmented"
+        value={layoutMode}
+        options={[
+          { value: 'list', label: 'List' },
+          { value: 'calendar', label: 'Calendar' },
+        ]}
+        onChange={(next) => setLayoutMode(next as QueueLayoutMode)}
+      />
+    </div>
+  )
+
+  const toolbarActions = (
+    <div className={isSplitPaneOpen ? 'flex w-full flex-wrap items-center gap-1.5' : 'flex flex-wrap items-center gap-2'}>
+      {layoutMode === 'list' && (
+        <>
+          <form
+            onSubmit={(e) => {
+              e.preventDefault()
+              updateFilter('search', searchDraft)
+            }}
+            className={
+              isSplitPaneOpen
+                ? 'flex min-w-0 flex-1 items-center gap-1.5'
+                : 'flex min-w-0 max-w-full flex-wrap items-center gap-1.5'
+            }
+          >
+            <SearchInput
+              value={searchDraft}
+              onChange={setSearchDraft}
+              ariaLabel={t('officerQueue.searchLabel')}
+              placeholder={t('officerQueue.searchPlaceholder')}
+              className={isSplitPaneOpen ? 'min-w-[120px] flex-1' : 'w-40 sm:w-48'}
+            />
+            <Button type="submit" size="sm" variant="secondary">
+              {t('officerQueue.applySearch')}
+            </Button>
+          </form>
+
+          <Popover
+            ariaLabel={t('officerQueue.filtersAriaLabel')}
+            align="right"
+            panelClassName="w-80 sm:w-96 p-4 space-y-3"
+            trigger={(triggerProps) => (
+              <Button size="sm" variant="secondary" {...triggerProps}>
+                Filters{activeAdvancedFilterCount > 0 ? ` (${activeAdvancedFilterCount})` : ''}
+              </Button>
+            )}
+          >
                   {({ close }) => (
                     <div className="space-y-3 text-xs">
                       <div className="flex items-center justify-between border-b border-[var(--ls-divider)] pb-2">
@@ -903,9 +907,19 @@ export const OfficerWorkQueueContent: React.FC<OfficerWorkQueueContentProps> = (
                 )}
               </>
             )}
-          </div>
-        }
-      />
+    </div>
+  )
+
+  const listPane = (
+    <div ref={listScrollContainerRef} className="space-y-4">
+      {isSplitPaneOpen ? (
+        <div className="space-y-2 rounded-lg border border-[var(--ls-divider)] bg-[var(--ls-surface)] p-2.5">
+          {toolbarLeading}
+          {toolbarActions}
+        </div>
+      ) : (
+        <Toolbar leading={toolbarLeading} actions={toolbarActions} />
+      )}
 
       {layoutMode === 'calendar' ? (
         <OfficerWorkloadCalendar embedded />
