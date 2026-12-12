@@ -72,6 +72,18 @@ class Settings(BaseSettings):
     evidence_signed_url_ttl_seconds: int = 60
     evidence_max_files_per_grievance: int = 5
 
+    # Phase 4R Resolution & Dispute Lifecycle Evidence Settings
+    # Keep complaint evidence rules separate; video remains explicitly gated until
+    # a dedicated private media bucket & server-side metadata sanitizer (ffmpeg) exist.
+    lifecycle_evidence_max_files_per_attempt: int = 5
+    dispute_evidence_max_files_per_dispute: int = 3
+    resolution_image_max_file_size_mb: int = 10
+    resolution_image_max_dimension_px: int = 8000
+    resolution_video_evidence_enabled: bool = False
+    resolution_video_max_file_size_mb: int = 25
+    resolution_video_max_duration_seconds: int = 60
+    lifecycle_staging_ttl_hours: int = 24
+
     # G6/G7 Geographical Heatmap & Area Drawing configuration
     heatmap_min_cell_threshold: int = 2
     heatmap_grid_size_deg: float = 0.005

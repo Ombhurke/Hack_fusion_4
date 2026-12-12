@@ -444,6 +444,20 @@ def apply_status_transition_in_tx(
             history_row = cur.fetchone()
             history_id = history_row[0] if history_row else uuid.uuid4()
 
+        from app.services.lifecycle_evidence_service import finalize_resolution_attempt_in_tx
+
+        finalized_attempt_id = finalize_resolution_attempt_in_tx(
+            conn,
+            grievance_id=grievance_id,
+            actor_user_id=actor_user_id,
+            actor_kind_str=effective_kind,
+            to_status=payload.to_status,
+            safe_note=safe_note,
+            status_history_id=history_id,
+            attempt_id=payload.resolution_attempt_id,
+            staged_evidence_ids=payload.staged_evidence_ids,
+        )
+
         resolved_actor_kind = (
             staff_actor_kind(effective_kind)
             if effective_kind in {"officer", "supervisor", "admin"}
@@ -462,10 +476,15 @@ def apply_status_transition_in_tx(
                     "from_status": from_status,
                     "to_status": payload.to_status,
                     "reason_code": reason_code,
+                    "resolution_attempt_id": str(finalized_attempt_id)
+                    if finalized_attempt_id
+                    else None,
                 },
             ),
             allow_unprovisioned_fallback=False,
         )
+    except HTTPException:
+        raise
     except (errors.InsufficientPrivilege, AuditPersistenceError) as exc:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
@@ -483,6 +502,7 @@ def apply_status_transition_in_tx(
         status_label=status_to_label(payload.to_status),
         version=next_version,
         status_history_id=history_id,
+        resolution_attempt_id=finalized_attempt_id,
         resolved_at=next_resolved_at,
         closed_at=next_closed_at,
         updated_at=updated_at,

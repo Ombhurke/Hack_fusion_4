@@ -8,6 +8,8 @@ from typing import Literal
 
 from pydantic import BaseModel, Field, field_validator
 
+from app.schemas.lifecycle_evidence import LifecycleEvidenceItem
+
 SupervisorDecisionKind = Literal["APPROVE_RESOLUTION", "RETURN_TO_OFFICER", "CLOSE_CASE"]
 ReviewQueueFilterMode = Literal["pending_review", "reopened", "escalated", "all"]
 SupervisorDisputeDecisionKind = Literal["ACCEPT_REOPEN", "REJECT"]
@@ -30,6 +32,8 @@ class SupervisorReviewQueueItem(BaseModel):
     assigned_officer_id: uuid.UUID | None
     sla_due_at: datetime | None
     updated_at: datetime
+    latest_resolution_note: str | None = None
+    resolution_evidence_count: int = 0
 
 
 class SupervisorReviewQueueResponse(BaseModel):
@@ -90,6 +94,9 @@ class SupervisorDisputeQueueItem(BaseModel):
     related_status_history_id: uuid.UUID | None
     reviewed_at: datetime | None
     created_at: datetime
+    resolution_attempt_id: uuid.UUID | None = None
+    dispute_evidence: list[LifecycleEvidenceItem] = Field(default_factory=list)
+    resolution_evidence: list[LifecycleEvidenceItem] = Field(default_factory=list)
 
 
 class SupervisorDisputeQueueResponse(BaseModel):

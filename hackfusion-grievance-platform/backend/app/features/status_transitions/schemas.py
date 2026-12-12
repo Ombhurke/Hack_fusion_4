@@ -73,6 +73,8 @@ class TransitionRequest(BaseModel):
     reason_code: str | None = Field(default=None, max_length=64)
     safe_note: str | None = Field(default=None, max_length=500)
     expected_version: int | None = Field(default=None, ge=1)
+    resolution_attempt_id: uuid.UUID | None = None
+    staged_evidence_ids: list[uuid.UUID] | None = None
 
 
 class TransitionResponse(BaseModel):
@@ -85,6 +87,7 @@ class TransitionResponse(BaseModel):
     status_label: str
     version: int
     status_history_id: uuid.UUID
+    resolution_attempt_id: uuid.UUID | None = None
     resolved_at: datetime | None
     closed_at: datetime | None
     updated_at: datetime

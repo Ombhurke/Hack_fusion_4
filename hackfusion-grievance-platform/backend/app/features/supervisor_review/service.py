@@ -256,6 +256,19 @@ def apply_supervisor_decision(
                 hist_row = cur.fetchone()
                 history_id = hist_row[0] if hist_row else uuid.uuid4()
 
+            from app.services.lifecycle_evidence_service import (
+                update_attempt_on_supervisor_decision_in_tx,
+            )
+
+            update_attempt_on_supervisor_decision_in_tx(
+                conn,
+                grievance_id=grievance_id,
+                decision=payload.decision,
+                decision_note=payload.decision_note,
+                reviewer_user_id=actor.user_id,
+                history_id=history_id,
+            )
+
             record_audit_event(
                 conn,
                 AuditEventInput(
@@ -359,6 +372,10 @@ def list_supervisor_disputes(
     with open_rls_transaction(actor.user_id, settings=settings) as conn:
         _require_supervisor_role(conn, actor.user_id)
         with conn.cursor() as cur:
+            from app.services.lifecycle_evidence_service import lifecycle_tables_available
+
+            has_lifecycle = lifecycle_tables_available(conn)
+
             cur.execute(
                 f"""
                 SELECT COUNT(*)
@@ -436,6 +453,59 @@ def list_supervisor_disputes(
                 (actor.user_id, actor.user_id, limit, offset),
             )
             rows = cur.fetchall()
+            evidence_by_dispute: dict[uuid.UUID, list[Any]] = {}
+            res_ev_by_grievance: dict[uuid.UUID, list[Any]] = {}
+            attempt_by_dispute: dict[uuid.UUID, uuid.UUID | None] = {}
+            if has_lifecycle and rows:
+                from app.services.lifecycle_evidence_service import (
+                    _EVIDENCE_SELECT,
+                    _row_to_evidence_item,
+                )
+
+                d_ids = [row[0] for row in rows]
+                g_ids = list({row[1] for row in rows})
+                d_att_rows = cur.execute(
+                    """
+                    SELECT id, resolution_attempt_id
+                    FROM app.grievance_disputes
+                    WHERE id = ANY(%s::uuid[])
+                    """,
+                    (d_ids,),
+                ).fetchall()
+                for did, att_id in d_att_rows:
+                    attempt_by_dispute[did] = att_id
+
+                ev_rows = cur.execute(
+                    f"""
+                    {_EVIDENCE_SELECT}
+                    WHERE dispute_id = ANY(%s::uuid[])
+                      AND evidence_purpose = 'DISPUTE_EVIDENCE'
+                      AND upload_state = 'FINALIZED'
+                      AND visibility = 'CASE_PARTICIPANTS'
+                      AND deleted_at IS NULL
+                    ORDER BY created_at ASC
+                    """,
+                    (d_ids,),
+                ).fetchall()
+                for er in ev_rows:
+                    item = _row_to_evidence_item(er)
+                    if item.dispute_id is not None:
+                        evidence_by_dispute.setdefault(item.dispute_id, []).append(item)
+
+                res_rows = cur.execute(
+                    f"""
+                    {_EVIDENCE_SELECT}
+                    WHERE grievance_id = ANY(%s::uuid[])
+                      AND evidence_purpose = 'RESOLUTION_EVIDENCE'
+                      AND upload_state = 'FINALIZED'
+                      AND deleted_at IS NULL
+                    ORDER BY created_at ASC
+                    """,
+                    (g_ids,),
+                ).fetchall()
+                for rr in res_rows:
+                    r_item = _row_to_evidence_item(rr)
+                    res_ev_by_grievance.setdefault(r_item.grievance_id, []).append(r_item)
 
     items = [
         SupervisorDisputeQueueItem(
@@ -455,6 +525,9 @@ def list_supervisor_disputes(
             related_status_history_id=row[13],
             reviewed_at=row[14],
             created_at=row[15],
+            resolution_attempt_id=attempt_by_dispute.get(row[0]),
+            dispute_evidence=evidence_by_dispute.get(row[0], []),
+            resolution_evidence=res_ev_by_grievance.get(row[1], []),
         )
         for row in rows
     ]

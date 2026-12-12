@@ -60,6 +60,11 @@ from app.schemas.feedback_dispute import (
     SubmitDisputeRequest,
     SubmitResolutionFeedbackRequest,
 )
+from app.schemas.lifecycle_evidence import (
+    CitizenResolutionViewResponse,
+    LifecycleEvidenceItem,
+    LifecycleSignedUrlResponse,
+)
 from app.schemas.service_area import DepartmentCatalogItem, DepartmentServiceAreasResponse
 from app.services import (
     citizen_service,
@@ -430,6 +435,90 @@ def submit_my_grievance_dispute(
     """Submit a resolution dispute review request (does not directly change status)."""
     return feedback_dispute_service.submit_resolution_dispute(
         citizen, ref_or_id, payload, settings=settings
+    )
+
+
+@router.get(
+    "/grievances/{ref_or_id}/resolution-evidence",
+    response_model=CitizenResolutionViewResponse,
+)
+def read_my_grievance_resolution_evidence(
+    ref_or_id: str,
+    citizen: AuthenticatedCitizen = Depends(get_current_citizen),
+    settings: Settings = Depends(get_settings),
+) -> CitizenResolutionViewResponse:
+    """Return citizen-visible resolution evidence and staged/submitted dispute proof."""
+    from app.services import lifecycle_evidence_service
+
+    return lifecycle_evidence_service.get_citizen_resolution_view(citizen, ref_or_id, settings)
+
+
+@router.post(
+    "/grievances/{ref_or_id}/disputes/evidence",
+    response_model=LifecycleEvidenceItem,
+    status_code=status.HTTP_201_CREATED,
+)
+async def stage_my_dispute_evidence(
+    ref_or_id: str,
+    file: UploadFile = File(...),
+    citizen: AuthenticatedCitizen = Depends(get_current_citizen),
+    settings: Settings = Depends(get_settings),
+) -> LifecycleEvidenceItem:
+    """Stage citizen-owned dispute counter-evidence prior to formal dispute submission."""
+    from app.services import lifecycle_evidence_service
+    from app.services.evidence_service import read_bounded_upload
+
+    raw_bytes = await read_bounded_upload(file, max_mb=settings.resolution_image_max_file_size_mb)
+    return lifecycle_evidence_service.stage_dispute_evidence(
+        citizen=citizen,
+        ref_or_id=ref_or_id,
+        raw_bytes=raw_bytes,
+        raw_filename=file.filename,
+        declared_mime_type=file.content_type,
+        settings=settings,
+    )
+
+
+@router.delete(
+    "/grievances/{ref_or_id}/disputes/evidence/{evidence_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+)
+def remove_my_staged_dispute_evidence(
+    ref_or_id: str,
+    evidence_id: uuid.UUID,
+    citizen: AuthenticatedCitizen = Depends(get_current_citizen),
+    settings: Settings = Depends(get_settings),
+) -> Response:
+    """Delete citizen-staged dispute counter-evidence before formal submission."""
+    from app.services import lifecycle_evidence_service
+
+    lifecycle_evidence_service.delete_staged_dispute_evidence(
+        citizen=citizen,
+        ref_or_id=ref_or_id,
+        evidence_id=evidence_id,
+        settings=settings,
+    )
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.post(
+    "/grievances/{ref_or_id}/lifecycle-evidence/{evidence_id}/signed-url",
+    response_model=LifecycleSignedUrlResponse,
+)
+def sign_my_lifecycle_evidence(
+    ref_or_id: str,
+    evidence_id: uuid.UUID,
+    citizen: AuthenticatedCitizen = Depends(get_current_citizen),
+    settings: Settings = Depends(get_settings),
+) -> LifecycleSignedUrlResponse:
+    """Issue a short-lived signed URL for dispute or approved resolution evidence."""
+    from app.services import lifecycle_evidence_service
+
+    return lifecycle_evidence_service.create_citizen_lifecycle_signed_url(
+        citizen=citizen,
+        ref_or_id=ref_or_id,
+        evidence_id=evidence_id,
+        settings=settings,
     )
 
 

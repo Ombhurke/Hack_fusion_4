@@ -195,6 +195,43 @@ def get_resolution_feedback_overview(
             (grievance_id,),
         ).fetchall()
 
+        dispute_evidence_map: dict[uuid.UUID, list] = {}
+        attempt_map: dict[uuid.UUID, uuid.UUID | None] = {}
+        from app.services.lifecycle_evidence_service import (
+            _EVIDENCE_SELECT,
+            _row_to_evidence_item,
+            lifecycle_tables_available,
+        )
+
+        if dispute_rows and lifecycle_tables_available(conn):
+            d_ids = [r[0] for r in dispute_rows]
+            att_rows = conn.execute(
+                """
+                SELECT id, resolution_attempt_id
+                FROM app.grievance_disputes
+                WHERE id = ANY(%s::uuid[]);
+                """,
+                (d_ids,),
+            ).fetchall()
+            for did, aid in att_rows:
+                attempt_map[did] = aid
+
+            ev_rows = conn.execute(
+                f"""
+                {_EVIDENCE_SELECT}
+                WHERE dispute_id = ANY(%s::uuid[])
+                  AND evidence_purpose = 'DISPUTE_EVIDENCE'
+                  AND upload_state = 'FINALIZED'
+                  AND deleted_at IS NULL
+                ORDER BY created_at ASC;
+                """,
+                (d_ids,),
+            ).fetchall()
+            for er in ev_rows:
+                item = _row_to_evidence_item(er)
+                if item.dispute_id is not None:
+                    dispute_evidence_map.setdefault(item.dispute_id, []).append(item)
+
     feedback_item = (
         ResolutionFeedbackItem(
             id=fb_row[0],
@@ -209,7 +246,15 @@ def get_resolution_feedback_overview(
         else None
     )
 
-    disputes = [_dispute_item_from_row(row, tracking_ref) for row in dispute_rows]
+    disputes = [
+        _dispute_item_from_row(row, tracking_ref).model_copy(
+            update={
+                "resolution_attempt_id": attempt_map.get(row[0]),
+                "evidence_items": dispute_evidence_map.get(row[0], []),
+            }
+        )
+        for row in dispute_rows
+    ]
     has_active_dispute = any(d.review_status in ("PENDING", "UNDER_REVIEW") for d in disputes)
     is_eligible_state = canonical_status in ELIGIBLE_RESOLUTION_STATUSES
 
@@ -394,6 +439,41 @@ def submit_resolution_dispute(
 
         assert row is not None
         dispute_item = _dispute_item_from_row(row, tracking_ref)
+
+        from app.services.lifecycle_evidence_service import finalize_dispute_evidence_in_tx
+
+        linked_attempt_id, ev_count = finalize_dispute_evidence_in_tx(
+            conn,
+            grievance_id=grievance_id,
+            citizen_user_id=citizen.user_id,
+            dispute_id=dispute_item.id,
+            requested_evidence_ids=list(payload.evidence_ids or []),
+            requested_attempt_id=payload.resolution_attempt_id,
+        )
+        if linked_attempt_id is not None:
+            dispute_item = dispute_item.model_copy(
+                update={"resolution_attempt_id": linked_attempt_id}
+            )
+        if ev_count > 0:
+            from app.services.lifecycle_evidence_service import (
+                _EVIDENCE_SELECT,
+                _row_to_evidence_item,
+            )
+
+            ev_rows = conn.execute(
+                f"""
+                {_EVIDENCE_SELECT}
+                WHERE dispute_id = %s
+                  AND evidence_purpose = 'DISPUTE_EVIDENCE'
+                  AND upload_state = 'FINALIZED'
+                  AND deleted_at IS NULL
+                ORDER BY created_at ASC;
+                """,
+                (dispute_item.id,),
+            ).fetchall()
+            dispute_item = dispute_item.model_copy(
+                update={"evidence_items": [_row_to_evidence_item(er) for er in ev_rows]}
+            )
 
         # Invoke typed O3 transition hook cleanly; pending adapter keeps status unchanged.
         hook_result = port.request_reopen_from_dispute(

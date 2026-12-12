@@ -7,9 +7,11 @@ from __future__ import annotations
 import base64
 import io
 import json
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Any
+from unittest.mock import patch
 from uuid import UUID, uuid4
 
 import pytest
@@ -1353,3 +1355,129 @@ def test_seal_and_unseal_token_bundle_without_master_key() -> None:
     unsealed = unseal_token_bundle(sealed, dev_settings)
     assert unsealed.access_token == "access-123"
     assert unsealed.refresh_token == "refresh-456"
+
+
+def test_real_email_claim_repo_expiration_replay_and_conversion_rollback() -> None:
+    """Verify V-10 repository SQL token claim enforces expiry, replay, and conversion rollback."""
+    from fastapi import HTTPException
+
+    from app.features.department_ai.email_repository import PostgresEmailRepository
+
+    dev_settings = Settings(app_env="development", _env_file=None)
+    intake_id = uuid4()
+    dept_id = uuid4()
+
+    class _FakeRowConn:
+        def __init__(self, row: tuple[object, ...] | None) -> None:
+            self._row = row
+            self.executed: list[str] = []
+
+        def execute(self, sql: str, _params: object = None):  # type: ignore[no-untyped-def]
+            self.executed.append(sql)
+
+            class _Res:
+                def __init__(self, r: tuple[object, ...] | None) -> None:
+                    self._r = r
+
+                def fetchone(self) -> tuple[object, ...] | None:
+                    return self._r
+
+            return _Res(self._row)
+
+    # 1. Expired claim token returns 409 without calling conversion
+    expired_row = (
+        intake_id,
+        dept_id,
+        "Broken pipe",
+        "Summary",
+        "Raw body",
+        None,
+        {},
+        "citizen@example.org",
+        None,
+        datetime.now(UTC) - timedelta(hours=1),
+        "CLAIM_TOKEN_ISSUED",
+        False,
+    )
+    repo_exp = PostgresEmailRepository(dev_settings)
+    with patch.object(repo_exp, "_open_svc", return_value=_ctx(_FakeRowConn(expired_row))):
+        try:
+            repo_exp.claim_and_convert_intake_by_token(
+                CITIZEN_ID,
+                actor_email="citizen@example.org",
+                claim_token_hash="h" * 64,
+            )
+            raise AssertionError("Expected 409 on expired token")
+        except HTTPException as exc:
+            assert exc.status_code == 409
+            assert "expired" in exc.detail.lower()
+
+    # 2. Already claimed (concurrent second caller) returns 409
+    already_row = (
+        intake_id,
+        dept_id,
+        "Broken pipe",
+        "Summary",
+        "Raw body",
+        uuid4(),
+        {},
+        "citizen@example.org",
+        CITIZEN_ID,
+        datetime.now(UTC) + timedelta(hours=5),
+        "CLAIM_TOKEN_ISSUED",
+        False,
+    )
+    repo_dup = PostgresEmailRepository(dev_settings)
+    with patch.object(repo_dup, "_open_svc", return_value=_ctx(_FakeRowConn(already_row))):
+        try:
+            repo_dup.claim_and_convert_intake_by_token(
+                CITIZEN_ID,
+                actor_email="citizen@example.org",
+                claim_token_hash="h" * 64,
+            )
+            raise AssertionError("Expected 409 on concurrent duplicate claim")
+        except HTTPException as exc:
+            assert exc.status_code == 409
+            assert "already been claimed" in exc.detail.lower()
+
+    # 3. Conversion failure rolls back inside open_svc transaction without nulling claim_token_hash
+    valid_row = (
+        intake_id,
+        dept_id,
+        "Broken pipe",
+        "Summary",
+        "Raw body",
+        None,
+        {},
+        "citizen@example.org",
+        None,
+        datetime.now(UTC) + timedelta(hours=5),
+        "CLAIM_TOKEN_ISSUED",
+        False,
+    )
+    fake_conn = _FakeRowConn(valid_row)
+    repo_fail = PostgresEmailRepository(dev_settings)
+
+    def _boom(*_a: object, **_k: object) -> None:
+        raise RuntimeError("Simulated mid-conversion DB error")
+
+    with (
+        patch.object(repo_fail, "_open_svc", return_value=_ctx(fake_conn)),
+        patch.object(repo_fail, "_convert_locked_item_in_tx", side_effect=_boom),
+    ):
+        try:
+            repo_fail.claim_and_convert_intake_by_token(
+                CITIZEN_ID,
+                actor_email="citizen@example.org",
+                claim_token_hash="h" * 64,
+            )
+            raise AssertionError("Expected RuntimeError on mid-conversion failure")
+        except RuntimeError:
+            pass
+    # Assert no UPDATE clearing claim_token_hash was issued before conversion threw
+    assert not any("claim_token_hash = NULL" in sql for sql in fake_conn.executed)
+
+
+@contextmanager
+def _ctx(val: object):  # type: ignore[no-untyped-def]
+    yield val

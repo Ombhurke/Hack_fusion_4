@@ -8,6 +8,8 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from app.schemas.lifecycle_evidence import LifecycleEvidenceItem
+
 ELIGIBLE_RESOLUTION_STATUSES: tuple[str, ...] = ("RESOLVED", "CLOSED")
 MAX_FEEDBACK_COMMENT_LENGTH = 2000
 MAX_DISPUTE_REASON_LENGTH = 500
@@ -21,6 +23,9 @@ DisputeReviewStatus = Literal[
     "REJECTED",
 ]
 O3IntegrationStatus = Literal["PENDING_O3_ENGINE", "CONNECTED"]
+
+
+MAX_DISPUTE_EVIDENCE_FILES = 3
 
 
 def _require_trimmed_text(
@@ -69,6 +74,11 @@ class SubmitDisputeRequest(BaseModel):
 
     dispute_reason: str = Field(..., min_length=1, max_length=600)
     supporting_explanation: str | None = Field(default=None, max_length=2500)
+    resolution_attempt_id: uuid.UUID | None = None
+    evidence_ids: list[uuid.UUID] = Field(
+        default_factory=list,
+        max_length=MAX_DISPUTE_EVIDENCE_FILES,
+    )
 
     @field_validator("dispute_reason")
     @classmethod
@@ -125,6 +135,8 @@ class GrievanceDisputeItem(BaseModel):
     reviewed_at: datetime | None = None
     created_at: datetime
     o3_transition_applied: bool
+    resolution_attempt_id: uuid.UUID | None = None
+    evidence_items: list[LifecycleEvidenceItem] = Field(default_factory=list)
 
 
 class ResolutionFeedbackOverviewResponse(BaseModel):

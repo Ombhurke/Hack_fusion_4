@@ -11,7 +11,7 @@ from __future__ import annotations
 import base64
 import io
 import uuid
-from typing import Protocol
+from typing import Any, Protocol
 from urllib.parse import quote
 
 import httpx
@@ -309,6 +309,7 @@ def upload_storage_object_server_side(
     data: bytes,
     content_type: str,
     timeout_seconds: float = 20.0,
+    upsert: bool = True,
 ) -> None:
     """Upload authorized server-generated evidence derivative using Supabase secret key."""
     if not settings.supabase_url or not settings.supabase_secret_key:
@@ -329,7 +330,8 @@ def upload_storage_object_server_side(
         "apikey": settings.supabase_secret_key,
         "Authorization": f"Bearer {settings.supabase_secret_key}",
         "Content-Type": content_type,
-        "x-upsert": "true",
+        "x-upsert": "true" if upsert else "false",
+        "Cache-Control": "no-store",
     }
     try:
         resp = httpx.post(url, content=data, headers=headers, timeout=timeout_seconds)
@@ -348,6 +350,74 @@ def upload_storage_object_server_side(
             status_code=status.HTTP_502_BAD_GATEWAY,
             detail="Failed to persist evidence derivative to storage.",
         )
+
+
+def create_signed_url_server_side(
+    *,
+    settings: Settings,
+    bucket: str,
+    object_key: str,
+    expires_in_seconds: int = 60,
+    timeout_seconds: float = 20.0,
+) -> str:
+    """Issue a short-lived signed download/playback URL strictly after Postgres ACL check."""
+    if not settings.supabase_url or not settings.supabase_secret_key:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Server-side evidence storage signing is not configured.",
+        )
+    clean_key = object_key.strip().lstrip("/")
+    if not clean_key or ".." in clean_key.split("/"):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Invalid evidence storage object key.",
+        )
+    encoded_bucket = quote(bucket, safe="")
+    encoded_key = "/".join(quote(part, safe="") for part in clean_key.split("/"))
+    base_url = settings.supabase_url.rstrip("/")
+    url = f"{base_url}/storage/v1/object/sign/{encoded_bucket}/{encoded_key}"
+    headers = {
+        "apikey": settings.supabase_secret_key,
+        "Authorization": f"Bearer {settings.supabase_secret_key}",
+        "Content-Type": "application/json",
+    }
+    ttl = max(15, min(int(expires_in_seconds), 300))
+    try:
+        resp = httpx.post(url, json={"expiresIn": ttl}, headers=headers, timeout=timeout_seconds)
+    except httpx.HTTPError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Unable to reach evidence storage signing endpoint.",
+        ) from exc
+    if resp.status_code in {401, 403}:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Storage access policy denied signed evidence URL.",
+        )
+    if resp.status_code == 404:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Evidence file not found in storage.",
+        )
+    if resp.status_code != 200:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail="Failed to generate signed evidence URL.",
+        )
+    body = resp.json()
+    raw_signed = str(body.get("signedURL") or body.get("signedUrl") or "").strip()
+    if not raw_signed:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail="Evidence storage returned an invalid signed URL payload.",
+        )
+    base_url = settings.supabase_url.rstrip("/")
+    if raw_signed.startswith("http://") or raw_signed.startswith("https://"):
+        return raw_signed
+    if raw_signed.startswith("/storage/v1/"):
+        return f"{base_url}{raw_signed}"
+    clean_rel = raw_signed if raw_signed.startswith("/") else f"/{raw_signed}"
+    return f"{base_url}/storage/v1{clean_rel}"
 
 
 def delete_storage_object_server_side(
@@ -699,6 +769,23 @@ def upload_grievance_evidence(
 
     assert inserted is not None
     return _row_to_attachment_item(inserted)
+
+
+async def read_bounded_upload(
+    file: Any,
+    *,
+    max_mb: int,
+) -> bytes:
+    """Read an uploaded multipart file up to max_mb + 1 bytes and reject oversize files early."""
+    max_bytes = max(1, max_mb) * 1024 * 1024
+    raw_bytes = await file.read(max_bytes + 1)
+    await file.close()
+    if len(raw_bytes) > max_bytes:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail=f"File exceeds the maximum allowed size of {max_mb} MB.",
+        )
+    return raw_bytes
 
 
 def create_signed_evidence_url(
