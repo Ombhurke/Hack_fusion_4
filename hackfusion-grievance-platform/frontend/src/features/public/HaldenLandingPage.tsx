@@ -3,7 +3,8 @@ import { PublicCivicIllustration } from '../../components/PublicCivicIllustratio
 import { PublicLayout } from '../../layouts/PublicLayout'
 import { buildLoginUrlWithReturn } from '../../routes/routeRegistry'
 import { navigateSpa } from '../ai-support/tourEngine'
-import { SERVICE_CATALOG, ServiceCategoryIcon } from './ServicesDirectoryPage'
+import { SERVICE_CATALOG } from './serviceCatalog'
+import { ServiceCategoryIcon } from './ServicesDirectoryPage'
 
 export const HaldenLandingPage: React.FC = () => {
   const [quickRef, setQuickRef] = useState('')

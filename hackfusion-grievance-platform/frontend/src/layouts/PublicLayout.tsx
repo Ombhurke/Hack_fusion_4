@@ -1,4 +1,5 @@
 import React, { useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { AccessibilityDialog } from '../components/AccessibilityDialog'
 import { EmergencyCallButton } from '../components/EmergencyCallButton'
 import { LanguageSelector } from '../components/LanguageSelector'
@@ -111,78 +112,86 @@ export const PublicLayout: React.FC<PublicLayoutProps> = ({
           </div>
         </div>
 
-        {/* Accessible Mobile Menu Drawer */}
-        {mobileMenuOpen && !isAuthVariant ? (
-          <div className="fixed inset-0 z-[60] flex md:hidden" role="dialog" aria-modal="true" aria-label={t('publicNav.mobileAria')}>
-            <div
-              className="fixed inset-0 bg-black/45"
-              onClick={() => setMobileMenuOpen(false)}
-              aria-hidden="true"
-            />
-            <div
-              ref={mobileDrawerRef}
-              className="relative z-[70] flex w-72 max-w-[85vw] flex-col justify-between border-r border-[var(--ls-divider)] bg-[var(--ls-surface)] px-4 py-5 shadow-xl"
-            >
-              <div className="space-y-4">
-                <div className="flex items-center justify-between border-b border-[var(--ls-divider)] pb-3">
-                  <LokSunoLogo compact />
-                  <button
-                    ref={closeButtonRef}
-                    type="button"
-                    onClick={() => setMobileMenuOpen(false)}
-                    className="rounded-[var(--ls-radius-control)] border border-[var(--ls-border-strong)] bg-[var(--ls-surface)] px-2.5 py-1 text-xs font-medium text-[var(--ls-ink)]"
-                  >
-                    {'Close'}
-                  </button>
-                </div>
-                <nav aria-label={t('publicNav.mobileAria')} className="space-y-1">
-                  {[{ href: '/', label: 'Home' }, ...PUBLIC_NAV].map((item) => {
-                    const isActive =
-                      item.href === '/'
-                        ? activePath === '/'
-                        : activePath.startsWith(item.href)
-                    return (
-                      <a
-                        key={item.href}
-                        href={item.href}
-                        aria-current={isActive ? 'page' : undefined}
+        {/* Accessible Mobile Menu Drawer (portaled to escape header z-30 stacking context) */}
+        {mobileMenuOpen && !isAuthVariant && typeof document !== 'undefined'
+          ? createPortal(
+              <div
+                className="fixed inset-0 z-[9990] flex md:hidden"
+                role="dialog"
+                aria-modal="true"
+                aria-label={t('publicNav.mobileAria')}
+              >
+                <div
+                  className="fixed inset-0 bg-black/45"
+                  onClick={() => setMobileMenuOpen(false)}
+                  aria-hidden="true"
+                />
+                <div
+                  ref={mobileDrawerRef}
+                  className="relative z-[9995] flex w-72 max-w-[85vw] flex-col justify-between border-r border-[var(--ls-divider)] bg-[var(--ls-surface)] px-4 py-5 shadow-xl"
+                >
+                  <div className="space-y-4">
+                    <div className="flex items-center justify-between border-b border-[var(--ls-divider)] pb-3">
+                      <LokSunoLogo compact />
+                      <button
+                        ref={closeButtonRef}
+                        type="button"
                         onClick={() => setMobileMenuOpen(false)}
-                        className={`block rounded-[var(--ls-radius-control)] px-3 py-2 text-sm font-semibold ${
-                          isActive
-                            ? 'bg-[var(--ls-selected)] text-[var(--ls-brand)]'
-                            : 'text-[var(--ls-ink)] hover:bg-[var(--ls-hover)]'
-                        }`}
+                        className="rounded-[var(--ls-radius-control)] border border-[var(--ls-border-strong)] bg-[var(--ls-surface)] px-2.5 py-1 text-xs font-medium text-[var(--ls-ink)]"
                       >
-                        {item.label}
-                      </a>
-                    )
-                  })}
-                </nav>
-              </div>
-              <div className="space-y-2 border-t border-[var(--ls-divider)] pt-4">
-                {showAuthActions ? (
-                  <div className="flex gap-2">
-                    <a
-                      href="/login"
-                      onClick={() => setMobileMenuOpen(false)}
-                      className="flex-1 rounded-[var(--ls-radius-control)] border border-[var(--ls-divider)] bg-[var(--ls-surface)] px-3 py-2 text-center text-xs font-semibold text-[var(--ls-ink)]"
-                    >
-                      {'Sign in'}
-                    </a>
-                    <a
-                      href="/register"
-                      onClick={() => setMobileMenuOpen(false)}
-                      className="flex-1 rounded-[var(--ls-radius-control)] bg-[var(--ls-brand)] px-3 py-2 text-center text-xs font-semibold text-[var(--ls-on-brand)]"
-                    >
-                      {'Create account'}
-                    </a>
+                        {'Close'}
+                      </button>
+                    </div>
+                    <nav aria-label={t('publicNav.mobileAria')} className="space-y-1">
+                      {[{ href: '/', label: 'Home' }, ...PUBLIC_NAV].map((item) => {
+                        const isActive =
+                          item.href === '/'
+                            ? activePath === '/'
+                            : activePath.startsWith(item.href)
+                        return (
+                          <a
+                            key={item.href}
+                            href={item.href}
+                            aria-current={isActive ? 'page' : undefined}
+                            onClick={() => setMobileMenuOpen(false)}
+                            className={`block rounded-[var(--ls-radius-control)] px-3 py-2 text-sm font-semibold ${
+                              isActive
+                                ? 'bg-[var(--ls-selected)] text-[var(--ls-brand)]'
+                                : 'text-[var(--ls-ink)] hover:bg-[var(--ls-hover)]'
+                            }`}
+                          >
+                            {item.label}
+                          </a>
+                        )
+                      })}
+                    </nav>
                   </div>
-                ) : null}
-                <EmergencyCallButton size="sm" fullWidth />
-              </div>
-            </div>
-          </div>
-        ) : null}
+                  <div className="space-y-2 border-t border-[var(--ls-divider)] pt-4">
+                    {showAuthActions ? (
+                      <div className="flex gap-2">
+                        <a
+                          href="/login"
+                          onClick={() => setMobileMenuOpen(false)}
+                          className="flex-1 rounded-[var(--ls-radius-control)] border border-[var(--ls-divider)] bg-[var(--ls-surface)] px-3 py-2 text-center text-xs font-semibold text-[var(--ls-ink)]"
+                        >
+                          {'Sign in'}
+                        </a>
+                        <a
+                          href="/register"
+                          onClick={() => setMobileMenuOpen(false)}
+                          className="flex-1 rounded-[var(--ls-radius-control)] bg-[var(--ls-brand)] px-3 py-2 text-center text-xs font-semibold text-[var(--ls-on-brand)]"
+                        >
+                          {'Create account'}
+                        </a>
+                      </div>
+                    ) : null}
+                    <EmergencyCallButton size="sm" fullWidth />
+                  </div>
+                </div>
+              </div>,
+              document.body,
+            )
+          : null}
       </header>
 
       <main id="main-content" tabIndex={-1} className="flex flex-1 flex-col focus:outline-none">

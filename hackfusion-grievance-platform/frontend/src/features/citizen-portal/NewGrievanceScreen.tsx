@@ -42,7 +42,7 @@ import {
   matchJurisdictionFromText,
   sanitizeLocalityText,
 } from '../ai-support/agentDraftEngine'
-import { resolveServiceSlugFromCatalog } from '../public/ServicesDirectoryPage'
+import { resolveServiceSlugFromCatalog } from '../public/serviceCatalog'
 import {
   AGENT_DRAFT_READY_EVENT,
   clearAgentPrefillDraft,
