@@ -200,6 +200,9 @@ class _FakePhase4Repo:
         self.assignments[assignment_id] = updated
         return updated
 
+    def get_grievance_sensitivity_flags(self, *_a: Any, **_kw: Any) -> tuple[bool, bool]:
+        return (False, False)
+
     def list_approvals(self, *_a: Any, **_kw: Any) -> list[Any]:
         return []
 
