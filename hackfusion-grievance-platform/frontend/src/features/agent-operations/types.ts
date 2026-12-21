@@ -71,3 +71,53 @@ export interface SanitizedTraceProjectionResponse {
   events: SanitizedTraceEvent[]
   omitted_restricted_count: number
 }
+
+export interface PredictiveIntelligenceResponse {
+  data_available: boolean
+  sample_size: number
+  time_window: { from: string; to: string } | null
+  department_filter: string | null
+  recurring_categories: Array<{ category_id: string; observed_frequency: number }>
+  safe_locality_clusters: Array<{
+    department_code: string
+    department_name: string
+    locality: string
+    observed_frequency: number
+    recommended_next_investigation: string
+  }>
+  avg_resolution_days_by_department: Record<
+    string,
+    { avg_resolution_days: number; sample_size: number; sufficient_sample: boolean }
+  >
+  min_cell_threshold?: number
+  limitations: string
+}
+
+export type FeedbackKind =
+  | 'helpful'
+  | 'unhelpful'
+  | 'incorrect_classification'
+  | 'incorrect_recommendation'
+  | 'missing_information'
+  | 'unsupported_claim'
+  | 'incorrect_source'
+
+export interface PlaygroundPreviewResponse {
+  sandbox_mode: true
+  label: string
+  department_code: string
+  department_name: string
+  employee_name: string
+  language: string
+  investigation_objective: string
+  tool_selection_preview: string[]
+  approval_gated_tools: string[]
+  historical_reference_preview: Array<{
+    grievance_id: string
+    category_id: string
+    score: number
+    retrieval_mode: string
+    is_authoritative_policy: false
+  }>
+  side_effects_blocked: string[]
+}

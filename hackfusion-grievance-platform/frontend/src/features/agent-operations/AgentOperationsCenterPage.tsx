@@ -6,22 +6,39 @@ import { navigateSpa } from '../ai-support/tourEngine'
 import { fetchStaffAiOverview } from '../department-ai/api'
 import type { StaffSupervisorOverviewResponse } from '../department-ai/types'
 import { getOfficerNavItems } from '../officer-portal/officerNav'
-import { fetchAgentAnalytics, fetchInterventionInbox, fetchSanitizedTraces } from './api'
+import {
+  fetchAgentAnalytics,
+  fetchInterventionInbox,
+  fetchPredictiveIntelligence,
+  fetchSanitizedTraces,
+} from './api'
 import { AgentTimelineAndReplay } from './components/AgentTimelineAndReplay'
+import { DistrictIntelligencePanel } from './components/DistrictIntelligencePanel'
 import { MultiAgentGraphView } from './components/MultiAgentGraphView'
+import { SafePlaygroundPanel } from './components/SafePlaygroundPanel'
 import type {
   AgentAnalyticsResponse,
   InterventionInboxResponse,
+  PredictiveIntelligenceResponse,
   SanitizedTraceProjectionResponse,
 } from './types'
 
-type OpsTab = 'graph' | 'inbox' | 'timeline' | 'analytics' | 'sanitized'
+type OpsTab =
+  | 'graph'
+  | 'inbox'
+  | 'timeline'
+  | 'analytics'
+  | 'intelligence'
+  | 'playground'
+  | 'sanitized'
 
 const TABS: Array<{ id: OpsTab; label: string }> = [
   { id: 'graph', label: 'Coordination Graph' },
   { id: 'inbox', label: 'Intervention Inbox' },
   { id: 'timeline', label: 'Timeline & Replay' },
   { id: 'analytics', label: 'Analytics' },
+  { id: 'intelligence', label: 'District Intelligence' },
+  { id: 'playground', label: 'Sandbox Playground' },
   { id: 'sanitized', label: 'Sanitized Trace' },
 ]
 
@@ -31,23 +48,26 @@ const AgentOperationsCenterContent: React.FC = () => {
   const [inbox, setInbox] = useState<InterventionInboxResponse | null>(null)
   const [analytics, setAnalytics] = useState<AgentAnalyticsResponse | null>(null)
   const [sanitized, setSanitized] = useState<SanitizedTraceProjectionResponse | null>(null)
+  const [intelligence, setIntelligence] = useState<PredictiveIntelligenceResponse | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [kindFilter, setKindFilter] = useState<string>('all')
 
   const refreshAll = useCallback(async (signal?: AbortSignal) => {
     try {
-      const [ov, ib, an, st] = await Promise.all([
+      const [ov, ib, an, st, intel] = await Promise.all([
         fetchStaffAiOverview(),
         fetchInterventionInbox({ kind: kindFilter }, signal),
         fetchAgentAnalytics(undefined, signal),
         fetchSanitizedTraces(signal),
+        fetchPredictiveIntelligence(undefined, signal),
       ])
       if (signal?.aborted) return
       setOverview(ov)
       setInbox(ib)
       setAnalytics(an)
       setSanitized(st)
+      setIntelligence(intel)
       setError(null)
     } catch (err) {
       if (signal?.aborted) return
@@ -305,6 +325,12 @@ const AgentOperationsCenterContent: React.FC = () => {
             )}
           </section>
         ) : null}
+
+        {!loading && activeTab === 'intelligence' ? (
+          <DistrictIntelligencePanel intelligence={intelligence} />
+        ) : null}
+
+        {!loading && activeTab === 'playground' ? <SafePlaygroundPanel /> : null}
       </div>
     </WorkspaceShell>
   )
