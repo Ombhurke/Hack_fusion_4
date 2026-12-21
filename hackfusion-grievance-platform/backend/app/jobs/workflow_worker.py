@@ -7,6 +7,7 @@ Run locally or as a dedicated container process:
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import logging
 import os
@@ -19,6 +20,8 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 from uuid import UUID, uuid4
+
+import psycopg.errors
 
 from app.core.auth import AuthenticatedCitizen
 from app.core.config import Settings, get_settings
@@ -101,6 +104,7 @@ class PostgresWorkflowWorker:
         self._stop_event = threading.Event()
         self._classification_runner = classification_runner
         self._work_item_runner = work_item_runner
+        self._active_job_actors: dict[UUID, UUID] = {}
 
     @property
     def worker_id(self) -> str:
@@ -260,13 +264,25 @@ class PostgresWorkflowWorker:
         error_code: str,
         error_detail: str,
         retryable: bool,
+        actor_user_id: UUID | None = None,
     ) -> str:
         terminal = (not retryable) or (job.attempt_count >= self._max_attempts)
         new_status = "DEAD_LETTER" if terminal else "FAILED"
-        backoff_s = min(300.0, self._base_backoff_seconds * (2 ** max(0, job.attempt_count - 1)))
         safe_code = redact_secrets(error_code)[:80] or "WORKER_ERROR"
         safe_detail = redact_secrets(error_detail)[:500]
-        with open_backend_service_transaction(self._settings) as conn:
+        is_rate_limit = (
+            "429" in safe_detail
+            or "rate_limit" in safe_code.lower()
+            or "rate limit" in safe_detail.lower()
+        )
+        effective_base = (
+            max(15.0, self._base_backoff_seconds) if is_rate_limit else self._base_backoff_seconds
+        )
+        backoff_s = min(300.0, effective_base * (2 ** max(0, job.attempt_count - 1)))
+        resolved_actor_id = actor_user_id or self._active_job_actors.get(job.id)
+        with open_backend_service_transaction(
+            self._settings, actor_user_id=resolved_actor_id
+        ) as conn:
             ok, reason = self._check_not_cancelled_or_stolen(conn, job)
             if not ok:
                 logger.info("Skipping failure update for job %s: %s", job.id, reason)
@@ -301,29 +317,43 @@ class PostgresWorkflowWorker:
             ).fetchone()
             if upd is None:
                 return "skipped"
-            conn.execute(
-                """
-                SELECT app.append_audit_event(
-                    %s::uuid, 'system', %s, 'app.workflow_jobs', %s,
-                    'workflow-worker-v1', 'FAILED', %s::jsonb
+            try:
+                tx_ctx = (
+                    conn.transaction()
+                    if callable(getattr(conn, "transaction", None))
+                    else contextlib.nullcontext()
                 )
-                """,
-                (
-                    str(job.grievance_id) if job.grievance_id else None,
-                    "workflow_job.dead_lettered"
-                    if new_status == "DEAD_LETTER"
-                    else "workflow_job.retry_scheduled",
-                    str(job.id),
-                    json.dumps(
-                        {
-                            "job_type": job.job_type,
-                            "attempt_count": job.attempt_count,
-                            "error_code": safe_code,
-                            "detail": safe_detail,
-                        }
-                    ),
-                ),
-            )
+                with tx_ctx:
+                    conn.execute(
+                        """
+                        SELECT app.append_audit_event(
+                            %s::uuid, 'system', %s, 'app.workflow_jobs', %s,
+                            'workflow-worker-v1', 'FAILED', %s::jsonb
+                        )
+                        """,
+                        (
+                            str(job.grievance_id) if job.grievance_id else None,
+                            "workflow_job.dead_lettered"
+                            if new_status == "DEAD_LETTER"
+                            else "workflow_job.retry_scheduled",
+                            str(job.id),
+                            json.dumps(
+                                {
+                                    "job_type": job.job_type,
+                                    "attempt_count": job.attempt_count,
+                                    "error_code": safe_code,
+                                    "detail": safe_detail,
+                                }
+                            ),
+                        ),
+                    )
+            except psycopg.errors.InsufficientPrivilege as audit_exc:
+                logger.warning(
+                    "Audit event skipped for workflow job %s (%s): %s",
+                    job.id,
+                    new_status,
+                    redact_secrets(str(audit_exc))[:200],
+                )
         return "dead_lettered" if new_status == "DEAD_LETTER" else "failed_retry_scheduled"
 
     def _run_classification_job(self, job: ClaimedWorkflowJob) -> None:
@@ -362,6 +392,8 @@ class PostgresWorkflowWorker:
                 retryable=False,
             )
         actor = AuthenticatedCitizen(user_id=row[0], email="")
+        if isinstance(row[0], UUID):
+            self._active_job_actors[job.id] = row[0]
         service = build_grievance_classification_service(self._settings)
         triage = service.classify_grievance_after_intake(
             actor=actor,
@@ -382,6 +414,16 @@ class PostgresWorkflowWorker:
             raise WorkflowJobExecutionError(
                 "CLASSIFICATION_RUN_FAILED",
                 f"Classification failed for grievance {job.grievance_id}.",
+                retryable=True,
+            )
+        if triage.classification_status == "FAILED":
+            err_text = " ".join(str(v) for v in (triage.validation_errors or ()))
+            is_rate_limit = "429" in err_text or "rate limit" in err_text.lower()
+            raise WorkflowJobExecutionError(
+                "CLASSIFICATION_RATE_LIMITED"
+                if is_rate_limit
+                else "CLASSIFICATION_PROVIDER_FAILURE",
+                err_text[:400] or f"Classification failed for grievance {job.grievance_id}.",
                 retryable=True,
             )
 
@@ -425,6 +467,8 @@ class PostgresWorkflowWorker:
                 retryable=False,
             )
         work_item_id, wi_status, citizen_user_id = row[0], str(row[1]), row[2]
+        if isinstance(citizen_user_id, UUID):
+            self._active_job_actors[job.id] = citizen_user_id
         should_resume = bool(row[3]) if len(row) > 3 else False
         if wi_status in {"COMPLETED", "HANDLED"}:
             return
@@ -480,6 +524,8 @@ class PostgresWorkflowWorker:
                 error_detail=str(exc) or "Unhandled worker exception.",
                 retryable=True,
             )
+        finally:
+            self._active_job_actors.pop(job.id, None)
 
         return self._complete_job(job)
 
@@ -535,8 +581,16 @@ class PostgresWorkflowWorker:
             if self._min_job_interval_seconds > 0 and processed > 0:
                 if self._stop_event.wait(self._min_job_interval_seconds):
                     break
-            outcome = self.process_job(job)
-            logger.info("Processed job %s (%s): %s", job.id, job.job_type, outcome)
+            try:
+                outcome = self.process_job(job)
+                logger.info("Processed job %s (%s): %s", job.id, job.job_type, outcome)
+            except Exception as exc:
+                logger.exception(
+                    "Unexpected worker error while processing job %s (%s): %s",
+                    job.id,
+                    job.job_type,
+                    redact_secrets(str(exc))[:300],
+                )
             processed += 1
         return processed
 

@@ -222,7 +222,9 @@ class HttpxDepartmentModelTransport:
                 last_err = exc
                 if not exc.retryable or attempt >= max_attempts:
                     raise
-                time.sleep(min(0.25 * attempt, 0.75))
+                is_rate_limit = "429" in exc.detail or "rate limit" in exc.detail.lower()
+                delay = min(2.0 * attempt, 5.0) if is_rate_limit else min(0.25 * attempt, 0.75)
+                time.sleep(min(delay, max(0.0, deadline - time.monotonic())))
 
         if last_err is not None:
             raise last_err
@@ -259,7 +261,18 @@ class HttpxDepartmentModelTransport:
                 retryable=True,
             ) from exc
 
-        if resp.status_code == 429 or resp.status_code >= 500:
+        if resp.status_code == 429:
+            retry_after_raw = (resp.headers.get("retry-after") or "").strip()
+            retry_hint = ""
+            if retry_after_raw.isdigit():
+                retry_hint = f" Retry-After: {min(int(retry_after_raw), 300)}s."
+            raise ModelRuntimeError(
+                "PROVIDER_UNAVAILABLE",
+                f"{provider_label} rate limited (HTTP 429).{retry_hint}",
+                status_code=503,
+                retryable=True,
+            )
+        if resp.status_code >= 500:
             raise ModelRuntimeError(
                 "PROVIDER_UNAVAILABLE",
                 f"{provider_label} returned temporary HTTP {resp.status_code}.",

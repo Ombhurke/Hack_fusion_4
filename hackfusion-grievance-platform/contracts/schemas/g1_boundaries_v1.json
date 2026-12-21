@@ -1,0 +1,63 @@
+{
+  "contract_version": "1.0.0",
+  "label": "contract v1",
+  "base_branch": "redesign",
+  "base_commit": "4a7d1e0ba4644c168a19b4b3f767607bda37a28b",
+  "owner": "D1",
+  "acceptances": {
+    "D1": "PROPOSED",
+    "D2": "PENDING_REVIEW",
+    "D3": "PENDING_REVIEW"
+  },
+  "boundaries": [
+    {
+      "id": "B1",
+      "provider": "D2",
+      "consumer": "D1",
+      "name": "confirmed_intake",
+      "job_type": "classify_and_route_grievance",
+      "idempotency_key_pattern": "classify:{grievance_id}:v1"
+    },
+    {
+      "id": "B2",
+      "provider": "D2",
+      "consumer": "D1",
+      "name": "incident_analysis",
+      "auto_merge_permitted": false
+    },
+    {
+      "id": "B3",
+      "provider": "D3",
+      "consumer": "D1",
+      "name": "policy_and_staff",
+      "policy_version": "CATEGORY_MASTER_V1",
+      "confidence_review_threshold": 0.7
+    },
+    {
+      "id": "B4",
+      "provider": "D1",
+      "consumer": "D3",
+      "name": "action_request",
+      "tools": [
+        "status.propose",
+        "assignment.propose",
+        "copilot_draft_reply",
+        "verify_resolution",
+        "supervisor.delegate"
+      ]
+    },
+    {
+      "id": "B5",
+      "provider": "D2_D3",
+      "consumer": "D2_D3",
+      "name": "evidence_and_review"
+    },
+    {
+      "id": "B6",
+      "provider": "D1",
+      "consumer": "D2_D3",
+      "name": "events_and_ui",
+      "visibility_levels": ["public", "staff_restricted"]
+    }
+  ]
+}
