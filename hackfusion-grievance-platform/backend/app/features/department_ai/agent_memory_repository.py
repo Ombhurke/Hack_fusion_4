@@ -181,3 +181,141 @@ class PostgresProactiveScanCursorRepository:
                     dispatched_count,
                 ),
             )
+
+
+class PostgresAgentFeedbackRepository:
+    """Durable Postgres repository for `app.agent_feedback_records` (C-04)."""
+
+    def __init__(self, settings: Settings | None = None) -> None:
+        self._settings = settings or get_settings()
+
+    def insert_feedback(
+        self,
+        *,
+        department_id: UUID,
+        source_department_code: str,
+        recommendation_id: str,
+        kind: str,
+        comment: str,
+        submitted_by_user_id: UUID,
+        execution_id: str | None = None,
+        suggested_correction: str | None = None,
+        rejection_reason: str | None = None,
+        source_refs: list[str] | None = None,
+    ) -> dict[str, Any]:
+        import json
+
+        with open_backend_service_transaction(self._settings) as conn:
+            row = conn.execute(
+                """
+                INSERT INTO app.agent_feedback_records (
+                    department_id, source_department_code, recommendation_id, execution_id,
+                    kind, comment, suggested_correction, rejection_reason,
+                    source_refs, submitted_by_user_id
+                )
+                VALUES (
+                    %s::uuid, %s, %s, %s,
+                    %s, %s, %s, %s,
+                    %s::jsonb, %s::uuid
+                )
+                RETURNING id, source_department_code, kind, review_status, created_at
+                """,
+                (
+                    str(department_id),
+                    source_department_code.strip().upper(),
+                    recommendation_id.strip()[:120],
+                    execution_id,
+                    kind,
+                    redact_secrets(comment).strip()[:1000],
+                    (
+                        redact_secrets(suggested_correction).strip()[:1000]
+                        if suggested_correction
+                        else None
+                    ),
+                    (redact_secrets(rejection_reason).strip()[:500] if rejection_reason else None),
+                    json.dumps(list(source_refs or [])),
+                    str(submitted_by_user_id),
+                ),
+            ).fetchone()
+            assert row is not None
+            return {
+                "feedback_id": str(row[0]),
+                "department_id": row[1],
+                "kind": row[2],
+                "status": row[3],
+                "created_at": row[4].isoformat() if row[4] else None,
+            }
+
+    def promote_feedback(
+        self,
+        *,
+        feedback_id: UUID,
+        department_code: str,
+        reviewer_user_id: UUID,
+    ) -> dict[str, Any]:
+        """Atomically promote a pending feedback record into approved department memory."""
+        dept_norm = department_code.strip().upper()
+        with open_backend_service_transaction(self._settings) as conn:
+            fb = conn.execute(
+                """
+                SELECT id, department_id, source_department_code, comment,
+                       suggested_correction, review_status, promoted_memory_id
+                FROM app.agent_feedback_records
+                WHERE id = %s::uuid
+                FOR UPDATE
+                """,
+                (str(feedback_id),),
+            ).fetchone()
+            if fb is None:
+                raise KeyError(f"Feedback record '{feedback_id}' not found.")
+            if str(fb[2]).strip().upper() != dept_norm:
+                raise PermissionError("Cross-department feedback promotion is forbidden.")
+            if fb[5] == "promoted" and fb[6] is not None:
+                return {
+                    "feedback_id": str(fb[0]),
+                    "promoted_to_memory_id": str(fb[6]),
+                    "department_id": dept_norm,
+                    "already_promoted": True,
+                }
+            content = redact_secrets(str(fb[4] or fb[3])).strip()[:4000]
+            mem = conn.execute(
+                """
+                INSERT INTO app.agent_memory_records (
+                    department_id, source_department_code, category, trust_tier,
+                    content, source_ref, is_sensitive, is_approved,
+                    approved_by_user_id, approved_at
+                )
+                VALUES (
+                    %s::uuid, %s, 'approved_feedback', 'approved_instruction',
+                    %s, %s, false, true,
+                    %s::uuid, now()
+                )
+                RETURNING id
+                """,
+                (
+                    str(fb[1]),
+                    dept_norm,
+                    content,
+                    f"approved_feedback:{fb[0]}",
+                    str(reviewer_user_id),
+                ),
+            ).fetchone()
+            assert mem is not None
+            conn.execute(
+                """
+                UPDATE app.agent_feedback_records
+                SET review_status = 'promoted',
+                    promoted_memory_id = %s::uuid,
+                    reviewed_by_user_id = %s::uuid,
+                    reviewed_at = now(),
+                    updated_at = now()
+                WHERE id = %s::uuid
+                """,
+                (str(mem[0]), str(reviewer_user_id), str(fb[0])),
+            )
+            return {
+                "feedback_id": str(fb[0]),
+                "promoted_to_memory_id": str(mem[0]),
+                "department_id": dept_norm,
+                "already_promoted": False,
+            }

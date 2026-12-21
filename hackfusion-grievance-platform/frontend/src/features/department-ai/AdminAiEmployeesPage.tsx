@@ -1106,7 +1106,15 @@ export function AdminAiEmployeesPage({
                         Testing Playground (Dry-Run Preview &amp; Isolated Live Model Test)
                       </summary>
                       <div className="mt-3">
-                        <SafePlaygroundPanel />
+                        <SafePlaygroundPanel
+                          key={`${selectedDept.source_department_id}-${draft.employee_name}`}
+                          initialDepartmentCode={selectedDept.source_department_id}
+                          initialEmployeeName={draft.employee_name}
+                          initialInstructions={draft.instructions}
+                          initialPermittedTools={draft.tool_grants
+                            .filter((g) => g.permission_mode !== 'deny')
+                            .map((g) => g.tool_name)}
+                        />
                       </div>
                     </details>
                   ) : null}

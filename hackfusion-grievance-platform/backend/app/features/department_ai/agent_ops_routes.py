@@ -360,6 +360,7 @@ class PlaygroundPreviewRequest(BaseModel):
     synthetic_complaint: str = Field(min_length=5, max_length=2000)
     language: str = Field(default="en", max_length=12)
     investigation_objective: str = Field(default="", max_length=500)
+    instructions: str = Field(default="", max_length=4000)
     permitted_tools: list[str] | None = None
     require_approval_for_writes: bool = True
 
@@ -586,6 +587,12 @@ def run_live_isolated_playground(
                         f"({preview['department_code']}). This is a DRY-RUN SANDBOX TEST. "
                         "Provide a concise assessment, missing information, and recommended "
                         "next step. Do NOT claim any operational action was executed."
+                        + (
+                            f"\n\nEmployee draft instructions (subordinate to safety rules):\n"
+                            f"{payload.instructions.strip()[:2000]}"
+                            if payload.instructions.strip()
+                            else ""
+                        )
                     ),
                 ),
                 ModelTurnMessage(

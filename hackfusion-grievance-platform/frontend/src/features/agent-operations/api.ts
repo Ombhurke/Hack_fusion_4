@@ -93,6 +93,7 @@ export function runPlaygroundPreview(payload: {
   synthetic_complaint: string
   language: string
   investigation_objective?: string
+  instructions?: string
   permitted_tools?: string[]
   require_approval_for_writes?: boolean
 }): Promise<PlaygroundPreviewResponse> {
@@ -108,6 +109,7 @@ export function runPlaygroundLiveTest(payload: {
   synthetic_complaint: string
   language: string
   investigation_objective?: string
+  instructions?: string
   permitted_tools?: string[]
   require_approval_for_writes?: boolean
 }): Promise<PlaygroundPreviewResponse> {

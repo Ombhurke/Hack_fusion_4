@@ -10,9 +10,21 @@ const DEPARTMENTS = [
   { code: 'D005', name: 'Electricity Distribution Department' },
 ]
 
-export const SafePlaygroundPanel: React.FC = () => {
-  const [departmentCode, setDepartmentCode] = useState('D002')
-  const [employeeName, setEmployeeName] = useState('Water Supply Assistant')
+export interface SafePlaygroundPanelProps {
+  initialDepartmentCode?: string
+  initialEmployeeName?: string
+  initialInstructions?: string
+  initialPermittedTools?: string[]
+}
+
+export const SafePlaygroundPanel: React.FC<SafePlaygroundPanelProps> = ({
+  initialDepartmentCode = 'D002',
+  initialEmployeeName = 'Water Supply Assistant',
+  initialInstructions = '',
+  initialPermittedTools,
+}) => {
+  const [departmentCode, setDepartmentCode] = useState(initialDepartmentCode)
+  const [employeeName, setEmployeeName] = useState(initialEmployeeName)
   const [language, setLanguage] = useState('en')
   const [complaint, setComplaint] = useState('')
   const [objective, setObjective] = useState('')
@@ -36,6 +48,8 @@ export const SafePlaygroundPanel: React.FC = () => {
         synthetic_complaint: complaint.trim(),
         language,
         investigation_objective: objective.trim(),
+        instructions: initialInstructions,
+        permitted_tools: initialPermittedTools,
         require_approval_for_writes: true,
       }
       const preview = liveMode
