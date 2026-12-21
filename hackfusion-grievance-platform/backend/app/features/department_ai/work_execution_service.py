@@ -23,6 +23,7 @@ from app.features.department_ai.agent_runtime import (
     DurableDepartmentCheckpointSaver,
     _InProcessCheckpointStore,
 )
+from app.features.department_ai.classification_service import sanitize_safe_summary
 from app.features.department_ai.model_client import (
     DepartmentModelTransport,
     HttpxDepartmentModelTransport,
@@ -181,6 +182,60 @@ def build_work_execution_objective(
     )
 
 
+_PUBLIC_TRACE_ALLOWED_TOOLS = frozenset({"knowledge.retrieve", "copilot_retrieve_sop"})
+_PUBLIC_RECEIPT_ALLOWLIST = (
+    "call_id",
+    "tool_name",
+    "step",
+    "duration_ms",
+    "allowed",
+    "policy_outcome",
+    "visibility",
+    "summary",
+)
+
+
+def _classify_receipt_visibility(
+    tool_name: str,
+    *,
+    is_sensitive: bool,
+    identity_hiding: bool,
+    allowed: bool,
+) -> Literal["public", "staff_restricted"]:
+    """Fail-closed B6 visibility classifier: unfamiliar/case/operational tools stay restricted."""
+    if is_sensitive or identity_hiding or not allowed:
+        return "staff_restricted"
+    if tool_name in _PUBLIC_TRACE_ALLOWED_TOOLS:
+        return "public"
+    return "staff_restricted"
+
+
+def project_public_trace_event(
+    receipt: dict[str, Any],
+    *,
+    run_id: str,
+    correlation_id: str | None = None,
+    is_sensitive: bool = False,
+    identity_hiding: bool = False,
+) -> dict[str, Any] | None:
+    """Return an explicit-allowlist public trace event, or None if restricted."""
+    if is_sensitive or identity_hiding:
+        return None
+    tool_name = str(receipt.get("tool_name") or "")
+    vis = str(receipt.get("visibility") or "staff_restricted")
+    if vis != "public" or tool_name not in _PUBLIC_TRACE_ALLOWED_TOOLS:
+        return None
+    if not receipt.get("allowed", False):
+        return None
+    projected = {k: receipt[k] for k in _PUBLIC_RECEIPT_ALLOWLIST if k in receipt}
+    projected["summary"] = sanitize_safe_summary(str(projected.get("summary") or ""), max_len=240)
+    projected["run_id"] = run_id
+    if correlation_id:
+        projected["correlation_id"] = correlation_id
+    projected["visibility"] = "public"
+    return projected
+
+
 def build_investigation_plan_snapshot(
     *,
     tracking_ref: str,
@@ -192,22 +247,38 @@ def build_investigation_plan_snapshot(
     tool_receipts: list[dict[str, Any]],
     summary_text: str,
     run_status: str,
+    investigation_objective: str = "",
+    prior_plan_revision: int = 1,
+    approval_outcome: str | None = None,
 ) -> dict[str, Any]:
-    """Assemble a redacted, non-fabricating investigation plan snapshot from actual receipts."""
+    """Assemble a redacted, adaptive, fail-closed investigation plan from actual receipts."""
+    known_facts: list[str] = []
+    missing_information: list[str] = []
     retrieved_refs: list[str] = []
     related_refs: list[str] = []
+    recommended_actions: list[str] = []
+    pending_actions: list[str] = []
+    completed_actions: list[str] = []
+    blocked_actions: list[str] = []
     required_approvals: list[dict[str, Any]] = []
     denied_actions: list[str] = []
     evidence_limitations: list[str] = []
+    revision_reasons: list[str] = []
     tools_used: list[str] = []
+    has_restricted_receipt = False
 
     for rec in tool_receipts:
         t_name = str(rec.get("tool_name") or "")
         if t_name:
             tools_used.append(t_name)
+        vis = str(rec.get("visibility") or "staff_restricted")
+        if vis != "public":
+            has_restricted_receipt = True
         policy_outcome = str(rec.get("policy_outcome") or "")
         preview = rec.get("output_preview")
+
         if policy_outcome == "PENDING_APPROVAL" and isinstance(preview, dict):
+            pending_actions.append(t_name)
             required_approvals.append(
                 {
                     "tool_name": t_name,
@@ -217,65 +288,123 @@ def build_investigation_plan_snapshot(
             )
         elif not rec.get("allowed", False):
             denied_actions.append(t_name)
-        if t_name in {"knowledge.retrieve", "copilot_retrieve_sop"} and isinstance(preview, dict):
-            for c in preview.get("citations") or []:
-                if isinstance(c, dict) and c.get("source_key"):
-                    retrieved_refs.append(str(c["source_key"]))
-            if preview.get("reliable") is False and preview.get("notice"):
-                evidence_limitations.append(redact_secrets(str(preview["notice"]))[:240])
-        if t_name == "detect_related_incidents" and isinstance(preview, dict):
-            for cand in preview.get("candidates") or []:
-                if isinstance(cand, dict) and cand.get("tracking_ref"):
-                    related_refs.append(str(cand["tracking_ref"]))
-        if t_name == "analyse_evidence" and isinstance(preview, dict):
-            if preview.get("error_code") or preview.get("reliable") is False:
-                evidence_limitations.append(
-                    redact_secrets(str(preview.get("message") or preview.get("error_code")))[:240]
-                )
+            blocked_actions.append(t_name)
+            revision_reasons.append(f"action_denied:{t_name}")
+        elif t_name:
+            completed_actions.append(t_name)
 
-    next_step = (
-        "Await human supervisor approval before executing pending actions."
-        if run_status == "waiting_for_approval"
-        else (
-            "Human officer review required (sensitive/restricted policy)."
-            if (is_sensitive or identity_hiding)
-            else (
-                "Inspect failed execution error and retry safely."
-                if run_status == "failed"
-                else "Officer reviews briefing and confirms next operational step."
-            )
+        if isinstance(preview, dict):
+            if t_name == "case.get":
+                if preview.get("status"):
+                    known_facts.append(f"status={preview['status']}")
+                if preview.get("priority"):
+                    known_facts.append(f"priority={preview['priority']}")
+                missing = preview.get("missing_info") or preview.get("missing_details") or []
+                if isinstance(missing, list):
+                    for item in missing:
+                        if item:
+                            missing_information.append(str(item)[:120])
+                    if missing:
+                        revision_reasons.append("missing_citizen_information")
+            if t_name in {"knowledge.retrieve", "copilot_retrieve_sop"}:
+                cits = preview.get("citations") or []
+                for c in cits:
+                    if isinstance(c, dict) and c.get("source_key"):
+                        retrieved_refs.append(str(c["source_key"]))
+                if preview.get("reliable") is False or not cits:
+                    notice = redact_secrets(
+                        str(preview.get("notice") or "No reliable policy citation retrieved.")
+                    )[:240]
+                    evidence_limitations.append(notice)
+                    revision_reasons.append("knowledge_empty_or_unreliable")
+            if t_name == "detect_related_incidents":
+                cands = preview.get("candidates") or []
+                for cand in cands:
+                    if isinstance(cand, dict) and cand.get("tracking_ref"):
+                        related_refs.append(str(cand["tracking_ref"]))
+                if cands:
+                    revision_reasons.append("related_incident_discovered")
+                    recommended_actions.append(
+                        "Review related incidents for coordination without merging tickets."
+                    )
+            if t_name == "analyse_evidence":
+                if preview.get("error_code") or preview.get("reliable") is False:
+                    evidence_limitations.append(
+                        redact_secrets(str(preview.get("message") or preview.get("error_code")))[
+                            :240
+                        ]
+                    )
+                    revision_reasons.append("evidence_unavailable_or_inconclusive")
+                else:
+                    revision_reasons.append("new_evidence_inspected")
+
+    if approval_outcome == "REJECTED":
+        revision_reasons.append("approval_rejected_by_supervisor")
+        recommended_actions.append(
+            "Supervisor rejected proposed action; revise briefing or request officer guidance."
         )
+    if run_status == "failed":
+        revision_reasons.append("tool_or_model_execution_failed")
+
+    unique_reasons = list(dict.fromkeys(revision_reasons))
+    plan_revision = max(1, prior_plan_revision) + (1 if unique_reasons else 0)
+
+    if is_sensitive or identity_hiding:
+        next_step = "Human officer review required (sensitive/restricted policy)."
+    elif approval_outcome == "REJECTED":
+        next_step = "Proposed action rejected by supervisor; follow manual officer direction."
+    elif run_status == "waiting_for_approval":
+        next_step = "Await human supervisor approval before executing pending actions."
+    elif run_status == "failed":
+        next_step = "Inspect failed execution error and retry safely."
+    elif missing_information:
+        next_step = "Request missing information from citizen before operational transition."
+    else:
+        next_step = "Officer reviews briefing and confirms next operational step."
+
+    if not recommended_actions:
+        recommended_actions.append(next_step)
+
+    # Fail-closed visibility: any sensitive/restricted/denied/related-case content keeps plan
+    # staff_restricted so restricted data cannot leak through derived summaries.
+    plan_visibility: Literal["public", "staff_restricted"] = (
+        "staff_restricted"
+        if (
+            is_sensitive
+            or identity_hiding
+            or has_restricted_receipt
+            or bool(related_refs)
+            or bool(denied_actions)
+            or bool(required_approvals)
+        )
+        else "public"
     )
     return {
         "tracking_ref": tracking_ref,
         "grievance_status": grievance_status,
         "responsible_department": department_code,
+        "investigation_objective": redact_secrets(investigation_objective)[:300],
         "grievance_summary": redact_secrets((summary_text or "").strip())[:500],
-        "tools_used": tools_used,
+        "known_facts": list(dict.fromkeys(known_facts)),
+        "missing_information": list(dict.fromkeys(missing_information)),
+        "evidence_limitations": list(dict.fromkeys(evidence_limitations)),
         "supporting_references": list(dict.fromkeys(retrieved_refs)),
         "related_incidents": list(dict.fromkeys(related_refs)),
-        "evidence_limitations": list(dict.fromkeys(evidence_limitations)),
+        "recommended_actions": list(dict.fromkeys(recommended_actions)),
+        "pending_actions": list(dict.fromkeys(pending_actions)),
+        "completed_actions": list(dict.fromkeys(completed_actions)),
+        "blocked_actions": list(dict.fromkeys(blocked_actions)),
         "required_approvals": required_approvals,
         "denied_actions": denied_actions,
+        "tools_used": tools_used,
         "sensitive_human_review_required": bool(is_sensitive or identity_hiding),
         "auto_resolution_allowed": bool(auto_resolution_allowed),
+        "current_next_step": next_step,
         "next_step": next_step,
-        "visibility": "staff_restricted" if (is_sensitive or identity_hiding) else "public",
+        "plan_revision": plan_revision,
+        "revision_reasons": unique_reasons,
+        "visibility": plan_visibility,
     }
-
-
-def _classify_receipt_visibility(
-    tool_name: str,
-    *,
-    is_sensitive: bool,
-    identity_hiding: bool,
-    allowed: bool,
-) -> Literal["public", "staff_restricted"]:
-    if is_sensitive or identity_hiding or not allowed:
-        return "staff_restricted"
-    if tool_name in {"email.search", "email.get", "analyse_evidence"}:
-        return "staff_restricted"
-    return "public"
 
 
 class DepartmentWorkExecutionService:
@@ -952,6 +1081,7 @@ class DepartmentWorkExecutionService:
             tool_receipts=list(final_state["tool_receipts"]),
             summary_text=str(final_state.get("result_summary") or ""),
             run_status=final_status,
+            investigation_objective=objective,
         )
         return self._repo.finish_work_item_execution(
             actor.user_id,
