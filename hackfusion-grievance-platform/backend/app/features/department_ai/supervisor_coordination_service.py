@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
+import re
 import uuid
-from typing import Any
+from typing import Any, Literal
 from uuid import UUID
 
 from app.core.auth import AuthenticatedCitizen
@@ -46,16 +48,121 @@ from app.features.department_ai.work_execution_service import (
 MAX_SUPERVISOR_STEPS = 6
 MAX_SUPERVISOR_TOOLS = 8
 
-_CONFLICT_DISAGREEMENT_MARKERS = (
+ResponsibilityAssessment = Literal[
+    "PRIMARY",
+    "SUPPORTING",
+    "NOT_RESPONSIBLE",
+    "UNCERTAIN",
+    "REQUIRES_INSPECTION",
+]
+
+CoordinationOutcome = Literal[
+    "complete",
+    "partially_complete",
+    "waiting_for_approval",
+    "human_review_required",
+    "failed",
+    "provider_error",
+]
+
+_NEGATED_CONFLICT_RE = re.compile(
+    r"\b(?:no|without|zero|not\s+a)\s+(?:conflict|disagreement|dispute|overlap)\b"
+    r"|कोणताही\s+वाद\s+नाही|विरोध\s+नाही|मतभेद\s+नाही"
+    r"|कोई\s+विवाद\s+नहीं|कोई\s+मतभेद\s+नहीं",
+    re.IGNORECASE,
+)
+
+_PRIMARY_MARKERS = (
+    "primary responsible",
+    "primary responsibility",
+    "primary department",
+    "responsibility: primary",
+    "we are responsible",
+    "मुख्य जबाबदारी",
+    "प्राथमिक जिम्मेदारी",
+)
+_SUPPORTING_MARKERS = (
+    "supporting role",
+    "supporting department",
+    "responsibility: supporting",
+    "सहाय्यक भूमिका",
+    "सहायक भूमिका",
+)
+_NOT_RESPONSIBLE_MARKERS = (
     "not our department",
     "outside our scope",
-    "belongs to",
-    "another department",
-    "disagree",
-    "conflict",
     "not responsible",
-    "transfer to",
+    "belongs to another",
+    "responsibility: not_responsible",
+    "आमच्या विभागाचा नाही",
+    "जबाबदार नाही",
+    "हमारे विभाग का नहीं",
+    "जिम्मेदार नहीं",
 )
+_INSPECTION_MARKERS = (
+    "requires inspection",
+    "field inspection needed",
+    "responsibility: requires_inspection",
+    "तपासणी आवश्यक",
+    "निरीक्षण आवश्यक",
+)
+_UNCERTAIN_MARKERS = (
+    "uncertain",
+    "unclear ownership",
+    "responsibility: uncertain",
+    "अनिश्चित",
+    "स्पष्ट नहीं",
+)
+
+
+def parse_department_responsibility(summary: str) -> ResponsibilityAssessment:
+    """Classify a department finding's responsibility assessment (EN/HI/MR, negation-safe)."""
+    text = (summary or "").lower()
+    if any(m in text for m in _NOT_RESPONSIBLE_MARKERS):
+        return "NOT_RESPONSIBLE"
+    if any(m in text for m in _PRIMARY_MARKERS):
+        return "PRIMARY"
+    if any(m in text for m in _SUPPORTING_MARKERS):
+        return "SUPPORTING"
+    if any(m in text for m in _INSPECTION_MARKERS):
+        return "REQUIRES_INSPECTION"
+    if any(m in text for m in _UNCERTAIN_MARKERS):
+        return "UNCERTAIN"
+    return "SUPPORTING" if text.strip() else "UNCERTAIN"
+
+
+def detect_circular_dependencies(dependencies: list[tuple[str, str]]) -> bool:
+    """Return True if directed (task, depends_on) pairs contain a cycle."""
+    graph: dict[str, list[str]] = {}
+    for src, dst in dependencies:
+        graph.setdefault(src, []).append(dst)
+    visiting: set[str] = set()
+    visited: set[str] = set()
+
+    def _dfs(node: str) -> bool:
+        if node in visiting:
+            return True
+        if node in visited:
+            return False
+        visiting.add(node)
+        for nxt in graph.get(node, ()):
+            if _dfs(nxt):
+                return True
+        visiting.discard(node)
+        visited.add(node)
+        return False
+
+    return any(_dfs(n) for n in list(graph))
+
+
+def stable_delegation_idempotency_key(
+    *, grievance_id: UUID, target_department_code: str, brief: str
+) -> str:
+    """Stable cross-run delegation key independent of volatile LLM tool_call_id values."""
+    dept_norm = target_department_code.strip().upper()
+    brief_norm = " ".join((brief or "").lower().split())
+    digest = hashlib.sha256(f"{grievance_id}:{dept_norm}:{brief_norm}".encode()).hexdigest()[:16]
+    return f"del:{grievance_id}:{dept_norm}:{digest}"
 
 
 def build_supervisor_consolidation(
@@ -65,13 +172,17 @@ def build_supervisor_consolidation(
     approvals_count: int,
     supervisor_summary: str,
     is_sensitive: bool = False,
+    identity_hiding: bool = False,
+    dependencies: list[tuple[str, str]] | None = None,
 ) -> dict[str, Any]:
-    """Consolidate child agent findings honestly with conflict & partial-failure visibility."""
+    """Consolidate child agent findings with negation-safe, multilingual conflict detection."""
     completed: list[dict[str, Any]] = []
     incomplete: list[dict[str, Any]] = []
+    responsibility_assessments: dict[str, ResponsibilityAssessment] = {}
     conflicts: list[str] = []
     primary_code: str | None = None
     supporting_codes: list[str] = []
+    restricted = bool(is_sensitive or identity_hiding)
 
     for child in children:
         dept_code = child.target_department_code or str(child.target_department_id)
@@ -80,46 +191,87 @@ def build_supervisor_consolidation(
         elif dept_code not in supporting_codes:
             supporting_codes.append(dept_code)
 
+        safe_text = sanitize_safe_summary(
+            child.result_summary or child.outcome_detail or "", max_len=260
+        )
+        assessment = parse_department_responsibility(safe_text)
+        responsibility_assessments[dept_code] = assessment
         entry = {
             "assignment_id": str(child.id),
             "department_code": dept_code,
             "status": child.status,
             "outcome": child.outcome,
-            "summary": sanitize_safe_summary(
-                child.result_summary or child.outcome_detail or "", max_len=260
-            ),
+            "responsibility": assessment,
+            "summary": safe_text,
         }
         if child.status == "completed":
             completed.append(entry)
-            low_sum = entry["summary"].lower()
-            if any(m in low_sum for m in _CONFLICT_DISAGREEMENT_MARKERS):
+            cleaned_no_neg = _NEGATED_CONFLICT_RE.sub("", safe_text)
+            low_clean = cleaned_no_neg.lower()
+            if assessment == "NOT_RESPONSIBLE":
+                conflicts.append(f"{dept_code} declined primary responsibility ({assessment}).")
+            elif "disagree" in low_clean or re.search(r"\bconflict\b", low_clean):
                 conflicts.append(
-                    f"{dept_code} flagged responsibility/scope disagreement: "
-                    f"{entry['summary'][:140]}"
+                    f"{dept_code} reported an explicit disagreement: {safe_text[:120]}"
                 )
         else:
             incomplete.append(entry)
 
-    # Also detect divergent recommendations across >=2 completed departments.
-    if len(completed) >= 2 and any("recommend" in c["summary"].lower() for c in completed):
-        recs = [c["department_code"] + ":" + c["summary"][:80] for c in completed]
-        if len(set(recs)) > 1 and conflicts:
-            conflicts.append("Multiple departments returned non-identical responsibility claims.")
+    primary_claimants = [
+        c["department_code"] for c in completed if c["responsibility"] == "PRIMARY"
+    ]
+    if len(primary_claimants) >= 2:
+        conflicts.append(
+            f"Multiple incompatible PRIMARY responsibility claims: {', '.join(primary_claimants)}."
+        )
+
+    if completed and all(c["responsibility"] == "NOT_RESPONSIBLE" for c in completed):
+        conflicts.append("All investigated departments declined responsibility.")
+
+    dep_list = list(dependencies or ())
+    if dep_list and detect_circular_dependencies(dep_list):
+        conflicts.append("Circular dependency detected in recommended department action plan.")
 
     if primary_code is None and completed:
-        primary_code = completed[0]["department_code"]
+        primary_code = (
+            primary_claimants[0] if primary_claimants else completed[0]["department_code"]
+        )
     supporting_codes = [c for c in supporting_codes if c != primary_code]
 
-    requires_human_review = bool(is_sensitive or conflicts or incomplete or approvals_count > 0)
-    if is_sensitive:
-        citizen_safe_summary = "Your request is under restricted review by an authorized officer."
+    unique_conflicts = list(dict.fromkeys(conflicts))
+    requires_human_review = bool(
+        restricted or unique_conflicts or incomplete or approvals_count > 0
+    )
+
+    if approvals_count > 0:
+        coordination_outcome: CoordinationOutcome = "waiting_for_approval"
+    elif restricted or unique_conflicts:
+        coordination_outcome = "human_review_required"
     elif incomplete and completed:
+        coordination_outcome = "partially_complete"
+    elif incomplete and not completed:
+        has_provider_err = any(i["outcome"] == "provider_error" for i in incomplete)
+        coordination_outcome = "provider_error" if has_provider_err else "failed"
+    else:
+        coordination_outcome = "complete"
+
+    if restricted:
+        citizen_safe_summary = "Your request is under restricted review by an authorized officer."
+    elif coordination_outcome == "partially_complete":
         citizen_safe_summary = (
             "Part of the inter-department review is complete; remaining checks are pending."
         )
-    elif approvals_count > 0:
+    elif coordination_outcome == "waiting_for_approval":
         citizen_safe_summary = (
             "Department review completed; recommended action is awaiting supervisor approval."
+        )
+    elif coordination_outcome == "human_review_required":
+        citizen_safe_summary = (
+            "Department findings require human supervisor review to confirm ownership."
+        )
+    elif coordination_outcome in {"failed", "provider_error"}:
+        citizen_safe_summary = (
+            "Review could not be completed automatically and is queued for staff."
         )
     elif completed:
         citizen_safe_summary = (
@@ -140,9 +292,12 @@ def build_supervisor_consolidation(
             }
             for i in incomplete
         ],
-        "conflicts": list(dict.fromkeys(conflicts)),
+        "responsibility_assessments": responsibility_assessments,
+        "conflicts": unique_conflicts,
+        "action_dependencies": [{"task": a, "depends_on": b} for a, b in dep_list],
         "pending_approvals_count": approvals_count,
         "requires_human_review": requires_human_review,
+        "coordination_outcome": coordination_outcome,
         "coordination_mode": (
             "multi_department"
             if len(children) >= 2
@@ -150,7 +305,7 @@ def build_supervisor_consolidation(
         ),
         "consolidation_summary": sanitize_safe_summary(supervisor_summary, max_len=500),
         "citizen_safe_progress_summary": citizen_safe_summary,
-        "visibility": "staff_restricted" if (is_sensitive or conflicts) else "staff_restricted",
+        "visibility": "staff_restricted",
     }
 
 
@@ -237,6 +392,18 @@ class SupervisorCoordinationService:
         catalogue = self._catalogue_repo.load_catalogue(actor.user_id)
         provider, model = resolve_classifier_provider_and_model(self._settings)
 
+        # D1-13: Resolve authoritative sensitivity/identity-hiding flags from backend state.
+        is_sensitive = bool((root.allowed_scope or {}).get("is_sensitive", False))
+        identity_hiding = bool((root.allowed_scope or {}).get("identity_hiding", False))
+        flags_fn = getattr(self._repo, "get_grievance_sensitivity_flags", None)
+        if callable(flags_fn):
+            try:
+                s_flag, id_flag = flags_fn(actor.user_id, root.grievance_id)
+                is_sensitive = bool(s_flag)
+                identity_hiding = bool(id_flag)
+            except Exception:
+                pass
+
         dept_summary = [
             {
                 "source_department_id": d.source_department_id,
@@ -265,6 +432,8 @@ class SupervisorCoordinationService:
             "origin_department_id": str(root.target_department_id),
             "objective": payload.objective,
             "requested_target_department_code": payload.target_department_code,
+            "is_sensitive": is_sensitive,
+            "identity_hiding": identity_hiding,
             "departments": dept_summary,
             "limits": {
                 "max_depth": payload.max_depth,
@@ -426,13 +595,18 @@ class SupervisorCoordinationService:
                         )
                         continue
 
+                    stable_key = stable_delegation_idempotency_key(
+                        grievance_id=root.grievance_id,
+                        target_department_code=d_args.target_department_code,
+                        brief=d_args.brief,
+                    )
                     child = self._execute_delegated_child(
                         actor=actor,
                         parent=root,
                         target_department_code=d_args.target_department_code,
                         brief=d_args.brief,
                         mode=d_args.mode,
-                        idem_key=f"del:{root.id}:{d_args.target_department_code}:{tc.call_id}",
+                        idem_key=stable_key,
                     )
                     seen_delegations[dedup_key] = child
                     children.append(child)
@@ -487,10 +661,22 @@ class SupervisorCoordinationService:
             children=children,
             approvals_count=len(created_approvals),
             supervisor_summary=final_summary,
+            is_sensitive=is_sensitive,
+            identity_hiding=identity_hiding,
         )
-        if consolidation["conflicts"] and root_status == "completed":
+        # D1-16: Never fabricate waiting_approval when no approval record exists.
+        if consolidation["coordination_outcome"] == "waiting_for_approval":
             root_status = "waiting_approval"
             root_outcome = "needs_approval"
+        elif consolidation["coordination_outcome"] == "human_review_required":
+            root_status = "blocked"
+            root_outcome = "needs_approval"
+        elif consolidation["coordination_outcome"] == "partially_complete":
+            root_status = "blocked"
+            root_outcome = "employee_unavailable"
+        elif consolidation["coordination_outcome"] in {"failed", "provider_error"}:
+            root_status = "failed"
+            root_outcome = "provider_error"
         if not final_summary:
             if children:
                 final_summary = "; ".join(
@@ -524,6 +710,7 @@ class SupervisorCoordinationService:
             execution_events=self._repo.list_execution_events(
                 actor.user_id, grievance_id=root.grievance_id
             ),
+            consolidation=consolidation,
         )
 
     def _execute_delegated_child(
