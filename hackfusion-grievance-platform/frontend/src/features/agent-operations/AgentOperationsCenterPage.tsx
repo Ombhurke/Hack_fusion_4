@@ -3,7 +3,11 @@ import { AccessibilityProvider } from '../../accessibility/AccessibilityContext'
 import { WorkspaceShell } from '../../components/WorkspaceShell'
 import { LocaleProvider } from '../../i18n/LocaleContext'
 import { navigateSpa } from '../ai-support/tourEngine'
-import { fetchStaffAiOverview } from '../department-ai/api'
+import {
+  decideAiApproval,
+  executeDepartmentWorkItem,
+  fetchStaffAiOverview,
+} from '../department-ai/api'
 import type { StaffSupervisorOverviewResponse } from '../department-ai/types'
 import { getOfficerNavItems } from '../officer-portal/officerNav'
 import {
@@ -52,6 +56,10 @@ const AgentOperationsCenterContent: React.FC = () => {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [kindFilter, setKindFilter] = useState<string>('all')
+  const [busyItemId, setBusyItemId] = useState<string | null>(null)
+  const [actionMessage, setActionMessage] = useState<string | null>(null)
+  const [rejectingId, setRejectingId] = useState<string | null>(null)
+  const [rejectReason, setRejectReason] = useState<string>('')
 
   const refreshAll = useCallback(async (signal?: AbortSignal) => {
     try {
@@ -94,6 +102,61 @@ const AgentOperationsCenterContent: React.FC = () => {
 
   const openGrievance = (ref: string) => {
     navigateSpa(`/officer/grievances/${encodeURIComponent(ref)}`)
+  }
+
+  const handleApprove = async (itemId: string, approvalId: string) => {
+    if (busyItemId) return
+    setBusyItemId(itemId)
+    setActionMessage(null)
+    try {
+      await decideAiApproval(approvalId, {
+        decision: 'approve',
+        decision_note: 'Approved from Agent Operations Center Intervention Inbox.',
+      })
+      setActionMessage('Approval recorded. Refreshing operational state...')
+      await refreshAll()
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to approve action.')
+    } finally {
+      setBusyItemId(null)
+    }
+  }
+
+  const handleReject = async (itemId: string, approvalId: string) => {
+    if (busyItemId) return
+    const note = rejectReason.trim()
+    if (!note) {
+      setError('Enter a reason before rejecting this recommendation.')
+      return
+    }
+    setBusyItemId(itemId)
+    setActionMessage(null)
+    try {
+      await decideAiApproval(approvalId, { decision: 'reject', decision_note: note })
+      setRejectingId(null)
+      setRejectReason('')
+      setActionMessage('Rejection recorded. Refreshing operational state...')
+      await refreshAll()
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to reject action.')
+    } finally {
+      setBusyItemId(null)
+    }
+  }
+
+  const handleRetry = async (itemId: string, workItemId: string) => {
+    if (busyItemId) return
+    setBusyItemId(itemId)
+    setActionMessage(null)
+    try {
+      await executeDepartmentWorkItem(workItemId, true)
+      setActionMessage('Retry dispatched. Refreshing operational state...')
+      await refreshAll()
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to retry execution.')
+    } finally {
+      setBusyItemId(null)
+    }
   }
 
   return (
@@ -192,39 +255,106 @@ const AgentOperationsCenterContent: React.FC = () => {
               </select>
             </div>
 
+            {actionMessage ? (
+              <div
+                role="status"
+                className="rounded-md border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs text-emerald-900"
+              >
+                {actionMessage}
+              </div>
+            ) : null}
+
             {!inbox || inbox.items.length === 0 ? (
               <div className="rounded-lg border border-[var(--ls-border)] bg-white p-6 text-xs text-[var(--ls-muted)]">
                 No interventions match the current filter.
               </div>
             ) : (
               <div className="divide-y divide-[var(--ls-border)] rounded-lg border border-[var(--ls-border)] bg-white">
-                {inbox.items.map((item) => (
-                  <article key={item.item_id} className="p-4 space-y-2">
-                    <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                      <span className="font-semibold text-[var(--ls-ink)]">
-                        {item.grievance_ref || 'Scoped case'} · {item.kind.replace(/_/g, ' ')}
-                      </span>
-                      <span className="rounded border border-[var(--ls-border-strong)] bg-[var(--ls-canvas)] px-2 py-0.5 text-[11px] font-medium tabular-nums">
-                        {item.urgency} · {item.status}
-                      </span>
-                    </div>
-                    <p className="text-xs text-[var(--ls-ink)]">{item.reason}</p>
-                    <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-[var(--ls-muted)]">
-                      <span>
-                        Agent: {item.responsible_agent} · Required: {item.required_decision}
-                      </span>
-                      {item.grievance_ref ? (
-                        <button
-                          type="button"
-                          onClick={() => openGrievance(item.grievance_ref!)}
-                          className="font-medium text-[var(--ls-brand)] hover:underline"
-                        >
-                          Open case
-                        </button>
+                {inbox.items.map((item) => {
+                  const isBusy = busyItemId === item.item_id
+                  const isRejecting = rejectingId === item.item_id
+                  return (
+                    <article key={item.item_id} className="p-4 space-y-2">
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                        <span className="font-semibold text-[var(--ls-ink)]">
+                          {item.grievance_ref || 'Scoped case'} · {item.kind.replace(/_/g, ' ')}
+                        </span>
+                        <span className="rounded border border-[var(--ls-border-strong)] bg-[var(--ls-canvas)] px-2 py-0.5 text-[11px] font-medium tabular-nums">
+                          {item.urgency} · {item.status}
+                        </span>
+                      </div>
+                      <p className="text-xs text-[var(--ls-ink)]">{item.reason}</p>
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-[var(--ls-muted)]">
+                        <span>
+                          Agent: {item.responsible_agent} · Required: {item.required_decision}
+                        </span>
+                        <div className="flex flex-wrap items-center gap-2">
+                          {item.approval_id ? (
+                            <>
+                              <button
+                                type="button"
+                                disabled={isBusy}
+                                onClick={() => void handleApprove(item.item_id, item.approval_id!)}
+                                className="rounded border border-emerald-300 bg-emerald-50 px-2.5 py-1 font-medium text-emerald-900 disabled:opacity-60"
+                              >
+                                Approve
+                              </button>
+                              <button
+                                type="button"
+                                disabled={isBusy}
+                                onClick={() => {
+                                  setRejectingId(isRejecting ? null : item.item_id)
+                                  setRejectReason('')
+                                }}
+                                className="rounded border border-rose-300 bg-rose-50 px-2.5 py-1 font-medium text-rose-900 disabled:opacity-60"
+                              >
+                                Reject
+                              </button>
+                            </>
+                          ) : null}
+                          {item.kind === 'failed_investigation' && item.work_item_id ? (
+                            <button
+                              type="button"
+                              disabled={isBusy}
+                              onClick={() => void handleRetry(item.item_id, item.work_item_id!)}
+                              className="rounded border border-[var(--ls-border-strong)] bg-white px-2.5 py-1 font-medium text-[var(--ls-ink)] disabled:opacity-60"
+                            >
+                              Retry
+                            </button>
+                          ) : null}
+                          {item.grievance_ref ? (
+                            <button
+                              type="button"
+                              onClick={() => openGrievance(item.grievance_ref!)}
+                              className="font-medium text-[var(--ls-brand)] hover:underline"
+                            >
+                              Open case
+                            </button>
+                          ) : null}
+                        </div>
+                      </div>
+                      {isRejecting && item.approval_id ? (
+                        <div className="flex flex-wrap items-center gap-2 border-t border-[var(--ls-border)] pt-2">
+                          <input
+                            type="text"
+                            value={rejectReason}
+                            onChange={(e) => setRejectReason(e.target.value)}
+                            placeholder="Reason for rejecting this recommendation"
+                            className="min-w-[220px] flex-1 rounded border border-[var(--ls-border-strong)] bg-white px-2.5 py-1 text-xs text-[var(--ls-ink)]"
+                          />
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={() => void handleReject(item.item_id, item.approval_id!)}
+                            className="rounded border border-rose-600 bg-rose-600 px-2.5 py-1 text-xs font-medium text-white disabled:opacity-60"
+                          >
+                            Confirm reject
+                          </button>
+                        </div>
                       ) : null}
-                    </div>
-                  </article>
-                ))}
+                    </article>
+                  )
+                })}
               </div>
             )}
           </section>
