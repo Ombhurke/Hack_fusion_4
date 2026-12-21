@@ -1,0 +1,318 @@
+"""D1 Batch A API routes: AI Intervention Inbox, Real Analytics & Sanitized Trace Projection.
+
+All routes require authenticated staff scope via existing RLS-backed services.
+No duplicate approval system. No public external endpoint exposure. No fabricated metrics.
+"""
+
+from __future__ import annotations
+
+from datetime import datetime
+from typing import Any, Literal
+from uuid import UUID
+
+from fastapi import APIRouter, Depends, Query
+from pydantic import BaseModel, ConfigDict, Field
+
+from app.core.auth import AuthenticatedCitizen, get_current_citizen
+from app.features.department_ai.approval_service import AiApprovalService
+from app.features.department_ai.classification_service import sanitize_safe_summary
+from app.features.department_ai.dependencies import (
+    get_ai_approval_service,
+    get_department_operations_service,
+    get_supervisor_coordination_service,
+)
+from app.features.department_ai.operations_service import DepartmentOperationsService
+from app.features.department_ai.supervisor_coordination_service import (
+    SupervisorCoordinationService,
+)
+from app.features.department_ai.work_execution_service import project_public_trace_events
+
+agent_ops_router = APIRouter()
+
+InterventionKind = Literal[
+    "pending_approval",
+    "failed_investigation",
+    "blocked_investigation",
+    "employee_unavailable",
+    "responsibility_conflict",
+    "review_required",
+]
+
+
+class InterventionInboxItem(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    item_id: str
+    kind: InterventionKind
+    grievance_ref: str | None = None
+    department_code: str | None = None
+    department_name: str | None = None
+    responsible_agent: str
+    reason: str
+    required_decision: str
+    status: str
+    urgency: Literal["CRITICAL", "HIGH", "MEDIUM", "LOW"] = "MEDIUM"
+    approval_id: str | None = None
+    work_item_id: str | None = None
+    created_at: datetime | None = None
+    deadline_at: datetime | None = None
+    permitted_actions: list[str] = Field(default_factory=list)
+
+
+class InterventionInboxResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    items: list[InterventionInboxItem] = Field(default_factory=list)
+    total_count: int = 0
+    pending_approvals_count: int = 0
+    failed_count: int = 0
+    blocked_count: int = 0
+
+
+class AgentAnalyticsResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    data_available: bool = True
+    department_filter: str | None = None
+    active_investigations: int = 0
+    completed_investigations: int = 0
+    failed_investigations: int = 0
+    waiting_approval_investigations: int = 0
+    pending_approvals: int = 0
+    active_assignments: int = 0
+    total_tool_calls: int = 0
+    failed_tool_calls: int = 0
+    tool_failure_rate: float | None = None
+    avg_duration_ms: float | None = None
+    workflow_jobs_pending: int = 0
+    workflow_jobs_failed: int = 0
+    workflow_jobs_dead_letter: int = 0
+    department_workload: dict[str, int] = Field(default_factory=dict)
+    unavailable_metrics: list[str] = Field(default_factory=list)
+
+
+class SanitizedTraceProjectionResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    visibility: Literal["public_sanitized"] = "public_sanitized"
+    external_publication_enabled: Literal[False] = False
+    events: list[dict[str, Any]] = Field(default_factory=list)
+    omitted_restricted_count: int = 0
+
+
+@agent_ops_router.get(
+    "/officer/ai/interventions",
+    response_model=InterventionInboxResponse,
+)
+def list_ai_interventions(
+    department_id: UUID | None = Query(default=None),
+    kind: str | None = Query(default=None),
+    status_filter: str = Query(default="all"),
+    actor: AuthenticatedCitizen = Depends(get_current_citizen),
+    supervisor_svc: SupervisorCoordinationService = Depends(get_supervisor_coordination_service),
+    approval_svc: AiApprovalService = Depends(get_ai_approval_service),
+) -> InterventionInboxResponse:
+    """Unified staff Intervention Inbox aggregating existing approvals, failures & conflicts."""
+    overview = supervisor_svc.get_overview(actor)
+    approvals = approval_svc.list_approvals(actor, status_filter=status_filter)
+
+    items: list[InterventionInboxItem] = []
+    for a in approvals:
+        if department_id is not None and a.department_id != department_id:
+            continue
+        if a.status != "PENDING" and status_filter == "all":
+            continue
+        items.append(
+            InterventionInboxItem(
+                item_id=f"appr:{a.id}",
+                kind="pending_approval",
+                grievance_ref=a.tracking_ref,
+                department_name=a.department_name,
+                responsible_agent=a.requesting_employee_name or a.tool_name,
+                reason=sanitize_safe_summary(a.rationale or a.action_type, max_len=240),
+                required_decision=f"Approve or reject {a.action_type}",
+                status=a.status,
+                urgency="HIGH",
+                approval_id=str(a.id),
+                work_item_id=str(a.work_item_id) if a.work_item_id else None,
+                created_at=a.created_at,
+                deadline_at=a.expires_at,
+                permitted_actions=["approve", "reject", "open_case"]
+                if a.status == "PENDING"
+                else ["open_case"],
+            )
+        )
+
+    for w in overview.work_items:
+        if department_id is not None and w.work_item.department_id != department_id:
+            continue
+        st = w.work_item.status
+        if st == "FAILED":
+            i_kind: InterventionKind = "failed_investigation"
+            urgency: Literal["CRITICAL", "HIGH", "MEDIUM", "LOW"] = "HIGH"
+            req = "Inspect failure and retry if eligible"
+            actions = ["retry", "open_case"]
+        elif st == "BLOCKED_EMPLOYEE_UNAVAILABLE":
+            i_kind = "employee_unavailable"
+            urgency = "MEDIUM"
+            req = "Configure/publish department AI employee or handle manually"
+            actions = ["open_case"]
+        elif st == "WAITING_FOR_REVIEW":
+            i_kind = "review_required"
+            urgency = "HIGH"
+            req = "Supervisor review required"
+            actions = ["review", "open_case"]
+        else:
+            continue
+        items.append(
+            InterventionInboxItem(
+                item_id=f"wi:{w.work_item.id}",
+                kind=i_kind,
+                grievance_ref=w.tracking_ref,
+                department_code=w.department_code,
+                department_name=w.department_name,
+                responsible_agent=w.employee_name or (w.department_code or "department_ai"),
+                reason=sanitize_safe_summary(
+                    w.error_detail or w.work_item.blocked_reason or w.result_summary or st,
+                    max_len=240,
+                ),
+                required_decision=req,
+                status=st,
+                urgency=urgency,
+                work_item_id=str(w.work_item.id),
+                created_at=w.work_item.created_at,
+                permitted_actions=actions,
+            )
+        )
+
+    for asn in overview.assignments:
+        if department_id is not None and asn.target_department_id != department_id:
+            continue
+        if asn.status == "blocked" and "CONFLICT" in (asn.result_summary or "").upper():
+            items.append(
+                InterventionInboxItem(
+                    item_id=f"asn:{asn.id}",
+                    kind="responsibility_conflict",
+                    grievance_ref=asn.tracking_ref,
+                    department_code=asn.target_department_code,
+                    department_name=asn.target_department_name,
+                    responsible_agent="supervisor_coordinator",
+                    reason=sanitize_safe_summary(
+                        asn.result_summary or "Responsibility conflict", 240
+                    ),
+                    required_decision="Resolve department responsibility ownership",
+                    status=asn.status,
+                    urgency="HIGH",
+                    created_at=asn.created_at,
+                    permitted_actions=["review", "open_case"],
+                )
+            )
+
+    if kind and kind != "all":
+        items = [it for it in items if it.kind == kind]
+
+    items.sort(key=lambda x: x.created_at or datetime.min, reverse=True)
+    return InterventionInboxResponse(
+        items=items,
+        total_count=len(items),
+        pending_approvals_count=sum(1 for it in items if it.kind == "pending_approval"),
+        failed_count=sum(1 for it in items if it.kind == "failed_investigation"),
+        blocked_count=sum(
+            1
+            for it in items
+            if it.kind
+            in {"blocked_investigation", "employee_unavailable", "responsibility_conflict"}
+        ),
+    )
+
+
+@agent_ops_router.get(
+    "/officer/ai/analytics",
+    response_model=AgentAnalyticsResponse,
+)
+def get_agent_performance_analytics(
+    department_id: UUID | None = Query(default=None),
+    actor: AuthenticatedCitizen = Depends(get_current_citizen),
+    supervisor_svc: SupervisorCoordinationService = Depends(get_supervisor_coordination_service),
+    ops_svc: DepartmentOperationsService = Depends(get_department_operations_service),
+) -> AgentAnalyticsResponse:
+    """Compute real AI execution metrics strictly from persisted operational records."""
+    overview = supervisor_svc.get_overview(actor)
+    dashboard = ops_svc.get_dashboard(actor, department_id=department_id)
+
+    wis = [
+        w
+        for w in overview.work_items
+        if department_id is None or w.work_item.department_id == department_id
+    ]
+    total_tools = 0
+    failed_tools = 0
+    workload: dict[str, int] = {}
+    for w in wis:
+        code = w.department_code or str(w.work_item.department_id)
+        workload[code] = workload.get(code, 0) + 1
+        for r in w.tool_receipts or ():
+            total_tools += 1
+            if not r.get("allowed", False) or r.get("policy_outcome") in {"DENIED", "ERROR"}:
+                failed_tools += 1
+
+    durations = [
+        (w.completed_at - w.started_at).total_seconds() * 1000.0
+        for w in wis
+        if w.started_at is not None and w.completed_at is not None
+    ]
+    jobs = dashboard.workflow_jobs
+    return AgentAnalyticsResponse(
+        data_available=bool(wis or overview.assignments or jobs),
+        department_filter=str(department_id) if department_id else None,
+        active_investigations=sum(
+            1 for w in wis if w.work_item.status in {"RUNNING", "QUEUED_FOR_EMPLOYEE"}
+        ),
+        completed_investigations=sum(
+            1 for w in wis if w.work_item.status in {"COMPLETED", "HANDLED"}
+        ),
+        failed_investigations=sum(1 for w in wis if w.work_item.status == "FAILED"),
+        waiting_approval_investigations=sum(
+            1 for w in wis if w.work_item.status == "WAITING_FOR_REVIEW"
+        ),
+        pending_approvals=sum(1 for a in overview.approvals if a.status == "PENDING"),
+        active_assignments=sum(
+            1 for a in overview.assignments if a.status in {"queued", "running", "waiting_approval"}
+        ),
+        total_tool_calls=total_tools,
+        failed_tool_calls=failed_tools,
+        tool_failure_rate=(round(failed_tools / total_tools, 4) if total_tools > 0 else None),
+        avg_duration_ms=round(sum(durations) / len(durations), 1) if durations else None,
+        workflow_jobs_pending=sum(1 for j in jobs if j.status == "PENDING"),
+        workflow_jobs_failed=sum(1 for j in jobs if j.status == "FAILED"),
+        workflow_jobs_dead_letter=sum(1 for j in jobs if j.status == "DEAD_LETTER"),
+        department_workload=workload,
+        unavailable_metrics=["token_consumption_aggregate", "model_latency_p95"],
+    )
+
+
+@agent_ops_router.get(
+    "/officer/ai/traces/sanitized",
+    response_model=SanitizedTraceProjectionResponse,
+)
+def get_sanitized_trace_projection(
+    actor: AuthenticatedCitizen = Depends(get_current_citizen),
+    supervisor_svc: SupervisorCoordinationService = Depends(get_supervisor_coordination_service),
+) -> SanitizedTraceProjectionResponse:
+    """Return strict allowlist-projected demonstration trace events (staff-authenticated only)."""
+    overview = supervisor_svc.get_overview(actor)
+    projected: list[dict[str, Any]] = []
+    omitted = 0
+    for w in overview.work_items:
+        receipts = list(w.tool_receipts or ())
+        safe_batch = project_public_trace_events(
+            receipts,
+            run_id=str(w.employee_run_id or w.work_item.id),
+            correlation_id=str(w.work_item.workflow_run_id),
+        )
+        projected.extend(safe_batch)
+        omitted += max(0, len(receipts) - len(safe_batch))
+    return SanitizedTraceProjectionResponse(
+        events=projected,
+        omitted_restricted_count=omitted,
+    )
