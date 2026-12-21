@@ -414,19 +414,34 @@ def promote_agent_feedback(
     feedback_id: str,
     payload: PromoteFeedbackRequest,
     actor: AuthenticatedCitizen = Depends(get_current_citizen),
-    supervisor_svc: SupervisorCoordinationService = Depends(get_supervisor_coordination_service),
+    ops_svc: DepartmentOperationsService = Depends(get_department_operations_service),
 ) -> dict[str, Any]:
-    """Promote reviewed feedback to reference memory (authorized staff/supervisor only)."""
+    """Promote reviewed feedback to reference memory (authoritative admin/supervisor only)."""
     from fastapi import HTTPException
 
     from app.features.department_ai.batch_b_services import get_default_feedback_store
 
-    # Authoritative server-side staff scope check (never trust client-supplied role)
-    supervisor_svc.get_overview(actor)
+    # Derive authoritative role & department scope from backend state (never trust client).
+    dashboard = ops_svc.get_dashboard(actor)
+    if dashboard.scope == "platform_admin":
+        verified_role = "admin"
+    else:
+        authorized_depts = {
+            (e.department_code or "").strip().upper()
+            for e in dashboard.employees
+            if e.department_code
+        }
+        req_dept = payload.department_id.strip().upper()
+        if not authorized_depts or req_dept not in authorized_depts:
+            raise HTTPException(
+                status_code=403,
+                detail="Supervisor or admin authority for the target department is required.",
+            )
+        verified_role = "supervisor"
     try:
         updated = get_default_feedback_store().promote(
             feedback_id=feedback_id,
-            approver_role="supervisor",
+            approver_role=verified_role,
             department_id=payload.department_id,
         )
     except PermissionError as exc:
@@ -437,6 +452,7 @@ def promote_agent_feedback(
         "feedback_id": updated.feedback_id,
         "promoted_to_memory_id": updated.promoted_to_memory_id,
         "department_id": updated.department_id,
+        "verified_role": verified_role,
     }
 
 
@@ -485,3 +501,94 @@ def preview_agent_playground(
         permitted_tools=payload.permitted_tools,
         require_approval_for_writes=payload.require_approval_for_writes,
     )
+
+
+@agent_ops_router.post("/admin/department-ai/playground/live")
+def run_live_isolated_playground(
+    payload: PlaygroundPreviewRequest,
+    actor: AuthenticatedCitizen = Depends(get_current_citizen),
+    ops_svc: DepartmentOperationsService = Depends(get_department_operations_service),
+) -> dict[str, Any]:
+    """Run one bounded real-model test in strict sandbox mode (zero operational writes)."""
+    import time
+
+    from fastapi import HTTPException
+
+    from app.core.config import get_settings
+    from app.features.department_ai.batch_b_services import run_safe_playground_preview
+    from app.features.department_ai.model_client import (
+        HttpxDepartmentModelTransport,
+        ModelTurnMessage,
+    )
+
+    dashboard = ops_svc.get_dashboard(actor)
+    if dashboard.scope != "platform_admin":
+        raise HTTPException(
+            status_code=403,
+            detail="Administrator authority is required to run live AI Studio tests.",
+        )
+    preview = run_safe_playground_preview(
+        department_code=payload.department_code,
+        employee_name=payload.employee_name,
+        synthetic_complaint=payload.synthetic_complaint,
+        language=payload.language,
+        investigation_objective=payload.investigation_objective,
+        permitted_tools=payload.permitted_tools,
+        require_approval_for_writes=payload.require_approval_for_writes,
+    )
+    settings = get_settings()
+    transport = HttpxDepartmentModelTransport(settings)
+    provider = (settings.llm_provider or "google_gemini").strip().lower()
+    if provider in {"gemini", "google", "google_gemini"}:
+        provider = "google_gemini"
+    model_name = settings.llm_model or "gemini-2.5-flash"
+    t0 = time.monotonic()
+    try:
+        resp = transport.run_turn(
+            provider=provider,
+            model_name=model_name,
+            temperature=0.1,
+            timeout_seconds=min(float(settings.llm_timeout_seconds), 20.0),
+            messages=[
+                ModelTurnMessage(
+                    role="system",
+                    content=(
+                        f"You are {preview['employee_name']} for {preview['department_name']} "
+                        f"({preview['department_code']}). This is a DRY-RUN SANDBOX TEST. "
+                        "Provide a concise assessment, missing information, and recommended "
+                        "next step. Do NOT claim any operational action was executed."
+                    ),
+                ),
+                ModelTurnMessage(
+                    role="user",
+                    content=(
+                        f"Language: {payload.language}\n"
+                        f"Objective: {preview['investigation_objective']}\n"
+                        f"Synthetic complaint: {payload.synthetic_complaint}"
+                    ),
+                ),
+            ],
+            tools=[],
+        )
+        duration_ms = round((time.monotonic() - t0) * 1000.0, 1)
+        return {
+            **preview,
+            "mode": "live_model_sandbox",
+            "model_provider": provider,
+            "model_name": model_name,
+            "model_response": (resp.text or "").strip()[:2000],
+            "duration_ms": duration_ms,
+            "provider_available": True,
+        }
+    except Exception as exc:
+        duration_ms = round((time.monotonic() - t0) * 1000.0, 1)
+        return {
+            **preview,
+            "mode": "live_model_sandbox",
+            "model_provider": provider,
+            "model_name": model_name,
+            "model_response": None,
+            "duration_ms": duration_ms,
+            "provider_available": False,
+            "error_summary": f"Model provider unavailable: {type(exc).__name__}",
+        }

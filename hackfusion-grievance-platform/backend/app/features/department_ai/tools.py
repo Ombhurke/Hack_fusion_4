@@ -1483,13 +1483,13 @@ class Phase2ToolExecutor:
 
             if tool_name == "history.search":
                 from app.features.department_ai.historical_case_retrieval import (
-                    search_historical_grievances,
+                    search_historical_grievances_hybrid,
                 )
 
                 h_args = validated_args  # type: ignore[assignment]
                 # Department scope is strictly pinned to ctx.source_department_id — the model
                 # cannot override or request another department's history.
-                refs = search_historical_grievances(
+                refs, retrieval_mode = search_historical_grievances_hybrid(
                     department_id=ctx.source_department_id,
                     query=h_args.query,
                     category_id=h_args.category_id,
@@ -1500,7 +1500,7 @@ class Phase2ToolExecutor:
                     policy_outcome="SUCCEEDED",
                     safe_summary=(
                         f"Found {len(refs)} historical reference case(s) "
-                        "(multilingual lexical; advisory only, not policy)."
+                        f"({retrieval_mode}; advisory only, not policy)."
                     ),
                     result_payload=_cap_and_sanitize_payload(
                         {
