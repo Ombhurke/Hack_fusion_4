@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import uuid
+from typing import Any
 from uuid import UUID
 
 from app.core.auth import AuthenticatedCitizen
@@ -18,7 +19,10 @@ from app.features.department_ai.classification_repository import (
     ClassificationRepository,
     PostgresClassificationRepository,
 )
-from app.features.department_ai.classification_service import resolve_classifier_provider_and_model
+from app.features.department_ai.classification_service import (
+    resolve_classifier_provider_and_model,
+    sanitize_safe_summary,
+)
 from app.features.department_ai.model_client import (
     DepartmentModelTransport,
     HttpxDepartmentModelTransport,
@@ -41,6 +45,113 @@ from app.features.department_ai.work_execution_service import (
 
 MAX_SUPERVISOR_STEPS = 6
 MAX_SUPERVISOR_TOOLS = 8
+
+_CONFLICT_DISAGREEMENT_MARKERS = (
+    "not our department",
+    "outside our scope",
+    "belongs to",
+    "another department",
+    "disagree",
+    "conflict",
+    "not responsible",
+    "transfer to",
+)
+
+
+def build_supervisor_consolidation(
+    *,
+    primary_department_id: UUID,
+    children: list[AiTaskAssignmentRecord],
+    approvals_count: int,
+    supervisor_summary: str,
+    is_sensitive: bool = False,
+) -> dict[str, Any]:
+    """Consolidate child agent findings honestly with conflict & partial-failure visibility."""
+    completed: list[dict[str, Any]] = []
+    incomplete: list[dict[str, Any]] = []
+    conflicts: list[str] = []
+    primary_code: str | None = None
+    supporting_codes: list[str] = []
+
+    for child in children:
+        dept_code = child.target_department_code or str(child.target_department_id)
+        if child.target_department_id == primary_department_id and primary_code is None:
+            primary_code = dept_code
+        elif dept_code not in supporting_codes:
+            supporting_codes.append(dept_code)
+
+        entry = {
+            "assignment_id": str(child.id),
+            "department_code": dept_code,
+            "status": child.status,
+            "outcome": child.outcome,
+            "summary": sanitize_safe_summary(
+                child.result_summary or child.outcome_detail or "", max_len=260
+            ),
+        }
+        if child.status == "completed":
+            completed.append(entry)
+            low_sum = entry["summary"].lower()
+            if any(m in low_sum for m in _CONFLICT_DISAGREEMENT_MARKERS):
+                conflicts.append(
+                    f"{dept_code} flagged responsibility/scope disagreement: "
+                    f"{entry['summary'][:140]}"
+                )
+        else:
+            incomplete.append(entry)
+
+    # Also detect divergent recommendations across >=2 completed departments.
+    if len(completed) >= 2 and any("recommend" in c["summary"].lower() for c in completed):
+        recs = [c["department_code"] + ":" + c["summary"][:80] for c in completed]
+        if len(set(recs)) > 1 and conflicts:
+            conflicts.append("Multiple departments returned non-identical responsibility claims.")
+
+    if primary_code is None and completed:
+        primary_code = completed[0]["department_code"]
+    supporting_codes = [c for c in supporting_codes if c != primary_code]
+
+    requires_human_review = bool(is_sensitive or conflicts or incomplete or approvals_count > 0)
+    if is_sensitive:
+        citizen_safe_summary = "Your request is under restricted review by an authorized officer."
+    elif incomplete and completed:
+        citizen_safe_summary = (
+            "Part of the inter-department review is complete; remaining checks are pending."
+        )
+    elif approvals_count > 0:
+        citizen_safe_summary = (
+            "Department review completed; recommended action is awaiting supervisor approval."
+        )
+    elif completed:
+        citizen_safe_summary = (
+            "Relevant department review(s) completed and briefing prepared for officer action."
+        )
+    else:
+        citizen_safe_summary = "Coordination initiated; awaiting department review."
+
+    return {
+        "primary_department_code": primary_code,
+        "supporting_department_codes": supporting_codes,
+        "completed_departments": [c["department_code"] for c in completed],
+        "incomplete_departments": [
+            {
+                "department_code": i["department_code"],
+                "status": i["status"],
+                "outcome": i["outcome"],
+            }
+            for i in incomplete
+        ],
+        "conflicts": list(dict.fromkeys(conflicts)),
+        "pending_approvals_count": approvals_count,
+        "requires_human_review": requires_human_review,
+        "coordination_mode": (
+            "multi_department"
+            if len(children) >= 2
+            else ("single_department" if len(children) == 1 else "supervisor_only")
+        ),
+        "consolidation_summary": sanitize_safe_summary(supervisor_summary, max_len=500),
+        "citizen_safe_progress_summary": citizen_safe_summary,
+        "visibility": "staff_restricted" if (is_sensitive or conflicts) else "staff_restricted",
+    }
 
 
 def _supervisor_tools() -> list[ToolSchemaSpec]:
@@ -138,10 +249,16 @@ class SupervisorCoordinationService:
             "You are LokSuno's Supervisor AI Coordinator. Coordinate investigation across "
             "authorized departments via inspect_work, request_update, and delegate tools.\n"
             "Rules:\n"
-            "1. Only delegate bounded tasks to relevant departments in the catalogue.\n"
-            "2. Respect department boundaries, jurisdiction and sensitive-case rules.\n"
-            "3. Never fabricate outcomes — report only actual delegated tool results.\n"
-            "4. Never attempt to close sensitive grievances or reject grievances."
+            "1. Decide conditionally whether multi-department delegation adds value. For simple "
+            "single-department grievances, delegate only to that one department (do NOT force "
+            "unnecessary multi-agent calls).\n"
+            "2. Use ONLY departments present in the provided catalogue; never invent department "
+            "codes or delegate duplicate tasks to the same department.\n"
+            "3. Give each delegated department a concise, scoped investigation brief.\n"
+            "4. Never fabricate outcomes or agreement — when departments disagree or one is "
+            "unavailable, explicitly surface the conflict or incomplete investigation.\n"
+            "5. Never attempt to close sensitive grievances or reject grievances. Preserve "
+            "sensitive/identity-hiding isolation."
         )
         user_ctx = {
             "grievance_ref": root.tracking_ref or str(root.grievance_id),
@@ -162,6 +279,7 @@ class SupervisorCoordinationService:
 
         children: list[AiTaskAssignmentRecord] = []
         created_approvals: list[AiActionApprovalRecord] = []
+        seen_delegations: dict[tuple[str, str], AiTaskAssignmentRecord] = {}
         tool_calls_used = 0
         final_summary = ""
         root_status = "completed"
@@ -280,6 +398,34 @@ class SupervisorCoordinationService:
                         )
                         continue
 
+                    dedup_key = (
+                        d_args.target_department_code.strip().upper(),
+                        " ".join(d_args.brief.lower().split()),
+                    )
+                    if dedup_key in seen_delegations:
+                        prior_child = seen_delegations[dedup_key]
+                        messages.append(
+                            ModelTurnMessage(
+                                role="tool",
+                                content=json.dumps(
+                                    {
+                                        "assignment_id": str(prior_child.id),
+                                        "target_department_code": (
+                                            prior_child.target_department_code
+                                        ),
+                                        "status": prior_child.status,
+                                        "outcome": prior_child.outcome,
+                                        "deduplicated": True,
+                                        "result_summary": prior_child.result_summary,
+                                    },
+                                    default=str,
+                                ),
+                                tool_call_id=tc.call_id,
+                                tool_name=tc.tool_name,
+                            )
+                        )
+                        continue
+
                     child = self._execute_delegated_child(
                         actor=actor,
                         parent=root,
@@ -288,6 +434,7 @@ class SupervisorCoordinationService:
                         mode=d_args.mode,
                         idem_key=f"del:{root.id}:{d_args.target_department_code}:{tc.call_id}",
                     )
+                    seen_delegations[dedup_key] = child
                     children.append(child)
                     if child.status == "waiting_approval":
                         root_status = "waiting_approval"
@@ -335,6 +482,15 @@ class SupervisorCoordinationService:
             if root_outcome == "budget_exhausted":
                 break
 
+        consolidation = build_supervisor_consolidation(
+            primary_department_id=root.target_department_id,
+            children=children,
+            approvals_count=len(created_approvals),
+            supervisor_summary=final_summary,
+        )
+        if consolidation["conflicts"] and root_status == "completed":
+            root_status = "waiting_approval"
+            root_outcome = "needs_approval"
         if not final_summary:
             if children:
                 final_summary = "; ".join(
@@ -344,6 +500,15 @@ class SupervisorCoordinationService:
                 )
             else:
                 final_summary = "Supervisor coordination finished."
+        if consolidation["conflicts"]:
+            conflict_note = " | CONFLICTS: " + "; ".join(consolidation["conflicts"])
+            final_summary = (final_summary + conflict_note)[:1000]
+        if consolidation["incomplete_departments"]:
+            inc_codes = ", ".join(
+                f"{x['department_code']} ({x['status']})"
+                for x in consolidation["incomplete_departments"]
+            )
+            final_summary = (f"{final_summary} | INCOMPLETE: {inc_codes}")[:1000]
 
         root = self._repo.update_assignment_state(
             actor.user_id,
