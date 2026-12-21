@@ -427,9 +427,9 @@ def promote_agent_feedback(
         verified_role = "admin"
     else:
         authorized_depts = {
-            (e.department_code or "").strip().upper()
+            (e.source_department_id or "").strip().upper()
             for e in dashboard.employees
-            if e.department_code
+            if e.source_department_id
         }
         req_dept = payload.department_id.strip().upper()
         if not authorized_depts or req_dept not in authorized_depts:
