@@ -34,6 +34,80 @@ _TOKEN_RE = re.compile(r"[A-Za-z0-9\u0900-\u097F]{2,}")
 _DEFAULT_HISTORY_CSV = (
     Path(__file__).resolve().parents[4] / "data" / "source" / "mock_grievance_history.csv"
 )
+_DEFAULT_VECTOR_INDEX_PATH = (
+    Path(__file__).resolve().parents[3] / "data" / "generated" / "historical_embeddings.json"
+)
+
+
+def save_historical_embedding_index(
+    entries: list[HistoricalEmbeddingIndexEntry] | tuple[HistoricalEmbeddingIndexEntry, ...],
+    path: Path | None = None,
+) -> Path:
+    """Persist fingerprinted historical embedding entries to a local JSON index file."""
+    import json
+
+    target = path or _DEFAULT_VECTOR_INDEX_PATH
+    target.parent.mkdir(parents=True, exist_ok=True)
+    payload = [
+        {
+            "grievance_id": e.grievance_id,
+            "department_id": e.department_id,
+            "category_id": e.category_id,
+            "content_sha256": e.content_sha256,
+            "embedding_model": e.embedding_model,
+            "embedding_version": e.embedding_version,
+            "dimensions": e.dimensions,
+            "vector": list(e.vector),
+            "broad_location_taluka": e.broad_location_taluka,
+            "broad_location_locality": e.broad_location_locality,
+            "status": e.status,
+            "resolution_summary": e.resolution_summary,
+            "sla_days": e.sla_days,
+        }
+        for e in entries
+    ]
+    target.write_text(json.dumps(payload), encoding="utf-8")
+    return target
+
+
+def load_historical_embedding_index(
+    path: Path | None = None,
+) -> list[HistoricalEmbeddingIndexEntry]:
+    """Load persisted historical embedding entries if present; returns [] otherwise."""
+    import json
+
+    target = path or _DEFAULT_VECTOR_INDEX_PATH
+    if not target.exists():
+        return []
+    try:
+        raw = json.loads(target.read_text(encoding="utf-8"))
+    except Exception:
+        return []
+    if not isinstance(raw, list):
+        return []
+    entries: list[HistoricalEmbeddingIndexEntry] = []
+    for item in raw:
+        if not isinstance(item, dict) or not isinstance(item.get("vector"), list):
+            continue
+        entries.append(
+            HistoricalEmbeddingIndexEntry(
+                grievance_id=str(item.get("grievance_id") or ""),
+                department_id=str(item.get("department_id") or ""),
+                category_id=str(item.get("category_id") or ""),
+                content_sha256=str(item.get("content_sha256") or ""),
+                embedding_model=str(item.get("embedding_model") or ""),
+                embedding_version=str(item.get("embedding_version") or ""),
+                dimensions=int(item.get("dimensions") or len(item["vector"])),
+                vector=tuple(float(v) for v in item["vector"]),
+                broad_location_taluka=str(item.get("broad_location_taluka") or ""),
+                broad_location_locality=str(item.get("broad_location_locality") or ""),
+                status=str(item.get("status") or ""),
+                resolution_summary=str(item.get("resolution_summary") or ""),
+                sla_days=item.get("sla_days"),
+            )
+        )
+    return entries
+
 
 # Focused civic domain cross-language bridge (en <-> hi <-> mr) so Marathi/Hindi queries
 # match English-stored historical records without pretending to be neural embeddings.

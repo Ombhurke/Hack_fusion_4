@@ -1482,16 +1482,23 @@ class Phase2ToolExecutor:
                 )
 
             if tool_name == "history.search":
+                from app.core.config import get_settings
+                from app.features.department_ai.embedding_client import HttpxEmbeddingTransport
                 from app.features.department_ai.historical_case_retrieval import (
+                    load_historical_embedding_index,
                     search_historical_grievances_hybrid,
                 )
 
                 h_args = validated_args  # type: ignore[assignment]
+                idx_entries = load_historical_embedding_index()
+                embedder = HttpxEmbeddingTransport(get_settings()) if idx_entries else None
                 # Department scope is strictly pinned to ctx.source_department_id — the model
                 # cannot override or request another department's history.
                 refs, retrieval_mode = search_historical_grievances_hybrid(
                     department_id=ctx.source_department_id,
                     query=h_args.query,
+                    index_entries=idx_entries or None,
+                    transport=embedder,
                     category_id=h_args.category_id,
                     top_k=h_args.top_k,
                 )
@@ -1505,7 +1512,7 @@ class Phase2ToolExecutor:
                     result_payload=_cap_and_sanitize_payload(
                         {
                             "department_id": ctx.source_department_id,
-                            "retrieval_mode": "multilingual_lexical_historical_reference",
+                            "retrieval_mode": retrieval_mode,
                             "is_authoritative_policy": False,
                             "references": [
                                 {
@@ -1515,6 +1522,7 @@ class Phase2ToolExecutor:
                                     "resolution_summary": r.resolution_summary,
                                     "sla_days": r.sla_days,
                                     "score": r.score,
+                                    "retrieval_mode": r.retrieval_mode,
                                     "record_origin": r.record_origin,
                                 }
                                 for r in refs

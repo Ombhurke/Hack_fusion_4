@@ -409,35 +409,62 @@ def get_agent_feedback_analytics(
     return get_default_feedback_store().analytics(department_id=department_id)
 
 
+def _resolve_authoritative_feedback_role(
+    actor_user_id: UUID,
+    department_code: str,
+) -> str | None:
+    """Resolve authoritative role ('admin'|'supervisor') directly from DB staff_assignments.
+
+    Plain 'officer' membership returns None and MUST NOT grant feedback promotion authority.
+    """
+    from app.core.config import get_settings
+    from app.core.database import open_backend_service_transaction
+
+    dept_norm = department_code.strip().upper()
+    with open_backend_service_transaction(get_settings()) as conn:
+        row = conn.execute(
+            """
+            SELECT app.is_platform_admin(%s::uuid)
+            """,
+            (str(actor_user_id),),
+        ).fetchone()
+        if row and bool(row[0]):
+            return "admin"
+        sa = conn.execute(
+            """
+            SELECT sa.role
+            FROM app.staff_assignments sa
+            JOIN app.departments d ON d.id = sa.department_id
+            WHERE sa.user_id = %s::uuid
+              AND sa.is_active = true
+              AND UPPER(d.source_department_id) = %s
+              AND sa.role IN ('supervisor', 'admin')
+            LIMIT 1
+            """,
+            (str(actor_user_id), dept_norm),
+        ).fetchone()
+        if sa and sa[0] in {"supervisor", "admin"}:
+            return str(sa[0])
+    return None
+
+
 @agent_ops_router.post("/officer/ai/feedback/{feedback_id}/promote")
 def promote_agent_feedback(
     feedback_id: str,
     payload: PromoteFeedbackRequest,
     actor: AuthenticatedCitizen = Depends(get_current_citizen),
-    ops_svc: DepartmentOperationsService = Depends(get_department_operations_service),
 ) -> dict[str, Any]:
     """Promote reviewed feedback to reference memory (authoritative admin/supervisor only)."""
     from fastapi import HTTPException
 
     from app.features.department_ai.batch_b_services import get_default_feedback_store
 
-    # Derive authoritative role & department scope from backend state (never trust client).
-    dashboard = ops_svc.get_dashboard(actor)
-    if dashboard.scope == "platform_admin":
-        verified_role = "admin"
-    else:
-        authorized_depts = {
-            (e.source_department_id or "").strip().upper()
-            for e in dashboard.employees
-            if e.source_department_id
-        }
-        req_dept = payload.department_id.strip().upper()
-        if not authorized_depts or req_dept not in authorized_depts:
-            raise HTTPException(
-                status_code=403,
-                detail="Supervisor or admin authority for the target department is required.",
-            )
-        verified_role = "supervisor"
+    verified_role = _resolve_authoritative_feedback_role(actor.user_id, payload.department_id)
+    if verified_role not in {"supervisor", "admin"}:
+        raise HTTPException(
+            status_code=403,
+            detail="Active supervisor or admin authority for the target department is required.",
+        )
     try:
         updated = get_default_feedback_store().promote(
             feedback_id=feedback_id,
@@ -518,6 +545,7 @@ def run_live_isolated_playground(
     from app.features.department_ai.batch_b_services import run_safe_playground_preview
     from app.features.department_ai.model_client import (
         HttpxDepartmentModelTransport,
+        ModelRuntimeError,
         ModelTurnMessage,
     )
 
@@ -544,11 +572,12 @@ def run_live_isolated_playground(
     model_name = settings.llm_model or "gemini-2.5-flash"
     t0 = time.monotonic()
     try:
-        resp = transport.run_turn(
+        resp = transport.complete_turn(
             provider=provider,
-            model_name=model_name,
+            model=model_name,
             temperature=0.1,
             timeout_seconds=min(float(settings.llm_timeout_seconds), 20.0),
+            max_tokens=1024,
             messages=[
                 ModelTurnMessage(
                     role="system",
@@ -580,7 +609,7 @@ def run_live_isolated_playground(
             "duration_ms": duration_ms,
             "provider_available": True,
         }
-    except Exception as exc:
+    except ModelRuntimeError as exc:
         duration_ms = round((time.monotonic() - t0) * 1000.0, 1)
         return {
             **preview,
@@ -590,5 +619,5 @@ def run_live_isolated_playground(
             "model_response": None,
             "duration_ms": duration_ms,
             "provider_available": False,
-            "error_summary": f"Model provider unavailable: {type(exc).__name__}",
+            "error_summary": f"Model provider error ({exc.code}): {str(exc)[:160]}",
         }

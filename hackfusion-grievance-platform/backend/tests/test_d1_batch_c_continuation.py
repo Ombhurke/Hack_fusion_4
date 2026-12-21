@@ -65,13 +65,20 @@ class _DeptScopedOpsSvc:
 
 
 def test_promote_feedback_blocks_cross_department_supervisor() -> None:
+    from unittest.mock import patch
+
     sup = AuthenticatedCitizen(user_id=uuid.uuid4(), email="sup@d001.gov.in")
-    with pytest.raises(HTTPException) as exc:
+    with (
+        patch(
+            "app.features.department_ai.agent_ops_routes._resolve_authoritative_feedback_role",
+            return_value=None,
+        ),
+        pytest.raises(HTTPException) as exc,
+    ):
         promote_agent_feedback(
             feedback_id="fb-nonexistent",
             payload=PromoteFeedbackRequest(department_id="D002"),
             actor=sup,
-            ops_svc=_DeptScopedOpsSvc(scope="department_staff", dept_code="D001"),  # type: ignore[arg-type]
         )
     assert exc.value.status_code == 403
 

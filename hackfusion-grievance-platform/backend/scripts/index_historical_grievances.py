@@ -18,7 +18,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from app.core.config import get_settings
 from app.features.department_ai.embedding_client import HttpxEmbeddingTransport
-from app.features.department_ai.historical_case_retrieval import build_historical_embedding_index
+from app.features.department_ai.historical_case_retrieval import (
+    build_historical_embedding_index,
+    load_historical_embedding_index,
+    save_historical_embedding_index,
+)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -26,19 +30,34 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--department", type=str, default=None, help="Department code (e.g., D002)")
     parser.add_argument("--max-records", type=int, default=25, help="Max records per batch (<=200)")
     parser.add_argument(
+        "--output",
+        type=Path,
+        default=None,
+        help="Optional local JSON vector index output path",
+    )
+    parser.add_argument(
         "--live",
         action="store_true",
         help="Invoke configured embedding provider (default is safe --dry-run)",
     )
     args = parser.parse_args(argv)
 
+    existing = load_historical_embedding_index(args.output)
+    seen_fps = {e.grievance_id: e.content_sha256 for e in existing}
     transport = HttpxEmbeddingTransport(get_settings()) if args.live else None
     report = build_historical_embedding_index(
         department_id=args.department,
+        existing_fingerprints=seen_fps,
         transport=transport,
         max_records=args.max_records,
         dry_run=not args.live,
     )
+    persisted_path: str | None = None
+    if not report.dry_run and report.entries:
+        merged = {e.grievance_id: e for e in existing}
+        for e in report.entries:
+            merged[e.grievance_id] = e
+        persisted_path = str(save_historical_embedding_index(list(merged.values()), args.output))
     print(
         json.dumps(
             {
@@ -48,6 +67,7 @@ def main(argv: list[str] | None = None) -> int:
                 "skipped_sensitive_or_open": report.skipped_sensitive_or_open,
                 "deduplicated_unchanged": report.deduplicated_unchanged,
                 "embedded_count": report.embedded_count,
+                "persisted_index_path": persisted_path,
                 "embedding_model": report.embedding_model,
                 "embedding_version": report.embedding_version,
             },
