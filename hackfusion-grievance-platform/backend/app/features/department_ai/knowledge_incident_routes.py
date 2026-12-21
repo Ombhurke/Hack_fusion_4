@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile, status
 
 from app.core.auth import AuthenticatedCitizen, get_current_citizen
 from app.features.department_ai.cnn_image_evaluator import CnnEvaluationReport
@@ -207,3 +207,60 @@ def get_cnn_image_evaluation_report(
 ) -> CnnEvaluationReport:
     _ = actor
     return service.get_cnn_evaluation()
+
+
+_ALLOWED_KNOWLEDGE_SUFFIXES = {".txt", ".md", ".csv"}
+_MAX_KNOWLEDGE_UPLOAD_BYTES = 2 * 1024 * 1024
+
+
+@ki_router.post("/admin/ai/knowledge/upload-preview")
+async def preview_uploaded_knowledge_document(
+    file: UploadFile = File(...),
+    actor: AuthenticatedCitizen = Depends(get_current_citizen),
+) -> dict[str, object]:
+    """Validate and extract untrusted text from an uploaded SOP/reference file (no auto-publish)."""
+    _ = actor
+    filename = (file.filename or "").strip()
+    lower = filename.lower()
+    suffix = next((s for s in _ALLOWED_KNOWLEDGE_SUFFIXES if lower.endswith(s)), None)
+    if suffix is None:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Unsupported file type. Allowed formats: .txt, .md, .csv.",
+        )
+    raw = await file.read(_MAX_KNOWLEDGE_UPLOAD_BYTES + 1)
+    if len(raw) > _MAX_KNOWLEDGE_UPLOAD_BYTES:
+        raise HTTPException(
+            status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+            detail="Document exceeds 2 MB upload limit.",
+        )
+    if not raw or b"\x00" in raw:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="File is empty or contains unreadable binary bytes.",
+        )
+    try:
+        text = raw.decode("utf-8-sig").strip()
+    except UnicodeDecodeError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="File must be UTF-8 encoded text.",
+        ) from exc
+    if not text:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Uploaded document contains no extractable text.",
+        )
+    return {
+        "filename": filename,
+        "format": suffix.lstrip("."),
+        "byte_size": len(raw),
+        "char_count": len(text),
+        "extracted_text_preview": text[:4000],
+        "trust_classification": "untrusted_reference_material",
+        "auto_published": False,
+        "note": (
+            "Extracted content is treated as untrusted reference material and cannot override "
+            "system instructions, permissions, or action policy."
+        ),
+    }
