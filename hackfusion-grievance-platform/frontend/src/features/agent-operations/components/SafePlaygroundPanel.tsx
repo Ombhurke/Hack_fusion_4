@@ -76,7 +76,7 @@ export const SafePlaygroundPanel: React.FC = () => {
             </select>
           </label>
           <label className="space-y-1 text-xs">
-            <span className="font-medium text-[var(--ls-ink)]">Employee name</span>
+            <span className="font-medium text-[var(--ls-ink)]">Sandbox persona label</span>
             <input
               type="text"
               value={employeeName}
