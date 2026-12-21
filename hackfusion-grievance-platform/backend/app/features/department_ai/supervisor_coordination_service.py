@@ -116,8 +116,19 @@ _UNCERTAIN_MARKERS = (
 
 
 def parse_department_responsibility(summary: str) -> ResponsibilityAssessment:
-    """Classify a department finding's responsibility assessment (EN/HI/MR, negation-safe)."""
-    text = (summary or "").lower()
+    """Classify a department finding's responsibility assessment (structured first, EN/HI/MR)."""
+    raw = (summary or "").strip()
+    # D1-24: Prefer explicit structured responsibility key over free-form wording.
+    struct_match = re.search(
+        r'"?responsibility"?\s*[:=]\s*"?(PRIMARY|SUPPORTING|NOT_RESPONSIBLE|'
+        r'UNCERTAIN|REQUIRES_INSPECTION)"?',
+        raw,
+        re.IGNORECASE,
+    )
+    if struct_match:
+        return struct_match.group(1).upper()  # type: ignore[return-value]
+
+    text = raw.lower()
     if any(m in text for m in _NOT_RESPONSIBLE_MARKERS):
         return "NOT_RESPONSIBLE"
     if any(m in text for m in _PRIMARY_MARKERS):
@@ -128,7 +139,45 @@ def parse_department_responsibility(summary: str) -> ResponsibilityAssessment:
         return "REQUIRES_INSPECTION"
     if any(m in text for m in _UNCERTAIN_MARKERS):
         return "UNCERTAIN"
-    return "SUPPORTING" if text.strip() else "UNCERTAIN"
+    return "SUPPORTING" if text else "UNCERTAIN"
+
+
+def validate_action_plan_dependencies(
+    actions: list[dict[str, Any]],
+) -> tuple[list[dict[str, Any]], list[str]]:
+    """Validate action dependency items for unknown prerequisites and circular graphs."""
+    valid_ids = {str(a.get("action_id") or "").strip() for a in actions if a.get("action_id")}
+    errors: list[str] = []
+    edges: list[tuple[str, str]] = []
+    normalized: list[dict[str, Any]] = []
+    for a in actions:
+        aid = str(a.get("action_id") or "").strip()
+        if not aid:
+            errors.append("Action item missing action_id.")
+            continue
+        prereqs = [
+            str(p).strip() for p in (a.get("prerequisite_action_ids") or ()) if str(p).strip()
+        ]
+        unknown = [p for p in prereqs if p not in valid_ids]
+        if unknown:
+            errors.append(f"Action '{aid}' references unknown prerequisite(s): {unknown}.")
+        for p in prereqs:
+            if p in valid_ids:
+                edges.append((aid, p))
+        normalized.append(
+            {
+                "action_id": aid,
+                "department_code": str(a.get("department_code") or ""),
+                "description": sanitize_safe_summary(str(a.get("description") or ""), max_len=240),
+                "prerequisite_action_ids": prereqs,
+                "execution_mode": "sequential" if prereqs else "independent",
+                "requires_approval": bool(a.get("requires_approval", True)),
+                "readiness": "blocked_by_prerequisite" if prereqs else "ready",
+            }
+        )
+    if edges and detect_circular_dependencies(edges):
+        errors.append("Circular dependency detected in action plan.")
+    return normalized, errors
 
 
 def detect_circular_dependencies(dependencies: list[tuple[str, str]]) -> bool:
@@ -156,13 +205,20 @@ def detect_circular_dependencies(dependencies: list[tuple[str, str]]) -> bool:
 
 
 def stable_delegation_idempotency_key(
-    *, grievance_id: UUID, target_department_code: str, brief: str
+    *,
+    grievance_id: UUID,
+    target_department_code: str,
+    brief: str,
+    case_version: int = 1,
+    workflow_run_id: UUID | None = None,
 ) -> str:
-    """Stable cross-run delegation key independent of volatile LLM tool_call_id values."""
+    """Stable cross-run delegation key bound to case version & scoped objective."""
     dept_norm = target_department_code.strip().upper()
     brief_norm = " ".join((brief or "").lower().split())
-    digest = hashlib.sha256(f"{grievance_id}:{dept_norm}:{brief_norm}".encode()).hexdigest()[:16]
-    return f"del:{grievance_id}:{dept_norm}:{digest}"
+    wf_part = str(workflow_run_id) if workflow_run_id else "wf"
+    raw = f"{grievance_id}:v{int(case_version)}:{wf_part}:{dept_norm}:{brief_norm}"
+    digest = hashlib.sha256(raw.encode()).hexdigest()[:16]
+    return f"del:{grievance_id}:v{int(case_version)}:{dept_norm}:{digest}"
 
 
 def build_supervisor_consolidation(
@@ -392,17 +448,32 @@ class SupervisorCoordinationService:
         catalogue = self._catalogue_repo.load_catalogue(actor.user_id)
         provider, model = resolve_classifier_provider_and_model(self._settings)
 
-        # D1-13: Resolve authoritative sensitivity/identity-hiding flags from backend state.
-        is_sensitive = bool((root.allowed_scope or {}).get("is_sensitive", False))
-        identity_hiding = bool((root.allowed_scope or {}).get("identity_hiding", False))
+        # D1-21: Authoritative sensitivity lookup — fail CLOSED if unavailable or malformed.
+        sensitivity_lookup_failed = False
         flags_fn = getattr(self._repo, "get_grievance_sensitivity_flags", None)
         if callable(flags_fn):
             try:
-                s_flag, id_flag = flags_fn(actor.user_id, root.grievance_id)
-                is_sensitive = bool(s_flag)
-                identity_hiding = bool(id_flag)
+                raw_flags = flags_fn(actor.user_id, root.grievance_id)
+                if not isinstance(raw_flags, tuple) or len(raw_flags) != 2:
+                    raise ValueError("Malformed sensitivity flag tuple.")
+                is_sensitive = bool(raw_flags[0])
+                identity_hiding = bool(raw_flags[1])
             except Exception:
-                pass
+                is_sensitive = True
+                identity_hiding = True
+                sensitivity_lookup_failed = True
+        else:
+            # No authoritative lookup available -> fail closed unless explicitly non-sensitive
+            # was passed via trusted allowed_scope by the repository itself.
+            scope = root.allowed_scope or {}
+            if "is_sensitive" in scope and "identity_hiding" in scope:
+                is_sensitive = bool(scope["is_sensitive"])
+                identity_hiding = bool(scope["identity_hiding"])
+            else:
+                is_sensitive = True
+                identity_hiding = True
+                sensitivity_lookup_failed = True
+        _ = sensitivity_lookup_failed
 
         dept_summary = [
             {

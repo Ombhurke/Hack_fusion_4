@@ -1003,6 +1003,28 @@ class _Phase4WorkRepoMixin:
                 for r in reversed(rows)
             ]
 
+    def get_grievance_sensitivity_flags(
+        self,
+        actor_user_id: UUID,
+        grievance_id: UUID,
+    ) -> tuple[bool, bool]:
+        """Authoritative RLS-scoped lookup of (is_sensitive, identity_hiding) flags."""
+        with self._open_rls(actor_user_id, self._settings) as conn:
+            self._require_staff(conn, actor_user_id)
+            row = conn.execute(
+                """
+                SELECT is_sensitive, identity_hiding
+                FROM app.grievances
+                WHERE id = %s
+                """,
+                (str(grievance_id),),
+            ).fetchone()
+            if row is None:
+                raise PermissionError(
+                    "Grievance sensitivity flags unavailable or outside caller scope."
+                )
+            return bool(row[0]), bool(row[1])
+
     def get_staff_overview(
         self,
         actor_user_id: UUID,
