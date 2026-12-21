@@ -161,7 +161,7 @@ describe('Agent Operations Center components (D1 Batch A)', () => {
   })
 
   it('validates synthetic complaint input inside SafePlaygroundPanel', () => {
-    render(<SafePlaygroundPanel />)
+    render(<SafePlaygroundPanel initialDepartmentCode="D002" />)
     expect(screen.getByText(/Sandbox mode/i)).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: /Run sandbox preview/i }))
     expect(screen.getByText(/at least 5 characters/i)).toBeInTheDocument()

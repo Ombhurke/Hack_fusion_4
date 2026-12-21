@@ -1107,7 +1107,11 @@ export function AdminAiEmployeesPage({
                       </summary>
                       <div className="mt-3">
                         <SafePlaygroundPanel
-                          key={`${selectedDept.source_department_id}-${draft.employee_name}`}
+                          key={selectedDept.source_department_id}
+                          departments={(catalog?.departments ?? []).map((d) => ({
+                            code: d.source_department_id,
+                            name: d.department_name,
+                          }))}
                           initialDepartmentCode={selectedDept.source_department_id}
                           initialEmployeeName={draft.employee_name}
                           initialInstructions={draft.instructions}

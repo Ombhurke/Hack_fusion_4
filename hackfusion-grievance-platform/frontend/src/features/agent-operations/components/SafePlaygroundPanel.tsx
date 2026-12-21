@@ -1,16 +1,14 @@
-import React, { useState } from 'react'
+import React, { useMemo, useRef, useState } from 'react'
 import { runPlaygroundLiveTest, runPlaygroundPreview } from '../api'
 import type { PlaygroundPreviewResponse } from '../types'
 
-const DEPARTMENTS = [
-  { code: 'D001', name: 'Public Works Department' },
-  { code: 'D002', name: 'Water Supply Department' },
-  { code: 'D003', name: 'Sanitation Department' },
-  { code: 'D004', name: 'Public Health Department' },
-  { code: 'D005', name: 'Electricity Distribution Department' },
-]
+export interface PlaygroundDepartmentOption {
+  code: string
+  name: string
+}
 
 export interface SafePlaygroundPanelProps {
+  departments?: PlaygroundDepartmentOption[]
   initialDepartmentCode?: string
   initialEmployeeName?: string
   initialInstructions?: string
@@ -18,13 +16,24 @@ export interface SafePlaygroundPanelProps {
 }
 
 export const SafePlaygroundPanel: React.FC<SafePlaygroundPanelProps> = ({
-  initialDepartmentCode = 'D002',
-  initialEmployeeName = 'Water Supply Assistant',
+  departments,
+  initialDepartmentCode = '',
+  initialEmployeeName = 'Department AI Employee',
   initialInstructions = '',
   initialPermittedTools,
 }) => {
-  const [departmentCode, setDepartmentCode] = useState(initialDepartmentCode)
-  const [employeeName, setEmployeeName] = useState(initialEmployeeName)
+  const deptOptions = useMemo<PlaygroundDepartmentOption[]>(() => {
+    if (departments && departments.length > 0) return departments
+    if (initialDepartmentCode) {
+      return [{ code: initialDepartmentCode, name: initialDepartmentCode }]
+    }
+    return []
+  }, [departments, initialDepartmentCode])
+
+  const [selectedDeptCode, setSelectedDeptCode] = useState(
+    initialDepartmentCode || deptOptions[0]?.code || '',
+  )
+  const [personaOverride, setPersonaOverride] = useState<string | null>(null)
   const [language, setLanguage] = useState('en')
   const [complaint, setComplaint] = useState('')
   const [objective, setObjective] = useState('')
@@ -32,19 +41,42 @@ export const SafePlaygroundPanel: React.FC<SafePlaygroundPanelProps> = ({
   const [liveMode, setLiveMode] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [result, setResult] = useState<PlaygroundPreviewResponse | null>(null)
+  const [resultConfigSig, setResultConfigSig] = useState<string | null>(null)
+  const runSeqRef = useRef(0)
+
+  const effectiveDeptCode = selectedDeptCode || initialDepartmentCode || deptOptions[0]?.code || ''
+  const effectiveEmployeeName = personaOverride ?? initialEmployeeName
+  const currentConfigSig = useMemo(
+    () =>
+      JSON.stringify({
+        dept: effectiveDeptCode,
+        name: effectiveEmployeeName,
+        inst: initialInstructions,
+        tools: [...(initialPermittedTools ?? [])].sort(),
+        lang: language,
+      }),
+    [effectiveDeptCode, effectiveEmployeeName, initialInstructions, initialPermittedTools, language],
+  )
+  const isResultStale = result !== null && resultConfigSig !== currentConfigSig
 
   const handleRun = async (e: React.FormEvent) => {
     e.preventDefault()
+    if (!effectiveDeptCode) {
+      setError('Select a configured department before running a test.')
+      return
+    }
     if (complaint.trim().length < 5) {
       setError('Enter a synthetic complaint of at least 5 characters.')
       return
     }
+    const seq = ++runSeqRef.current
+    const sigAtStart = currentConfigSig
     setRunning(true)
     setError(null)
     try {
       const payload = {
-        department_code: departmentCode,
-        employee_name: employeeName,
+        department_code: effectiveDeptCode,
+        employee_name: effectiveEmployeeName,
         synthetic_complaint: complaint.trim(),
         language,
         investigation_objective: objective.trim(),
@@ -55,11 +87,14 @@ export const SafePlaygroundPanel: React.FC<SafePlaygroundPanelProps> = ({
       const preview = liveMode
         ? await runPlaygroundLiveTest(payload)
         : await runPlaygroundPreview(payload)
+      if (runSeqRef.current !== seq) return
       setResult(preview)
+      setResultConfigSig(sigAtStart)
     } catch (err) {
+      if (runSeqRef.current !== seq) return
       setError(err instanceof Error ? err.message : 'Unable to run sandbox preview.')
     } finally {
-      setRunning(false)
+      if (runSeqRef.current === seq) setRunning(false)
     }
   }
 
@@ -77,24 +112,34 @@ export const SafePlaygroundPanel: React.FC<SafePlaygroundPanelProps> = ({
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
           <label className="space-y-1 text-xs">
             <span className="font-medium text-[var(--ls-ink)]">Department</span>
-            <select
-              value={departmentCode}
-              onChange={(e) => setDepartmentCode(e.target.value)}
-              className="w-full rounded-md border border-[var(--ls-border-strong)] bg-white px-2.5 py-1.5 text-xs text-[var(--ls-ink)]"
-            >
-              {DEPARTMENTS.map((d) => (
-                <option key={d.code} value={d.code}>
-                  {d.code} — {d.name}
-                </option>
-              ))}
-            </select>
+            {deptOptions.length > 0 ? (
+              <select
+                value={effectiveDeptCode}
+                onChange={(e) => setSelectedDeptCode(e.target.value)}
+                className="w-full rounded-md border border-[var(--ls-border-strong)] bg-white px-2.5 py-1.5 text-xs text-[var(--ls-ink)]"
+              >
+                {deptOptions.map((d) => (
+                  <option key={d.code} value={d.code}>
+                    {d.code} — {d.name}
+                  </option>
+                ))}
+              </select>
+            ) : (
+              <input
+                type="text"
+                value={effectiveDeptCode}
+                onChange={(e) => setSelectedDeptCode(e.target.value.toUpperCase())}
+                placeholder="Enter department code (e.g. D002)"
+                className="w-full rounded-md border border-[var(--ls-border-strong)] bg-white px-2.5 py-1.5 text-xs text-[var(--ls-ink)]"
+              />
+            )}
           </label>
           <label className="space-y-1 text-xs">
             <span className="font-medium text-[var(--ls-ink)]">Sandbox persona label</span>
             <input
               type="text"
-              value={employeeName}
-              onChange={(e) => setEmployeeName(e.target.value)}
+              value={effectiveEmployeeName}
+              onChange={(e) => setPersonaOverride(e.target.value)}
               className="w-full rounded-md border border-[var(--ls-border-strong)] bg-white px-2.5 py-1.5 text-xs text-[var(--ls-ink)]"
             />
           </label>
@@ -163,6 +208,12 @@ export const SafePlaygroundPanel: React.FC<SafePlaygroundPanelProps> = ({
 
       {result ? (
         <div className="rounded-lg border border-[var(--ls-border)] bg-white p-4 space-y-3 text-xs">
+          {isResultStale ? (
+            <p className="rounded border border-amber-200 bg-amber-50 px-2.5 py-1 text-[11px] text-amber-900">
+              Configuration changed since this result was generated. Re-run to verify the updated
+              draft.
+            </p>
+          ) : null}
           <div className="flex flex-wrap items-center justify-between gap-2">
             <span className="font-semibold text-[var(--ls-ink)]">{result.label}</span>
             <span className="rounded border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[11px] font-medium text-emerald-900">
