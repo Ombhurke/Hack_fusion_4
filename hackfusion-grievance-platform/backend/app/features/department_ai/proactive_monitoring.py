@@ -60,6 +60,9 @@ class ProactiveCaseSnapshot:
     unanswered_request_hours: float = 0.0
     recurring_pattern_count: int = 0
     locality: str = ""
+    case_age_hours: float = 0.0
+    pending_approvals_count: int | None = None
+    unavailable_signals: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -247,6 +250,7 @@ def assess_sla_risk(
     category_id: str,
     remaining_hours: float | None,
     sla_total_hours: float | None,
+    case_age_hours: float | None = None,
     csv_path: Path | None = None,
 ) -> SlaRiskAssessment:
     """Explainable SLA risk assessment grounded in official mock_grievance_history.csv."""
@@ -290,10 +294,21 @@ def assess_sla_risk(
         risk = "HIGH"
         factors.append("Less than 25% of SLA window remains.")
     elif avg_days is not None and (remaining_hours / 24.0) < avg_days:
-        risk = "HIGH"
-        factors.append(
-            f"Remaining time ({remaining_hours / 24.0:.1f}d) is below historical avg ({avg_days}d)."
-        )
+        elapsed_days = (case_age_hours / 24.0) if case_age_hours is not None else 0.0
+        est_remaining_historical = max(0.0, avg_days - elapsed_days)
+        if (remaining_hours / 24.0) < est_remaining_historical:
+            risk = "HIGH"
+            factors.append(
+                f"Remaining time ({remaining_hours / 24.0:.1f}d) is below estimated remaining "
+                f"historical duration ({est_remaining_historical:.1f}d; avg total {avg_days}d, "
+                f"case age {elapsed_days:.1f}d)."
+            )
+        else:
+            risk = "MEDIUM"
+            factors.append(
+                f"Remaining time ({remaining_hours / 24.0:.1f}d) is tight relative to "
+                f"historical total avg ({avg_days}d) after {elapsed_days:.1f}d elapsed."
+            )
     else:
         risk = "LOW"
         factors.append("Remaining SLA window appears within normal bounds.")

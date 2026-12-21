@@ -102,11 +102,18 @@ class PostgresWorkflowWorker:
             else None
         )
         self._last_staged_cleanup_monotonic: float | None = None
-        self._proactive_interval_seconds = (
-            max(0.0, float(proactive_interval_seconds))
-            if proactive_interval_seconds is not None
-            else None
-        )
+        if proactive_interval_seconds is not None:
+            self._proactive_interval_seconds: float | None = max(
+                0.0, float(proactive_interval_seconds)
+            )
+        elif (
+            self._settings.proactive_monitoring_enabled
+            and self._settings.proactive_interval_seconds is not None
+            and self._settings.proactive_interval_seconds > 0
+        ):
+            self._proactive_interval_seconds = float(self._settings.proactive_interval_seconds)
+        else:
+            self._proactive_interval_seconds = None
         self._last_proactive_monotonic: float | None = None
         self._stop_event = threading.Event()
         self._classification_runner = classification_runner
@@ -498,6 +505,56 @@ class PostgresWorkflowWorker:
                 retryable=retryable,
             )
 
+    def _run_proactive_investigation_job(self, job: ClaimedWorkflowJob) -> None:
+        """Execute a proactive job strictly against its own linked work item (no stale reuse)."""
+        if self._work_item_runner is not None:
+            self._work_item_runner(job)
+            return
+        from app.features.department_ai.work_execution_service import build_work_execution_service
+
+        with open_backend_service_transaction(self._settings) as conn:
+            row = conn.execute(
+                """
+                SELECT wi.id, wi.status, g.citizen_user_id,
+                       COALESCE((r.checkpoint_state->>'has_remaining_steps')::boolean, false)
+                FROM app.department_ai_work_items wi
+                JOIN app.grievances g ON g.id = wi.grievance_id
+                LEFT JOIN app.department_ai_runs r ON r.id = wi.employee_run_id
+                WHERE wi.workflow_job_id = %s
+                LIMIT 1
+                """,
+                (str(job.id),),
+            ).fetchone()
+        if row is None:
+            raise WorkflowJobExecutionError(
+                "PROACTIVE_WORK_ITEM_NOT_FOUND",
+                f"No dedicated proactive work item linked to workflow job {job.id}.",
+                retryable=False,
+            )
+        work_item_id, wi_status, citizen_user_id = row[0], str(row[1]), row[2]
+        if isinstance(citizen_user_id, UUID):
+            self._active_job_actors[job.id] = citizen_user_id
+        should_resume = bool(row[3]) if len(row) > 3 else False
+        if wi_status in {"COMPLETED", "HANDLED"}:
+            return
+        executor = build_work_execution_service(self._settings)
+        out = executor.execute_work_item(
+            AuthenticatedCitizen(user_id=citizen_user_id, email=""),
+            work_item_id,
+            idempotency_key=f"proactive-worker:{job.id}:a{job.attempt_count}",
+            force_retry=job.attempt_count > 1,
+            is_system_worker=True,
+            resume_from_checkpoint=should_resume,
+        )
+        if out.work_item.status == "FAILED":
+            err_code = out.error_code or "WORK_ITEM_FAILED"
+            retryable = err_code not in {"UNCERTAIN_WRITE_INTERRUPTED", "RUN_REVOKED_OR_CANCELLED"}
+            raise WorkflowJobExecutionError(
+                err_code,
+                out.error_detail or "Proactive department investigation failed.",
+                retryable=retryable,
+            )
+
     def process_job(self, job: ClaimedWorkflowJob) -> str:
         """Execute a single claimed workflow job with pre-execution & post-execution fencing."""
         with open_backend_service_transaction(self._settings) as conn:
@@ -509,9 +566,9 @@ class PostgresWorkflowWorker:
         try:
             if job.job_type == "classify_and_route_grievance":
                 self._run_classification_job(job)
-            elif job.job_type in WORK_ITEM_JOB_TYPES or job.job_type == (
-                "proactive_agent_investigation"
-            ):
+            elif job.job_type == "proactive_agent_investigation":
+                self._run_proactive_investigation_job(job)
+            elif job.job_type in WORK_ITEM_JOB_TYPES:
                 self._run_work_item_job(job)
             elif job.job_type == "department_ai_turn":
                 # Legacy turn-execution job type with no active producer in backend/app/.
@@ -667,6 +724,12 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--lease-seconds", type=int, default=120)
     parser.add_argument("--max-attempts", type=int, default=5)
     parser.add_argument("--staged-cleanup-interval", type=float, default=300.0)
+    parser.add_argument(
+        "--proactive-interval",
+        type=float,
+        default=None,
+        help="Optional proactive sweep interval in seconds (disabled unless enabled via env/flag).",
+    )
     args = parser.parse_args(argv)
 
     logging.basicConfig(
@@ -678,6 +741,7 @@ def main(argv: list[str] | None = None) -> int:
         max_attempts=args.max_attempts,
         poll_interval_seconds=args.poll_interval,
         staged_cleanup_interval_seconds=args.staged_cleanup_interval,
+        proactive_interval_seconds=args.proactive_interval,
     )
 
     def _handle_sig(_signum: int, _frame: Any) -> None:

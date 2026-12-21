@@ -141,6 +141,13 @@ class Settings(BaseSettings):
     workflow_worker_min_job_interval_seconds: float = 0.0
     enable_deterministic_intake_fast_path: bool = False
 
+    # D1 Batch B: Explicit proactive monitoring controls (disabled by default)
+    proactive_monitoring_enabled: bool = False
+    proactive_interval_seconds: float | None = None
+    proactive_max_cases_per_cycle: int = 5
+    proactive_scan_batch_size: int = 100
+    proactive_cooldown_seconds: float = 900.0
+
     # Phase 5 Department Gmail OAuth & Mailbox Integration
     gmail_oauth_client_id: str | None = None
     gmail_oauth_client_secret: str | None = None
