@@ -323,3 +323,154 @@ def get_sanitized_trace_projection(
         events=projected,
         omitted_restricted_count=omitted,
     )
+
+
+class SubmitFeedbackRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    department_id: str = Field(min_length=2, max_length=32)
+    recommendation_id: str = Field(min_length=1, max_length=120)
+    kind: Literal[
+        "helpful",
+        "unhelpful",
+        "incorrect_classification",
+        "incorrect_recommendation",
+        "missing_information",
+        "unsupported_claim",
+        "incorrect_source",
+    ]
+    comment: str = Field(min_length=1, max_length=1000)
+    execution_id: str | None = None
+    suggested_correction: str | None = Field(default=None, max_length=1000)
+    rejection_reason: str | None = Field(default=None, max_length=500)
+    source_refs: list[str] = Field(default_factory=list)
+
+
+class PromoteFeedbackRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    department_id: str = Field(min_length=2, max_length=32)
+
+
+class PlaygroundPreviewRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    department_code: str = Field(min_length=2, max_length=32)
+    employee_name: str = Field(default="Department AI Employee", max_length=120)
+    synthetic_complaint: str = Field(min_length=5, max_length=2000)
+    language: str = Field(default="en", max_length=12)
+    investigation_objective: str = Field(default="", max_length=500)
+    permitted_tools: list[str] | None = None
+    require_approval_for_writes: bool = True
+
+
+@agent_ops_router.post("/officer/ai/feedback")
+def submit_agent_feedback(
+    payload: SubmitFeedbackRequest,
+    actor: AuthenticatedCitizen = Depends(get_current_citizen),
+) -> dict[str, Any]:
+    """Record controlled staff feedback (never auto-modifies prompts/policies/weights)."""
+    from app.features.department_ai.batch_b_services import get_default_feedback_store
+
+    store = get_default_feedback_store()
+    rec = store.submit(
+        department_id=payload.department_id,
+        recommendation_id=payload.recommendation_id,
+        kind=payload.kind,
+        comment=payload.comment,
+        submitted_by_user_id=str(actor.user_id),
+        execution_id=payload.execution_id,
+        suggested_correction=payload.suggested_correction,
+        rejection_reason=payload.rejection_reason,
+        source_refs=tuple(payload.source_refs),
+    )
+    return {
+        "feedback_id": rec.feedback_id,
+        "department_id": rec.department_id,
+        "kind": rec.kind,
+        "status": "pending_review",
+        "auto_applied": False,
+        "created_at": rec.created_at,
+    }
+
+
+@agent_ops_router.get("/officer/ai/feedback/analytics")
+def get_agent_feedback_analytics(
+    department_id: str | None = Query(default=None),
+    actor: AuthenticatedCitizen = Depends(get_current_citizen),
+) -> dict[str, Any]:
+    _ = actor
+    from app.features.department_ai.batch_b_services import get_default_feedback_store
+
+    return get_default_feedback_store().analytics(department_id=department_id)
+
+
+@agent_ops_router.post("/officer/ai/feedback/{feedback_id}/promote")
+def promote_agent_feedback(
+    feedback_id: str,
+    payload: PromoteFeedbackRequest,
+    actor: AuthenticatedCitizen = Depends(get_current_citizen),
+    supervisor_svc: SupervisorCoordinationService = Depends(get_supervisor_coordination_service),
+) -> dict[str, Any]:
+    """Promote reviewed feedback to reference memory (authorized staff/supervisor only)."""
+    from fastapi import HTTPException
+
+    from app.features.department_ai.batch_b_services import get_default_feedback_store
+
+    # Authoritative server-side staff scope check (never trust client-supplied role)
+    supervisor_svc.get_overview(actor)
+    try:
+        updated = get_default_feedback_store().promote(
+            feedback_id=feedback_id,
+            approver_role="supervisor",
+            department_id=payload.department_id,
+        )
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    return {
+        "feedback_id": updated.feedback_id,
+        "promoted_to_memory_id": updated.promoted_to_memory_id,
+        "department_id": updated.department_id,
+    }
+
+
+@agent_ops_router.get("/officer/ai/intelligence")
+def get_predictive_district_intelligence(
+    department_id: str | None = Query(default=None),
+    min_cell_threshold: int = Query(default=3, ge=3, le=50),
+    actor: AuthenticatedCitizen = Depends(get_current_citizen),
+) -> dict[str, Any]:
+    """Return privacy-safe recurring grievance & trend intelligence from official data."""
+    _ = actor
+    from app.features.department_ai.batch_b_services import (
+        compute_predictive_district_intelligence,
+    )
+
+    return compute_predictive_district_intelligence(
+        department_id=department_id,
+        min_cell_threshold=min_cell_threshold,
+    )
+
+
+@agent_ops_router.post("/admin/department-ai/playground")
+def preview_agent_playground(
+    payload: PlaygroundPreviewRequest,
+    actor: AuthenticatedCitizen = Depends(get_current_citizen),
+    ops_svc: DepartmentOperationsService = Depends(get_department_operations_service),
+) -> dict[str, Any]:
+    """Strict sandbox dry-run preview for Department AI Studio (zero side effects)."""
+    # Enforce authoritative server-side staff/admin access via existing operations service
+    ops_svc.get_dashboard(actor)
+    from app.features.department_ai.batch_b_services import run_safe_playground_preview
+
+    return run_safe_playground_preview(
+        department_code=payload.department_code,
+        employee_name=payload.employee_name,
+        synthetic_complaint=payload.synthetic_complaint,
+        language=payload.language,
+        investigation_objective=payload.investigation_objective,
+        permitted_tools=payload.permitted_tools,
+        require_approval_for_writes=payload.require_approval_for_writes,
+    )
