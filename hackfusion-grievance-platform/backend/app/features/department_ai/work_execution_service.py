@@ -116,6 +116,168 @@ def _deserialize_msgs(raw: list[dict[str, Any]]) -> list[ModelTurnMessage]:
     ]
 
 
+def build_work_execution_system_prompt(
+    *,
+    employee_name: str,
+    department_code: str,
+    instructions: str,
+    permitted_tools: list[ToolSchemaSpec],
+    is_sensitive: bool,
+    identity_hiding: bool,
+    auto_resolution_allowed: bool,
+) -> str:
+    """Build a policy-grounded prompt that enables dynamic, case-driven tool selection."""
+    tool_lines = (
+        "\n".join(f"- {t.name}: {t.description}" for t in permitted_tools)
+        if permitted_tools
+        else "- None (report limitation honestly without inventing case facts)"
+    )
+    policy_notes = [
+        "Only cite facts returned by authorized tool calls in this run.",
+        "Select tools dynamically based on the complaint and prior tool results; "
+        "do not force unnecessary tools.",
+        "Revise your plan when new tool outputs reveal missing details, duplicates, "
+        "SLA risks, or policy restrictions.",
+        "Never fabricate references, citations, deadlines, or unseen records.",
+        "Sensitive grievances cannot be auto-closed and grievances cannot be rejected.",
+        "Operational writes require human supervisor approval; treat proposals honestly "
+        "as pending approval until executed.",
+    ]
+    if is_sensitive or identity_hiding:
+        policy_notes.append(
+            "RESTRICTED CASE: Sensitive/identity-hiding flag is active. "
+            "Keep citizen identity hidden and route all consequential actions to human review."
+        )
+    if not auto_resolution_allowed:
+        policy_notes.append(
+            "Auto-resolution is disabled by category policy; prepare an officer briefing "
+            "and approval-gated proposal only."
+        )
+    joined_policy = "\n".join(f"- {line}" for line in policy_notes)
+    extra = instructions.strip()
+    extra_block = f"\n\nPublished Department Instructions:\n{extra}" if extra else ""
+    return (
+        f"You are {employee_name}, the autonomous Department AI Coordinator for "
+        f"{department_code}.\n\n"
+        f"Permitted Tools:\n{tool_lines}\n\n"
+        f"Policy & Grounding Rules:\n{joined_policy}{extra_block}"
+    )
+
+
+def build_work_execution_objective(
+    *,
+    tracking_ref: str,
+    grievance_status: str,
+) -> str:
+    """Default autonomous investigation objective for a routed grievance work item."""
+    return (
+        f"Investigate routed grievance {tracking_ref} (current status: {grievance_status}). "
+        "Dynamically use permitted tools to gather live case facts, check relevant SOPs/"
+        "knowledge, assess SLA posture or related incidents when applicable, and identify "
+        "missing information or evidence limitations. Propose allowed operational actions "
+        "only when clearly justified by policy and retrieved facts. End with a concise, "
+        "structured officer briefing covering: Summary, Known Facts, Missing Info, "
+        "Supporting References, Recommended Steps, Required Approvals, and Next Step."
+    )
+
+
+def build_investigation_plan_snapshot(
+    *,
+    tracking_ref: str,
+    grievance_status: str,
+    department_code: str,
+    is_sensitive: bool,
+    identity_hiding: bool,
+    auto_resolution_allowed: bool,
+    tool_receipts: list[dict[str, Any]],
+    summary_text: str,
+    run_status: str,
+) -> dict[str, Any]:
+    """Assemble a redacted, non-fabricating investigation plan snapshot from actual receipts."""
+    retrieved_refs: list[str] = []
+    related_refs: list[str] = []
+    required_approvals: list[dict[str, Any]] = []
+    denied_actions: list[str] = []
+    evidence_limitations: list[str] = []
+    tools_used: list[str] = []
+
+    for rec in tool_receipts:
+        t_name = str(rec.get("tool_name") or "")
+        if t_name:
+            tools_used.append(t_name)
+        policy_outcome = str(rec.get("policy_outcome") or "")
+        preview = rec.get("output_preview")
+        if policy_outcome == "PENDING_APPROVAL" and isinstance(preview, dict):
+            required_approvals.append(
+                {
+                    "tool_name": t_name,
+                    "approval_id": preview.get("approval_id"),
+                    "action_type": preview.get("action_type"),
+                }
+            )
+        elif not rec.get("allowed", False):
+            denied_actions.append(t_name)
+        if t_name in {"knowledge.retrieve", "copilot_retrieve_sop"} and isinstance(preview, dict):
+            for c in preview.get("citations") or []:
+                if isinstance(c, dict) and c.get("source_key"):
+                    retrieved_refs.append(str(c["source_key"]))
+            if preview.get("reliable") is False and preview.get("notice"):
+                evidence_limitations.append(redact_secrets(str(preview["notice"]))[:240])
+        if t_name == "detect_related_incidents" and isinstance(preview, dict):
+            for cand in preview.get("candidates") or []:
+                if isinstance(cand, dict) and cand.get("tracking_ref"):
+                    related_refs.append(str(cand["tracking_ref"]))
+        if t_name == "analyse_evidence" and isinstance(preview, dict):
+            if preview.get("error_code") or preview.get("reliable") is False:
+                evidence_limitations.append(
+                    redact_secrets(str(preview.get("message") or preview.get("error_code")))[:240]
+                )
+
+    next_step = (
+        "Await human supervisor approval before executing pending actions."
+        if run_status == "waiting_for_approval"
+        else (
+            "Human officer review required (sensitive/restricted policy)."
+            if (is_sensitive or identity_hiding)
+            else (
+                "Inspect failed execution error and retry safely."
+                if run_status == "failed"
+                else "Officer reviews briefing and confirms next operational step."
+            )
+        )
+    )
+    return {
+        "tracking_ref": tracking_ref,
+        "grievance_status": grievance_status,
+        "responsible_department": department_code,
+        "grievance_summary": redact_secrets((summary_text or "").strip())[:500],
+        "tools_used": tools_used,
+        "supporting_references": list(dict.fromkeys(retrieved_refs)),
+        "related_incidents": list(dict.fromkeys(related_refs)),
+        "evidence_limitations": list(dict.fromkeys(evidence_limitations)),
+        "required_approvals": required_approvals,
+        "denied_actions": denied_actions,
+        "sensitive_human_review_required": bool(is_sensitive or identity_hiding),
+        "auto_resolution_allowed": bool(auto_resolution_allowed),
+        "next_step": next_step,
+        "visibility": "staff_restricted" if (is_sensitive or identity_hiding) else "public",
+    }
+
+
+def _classify_receipt_visibility(
+    tool_name: str,
+    *,
+    is_sensitive: bool,
+    identity_hiding: bool,
+    allowed: bool,
+) -> Literal["public", "staff_restricted"]:
+    if is_sensitive or identity_hiding or not allowed:
+        return "staff_restricted"
+    if tool_name in {"email.search", "email.get", "analyse_evidence"}:
+        return "staff_restricted"
+    return "public"
+
+
 class DepartmentWorkExecutionService:
     """Executes eligible department_ai_work_items via the pinned Department AI Employee runtime."""
 
@@ -410,13 +572,23 @@ class DepartmentWorkExecutionService:
 
                 if is_read_only:
                     store.record_tool_invocation(run_id, c_id, t_name, True, "started")
+                    t_start = time.monotonic()
                     outcome = self._tool_executor.execute_gated_call(tool_ctx, t_name, args)
+                    t_ms = max(0, int((time.monotonic() - t_start) * 1000))
                     used += 1
                     rec = {
                         "call_id": c_id,
                         "tool_name": t_name,
+                        "step": state["steps_used"],
+                        "duration_ms": t_ms,
                         "allowed": outcome.allowed,
                         "policy_outcome": outcome.policy_outcome,
+                        "visibility": _classify_receipt_visibility(
+                            t_name,
+                            is_sensitive=state["is_sensitive"],
+                            identity_hiding=state["identity_hiding"],
+                            allowed=outcome.allowed,
+                        ),
                         "summary": outcome.safe_summary,
                         "output_preview": outcome.result_payload,
                     }
@@ -498,8 +670,10 @@ class DepartmentWorkExecutionService:
                         rec = {
                             "call_id": c_id,
                             "tool_name": t_name,
+                            "step": state["steps_used"],
                             "allowed": False,
                             "policy_outcome": "DENIED",
+                            "visibility": "staff_restricted",
                             "summary": decision.reason,
                             "output_preview": err_payload,
                         }
@@ -565,8 +739,10 @@ class DepartmentWorkExecutionService:
                     rec = {
                         "call_id": c_id,
                         "tool_name": t_name,
+                        "step": state["steps_used"],
                         "allowed": True,
                         "policy_outcome": "PENDING_APPROVAL",
+                        "visibility": "staff_restricted",
                         "summary": f"Queued approval {approval.id} ({approval.action_type})",
                         "output_preview": pause_payload,
                     }
@@ -660,17 +836,18 @@ class DepartmentWorkExecutionService:
         # Rebuild clean graph edges explicitly handling model and end transitions
         graph = self._compile_work_graph(builder, run_id=run_id, store=store)
 
-        system_prompt = (
-            f"You are {cfg.get('employee_name', 'Department AI Employee')} for "
-            f"{claim.source_department_id}. Complete the assigned department task using ONLY "
-            "authorized tools. Never fabricate grievance facts or promise unauthorized closure. "
-            "Sensitive grievances cannot be auto-closed and grievances cannot be rejected.\n"
-            f"Instructions: {cfg.get('instructions', '')}"
+        system_prompt = build_work_execution_system_prompt(
+            employee_name=str(cfg.get("employee_name", "Department AI Employee")),
+            department_code=str(claim.source_department_id),
+            instructions=str(cfg.get("instructions", "")),
+            permitted_tools=all_tools,
+            is_sensitive=claim.is_sensitive,
+            identity_hiding=claim.identity_hiding,
+            auto_resolution_allowed=claim.auto_resolution_allowed,
         )
-        objective = objective_override or (
-            f"Process routed grievance {claim.work_item.tracking_ref or claim.grievance_id}. "
-            f"Inspect live case facts via permitted tools, summarize key issues and SLA posture, "
-            "and only propose allowed actions when clearly warranted."
+        objective = objective_override or build_work_execution_objective(
+            tracking_ref=str(claim.work_item.tracking_ref or claim.grievance_id),
+            grievance_status=claim.grievance_status,
         )
         init_msgs = [
             _serialize_msg(ModelTurnMessage(role="system", content=system_prompt)),
@@ -765,6 +942,17 @@ class DepartmentWorkExecutionService:
         has_remaining_steps = final_status == "waiting_for_approval" and (
             bool(remaining_pending) or int(final_state["steps_used"]) < max_steps
         )
+        investigation_plan = build_investigation_plan_snapshot(
+            tracking_ref=str(claim.work_item.tracking_ref or claim.grievance_id),
+            grievance_status=claim.grievance_status,
+            department_code=str(claim.source_department_id),
+            is_sensitive=claim.is_sensitive,
+            identity_hiding=claim.identity_hiding,
+            auto_resolution_allowed=claim.auto_resolution_allowed,
+            tool_receipts=list(final_state["tool_receipts"]),
+            summary_text=str(final_state.get("result_summary") or ""),
+            run_status=final_status,
+        )
         return self._repo.finish_work_item_execution(
             actor.user_id,
             work_item_id=claim.work_item.work_item.id,
@@ -787,6 +975,7 @@ class DepartmentWorkExecutionService:
                 "has_remaining_steps": has_remaining_steps,
                 "remaining_tool_call_count": len(remaining_pending),
                 "pending_tool_calls": remaining_pending,
+                "investigation_plan": investigation_plan,
                 "status": final_status,
             },
             is_system_worker=is_system_worker,
