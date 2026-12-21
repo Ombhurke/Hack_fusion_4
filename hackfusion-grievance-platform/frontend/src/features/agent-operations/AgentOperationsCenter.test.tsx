@@ -2,6 +2,8 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { AgentTimelineAndReplay } from './components/AgentTimelineAndReplay'
 import { AiInvestigationPanel } from './components/AiInvestigationPanel'
+import { DistrictIntelligencePanel } from './components/DistrictIntelligencePanel'
+import { SafePlaygroundPanel } from './components/SafePlaygroundPanel'
 import { MultiAgentGraphView } from './components/MultiAgentGraphView'
 import type { AiTaskAssignmentRecord } from '../department-ai/types'
 
@@ -128,5 +130,40 @@ describe('Agent Operations Center components (D1 Batch A)', () => {
     expect(screen.getByText('water-sla')).toBeInTheDocument()
     expect(screen.getByText('No live photo yet.')).toBeInTheDocument()
     expect(screen.getByText('Staff restricted')).toBeInTheDocument()
+  })
+
+  it('renders DistrictIntelligencePanel with sample size and limitations', () => {
+    render(
+      <DistrictIntelligencePanel
+        intelligence={{
+          data_available: true,
+          sample_size: 120,
+          time_window: { from: '2026-01-01', to: '2026-06-30' },
+          department_filter: 'D002',
+          recurring_categories: [{ category_id: 'CAT_WATER', observed_frequency: 18 }],
+          safe_locality_clusters: [
+            {
+              department_code: 'D002',
+              department_name: 'Water Supply Department',
+              locality: 'Sector 4',
+              observed_frequency: 6,
+              recommended_next_investigation: 'Inspect pipeline pressure.',
+            },
+          ],
+          avg_resolution_days_by_department: {},
+          min_cell_threshold: 3,
+          limitations: 'Correlations do not establish causation.',
+        }}
+      />,
+    )
+    expect(screen.getByText(/Sample size: 120/i)).toBeInTheDocument()
+    expect(screen.getByText(/Correlations do not establish causation/i)).toBeInTheDocument()
+  })
+
+  it('validates synthetic complaint input inside SafePlaygroundPanel', () => {
+    render(<SafePlaygroundPanel />)
+    expect(screen.getByText(/Sandbox mode/i)).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: /Run sandbox preview/i }))
+    expect(screen.getByText(/at least 5 characters/i)).toBeInTheDocument()
   })
 })
