@@ -101,3 +101,18 @@ export function runPlaygroundPreview(payload: {
     body: payload,
   })
 }
+
+export function runPlaygroundLiveTest(payload: {
+  department_code: string
+  employee_name: string
+  synthetic_complaint: string
+  language: string
+  investigation_objective?: string
+  permitted_tools?: string[]
+  require_approval_for_writes?: boolean
+}): Promise<PlaygroundPreviewResponse> {
+  return requestAgentOps<PlaygroundPreviewResponse>('/admin/department-ai/playground/live', {
+    method: 'POST',
+    body: payload,
+  })
+}

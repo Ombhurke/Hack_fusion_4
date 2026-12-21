@@ -10,6 +10,7 @@ import {
   type DataTableColumn,
 } from '../../components/ui'
 import { fetchAdminUsers } from '../../services/adminApi'
+import { SafePlaygroundPanel } from '../agent-operations/components/SafePlaygroundPanel'
 import type { AdminUserListItem } from '../../types/admin'
 import { AdminAuthStateView } from '../admin/AdminAuthGate'
 import { useAdminSessionGate } from '../admin/useAdminSessionGate'
@@ -1099,6 +1100,16 @@ export function AdminAiEmployeesPage({
                     onCatalogChanged={reloadCatalogAndEmployees}
                     mailboxRefreshKey={mailboxRefreshKey}
                   />
+                  {deptSection === 'employee' ? (
+                    <details className="mt-4 rounded-[var(--ls-radius-panel)] border border-[var(--ls-divider)] bg-[var(--ls-surface)] p-4">
+                      <summary className="cursor-pointer text-xs font-semibold text-[var(--ls-ink)]">
+                        Testing Playground (Dry-Run Preview &amp; Isolated Live Model Test)
+                      </summary>
+                      <div className="mt-3">
+                        <SafePlaygroundPanel />
+                      </div>
+                    </details>
+                  ) : null}
                 </>
               ) : null}
             </div>

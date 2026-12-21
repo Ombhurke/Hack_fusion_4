@@ -120,4 +120,11 @@ export interface PlaygroundPreviewResponse {
     is_authoritative_policy: false
   }>
   side_effects_blocked: string[]
+  mode?: 'preview' | 'live_model_sandbox'
+  model_provider?: string
+  model_name?: string
+  model_response?: string | null
+  duration_ms?: number
+  provider_available?: boolean
+  error_summary?: string
 }

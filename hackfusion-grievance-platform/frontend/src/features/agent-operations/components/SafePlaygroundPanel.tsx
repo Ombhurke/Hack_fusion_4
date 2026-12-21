@@ -1,5 +1,5 @@
 import React, { useState } from 'react'
-import { runPlaygroundPreview } from '../api'
+import { runPlaygroundLiveTest, runPlaygroundPreview } from '../api'
 import type { PlaygroundPreviewResponse } from '../types'
 
 const DEPARTMENTS = [
@@ -17,6 +17,7 @@ export const SafePlaygroundPanel: React.FC = () => {
   const [complaint, setComplaint] = useState('')
   const [objective, setObjective] = useState('')
   const [running, setRunning] = useState(false)
+  const [liveMode, setLiveMode] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [result, setResult] = useState<PlaygroundPreviewResponse | null>(null)
 
@@ -29,14 +30,17 @@ export const SafePlaygroundPanel: React.FC = () => {
     setRunning(true)
     setError(null)
     try {
-      const preview = await runPlaygroundPreview({
+      const payload = {
         department_code: departmentCode,
         employee_name: employeeName,
         synthetic_complaint: complaint.trim(),
         language,
         investigation_objective: objective.trim(),
         require_approval_for_writes: true,
-      })
+      }
+      const preview = liveMode
+        ? await runPlaygroundLiveTest(payload)
+        : await runPlaygroundPreview(payload)
       setResult(preview)
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to run sandbox preview.')
@@ -118,13 +122,29 @@ export const SafePlaygroundPanel: React.FC = () => {
 
         {error ? <p className="text-xs text-rose-700">{error}</p> : null}
 
-        <button
-          type="submit"
-          disabled={running}
-          className="rounded-md border border-[var(--ls-brand)] bg-[var(--ls-brand)] px-3.5 py-1.5 text-xs font-medium text-white disabled:opacity-60"
-        >
-          {running ? 'Running preview...' : 'Run sandbox preview'}
-        </button>
+        <div className="flex flex-wrap items-center gap-3">
+          <button
+            type="submit"
+            disabled={running}
+            className="rounded-md border border-[var(--ls-brand)] bg-[var(--ls-brand)] px-3.5 py-1.5 text-xs font-medium text-white disabled:opacity-60"
+          >
+            {running
+              ? liveMode
+                ? 'Running live sandbox test...'
+                : 'Running preview...'
+              : liveMode
+                ? 'Run live model test'
+                : 'Run sandbox preview'}
+          </button>
+          <label className="inline-flex items-center gap-1.5 text-xs text-[var(--ls-ink)]">
+            <input
+              type="checkbox"
+              checked={liveMode}
+              onChange={(e) => setLiveMode(e.target.checked)}
+            />
+            <span>Live model test (isolated, no writes)</span>
+          </label>
+        </div>
       </form>
 
       {result ? (
@@ -145,6 +165,23 @@ export const SafePlaygroundPanel: React.FC = () => {
               <p className="text-[var(--ls-ink)]">{result.side_effects_blocked.join(', ')}</p>
             </div>
           </div>
+          {result.mode === 'live_model_sandbox' ? (
+            <div className="space-y-1 border-t border-[var(--ls-border)] pt-2">
+              <p className="font-medium text-[var(--ls-muted)]">
+                Live model sandbox output ({result.model_name}
+                {typeof result.duration_ms === 'number' ? ` · ${result.duration_ms}ms` : ''})
+              </p>
+              {result.provider_available && result.model_response ? (
+                <p className="whitespace-pre-wrap text-[var(--ls-ink)] leading-relaxed">
+                  {result.model_response}
+                </p>
+              ) : (
+                <p className="text-amber-800">
+                  {result.error_summary || 'Model provider unavailable.'}
+                </p>
+              )}
+            </div>
+          ) : null}
           {result.historical_reference_preview.length > 0 ? (
             <div className="space-y-1 border-t border-[var(--ls-border)] pt-2">
               <p className="font-medium text-[var(--ls-muted)]">
