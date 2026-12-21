@@ -5,7 +5,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { App } from '../App'
 import { CitizenAuthPanel } from '../components/CitizenAuthPanel'
 import { LocaleProvider } from '../i18n/LocaleContext'
-import { setAuthClientForTests, type MinimalAuthClient } from './authService'
+import { ProfileScreen } from '../features/citizen-portal/ProfileScreen'
+import {
+  mapFriendlyAuthError,
+  sessionToCitizenAuth,
+  setAuthClientForTests,
+  type MinimalAuthClient,
+} from './authService'
 
 function createMockAuthClient(overrides: Partial<MinimalAuthClient> = {}): MinimalAuthClient {
   return {
@@ -456,5 +462,145 @@ describe('LokSuno Supabase Magic Link Auth (mocked client, no real emails sent)'
       type: 'invite',
     })
     expect(screen.getByLabelText(/^New password/i)).toBeInTheDocument()
+  })
+
+  it('maps disabled Google OAuth provider errors to a clear configuration message', () => {
+    const mapped = mapFriendlyAuthError({
+      name: 'AuthApiError',
+      message: 'Unsupported provider: provider is not enabled',
+      status: 400,
+      code: 'validation_failed',
+    } as never)
+    expect(mapped.code).toBe('not_configured')
+    expect(mapped.message).toMatch(/Google sign-in is not enabled on the Supabase project/i)
+  })
+
+  it('detects Google-only sessions that require first-time password setup', () => {
+    const googleOnly = sessionToCitizenAuth({
+      user: {
+        id: 'google-user-1',
+        email: 'maya@example.com',
+        app_metadata: { provider: 'google', providers: ['google'] },
+        user_metadata: { full_name: 'Maya Deshmukh' },
+        identities: [{ provider: 'google' } as never],
+      } as never,
+    })
+    expect(googleOnly?.needsPasswordSetup).toBe(true)
+    expect(googleOnly?.suggestedDisplayName).toBe('Maya Deshmukh')
+
+    const alreadyHasPassword = sessionToCitizenAuth({
+      user: {
+        id: 'google-user-2',
+        email: 'maya2@example.com',
+        app_metadata: { provider: 'google', providers: ['google', 'email'] },
+        user_metadata: { full_name: 'Maya Two' },
+        identities: [{ provider: 'google' } as never, { provider: 'email' } as never],
+      } as never,
+    })
+    expect(alreadyHasPassword?.needsPasswordSetup).toBeUndefined()
+
+    const flagSet = sessionToCitizenAuth({
+      user: {
+        id: 'google-user-3',
+        email: 'maya3@example.com',
+        app_metadata: { provider: 'google', providers: ['google'] },
+        user_metadata: { full_name: 'Maya Three', loksuno_password_set: true },
+        identities: [{ provider: 'google' } as never],
+      } as never,
+    })
+    expect(flagSet?.needsPasswordSetup).toBeUndefined()
+  })
+
+  it('collects and saves a password during first-time Google OAuth profile onboarding before saving profile', async () => {
+    const updateUser = vi.fn().mockResolvedValue({ data: { user: null }, error: null })
+    setAuthClientForTests(
+      createMockAuthClient({
+        updateUser,
+        getSession: vi.fn().mockResolvedValue({
+          data: {
+            session: {
+              access_token: 'mock-google-jwt',
+              user: { id: 'google-user-1', email: 'maya@example.com' },
+            },
+          },
+          error: null,
+        }),
+      }),
+    )
+
+    const callOrder: string[] = []
+    updateUser.mockImplementation(async () => {
+      callOrder.push('updateUser')
+      return { data: { user: null }, error: null }
+    })
+
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => {
+      callOrder.push('updateProfile')
+      return new Response(
+        JSON.stringify({
+          id: 'google-user-1',
+          email: 'maya@example.com',
+          display_name: 'Maya Deshmukh',
+          preferred_language: 'en',
+          profile_complete: true,
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      )
+    })
+
+    const onPasswordConfigured = vi.fn()
+    const onSaved = vi.fn()
+    render(
+      <LocaleProvider>
+        <ProfileScreen
+          profile={{
+            id: 'google-user-1',
+            email: 'maya@example.com',
+            display_name: null,
+            preferred_language: 'en',
+            profile_complete: false,
+            account_role: 'citizen',
+          }}
+          isFirstTimeSetup={true}
+          requirePasswordSetup={true}
+          suggestedDisplayName="Maya Deshmukh"
+          onPasswordConfigured={onPasswordConfigured}
+          onSaved={onSaved}
+        />
+      </LocaleProvider>,
+    )
+
+    expect(screen.getByDisplayValue('Maya Deshmukh')).toBeInTheDocument()
+    fireEvent.change(screen.getByLabelText(/^Password/i), { target: { value: 'short' } })
+    fireEvent.change(screen.getByLabelText(/^Confirm password/i), { target: { value: 'short' } })
+    fireEvent.click(screen.getByRole('button', { name: /Save/i }))
+
+    await waitFor(() => {
+      expect(screen.getByRole('alert')).toHaveTextContent(/at least 6 characters/i)
+    })
+    expect(updateUser).not.toHaveBeenCalled()
+
+    fireEvent.change(screen.getByLabelText(/^Password/i), { target: { value: 'StrongPass1!' } })
+    fireEvent.change(screen.getByLabelText(/^Confirm password/i), { target: { value: 'Different1!' } })
+    fireEvent.click(screen.getByRole('button', { name: /Save/i }))
+
+    await waitFor(() => {
+      expect(screen.getByRole('alert')).toHaveTextContent(/do not match/i)
+    })
+    expect(updateUser).not.toHaveBeenCalled()
+
+    fireEvent.change(screen.getByLabelText(/^Confirm password/i), { target: { value: 'StrongPass1!' } })
+    fireEvent.click(screen.getByRole('button', { name: /Save/i }))
+
+    await waitFor(() => {
+      expect(onSaved).toHaveBeenCalledTimes(1)
+    })
+    expect(updateUser).toHaveBeenCalledWith({
+      password: 'StrongPass1!',
+      data: { loksuno_password_set: true },
+    })
+    expect(onPasswordConfigured).toHaveBeenCalledTimes(1)
+    expect(callOrder).toEqual(['updateUser', 'updateProfile'])
+    fetchSpy.mockRestore()
   })
 })

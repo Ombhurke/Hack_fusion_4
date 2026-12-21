@@ -359,7 +359,6 @@ const CitizenPortalContent: React.FC<PortalBridgeCallbacks> = ({
         }
       } finally {
         if (
-          !silent &&
           startEpoch === sessionEpochRef.current &&
           activeUserIdRef.current === startUserId &&
           reqSeq === listReqSeqRef.current
@@ -430,7 +429,6 @@ const CitizenPortalContent: React.FC<PortalBridgeCallbacks> = ({
         }
       } finally {
         if (
-          !silent &&
           startEpoch === sessionEpochRef.current &&
           activeUserIdRef.current === startUserId &&
           reqSeq === detailReqSeqRef.current
@@ -445,13 +443,25 @@ const CitizenPortalContent: React.FC<PortalBridgeCallbacks> = ({
   const handleSilentPortalRefresh = useCallback(async () => {
     if (!authSession?.isAuthenticated) return
     if (route === 'dashboard') {
+      if (listLoading) return
       await loadGrievances('all', true)
     } else if (route === 'my_grievances') {
+      if (listLoading) return
       await loadGrievances(grievanceFilter, true)
     } else if (route === 'grievance_detail' && selectedRef) {
+      if (detailLoading) return
       await loadDetail(selectedRef, true)
     }
-  }, [authSession?.isAuthenticated, grievanceFilter, loadDetail, loadGrievances, route, selectedRef])
+  }, [
+    authSession?.isAuthenticated,
+    detailLoading,
+    grievanceFilter,
+    listLoading,
+    loadDetail,
+    loadGrievances,
+    route,
+    selectedRef,
+  ])
 
   useAutoRefresh(
     handleSilentPortalRefresh,
@@ -816,6 +826,13 @@ const CitizenPortalContent: React.FC<PortalBridgeCallbacks> = ({
           profile={profile}
           jurisdictions={jurisdictions}
           isFirstTimeSetup={true}
+          requirePasswordSetup={Boolean(authSession?.needsPasswordSetup)}
+          suggestedDisplayName={authSession?.suggestedDisplayName ?? null}
+          onPasswordConfigured={() => {
+            setAuthSession((prev) =>
+              prev ? { ...prev, needsPasswordSetup: false } : prev,
+            )
+          }}
           onSaved={(updated) => {
             setProfile(updated)
             applyProfilePreference(updated.preferred_language)

@@ -3,6 +3,7 @@ import { ProfilePhotoUploader } from '../../components/ProfilePhotoUploader'
 import { resolveJurisdictionLabel } from '../../i18n/controlledCatalog'
 import { useLocale } from '../../i18n/localeContextState'
 import { NATIVE_LANGUAGES } from '../../i18n/locales'
+import { updateAccountPassword } from '../../services/authService'
 import { LokSunoApiError, updateMyProfile } from '../../services/loksunoApi'
 import type { CitizenProfile, JurisdictionItem, LanguageCode } from '../../types/citizen'
 import { ConsentPreferencesPanel } from '../consent'
@@ -11,6 +12,9 @@ interface ProfileScreenProps {
   profile: CitizenProfile
   jurisdictions?: JurisdictionItem[]
   isFirstTimeSetup: boolean
+  requirePasswordSetup?: boolean
+  suggestedDisplayName?: string | null
+  onPasswordConfigured?: () => void
   onSaved: (updated: CitizenProfile) => void
   onBack?: () => void
 }
@@ -23,15 +27,24 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
   profile,
   jurisdictions = [],
   isFirstTimeSetup,
+  requirePasswordSetup = false,
+  suggestedDisplayName = null,
+  onPasswordConfigured,
   onSaved,
   onBack,
 }) => {
   const { t, nativeLanguage, applyProfilePreference } = useLocale()
-  const [displayName, setDisplayName] = useState(profile.display_name ?? '')
+  const [displayName, setDisplayName] = useState(
+    profile.display_name || (isFirstTimeSetup && suggestedDisplayName ? suggestedDisplayName : ''),
+  )
   const [contactPhone, setContactPhone] = useState(profile.contact_phone ?? '')
   const [homeJurisdictionId, setHomeJurisdictionId] = useState(profile.home_jurisdiction_id ?? '')
   const [homeLocality, setHomeLocality] = useState(profile.home_locality ?? '')
   const [homePostalCode, setHomePostalCode] = useState(profile.home_postal_code ?? '')
+  const [newPassword, setNewPassword] = useState('')
+  const [confirmPassword, setConfirmPassword] = useState('')
+  const [showPassword, setShowPassword] = useState(false)
+  const [passwordSaved, setPasswordSaved] = useState(false)
   const externalLanguage: LanguageCode = isFirstTimeSetup
     ? nativeLanguage
     : profile.preferred_language
@@ -43,12 +56,16 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
     draftLanguage?.base === externalLanguage ? draftLanguage.value : externalLanguage
   const [isSaving, setIsSaving] = useState(false)
   const [errorMessage, setErrorMessage] = useState<string | null>(null)
-  const [invalidField, setInvalidField] = useState<'name' | 'phone' | 'postal' | null>(null)
+  const [invalidField, setInvalidField] = useState<
+    'name' | 'phone' | 'postal' | 'password' | 'confirm_password' | null
+  >(null)
   const [successMessage, setSuccessMessage] = useState<string | null>(null)
 
   const nameInputRef = useRef<HTMLInputElement | null>(null)
   const phoneInputRef = useRef<HTMLInputElement | null>(null)
   const postalInputRef = useRef<HTMLInputElement | null>(null)
+  const passwordInputRef = useRef<HTMLInputElement | null>(null)
+  const confirmPasswordInputRef = useRef<HTMLInputElement | null>(null)
   const emailId = useId()
   const emailHintId = useId()
   const nameId = useId()
@@ -58,7 +75,11 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
   const homeTalukaId = useId()
   const homeLocalityId = useId()
   const homePostalId = useId()
+  const passwordId = useId()
+  const confirmPasswordId = useId()
   const errorId = useId()
+
+  const needsPasswordField = isFirstTimeSetup && requirePasswordSetup && !passwordSaved
 
   const talukaOptions = jurisdictions.filter((j) => j.jurisdiction_level === 'TALUKA')
   const districtStateSummary = [
@@ -98,10 +119,39 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
       return
     }
 
+    if (needsPasswordField) {
+      if (newPassword.length < 6) {
+        setErrorMessage('Please create a password of at least 6 characters for email sign-in.')
+        setInvalidField('password')
+        passwordInputRef.current?.focus()
+        return
+      }
+      if (newPassword !== confirmPassword) {
+        setErrorMessage('Passwords do not match. Please re-enter carefully.')
+        setInvalidField('confirm_password')
+        confirmPasswordInputRef.current?.focus()
+        return
+      }
+    }
+
     const cleanedHomeLocality = homeLocality.trim()
 
     setIsSaving(true)
     try {
+      if (needsPasswordField) {
+        const pwRes = await updateAccountPassword(newPassword)
+        if (!pwRes.ok) {
+          setErrorMessage(
+            pwRes.error?.message ?? 'Could not save your password right now. Please try again.',
+          )
+          setInvalidField('password')
+          passwordInputRef.current?.focus()
+          return
+        }
+        setPasswordSaved(true)
+        onPasswordConfigured?.()
+      }
+
       const updated = await updateMyProfile({
         display_name: trimmed,
         preferred_language: preferredLanguage,
@@ -263,6 +313,101 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
               ))}
             </select>
           </div>
+
+          {isFirstTimeSetup && requirePasswordSetup ? (
+            <fieldset className="space-y-3 rounded-lg border border-[var(--ls-border)] bg-[var(--ls-surface-paper)]/70 p-4">
+              <legend className="px-1 text-xs font-semibold uppercase tracking-wide text-[var(--ls-muted)]">
+                Set a password for email sign-in
+              </legend>
+              <p className="text-xs leading-relaxed text-[var(--ls-muted)]">
+                You signed in with Google. Add a password so you can also sign in directly with
+                your email and password anytime.
+              </p>
+              {passwordSaved ? (
+                <p
+                  role="status"
+                  className="rounded-md border border-emerald-300 bg-[#E6F4EA] px-3 py-2 text-xs text-[#166534]"
+                >
+                  Password saved. Finish saving your profile details below to continue.
+                </p>
+              ) : (
+                <>
+                  <div>
+                    <label
+                      htmlFor={passwordId}
+                      className="block text-sm font-semibold text-[var(--ls-ink)]"
+                    >
+                      Password{' '}
+                      <span aria-hidden="true" className="text-[var(--ls-danger)]">
+                        {t('common.requiredMark')}
+                      </span>
+                      <span className="sr-only"> ({t('common.required')})</span>
+                    </label>
+                    <div className="relative mt-1.5">
+                      <input
+                        ref={passwordInputRef}
+                        id={passwordId}
+                        type={showPassword ? 'text' : 'password'}
+                        autoComplete="new-password"
+                        required
+                        minLength={6}
+                        aria-required="true"
+                        aria-invalid={invalidField === 'password'}
+                        aria-describedby={invalidField === 'password' && errorMessage ? errorId : undefined}
+                        value={newPassword}
+                        onChange={(e) => {
+                          setNewPassword(e.target.value)
+                          if (invalidField === 'password') setInvalidField(null)
+                        }}
+                        placeholder="Create a password (min 6 characters)"
+                        className="w-full rounded-md border border-[var(--ls-border-strong)]/40 bg-white px-3 py-2 pr-14 text-sm text-[var(--ls-ink)] focus:border-[var(--ls-brand-800)] focus:outline-none"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowPassword((prev) => !prev)}
+                        aria-label={showPassword ? 'Hide password' : 'Show password'}
+                        className="absolute right-2 top-1/2 -translate-y-1/2 rounded px-2 py-1 text-xs font-medium text-[var(--ls-muted)] hover:text-[var(--ls-ink)]"
+                      >
+                        {showPassword ? 'Hide' : 'Show'}
+                      </button>
+                    </div>
+                  </div>
+                  <div>
+                    <label
+                      htmlFor={confirmPasswordId}
+                      className="block text-sm font-semibold text-[var(--ls-ink)]"
+                    >
+                      Confirm password{' '}
+                      <span aria-hidden="true" className="text-[var(--ls-danger)]">
+                        {t('common.requiredMark')}
+                      </span>
+                      <span className="sr-only"> ({t('common.required')})</span>
+                    </label>
+                    <input
+                      ref={confirmPasswordInputRef}
+                      id={confirmPasswordId}
+                      type={showPassword ? 'text' : 'password'}
+                      autoComplete="new-password"
+                      required
+                      minLength={6}
+                      aria-required="true"
+                      aria-invalid={invalidField === 'confirm_password'}
+                      aria-describedby={
+                        invalidField === 'confirm_password' && errorMessage ? errorId : undefined
+                      }
+                      value={confirmPassword}
+                      onChange={(e) => {
+                        setConfirmPassword(e.target.value)
+                        if (invalidField === 'confirm_password') setInvalidField(null)
+                      }}
+                      placeholder="Repeat your password"
+                      className="mt-1.5 w-full rounded-md border border-[var(--ls-border-strong)]/40 bg-white px-3 py-2 text-sm text-[var(--ls-ink)] focus:border-[var(--ls-brand-800)] focus:outline-none"
+                    />
+                  </div>
+                </>
+              )}
+            </fieldset>
+          ) : null}
 
           <fieldset className="space-y-3 rounded-lg border border-[var(--ls-border)] bg-[var(--ls-surface-paper)]/70 p-4">
             <legend className="px-1 text-xs font-semibold uppercase tracking-wide text-[var(--ls-muted)]">

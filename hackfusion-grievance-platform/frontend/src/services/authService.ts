@@ -17,6 +17,10 @@ export interface CitizenAuthSession {
   // Frontend always displays Citizen scope; Officer privilege requires server-side admin provisioning.
   accountRole: 'citizen'
   restoredFromStorage: boolean
+  /** True when signed in via Google/OAuth without an email+password identity yet. */
+  needsPasswordSetup?: boolean
+  /** Suggested display name from OAuth profile metadata (used only when profile name is empty). */
+  suggestedDisplayName?: string | null
 }
 
 export type AuthErrorCode =
@@ -74,17 +78,56 @@ export function isAuthServiceAvailable(): boolean {
   return Boolean(testOverrideClient) || isSupabaseAuthConfigured()
 }
 
+function deriveOAuthOnboardingInfo(
+  user: Pick<Session['user'], 'app_metadata' | 'user_metadata' | 'identities'>,
+): { needsPasswordSetup: boolean; suggestedDisplayName: string | null } {
+  const appMeta = (user.app_metadata ?? {}) as { provider?: unknown; providers?: unknown }
+  const userMeta = (user.user_metadata ?? {}) as {
+    full_name?: unknown
+    name?: unknown
+    loksuno_password_set?: unknown
+  }
+  const providersList: string[] = Array.isArray(appMeta.providers)
+    ? appMeta.providers.filter((p): p is string => typeof p === 'string').map((p) => p.toLowerCase())
+    : typeof appMeta.provider === 'string'
+      ? [appMeta.provider.toLowerCase()]
+      : []
+  const identityProviders: string[] = Array.isArray(user.identities)
+    ? user.identities
+        .map((id) => (typeof id?.provider === 'string' ? id.provider.toLowerCase() : ''))
+        .filter(Boolean)
+    : []
+  const allProviders = new Set([...providersList, ...identityProviders])
+  const hasOAuthGoogle = allProviders.has('google')
+  const hasEmailProvider = allProviders.has('email')
+  const passwordFlagSet = userMeta.loksuno_password_set === true
+  const rawName =
+    typeof userMeta.full_name === 'string' && userMeta.full_name.trim()
+      ? userMeta.full_name.trim()
+      : typeof userMeta.name === 'string' && userMeta.name.trim()
+        ? userMeta.name.trim()
+        : null
+
+  return {
+    needsPasswordSetup: hasOAuthGoogle && !hasEmailProvider && !passwordFlagSet,
+    suggestedDisplayName: rawName,
+  }
+}
+
 export function sessionToCitizenAuth(
   session: Pick<Session, 'user'> | null | undefined,
   restoredFromStorage = false,
 ): CitizenAuthSession | null {
   if (!session?.user) return null
+  const { needsPasswordSetup, suggestedDisplayName } = deriveOAuthOnboardingInfo(session.user)
   return {
     isAuthenticated: true,
     userId: session.user.id,
     email: session.user.email ?? null,
     accountRole: 'citizen',
     restoredFromStorage,
+    ...(needsPasswordSetup ? { needsPasswordSetup: true } : {}),
+    ...(suggestedDisplayName ? { suggestedDisplayName } : {}),
   }
 }
 
@@ -150,6 +193,17 @@ export function mapFriendlyAuthError(
       code: 'expired_or_invalid',
       message:
         'This sign-in link has expired or has already been used. Please request a fresh Magic Link below.',
+    }
+  }
+
+  if (
+    rawMessage.includes('provider is not enabled') ||
+    rawMessage.includes('unsupported provider')
+  ) {
+    return {
+      code: 'not_configured',
+      message:
+        'Google sign-in is not enabled on the Supabase project yet. Enable the Google provider in Supabase Authentication settings with your Google OAuth Client ID and Client Secret.',
     }
   }
 
@@ -601,6 +655,51 @@ export async function signInWithGoogle(): Promise<{ ok: boolean; error?: AuthAct
       return {
         ok: false,
         error: mapFriendlyAuthError(error),
+      }
+    }
+    return { ok: true }
+  } catch (err) {
+    return {
+      ok: false,
+      error: mapFriendlyAuthError(err instanceof Error ? err : null),
+    }
+  }
+}
+
+export async function updateAccountPassword(
+  newPassword: string,
+): Promise<{ ok: boolean; error?: AuthActionError }> {
+  const auth = resolveAuthClient()
+  if (!auth || !auth.updateUser) {
+    return {
+      ok: false,
+      error: {
+        code: 'not_configured',
+        message: 'Supabase authentication is not configured in this environment.',
+      },
+    }
+  }
+  if (newPassword.length < 6) {
+    return {
+      ok: false,
+      error: {
+        code: 'expired_or_invalid',
+        message: 'Password must be at least 6 characters long.',
+      },
+    }
+  }
+  try {
+    const { error } = await auth.updateUser({
+      password: newPassword,
+      data: { loksuno_password_set: true },
+    })
+    if (error) {
+      return {
+        ok: false,
+        error: {
+          code: 'expired_or_invalid',
+          message: error.message || 'Could not save your password right now. Please try again.',
+        },
       }
     }
     return { ok: true }
