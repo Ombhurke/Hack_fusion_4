@@ -217,9 +217,11 @@ _MAX_KNOWLEDGE_UPLOAD_BYTES = 2 * 1024 * 1024
 async def preview_uploaded_knowledge_document(
     file: UploadFile = File(...),
     actor: AuthenticatedCitizen = Depends(get_current_citizen),
+    service: DepartmentKnowledgeService = Depends(get_department_knowledge_service),
 ) -> dict[str, object]:
-    """Validate and extract untrusted text from an uploaded SOP/reference file (no auto-publish)."""
-    _ = actor
+    """Validate and extract untrusted text from an uploaded SOP/reference file (admin only)."""
+    # Reuse authoritative admin authorization check from existing knowledge service.
+    service.list_admin_sources(actor)
     filename = (file.filename or "").strip()
     lower = filename.lower()
     suffix = next((s for s in _ALLOWED_KNOWLEDGE_SUFFIXES if lower.endswith(s)), None)

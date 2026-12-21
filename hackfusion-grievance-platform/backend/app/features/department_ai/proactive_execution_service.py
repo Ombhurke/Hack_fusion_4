@@ -229,16 +229,51 @@ class PostgresProactiveJobStore:
                 return False
             dept_uuid, juris_uuid = g_row[0], g_row[1]
 
+            # Resolve active published AI employee & pinned revision before creating runnable job.
+            agent_row = conn.execute(
+                """
+                SELECT id, status, active_published_revision_id
+                FROM app.department_agents
+                WHERE department_id = %s::uuid
+                LIMIT 1
+                """,
+                (str(dept_uuid),),
+            ).fetchone()
+            agent_id = agent_row[0] if agent_row is not None else None
+            agent_status = str(agent_row[1]) if agent_row is not None else None
+            pinned_rev_id = agent_row[2] if agent_row is not None else None
+            if agent_row is None:
+                wi_status = "BLOCKED_EMPLOYEE_UNAVAILABLE"
+                blocked_reason: str | None = "EMPLOYEE_MISSING"
+            elif agent_status != "active":
+                wi_status = "BLOCKED_EMPLOYEE_UNAVAILABLE"
+                blocked_reason = f"EMPLOYEE_{agent_status.upper()}"
+            elif pinned_rev_id is None:
+                wi_status = "BLOCKED_EMPLOYEE_UNAVAILABLE"
+                blocked_reason = "EMPLOYEE_UNPUBLISHED"
+            else:
+                wi_status = "QUEUED_FOR_EMPLOYEE"
+                blocked_reason = None
+
+            # B-01: workflow_runs requires `workflow_name` and `correlation_id` (NOT workflow_type).
+            correlation_id = uuid.uuid4()
+            run_status = "RUNNING" if wi_status == "QUEUED_FOR_EMPLOYEE" else "WAITING_HUMAN"
+
             job_row = conn.execute(
                 """
                 INSERT INTO app.workflow_jobs (
                     job_type, grievance_id, idempotency_key, status, attempt_count
                 )
-                VALUES (%s, %s::uuid, %s, 'PENDING', 0)
+                VALUES (%s, %s::uuid, %s, %s, 0)
                 ON CONFLICT (idempotency_key) DO NOTHING
                 RETURNING id
                 """,
-                (PROACTIVE_JOB_TYPE, str(g_uuid), idem_key),
+                (
+                    PROACTIVE_JOB_TYPE,
+                    str(g_uuid),
+                    idem_key,
+                    "PENDING" if wi_status == "QUEUED_FOR_EMPLOYEE" else "DEAD_LETTER",
+                ),
             ).fetchone()
             if job_row is None:
                 return False
@@ -247,12 +282,12 @@ class PostgresProactiveJobStore:
             run_row = conn.execute(
                 """
                 INSERT INTO app.workflow_runs (
-                    grievance_id, workflow_type, status
+                    grievance_id, workflow_name, status, correlation_id
                 )
-                VALUES (%s::uuid, %s, 'RUNNING')
+                VALUES (%s::uuid, %s, %s, %s::uuid)
                 RETURNING id
                 """,
-                (str(g_uuid), PROACTIVE_JOB_TYPE),
+                (str(g_uuid), PROACTIVE_JOB_TYPE, run_status, str(correlation_id)),
             ).fetchone()
             run_id = run_row[0] if run_row is not None else None
             if run_id is not None:
@@ -269,11 +304,14 @@ class PostgresProactiveJobStore:
                     INSERT INTO app.department_ai_work_items (
                         grievance_id,
                         department_id,
+                        department_agent_id,
+                        pinned_revision_id,
                         workflow_run_id,
                         workflow_job_id,
                         jurisdiction_id,
                         priority,
                         status,
+                        blocked_reason,
                         safe_summary,
                         idempotency_key
                     )
@@ -283,8 +321,11 @@ class PostgresProactiveJobStore:
                         %s::uuid,
                         %s::uuid,
                         %s::uuid,
+                        %s::uuid,
+                        %s::uuid,
                         %s,
-                        'QUEUED_FOR_EMPLOYEE',
+                        %s,
+                        %s,
                         %s,
                         %s
                     )
@@ -293,10 +334,14 @@ class PostgresProactiveJobStore:
                     (
                         str(g_uuid),
                         str(dept_uuid),
+                        str(agent_id) if agent_id else None,
+                        str(pinned_rev_id) if pinned_rev_id else None,
                         str(run_id),
                         str(job_id),
                         str(juris_uuid) if juris_uuid else None,
                         priority,
+                        wi_status,
+                        blocked_reason,
                         summary,
                         f"proactive-wi:{candidate.dedup_key}",
                     ),

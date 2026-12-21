@@ -211,6 +211,16 @@ class _StatefulPhase4Repo:
         self.audit_log: list[dict[str, Any]] = []
         self.status_side_effect_count = 0
 
+    def get_grievance_sensitivity_flags(
+        self, actor_id: UUID, grievance_id: UUID
+    ) -> tuple[bool, bool]:
+        _ = actor_id
+        with self._lock:
+            g = self.p3.grievances.get(grievance_id)
+            if g is None:
+                raise KeyError(f"Grievance {grievance_id} not found.")
+            return (bool(g.is_sensitive), bool(g.identity_hiding))
+
     def _sync_p3_work_items(self) -> None:
         dept_map = {d.department_id: d for d in self.p3.departments}
         for wi in self.p3.work_items:

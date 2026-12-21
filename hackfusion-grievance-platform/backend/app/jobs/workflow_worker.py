@@ -115,6 +115,7 @@ class PostgresWorkflowWorker:
         else:
             self._proactive_interval_seconds = None
         self._last_proactive_monotonic: float | None = None
+        self._proactive_service: Any | None = None
         self._stop_event = threading.Event()
         self._classification_runner = classification_runner
         self._work_item_runner = work_item_runner
@@ -626,11 +627,14 @@ class PostgresWorkflowWorker:
     def run_proactive_sweep(self) -> int:
         """Run bounded deterministic proactive monitoring sweep (disabled unless configured)."""
         try:
-            from app.features.department_ai.proactive_execution_service import (
-                build_proactive_execution_service,
-            )
+            if self._proactive_service is None:
+                from app.features.department_ai.proactive_execution_service import (
+                    build_proactive_execution_service,
+                )
 
-            res = build_proactive_execution_service(self._settings).run_cycle()
+                self._proactive_service = build_proactive_execution_service(self._settings)
+
+            res = self._proactive_service.run_cycle()
             if res.dispatched_count:
                 logger.info(
                     "Proactive monitoring sweep: scanned=%d eligible=%d dispatched=%d dedup=%d",

@@ -368,8 +368,10 @@ class PlaygroundPreviewRequest(BaseModel):
 def submit_agent_feedback(
     payload: SubmitFeedbackRequest,
     actor: AuthenticatedCitizen = Depends(get_current_citizen),
+    supervisor_svc: SupervisorCoordinationService = Depends(get_supervisor_coordination_service),
 ) -> dict[str, Any]:
-    """Record controlled staff feedback (never auto-modifies prompts/policies/weights)."""
+    """Record controlled staff feedback (active staff scope enforced server-side)."""
+    supervisor_svc.get_overview(actor)
     from app.features.department_ai.batch_b_services import get_default_feedback_store
 
     store = get_default_feedback_store()
@@ -398,8 +400,10 @@ def submit_agent_feedback(
 def get_agent_feedback_analytics(
     department_id: str | None = Query(default=None),
     actor: AuthenticatedCitizen = Depends(get_current_citizen),
+    supervisor_svc: SupervisorCoordinationService = Depends(get_supervisor_coordination_service),
 ) -> dict[str, Any]:
-    _ = actor
+    """Return aggregate feedback analytics (active staff scope enforced server-side)."""
+    supervisor_svc.get_overview(actor)
     from app.features.department_ai.batch_b_services import get_default_feedback_store
 
     return get_default_feedback_store().analytics(department_id=department_id)
@@ -441,9 +445,10 @@ def get_predictive_district_intelligence(
     department_id: str | None = Query(default=None),
     min_cell_threshold: int = Query(default=3, ge=3, le=50),
     actor: AuthenticatedCitizen = Depends(get_current_citizen),
+    supervisor_svc: SupervisorCoordinationService = Depends(get_supervisor_coordination_service),
 ) -> dict[str, Any]:
-    """Return privacy-safe recurring grievance & trend intelligence from official data."""
-    _ = actor
+    """Return privacy-safe recurring grievance & trend intelligence (active staff only)."""
+    supervisor_svc.get_overview(actor)
     from app.features.department_ai.batch_b_services import (
         compute_predictive_district_intelligence,
     )
@@ -460,9 +465,15 @@ def preview_agent_playground(
     actor: AuthenticatedCitizen = Depends(get_current_citizen),
     ops_svc: DepartmentOperationsService = Depends(get_department_operations_service),
 ) -> dict[str, Any]:
-    """Strict sandbox dry-run preview for Department AI Studio (zero side effects)."""
-    # Enforce authoritative server-side staff/admin access via existing operations service
-    ops_svc.get_dashboard(actor)
+    """Strict sandbox dry-run preview for Department AI Studio (platform admin only)."""
+    from fastapi import HTTPException
+
+    dashboard = ops_svc.get_dashboard(actor)
+    if dashboard.scope != "platform_admin":
+        raise HTTPException(
+            status_code=403,
+            detail="Administrator authority is required to access the AI Studio playground.",
+        )
     from app.features.department_ai.batch_b_services import run_safe_playground_preview
 
     return run_safe_playground_preview(
