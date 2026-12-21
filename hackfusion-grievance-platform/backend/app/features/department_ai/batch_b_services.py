@@ -21,7 +21,12 @@ from typing import Any, Literal
 from app.features.ai_case.guardrails import redact_secrets
 from app.features.department_ai.agent_memory import MemoryRecord, ScopedDepartmentMemoryStore
 from app.features.department_ai.historical_case_retrieval import search_historical_grievances
-from app.features.department_ai.official_directory import get_official_department_name
+from app.features.department_ai.official_directory import official_department_map
+
+
+def _dept_display_name(code: str) -> str:
+    rec = official_department_map().get(code.strip().upper())
+    return rec.department_name if rec else code.strip().upper()
 
 FeedbackKind = Literal[
     "helpful",
@@ -226,7 +231,7 @@ def compute_predictive_district_intelligence(
     safe_clusters = [
         {
             "department_code": d,
-            "department_name": get_official_department_name(d),
+            "department_name": _dept_display_name(d),
             "locality": loc,
             "observed_frequency": cnt,
             "recommended_next_investigation": (
@@ -300,7 +305,7 @@ def run_safe_playground_preview(
             "DRY-RUN SANDBOX PREVIEW — No real grievance, assignment, or notification created."
         ),
         "department_code": dept_norm,
-        "department_name": get_official_department_name(dept_norm),
+        "department_name": _dept_display_name(dept_norm),
         "employee_name": employee_name.strip() or "Department AI Employee",
         "language": language,
         "investigation_objective": (
