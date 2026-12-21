@@ -120,6 +120,14 @@ class RetrieveKnowledgeArgs(BaseModel):
     top_k: int = Field(default=4, ge=1, le=8)
 
 
+class SearchHistoricalCasesArgs(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    query: str = Field(min_length=2, max_length=500)
+    category_id: str | None = Field(default=None, max_length=64)
+    top_k: int = Field(default=3, ge=1, le=8)
+
+
 class DetectRelatedArgs(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -236,6 +244,15 @@ PHASE2_READ_TOOLS: dict[str, Phase2ReadToolSpec] = {
             "citations or indicates when no reliable indexed source is available."
         ),
         args_model=RetrieveKnowledgeArgs,
+    ),
+    "history.search": Phase2ReadToolSpec(
+        tool_name="history.search",
+        description=(
+            "Search resolved/closed historical reference grievances strictly within this "
+            "department (advisory only, never authoritative policy; excludes sensitive cases). "
+            "Supports English, Hindi, and Marathi queries."
+        ),
+        args_model=SearchHistoricalCasesArgs,
     ),
     "detect_related_incidents": Phase2ReadToolSpec(
         tool_name="detect_related_incidents",
@@ -1462,6 +1479,48 @@ class Phase2ToolExecutor:
                     policy_outcome="SUCCEEDED",
                     safe_summary=res.notice,
                     result_payload=_cap_and_sanitize_payload(res.model_dump(mode="json")),
+                )
+
+            if tool_name == "history.search":
+                from app.features.department_ai.historical_case_retrieval import (
+                    search_historical_grievances,
+                )
+
+                h_args = validated_args  # type: ignore[assignment]
+                # Department scope is strictly pinned to ctx.source_department_id — the model
+                # cannot override or request another department's history.
+                refs = search_historical_grievances(
+                    department_id=ctx.source_department_id,
+                    query=h_args.query,
+                    category_id=h_args.category_id,
+                    top_k=h_args.top_k,
+                )
+                return ToolGateOutcome(
+                    allowed=True,
+                    policy_outcome="SUCCEEDED",
+                    safe_summary=(
+                        f"Found {len(refs)} historical reference case(s) "
+                        "(multilingual lexical; advisory only, not policy)."
+                    ),
+                    result_payload=_cap_and_sanitize_payload(
+                        {
+                            "department_id": ctx.source_department_id,
+                            "retrieval_mode": "multilingual_lexical_historical_reference",
+                            "is_authoritative_policy": False,
+                            "references": [
+                                {
+                                    "grievance_id": r.grievance_id,
+                                    "category_id": r.category_id,
+                                    "status": r.status,
+                                    "resolution_summary": r.resolution_summary,
+                                    "sla_days": r.sla_days,
+                                    "score": r.score,
+                                    "record_origin": r.record_origin,
+                                }
+                                for r in refs
+                            ],
+                        }
+                    ),
                 )
 
             if tool_name == "detect_related_incidents":

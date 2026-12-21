@@ -207,7 +207,7 @@ def test_historical_grievance_retrieval_uses_real_dataset_with_department_isolat
         assert hit.department_id == "D003"
         assert hit.status in {"Resolved", "Closed"}
         assert hit.is_authoritative_policy is False
-        assert hit.retrieval_mode == "lexical_historical_reference"
+        assert hit.retrieval_mode == "multilingual_lexical_historical_reference"
         assert hit.grievance_id
 
     # Cross-department isolation: asking a nonexistent dept returns empty list

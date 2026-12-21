@@ -504,6 +504,14 @@ class PostgresWorkflowWorker:
                 self._run_classification_job(job)
             elif job.job_type in WORK_ITEM_JOB_TYPES:
                 self._run_work_item_job(job)
+            elif job.job_type == "department_ai_turn":
+                # Legacy turn-execution job type with no active producer in backend/app/.
+                # Fail non-retryably so operators can triage orphaned rows without retry storms.
+                raise WorkflowJobExecutionError(
+                    "LEGACY_JOB_TYPE_UNSUPPORTED",
+                    "Legacy workflow job_type 'department_ai_turn' has no active worker handler.",
+                    retryable=False,
+                )
             else:
                 raise WorkflowJobExecutionError(
                     "UNSUPPORTED_JOB_TYPE",

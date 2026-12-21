@@ -191,7 +191,6 @@ _PUBLIC_RECEIPT_ALLOWLIST = (
     "allowed",
     "policy_outcome",
     "visibility",
-    "summary",
 )
 
 
@@ -218,7 +217,7 @@ def project_public_trace_event(
     is_sensitive: bool = False,
     identity_hiding: bool = False,
 ) -> dict[str, Any] | None:
-    """Return an explicit-allowlist public trace event, or None if restricted."""
+    """Return an explicit-allowlist public trace event with synthesized safe summary only."""
     if is_sensitive or identity_hiding:
         return None
     tool_name = str(receipt.get("tool_name") or "")
@@ -227,13 +226,40 @@ def project_public_trace_event(
         return None
     if not receipt.get("allowed", False):
         return None
+    policy_outcome = str(receipt.get("policy_outcome") or "SUCCEEDED")
     projected = {k: receipt[k] for k in _PUBLIC_RECEIPT_ALLOWLIST if k in receipt}
-    projected["summary"] = sanitize_safe_summary(str(projected.get("summary") or ""), max_len=240)
+    # Always synthesize summary strictly from approved metadata (never free-form model text).
+    projected["summary"] = sanitize_safe_summary(
+        f"Executed {tool_name} ({policy_outcome}).", max_len=160
+    )
     projected["run_id"] = run_id
     if correlation_id:
         projected["correlation_id"] = correlation_id
     projected["visibility"] = "public"
     return projected
+
+
+def project_public_trace_events(
+    receipts: list[dict[str, Any]],
+    *,
+    run_id: str,
+    correlation_id: str | None = None,
+    is_sensitive: bool = False,
+    identity_hiding: bool = False,
+) -> list[dict[str, Any]]:
+    """Project a list of internal tool receipts into safe public-only trace events."""
+    events: list[dict[str, Any]] = []
+    for rec in receipts:
+        projected = project_public_trace_event(
+            rec,
+            run_id=run_id,
+            correlation_id=correlation_id,
+            is_sensitive=is_sensitive,
+            identity_hiding=identity_hiding,
+        )
+        if projected is not None:
+            events.append(projected)
+    return events
 
 
 def build_investigation_plan_snapshot(
@@ -249,6 +275,7 @@ def build_investigation_plan_snapshot(
     run_status: str,
     investigation_objective: str = "",
     prior_plan_revision: int = 1,
+    prior_revision_reasons: list[str] | None = None,
     approval_outcome: str | None = None,
 ) -> dict[str, Any]:
     """Assemble a redacted, adaptive, fail-closed investigation plan from actual receipts."""
@@ -347,7 +374,9 @@ def build_investigation_plan_snapshot(
         revision_reasons.append("tool_or_model_execution_failed")
 
     unique_reasons = list(dict.fromkeys(revision_reasons))
-    plan_revision = max(1, prior_plan_revision) + (1 if unique_reasons else 0)
+    prior_set = set(prior_revision_reasons or ())
+    has_new_reason = any(r not in prior_set for r in unique_reasons)
+    plan_revision = max(1, prior_plan_revision) + (1 if has_new_reason else 0)
 
     if is_sensitive or identity_hiding:
         next_step = "Human officer review required (sensitive/restricted policy)."
@@ -1019,9 +1048,12 @@ class DepartmentWorkExecutionService:
             "configurable": {"thread_id": f"work:{claim.work_item.work_item.id}:{run_id}"},
             "recursion_limit": max(8, (max_steps + 2) * 2),
         }
+        prior_plan: dict[str, Any] = {}
         if resume_from_checkpoint:
             snap = graph.get_state(graph_cfg)
             snap_vals = dict(getattr(snap, "values", None) or {})
+            if isinstance(snap_vals.get("investigation_plan"), dict):
+                prior_plan = dict(snap_vals["investigation_plan"])
             has_pending = bool(snap_vals.get("pending_tool_calls"))
             if snap_vals:
                 patched_msgs: list[dict[str, Any]] | None = None
@@ -1082,6 +1114,15 @@ class DepartmentWorkExecutionService:
             summary_text=str(final_state.get("result_summary") or ""),
             run_status=final_status,
             investigation_objective=objective,
+            prior_plan_revision=int(prior_plan.get("plan_revision") or 1),
+            prior_revision_reasons=list(prior_plan.get("revision_reasons") or []),
+        )
+        public_trace_events = project_public_trace_events(
+            list(final_state["tool_receipts"]),
+            run_id=str(run_id),
+            correlation_id=str(claim.correlation_id),
+            is_sensitive=claim.is_sensitive,
+            identity_hiding=claim.identity_hiding,
         )
         return self._repo.finish_work_item_execution(
             actor.user_id,
@@ -1106,6 +1147,7 @@ class DepartmentWorkExecutionService:
                 "remaining_tool_call_count": len(remaining_pending),
                 "pending_tool_calls": remaining_pending,
                 "investigation_plan": investigation_plan,
+                "public_trace_events": public_trace_events,
                 "status": final_status,
             },
             is_system_worker=is_system_worker,
