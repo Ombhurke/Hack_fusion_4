@@ -261,9 +261,16 @@ def get_agent_performance_analytics(
         for w in wis
         if w.started_at is not None and w.completed_at is not None
     ]
-    jobs = dashboard.workflow_jobs
+    qh = dashboard.queue_health
+    has_jobs = bool(
+        qh.pending_jobs
+        or qh.leased_jobs
+        or qh.failed_jobs
+        or qh.dead_letter_jobs
+        or qh.completed_jobs
+    )
     return AgentAnalyticsResponse(
-        data_available=bool(wis or overview.assignments or jobs),
+        data_available=bool(wis or overview.assignments or has_jobs),
         department_filter=str(department_id) if department_id else None,
         active_investigations=sum(
             1 for w in wis if w.work_item.status in {"RUNNING", "QUEUED_FOR_EMPLOYEE"}
@@ -283,9 +290,9 @@ def get_agent_performance_analytics(
         failed_tool_calls=failed_tools,
         tool_failure_rate=(round(failed_tools / total_tools, 4) if total_tools > 0 else None),
         avg_duration_ms=round(sum(durations) / len(durations), 1) if durations else None,
-        workflow_jobs_pending=sum(1 for j in jobs if j.status == "PENDING"),
-        workflow_jobs_failed=sum(1 for j in jobs if j.status == "FAILED"),
-        workflow_jobs_dead_letter=sum(1 for j in jobs if j.status == "DEAD_LETTER"),
+        workflow_jobs_pending=qh.pending_jobs,
+        workflow_jobs_failed=qh.failed_jobs,
+        workflow_jobs_dead_letter=qh.dead_letter_jobs,
         department_workload=workload,
         unavailable_metrics=["token_consumption_aggregate", "model_latency_p95"],
     )
