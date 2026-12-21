@@ -328,7 +328,9 @@ def test_scenario_2_multi_dept_and_scenario_3_conflict_detection() -> None:
         ),
     )
     assert len(res.child_assignments) == 2
-    assert res.root_assignment.status == "waiting_approval"
+    assert res.root_assignment.status == "blocked"
+    assert res.consolidation is not None
+    assert res.consolidation["coordination_outcome"] == "human_review_required"
     assert "CONFLICTS:" in (res.root_assignment.result_summary or "")
 
 
