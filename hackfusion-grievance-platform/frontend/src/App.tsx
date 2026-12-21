@@ -28,6 +28,11 @@ const OfficerTeamPage = lazy(() =>
     default: m.OfficerTeamPage,
   })),
 )
+const AgentOperationsCenterPage = lazy(() =>
+  import('./features/agent-operations/AgentOperationsCenterPage').then((m) => ({
+    default: m.AgentOperationsCenterPage,
+  })),
+)
 const AdminOperationsPage = lazy(() =>
   import('./features/admin/AdminOperationsPage').then((m) => ({ default: m.AdminOperationsPage })),
 )
@@ -567,6 +572,12 @@ export function App() {
         officerNode = (
           <SupervisorRouteGuard>
             <OfficerTeamPage initialSection="approvals" />
+          </SupervisorRouteGuard>
+        )
+      } else if (pathname.startsWith('/officer/ai/operations')) {
+        officerNode = (
+          <SupervisorRouteGuard>
+            <AgentOperationsCenterPage />
           </SupervisorRouteGuard>
         )
       } else if (pathname.startsWith('/officer/ai')) {

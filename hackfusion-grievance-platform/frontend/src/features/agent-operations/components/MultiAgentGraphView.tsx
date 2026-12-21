@@ -1,0 +1,212 @@
+import React, { useMemo, useState } from 'react'
+import type {
+  AiTaskAssignmentRecord,
+  DepartmentWorkExecutionRecord,
+} from '../../department-ai/types'
+
+interface MultiAgentGraphViewProps {
+  assignments: AiTaskAssignmentRecord[]
+  workItems: DepartmentWorkExecutionRecord[]
+  onOpenGrievance?: (ref: string) => void
+}
+
+const STATUS_STYLE: Record<string, string> = {
+  completed: 'border-emerald-300 bg-emerald-50 text-emerald-900',
+  waiting_approval: 'border-amber-300 bg-amber-50 text-amber-900',
+  blocked: 'border-rose-300 bg-rose-50 text-rose-900',
+  failed: 'border-rose-300 bg-rose-50 text-rose-900',
+  running: 'border-sky-300 bg-sky-50 text-sky-900',
+  queued: 'border-slate-300 bg-slate-50 text-slate-800',
+}
+
+export const MultiAgentGraphView: React.FC<MultiAgentGraphViewProps> = ({
+  assignments,
+  workItems,
+  onOpenGrievance,
+}) => {
+  const [selectedId, setSelectedId] = useState<string | null>(null)
+
+  const roots = useMemo(
+    () => assignments.filter((a) => !a.parent_id || a.assignment_kind === 'supervisor_root'),
+    [assignments],
+  )
+  const childrenByParent = useMemo(() => {
+    const map = new Map<string, AiTaskAssignmentRecord[]>()
+    for (const a of assignments) {
+      if (!a.parent_id) continue
+      const list = map.get(a.parent_id) ?? []
+      list.push(a)
+      map.set(a.parent_id, list)
+    }
+    return map
+  }, [assignments])
+
+  const selected = useMemo(
+    () => assignments.find((a) => a.id === selectedId) ?? null,
+    [assignments, selectedId],
+  )
+  const linkedWorkItem = useMemo(
+    () =>
+      selected?.work_item_id
+        ? (workItems.find((w) => w.work_item.id === selected.work_item_id) ?? null)
+        : null,
+    [selected, workItems],
+  )
+
+  if (assignments.length === 0) {
+    return (
+      <div className="rounded-lg border border-[var(--ls-border)] bg-white p-6 text-sm text-[var(--ls-muted)]">
+        No multi-agent coordination runs recorded yet. When a supervisor coordinates departmental AI
+        employees, parent and child nodes render here from persisted assignment records.
+      </div>
+    )
+  }
+
+  return (
+    <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
+      <div className="space-y-4 lg:col-span-8">
+        {roots.map((root) => {
+          const children = childrenByParent.get(root.id) ?? []
+          const rootStyle = STATUS_STYLE[root.status] ?? STATUS_STYLE.queued
+          return (
+            <div
+              key={root.id}
+              className="rounded-lg border border-[var(--ls-border)] bg-white p-4 space-y-4"
+            >
+              <button
+                type="button"
+                onClick={() => setSelectedId(root.id)}
+                className={`w-full rounded-md border px-4 py-3 text-left transition-colors ${
+                  selectedId === root.id ? 'ring-2 ring-[var(--ls-brand)]/30' : ''
+                } ${rootStyle}`}
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-xs font-semibold uppercase tracking-wide">
+                    Supervisor Coordinator
+                  </span>
+                  <span className="rounded border border-current/25 px-2 py-0.5 text-[11px] font-medium tabular-nums">
+                    {root.status}
+                  </span>
+                </div>
+                <p className="mt-1 text-sm font-medium text-[var(--ls-ink)]">
+                  {root.tracking_ref ? `${root.tracking_ref} · ` : ''}
+                  {root.brief}
+                </p>
+              </button>
+
+              {children.length > 0 ? (
+                <div className="ml-4 border-l-2 border-[var(--ls-border)] pl-4 space-y-2.5">
+                  {children.map((child) => {
+                    const cStyle = STATUS_STYLE[child.status] ?? STATUS_STYLE.queued
+                    return (
+                      <button
+                        key={child.id}
+                        type="button"
+                        onClick={() => setSelectedId(child.id)}
+                        className={`w-full rounded-md border px-3.5 py-2.5 text-left transition-colors ${
+                          selectedId === child.id ? 'ring-2 ring-[var(--ls-brand)]/30' : ''
+                        } ${cStyle}`}
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span className="text-xs font-semibold">
+                            {child.target_department_name ||
+                              child.target_department_code ||
+                              'Department AI Employee'}
+                          </span>
+                          <span className="rounded border border-current/25 px-2 py-0.5 text-[11px] font-medium tabular-nums">
+                            {child.status}
+                          </span>
+                        </div>
+                        <p className="mt-1 text-xs text-[var(--ls-ink)] line-clamp-2">
+                          {child.result_summary || child.brief}
+                        </p>
+                      </button>
+                    )
+                  })}
+                </div>
+              ) : (
+                <p className="ml-4 text-xs text-[var(--ls-muted)]">
+                  Single-agent run (no child delegation created).
+                </p>
+              )}
+            </div>
+          )
+        })}
+      </div>
+
+      <aside className="rounded-lg border border-[var(--ls-border)] bg-white p-4 space-y-3 lg:col-span-4 h-fit">
+        <h3 className="text-sm font-semibold text-[var(--ls-ink)]">Node Inspector</h3>
+        {!selected ? (
+          <p className="text-xs text-[var(--ls-muted)]">
+            Select a supervisor or department agent node to inspect its scoped objective, tool
+            receipts, and outcome.
+          </p>
+        ) : (
+          <div className="space-y-3 text-xs">
+            <div className="space-y-1">
+              <p className="font-medium text-[var(--ls-muted)]">Department / Role</p>
+              <p className="text-[var(--ls-ink)] font-semibold">
+                {selected.assignment_kind === 'supervisor_root'
+                  ? 'Supervisor Coordinator'
+                  : selected.target_department_name ||
+                    selected.target_department_code ||
+                    selected.target_department_id}
+              </p>
+            </div>
+            <div className="space-y-1">
+              <p className="font-medium text-[var(--ls-muted)]">Objective</p>
+              <p className="text-[var(--ls-ink)] leading-relaxed">{selected.brief}</p>
+            </div>
+            <div className="grid grid-cols-2 gap-2 border-t border-[var(--ls-border)] pt-2">
+              <div>
+                <p className="text-[var(--ls-muted)]">Status</p>
+                <p className="font-medium text-[var(--ls-ink)]">{selected.status}</p>
+              </div>
+              <div>
+                <p className="text-[var(--ls-muted)]">Outcome</p>
+                <p className="font-medium text-[var(--ls-ink)]">{selected.outcome || '—'}</p>
+              </div>
+            </div>
+            {selected.result_summary ? (
+              <div className="space-y-1 border-t border-[var(--ls-border)] pt-2">
+                <p className="font-medium text-[var(--ls-muted)]">Recorded Summary</p>
+                <p className="text-[var(--ls-ink)] leading-relaxed">{selected.result_summary}</p>
+              </div>
+            ) : null}
+            {linkedWorkItem && linkedWorkItem.tool_receipts.length > 0 ? (
+              <div className="space-y-1.5 border-t border-[var(--ls-border)] pt-2">
+                <p className="font-medium text-[var(--ls-muted)] tabular-nums">
+                  Tool Receipts ({linkedWorkItem.tool_receipts.length})
+                </p>
+                <ul className="space-y-1.5">
+                  {linkedWorkItem.tool_receipts.map((rec, i) => (
+                    <li
+                      key={`${String(rec.call_id ?? i)}`}
+                      className="rounded border border-[var(--ls-border)] bg-[var(--ls-canvas)] px-2.5 py-1.5"
+                    >
+                      <span className="font-mono font-medium text-[var(--ls-ink)]">
+                        {String(rec.tool_name ?? 'tool')}
+                      </span>
+                      <span className="ml-2 text-[var(--ls-muted)]">
+                        {String(rec.policy_outcome ?? (rec.allowed ? 'ALLOWED' : 'DENIED'))}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            ) : null}
+            {selected.tracking_ref && onOpenGrievance ? (
+              <button
+                type="button"
+                onClick={() => onOpenGrievance(selected.tracking_ref!)}
+                className="w-full rounded-md border border-[var(--ls-border-strong)] bg-white px-3 py-1.5 text-xs font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-hover)]"
+              >
+                Open {selected.tracking_ref}
+              </button>
+            ) : null}
+          </div>
+        )}
+      </aside>
+    </div>
+  )
+}
