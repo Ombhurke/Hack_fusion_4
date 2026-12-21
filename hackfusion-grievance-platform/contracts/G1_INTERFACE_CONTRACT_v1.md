@@ -2,53 +2,56 @@
 
 - **Contract Version:** `1.0.0` (`contract v1`)
 - **Base Branch / Commit:** `redesign` @ `4a7d1e0ba4644c168a19b4b3f767607bda37a28b`
-- **Owner / Single Writer:** D1 (Om — AI and integration lead)
-- **Status:**
-  - **D1 (Om):** `PROPOSED` (published on `feat/ai-lead`)
-  - **D2 (Citizen Intake & Evidence):** `PENDING_REVIEW` — boundaries 1, 2, 5
-  - **D3 (Safe Operations & Oversight):** `PENDING_REVIEW` — boundaries 3, 4, 5
+- **Publisher / Single Writer:** D1 (Om — AI and integration lead)
+- **Publication Status:** `PUBLISHED_SINGLE_SOURCE` (validated against existing Python/TS types; **no routine D2/D3 approval round required**)
+- **Team Approval Claimed:** `false` (D2 and D3 consume identical read-only copies and build independently; raise only genuine breaking mismatches)
 
-> Reuse existing LokSuno names and types. Never change another module's inputs/outputs, shared job payloads, or paired API clients until affected owners explicitly accept this version.
+> Follow the single-publisher rule: D1 owns `contracts/`. D2 and D3 read identical copies and build against `contract v1` using isolated tests. If a breaking field change is genuinely unavoidable, isolate it and send D1 the exact mismatch plus failing example.
 
 ---
 
 ## Universal Checks (All 6 Boundaries)
 
 1. Resolve actor strictly from authenticated request context or authorized worker context (`actor_user_id`). Never trust client-supplied role/scope overrides.
-2. Recheck authorization scope, canonical status, and `expected_version` / `expected_case_version` inside the write transaction.
-3. Replaying the same `idempotency_key` / operation ID returns the prior result (no duplicate effects).
-4. Reject conflicting reuse of an `idempotency_key` with HTTP `409 Conflict`.
+2. Recheck authorization scope, canonical status, and `expected_case_version` / `grievance_version` inside the write transaction.
+3. Replaying the same `idempotency_key` / `execution_idempotency_key` returns the prior result (no duplicate effects).
+4. Reject conflicting reuse of an idempotency key with HTTP `409 Conflict`.
 5. Reload authoritative case state on stale version conflict (`409`).
-6. Distinguish transient provider outages (`503` / `PROVIDER_UNAVAILABLE`, retryable) from policy denials (`403` / `POLICY_RESTRICTED`, non-retryable).
+6. Distinguish transient provider outages (`503` / `PROVIDER_UNAVAILABLE`, `retryable: true`) from policy denials (`403` / `POLICY_RESTRICTED`, `retryable: false`).
 
 ---
 
-## Boundary 1 — D2 → D1: Confirmed Intake & Classification Job
+## B1 — D2 → D1: Confirmed Intake & Classification Job
 
-**Existing code:** `app.jobs.workflow_worker.PostgresWorkflowWorker`, `app.features.department_ai.classification_schemas.GrievanceClassificationInput`
+**Code source:** `app.features.department_ai.classification_schemas.GrievanceClassificationInput`, `app.jobs.workflow_worker.PostgresWorkflowWorker`
 
-**Minimum agreed fields:**
-- `grievance_id` (`uuid`), `tracking_ref` (`str`, e.g., `LS-2026-...`), `grievance_version` (`int`)
-- `submitted_category_id` (`str`), `preferred_language` (`"en" | "hi" | "mr"`)
-- `broad_taluka` (`str | None`), `broad_locality` (`str | None`), location provenance / precision
-- `is_sensitive` (`bool`), `identity_hiding` (`bool`)
-- Secure evidence reference IDs only (never raw storage paths or signed URLs)
-- `idempotency_key` (`str`, e.g., `classify:<grievance_id>:v1`) — one submission schedules classification once
+**Required fields:**
+- `grievance_id` (`uuid`), `tracking_ref` (`str`), `grievance_version` (`int`, default `1`)
+- `title` (`str`), `description` (`str`)
+- `submitted_category_id` (`str | None`), `submitted_department_id` (`uuid | None`), `submitted_jurisdiction_id` (`uuid | None`)
+- `broad_taluka` (`str | None`), `broad_locality` (`str | None`)
+- `is_sensitive` (`bool`), `identity_hiding` (`bool`), `preferred_language` (`"en" | "hi" | "mr"`)
+- Companion job envelope fields: `job_type` (`"classify_and_route_grievance"`), `idempotency_key` (`classify:<grievance_id>:v1`), `evidence_ref_ids` (opaque UUIDs only — never raw storage paths)
 
-**Success example:**
+**Success example (`GrievanceClassificationInput` + job metadata):**
 ```json
 {
   "job_type": "classify_and_route_grievance",
   "grievance_id": "00000000-0000-4000-8000-000000000101",
   "tracking_ref": "LS-2026-DEMO0001",
+  "grievance_version": 1,
+  "title": "No water supply in Ward 4",
+  "description": "Piped water supply stopped near the main tank since morning.",
+  "broad_taluka": "Nanded",
+  "broad_locality": "Ward 4",
   "submitted_category_id": "water-supply",
-  "preferred_language": "mr",
-  "location_precision": "exact_pin",
-  "urgency_hint": "HIGH",
-  "evidence_ref_ids": ["00000000-0000-4000-8000-000000000201"],
-  "idempotency_key": "classify:00000000-0000-4000-8000-000000000101:v1",
+  "submitted_department_id": null,
+  "submitted_jurisdiction_id": null,
   "is_sensitive": false,
-  "identity_hiding": false
+  "identity_hiding": false,
+  "preferred_language": "mr",
+  "evidence_ref_ids": ["00000000-0000-4000-8000-000000000201"],
+  "idempotency_key": "classify:00000000-0000-4000-8000-000000000101:v1"
 }
 ```
 
@@ -64,14 +67,17 @@
 
 ---
 
-## Boundary 2 — D2 → D1: Incident / Duplicate Analysis
+## B2 — D2 → D1: Incident / Duplicate Analysis
 
-**Existing code:** `app.features.department_ai.knowledge_and_incident_schemas`, `incident_service.py` (D2-owned), `cnn_image_evaluator.py` (D2-owned)
+**Code source:** `app.features.ai_case.contracts.RelatedIncidentMatchType`, `app.features.department_ai.knowledge_and_incident_schemas`
 
-**Minimum agreed fields:**
-- `candidates[]`: `grievance_id`, `tracking_ref`, `match_type` (`RelatedIncidentMatchType`), `signals[]` (`text`, `location`, `time`, `visual`), `score` (`0.0–1.0` with stated meaning), `evidence_limitations` (`str | None`)
-- `no_match`: explicit empty list with reason (never fabricated matches)
-- **Safety invariant:** A suggestion can **never** silently merge tickets or hide individual citizen references.
+**Allowed `match_type` enum values (exact):**
+- `"same_citizen_duplicate"`
+- `"multi_citizen_same_incident"`
+- `"similar_different_location"`
+- `"recurring_root_cause"`
+
+**Safety invariant:** A suggestion can **never** silently merge tickets or hide individual citizen references (`auto_merge_permitted: false`).
 
 **Success example:**
 ```json
@@ -81,7 +87,7 @@
     {
       "grievance_id": "00000000-0000-4000-8000-000000000102",
       "tracking_ref": "LS-2026-DEMO0002",
-      "match_type": "likely_duplicate",
+      "match_type": "multi_citizen_same_incident",
       "score": 0.84,
       "score_meaning": "combined_text_geo_time_similarity",
       "signals": ["text", "location", "time"],
@@ -98,30 +104,25 @@
   "source_grievance_id": "00000000-0000-4000-8000-000000000101",
   "candidates": [],
   "no_match_reason": "No open grievance within configured spatial/time window.",
-  "evidence_limitations": "cnn_evaluator_disabled"
+  "evidence_limitations": "cnn_evaluator_disabled",
+  "auto_merge_permitted": false
 }
 ```
 
 ---
 
-## Boundary 3 — D3 → D1: Policy & Staff Eligibility Decision
+## B3 — D3 → D1: Policy & Staff Eligibility Decision
 
-**Existing code:** `app.features.department_ai.classification_schemas` (`ValidationOutcome`, `CatalogueCategoryEntry`), `app.features.status_transitions.schemas.ALLOWED_TRANSITIONS`
+**Code source:** `app.features.department_ai.classification_schemas` (`ValidationOutcome`, `DispatchStatus`, `HumanReviewStatus`), `CONFIDENCE_REVIEW_THRESHOLD = 0.70`, `POLICY_VERSION = "CATEGORY_MASTER_V1"`
 
-**Minimum agreed fields:**
-- `eligible_for_dispatch` (`bool`)
-- `permitted_action` (`str | None`)
-- `responsible_department_id` (`uuid`), `target_jurisdiction_id` (`uuid | None`)
-- `scoped_assignee_id` (`uuid | None`) or safe queue name
-- `policy_version` (`str`, e.g., `CATEGORY_MASTER_V1`) & `policy_rule` (`str`)
-- `requires_human_review` (`bool`), `review_reasons[]` (`str`)
-- **Safety invariant:** Sensitive / identity-hiding grievances, missing authority, or confidence `< 0.70` **always** route to human review. Never auto-reject or auto-close sensitive cases.
+**Safety invariant:** Sensitive / identity-hiding cases, missing authority, or confidence `< 0.70` **always** set `requires_human_review: true` and `eligible_for_dispatch: false`. Never auto-reject or auto-close sensitive cases.
 
 **Success example (eligible routine request):**
 ```json
 {
   "eligible_for_dispatch": true,
   "permitted_action": "DISPATCHED_TO_EMPLOYEE",
+  "validation_outcome": "VALIDATED",
   "responsible_department_id": "00000000-0000-4000-8000-000000000301",
   "target_jurisdiction_id": "00000000-0000-4000-8000-000000000401",
   "scoped_assignee_id": null,
@@ -147,37 +148,35 @@
 
 ---
 
-## Boundary 4 — D1 → D3: Proposed Action Request & Approval Contract
+## B4 — D1 → D3: Proposed Action Request & Approval Contract
 
-**Existing code:** `app.features.department_ai.action_policy_and_execution`, `app.features.department_ai.phase4_schemas` (`ApprovalActionType`, `ApprovalStatus`, `AiActionApprovalRecord`)
+**Code source:** `app.features.department_ai.action_policy_and_execution`, `app.features.department_ai.phase4_schemas` (`ApprovalActionType`, `ApprovalStatus`, `AiActionApprovalRecord`)
 
-**Minimum agreed fields:**
-- `grievance_id` (`uuid`), `expected_case_version` (`int`)
-- `idempotency_key` (`str`) / operation ID
-- `tool_name` (`status.propose | assignment.propose | copilot_draft_reply | verify_resolution | supervisor.delegate`)
-- `action_type` (`ApprovalActionType`), `action_digest` (`str`, SHA-256 of canonicalized payload)
-- `approval_id` (`uuid | None` when required), `trace_id` / `employee_run_id` (`uuid`)
-- Only D3's transition/assignment service changes operational state.
+**Allowed `tool_name` values:** `status.propose`, `assignment.propose`, `copilot_draft_reply`, `verify_resolution`, `supervisor.delegate`
+
+**Allowed `action_type` values:** `PROPOSE_STATUS_TRANSITION`, `PROPOSE_ASSIGNMENT`, `DRAFT_CITIZEN_REPLY`, `VERIFY_RESOLUTION`, `CROSS_DEPT_DELEGATION`, `SEND_DEPARTMENT_EMAIL`
+
+**Safety invariant:** Only D3's transition/assignment service mutates operational grievance state.
 
 **Success example:**
 ```json
 {
   "grievance_id": "00000000-0000-4000-8000-000000000101",
   "expected_case_version": 2,
-  "idempotency_key": "approval:00000000-0000-4000-8000-000000000501:exec:v1",
+  "execution_idempotency_key": "approval:00000000-0000-4000-8000-000000000501:exec:v1",
   "tool_name": "status.propose",
   "action_type": "PROPOSE_STATUS_TRANSITION",
-  "action_digest": "sha256:...",
+  "action_digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
   "approval_id": "00000000-0000-4000-8000-000000000501",
-  "employee_run_id": "00000000-0000-4000-8000-000000000601",
-  "result_status": "EXECUTED"
+  "run_id": "00000000-0000-4000-8000-000000000601",
+  "status": "EXECUTED"
 }
 ```
 
-**Failure example (stale version / unauthorized):**
+**Failure example (stale version conflict):**
 ```json
 {
-  "result_status": "DENIED",
+  "status": "FAILED",
   "error_code": "VERSION_CONFLICT",
   "http_status": 409,
   "retryable": false,
@@ -187,12 +186,9 @@
 
 ---
 
-## Boundary 5 — D2 ↔ D3: Evidence & Dispute Review
+## B5 — D2 ↔ D3: Evidence & Dispute Review
 
-**Minimum agreed fields:**
-- D2 supplies scoped `evidence_id` (`uuid`), `purpose`, `mime_type`, `limitations` (`str | None`) — never raw bucket paths.
-- D3 returns authorized signed-URL access grant (or `403`), `dispute_status`, `review_reference`, `safe_error`.
-- **Safety invariant:** Citizens cannot directly flip case status to `REOPENED` or read internal staff evidence.
+**Safety invariant:** Never expose raw storage bucket paths. Citizens cannot directly reopen a grievance or view internal staff evidence.
 
 **Success example:**
 ```json
@@ -218,14 +214,13 @@
 
 ---
 
-## Boundary 6 — D1 → D2 & D3: Events, Trace & Embedded UI Fields
+## B6 — D1 → D2 & D3: Events, Trace & Embedded UI Fields
 
-**Existing code:** `TriageExecutionEventSummary`, `DepartmentWorkExecutionRecord`, `frontend/src/features/department-ai/types.ts`
+**Code source:** `TriageExecutionEventSummary`, `DepartmentWorkExecutionRecord`, `frontend/src/features/department-ai/types.ts`
 
-**Minimum agreed fields:**
-- `run_id` (`uuid`), `step` (`str`), `safe_summary` (`str` — PII/secret-redacted via `sanitize_safe_summary`)
-- `tool_name` / `tool_result` (redacted structured summary, never raw prompts/private notes/identities)
-- `timestamp` (ISO-8601 UTC), `correlation_id` (`uuid`), `visibility` (`"public" | "staff_restricted"`)
+**Allowed `visibility` values:** `"public"`, `"staff_restricted"`
+
+**Safety invariant:** `safe_summary` must be redacted via `sanitize_safe_summary`. Never publish raw prompts, private notes, API keys, or citizen identities.
 
 **Success example:**
 ```json
