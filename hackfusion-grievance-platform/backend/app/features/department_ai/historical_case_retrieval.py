@@ -13,12 +13,21 @@ semantic vector embedding retrieval.
 from __future__ import annotations
 
 import csv
+import hashlib
 import re
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
 from app.features.ai_case.guardrails import redact_secrets
+from app.features.department_ai.embedding_client import EmbeddingTransport, cosine_similarity
+
+RetrievalMode = Literal[
+    "semantic_vector",
+    "hybrid_semantic_lexical",
+    "multilingual_lexical_historical_reference",
+    "unavailable",
+]
 
 # Unicode-aware tokenizer preserving ASCII words and Devanagari (Marathi/Hindi) scripts.
 _TOKEN_RE = re.compile(r"[A-Za-z0-9\u0900-\u097F]{2,}")
@@ -53,11 +62,259 @@ class HistoricalCaseReference:
     resolution_summary: str
     sla_days: int | None
     score: float
-    retrieval_mode: Literal["multilingual_lexical_historical_reference"] = (
-        "multilingual_lexical_historical_reference"
-    )
+    retrieval_mode: RetrievalMode = "multilingual_lexical_historical_reference"
     is_authoritative_policy: Literal[False] = False
     record_origin: str = "mock_grievance_history.csv"
+
+
+@dataclass(frozen=True)
+class HistoricalEmbeddingIndexEntry:
+    grievance_id: str
+    department_id: str
+    category_id: str
+    content_sha256: str
+    embedding_model: str
+    embedding_version: str
+    dimensions: int
+    vector: tuple[float, ...]
+    broad_location_taluka: str
+    broad_location_locality: str
+    status: str
+    resolution_summary: str
+    sla_days: int | None
+
+
+@dataclass(frozen=True)
+class HistoricalIngestionReport:
+    total_scanned: int
+    eligible_non_sensitive: int
+    skipped_sensitive_or_open: int
+    deduplicated_unchanged: int
+    embedded_count: int
+    dry_run: bool
+    embedding_model: str | None
+    embedding_version: str | None
+    entries: tuple[HistoricalEmbeddingIndexEntry, ...] = ()
+
+
+def _content_fingerprint(text: str) -> str:
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()[:24]
+
+
+def build_historical_embedding_index(
+    *,
+    department_id: str | None = None,
+    csv_path: Path | None = None,
+    existing_fingerprints: dict[str, str] | None = None,
+    transport: EmbeddingTransport | None = None,
+    max_records: int = 25,
+    dry_run: bool = True,
+) -> HistoricalIngestionReport:
+    """Safely prepare or build fingerprinted embeddings for eligible historical grievances.
+
+    - Excludes sensitive / identity-hiding and non-terminal rows.
+    - Deduplicates unchanged rows via `existing_fingerprints` (`grievance_id -> sha256`).
+    - Defaults to `dry_run=True` and bounds provider calls via `max_records`.
+    """
+    target_path = csv_path or _DEFAULT_HISTORY_CSV
+    if not target_path.exists():
+        return HistoricalIngestionReport(
+            total_scanned=0,
+            eligible_non_sensitive=0,
+            skipped_sensitive_or_open=0,
+            deduplicated_unchanged=0,
+            embedded_count=0,
+            dry_run=dry_run,
+            embedding_model=None,
+            embedding_version=None,
+        )
+    dept_norm = department_id.strip().upper() if department_id else None
+    seen = existing_fingerprints or {}
+    total = 0
+    eligible = 0
+    skipped = 0
+    dedup = 0
+    pending: list[dict[str, Any]] = []
+
+    with target_path.open("r", encoding="utf-8-sig", newline="") as fh:
+        for row in csv.DictReader(fh):
+            total += 1
+            row_dept = str(row.get("department_id") or "").strip().upper()
+            if dept_norm and row_dept != dept_norm:
+                continue
+            status = str(row.get("status") or "").strip()
+            sensitive = str(row.get("sensitive") or "").strip().lower() in {"true", "1", "yes"}
+            identity_hiding = str(row.get("identity_hiding") or "").strip().lower() in {
+                "true",
+                "1",
+                "yes",
+            }
+            if status not in {"Resolved", "Closed"} or sensitive or identity_hiding:
+                skipped += 1
+                continue
+            eligible += 1
+            gid = str(row.get("grievance_id") or "").strip()
+            text = " ".join(
+                [
+                    str(row.get("complaint_text") or "").strip(),
+                    str(row.get("category") or "").strip(),
+                    str(row.get("subcategory") or "").strip(),
+                    str(row.get("resolution_text") or "").strip(),
+                ]
+            ).strip()
+            fp = _content_fingerprint(text)
+            if gid and seen.get(gid) == fp:
+                dedup += 1
+                continue
+            if len(pending) < max(1, min(max_records, 200)):
+                sla_raw = str(row.get("sla_days") or "").strip()
+                pending.append(
+                    {
+                        "grievance_id": gid,
+                        "department_id": row_dept,
+                        "category_id": str(row.get("category_id") or "").strip(),
+                        "text": text,
+                        "fp": fp,
+                        "taluka": str(row.get("broad_location_taluka") or "").strip(),
+                        "locality": str(row.get("broad_location_locality") or "").strip(),
+                        "status": status,
+                        "resolution_summary": redact_secrets(
+                            str(row.get("resolution_text") or "").strip()
+                        )[:300],
+                        "sla_days": int(sla_raw) if sla_raw.isdigit() else None,
+                    }
+                )
+
+    entries: list[HistoricalEmbeddingIndexEntry] = []
+    model_name: str | None = None
+    model_version: str | None = None
+    if not dry_run and transport is not None and transport.is_configured() and pending:
+        vectors = transport.embed_texts(
+            [p["text"] for p in pending],
+            task_type="RETRIEVAL_DOCUMENT",
+        )
+        model_name = transport.model_name
+        model_version = transport.model_version
+        for p, vec in zip(pending, vectors, strict=True):
+            entries.append(
+                HistoricalEmbeddingIndexEntry(
+                    grievance_id=p["grievance_id"],
+                    department_id=p["department_id"],
+                    category_id=p["category_id"],
+                    content_sha256=p["fp"],
+                    embedding_model=vec.model_name,
+                    embedding_version=vec.model_version,
+                    dimensions=vec.dimensions,
+                    vector=tuple(vec.values),
+                    broad_location_taluka=p["taluka"],
+                    broad_location_locality=p["locality"],
+                    status=p["status"],
+                    resolution_summary=p["resolution_summary"],
+                    sla_days=p["sla_days"],
+                )
+            )
+    return HistoricalIngestionReport(
+        total_scanned=total,
+        eligible_non_sensitive=eligible,
+        skipped_sensitive_or_open=skipped,
+        deduplicated_unchanged=dedup,
+        embedded_count=len(entries),
+        dry_run=dry_run,
+        embedding_model=model_name,
+        embedding_version=model_version,
+        entries=tuple(entries),
+    )
+
+
+def search_historical_grievances_hybrid(
+    *,
+    department_id: str,
+    query: str,
+    index_entries: list[HistoricalEmbeddingIndexEntry] | None = None,
+    transport: EmbeddingTransport | None = None,
+    category_id: str | None = None,
+    top_k: int = 3,
+    min_similarity: float = 0.2,
+    csv_path: Path | None = None,
+) -> tuple[list[HistoricalCaseReference], RetrievalMode]:
+    """Hybrid semantic + multilingual lexical retrieval with honest mode reporting."""
+    lexical_hits = search_historical_grievances(
+        department_id=department_id,
+        query=query,
+        category_id=category_id,
+        top_k=max(top_k * 2, 6),
+        csv_path=csv_path,
+    )
+    if not index_entries or transport is None or not transport.is_configured():
+        return lexical_hits[: max(1, min(top_k, 10))], (
+            "multilingual_lexical_historical_reference" if lexical_hits else "unavailable"
+        )
+
+    dept_norm = department_id.strip().upper()
+    cat_norm = category_id.strip().lower() if category_id else None
+    try:
+        q_vec = transport.embed_texts([query], task_type="RETRIEVAL_QUERY")[0]
+    except Exception:
+        return lexical_hits[: max(1, min(top_k, 10))], (
+            "multilingual_lexical_historical_reference" if lexical_hits else "unavailable"
+        )
+
+    lex_by_id = {h.grievance_id: h.score for h in lexical_hits}
+    scored: dict[str, HistoricalCaseReference] = {}
+    for entry in index_entries:
+        if entry.department_id.upper() != dept_norm:
+            continue
+        if cat_norm and entry.category_id.lower() != cat_norm:
+            continue
+        if entry.dimensions != q_vec.dimensions or entry.embedding_model != q_vec.model_name:
+            continue
+        sem = cosine_similarity(q_vec.values, list(entry.vector))
+        lex = lex_by_id.get(entry.grievance_id, 0.0)
+        if sem < min_similarity and lex == 0.0:
+            continue
+        combined = round(min(1.0, (0.7 * max(0.0, sem)) + (0.3 * lex)), 4)
+        mode: RetrievalMode = "hybrid_semantic_lexical" if lex > 0 else "semantic_vector"
+        scored[entry.grievance_id] = HistoricalCaseReference(
+            grievance_id=entry.grievance_id,
+            category_id=entry.category_id,
+            department_id=entry.department_id,
+            broad_location_taluka=entry.broad_location_taluka,
+            broad_location_locality=entry.broad_location_locality,
+            status=entry.status,
+            resolution_summary=entry.resolution_summary,
+            sla_days=entry.sla_days,
+            score=combined,
+            retrieval_mode=mode,
+        )
+
+    for h in lexical_hits:
+        if h.grievance_id not in scored:
+            scored[h.grievance_id] = HistoricalCaseReference(
+                grievance_id=h.grievance_id,
+                category_id=h.category_id,
+                department_id=h.department_id,
+                broad_location_taluka=h.broad_location_taluka,
+                broad_location_locality=h.broad_location_locality,
+                status=h.status,
+                resolution_summary=h.resolution_summary,
+                sla_days=h.sla_days,
+                score=round(0.3 * h.score, 4),
+                retrieval_mode="multilingual_lexical_historical_reference",
+            )
+
+    ranked = sorted(scored.values(), key=lambda r: (-r.score, r.grievance_id))[
+        : max(1, min(top_k, 10))
+    ]
+    if not ranked:
+        return [], "unavailable"
+    modes = {r.retrieval_mode for r in ranked}
+    if "hybrid_semantic_lexical" in modes:
+        overall: RetrievalMode = "hybrid_semantic_lexical"
+    elif "semantic_vector" in modes:
+        overall = "semantic_vector"
+    else:
+        overall = "multilingual_lexical_historical_reference"
+    return ranked, overall
 
 
 def _tokenize_multilingual(text: str) -> set[str]:
