@@ -1,0 +1,60 @@
+# D1 Developer Handoff Guide (for D2 & D3)
+
+- **Branch:** `feat/ai-lead` (local only — push when ready for integration)
+- **G1 Contract Version:** `1.0.0` (preserved without breaking changes)
+- **Owned Scope (D1):** `backend/app/features/department_ai/*`, `backend/app/jobs/workflow_worker.py`, `backend/scripts/index_historical_grievances.py`, `frontend/src/features/agent-operations/*`, `frontend/src/features/department-ai/AdminAiEmployeesPage.tsx` (playground embed only).
+
+## API Endpoints Added Under `/api/v1`
+| Method & Path | Authorization | Notes |
+| :--- | :--- | :--- |
+| `GET /officer/ai/interventions` | Active staff (`supervisor_svc.get_overview`) | Aggregates approvals, failed/blocked/unavailable items, conflicts |
+| `GET /officer/ai/analytics` | Active staff | Real metrics from `queue_health` + work items |
+| `GET /officer/ai/traces/sanitized` | Active staff | Strict allowlist preview (`external_publication_enabled: false`) |
+| `GET /officer/ai/intelligence` | Active staff | Historical aggregates, `min_cell_threshold >= 3`, limitations disclosed |
+| `POST /officer/ai/feedback` | Active staff | Controlled staff feedback (never auto-modifies prompts/weights) |
+| `GET /officer/ai/feedback/analytics` | Active staff | Aggregate feedback counts |
+| `POST /officer/ai/feedback/{id}/promote` | Authoritative `supervisor`/`admin` in target dept (`app.staff_assignments` / `app.is_platform_admin`) | Plain `officer` rejected with `403` |
+| `POST /admin/ai/knowledge/upload-preview` | Platform admin (`service.list_admin_sources`) | UTF-8 `.txt`/`.md`/`.csv` ≤2 MB; `auto_published: false` |
+| `POST /admin/department-ai/playground` | Platform admin | Dry-run sandbox preview (zero side effects) |
+| `POST /admin/department-ai/playground/live` | Platform admin | Bounded 2-step `complete_turn()` sandbox with `history.search` read-only tool & simulated write proposals |
+
+## Frontend Exports (`frontend/src/features/agent-operations/index.ts`)
+- `AgentOperationsCenterPage` (routed at `/officer/ai/operations` inside `SupervisorRouteGuard`)
+- `AiInvestigationPanel` (ready for D3 to mount inside `OfficerCaseWorkspace`)
+- `MultiAgentGraphView`, `AgentTimelineAndReplay`, `DistrictIntelligencePanel`, `SafePlaygroundPanel` (already embedded in `AdminAiEmployeesPage`)
+
+## Proposed Additive Migration (NOT Applied to Hosted Supabase)
+- `supabase/migrations/20261222000100_d1_agent_memory_and_feedback.sql`
+  - Tables: `app.agent_memory_records`, `app.agent_feedback_records`, `app.proactive_scan_state` (`FORCE ROW LEVEL SECURITY`).
+  - Repositories: `PostgresAgentMemoryRepository`, `PostgresAgentFeedbackRepository`, `PostgresProactiveScanCursorRepository` in `backend/app/features/department_ai/agent_memory_repository.py`.
+
+## Feature Flags (Default Safe/Off)
+- `PROACTIVE_MONITORING_ENABLED=false` (opt-in required)
+- `PROACTIVE_INTERVAL_SECONDS=<seconds>` (opt-in required)
+- `PROACTIVE_MAX_CASES_PER_CYCLE=5`
+- `PROACTIVE_SCAN_BATCH_SIZE=100`
+- `PROACTIVE_COOLDOWN_SECONDS=900`
+
+## Integration Dependencies for D2 & D3
+- **D3:** Mount `<AiInvestigationPanel />` inside `OfficerCaseWorkspace`; confirm authoritative SLA service contract.
+- **D2:** Confirm related-incident & cross-service thread signal interfaces to clear `unavailable_signals` in `ProactiveCaseSnapshot`; emit continuation events matching `ContinuationEvent` in `continuation_service.py`.
+
+## Verification Commands
+```powershell
+# Backend
+cd backend
+.\.venv\Scripts\python.exe -m ruff check app/features/department_ai/ tests/
+.\.venv\Scripts\python.exe -m pytest tests/test_d1_batch_c_final_fixes.py tests/test_d1_batch_c_continuation.py tests/test_d1_batch_c_integration.py tests/test_d1_batch_b_integration.py tests/test_d1_batch_a_integration.py tests/test_department_ai_phase4_delegation_approvals.py -q
+.\.venv\Scripts\python.exe scripts/index_historical_grievances.py --department D002 --max-records 10 --dry-run
+
+# Frontend
+cd frontend
+pnpm exec eslint src/features/agent-operations src/features/department-ai
+pnpm exec vitest run src/features/department-ai/departmentAi.test.tsx src/features/agent-operations/AgentOperationsCenter.test.tsx
+pnpm build
+```
+
+## Known Limitations
+- Feedback routes currently use the in-memory ledger unless swapped to `PostgresAgentFeedbackRepository` after migration `20261222000100` is applied.
+- Isolated Postgres execution and live authenticated browser screenshot QA have not been run in this environment (Docker engine unavailable).
+- Hosted Supabase was NOT mutated, no `.env` files were modified, and `feat/ai-lead` has NOT been pushed.

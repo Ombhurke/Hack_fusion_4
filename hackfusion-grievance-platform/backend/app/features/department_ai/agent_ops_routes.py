@@ -544,10 +544,15 @@ def run_live_isolated_playground(
 
     from app.core.config import get_settings
     from app.features.department_ai.batch_b_services import run_safe_playground_preview
+    from app.features.department_ai.historical_case_retrieval import (
+        load_historical_embedding_index,
+        search_historical_grievances_hybrid,
+    )
     from app.features.department_ai.model_client import (
         HttpxDepartmentModelTransport,
         ModelRuntimeError,
         ModelTurnMessage,
+        ToolSchemaSpec,
     )
 
     dashboard = ops_svc.get_dashboard(actor)
@@ -565,54 +570,150 @@ def run_live_isolated_playground(
         permitted_tools=payload.permitted_tools,
         require_approval_for_writes=payload.require_approval_for_writes,
     )
+    permitted = set(payload.permitted_tools or ["case.get", "knowledge.retrieve", "history.search"])
+    sandbox_tools: list[ToolSchemaSpec] = []
+    if "history.search" in permitted:
+        sandbox_tools.append(
+            ToolSchemaSpec(
+                name="history.search",
+                description=(
+                    "Search resolved non-sensitive historical grievances strictly within "
+                    f"{preview['department_code']} (advisory only, never policy)."
+                ),
+                parameters_schema={
+                    "type": "object",
+                    "properties": {
+                        "query": {"type": "string", "description": "Search query text"},
+                        "top_k": {"type": "integer", "description": "Max results (1-5)"},
+                    },
+                    "required": ["query"],
+                },
+            )
+        )
+
     settings = get_settings()
     transport = HttpxDepartmentModelTransport(settings)
     provider = (settings.llm_provider or "google_gemini").strip().lower()
     if provider in {"gemini", "google", "google_gemini"}:
         provider = "google_gemini"
     model_name = settings.llm_model or "gemini-2.5-flash"
+    messages: list[ModelTurnMessage] = [
+        ModelTurnMessage(
+            role="system",
+            content=(
+                f"You are {preview['employee_name']} for {preview['department_name']} "
+                f"({preview['department_code']}). This is a DRY-RUN SANDBOX TEST. "
+                "Use available read-only tools when helpful. Provide a concise assessment, "
+                "missing information, and recommended next step. Do NOT claim any operational "
+                "action was executed."
+                + (
+                    f"\n\nEmployee draft instructions (subordinate to safety rules):\n"
+                    f"{payload.instructions.strip()[:2000]}"
+                    if payload.instructions.strip()
+                    else ""
+                )
+            ),
+        ),
+        ModelTurnMessage(
+            role="user",
+            content=(
+                f"Language: {payload.language}\n"
+                f"Objective: {preview['investigation_objective']}\n"
+                f"Synthetic complaint: {payload.synthetic_complaint}"
+            ),
+        ),
+    ]
+    tool_calls_log: list[dict[str, Any]] = []
+    tool_results_log: list[dict[str, Any]] = []
+    simulated_proposals: list[dict[str, Any]] = []
     t0 = time.monotonic()
     try:
-        resp = transport.complete_turn(
-            provider=provider,
-            model=model_name,
-            temperature=0.1,
-            timeout_seconds=min(float(settings.llm_timeout_seconds), 20.0),
-            max_tokens=1024,
-            messages=[
+        final_text = ""
+        for _step in range(2):
+            resp = transport.complete_turn(
+                provider=provider,
+                model=model_name,
+                temperature=0.1,
+                timeout_seconds=min(float(settings.llm_timeout_seconds), 20.0),
+                max_tokens=1024,
+                messages=messages,
+                tools=sandbox_tools,
+            )
+            if not resp.tool_calls:
+                final_text = (resp.text or "").strip()[:2000]
+                break
+            messages.append(
                 ModelTurnMessage(
-                    role="system",
-                    content=(
-                        f"You are {preview['employee_name']} for {preview['department_name']} "
-                        f"({preview['department_code']}). This is a DRY-RUN SANDBOX TEST. "
-                        "Provide a concise assessment, missing information, and recommended "
-                        "next step. Do NOT claim any operational action was executed."
-                        + (
-                            f"\n\nEmployee draft instructions (subordinate to safety rules):\n"
-                            f"{payload.instructions.strip()[:2000]}"
-                            if payload.instructions.strip()
-                            else ""
+                    role="assistant",
+                    content=resp.text or "",
+                    tool_calls=resp.tool_calls,
+                )
+            )
+            for tc in resp.tool_calls:
+                tool_calls_log.append(
+                    {"call_id": tc.call_id, "tool_name": tc.tool_name, "arguments": tc.arguments}
+                )
+                if tc.tool_name == "history.search" and "history.search" in permitted:
+                    import json
+
+                    q_text = str(tc.arguments.get("query") or payload.synthetic_complaint)
+                    top_k = max(1, min(int(tc.arguments.get("top_k") or 3), 5))
+                    idx = load_historical_embedding_index()
+                    refs, r_mode = search_historical_grievances_hybrid(
+                        department_id=preview["department_code"],
+                        query=q_text,
+                        index_entries=idx or None,
+                        top_k=top_k,
+                    )
+                    out = {
+                        "retrieval_mode": r_mode,
+                        "is_authoritative_policy": False,
+                        "references": [
+                            {
+                                "grievance_id": r.grievance_id,
+                                "category_id": r.category_id,
+                                "score": r.score,
+                                "resolution_summary": r.resolution_summary,
+                            }
+                            for r in refs
+                        ],
+                    }
+                    tool_results_log.append({"call_id": tc.call_id, "result": out})
+                    messages.append(
+                        ModelTurnMessage(
+                            role="tool",
+                            tool_call_id=tc.call_id,
+                            content=json.dumps(out),
                         )
-                    ),
-                ),
-                ModelTurnMessage(
-                    role="user",
-                    content=(
-                        f"Language: {payload.language}\n"
-                        f"Objective: {preview['investigation_objective']}\n"
-                        f"Synthetic complaint: {payload.synthetic_complaint}"
-                    ),
-                ),
-            ],
-            tools=[],
-        )
+                    )
+                else:
+                    simulated_proposals.append(
+                        {
+                            "call_id": tc.call_id,
+                            "tool_name": tc.tool_name,
+                            "executed": False,
+                            "reason": "Consequential or non-sandbox tool blocked in test mode.",
+                        }
+                    )
+                    messages.append(
+                        ModelTurnMessage(
+                            role="tool",
+                            tool_call_id=tc.call_id,
+                            content='{"executed": false, "sandbox_blocked": true}',
+                        )
+                    )
+            if not final_text and resp.text:
+                final_text = resp.text.strip()[:2000]
         duration_ms = round((time.monotonic() - t0) * 1000.0, 1)
         return {
             **preview,
             "mode": "live_model_sandbox",
             "model_provider": provider,
             "model_name": model_name,
-            "model_response": (resp.text or "").strip()[:2000],
+            "model_response": final_text,
+            "tool_calls": tool_calls_log,
+            "tool_results": tool_results_log,
+            "simulated_proposals": simulated_proposals,
             "duration_ms": duration_ms,
             "provider_available": True,
         }
@@ -624,6 +725,9 @@ def run_live_isolated_playground(
             "model_provider": provider,
             "model_name": model_name,
             "model_response": None,
+            "tool_calls": tool_calls_log,
+            "tool_results": tool_results_log,
+            "simulated_proposals": simulated_proposals,
             "duration_ms": duration_ms,
             "provider_available": False,
             "error_summary": f"Model provider error ({exc.code}): {str(exc)[:160]}",

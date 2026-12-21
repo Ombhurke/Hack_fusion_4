@@ -129,6 +129,21 @@ class PostgresAgentMemoryRepository:
             for r in rows
         ]
 
+    def revoke_memory(self, *, memory_id: UUID, department_id: UUID) -> bool:
+        with open_backend_service_transaction(self._settings) as conn:
+            row = conn.execute(
+                """
+                UPDATE app.agent_memory_records
+                SET revoked_at = now(), updated_at = now()
+                WHERE id = %s::uuid
+                  AND department_id = %s::uuid
+                  AND revoked_at IS NULL
+                RETURNING id
+                """,
+                (str(memory_id), str(department_id)),
+            ).fetchone()
+            return row is not None
+
 
 class PostgresProactiveScanCursorRepository:
     def __init__(self, settings: Settings | None = None) -> None:
@@ -319,3 +334,46 @@ class PostgresAgentFeedbackRepository:
                 "department_id": dept_norm,
                 "already_promoted": False,
             }
+
+    def analytics(self, *, department_code: str | None = None) -> dict[str, Any]:
+        dept_norm = department_code.strip().upper() if department_code else None
+        with open_backend_service_transaction(self._settings) as conn:
+            if dept_norm:
+                rows = conn.execute(
+                    """
+                    SELECT kind, review_status, COUNT(*)::int
+                    FROM app.agent_feedback_records
+                    WHERE UPPER(source_department_code) = %s
+                    GROUP BY kind, review_status
+                    """,
+                    (dept_norm,),
+                ).fetchall()
+            else:
+                rows = conn.execute(
+                    """
+                    SELECT kind, review_status, COUNT(*)::int
+                    FROM app.agent_feedback_records
+                    GROUP BY kind, review_status
+                    """
+                ).fetchall()
+        by_kind: dict[str, int] = {}
+        promoted = 0
+        total = 0
+        for kind, status, cnt in rows:
+            n = int(cnt or 0)
+            total += n
+            by_kind[str(kind)] = by_kind.get(str(kind), 0) + n
+            if status == "promoted":
+                promoted += n
+        return {
+            "total_feedback": total,
+            "by_kind": by_kind,
+            "promoted_count": promoted,
+            "pending_review_count": total - promoted,
+            "auto_training_enabled": False,
+            "storage": "postgres",
+            "note": (
+                "Feedback is reviewed manually before promotion to departmental reference "
+                "knowledge; prompts, policies, and model weights are never auto-modified."
+            ),
+        }

@@ -78,6 +78,48 @@ class PostgresProactiveJobStore:
     def __init__(self, settings: Settings | None = None) -> None:
         self._settings = settings or get_settings()
         self._last_cursor: ProactiveScanCursor | None = None
+        self._cursor_repo_ready = True
+
+    def _try_load_durable_cursor(self) -> ProactiveScanCursor | None:
+        if not self._cursor_repo_ready:
+            return self._last_cursor
+        try:
+            from app.features.department_ai.agent_memory_repository import (
+                PostgresProactiveScanCursorRepository,
+            )
+
+            ts, gid = PostgresProactiveScanCursorRepository(self._settings).load_cursor("default")
+            if ts is not None and gid:
+                return ProactiveScanCursor(updated_at=ts, grievance_id=gid)
+            return None
+        except Exception as exc:
+            logger.debug(
+                "Durable proactive cursor table unavailable (%s); using process cursor.",
+                type(exc).__name__,
+            )
+            self._cursor_repo_ready = False
+            return self._last_cursor
+
+    def _try_save_durable_cursor(
+        self, cursor: ProactiveScanCursor | None, *, scanned_count: int
+    ) -> None:
+        if not self._cursor_repo_ready:
+            return
+        try:
+            from app.features.department_ai.agent_memory_repository import (
+                PostgresProactiveScanCursorRepository,
+            )
+
+            PostgresProactiveScanCursorRepository(self._settings).save_cursor(
+                scanner_key="default",
+                cursor_updated_at=cursor.updated_at if cursor else None,
+                cursor_grievance_id=cursor.grievance_id if cursor else None,
+                scanned_count=scanned_count,
+                dispatched_count=0,
+            )
+        except Exception as exc:
+            logger.debug("Could not persist proactive cursor (%s).", type(exc).__name__)
+            self._cursor_repo_ready = False
 
     def load_open_case_snapshots(
         self,
@@ -85,7 +127,7 @@ class PostgresProactiveJobStore:
         limit: int = 100,
         cursor: ProactiveScanCursor | None = None,
     ) -> list[ProactiveCaseSnapshot]:
-        effective_cursor = cursor if cursor is not None else self._last_cursor
+        effective_cursor = cursor if cursor is not None else self._try_load_durable_cursor()
         capped = max(1, min(limit, 500))
         snapshots: list[ProactiveCaseSnapshot] = []
         cursor_rows: list[tuple[Any, ...]] = []
@@ -163,6 +205,7 @@ class PostgresProactiveJobStore:
                     grievance_id=str(last_row[0]),
                 )
             cursor_rows = rows
+        self._try_save_durable_cursor(self._last_cursor, scanned_count=len(cursor_rows))
 
         for r in cursor_rows:
             assigned_id = str(r[5]) if r[5] is not None else None
