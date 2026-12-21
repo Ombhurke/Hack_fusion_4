@@ -31,7 +31,7 @@ TriggerType = Literal[
     "recurring_pattern",
 ]
 
-RiskLevel = Literal["LOW", "MEDIUM", "HIGH", "CRITICAL"]
+RiskLevel = Literal["LOW", "MEDIUM", "HIGH", "CRITICAL", "UNKNOWN"]
 
 _DEFAULT_HISTORY_CSV = (
     Path(__file__).resolve().parents[4] / "data" / "source" / "mock_grievance_history.csv"
@@ -225,7 +225,7 @@ def filter_monitoring_cycle(
     now: datetime | None = None,
 ) -> list[ProactiveTriggerCandidate]:
     """Deterministically filter & rate-limit cases requiring proactive AI investigation."""
-    rank = {"CRITICAL": 0, "HIGH": 1, "MEDIUM": 2, "LOW": 3}
+    rank = {"CRITICAL": 0, "HIGH": 1, "UNKNOWN": 2, "MEDIUM": 2, "LOW": 3}
     candidates = [
         c
         for c in (evaluate_proactive_triggers(s) for s in snapshots)
@@ -279,19 +279,17 @@ def assess_sla_risk(
     factors: list[str] = []
     sufficient = len(durations) >= 3
     avg_days = round(sum(durations) / len(durations), 2) if sufficient else None
-    if remaining_hours is not None and remaining_hours <= 0:
-        risk: RiskLevel = "CRITICAL"
+    if remaining_hours is None or sla_total_hours is None:
+        # A07: Missing SLA metadata MUST report UNKNOWN honestly, never LOW risk.
+        risk: RiskLevel = "UNKNOWN"
+        factors.append("Authoritative SLA deadline or total window is unavailable.")
+    elif remaining_hours <= 0:
+        risk = "CRITICAL"
         factors.append("SLA deadline already exceeded.")
-    elif (
-        remaining_hours is not None
-        and sla_total_hours
-        and remaining_hours <= sla_total_hours * 0.25
-    ):
+    elif remaining_hours <= sla_total_hours * 0.25:
         risk = "HIGH"
         factors.append("Less than 25% of SLA window remains.")
-    elif (
-        avg_days is not None and remaining_hours is not None and (remaining_hours / 24.0) < avg_days
-    ):
+    elif avg_days is not None and (remaining_hours / 24.0) < avg_days:
         risk = "HIGH"
         factors.append(
             f"Remaining time ({remaining_hours / 24.0:.1f}d) is below historical avg ({avg_days}d)."
@@ -309,7 +307,11 @@ def assess_sla_risk(
     intervention = (
         "Escalate to supervisor for immediate triage."
         if risk in {"CRITICAL", "HIGH"}
-        else "Continue standard SLA monitoring."
+        else (
+            "Verify authoritative SLA configuration before automated risk ranking."
+            if risk == "UNKNOWN"
+            else "Continue standard SLA monitoring."
+        )
     )
     return SlaRiskAssessment(
         risk_level=risk,

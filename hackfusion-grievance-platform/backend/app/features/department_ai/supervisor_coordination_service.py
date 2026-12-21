@@ -448,32 +448,81 @@ class SupervisorCoordinationService:
         catalogue = self._catalogue_repo.load_catalogue(actor.user_id)
         provider, model = resolve_classifier_provider_and_model(self._settings)
 
-        # D1-21: Authoritative sensitivity lookup — fail CLOSED if unavailable or malformed.
+        # D1-21 / A05: Authoritative sensitivity lookup — validate strict bools & FAIL CLOSED
+        # before sending ANY case context to the supervisor model or initiating delegation.
         sensitivity_lookup_failed = False
+        is_sensitive = True
+        identity_hiding = True
         flags_fn = getattr(self._repo, "get_grievance_sensitivity_flags", None)
         if callable(flags_fn):
             try:
                 raw_flags = flags_fn(actor.user_id, root.grievance_id)
-                if not isinstance(raw_flags, tuple) or len(raw_flags) != 2:
-                    raise ValueError("Malformed sensitivity flag tuple.")
-                is_sensitive = bool(raw_flags[0])
-                identity_hiding = bool(raw_flags[1])
+                if (
+                    not isinstance(raw_flags, tuple)
+                    or len(raw_flags) != 2
+                    or not isinstance(raw_flags[0], bool)
+                    or not isinstance(raw_flags[1], bool)
+                ):
+                    raise ValueError("Sensitivity flags must be a strict (bool, bool) tuple.")
+                is_sensitive, identity_hiding = raw_flags
             except Exception:
-                is_sensitive = True
-                identity_hiding = True
                 sensitivity_lookup_failed = True
         else:
-            # No authoritative lookup available -> fail closed unless explicitly non-sensitive
-            # was passed via trusted allowed_scope by the repository itself.
             scope = root.allowed_scope or {}
-            if "is_sensitive" in scope and "identity_hiding" in scope:
-                is_sensitive = bool(scope["is_sensitive"])
-                identity_hiding = bool(scope["identity_hiding"])
+            if (
+                "is_sensitive" in scope
+                and "identity_hiding" in scope
+                and isinstance(scope["is_sensitive"], bool)
+                and isinstance(scope["identity_hiding"], bool)
+            ):
+                is_sensitive = scope["is_sensitive"]
+                identity_hiding = scope["identity_hiding"]
             else:
-                is_sensitive = True
-                identity_hiding = True
                 sensitivity_lookup_failed = True
-        _ = sensitivity_lookup_failed
+
+        if sensitivity_lookup_failed:
+            blocked_consolidation = build_supervisor_consolidation(
+                primary_department_id=root.target_department_id,
+                children=[],
+                approvals_count=0,
+                supervisor_summary=(
+                    "Coordination blocked: authoritative sensitivity lookup unavailable."
+                ),
+                is_sensitive=True,
+                identity_hiding=True,
+            )
+            blocked_consolidation["errors"] = ["AUTHORITATIVE_SENSITIVITY_LOOKUP_FAILED"]
+            root = self._repo.update_assignment_state(
+                actor.user_id,
+                root.id,
+                status="blocked",
+                outcome="denied",
+                outcome_detail="AUTHORITATIVE_SENSITIVITY_LOOKUP_FAILED",
+                result_summary=(
+                    "Supervisor coordination blocked before model invocation because "
+                    "authoritative sensitivity/identity-hiding flags could not be verified."
+                ),
+            )
+            return SupervisorCoordinateResponse(
+                root_assignment=root,
+                child_assignments=[],
+                created_approvals=[],
+                execution_events=self._repo.list_execution_events(
+                    actor.user_id, grievance_id=root.grievance_id
+                ),
+                consolidation=blocked_consolidation,
+            )
+
+        # A04: Authoritative case version for stable cross-run delegation identity.
+        case_version = int((root.allowed_scope or {}).get("case_version") or 1)
+        ver_fn = getattr(self._repo, "get_grievance_version", None)
+        if callable(ver_fn):
+            try:
+                loaded_v = ver_fn(actor.user_id, root.grievance_id)
+                if isinstance(loaded_v, int) and loaded_v >= 1:
+                    case_version = loaded_v
+            except Exception:
+                pass
 
         dept_summary = [
             {
@@ -670,6 +719,8 @@ class SupervisorCoordinationService:
                         grievance_id=root.grievance_id,
                         target_department_code=d_args.target_department_code,
                         brief=d_args.brief,
+                        case_version=case_version,
+                        workflow_run_id=root.workflow_run_id,
                     )
                     child = self._execute_delegated_child(
                         actor=actor,
@@ -727,6 +778,36 @@ class SupervisorCoordinationService:
             if root_outcome == "budget_exhausted":
                 break
 
+        # A03: Build and validate runtime action dependency plan across child findings.
+        raw_actions: list[dict[str, Any]] = []
+        prior_primary_action_id: str | None = None
+        for idx, c in enumerate(children, start=1):
+            d_code = c.target_department_code or str(c.target_department_id)
+            action_id = f"action_{idx}_{d_code.lower()}"
+            is_primary = c.target_department_id == root.target_department_id
+            prereqs: list[str] = []
+            if not is_primary and prior_primary_action_id is not None:
+                prereqs.append(prior_primary_action_id)
+            if is_primary and prior_primary_action_id is None:
+                prior_primary_action_id = action_id
+            raw_actions.append(
+                {
+                    "action_id": action_id,
+                    "department_code": d_code,
+                    "description": (c.result_summary or c.outcome_detail or f"Review by {d_code}")[
+                        :200
+                    ],
+                    "prerequisite_action_ids": prereqs,
+                    "requires_approval": True,
+                }
+            )
+        validated_actions, dep_errors = validate_action_plan_dependencies(raw_actions)
+        dep_edges = [
+            (a["action_id"], p)
+            for a in validated_actions
+            for p in a.get("prerequisite_action_ids", ())
+        ]
+
         consolidation = build_supervisor_consolidation(
             primary_department_id=root.target_department_id,
             children=children,
@@ -734,7 +815,16 @@ class SupervisorCoordinationService:
             supervisor_summary=final_summary,
             is_sensitive=is_sensitive,
             identity_hiding=identity_hiding,
+            dependencies=dep_edges,
         )
+        consolidation["action_dependency_plan"] = validated_actions
+        consolidation["action_dependency_errors"] = dep_errors
+        if dep_errors:
+            consolidation["conflicts"] = list(
+                dict.fromkeys([*consolidation["conflicts"], *dep_errors])
+            )
+            consolidation["requires_human_review"] = True
+            consolidation["coordination_outcome"] = "human_review_required"
         # D1-16: Never fabricate waiting_approval when no approval record exists.
         if consolidation["coordination_outcome"] == "waiting_for_approval":
             root_status = "waiting_approval"
