@@ -79,6 +79,7 @@ class PostgresWorkflowWorker:
         poll_interval_seconds: float = 1.0,
         min_job_interval_seconds: float | None = None,
         staged_cleanup_interval_seconds: float | None = None,
+        proactive_interval_seconds: float | None = None,
         classification_runner: ClassificationJobRunner | None = None,
         work_item_runner: WorkItemJobRunner | None = None,
     ) -> None:
@@ -101,6 +102,12 @@ class PostgresWorkflowWorker:
             else None
         )
         self._last_staged_cleanup_monotonic: float | None = None
+        self._proactive_interval_seconds = (
+            max(0.0, float(proactive_interval_seconds))
+            if proactive_interval_seconds is not None
+            else None
+        )
+        self._last_proactive_monotonic: float | None = None
         self._stop_event = threading.Event()
         self._classification_runner = classification_runner
         self._work_item_runner = work_item_runner
@@ -502,7 +509,9 @@ class PostgresWorkflowWorker:
         try:
             if job.job_type == "classify_and_route_grievance":
                 self._run_classification_job(job)
-            elif job.job_type in WORK_ITEM_JOB_TYPES:
+            elif job.job_type in WORK_ITEM_JOB_TYPES or job.job_type == (
+                "proactive_agent_investigation"
+            ):
                 self._run_work_item_job(job)
             elif job.job_type == "department_ai_turn":
                 # Legacy turn-execution job type with no active producer in backend/app/.
@@ -557,6 +566,27 @@ class PostgresWorkflowWorker:
             logger.debug("Skipping staged evidence cleanup sweep: %s", exc)
             return 0
 
+    def run_proactive_sweep(self) -> int:
+        """Run bounded deterministic proactive monitoring sweep (disabled unless configured)."""
+        try:
+            from app.features.department_ai.proactive_execution_service import (
+                build_proactive_execution_service,
+            )
+
+            res = build_proactive_execution_service(self._settings).run_cycle()
+            if res.dispatched_count:
+                logger.info(
+                    "Proactive monitoring sweep: scanned=%d eligible=%d dispatched=%d dedup=%d",
+                    res.scanned_count,
+                    res.eligible_count,
+                    res.dispatched_count,
+                    res.deduplicated_count,
+                )
+            return res.dispatched_count
+        except Exception as exc:  # pragma: no cover - non-fatal when DB unavailable
+            logger.debug("Skipping proactive monitoring sweep: %s", exc)
+            return 0
+
     def run_once(self, *, max_jobs: int = 10) -> int:
         """Activate due scheduled splits, sweep due staged uploads, then drain ready jobs."""
         try:
@@ -580,6 +610,17 @@ class PostgresWorkflowWorker:
         ):
             self._last_staged_cleanup_monotonic = now_mono
             self.run_staged_evidence_cleanup()
+
+        if (
+            self._proactive_interval_seconds is not None
+            and self._proactive_interval_seconds > 0
+            and (
+                self._last_proactive_monotonic is None
+                or (now_mono - self._last_proactive_monotonic) >= self._proactive_interval_seconds
+            )
+        ):
+            self._last_proactive_monotonic = now_mono
+            self.run_proactive_sweep()
 
         processed = 0
         while processed < max_jobs and not self._stop_event.is_set():
