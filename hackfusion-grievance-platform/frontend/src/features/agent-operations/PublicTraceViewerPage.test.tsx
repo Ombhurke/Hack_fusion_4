@@ -11,8 +11,8 @@ describe('PublicTraceViewerPage (D1-C)', () => {
     vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce({
       ok: true,
       json: async () => ({
-        visibility: 'public_demo_redacted',
-        title: 'Water pipeline demo',
+        visibility: 'public_redacted_trace',
+        title: 'Water pipeline execution trace',
         department_name: 'Water Supply Department',
         status: 'COMPLETED',
         published_at: '2026-12-22T06:00:00Z',
@@ -35,7 +35,7 @@ describe('PublicTraceViewerPage (D1-C)', () => {
 
     render(<PublicTraceViewerPage shareToken="valid-token" />)
     await waitFor(() => {
-      expect(screen.getByText('Water pipeline demo')).toBeInTheDocument()
+      expect(screen.getByText('Water pipeline execution trace')).toBeInTheDocument()
     })
     expect(screen.getByText(/Public-safe view:/i)).toBeInTheDocument()
     expect(screen.getByText(/Retrieved public SOP reference\./i)).toBeInTheDocument()
@@ -58,8 +58,8 @@ describe('PublicTraceViewerPage (D1-C)', () => {
     vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce({
       ok: true,
       json: async () => ({
-        visibility: 'public_demo_redacted',
-        title: 'Multi-step demo',
+        visibility: 'public_redacted_trace',
+        title: 'Multi-step trace',
         status: 'COMPLETED',
         published_at: '2026-12-22T06:00:00Z',
         expires_at: '2026-12-22T07:00:00Z',

@@ -23,7 +23,7 @@ export interface PublicTraceViewerPageProps {
 }
 
 /**
- * Unauthenticated, read-only public demonstration trace viewer (`/trace/:shareToken`).
+ * Unauthenticated, read-only public execution trace viewer (`/trace/:shareToken`).
  * Renders strictly server-redacted B6 allowlist events with explicit redaction notice.
  */
 export const PublicTraceViewerPage: React.FC<PublicTraceViewerPageProps> = ({ shareToken }) => {
@@ -53,7 +53,7 @@ export const PublicTraceViewerPage: React.FC<PublicTraceViewerPageProps> = ({ sh
           setError(null)
         } catch (err) {
           if (controller.signal.aborted) return
-          setError(err instanceof Error ? err.message : 'Unable to load demonstration trace.')
+          setError(err instanceof Error ? err.message : 'Unable to load execution trace.')
         } finally {
           if (!controller.signal.aborted) setLoading(false)
         }

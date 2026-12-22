@@ -496,7 +496,7 @@ const AgentOperationsCenterContent: React.FC = () => {
           <section className="space-y-4">
             <TracePublicationPanel workItems={overview?.work_items ?? []} />
             <div className="rounded-lg border border-[var(--ls-border)] bg-white px-4 py-3 text-xs text-[var(--ls-muted)]">
-              Staff-authenticated preview of strict allowlist demonstration trace projection.
+              Staff-authenticated preview of strict allowlist execution trace projection.
               Restricted events omitted:{' '}
               <span className="font-semibold text-[var(--ls-ink)] tabular-nums">
                 {sanitized?.omitted_restricted_count ?? 0}

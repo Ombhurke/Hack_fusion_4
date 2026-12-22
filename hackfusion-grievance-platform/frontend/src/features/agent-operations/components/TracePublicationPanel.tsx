@@ -131,7 +131,7 @@ export const TracePublicationPanel: React.FC<TracePublicationPanelProps> = ({ wo
           <label className="space-y-1">
             <span className="font-medium text-[var(--ls-ink)]">Expiry</span>
             <select
-              aria-label="Demo trace expiry"
+              aria-label="Execution trace expiry"
               value={expiryMinutes}
               onChange={(e) => setExpiryMinutes(Number(e.target.value))}
               className="w-full rounded-md border border-[var(--ls-border-strong)] bg-white px-2.5 py-1.5 text-xs"
