@@ -365,35 +365,103 @@ class PlaygroundPreviewRequest(BaseModel):
     require_approval_for_writes: bool = True
 
 
+def _resolve_authoritative_feedback_role(
+    actor_user_id: UUID,
+    department_code: str,
+    *,
+    allowed_roles: tuple[str, ...] = ("supervisor", "admin"),
+) -> tuple[str, UUID] | None:
+    """Resolve `(role, department_uuid)` directly from DB `staff_assignments`.
+
+    Never trusts client-supplied roles or dashboard list visibility.
+    """
+    from app.core.config import get_settings
+    from app.core.database import open_backend_service_transaction
+
+    dept_norm = department_code.strip().upper()
+    with open_backend_service_transaction(get_settings()) as conn:
+        dept_row = conn.execute(
+            """
+            SELECT id FROM app.departments WHERE UPPER(source_department_id) = %s LIMIT 1
+            """,
+            (dept_norm,),
+        ).fetchone()
+        if dept_row is None:
+            return None
+        dept_uuid: UUID = dept_row[0]
+        admin_row = conn.execute(
+            "SELECT app.is_platform_admin(%s::uuid)",
+            (str(actor_user_id),),
+        ).fetchone()
+        if admin_row and bool(admin_row[0]):
+            return ("admin", dept_uuid)
+        sa = conn.execute(
+            """
+            SELECT sa.role
+            FROM app.staff_assignments sa
+            WHERE sa.user_id = %s::uuid
+              AND sa.is_active = true
+              AND sa.department_id = %s::uuid
+              AND sa.role = ANY(%s::text[])
+            LIMIT 1
+            """,
+            (str(actor_user_id), str(dept_uuid), list(allowed_roles)),
+        ).fetchone()
+        if sa and sa[0] in allowed_roles:
+            return (str(sa[0]), dept_uuid)
+    return None
+
+
 @agent_ops_router.post("/officer/ai/feedback")
 def submit_agent_feedback(
     payload: SubmitFeedbackRequest,
     actor: AuthenticatedCitizen = Depends(get_current_citizen),
     supervisor_svc: SupervisorCoordinationService = Depends(get_supervisor_coordination_service),
 ) -> dict[str, Any]:
-    """Record controlled staff feedback (active staff scope enforced server-side)."""
-    supervisor_svc.get_overview(actor)
-    from app.features.department_ai.batch_b_services import get_default_feedback_store
+    """Record durable staff feedback via PostgresAgentFeedbackRepository (503 if unmigrated)."""
+    import psycopg.errors
+    from fastapi import HTTPException
 
-    store = get_default_feedback_store()
-    rec = store.submit(
-        department_id=payload.department_id,
-        recommendation_id=payload.recommendation_id,
-        kind=payload.kind,
-        comment=payload.comment,
-        submitted_by_user_id=str(actor.user_id),
-        execution_id=payload.execution_id,
-        suggested_correction=payload.suggested_correction,
-        rejection_reason=payload.rejection_reason,
-        source_refs=tuple(payload.source_refs),
+    from app.features.department_ai.agent_memory_repository import PostgresAgentFeedbackRepository
+
+    supervisor_svc.get_overview(actor)
+    auth = _resolve_authoritative_feedback_role(
+        actor.user_id,
+        payload.department_id,
+        allowed_roles=("officer", "supervisor", "admin"),
     )
+    if auth is None:
+        raise HTTPException(
+            status_code=403,
+            detail="Active staff membership in the target department is required.",
+        )
+    _, dept_uuid = auth
+    repo = PostgresAgentFeedbackRepository()
+    try:
+        saved = repo.insert_feedback(
+            department_id=dept_uuid,
+            source_department_code=payload.department_id,
+            recommendation_id=payload.recommendation_id,
+            kind=payload.kind,
+            comment=payload.comment,
+            submitted_by_user_id=actor.user_id,
+            execution_id=payload.execution_id,
+            suggested_correction=payload.suggested_correction,
+            rejection_reason=payload.rejection_reason,
+            source_refs=list(payload.source_refs),
+        )
+    except psycopg.errors.UndefinedTable as exc:
+        raise HTTPException(
+            status_code=503,
+            detail=(
+                "Durable feedback storage is unavailable: migration "
+                "20261222000100_d1_agent_memory_and_feedback.sql is not yet applied."
+            ),
+        ) from exc
     return {
-        "feedback_id": rec.feedback_id,
-        "department_id": rec.department_id,
-        "kind": rec.kind,
-        "status": "pending_review",
+        **saved,
         "auto_applied": False,
-        "created_at": rec.created_at,
+        "storage": "postgres",
     }
 
 
@@ -403,50 +471,34 @@ def get_agent_feedback_analytics(
     actor: AuthenticatedCitizen = Depends(get_current_citizen),
     supervisor_svc: SupervisorCoordinationService = Depends(get_supervisor_coordination_service),
 ) -> dict[str, Any]:
-    """Return aggregate feedback analytics (active staff scope enforced server-side)."""
+    """Return durable feedback analytics via PostgresAgentFeedbackRepository (503 if unmigrated)."""
+    import psycopg.errors
+    from fastapi import HTTPException
+
+    from app.features.department_ai.agent_memory_repository import PostgresAgentFeedbackRepository
+
     supervisor_svc.get_overview(actor)
-    from app.features.department_ai.batch_b_services import get_default_feedback_store
-
-    return get_default_feedback_store().analytics(department_id=department_id)
-
-
-def _resolve_authoritative_feedback_role(
-    actor_user_id: UUID,
-    department_code: str,
-) -> str | None:
-    """Resolve authoritative role ('admin'|'supervisor') directly from DB staff_assignments.
-
-    Plain 'officer' membership returns None and MUST NOT grant feedback promotion authority.
-    """
-    from app.core.config import get_settings
-    from app.core.database import open_backend_service_transaction
-
-    dept_norm = department_code.strip().upper()
-    with open_backend_service_transaction(get_settings()) as conn:
-        row = conn.execute(
-            """
-            SELECT app.is_platform_admin(%s::uuid)
-            """,
-            (str(actor_user_id),),
-        ).fetchone()
-        if row and bool(row[0]):
-            return "admin"
-        sa = conn.execute(
-            """
-            SELECT sa.role
-            FROM app.staff_assignments sa
-            JOIN app.departments d ON d.id = sa.department_id
-            WHERE sa.user_id = %s::uuid
-              AND sa.is_active = true
-              AND UPPER(d.source_department_id) = %s
-              AND sa.role IN ('supervisor', 'admin')
-            LIMIT 1
-            """,
-            (str(actor_user_id), dept_norm),
-        ).fetchone()
-        if sa and sa[0] in {"supervisor", "admin"}:
-            return str(sa[0])
-    return None
+    if department_id is not None:
+        auth = _resolve_authoritative_feedback_role(
+            actor.user_id,
+            department_id,
+            allowed_roles=("officer", "supervisor", "admin"),
+        )
+        if auth is None:
+            raise HTTPException(
+                status_code=403,
+                detail="Active staff membership in the requested department is required.",
+            )
+    try:
+        return PostgresAgentFeedbackRepository().analytics(department_code=department_id)
+    except psycopg.errors.UndefinedTable as exc:
+        raise HTTPException(
+            status_code=503,
+            detail=(
+                "Durable feedback analytics unavailable: migration "
+                "20261222000100_d1_agent_memory_and_feedback.sql is not yet applied."
+            ),
+        ) from exc
 
 
 @agent_ops_router.post("/officer/ai/feedback/{feedback_id}/promote")
@@ -455,32 +507,115 @@ def promote_agent_feedback(
     payload: PromoteFeedbackRequest,
     actor: AuthenticatedCitizen = Depends(get_current_citizen),
 ) -> dict[str, Any]:
-    """Promote reviewed feedback to reference memory (authoritative admin/supervisor only)."""
+    """Promote reviewed feedback to durable approved memory (supervisor/admin only)."""
+    import psycopg.errors
     from fastapi import HTTPException
 
-    from app.features.department_ai.batch_b_services import get_default_feedback_store
+    from app.features.department_ai.agent_memory_repository import PostgresAgentFeedbackRepository
 
-    verified_role = _resolve_authoritative_feedback_role(actor.user_id, payload.department_id)
-    if verified_role not in {"supervisor", "admin"}:
+    auth = _resolve_authoritative_feedback_role(
+        actor.user_id,
+        payload.department_id,
+        allowed_roles=("supervisor", "admin"),
+    )
+    if auth is None:
         raise HTTPException(
             status_code=403,
             detail="Active supervisor or admin authority for the target department is required.",
         )
+    verified_role, _ = auth
     try:
-        updated = get_default_feedback_store().promote(
-            feedback_id=feedback_id,
-            approver_role=verified_role,
-            department_id=payload.department_id,
+        fb_uuid = UUID(feedback_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail="Invalid feedback UUID.") from exc
+    try:
+        updated = PostgresAgentFeedbackRepository().promote_feedback(
+            feedback_id=fb_uuid,
+            department_code=payload.department_id,
+            reviewer_user_id=actor.user_id,
         )
+    except psycopg.errors.UndefinedTable as exc:
+        raise HTTPException(
+            status_code=503,
+            detail=(
+                "Durable feedback promotion unavailable: migration "
+                "20261222000100_d1_agent_memory_and_feedback.sql is not yet applied."
+            ),
+        ) from exc
     except PermissionError as exc:
         raise HTTPException(status_code=403, detail=str(exc)) from exc
     except KeyError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     return {
-        "feedback_id": updated.feedback_id,
-        "promoted_to_memory_id": updated.promoted_to_memory_id,
-        "department_id": updated.department_id,
+        **updated,
         "verified_role": verified_role,
+        "storage": "postgres",
+    }
+
+
+@agent_ops_router.get("/admin/department-ai/readiness")
+def get_department_ai_readiness(
+    actor: AuthenticatedCitizen = Depends(get_current_citizen),
+    ops_svc: DepartmentOperationsService = Depends(get_department_operations_service),
+) -> dict[str, Any]:
+    """Read-only readiness report comparing official directory vs active/published employees."""
+    from fastapi import HTTPException
+
+    from app.core.config import get_settings
+    from app.core.database import open_backend_service_transaction
+    from app.features.department_ai.official_directory import load_official_department_directory
+
+    dashboard = ops_svc.get_dashboard(actor)
+    if dashboard.scope != "platform_admin":
+        raise HTTPException(
+            status_code=403,
+            detail="Administrator authority is required to view department AI readiness.",
+        )
+    directory = load_official_department_directory()
+    with open_backend_service_transaction(get_settings()) as conn:
+        rows = conn.execute(
+            """
+            SELECT UPPER(d.source_department_id), da.status,
+                   (da.active_published_revision_id IS NOT NULL) AS published
+            FROM app.departments d
+            LEFT JOIN app.department_agents da ON da.department_id = d.id
+            """
+        ).fetchall()
+    db_map = {str(r[0]): (r[1], bool(r[2])) for r in rows}
+    items: list[dict[str, Any]] = []
+    for rec in directory:
+        code = rec.department_id
+        in_db = code in db_map
+        emp_status, published = db_map.get(code, (None, False))
+        configured = emp_status is not None
+        active = emp_status == "active"
+        operational = bool(in_db and active and published)
+        missing: list[str] = []
+        if not in_db:
+            missing.append("department_row_missing")
+        if not configured:
+            missing.append("employee_not_configured")
+        elif not active:
+            missing.append(f"employee_status_{emp_status}")
+        if configured and not published:
+            missing.append("no_published_revision")
+        items.append(
+            {
+                "department_code": code,
+                "department_name": rec.department_name,
+                "department_exists": in_db,
+                "employee_configured": configured,
+                "employee_active": active,
+                "published_revision_available": published,
+                "operational": operational,
+                "missing_requirements": missing,
+            }
+        )
+    return {
+        "total_official_departments": len(items),
+        "operational_count": sum(1 for i in items if i["operational"]),
+        "unconfigured_count": sum(1 for i in items if not i["employee_configured"]),
+        "departments": items,
     }
 
 
