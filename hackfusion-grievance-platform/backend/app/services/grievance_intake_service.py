@@ -83,6 +83,7 @@ class CreatedGrievanceRecord:
     subcategory: str
     location_detail: GrievanceLocationDetail
     status_history: list[GrievanceStatusHistoryItem]
+    classification_job_key: str = ""
     was_created: bool = True
 
 
@@ -559,11 +560,12 @@ def create_grievance_record_in_tx(
                 detail="Durable intake idempotency store is unavailable.",
             ) from exc
 
+    classification_job_key = f"classify:{grievance_id}:v1"
     try:
         conn.execute("SAVEPOINT sp_enqueue_classification")
         conn.execute(
             "SELECT app.enqueue_grievance_classification_job(%s, %s)",
-            (str(grievance_id), f"classify:{grievance_id}:v1"),
+            (str(grievance_id), classification_job_key),
         )
         conn.execute("RELEASE SAVEPOINT sp_enqueue_classification")
     except psycopg.errors.UndefinedFunction, psycopg.errors.InsufficientPrivilege:
@@ -589,6 +591,7 @@ def create_grievance_record_in_tx(
         category_name=category.category_name,
         subcategory=category.subcategory,
         location_detail=location_detail,
+        classification_job_key=classification_job_key,
         status_history=[
             GrievanceStatusHistoryItem(
                 id=history_id,

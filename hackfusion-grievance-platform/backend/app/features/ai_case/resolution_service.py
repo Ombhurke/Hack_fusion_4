@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import unicodedata
+from typing import Literal
+
 from fastapi import HTTPException
 from pydantic import BaseModel, Field
 
@@ -26,11 +29,51 @@ class ResolutionVerifyRequest(BaseModel):
     officer_resolution_notes: str = Field(default="", max_length=5000)
     resolution_evidence_attached: bool = False
     citizen_feedback_note: str | None = Field(default=None, max_length=2000)
+    original_evidence_ids: list[str] = Field(default_factory=list)
+    completion_evidence_ids: list[str] = Field(default_factory=list)
+    original_evidence_tags: list[str] = Field(default_factory=list)
+    completion_evidence_tags: list[str] = Field(default_factory=list)
+    completion_evidence_notes: str = Field(default="", max_length=2000)
+
+
+_IRRELEVANT_EVIDENCE_MARKERS = frozenset(
+    {
+        "irrelevant",
+        "unrelated",
+        "wrong_photo",
+        "wrong_location",
+        "selfie",
+        "meme",
+        "random",
+        "indoor_wall",
+    }
+)
+
+_INCONCLUSIVE_EVIDENCE_MARKERS = frozenset(
+    {
+        "blurry",
+        "blurred",
+        "low_resolution",
+        "low_res",
+        "dark",
+        "blank",
+        "inconclusive",
+        "uncertain",
+        "partial",
+        "obstructed",
+    }
+)
 
 
 def _tokenize(text: str) -> set[str]:
-    cleaned = "".join(ch.lower() if ch.isalnum() else " " for ch in text)
-    return {tok for tok in cleaned.split() if len(tok) > 3}
+    buf: list[str] = []
+    for ch in text:
+        cat = unicodedata.category(ch)
+        if ch.isalnum() or cat.startswith("M") or ch == "_":
+            buf.append(ch.lower())
+        else:
+            buf.append(" ")
+    return {tok for tok in "".join(buf).split() if len(tok) > 3}
 
 
 def _contains_non_ascii_script(text: str) -> bool:
@@ -46,15 +89,17 @@ def _handle_verify_resolution(
     officer_note = req.officer_resolution_notes.strip()
     has_officer_notes = len(officer_note) >= 5
 
-    orig_tokens = _tokenize(f"{req.original_title} {req.original_description}")
-    res_tokens = _tokenize(officer_note) if has_officer_notes else set()
+    orig_tokens = _tokenize(
+        f"{req.original_title} {req.original_description} {' '.join(req.original_evidence_tags)}"
+    )
+    res_tokens = _tokenize(f"{officer_note} {req.completion_evidence_notes}")
     overlap = orig_tokens & res_tokens
     cross_script = (
         has_officer_notes
         and len(overlap) == 0
         and (
             _contains_non_ascii_script(f"{req.original_title} {req.original_description}")
-            or _contains_non_ascii_script(officer_note)
+            != _contains_non_ascii_script(officer_note)
         )
     )
 
@@ -78,28 +123,87 @@ def _handle_verify_resolution(
             "Officer resolution notes do not clearly reference the specific issue described."
         )
 
-    if req.resolution_evidence_attached:
-        addressed.append(
-            "Post-resolution attachment timestamp is present, though file content and visual "
-            "proof were not automatically inspected."
+    has_completion_evidence = bool(
+        req.resolution_evidence_attached or req.completion_evidence_ids
+    )
+    comp_tags_norm = {tag.strip().lower().replace(" ", "_") for tag in req.completion_evidence_tags}
+    orig_tags_norm = {tag.strip().lower().replace(" ", "_") for tag in req.original_evidence_tags}
+    comp_text_tokens = _tokenize(
+        f"{' '.join(req.completion_evidence_tags)} {req.completion_evidence_notes}"
+    )
+
+    evidence_status: Literal["matched", "missing", "irrelevant", "inconclusive"] = "matched"
+    reused_original_ids = {
+        oid.strip() for oid in req.original_evidence_ids if oid.strip()
+    } & {cid.strip() for cid in req.completion_evidence_ids if cid.strip()}
+    if not has_completion_evidence:
+        evidence_status = "missing"
+        unresolved.append("No post-resolution photo or inspection proof attached.")
+    elif reused_original_ids:
+        evidence_status = "inconclusive"
+        unresolved.append(
+            "Completion evidence reuses an original grievance attachment ID rather than new "
+            "after-repair proof; independent human verification required."
+        )
+    elif comp_tags_norm & _IRRELEVANT_EVIDENCE_MARKERS or (
+        orig_tags_norm
+        and comp_tags_norm
+        and not (orig_tags_norm & comp_tags_norm)
+        and not (orig_tokens & comp_text_tokens)
+    ):
+        evidence_status = "irrelevant"
+        unresolved.append(
+            "Completion evidence appears irrelevant or mismatched to the original issue; "
+            "human review required."
+        )
+    elif comp_tags_norm & _INCONCLUSIVE_EVIDENCE_MARKERS or any(
+        hint in req.completion_evidence_notes.lower()
+        for hint in ("blur", "dark", "uncertain", "inconclusive", "partial")
+    ):
+        evidence_status = "inconclusive"
+        unresolved.append(
+            "Completion evidence quality is blurry, partial, or inconclusive; visual review "
+            "is needed before closure."
         )
     else:
-        unresolved.append("No post-resolution photo or inspection proof attached.")
+        addressed.append(
+            "Post-resolution attachment metadata is present (comparing original and completion "
+            "records cleanly), though live visual proof requires human or vision-model check."
+        )
 
     citizen_unhappy = bool(
         req.citizen_feedback_note
         and any(
-            kw in req.citizen_feedback_note.lower()
-            for kw in ("not fixed", "still", "incomplete", "reopen", "broken", "अधूरा", "अपूर्ण")
+            kw in req.citizen_feedback_note.lower() or kw in req.citizen_feedback_note
+            for kw in (
+                "not fixed",
+                "still",
+                "incomplete",
+                "reopen",
+                "broken",
+                "dispute",
+                "अधूरा",
+                "अपूर्ण",
+                "दुरुस्त झाले नाही",
+                "अजूनही",
+                "बाकी",
+                "ठीक नहीं",
+                "अभी भी",
+                "कायम",
+            )
         )
     )
     if citizen_unhappy:
         unresolved.append(f"Citizen feedback indicates ongoing issue: {req.citizen_feedback_note}")
 
     recommends_reopen = bool(
-        citizen_unhappy or not has_officer_notes or cross_script or len(overlap) == 0
+        citizen_unhappy
+        or not has_officer_notes
+        or cross_script
+        or len(overlap) == 0
+        or evidence_status in {"irrelevant", "inconclusive"}
     )
-    if not has_officer_notes or cross_script:
+    if evidence_status in {"irrelevant", "inconclusive"} or not has_officer_notes or cross_script:
         confidence = 0.35
     elif not unresolved:
         # Honest ceiling for deterministic keyword + attachment-metadata checks (no media AI)
@@ -113,19 +217,20 @@ def _handle_verify_resolution(
         else "Official officer resolution notes were not recorded in the status timeline."
     )
     post_summary = (
-        "Keyword comparison found matching issue terms and a post-resolution attachment timestamp, "
-        "though media content is not visually inspected. Please verify the physical outcome before "
-        "confirming."
-        if req.resolution_evidence_attached
+        "Metadata and checklist comparison found matching issue terms and a post-resolution "
+        "attachment record, though media pixels are not automatically verified. Please verify "
+        "the physical outcome before confirming."
+        if has_completion_evidence
         else "Keyword comparison found matching issue terms in the officer note, though no "
         "post-resolution attachment timestamp was detected. Please visually inspect the outcome "
         "before confirming."
     )
     citizen_explanation = (
-        f"Deterministic checklist comparison (not visual AI media inspection). {note_excerpt} "
+        f"Metadata-and-text checklist comparison (not official visual AI verification). "
+        f"{note_excerpt} "
         + (
-            "Some points remain unverified or disputed; you may share feedback or submit a "
-            "formal dispute for human review."
+            "Some points remain missing, mismatched, inconclusive, or disputed; you may submit "
+            "a review request (dispute) without changing official case status directly."
             if recommends_reopen
             else post_summary
         )
@@ -143,6 +248,8 @@ def _handle_verify_resolution(
         citizen_explanation=citizen_explanation,
         recommends_reopen_or_dispute=recommends_reopen,
         confidence=confidence,
+        evidence_comparison_status=evidence_status,
+        check_mode="metadata_and_text_only",
         official_status_changed=False,
     )
 

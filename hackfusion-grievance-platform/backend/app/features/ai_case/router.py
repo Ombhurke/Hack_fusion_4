@@ -214,9 +214,18 @@ def detect_related_incidents_endpoint(
         server_res = build_department_incident_service(settings).find_related_incidents(
             actor, grievance_ref_or_id=payload.source_grievance_id
         )
-        return RelatedIncidentDetectionResult(
-            source_grievance_id=str(server_res.source_grievance_id),
-            suggestions=[
+        suggestions_out: list[RelatedIncidentSuggestion] = []
+        for s in server_res.suggestions:
+            uncertainties: list[str] = []
+            if server_res.semantic_mode == "provider_unavailable":
+                uncertainties.append(
+                    "Scored via lexical fallback while vector embeddings were unavailable."
+                )
+            if s.distance_meters is None:
+                uncertainties.append("GPS coordinates missing on one or both records.")
+            if s.hours_apart is not None and s.hours_apart > 168.0:
+                uncertainties.append(f"Submitted {int(s.hours_apart // 24)} days apart.")
+            suggestions_out.append(
                 RelatedIncidentSuggestion(
                     target_grievance_id=str(s.target_grievance_id),
                     target_reference=s.target_tracking_ref,
@@ -224,9 +233,22 @@ def detect_related_incidents_endpoint(
                     similarity_score=s.similarity_score,
                     matched_signals=s.matched_signals,
                     explanation=s.explanation,
+                    uncertainty_notes=uncertainties,
                 )
-                for s in server_res.suggestions
-            ],
+            )
+        limitations_out = [
+            server_res.image_similarity_reason,
+            (
+                "Embedding vector similarity unavailable; lexical + metadata signals used."
+                if server_res.semantic_mode == "provider_unavailable"
+                else "Vector semantic similarity active alongside category, geo, and time signals."
+            ),
+            "All individual citizen grievance IDs and SLAs remain independent.",
+        ]
+        return RelatedIncidentDetectionResult(
+            source_grievance_id=str(server_res.source_grievance_id),
+            suggestions=suggestions_out,
+            limitations=limitations_out,
             preserve_individual_references=True,
             auto_merged=False,
         )

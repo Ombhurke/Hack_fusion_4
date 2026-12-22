@@ -75,6 +75,7 @@ export interface CaseGrievanceDraftDTO {
   evidence_summaries: EvidenceAnalysisResult[]
   missing_info_prompts: string[]
   field_states: Record<string, DraftFieldState>
+  incident_duration?: string | null
   requires_explicit_submission: true
   is_submitted: boolean
 }
@@ -127,11 +128,14 @@ export interface RelatedIncidentSuggestion {
   similarity_score: number
   matched_signals: string[]
   explanation: string
+  uncertainty_notes?: string[]
+  score_meaning?: string
 }
 
 export interface RelatedIncidentDetectionResult {
   source_grievance_id: string
   suggestions: RelatedIncidentSuggestion[]
+  limitations?: string[]
   preserve_individual_references: true
   auto_merged: false
 }
@@ -156,6 +160,8 @@ export interface ResolutionVerificationResult {
   citizen_explanation: string
   recommends_reopen_or_dispute: boolean
   confidence: number
+  evidence_comparison_status?: 'matched' | 'missing' | 'irrelevant' | 'inconclusive'
+  check_mode?: string
   official_status_changed: false
 }
 

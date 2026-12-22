@@ -28,6 +28,32 @@ _NANDED_TALUKAS: tuple[str, ...] = (
     "Umri",
 )
 
+_DEVANAGARI_TALUKA_ALIASES: tuple[tuple[str, str], ...] = (
+    ("अर्धापूर", "Ardhapur"),
+    ("अर्धापुर", "Ardhapur"),
+    ("भोकर", "Bhokar"),
+    ("बिलोली", "Biloli"),
+    ("देगलूर", "Degloor"),
+    ("देगलुर", "Degloor"),
+    ("धर्माबाद", "Dharmabad"),
+    ("हदगाव", "Hadgaon"),
+    ("हदगांव", "Hadgaon"),
+    ("हिमायतनगर", "Himayatnagar"),
+    ("कंधार", "Kandhar"),
+    ("किनवट", "Kinwat"),
+    ("लोहा", "Loha"),
+    ("माहूर", "Mahoor"),
+    ("माहुर", "Mahoor"),
+    ("मुदखेड", "Mudkhed"),
+    ("मुदखेड़", "Mudkhed"),
+    ("मुखेड", "Mukhed"),
+    ("नायगाव", "Naigaon"),
+    ("नायगांव", "Naigaon"),
+    ("नांदेड", "Nanded"),
+    ("नांदेड़", "Nanded"),
+    ("उमरी", "Umri"),
+)
+
 _HOWTO_OR_META_PATTERNS = (
     "how do i submit",
     "how to submit",
@@ -88,23 +114,109 @@ _KEYWORD_RULES: tuple[tuple[tuple[str, ...], str], ...] = (
             "msedcl",
             "बिजली",
             "खंभा",
+            "तार",
+            "करंट",
+            "शॉर्ट सर्किट",
             "वीज",
             "खांब",
+            "ट्रान्सफॉर्मर",
+            "vij",
+            "bijli",
+            "khamb",
         ),
         "C010",
     ),
-    (("streetlight", "street light", "lamp", "bulb", "dark", "दिवा"), "C009"),
-    (("pipe", "pipeline", "leak", "leakage", "burst", "tap", "पाणी", "पानी", "नल"), "C003"),
-    (("irregular", "no water", "water shortage", "water supply"), "C004"),
-    (("dirty water", "contaminated", "water quality"), "C005"),
     (
-        ("drain", "drainage", "sewage", "sewer", "gutter", "flood", "waterlog", "नाली", "गटार"),
+        ("streetlight", "street light", "lamp", "bulb", "dark", "दिवा", "बत्ती", "लाइट", "अंधार"),
+        "C009",
+    ),
+    (
+        (
+            "pipe",
+            "pipeline",
+            "leak",
+            "leakage",
+            "burst",
+            "tap",
+            "पाणी",
+            "पानी",
+            "नल",
+            "पाईप",
+            "पाइपलाइन",
+            "पाणीपुरवठा",
+            "paani",
+            "pani",
+        ),
+        "C003",
+    ),
+    (
+        (
+            "irregular",
+            "no water",
+            "water shortage",
+            "water supply",
+            "पाणी नाही",
+            "पानी नहीं",
+            "कम दबाव",
+        ),
+        "C004",
+    ),
+    (
+        (
+            "dirty water",
+            "contaminated",
+            "water quality",
+            "अशुद्ध पाणी",
+            "गंदा पानी",
+            "दुर्गंधीयुक्त",
+        ),
+        "C005",
+    ),
+    (
+        (
+            "drain",
+            "drainage",
+            "sewage",
+            "sewer",
+            "gutter",
+            "flood",
+            "waterlog",
+            "नाली",
+            "गटार",
+            "सांडपाणी",
+            "तुंबलेली",
+            "ड्रेनेज",
+            "gatar",
+            "naali",
+        ),
         "C008",
     ),
-    (("garbage", "trash", "waste", "collection", "dustbin", "bin", "कचरा"), "C006"),
+    (
+        ("garbage", "trash", "waste", "collection", "dustbin", "bin", "कचरा", "कचराकुंडी", "kachra"),
+        "C006",
+    ),
     (("open dump", "litter", "garbage dump"), "C007"),
-    (("pothole", "crater", "road", "highway", "asphalt", "सड़क", "खड्डा", "रस्ता"), "C001"),
-    (("footpath", "sidewalk", "pavement"), "C002"),
+    (
+        (
+            "pothole",
+            "crater",
+            "road",
+            "highway",
+            "asphalt",
+            "सड़क",
+            "सडक",
+            "गड्ढा",
+            "खड्डा",
+            "खड्डे",
+            "रस्ता",
+            "रस्ते",
+            "rasta",
+            "khadda",
+            "gaddha",
+        ),
+        "C001",
+    ),
+    (("footpath", "sidewalk", "pavement", "पदपथ"), "C002"),
     (("corrupt", "bribe", "harass", "threat", "safety", "रिश्वत", "लाच"), "C026"),
 )
 
@@ -233,11 +345,21 @@ def match_category_for_issue(
 
 
 def detect_taluka_hint(text: str) -> str:
-    """Detect Nanded district Taluka names if mentioned in citizen text or locality."""
-    lower = text.lower()
+    """Detect Nanded district Taluka names (English or Devanagari) if mentioned in text."""
+    road_suffix_re = r"(?!\s+(?:road|street|rd|lane|chowk|nagar|colony|रोड|मार्ग|चौक|नगर|गल्ली))"
     for taluka in _NANDED_TALUKAS:
-        if taluka.lower() in lower:
+        if re.search(
+            rf"(?:^|[\s,(]){re.escape(taluka)}{road_suffix_re}(?=$|[\s,.;:!?)])",
+            text,
+            flags=re.IGNORECASE,
+        ):
             return taluka
+    for alias, canonical in _DEVANAGARI_TALUKA_ALIASES:
+        if re.search(
+            rf"(?:^|[\s,(]){re.escape(alias)}{road_suffix_re}(?=$|[\s,.;:!?)])",
+            text,
+        ):
+            return canonical
     return ""
 
 
@@ -266,24 +388,49 @@ def is_civic_problem_text(raw_text: str) -> bool:
             r"hazard|leak|garbage|sewer|outage|no water|no power|complaint)\b",
             lower,
         )
+        or any(
+            hi_mr in raw_text
+            for hi_mr in ("पडला", "गिर", "खराब", "बंद", "तुंबली", "गळती", "फूट", "धोका", "खतरा")
+        )
     )
 
 
 def _build_formal_title(cleaned_issue: str) -> str:
     lower = cleaned_issue.lower()
-    if re.search(r"(electric|power|msedcl).*pole|pole.*(fall|broken|damage)|fallen.*pole", lower):
+    if (
+        re.search(r"(electric|power|msedcl).*pole|pole.*(fall|broken|damage)|fallen.*pole", lower)
+        or any(kw in cleaned_issue for kw in ("खांब", "खंभा"))
+    ):
         return "Dangerous fallen electric pole hazard blocking the street"
-    if re.search(r"(exposed|live|hanging|broken).*(wire|cable)|shock|spark", lower):
+    if (
+        re.search(r"(exposed|live|hanging|broken).*(wire|cable)|shock|spark", lower)
+        or any(kw in cleaned_issue for kw in ("जिवंत तार", "वीज तार", "करंट", "शॉर्ट सर्किट"))
+    ):
         return "Exposed electrical wire and public safety hazard"
-    if re.search(r"streetlight|street\s*light|lamp.*not working", lower):
+    if (
+        re.search(r"streetlight|street\s*light|lamp.*not working", lower)
+        or any(kw in cleaned_issue for kw in ("दिवा", "बत्ती", "लाइट"))
+    ):
         return "Non-functional street lights causing dark roadway hazard"
-    if re.search(r"pipe.*leak|leak.*pipe|burst.*pipe|water.*leak", lower):
+    if (
+        re.search(r"pipe.*leak|leak.*pipe|burst.*pipe|water.*leak", lower)
+        or any(kw in cleaned_issue for kw in ("पाइपलाइन", "पाईप", "गळती", "नल", "पाणीपुरवठा"))
+    ):
         return "Water pipeline leakage and supply wastage complaint"
-    if re.search(r"drain|sewage|gutter|overflow|waterlog", lower):
+    if (
+        re.search(r"drain|sewage|gutter|overflow|waterlog", lower)
+        or any(kw in cleaned_issue for kw in ("नाली", "गटार", "सांडपाणी", "ड्रेनेज", "तुंबलेली"))
+    ):
         return "Blocked drainage and sewage overflow in residential area"
-    if re.search(r"pothole|damaged road|broken road|crater", lower):
+    if (
+        re.search(r"pothole|damaged road|broken road|crater", lower)
+        or any(kw in cleaned_issue for kw in ("खड्डा", "खड्डे", "गड्ढा", "रस्ता", "सड़क"))
+    ):
         return "Damaged road surface and severe pothole hazard"
-    if re.search(r"garbage|waste|litter|trash|dump", lower):
+    if (
+        re.search(r"garbage|waste|litter|trash|dump", lower)
+        or any(kw in cleaned_issue for kw in ("कचरा", "कचराकुंडी"))
+    ):
         return "Uncollected garbage and solid waste accumulation complaint"
     first_clause = re.split(r"[.!?\n]", cleaned_issue)[0].strip() or cleaned_issue
     trimmed = first_clause[:110].strip()
@@ -293,32 +440,49 @@ def _build_formal_title(cleaned_issue: str) -> str:
 def _build_formal_description(cleaned_issue: str, locality: str = "") -> str:
     lower = cleaned_issue.lower()
     loc_phrase = f" near {locality.strip()}" if locality.strip() else ""
-    if re.search(r"(electric|power|msedcl).*pole|pole.*(fall|broken|damage)|fallen.*pole", lower):
+    if (
+        re.search(r"(electric|power|msedcl).*pole|pole.*(fall|broken|damage)|fallen.*pole", lower)
+        or any(kw in cleaned_issue for kw in ("खांब", "खंभा"))
+    ):
         return (
-            f"An electric pole has fallen down in our street{loc_phrase}, creating a severe public "
-            "safety hazard for residents, pedestrians, and vehicles due to potential live wires "
-            "and road obstruction. Immediate site inspection, power isolation if needed, and safe "
-            "removal/restoration by the Electricity Distribution Department are urgently requested."
+            f"An electric pole has fallen down in our street{loc_phrase} ({cleaned_issue}), "
+            "creating a severe public safety hazard for residents, pedestrians, and vehicles "
+            "due to potential live wires and road obstruction. Immediate site inspection, power "
+            "isolation if needed, and safe removal/restoration by the Electricity Distribution "
+            "Department are urgently requested."
         )
-    if re.search(r"(exposed|live|hanging|broken).*(wire|cable)|shock|spark", lower):
+    if (
+        re.search(r"(exposed|live|hanging|broken).*(wire|cable)|shock|spark", lower)
+        or any(kw in cleaned_issue for kw in ("जिवंत तार", "वीज तार", "करंट", "शॉर्ट सर्किट"))
+    ):
         return (
-            f"Exposed or hanging electrical wiring has been reported{loc_phrase}, posing an "
-            "immediate risk of electrocution or short-circuit hazard. Urgent repair and electrical "
-            "safety intervention by the Electricity Distribution Department are requested."
+            f"Exposed or hanging electrical wiring has been reported{loc_phrase} "
+            f"({cleaned_issue}), posing an immediate risk of electrocution or short-circuit "
+            "hazard. Urgent repair and electrical safety intervention by the Electricity "
+            "Distribution Department are requested."
         )
-    if re.search(r"pipe.*leak|leak|burst.*pipe", lower):
+    if (
+        re.search(r"pipe.*leak|leak|burst.*pipe", lower)
+        or any(kw in cleaned_issue for kw in ("पाइपलाइन", "पाईप", "गळती", "नल", "पाणीपुरवठा"))
+    ):
         return (
             f"A drinking water pipeline leakage has been observed{loc_phrase} ({cleaned_issue}), "
             "causing continuous water wastage, low supply pressure, and road waterlogging. "
             "Immediate pipeline repair by the Water Supply Department is requested."
         )
-    if re.search(r"drain|sewage|gutter|overflow|waterlog", lower):
+    if (
+        re.search(r"drain|sewage|gutter|overflow|waterlog", lower)
+        or any(kw in cleaned_issue for kw in ("नाली", "गटार", "सांडपाणी", "ड्रेनेज", "तुंबलेली"))
+    ):
         return (
             f"Blocked drainage and sewage overflow have been reported{loc_phrase} "
             f"({cleaned_issue}), creating unhygienic conditions and health risks for residents. "
             "Urgent desilting and clearance by the Sanitation Department are requested."
         )
-    if re.search(r"pothole|damaged road|broken road|crater", lower):
+    if (
+        re.search(r"pothole|damaged road|broken road|crater", lower)
+        or any(kw in cleaned_issue for kw in ("खड्डा", "खड्डे", "गड्ढा", "रस्ता", "सड़क"))
+    ):
         return (
             f"Severe road surface damage and potholes exist{loc_phrase} ({cleaned_issue}), "
             "creating traffic hazards and risking accidents for daily commuters. "

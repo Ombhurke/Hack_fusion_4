@@ -12,13 +12,71 @@ import type {
 } from './contracts'
 
 const API_BASE_URL = import.meta.env.VITE_API_BASE_URL ?? 'http://127.0.0.1:8000'
+const TRANSIENT_HTTP_STATUSES = new Set([408, 429, 502, 503, 504])
 
-async function aiCaseHeaders(): Promise<HeadersInit> {
+async function aiCaseHeaders(extra?: Record<string, string>): Promise<Record<string, string>> {
   const token = await getCurrentAccessToken()
   return {
     'Content-Type': 'application/json',
     ...(token ? { Authorization: `Bearer ${token}` } : {}),
+    ...(extra ?? {}),
   }
+}
+
+async function fetchCaseWithRetry(
+  url: string,
+  init: RequestInit,
+  options?: { timeoutMs?: number; maxRetries?: number; baseDelayMs?: number },
+): Promise<Response> {
+  const timeoutMs = options?.timeoutMs ?? 25000
+  const maxRetries = options?.maxRetries ?? 1
+  const baseDelayMs = options?.baseDelayMs ?? 250
+  let lastError: unknown = null
+
+  for (let attempt = 0; attempt <= maxRetries; attempt++) {
+    const controller = typeof AbortController !== 'undefined' ? new AbortController() : null
+    const timer = controller ? window.setTimeout(() => controller.abort(), timeoutMs) : null
+    try {
+      const res = await fetch(url, controller ? { ...init, signal: controller.signal } : init)
+      if (TRANSIENT_HTTP_STATUSES.has(res.status) && attempt < maxRetries) {
+        const retryAfterSec = Number(res.headers.get('Retry-After') ?? '0')
+        const backoff =
+          retryAfterSec > 0
+            ? Math.min(retryAfterSec * 1000, 1200)
+            : baseDelayMs * (attempt + 1) + Math.floor(Math.random() * 50)
+        await new Promise((r) => window.setTimeout(r, backoff))
+        continue
+      }
+      return res
+    } catch (err) {
+      lastError = err
+      if (attempt < maxRetries) {
+        const backoff = baseDelayMs * (attempt + 1) + Math.floor(Math.random() * 50)
+        await new Promise((r) => window.setTimeout(r, backoff))
+        continue
+      }
+    } finally {
+      if (timer !== null) window.clearTimeout(timer)
+    }
+  }
+  throw lastError instanceof Error
+    ? lastError
+    : new Error('Request failed after transient retry attempts.')
+}
+
+async function parseCaseErrorDetail(res: Response, prefix: string): Promise<string> {
+  const raw = await res.text().catch(() => '')
+  if (raw) {
+    try {
+      const parsed = JSON.parse(raw) as { detail?: string }
+      if (typeof parsed.detail === 'string' && parsed.detail.trim()) {
+        return `${prefix} (${res.status}): ${parsed.detail.trim()}`
+      }
+    } catch {
+      // fall back to raw response snippet
+    }
+  }
+  return `${prefix} (${res.status})${raw ? `: ${raw}` : ''}`
 }
 
 export interface EvidenceAnalysisPayload {
@@ -107,20 +165,27 @@ export async function submitCaseDraftExplicitly(
   grievance_id?: string
   grievance_reference: string
   status: 'SUBMITTED'
+  replayed?: boolean
+  classification_job_key?: string | null
 }> {
-  const headers = await aiCaseHeaders()
-  const res = await fetch(`${API_BASE_URL}/api/v1/ai/case/drafts/${encodeURIComponent(draftId)}/submit`, {
-    method: 'POST',
-    headers,
-    body: JSON.stringify({
-      draft_id: draftId,
-      explicit_user_confirmed: true,
-      ...confirmed,
-    }),
+  const headers = await aiCaseHeaders({
+    'Idempotency-Key': `ai-draft-${draftId}`,
   })
+  const res = await fetchCaseWithRetry(
+    `${API_BASE_URL}/api/v1/ai/case/drafts/${encodeURIComponent(draftId)}/submit`,
+    {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        draft_id: draftId,
+        explicit_user_confirmed: true,
+        ...confirmed,
+      }),
+    },
+    { maxRetries: 2, baseDelayMs: 120 },
+  )
   if (!res.ok) {
-    const detail = await res.text()
-    throw new Error(`Draft submission failed (${res.status}): ${detail}`)
+    throw new Error(await parseCaseErrorDetail(res, 'Draft submission failed'))
   }
   return res.json()
 }

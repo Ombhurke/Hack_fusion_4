@@ -11,6 +11,12 @@ _MARATHI_DEVANAGARI = frozenset(
         "माझ्या",
         "माझी",
         "माझा",
+        "आमच्या",
+        "आमचा",
+        "आमची",
+        "मध्ये",
+        "येथे",
+        "पासून",
         "तक्रार",
         "तक्रारी",
         "कशी",
@@ -21,14 +27,82 @@ _MARATHI_DEVANAGARI = frozenset(
         "सांगा",
         "पाणी",
         "काय",
+        "वीज",
+        "खांब",
+        "पडला",
+        "पडली",
+        "खड्डा",
+        "रस्ता",
+        "तुंबली",
+        "कृपया",
+        "तात्काळ",
     }
 )
 _HINDI_DEVANAGARI = frozenset(
-    {"मेरा", "मेरी", "मेरे", "शिकायत", "कैसे", "कैसी", "है", "हैं", "नहीं", "बताएं", "पानी", "क्या", "दर्ज"}
+    {
+        "मेरा",
+        "मेरी",
+        "मेरे",
+        "हमारे",
+        "हमारी",
+        "में",
+        "यहाँ",
+        "यहां",
+        "से",
+        "शिकायत",
+        "कैसे",
+        "कैसी",
+        "है",
+        "हैं",
+        "नहीं",
+        "बताएं",
+        "पानी",
+        "क्या",
+        "दर्ज",
+        "बिजली",
+        "खंभा",
+        "गिरा",
+        "गिर",
+        "गड्ढा",
+        "सड़क",
+        "सडक",
+        "नाली",
+        "तुरंत",
+    }
 )
-_MARATHI_ROMAN = frozenset({"takrar", "kase", "kashi", "ahe", "aahe", "mahiti", "marathi", "tumhi"})
+_MARATHI_ROMAN = frozenset(
+    {
+        "takrar",
+        "kase",
+        "kashi",
+        "ahe",
+        "aahe",
+        "mahiti",
+        "marathi",
+        "tumhi",
+        "madhe",
+        "padla",
+        "vij",
+    }
+)
 _HINDI_ROMAN = frozenset(
-    {"shikayat", "kaise", "kahan", "kyun", "mera", "meri", "pani", "hindi", "kare", "batao"}
+    {
+        "shikayat",
+        "kaise",
+        "kahan",
+        "kyun",
+        "mera",
+        "meri",
+        "pani",
+        "paani",
+        "hindi",
+        "kare",
+        "batao",
+        "bijli",
+        "sadak",
+        "gaddha",
+        "turant",
+    }
 )
 
 _SWITCH_PATTERNS: tuple[tuple[re.Pattern[str], SupportedLocale], ...] = (
@@ -64,6 +138,13 @@ def detect_utterance_language(
     if hi_dev > mr_dev and hi_dev > 0:
         return "hi"
 
+    mr_rom = len(tokens & _MARATHI_ROMAN)
+    hi_rom = len(tokens & _HINDI_ROMAN)
+    if mr_rom > hi_rom and mr_rom > 0:
+        return "mr"
+    if hi_rom > mr_rom and hi_rom > 0:
+        return "hi"
+
     has_devanagari = bool(re.search(r"[\u0900-\u097F]", text))
     if has_devanagari:
         # Marathi uses ळ/ऱ frequently or fallback if session preference is mr
@@ -71,10 +152,4 @@ def detect_utterance_language(
             return "mr"
         return "hi"
 
-    mr_rom = len(tokens & _MARATHI_ROMAN)
-    hi_rom = len(tokens & _HINDI_ROMAN)
-    if mr_rom > hi_rom and mr_rom > 0:
-        return "mr"
-    if hi_rom > mr_rom and hi_rom > 0:
-        return "hi"
     return fallback

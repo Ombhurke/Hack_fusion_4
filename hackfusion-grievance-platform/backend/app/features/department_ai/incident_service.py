@@ -187,11 +187,14 @@ class DepartmentIncidentMatchingService:
 
             hours_apart = round(abs((src.created_at - cand.created_at).total_seconds()) / 3600.0, 1)
             time_close = hours_apart <= 48.0
+            time_very_close = hours_apart <= 24.0
 
             text_signal = sem_sim if sem_sim is not None else lexical
             signals: list[str] = []
             if sem_sim is not None and sem_sim >= 0.45:
                 signals.append("multilingual_semantic_match")
+            elif sem_sim is None:
+                signals.append("lexical_only_fallback")
             if lexical >= 0.20:
                 signals.append("lexical_text_overlap")
             if same_category:
@@ -202,7 +205,11 @@ class DepartmentIncidentMatchingService:
                 signals.append("locality_match")
             if geo_close:
                 signals.append("geo_proximity_250m")
-            if time_close:
+            elif dist_m is None:
+                signals.append("missing_coordinates")
+            if time_very_close:
+                signals.append("temporal_proximity_24h")
+            elif time_close:
                 signals.append("temporal_proximity_48h")
 
             # Prevent collapsing distinct incidents at the same location:

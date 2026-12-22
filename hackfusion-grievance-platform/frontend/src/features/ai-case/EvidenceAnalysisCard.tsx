@@ -90,9 +90,20 @@ export const EvidenceAnalysisCard: React.FC<EvidenceAnalysisCardProps> = ({
         </ul>
       )}
 
-      <p className="rounded-md bg-slate-50 px-2.5 py-1.5 text-[11px] text-slate-500">
-        {t('aiCase.advisoryDisclaimer')}
-      </p>
+      {analysis.uncertainty_notes.length > 0 && (
+        <ul className="list-disc space-y-0.5 pl-4 text-[11px] text-slate-600">
+          {analysis.uncertainty_notes.map((note) => (
+            <li key={note}>{note}</li>
+          ))}
+        </ul>
+      )}
+
+      <div className="flex flex-wrap items-center justify-between gap-2 rounded-md bg-slate-50 px-2.5 py-1.5 text-[11px] text-slate-500">
+        <span>{t('aiCase.advisoryDisclaimer')}</span>
+        <span className="font-medium text-slate-600">
+          Official verification: {analysis.is_official_verification ? 'Yes' : 'No'}
+        </span>
+      </div>
     </section>
   )
 }
