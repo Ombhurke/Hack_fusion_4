@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile, status
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile, status
 
 from app.core.auth import AuthenticatedCitizen, get_current_citizen
 from app.features.department_ai.cnn_image_evaluator import CnnEvaluationReport
@@ -323,6 +323,7 @@ async def preview_uploaded_knowledge_document(
         "format": suffix.lstrip("."),
         "byte_size": len(raw),
         "char_count": len(text),
+        "truncated": len(text) > 4000,
         "extracted_text_preview": text[:4000],
         "trust_classification": "untrusted_reference_material",
         "auto_published": False,
@@ -331,3 +332,70 @@ async def preview_uploaded_knowledge_document(
             "system instructions, permissions, or action policy."
         ),
     }
+
+
+@ki_router.post(
+    "/admin/ai/knowledge/upload-ingest",
+    response_model=DepartmentKnowledgeSourceRecord,
+    status_code=status.HTTP_201_CREATED,
+)
+async def ingest_uploaded_knowledge_document(
+    file: UploadFile = File(...),
+    department_id: UUID = Form(...),
+    source_key: str = Form(...),
+    title: str = Form(...),
+    source_type: str = Form("procedure"),
+    access_classification: str = Form("department_private"),
+    jurisdiction_id: str | None = Form(None),
+    cross_department_readable: bool = Form(False),
+    corrected_text: str | None = Form(None),
+    actor: AuthenticatedCitizen = Depends(get_current_citizen),
+    service: DepartmentKnowledgeService = Depends(get_department_knowledge_service),
+) -> DepartmentKnowledgeSourceRecord:
+    """Ingest and index the FULL extracted document (never truncated to preview length)."""
+    service.list_admin_sources(actor)
+    filename = (file.filename or "").strip()
+    lower = filename.lower()
+    suffix = next((s for s in _ALLOWED_KNOWLEDGE_SUFFIXES if lower.endswith(s)), None)
+    if suffix is None:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Unsupported file type. Allowed formats: .txt, .md, .csv, .pdf, .docx.",
+        )
+    raw = await file.read(_MAX_KNOWLEDGE_UPLOAD_BYTES + 1)
+    if len(raw) > _MAX_KNOWLEDGE_UPLOAD_BYTES:
+        raise HTTPException(
+            status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+            detail="Document exceeds 5 MB upload limit.",
+        )
+    try:
+        full_text = (
+            corrected_text.strip()
+            if corrected_text and corrected_text.strip()
+            else extract_knowledge_document_text(raw, suffix)
+        )
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=str(exc),
+        ) from exc
+    jur_uuid: UUID | None = None
+    if jurisdiction_id and jurisdiction_id.strip():
+        try:
+            jur_uuid = UUID(jurisdiction_id.strip())
+        except ValueError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Invalid jurisdiction_id UUID.",
+            ) from exc
+    payload = DepartmentKnowledgeCreateInput(
+        department_id=department_id,
+        jurisdiction_id=jur_uuid,
+        source_key=source_key.strip().lower(),
+        title=title.strip(),
+        source_type=source_type,  # type: ignore[arg-type]
+        content_body=full_text,
+        access_classification=access_classification,  # type: ignore[arg-type]
+        cross_department_readable=cross_department_readable,
+    )
+    return service.create_and_index_source(actor, payload)

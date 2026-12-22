@@ -724,6 +724,12 @@ class PostgresWorkflowWorker:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="LokSuno durable workflow job worker")
     parser.add_argument("--once", action="store_true", help="Drain ready jobs once and exit")
+    parser.add_argument(
+        "--max-jobs",
+        type=int,
+        default=10,
+        help="Maximum jobs to process during --once (use 1 for single-job verification).",
+    )
     parser.add_argument("--poll-interval", type=float, default=1.0)
     parser.add_argument("--lease-seconds", type=int, default=120)
     parser.add_argument("--max-attempts", type=int, default=5)
@@ -756,7 +762,7 @@ def main(argv: list[str] | None = None) -> int:
     signal.signal(signal.SIGTERM, _handle_sig)
 
     if args.once:
-        worker.run_once()
+        worker.run_once(max_jobs=max(1, args.max_jobs))
         return 0
     worker.run_forever()
     return 0

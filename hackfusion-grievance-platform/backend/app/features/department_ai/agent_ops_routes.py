@@ -1083,3 +1083,265 @@ def run_live_isolated_playground(
             "provider_available": False,
             "error_summary": f"Model provider error ({exc.code}): {str(exc)[:160]}",
         }
+
+
+# ---------------------------------------------------------------------------
+# D1-G: Approved Agent Memory Management (Durable Postgres + 503 Guard)
+# ---------------------------------------------------------------------------
+class RevokeMemoryRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    department_id: str = Field(..., min_length=2, max_length=32)
+
+
+@agent_ops_router.get("/officer/ai/memory")
+def list_approved_agent_memory(
+    department_id: str = Query(..., min_length=2, max_length=32),
+    grievance_id: UUID | None = Query(default=None),
+    limit: int = Query(default=20, ge=1, le=50),
+    actor: AuthenticatedCitizen = Depends(get_current_citizen),
+) -> dict[str, Any]:
+    """List approved, non-revoked, non-expired departmental memory with provenance."""
+    import psycopg.errors
+    from fastapi import HTTPException
+
+    from app.features.department_ai.agent_memory_repository import PostgresAgentMemoryRepository
+
+    auth = _resolve_authoritative_feedback_role(
+        actor.user_id,
+        department_id,
+        allowed_roles=("officer", "supervisor", "admin"),
+    )
+    if auth is None:
+        raise HTTPException(
+            status_code=403,
+            detail="Active staff membership in the requested department is required.",
+        )
+    _, dept_uuid = auth
+    try:
+        items = PostgresAgentMemoryRepository().list_trusted_memory(
+            department_id=dept_uuid,
+            grievance_id=grievance_id,
+            include_sensitive=False,
+            limit=limit,
+        )
+    except psycopg.errors.UndefinedTable as exc:
+        raise HTTPException(
+            status_code=503,
+            detail=(
+                "Approved agent memory unavailable: migration "
+                "20261222000100_d1_agent_memory_and_feedback.sql is not yet applied."
+            ),
+        ) from exc
+    return {
+        "department_code": department_id.strip().upper(),
+        "items": items,
+        "count": len(items),
+        "storage": "postgres",
+    }
+
+
+@agent_ops_router.post("/officer/ai/memory/{memory_id}/revoke")
+def revoke_approved_agent_memory(
+    memory_id: str,
+    payload: RevokeMemoryRequest,
+    actor: AuthenticatedCitizen = Depends(get_current_citizen),
+) -> dict[str, Any]:
+    """Revoke an approved departmental memory record (supervisor/admin only)."""
+    import psycopg.errors
+    from fastapi import HTTPException
+
+    from app.features.department_ai.agent_memory_repository import PostgresAgentMemoryRepository
+
+    auth = _resolve_authoritative_feedback_role(
+        actor.user_id,
+        payload.department_id,
+        allowed_roles=("supervisor", "admin"),
+    )
+    if auth is None:
+        raise HTTPException(
+            status_code=403,
+            detail="Active supervisor or admin authority for the target department is required.",
+        )
+    _, dept_uuid = auth
+    try:
+        mem_uuid = UUID(memory_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail="Invalid memory UUID.") from exc
+    try:
+        revoked = PostgresAgentMemoryRepository().revoke_memory(
+            memory_id=mem_uuid,
+            department_id=dept_uuid,
+        )
+    except psycopg.errors.UndefinedTable as exc:
+        raise HTTPException(
+            status_code=503,
+            detail=(
+                "Memory revocation unavailable: migration "
+                "20261222000100_d1_agent_memory_and_feedback.sql is not yet applied."
+            ),
+        ) from exc
+    if not revoked:
+        raise HTTPException(
+            status_code=404, detail="Active approved memory record not found in department."
+        )
+    return {
+        "memory_id": str(mem_uuid),
+        "department_code": payload.department_id.strip().upper(),
+        "revoked": True,
+        "storage": "postgres",
+    }
+
+
+# ---------------------------------------------------------------------------
+# D1-G: Investigation Continuation Receiver (Idempotent Event Dispatch)
+# ---------------------------------------------------------------------------
+from app.features.department_ai.continuation_service import (  # noqa: E402
+    ContinuationEvent,
+    InvestigationContinuationService,
+)
+
+_CONTINUATION_SERVICE = InvestigationContinuationService()
+
+
+class DispatchContinuationRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    event_id: str = Field(..., min_length=3, max_length=120)
+    grievance_id: str = Field(..., min_length=1, max_length=120)
+    trigger: Literal[
+        "citizen_clarification",
+        "new_evidence",
+        "department_response",
+        "approval_accepted",
+        "approval_rejected",
+        "provider_recovery",
+        "prerequisite_completed",
+        "grievance_version_change",
+    ]
+    previous_version: int = Field(..., ge=1)
+    current_version: int = Field(..., ge=1)
+    previous_revision: int = Field(default=1, ge=1)
+    completed_tool_ids: list[str] = Field(default_factory=list)
+    consequential_tool_ids: list[str] = Field(default_factory=list)
+    provider_available: bool = True
+    work_item_id: UUID | None = None
+
+
+@agent_ops_router.post("/officer/ai/continuations/dispatch")
+def dispatch_investigation_continuation(
+    payload: DispatchContinuationRequest,
+    actor: AuthenticatedCitizen = Depends(get_current_citizen),
+    supervisor_svc: SupervisorCoordinationService = Depends(get_supervisor_coordination_service),
+) -> dict[str, Any]:
+    """Receive an authorized continuation event, deduplicate, and optionally resume execution."""
+    from app.features.department_ai.work_execution_service import build_work_execution_service
+
+    supervisor_svc.get_overview(actor)
+    event = ContinuationEvent(
+        event_id=payload.event_id,
+        grievance_id=payload.grievance_id,
+        trigger=payload.trigger,  # type: ignore[arg-type]
+        previous_version=payload.previous_version,
+        current_version=payload.current_version,
+        previous_revision=payload.previous_revision,
+        completed_tool_ids=tuple(payload.completed_tool_ids),
+        consequential_tool_ids=tuple(payload.consequential_tool_ids),
+        provider_available=payload.provider_available,
+    )
+    decision, is_new = _CONTINUATION_SERVICE.handle_event(event)
+    dispatched_status: str | None = None
+    if is_new and decision.should_continue and payload.work_item_id is not None:
+        executor = build_work_execution_service()
+        rec = executor.execute_work_item(
+            actor,
+            payload.work_item_id,
+            idempotency_key=f"cont:{payload.event_id}",
+            resume_from_checkpoint=True,
+        )
+        dispatched_status = rec.work_item.status
+    return {
+        "event_id": payload.event_id,
+        "is_new": is_new,
+        "should_continue": decision.should_continue,
+        "next_revision": decision.next_revision,
+        "wait_state": decision.wait_state,
+        "reuse_completed_tools": list(decision.reuse_completed_tools),
+        "reason": decision.reason,
+        "dispatched_work_item_status": dispatched_status,
+    }
+
+
+# ---------------------------------------------------------------------------
+# D1-G: Reusable Department Employee Onboarding Templates (Admin-Controlled)
+# ---------------------------------------------------------------------------
+@agent_ops_router.get("/admin/department-ai/onboarding-templates")
+def get_department_onboarding_templates(
+    actor: AuthenticatedCitizen = Depends(get_current_citizen),
+    ops_svc: DepartmentOperationsService = Depends(get_department_operations_service),
+) -> dict[str, Any]:
+    """Generate safe draft employee configurations for unconfigured official departments.
+
+    NEVER creates, modifies, or publishes database employees automatically.
+    """
+    from fastapi import HTTPException
+
+    from app.core.config import get_settings
+    from app.core.database import open_backend_service_transaction
+    from app.features.department_ai.official_directory import load_official_department_directory
+
+    dashboard = ops_svc.get_dashboard(actor)
+    if dashboard.scope != "platform_admin":
+        raise HTTPException(
+            status_code=403,
+            detail="Administrator authority is required to view onboarding templates.",
+        )
+    directory = load_official_department_directory()
+    with open_backend_service_transaction(get_settings()) as conn:
+        rows = conn.execute(
+            """
+            SELECT UPPER(d.source_department_id)
+            FROM app.departments d
+            JOIN app.department_agents da ON da.department_id = d.id
+            """
+        ).fetchall()
+    existing_codes = {str(r[0]) for r in rows}
+    templates: list[dict[str, Any]] = []
+    for rec in directory:
+        already_configured = rec.department_id in existing_codes
+        templates.append(
+            {
+                "department_code": rec.department_id,
+                "department_name": rec.department_name,
+                "service_scope": rec.service_scope,
+                "already_configured": already_configured,
+                "suggested_employee_name": f"{rec.department_name} AI Coordinator",
+                "suggested_purpose": (
+                    f"Investigate routed grievances within {rec.department_name} scope and "
+                    "prepare structured briefings for authorized officers."
+                ),
+                "suggested_instructions": (
+                    f"You assist {rec.department_name} ({rec.department_id}). "
+                    f"Scope: {rec.service_scope}. "
+                    "Retrieve authorized case facts and official department SOPs before "
+                    "recommending next steps. Never invent official policies, deadlines, or "
+                    "powers. Route all consequential actions for human approval."
+                ),
+                "suggested_read_tools": ["case.get", "knowledge.retrieve", "history.search"],
+                "suggested_proposal_tools": ["status.propose"],
+                "require_human_approval_for_writes": True,
+                "privacy_restrictions": [
+                    "sensitive_auto_close_blocked",
+                    "identity_hiding_enforced",
+                ],
+                "supported_languages": ["en", "hi", "mr"],
+                "auto_created": False,
+                "auto_published": False,
+            }
+        )
+    return {
+        "total_official_departments": len(templates),
+        "already_configured_count": sum(1 for t in templates if t["already_configured"]),
+        "missing_count": sum(1 for t in templates if not t["already_configured"]),
+        "templates": templates,
+    }
