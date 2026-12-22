@@ -1,9 +1,12 @@
 import React, { useEffect, useMemo, useState } from 'react'
 import type { TriageExecutionEventSummary } from '../../department-ai/types'
+import { formatElapsedMs } from '../executionState'
 
 interface AgentTimelineAndReplayProps {
   events: TriageExecutionEventSummary[]
   onActiveEventChange?: (event: TriageExecutionEventSummary | null) => void
+  onInteractReplay?: () => void
+  compact?: boolean
 }
 
 const SPEED_MS: Record<string, number> = {
@@ -17,7 +20,7 @@ function eventTone(eventType: string): string {
   if (low.includes('fail') || low.includes('error') || low.includes('denied') || low.includes('block')) {
     return 'border-rose-200 bg-rose-50 text-rose-800'
   }
-  if (low.includes('retry') || low.includes('recover') || low.includes('resume')) {
+  if (low.includes('retry') || low.includes('recover') || low.includes('resume') || low.includes('replan')) {
     return 'border-amber-200 bg-amber-50 text-amber-800'
   }
   if (low.includes('complet') || low.includes('succeed') || low.includes('approv')) {
@@ -33,6 +36,8 @@ function eventTone(eventType: string): string {
 export const AgentTimelineAndReplay: React.FC<AgentTimelineAndReplayProps> = ({
   events,
   onActiveEventChange,
+  onInteractReplay,
+  compact = false,
 }) => {
   const ordered = useMemo(
     () => [...events].sort((a, b) => a.seq_id - b.seq_id),
@@ -56,6 +61,13 @@ export const AgentTimelineAndReplay: React.FC<AgentTimelineAndReplayProps> = ({
   const safeCursor = filtered.length > 0 ? Math.min(cursor, filtered.length - 1) : 0
   const activeEvent = filtered[safeCursor] ?? null
 
+  const firstTs = ordered.length > 0 ? Date.parse(ordered[0].occurred_at) : 0
+  const activeTs = activeEvent ? Date.parse(activeEvent.occurred_at) : 0
+  const elapsedLabel =
+    Number.isFinite(firstTs) && Number.isFinite(activeTs)
+      ? formatElapsedMs(activeTs - firstTs)
+      : '+0.0s'
+
   useEffect(() => {
     onActiveEventChange?.(activeEvent)
   }, [activeEvent, onActiveEventChange])
@@ -76,24 +88,24 @@ export const AgentTimelineAndReplay: React.FC<AgentTimelineAndReplayProps> = ({
 
   if (ordered.length === 0) {
     return (
-      <div className="rounded-lg border border-[var(--ls-border)] bg-white p-6 text-sm text-[var(--ls-muted)]">
-        No execution events recorded yet. Timeline and replay populate automatically once agent runs
-        persist events.
+      <div className="rounded-xl border border-[var(--ls-border)] bg-white px-4 py-3 text-xs text-[var(--ls-muted)]">
+        No execution events recorded yet for this selection. Timeline and replay populate
+        automatically once persisted events exist.
       </div>
     )
   }
 
   return (
-    <div className="space-y-4">
-      <div className="space-y-3 rounded-lg border border-[var(--ls-border)] bg-white px-4 py-3">
+    <div className="space-y-3">
+      <div className="space-y-2.5 rounded-xl border border-[var(--ls-border)] bg-white px-4 py-3">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
             <h3 className="text-sm font-semibold text-[var(--ls-ink)]">
               Read-Only Execution Replay
             </h3>
             <p className="text-xs text-[var(--ls-muted)] tabular-nums">
-              Event {filtered.length === 0 ? 0 : safeCursor + 1} of {filtered.length} · Stepping
-              replays recorded state only (no tool re-execution).
+              Event {filtered.length === 0 ? 0 : safeCursor + 1} of {filtered.length} ·{' '}
+              {elapsedLabel} elapsed · Recorded state only (no tool re-execution)
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
@@ -104,6 +116,7 @@ export const AgentTimelineAndReplay: React.FC<AgentTimelineAndReplayProps> = ({
                 setPlaying(false)
                 setActorFilter(e.target.value)
                 setCursor(0)
+                onInteractReplay?.()
               }}
               className="rounded-md border border-[var(--ls-border-strong)] bg-white px-2 py-1.5 text-xs text-[var(--ls-ink)]"
             >
@@ -130,6 +143,7 @@ export const AgentTimelineAndReplay: React.FC<AgentTimelineAndReplayProps> = ({
               onClick={() => {
                 if (!playing && safeCursor >= filtered.length - 1) setCursor(0)
                 setPlaying((p) => !p)
+                onInteractReplay?.()
               }}
               className="rounded-md border border-[var(--ls-brand)] bg-[var(--ls-brand)] px-3 py-1.5 text-xs font-medium text-white disabled:opacity-40"
             >
@@ -141,6 +155,7 @@ export const AgentTimelineAndReplay: React.FC<AgentTimelineAndReplayProps> = ({
               onClick={() => {
                 setPlaying(false)
                 setCursor((c) => Math.max(0, c - 1))
+                onInteractReplay?.()
               }}
               className="rounded-md border border-[var(--ls-border-strong)] bg-white px-3 py-1.5 text-xs font-medium text-[var(--ls-ink)] disabled:opacity-40"
             >
@@ -152,6 +167,7 @@ export const AgentTimelineAndReplay: React.FC<AgentTimelineAndReplayProps> = ({
               onClick={() => {
                 setPlaying(false)
                 setCursor((c) => Math.min(filtered.length - 1, c + 1))
+                onInteractReplay?.()
               }}
               className="rounded-md border border-[var(--ls-border-strong)] bg-white px-3 py-1.5 text-xs font-medium text-[var(--ls-ink)] disabled:opacity-40"
             >
@@ -169,61 +185,82 @@ export const AgentTimelineAndReplay: React.FC<AgentTimelineAndReplayProps> = ({
             onChange={(e) => {
               setPlaying(false)
               setCursor(Number(e.target.value))
+              onInteractReplay?.()
             }}
             className="w-full accent-[var(--ls-brand)]"
           />
         ) : null}
-      </div>
-
-      {activeEvent ? (
-        <div className="rounded-lg border border-[var(--ls-border)] bg-white p-4 space-y-2">
-          <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+        {activeEvent ? (
+          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--ls-border)] pt-2 text-xs">
             <div className="flex items-center gap-2">
               <span className="font-mono font-semibold text-[var(--ls-ink)]">
                 {activeEvent.event_type}
               </span>
               <span
-                className={`rounded border px-2 py-0.5 text-[10px] font-medium ${eventTone(activeEvent.event_type)}`}
+                className={`rounded border px-2 py-0.5 text-[11px] font-medium ${eventTone(activeEvent.event_type)}`}
               >
                 {activeEvent.actor_kind}
               </span>
             </div>
             <span className="text-[var(--ls-muted)] tabular-nums">
-              {new Date(activeEvent.occurred_at).toLocaleString()}
+              #{activeEvent.seq_id} · {new Date(activeEvent.occurred_at).toLocaleString()}
             </span>
           </div>
-          <details className="rounded border border-[var(--ls-border)] bg-[var(--ls-canvas)] p-2.5 text-[11px]">
-            <summary className="cursor-pointer font-medium text-[var(--ls-muted)]">
-              Safe recorded metadata
-            </summary>
-            <pre className="mt-2 overflow-x-auto text-[11px] text-[var(--ls-ink)]">
-              {JSON.stringify(activeEvent.safe_payload ?? {}, null, 2)}
-            </pre>
-          </details>
-        </div>
-      ) : null}
+        ) : null}
+      </div>
 
-      <ol className="divide-y divide-[var(--ls-border)] rounded-lg border border-[var(--ls-border)] bg-white">
-        {filtered.map((ev, idx) => (
-          <li key={ev.seq_id}>
-            <button
-              type="button"
-              onClick={() => {
-                setPlaying(false)
-                setCursor(idx)
-              }}
-              className={`flex w-full flex-wrap items-center justify-between gap-2 px-4 py-2.5 text-left text-xs transition-colors hover:bg-[var(--ls-hover)] ${
-                idx === safeCursor ? 'bg-[var(--ls-brand-50)]' : ''
-              }`}
-            >
-              <span className="font-mono font-medium text-[var(--ls-ink)]">{ev.event_type}</span>
-              <span className="text-[var(--ls-muted)] tabular-nums">
-                #{ev.seq_id} · {ev.actor_kind} · {new Date(ev.occurred_at).toLocaleTimeString()}
-              </span>
-            </button>
-          </li>
-        ))}
-      </ol>
+      {!compact ? (
+        <ol className="divide-y divide-[var(--ls-border)] rounded-xl border border-[var(--ls-border)] bg-white max-h-60 overflow-y-auto">
+          {filtered.map((ev, idx) => (
+            <li key={ev.seq_id}>
+              <button
+                type="button"
+                onClick={() => {
+                  setPlaying(false)
+                  setCursor(idx)
+                  onInteractReplay?.()
+                }}
+                className={`flex w-full flex-wrap items-center justify-between gap-2 px-4 py-2 text-left text-xs transition-colors hover:bg-[var(--ls-hover)] ${
+                  idx === safeCursor ? 'bg-[var(--ls-brand-50)]' : ''
+                }`}
+              >
+                <span className="font-mono font-medium text-[var(--ls-ink)]">{ev.event_type}</span>
+                <span className="text-[var(--ls-muted)] tabular-nums">
+                  #{ev.seq_id} · {ev.actor_kind} · {new Date(ev.occurred_at).toLocaleTimeString()}
+                </span>
+              </button>
+            </li>
+          ))}
+        </ol>
+      ) : (
+        <details className="rounded-xl border border-[var(--ls-border)] bg-white">
+          <summary className="cursor-pointer px-4 py-2 text-xs font-medium text-[var(--ls-muted)]">
+            Event log ({filtered.length})
+          </summary>
+          <ol className="divide-y divide-[var(--ls-border)] border-t border-[var(--ls-border)] max-h-56 overflow-y-auto">
+            {filtered.map((ev, idx) => (
+              <li key={ev.seq_id}>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPlaying(false)
+                    setCursor(idx)
+                    onInteractReplay?.()
+                  }}
+                  className={`flex w-full flex-wrap items-center justify-between gap-2 px-4 py-2 text-left text-xs transition-colors hover:bg-[var(--ls-hover)] ${
+                    idx === safeCursor ? 'bg-[var(--ls-brand-50)]' : ''
+                  }`}
+                >
+                  <span className="font-mono font-medium text-[var(--ls-ink)]">{ev.event_type}</span>
+                  <span className="text-[var(--ls-muted)] tabular-nums">
+                    #{ev.seq_id} · {ev.actor_kind} · {new Date(ev.occurred_at).toLocaleTimeString()}
+                  </span>
+                </button>
+              </li>
+            ))}
+          </ol>
+        </details>
+      )}
     </div>
   )
 }
