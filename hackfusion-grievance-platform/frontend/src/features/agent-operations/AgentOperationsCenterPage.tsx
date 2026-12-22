@@ -17,6 +17,8 @@ import {
   fetchSanitizedTraces,
 } from './api'
 import { AgentTimelineAndReplay } from './components/AgentTimelineAndReplay'
+import { DemoTracePublishPanel } from './components/DemoTracePublishPanel'
+import { DepartmentReadinessPanel } from './components/DepartmentReadinessPanel'
 import { DistrictIntelligencePanel } from './components/DistrictIntelligencePanel'
 import { MultiAgentGraphView } from './components/MultiAgentGraphView'
 import { SafePlaygroundPanel } from './components/SafePlaygroundPanel'
@@ -32,6 +34,7 @@ type OpsTab =
   | 'inbox'
   | 'timeline'
   | 'analytics'
+  | 'readiness'
   | 'intelligence'
   | 'playground'
   | 'sanitized'
@@ -41,6 +44,7 @@ const TABS: Array<{ id: OpsTab; label: string }> = [
   { id: 'inbox', label: 'Intervention Inbox' },
   { id: 'timeline', label: 'Timeline & Replay' },
   { id: 'analytics', label: 'Analytics' },
+  { id: 'readiness', label: 'Readiness' },
   { id: 'intelligence', label: 'District Intelligence' },
   { id: 'playground', label: 'Sandbox Playground' },
   { id: 'sanitized', label: 'Sanitized Trace' },
@@ -60,6 +64,7 @@ const AgentOperationsCenterContent: React.FC = () => {
   const [actionMessage, setActionMessage] = useState<string | null>(null)
   const [rejectingId, setRejectingId] = useState<string | null>(null)
   const [rejectReason, setRejectReason] = useState<string>('')
+  const [selectedGrievanceRef, setSelectedGrievanceRef] = useState<string>('all')
 
   const refreshAll = useCallback(async (signal?: AbortSignal) => {
     try {
@@ -197,13 +202,35 @@ const AgentOperationsCenterContent: React.FC = () => {
               </button>
             ))}
           </div>
-          <button
-            type="button"
-            onClick={() => void refreshAll()}
-            className="mb-1.5 rounded-md border border-[var(--ls-border-strong)] bg-white px-3 py-1.5 text-xs font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-hover)]"
-          >
-            Refresh
-          </button>
+          <div className="mb-1.5 flex items-center gap-2">
+            <select
+              aria-label="Filter by investigation"
+              value={selectedGrievanceRef}
+              onChange={(e) => setSelectedGrievanceRef(e.target.value)}
+              className="rounded-md border border-[var(--ls-border-strong)] bg-white px-2.5 py-1.5 text-xs text-[var(--ls-ink)]"
+            >
+              <option value="all">All investigations</option>
+              {Array.from(
+                new Set(
+                  [
+                    ...(overview?.assignments ?? []).map((a) => a.tracking_ref),
+                    ...(overview?.work_items ?? []).map((w) => w.tracking_ref),
+                  ].filter((v): v is string => Boolean(v)),
+                ),
+              ).map((ref) => (
+                <option key={ref} value={ref}>
+                  {ref}
+                </option>
+              ))}
+            </select>
+            <button
+              type="button"
+              onClick={() => void refreshAll()}
+              className="rounded-md border border-[var(--ls-border-strong)] bg-white px-3 py-1.5 text-xs font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-hover)]"
+            >
+              Refresh
+            </button>
+          </div>
         </div>
 
         {loading ? (
@@ -217,8 +244,20 @@ const AgentOperationsCenterContent: React.FC = () => {
 
         {!loading && activeTab === 'graph' ? (
           <MultiAgentGraphView
-            assignments={overview?.assignments ?? []}
-            workItems={overview?.work_items ?? []}
+            assignments={
+              selectedGrievanceRef === 'all'
+                ? overview?.assignments ?? []
+                : (overview?.assignments ?? []).filter(
+                    (a) => a.tracking_ref === selectedGrievanceRef,
+                  )
+            }
+            workItems={
+              selectedGrievanceRef === 'all'
+                ? overview?.work_items ?? []
+                : (overview?.work_items ?? []).filter(
+                    (w) => w.tracking_ref === selectedGrievanceRef,
+                  )
+            }
             onOpenGrievance={openGrievance}
           />
         ) : null}
@@ -419,10 +458,11 @@ const AgentOperationsCenterContent: React.FC = () => {
         ) : null}
 
         {!loading && activeTab === 'sanitized' ? (
-          <section className="space-y-3">
+          <section className="space-y-4">
+            <DemoTracePublishPanel workItems={overview?.work_items ?? []} />
             <div className="rounded-lg border border-[var(--ls-border)] bg-white px-4 py-3 text-xs text-[var(--ls-muted)]">
               Staff-authenticated preview of strict allowlist demonstration trace projection.
-              External public publication is disabled. Restricted events omitted:{' '}
+              Restricted events omitted:{' '}
               <span className="font-semibold text-[var(--ls-ink)] tabular-nums">
                 {sanitized?.omitted_restricted_count ?? 0}
               </span>
@@ -455,6 +495,8 @@ const AgentOperationsCenterContent: React.FC = () => {
             )}
           </section>
         ) : null}
+
+        {!loading && activeTab === 'readiness' ? <DepartmentReadinessPanel /> : null}
 
         {!loading && activeTab === 'intelligence' ? (
           <DistrictIntelligencePanel intelligence={intelligence} />
