@@ -1226,6 +1226,7 @@ class DispatchContinuationRequest(BaseModel):
     consequential_tool_ids: list[str] = Field(default_factory=list)
     provider_available: bool = True
     work_item_id: UUID | None = None
+    preview: bool = False
 
 
 @agent_ops_router.post("/officer/ai/continuations/dispatch")
@@ -1234,7 +1235,9 @@ def dispatch_investigation_continuation(
     actor: AuthenticatedCitizen = Depends(get_current_citizen),
     supervisor_svc: SupervisorCoordinationService = Depends(get_supervisor_coordination_service),
 ) -> dict[str, Any]:
-    """Receive an authorized continuation event, deduplicate, and optionally resume execution."""
+    """Receive an authorized continuation event with retry-safe lifecycle tracking."""
+    from fastapi import HTTPException
+
     from app.features.department_ai.work_execution_service import build_work_execution_service
 
     supervisor_svc.get_overview(actor)
@@ -1249,20 +1252,55 @@ def dispatch_investigation_continuation(
         consequential_tool_ids=tuple(payload.consequential_tool_ids),
         provider_available=payload.provider_available,
     )
-    decision, is_new = _CONTINUATION_SERVICE.handle_event(event)
-    dispatched_status: str | None = None
-    if is_new and decision.should_continue and payload.work_item_id is not None:
-        executor = build_work_execution_service()
-        rec = executor.execute_work_item(
-            actor,
-            payload.work_item_id,
-            idempotency_key=f"cont:{payload.event_id}",
-            resume_from_checkpoint=True,
+    try:
+        decision, should_exec, lifecycle_status = _CONTINUATION_SERVICE.begin_event(
+            event, preview=payload.preview
         )
-        dispatched_status = rec.work_item.status
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    if not payload.preview and not should_exec and lifecycle_status == "processing":
+        raise HTTPException(
+            status_code=409,
+            detail=f"Continuation event '{payload.event_id}' is already processing.",
+        )
+
+    dispatched_status: str | None = None
+    if should_exec and not payload.preview:
+        if payload.work_item_id is not None:
+            try:
+                executor = build_work_execution_service()
+                rec = executor.execute_work_item(
+                    actor,
+                    payload.work_item_id,
+                    idempotency_key=f"cont:{payload.event_id}",
+                    resume_from_checkpoint=True,
+                )
+                dispatched_status = rec.work_item.status
+                if dispatched_status == "FAILED":
+                    lifecycle_status = _CONTINUATION_SERVICE.mark_failed(
+                        payload.event_id,
+                        rec.error_detail or "Work item execution failed.",
+                        retryable=True,
+                    )
+                else:
+                    lifecycle_status = _CONTINUATION_SERVICE.mark_completed(payload.event_id)
+            except Exception as exc:
+                lifecycle_status = _CONTINUATION_SERVICE.mark_failed(
+                    payload.event_id, str(exc), retryable=True
+                )
+                raise HTTPException(
+                    status_code=500,
+                    detail="Continuation execution failed; event marked retryable.",
+                ) from exc
+        else:
+            lifecycle_status = _CONTINUATION_SERVICE.mark_completed(payload.event_id)
+
     return {
         "event_id": payload.event_id,
-        "is_new": is_new,
+        "preview": payload.preview,
+        "is_new": should_exec,
+        "lifecycle_status": lifecycle_status,
         "should_continue": decision.should_continue,
         "next_revision": decision.next_revision,
         "wait_state": decision.wait_state,
