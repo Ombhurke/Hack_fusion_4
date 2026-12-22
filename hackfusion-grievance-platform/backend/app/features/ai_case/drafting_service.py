@@ -83,6 +83,8 @@ class DraftSubmitResponse(BaseModel):
     grievance_reference: str
     status: Literal["SUBMITTED"] = "SUBMITTED"
     explicit_user_confirmed: Literal[True] = True
+    replayed: bool = False
+    classification_job_key: str | None = None
 
 
 _DRAFT_STORE_LOCK = threading.Lock()
@@ -719,10 +721,16 @@ def submit_draft_with_explicit_confirmation(
         )
         if replay is not None:
             existing_gid, existing_ref = replay
+            with _DRAFT_STORE_LOCK:
+                current = _DRAFT_STORE.get(draft_id)
+                if current is not None:
+                    _DRAFT_STORE[draft_id] = current.model_copy(update={"is_submitted": True})
             return DraftSubmitResponse(
                 draft_id=draft_id,
                 grievance_id=existing_gid,
                 grievance_reference=existing_ref,
+                replayed=True,
+                classification_job_key=f"classify:{existing_gid}:v1",
             )
         profile = conn.execute(
             """
@@ -841,4 +849,8 @@ def submit_draft_with_explicit_confirmation(
         draft_id=draft_id,
         grievance_id=created.grievance_id,
         grievance_reference=created.tracking_ref,
+        replayed=False,
+        classification_job_key=(
+            created.classification_job_key or f"classify:{created.grievance_id}:v1"
+        ),
     )

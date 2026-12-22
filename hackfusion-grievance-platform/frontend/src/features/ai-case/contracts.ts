@@ -127,11 +127,14 @@ export interface RelatedIncidentSuggestion {
   similarity_score: number
   matched_signals: string[]
   explanation: string
+  uncertainty_notes?: string[]
+  score_meaning?: string
 }
 
 export interface RelatedIncidentDetectionResult {
   source_grievance_id: string
   suggestions: RelatedIncidentSuggestion[]
+  limitations?: string[]
   preserve_individual_references: true
   auto_merged: false
 }

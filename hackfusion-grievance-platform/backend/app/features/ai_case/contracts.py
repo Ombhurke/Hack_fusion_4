@@ -249,6 +249,14 @@ class RelatedIncidentSuggestion(BaseModel):
     similarity_score: float = Field(..., ge=0.0, le=1.0)
     matched_signals: list[str] = Field(default_factory=list)
     explanation: str = Field(..., min_length=1, max_length=600)
+    uncertainty_notes: list[str] = Field(default_factory=list)
+    score_meaning: str = Field(
+        default=(
+            "Weighted advisory similarity across text, category, location, and time; "
+            "individual citizen IDs, references, and SLAs remain separate."
+        ),
+        max_length=400,
+    )
 
 
 class RelatedIncidentDetectionResult(BaseModel):
@@ -256,6 +264,7 @@ class RelatedIncidentDetectionResult(BaseModel):
 
     source_grievance_id: str = Field(..., min_length=1, max_length=128)
     suggestions: list[RelatedIncidentSuggestion] = Field(default_factory=list)
+    limitations: list[str] = Field(default_factory=list)
     preserve_individual_references: Literal[True] = True
     auto_merged: Literal[False] = False
 

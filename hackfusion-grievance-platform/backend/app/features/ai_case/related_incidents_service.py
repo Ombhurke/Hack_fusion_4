@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+import unicodedata
 import uuid
 from datetime import datetime
 from typing import Any
@@ -58,8 +59,15 @@ class RelatedIncidentsDetectRequest(BaseModel):
 
 
 def _tokenize(text: str) -> set[str]:
-    cleaned = "".join(ch.lower() if ch.isalnum() else " " for ch in text)
-    return {tok for tok in cleaned.split() if len(tok) > 2}
+    """Tokenize EN/HI/MR text while preserving Devanagari combining marks."""
+    buf: list[str] = []
+    for ch in text:
+        cat = unicodedata.category(ch)
+        if ch.isalnum() or cat.startswith("M"):
+            buf.append(ch.lower())
+        else:
+            buf.append(" ")
+    return {tok for tok in "".join(buf).split() if len(tok) > 2}
 
 
 def _haversine_meters(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
@@ -83,10 +91,19 @@ def _score_candidate(
     union = src_tokens | cand_tokens
     text_sim = (len(src_tokens & cand_tokens) / len(union)) if union else 0.0
 
+    # Prevent false-positive grouping of unrelated complaints in the same ward/category.
+    if text_sim < 0.15:
+        return None
+
     signals: list[str] = []
+    uncertainty: list[str] = [
+        "Scored using lexical EN/HI/MR token overlap without live vector embeddings."
+    ]
     score = text_sim * 0.50
     if text_sim >= 0.25:
         signals.append("semantic_text_overlap")
+    else:
+        uncertainty.append("Moderate lexical overlap only; manual description comparison needed.")
 
     same_category = bool(
         req.category_id and cand.category_id and req.category_id == cand.category_id
@@ -94,6 +111,8 @@ def _score_candidate(
     if same_category:
         score += 0.20
         signals.append("category_match")
+    elif not req.category_id or not cand.category_id:
+        uncertainty.append("Category ID missing on one or both records.")
 
     same_locality = bool(
         req.broad_locality
@@ -117,16 +136,36 @@ def _score_candidate(
             geo_close = True
             score += 0.20
             signals.append("geo_proximity_250m")
+        elif dist_m <= 1000.0:
+            geo_close = True
+            score += 0.10
+            signals.append("geo_proximity_1km")
         elif dist_m > 1500.0:
             geo_far = True
+            signals.append("geo_distant_gt_1500m")
+    else:
+        uncertainty.append("GPS coordinates missing on one or both records; distance unverified.")
 
     same_day = False
     if req.created_at and cand.created_at:
         diff_hours = abs((req.created_at - cand.created_at).total_seconds()) / 3600.0
-        if diff_hours <= 48.0:
+        if diff_hours <= 24.0:
+            same_day = True
+            score += 0.08
+            signals.append("temporal_proximity_24h")
+        elif diff_hours <= 48.0:
             same_day = True
             score += 0.05
             signals.append("temporal_proximity_48h")
+        elif diff_hours > 168.0:
+            uncertainty.append(
+                f"Submitted {int(diff_hours // 24)} days apart; verify whether the root "
+                "cause persists."
+            )
+    else:
+        uncertainty.append(
+            "Creation timestamp missing on one or both records; time window unverified."
+        )
 
     clamped = min(round(score, 2), 0.99)
     if clamped < 0.35:
@@ -159,6 +198,12 @@ def _score_candidate(
         similarity_score=clamped,
         matched_signals=signals,
         explanation=explanation,
+        uncertainty_notes=uncertainty,
+        score_meaning=(
+            "Composite score (0.00-0.99) weighting text overlap (50%), category (20%), "
+            "location (up to 20% geo / 15% locality), and time proximity (up to 8%). "
+            "Advisory only; individual IDs and SLAs stay separate."
+        ),
     )
 
 
@@ -175,9 +220,15 @@ def _handle_detect_related_incidents(
             suggestions.append(scored)
 
     suggestions.sort(key=lambda item: item.similarity_score, reverse=True)
+    limitations = [
+        "Text matching uses lexical EN/HI/MR token overlap; semantic synonyms require embeddings.",
+        "Geo/time signals only boost rank when coordinates and timestamps are supplied.",
+        "All individual citizen grievance IDs and SLAs remain independent (never auto-merged).",
+    ]
     return RelatedIncidentDetectionResult(
         source_grievance_id=req.source_grievance_id,
         suggestions=suggestions,
+        limitations=limitations,
         preserve_individual_references=True,
         auto_merged=False,
     )
