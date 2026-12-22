@@ -18,6 +18,7 @@ export const ConversationalDraftStudio: React.FC = () => {
   const [isLoading, setIsLoading] = useState(false)
   const [submittedRef, setSubmittedRef] = useState<string | null>(null)
   const [errorMsg, setErrorMsg] = useState<string | null>(null)
+  const [lastFailedAction, setLastFailedAction] = useState<'prepare' | 'submit' | null>(null)
 
   const messageInputId = useId()
   const titleInputId = useId()
@@ -40,11 +41,11 @@ export const ConversationalDraftStudio: React.FC = () => {
     }
   }, [])
 
-  const handlePrepare = async (e: React.FormEvent) => {
-    e.preventDefault()
+  const runPrepare = async () => {
     if (!message.trim()) return
     setIsLoading(true)
     setErrorMsg(null)
+    setLastFailedAction(null)
     try {
       const prepared = await prepareCaseDraft({
         language_code: nativeLanguage,
@@ -70,9 +71,15 @@ export const ConversationalDraftStudio: React.FC = () => {
       }
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : String(err))
+      setLastFailedAction('prepare')
     } finally {
       setIsLoading(false)
     }
+  }
+
+  const handlePrepare = async (e: React.FormEvent) => {
+    e.preventDefault()
+    await runPrepare()
   }
 
   const handleSaveTitleEdit = async () => {
@@ -93,6 +100,7 @@ export const ConversationalDraftStudio: React.FC = () => {
     if (!draft) return
     setIsLoading(true)
     setErrorMsg(null)
+    setLastFailedAction(null)
     try {
       const chosenCategory = categories.find(
         (c) => c.category_id === (selectedCategoryId || draft.suggested_category_id),
@@ -107,6 +115,7 @@ export const ConversationalDraftStudio: React.FC = () => {
       setDraft({ ...draft, is_submitted: true })
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : String(err))
+      setLastFailedAction('submit')
     } finally {
       setIsLoading(false)
     }
@@ -120,8 +129,23 @@ export const ConversationalDraftStudio: React.FC = () => {
       </div>
 
       {errorMsg && (
-        <div role="alert" className="rounded-lg border border-red-200 bg-red-50 p-3 text-xs text-red-800">
-          {errorMsg}
+        <div
+          role="alert"
+          className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-red-200 bg-red-50 p-3 text-xs text-red-800"
+        >
+          <span>{errorMsg}</span>
+          {lastFailedAction && (
+            <button
+              type="button"
+              disabled={isLoading}
+              onClick={() =>
+                void (lastFailedAction === 'submit' ? handleExplicitSubmit() : runPrepare())
+              }
+              className="rounded border border-red-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-red-800 hover:bg-red-100 disabled:opacity-50"
+            >
+              Retry
+            </button>
+          )}
         </div>
       )}
 
