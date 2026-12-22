@@ -90,6 +90,14 @@ export const EvidenceAnalysisCard: React.FC<EvidenceAnalysisCardProps> = ({
         </ul>
       )}
 
+      {analysis.uncertainty_notes.length > 0 && (
+        <ul className="list-disc space-y-0.5 pl-4 text-[11px] text-slate-600">
+          {analysis.uncertainty_notes.map((note) => (
+            <li key={note}>{note}</li>
+          ))}
+        </ul>
+      )}
+
       <p className="rounded-md bg-slate-50 px-2.5 py-1.5 text-[11px] text-slate-500">
         {t('aiCase.advisoryDisclaimer')}
       </p>

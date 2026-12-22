@@ -325,6 +325,10 @@ class ResolutionVerificationResult(BaseModel):
     citizen_explanation: str = Field(..., min_length=1, max_length=1500)
     recommends_reopen_or_dispute: bool = False
     confidence: float = Field(..., ge=0.0, le=1.0)
+    evidence_comparison_status: Literal["matched", "missing", "irrelevant", "inconclusive"] = (
+        "matched"
+    )
+    check_mode: str = Field(default="metadata_and_text_only", max_length=80)
     official_status_changed: Literal[False] = False
 
 

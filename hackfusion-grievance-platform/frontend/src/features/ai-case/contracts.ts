@@ -159,6 +159,8 @@ export interface ResolutionVerificationResult {
   citizen_explanation: string
   recommends_reopen_or_dispute: boolean
   confidence: number
+  evidence_comparison_status?: 'matched' | 'missing' | 'irrelevant' | 'inconclusive'
+  check_mode?: string
   official_status_changed: false
 }
 
