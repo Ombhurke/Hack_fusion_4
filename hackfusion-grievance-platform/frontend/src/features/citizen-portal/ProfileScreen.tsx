@@ -359,7 +359,7 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
                           setNewPassword(e.target.value)
                           if (invalidField === 'password') setInvalidField(null)
                         }}
-                        placeholder="Create a password (min 6 characters)"
+                        placeholder={t('profile.newPasswordPlaceholder')}
                         className="w-full rounded-md border border-[var(--ls-border-strong)]/40 bg-white px-3 py-2 pr-14 text-sm text-[var(--ls-ink)] focus:border-[var(--ls-brand-800)] focus:outline-none"
                       />
                       <button
@@ -400,7 +400,7 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
                         setConfirmPassword(e.target.value)
                         if (invalidField === 'confirm_password') setInvalidField(null)
                       }}
-                      placeholder="Repeat your password"
+                      placeholder={t('profile.confirmPasswordPlaceholder')}
                       className="mt-1.5 w-full rounded-md border border-[var(--ls-border-strong)]/40 bg-white px-3 py-2 text-sm text-[var(--ls-ink)] focus:border-[var(--ls-brand-800)] focus:outline-none"
                     />
                   </div>

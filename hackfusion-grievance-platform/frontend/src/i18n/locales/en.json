@@ -131,6 +131,8 @@
     "contactPhoneLabel": "Contact phone number",
     "contactPhonePlaceholder": "e.g. 9876543210 or +919876543210",
     "contactPhoneHint": "Profile contact only — not used for sign-in and not marked as verified.",
+    "newPasswordPlaceholder": "Create a password (min 6 characters)",
+    "confirmPasswordPlaceholder": "Repeat your password",
     "homeTalukaLabel": "Home taluka",
     "homeTalukaNoneOption": "Not specified (optional)",
     "homeLocalityLabel": "Home locality / area",

@@ -131,6 +131,8 @@
     "contactPhoneLabel": "संपर्क फोन क्रमांक",
     "contactPhonePlaceholder": "उदा. 9876543210 किंवा +919876543210",
     "contactPhoneHint": "फक्त प्रोफाइल संपर्कासाठी — लॉगिनसाठी वापरला जात नाही आणि सत्यापित म्हणून चिन्हांकित नाही.",
+    "newPasswordPlaceholder": "पासवर्ड तयार करा (किमान 6 अक्षरे)",
+    "confirmPasswordPlaceholder": "तुमचा पासवर्ड पुन्हा प्रविष्ट करा",
     "homeTalukaLabel": "निवास तालुका",
     "homeTalukaNoneOption": "नमूद नाही (ऐच्छिक)",
     "homeLocalityLabel": "निवास परिसर / भाग",
