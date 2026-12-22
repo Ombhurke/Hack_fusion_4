@@ -113,7 +113,11 @@ export const MultiAgentGraphView: React.FC<MultiAgentGraphViewProps> = ({
                               child.target_department_code ||
                               'Department AI Employee'}
                           </span>
-                          <span className="rounded border border-current/25 px-2 py-0.5 text-[11px] font-medium tabular-nums">
+                          <span
+                            className={`rounded border border-current/25 px-2 py-0.5 text-[11px] font-medium tabular-nums ${
+                              child.status === 'running' ? 'motion-safe:animate-pulse' : ''
+                            }`}
+                          >
                             {child.status}
                           </span>
                         </div>
@@ -169,8 +173,13 @@ export const MultiAgentGraphView: React.FC<MultiAgentGraphViewProps> = ({
             </div>
             {selected.result_summary ? (
               <div className="space-y-1 border-t border-[var(--ls-border)] pt-2">
-                <p className="font-medium text-[var(--ls-muted)]">Recorded Summary</p>
+                <p className="font-medium text-[var(--ls-muted)]">
+                  Explainable Decision Summary
+                </p>
                 <p className="text-[var(--ls-ink)] leading-relaxed">{selected.result_summary}</p>
+                <p className="text-[10px] text-[var(--ls-muted)]">
+                  Recorded summary only — hidden chain-of-thought is never exposed.
+                </p>
               </div>
             ) : null}
             {linkedWorkItem && linkedWorkItem.tool_receipts.length > 0 ? (
