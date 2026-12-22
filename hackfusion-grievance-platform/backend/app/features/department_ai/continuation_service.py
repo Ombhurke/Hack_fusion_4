@@ -180,3 +180,42 @@ class InvestigationContinuationService:
     def processed_count(self) -> int:
         with self._lock:
             return sum(1 for r in self._records.values() if r.status == "completed")
+
+
+_SHARED_CONTINUATION_SERVICE = InvestigationContinuationService()
+
+
+def get_continuation_service() -> InvestigationContinuationService:
+    """Return the shared in-process continuation lifecycle ledger (no internal HTTP needed)."""
+    return _SHARED_CONTINUATION_SERVICE
+
+
+def record_domain_continuation(
+    *,
+    event_id: str,
+    grievance_id: str,
+    trigger: ReassessmentTrigger,
+    previous_version: int,
+    current_version: int,
+    previous_revision: int = 1,
+    completed_tool_ids: tuple[str, ...] = (),
+    consequential_tool_ids: tuple[str, ...] = (),
+    provider_available: bool = True,
+) -> tuple[ContinuationDecision, bool, ContinuationLifecycleStatus]:
+    """Trusted backend producer helper used by approval, dispute & intake services."""
+    svc = get_continuation_service()
+    ev = ContinuationEvent(
+        event_id=event_id,
+        grievance_id=grievance_id,
+        trigger=trigger,
+        previous_version=max(1, previous_version),
+        current_version=max(max(1, previous_version), current_version),
+        previous_revision=max(1, previous_revision),
+        completed_tool_ids=completed_tool_ids,
+        consequential_tool_ids=consequential_tool_ids,
+        provider_available=provider_available,
+    )
+    decision, should_exec, status = svc.begin_event(ev, preview=False)
+    if should_exec:
+        status = svc.mark_completed(event_id)
+    return decision, should_exec, status

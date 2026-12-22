@@ -67,6 +67,30 @@ class AiApprovalService:
             if approval.work_item_id is not None:
                 work_item = self._repo.get_work_item_detail(actor.user_id, approval.work_item_id)
         events = self._repo.list_execution_events(actor.user_id, grievance_id=approval.grievance_id)
+        try:
+            from app.features.department_ai.continuation_service import record_domain_continuation
+
+            if approval.status in {"APPROVED", "EXECUTED"}:
+                record_domain_continuation(
+                    event_id=f"approval:{approval.id}:accepted",
+                    grievance_id=str(approval.grievance_id),
+                    trigger="approval_accepted",
+                    previous_version=max(1, approval.expected_case_version or 1),
+                    current_version=max(
+                        1, (approval.expected_case_version or 1) + (1 if executed else 0)
+                    ),
+                )
+            elif approval.status == "REJECTED":
+                record_domain_continuation(
+                    event_id=f"approval:{approval.id}:rejected",
+                    grievance_id=str(approval.grievance_id),
+                    trigger="approval_rejected",
+                    previous_version=max(1, approval.expected_case_version or 1),
+                    current_version=max(1, approval.expected_case_version or 1),
+                )
+        except Exception:
+            # Never break committed approval response if optional continuation recording fails.
+            pass
         return ApprovalDecisionResponse(
             approval=approval,
             execution_performed=executed,

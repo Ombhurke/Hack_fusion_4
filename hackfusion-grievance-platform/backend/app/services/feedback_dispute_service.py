@@ -544,5 +544,20 @@ def submit_resolution_dispute(
             ).fetchone()
             if updated is not None:
                 dispute_item = _dispute_item_from_row(updated, tracking_ref)
+                try:
+                    from app.features.department_ai.continuation_service import (
+                        record_domain_continuation,
+                    )
+
+                    record_domain_continuation(
+                        event_id=f"dispute:{dispute_item.id}:reopened",
+                        grievance_id=str(grievance_id),
+                        trigger="grievance_version_change",
+                        previous_version=1,
+                        current_version=2,
+                    )
+                except Exception:
+                    # Never roll back committed dispute reopen if continuation signal fails.
+                    pass
 
     return dispute_item

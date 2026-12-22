@@ -113,7 +113,7 @@ def test_u01_u03_resolution_verification_confidence_and_cross_script_parity() ->
     )
     assert cross_script.confidence <= 0.35
     assert any("cross-language" in item.lower() for item in cross_script.unresolved_points)
-    assert "not visual ai media inspection" in cross_script.citizen_explanation.lower()
+    assert "not official visual ai verification" in cross_script.citizen_explanation.lower()
 
     matched = _handle_verify_resolution(
         ResolutionVerifyRequest(
@@ -482,9 +482,12 @@ def test_u10_manual_intake_fails_closed_on_missing_idempotency_table_and_draft_r
                 locality = (
                     draft.location.broad_locality or draft.location.address_text or "Nanded"
                 ).strip()[:200] or "Nanded"
-                digest = hashlib.sha256(
-                    f"{draft.draft_id}:{draft.title}:{draft.description}:{locality}".encode()
-                ).hexdigest()
+                taluka = draft.location.broad_taluka or ""
+                digest_base = (
+                    f"{draft.draft_id}:{draft.suggested_category_id}:{draft.title}:"
+                    f"{draft.description}:{taluka}:{locality}:None"
+                )
+                digest = hashlib.sha256(digest_base.encode()).hexdigest()
                 return _FakeResult((digest, existing_gid, "LS-2026-REPLAY"))
             if "INSERT INTO app.grievances" in sql:
                 raise AssertionError("Must not insert duplicate grievance on matching draft replay")

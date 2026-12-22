@@ -1198,10 +1198,10 @@ def revoke_approved_agent_memory(
 # ---------------------------------------------------------------------------
 from app.features.department_ai.continuation_service import (  # noqa: E402
     ContinuationEvent,
-    InvestigationContinuationService,
+    get_continuation_service,
 )
 
-_CONTINUATION_SERVICE = InvestigationContinuationService()
+_CONTINUATION_SERVICE = get_continuation_service()
 
 
 class DispatchContinuationRequest(BaseModel):
@@ -1240,7 +1240,18 @@ def dispatch_investigation_continuation(
 
     from app.features.department_ai.work_execution_service import build_work_execution_service
 
-    supervisor_svc.get_overview(actor)
+    overview = supervisor_svc.get_overview(actor, grievance_ref_or_id=payload.grievance_id)
+    if not payload.preview:
+        if payload.work_item_id is None:
+            raise HTTPException(status_code=422, detail="A work item is required for execution.")
+        if not any(
+            record.work_item.id == payload.work_item_id
+            and str(record.work_item.grievance_id) == payload.grievance_id
+            for record in overview.work_items
+        ):
+            raise HTTPException(status_code=404, detail="Work item unavailable for this grievance.")
+        if overview.grievance_version != payload.current_version:
+            raise HTTPException(status_code=409, detail="Reload the latest grievance version.")
     event = ContinuationEvent(
         event_id=payload.event_id,
         grievance_id=payload.grievance_id,
@@ -1267,34 +1278,31 @@ def dispatch_investigation_continuation(
 
     dispatched_status: str | None = None
     if should_exec and not payload.preview:
-        if payload.work_item_id is not None:
-            try:
-                executor = build_work_execution_service()
-                rec = executor.execute_work_item(
-                    actor,
-                    payload.work_item_id,
-                    idempotency_key=f"cont:{payload.event_id}",
-                    resume_from_checkpoint=True,
-                )
-                dispatched_status = rec.work_item.status
-                if dispatched_status == "FAILED":
-                    lifecycle_status = _CONTINUATION_SERVICE.mark_failed(
-                        payload.event_id,
-                        rec.error_detail or "Work item execution failed.",
-                        retryable=True,
-                    )
-                else:
-                    lifecycle_status = _CONTINUATION_SERVICE.mark_completed(payload.event_id)
-            except Exception as exc:
+        try:
+            executor = build_work_execution_service()
+            rec = executor.execute_work_item(
+                actor,
+                payload.work_item_id,
+                idempotency_key=f"cont:{payload.event_id}",
+                resume_from_checkpoint=True,
+            )
+            dispatched_status = rec.work_item.status
+            if dispatched_status == "FAILED":
                 lifecycle_status = _CONTINUATION_SERVICE.mark_failed(
-                    payload.event_id, str(exc), retryable=True
+                    payload.event_id,
+                    rec.error_detail or "Work item execution failed.",
+                    retryable=True,
                 )
-                raise HTTPException(
-                    status_code=500,
-                    detail="Continuation execution failed; event marked retryable.",
-                ) from exc
-        else:
-            lifecycle_status = _CONTINUATION_SERVICE.mark_completed(payload.event_id)
+            else:
+                lifecycle_status = _CONTINUATION_SERVICE.mark_completed(payload.event_id)
+        except Exception as exc:
+            lifecycle_status = _CONTINUATION_SERVICE.mark_failed(
+                payload.event_id, str(exc), retryable=True
+            )
+            raise HTTPException(
+                status_code=500,
+                detail="Continuation execution failed; event marked retryable.",
+            ) from exc
 
     return {
         "event_id": payload.event_id,
