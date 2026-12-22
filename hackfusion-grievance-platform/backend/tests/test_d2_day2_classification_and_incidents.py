@@ -544,3 +544,103 @@ def test_d2_day2_no_match_returns_empty_list_and_department_service_preserves_id
     dumped = json.dumps(b6_sample.model_dump(mode="json"))
     assert "email" not in dumped
     assert "citizen" not in dumped.lower()
+
+
+def test_d2_day2_stopwords_naive_vs_aware_datetimes_tiebreak_and_idempotency_conflict() -> None:
+    import pytest
+    from fastapi import HTTPException
+
+    client, actor_id = _make_client()
+    dept_id = uuid.uuid4()
+    jur_id = uuid.uuid4()
+    aware_now = datetime.now(UTC)
+    naive_now = aware_now.replace(tzinfo=None)
+
+    staff_rows = [
+        (uuid.uuid4(), "officer", dept_id, "D002", "Water Supply", jur_id, "Nanded", True)
+    ]
+    g_rows = [
+        ("src-sw", "LS-8000", "cit-1", dept_id, jur_id, False, actor_id),
+        ("cand-boilerplate", "LS-8001", "cit-2", dept_id, jur_id, False, actor_id),
+        ("cand-b", "LS-8003", "cit-3", dept_id, jur_id, False, actor_id),
+        ("cand-a", "LS-8002", "cit-4", dept_id, jur_id, False, actor_id),
+    ]
+
+    with patch(
+        "app.features.ai_case.related_incidents_service.open_rls_transaction",
+        lambda _u, settings=None: contextlib.nullcontext(_FakeRlsCursorConn(staff_rows, g_rows)),
+    ):
+        resp = client.post(
+            "/api/v1/ai/case/related-incidents/detect",
+            json={
+                "source_grievance_id": "src-sw",
+                "source_citizen_user_id": "cit-1",
+                "category_id": "C003",
+                "title": "Drinking water pipeline issue please help",
+                "description": "Complaint please kindly resolve issue near Shivaji Nagar.",
+                "broad_locality": "Shivaji Nagar",
+                "created_at": aware_now.isoformat(),
+                "candidates": [
+                    {
+                        # Only boilerplate stop-words overlap ("please", "help", "issue", "near")
+                        "grievance_id": "cand-boilerplate",
+                        "grievance_reference": "LS-8001",
+                        "citizen_user_id": "cit-2",
+                        "category_id": "C003",
+                        "title": "Streetlight bulb fuse issue please help",
+                        "description": "Complaint please kindly report issue near Shivaji Nagar.",
+                        "broad_locality": "Shivaji Nagar",
+                        "created_at": naive_now.isoformat(),
+                    },
+                    {
+                        "grievance_id": "cand-b",
+                        "grievance_reference": "LS-8003",
+                        "citizen_user_id": "cit-3",
+                        "category_id": "C003",
+                        "title": "Drinking water pipeline burst issue",
+                        "description": "Water pipeline burst near Shivaji Nagar school.",
+                        "broad_locality": "Shivaji Nagar",
+                        "created_at": naive_now.isoformat(),
+                    },
+                    {
+                        "grievance_id": "cand-a",
+                        "grievance_reference": "LS-8002",
+                        "citizen_user_id": "cit-4",
+                        "category_id": "C003",
+                        "title": "Drinking water pipeline burst issue",
+                        "description": "Water pipeline burst near Shivaji Nagar school.",
+                        "broad_locality": "Shivaji Nagar",
+                        "created_at": naive_now.isoformat(),
+                    },
+                ],
+            },
+        )
+    assert resp.status_code == 200
+    data = resp.json()
+    refs = [s["target_reference"] for s in data["suggestions"]]
+    assert "LS-8001" not in refs
+    # Deterministic tie-break puts LS-8002 before LS-8003
+    assert refs == ["LS-8002", "LS-8003"]
+    assert "temporal_proximity_24h" in data["suggestions"][0]["matched_signals"]
+
+    # Check Idempotency-Key conflict (409) when different payload reuses same key
+    class _ConflictConn:
+        def execute(self, sql: str, _params=None):
+            if "FROM app.grievance_intake_idempotency" in sql:
+                class _Row:
+                    def fetchone(self):
+                        return ("different-sha256-hash", uuid.uuid4(), "LS-2026-FIRST")
+
+                return _Row()
+            return None
+
+    from app.services.grievance_intake_service import lookup_intake_idempotency
+
+    with pytest.raises(HTTPException) as exc_info:
+        lookup_intake_idempotency(
+            _ConflictConn(),  # type: ignore[arg-type]
+            actor_user_id=actor_id,
+            idempotency_key="d2-conflict-key",
+            payload_sha256="new-sha256-hash",
+        )
+    assert exc_info.value.status_code == 409

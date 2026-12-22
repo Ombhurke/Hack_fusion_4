@@ -787,7 +787,10 @@ def submit_draft_with_explicit_confirmation(
     chosen_desired_outcome = sanitized["desired_outcome"]
 
     draft_idem_key = f"ai-draft:{draft_id}"
-    digest_base = f"{draft_id}:{sanitized['title']}:{sanitized['description']}:{locality}"
+    digest_base = (
+        f"{draft_id}:{chosen_cat}:{sanitized['title']}:{sanitized['description']}:"
+        f"{sanitized['taluka_name']}:{locality}:{confirmation.jurisdiction_id}"
+    )
     if any(
         v is not None
         for v in (

@@ -7,6 +7,13 @@ interface RelatedIncidentsPanelProps {
   isLoading?: boolean
 }
 
+const matchBadgeClass = (matchType: RelatedIncidentDetectionResult['suggestions'][number]['match_type']) => {
+  if (matchType === 'same_citizen_duplicate') return 'bg-amber-100 text-amber-900'
+  if (matchType === 'similar_different_location') return 'bg-slate-200 text-slate-800'
+  if (matchType === 'recurring_root_cause') return 'bg-indigo-100 text-indigo-800'
+  return 'bg-blue-100 text-blue-800'
+}
+
 export const RelatedIncidentsPanel: React.FC<RelatedIncidentsPanelProps> = ({
   result,
   isLoading = false,
@@ -28,8 +35,13 @@ export const RelatedIncidentsPanel: React.FC<RelatedIncidentsPanelProps> = ({
       aria-label={t('aiCase.relatedHeading')}
       className="space-y-3 rounded-lg border border-slate-200 bg-white p-4 shadow-2xs"
     >
-      <div className="flex items-center justify-between border-b border-slate-100 pb-2">
-        <h3 className="text-sm font-semibold text-slate-900">{t('aiCase.relatedHeading')}</h3>
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-2">
+        <div>
+          <h3 className="text-sm font-semibold text-slate-900">{t('aiCase.relatedHeading')}</h3>
+          <p className="font-mono text-[11px] text-slate-500">
+            Source: {result.source_grievance_id} · No auto-merge
+          </p>
+        </div>
         <span className="text-[11px] text-slate-500">{t('aiCase.preserveRefsNote')}</span>
       </div>
 
@@ -51,7 +63,9 @@ export const RelatedIncidentsPanel: React.FC<RelatedIncidentsPanelProps> = ({
                     ID: {item.target_grievance_id}
                   </span>
                 </div>
-                <span className="rounded bg-blue-100 px-2 py-0.5 text-[11px] font-medium text-blue-800">
+                <span
+                  className={`rounded px-2 py-0.5 text-[11px] font-medium ${matchBadgeClass(item.match_type)}`}
+                >
                   {item.match_type} ({Math.round(item.similarity_score * 100)}%)
                 </span>
               </div>

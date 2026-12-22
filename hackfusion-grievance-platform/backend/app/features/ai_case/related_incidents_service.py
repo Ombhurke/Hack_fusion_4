@@ -5,7 +5,7 @@ from __future__ import annotations
 import math
 import unicodedata
 import uuid
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Any
 
 from fastapi import HTTPException, status
@@ -58,8 +58,59 @@ class RelatedIncidentsDetectRequest(BaseModel):
     candidates: list[CandidateGrievanceRecord] = Field(default_factory=list)
 
 
+_MULTILINGUAL_STOPWORDS: frozenset[str] = frozenset(
+    {
+        "the",
+        "and",
+        "for",
+        "with",
+        "that",
+        "this",
+        "from",
+        "near",
+        "here",
+        "there",
+        "very",
+        "have",
+        "has",
+        "are",
+        "was",
+        "were",
+        "please",
+        "kindly",
+        "help",
+        "issue",
+        "problem",
+        "complaint",
+        "grievance",
+        "report",
+        "आहे",
+        "आहेत",
+        "येथे",
+        "मध्ये",
+        "पासून",
+        "कृपया",
+        "समस्या",
+        "तक्रार",
+        "आणि",
+        "और",
+        "में",
+        "हैं",
+        "नहीं",
+        "यहाँ",
+        "यहां",
+        "से",
+        "शिकायत",
+    }
+)
+
+
+def _as_utc(dt: datetime) -> datetime:
+    return dt.replace(tzinfo=UTC) if dt.tzinfo is None else dt.astimezone(UTC)
+
+
 def _tokenize(text: str) -> set[str]:
-    """Tokenize EN/HI/MR text while preserving Devanagari combining marks."""
+    """Tokenize EN/HI/MR text while preserving Devanagari combining marks and dropping stopwords."""
     buf: list[str] = []
     for ch in text:
         cat = unicodedata.category(ch)
@@ -67,7 +118,11 @@ def _tokenize(text: str) -> set[str]:
             buf.append(ch.lower())
         else:
             buf.append(" ")
-    return {tok for tok in "".join(buf).split() if len(tok) > 2}
+    return {
+        tok
+        for tok in "".join(buf).split()
+        if len(tok) > 2 and tok not in _MULTILINGUAL_STOPWORDS
+    }
 
 
 def _haversine_meters(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
@@ -86,8 +141,9 @@ def _score_candidate(
     if cand.grievance_id == req.source_grievance_id:
         return None
 
-    src_tokens = _tokenize(f"{req.title} {req.description}")
-    cand_tokens = _tokenize(f"{cand.title} {cand.description}")
+    loc_tokens = _tokenize(f"{req.broad_locality or ''} {cand.broad_locality or ''}")
+    src_tokens = _tokenize(f"{req.title} {req.description}") - loc_tokens
+    cand_tokens = _tokenize(f"{cand.title} {cand.description}") - loc_tokens
     union = src_tokens | cand_tokens
     text_sim = (len(src_tokens & cand_tokens) / len(union)) if union else 0.0
 
@@ -148,7 +204,9 @@ def _score_candidate(
 
     same_day = False
     if req.created_at and cand.created_at:
-        diff_hours = abs((req.created_at - cand.created_at).total_seconds()) / 3600.0
+        diff_hours = abs(
+            (_as_utc(req.created_at) - _as_utc(cand.created_at)).total_seconds()
+        ) / 3600.0
         if diff_hours <= 24.0:
             same_day = True
             score += 0.08
@@ -219,7 +277,9 @@ def _handle_detect_related_incidents(
         if scored is not None:
             suggestions.append(scored)
 
-    suggestions.sort(key=lambda item: item.similarity_score, reverse=True)
+    suggestions.sort(
+        key=lambda item: (-item.similarity_score, item.target_reference, item.target_grievance_id)
+    )
     limitations = [
         "Text matching uses lexical EN/HI/MR token overlap; semantic synonyms require embeddings.",
         "Geo/time signals only boost rank when coordinates and timestamps are supplied.",

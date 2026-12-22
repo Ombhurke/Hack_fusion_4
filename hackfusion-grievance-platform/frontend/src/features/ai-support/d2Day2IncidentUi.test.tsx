@@ -46,6 +46,7 @@ describe('D2 Day 2: RelatedIncidentsPanel (B2 ranking, reasons, IDs & uncertaint
       </LocaleProvider>,
     )
 
+    expect(screen.getByText(/Source: grv-src-1 · No auto-merge/)).toBeInTheDocument()
     expect(screen.getByText('LS-4001')).toBeInTheDocument()
     expect(screen.getByText('ID: grv-rel-1')).toBeInTheDocument()
     expect(screen.getByText('LS-4002')).toBeInTheDocument()
