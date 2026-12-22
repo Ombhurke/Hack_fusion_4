@@ -12,6 +12,7 @@ from app.features.department_ai.classification_schemas import (
     DepartmentWorkItemRecord,
     TriageExecutionEventSummary,
 )
+from app.features.department_ai.schemas import DepartmentAiRunRecord
 
 AssignmentKind = Literal["supervisor_root", "department_work", "consult"]
 AssignmentStatus = Literal[
@@ -219,6 +220,8 @@ class ApprovalDecisionResponse(BaseModel):
 class StaffSupervisorOverviewResponse(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
+    grievance_version: int | None = None
+    runs: list[DepartmentAiRunRecord] = Field(default_factory=list)
     work_items: list[DepartmentWorkExecutionRecord] = Field(default_factory=list)
     assignments: list[AiTaskAssignmentRecord] = Field(default_factory=list)
     approvals: list[AiActionApprovalRecord] = Field(default_factory=list)

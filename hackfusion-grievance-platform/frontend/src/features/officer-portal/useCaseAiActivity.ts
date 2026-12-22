@@ -33,22 +33,27 @@ function toExecutionEventItems(
   }))
 }
 
+interface LoadedCaseSnapshot {
+  ref: string
+  aiRuns: DepartmentAiRunRecord[]
+  aiExecutionEvents: ExecutionEventItem[]
+  pendingApprovals: AiActionApprovalRecord[]
+  hasLoadedLive: boolean
+  error: string | null
+}
+
 /**
- * Reusable case-scoped hook loading authorized live D1 triage & execution events
+ * Reusable case-scoped hook loading authorized live D1 runs, triage & execution events
  * for the active grievance inside OfficerCaseWorkspace (serving Inbox, Team & Queue).
+ * Synchronously isolates state whenever `trackingRef` changes to prevent cross-case leakage.
  */
 export function useCaseAiActivity(
   trackingRef: string | null | undefined,
   options?: { enabled?: boolean },
 ): CaseAiActivityState {
   const enabled = options?.enabled ?? true
-  const [loadedRef, setLoadedRef] = useState<string | null>(null)
-  const [runs, setRuns] = useState<DepartmentAiRunRecord[]>([])
-  const [aiExecutionEvents, setAiExecutionEvents] = useState<ExecutionEventItem[]>([])
-  const [pendingApprovals, setPendingApprovals] = useState<AiActionApprovalRecord[]>([])
+  const [snapshot, setSnapshot] = useState<LoadedCaseSnapshot | null>(null)
   const [loading, setLoading] = useState(false)
-  const [error, setError] = useState<string | null>(null)
-  const [hasLoadedLive, setHasLoadedLive] = useState(false)
   const [refreshTick, setRefreshTick] = useState(0)
   const activeRef = useRef<string | null>(null)
 
@@ -68,26 +73,22 @@ export function useCaseAiActivity(
     const timer = window.setTimeout(() => {
       if (cancelled || activeRef.current !== target) return
       setLoading(true)
-      setError(null)
       void Promise.allSettled([
         fetchStaffAiOverview(target),
         fetchStaffTriageDetail(target),
       ])
         .then(([ovRes, triageRes]) => {
           if (cancelled || activeRef.current !== target) return
-          setLoadedRef(target)
-          setRuns(ovRes.status === 'fulfilled' ? ovRes.value?.runs ?? [] : [])
-          if (ovRes.status === 'rejected') {
-            setPendingApprovals([])
-            setError('AI runs and approvals could not be loaded. Retry to refresh this case.')
-          }
           const mergedBySeq = new Map<number, TriageExecutionEventSummary>()
+          let nextRuns: DepartmentAiRunRecord[] = []
+          let nextApprovals: AiActionApprovalRecord[] = []
           if (ovRes.status === 'fulfilled' && ovRes.value) {
+            nextRuns = ovRes.value.runs ?? []
             for (const ev of ovRes.value.execution_events ?? []) {
               mergedBySeq.set(ev.seq_id, ev)
             }
-            setPendingApprovals(
-              (ovRes.value.approvals ?? []).filter((a) => a.tracking_ref === target),
+            nextApprovals = (ovRes.value.approvals ?? []).filter(
+              (a) => a.tracking_ref === target,
             )
           }
           if (triageRes.status === 'fulfilled' && triageRes.value) {
@@ -96,14 +97,24 @@ export function useCaseAiActivity(
             }
           }
           if (ovRes.status === 'rejected' && triageRes.status === 'rejected') {
-            setError('Unable to load live AI activity for this grievance.')
-            setHasLoadedLive(false)
-            setAiExecutionEvents([])
-            setPendingApprovals([])
+            setSnapshot({
+              ref: target,
+              aiRuns: [],
+              aiExecutionEvents: [],
+              pendingApprovals: [],
+              hasLoadedLive: false,
+              error: 'Unable to load live AI activity for this grievance.',
+            })
           } else {
             const ordered = Array.from(mergedBySeq.values()).sort((a, b) => a.seq_id - b.seq_id)
-            setAiExecutionEvents(toExecutionEventItems(ordered))
-            setHasLoadedLive(true)
+            setSnapshot({
+              ref: target,
+              aiRuns: nextRuns,
+              aiExecutionEvents: toExecutionEventItems(ordered),
+              pendingApprovals: nextApprovals,
+              hasLoadedLive: true,
+              error: null,
+            })
           }
         })
         .finally(() => {
@@ -119,14 +130,14 @@ export function useCaseAiActivity(
     }
   }, [trackingRef, enabled, refreshTick])
 
-  const current = enabled && !!trackingRef && loadedRef === trackingRef
+  const matchesCurrent = enabled && trackingRef && snapshot?.ref === trackingRef
   return {
-    aiRuns: current ? runs : [],
-    aiExecutionEvents: current ? aiExecutionEvents : [],
-    pendingApprovals: current ? pendingApprovals : [],
-    loading: enabled && !!trackingRef && (loading || !current),
-    error: current ? error : null,
-    hasLoadedLive: current && hasLoadedLive,
+    aiRuns: matchesCurrent ? snapshot.aiRuns : [],
+    aiExecutionEvents: matchesCurrent ? snapshot.aiExecutionEvents : [],
+    pendingApprovals: matchesCurrent ? snapshot.pendingApprovals : [],
+    loading: Boolean(enabled && trackingRef && loading),
+    error: matchesCurrent ? snapshot.error : null,
+    hasLoadedLive: matchesCurrent ? snapshot.hasLoadedLive : false,
     refresh,
   }
 }

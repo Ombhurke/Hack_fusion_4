@@ -186,8 +186,8 @@ class _Phase4ApprovalRepoMixin:
             if grievance_ref_or_id:
                 cleaned = grievance_ref_or_id.strip()
                 try:
-                    clauses.append("ap.grievance_id = %s")
                     params.append(str(UUID(cleaned)))
+                    clauses.append("ap.grievance_id = %s")
                 except ValueError:
                     clauses.append("UPPER(g.tracking_ref) = UPPER(%s)")
                     params.append(cleaned)

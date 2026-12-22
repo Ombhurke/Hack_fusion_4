@@ -780,6 +780,7 @@ export interface ApprovalDecisionResponse {
 }
 
 export interface StaffSupervisorOverviewResponse {
+  runs?: DepartmentAiRunRecord[]
   work_items: DepartmentWorkExecutionRecord[]
   assignments: AiTaskAssignmentRecord[]
   approvals: AiActionApprovalRecord[]

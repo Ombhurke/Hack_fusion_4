@@ -18,7 +18,7 @@ from app.features.department_ai.classification_schemas import (
     DepartmentWorkItemRecord,
     TriageExecutionEventSummary,
 )
-from app.features.department_ai.conversation_repository import PostgresCheckpointStore
+from app.features.department_ai.conversation_repository import PostgresCheckpointStore, _row_to_run
 from app.features.department_ai.phase4_schemas import (
     AiTaskAssignmentRecord,
     DepartmentWorkExecutionRecord,
@@ -959,8 +959,8 @@ class _Phase4WorkRepoMixin:
             if grievance_ref_or_id:
                 cleaned = grievance_ref_or_id.strip()
                 try:
-                    clauses.append("a.grievance_id = %s")
                     params.append(str(UUID(cleaned)))
+                    clauses.append("a.grievance_id = %s")
                 except ValueError:
                     clauses.append("UPPER(g.tracking_ref) = UPPER(%s)")
                     params.append(cleaned)
@@ -1048,31 +1048,68 @@ class _Phase4WorkRepoMixin:
         *,
         grievance_ref_or_id: str | None = None,
     ) -> StaffSupervisorOverviewResponse:
-        work_items = self.list_work_items(actor_user_id)
+        # Resolve the case before paging. A missing assignment must never
+        # turn a case lookup into a department-wide event feed.
+        runs = []
+        case_version = None
+        scoped_grievance_id: UUID | None = None
+        if grievance_ref_or_id is None:
+            work_items = self.list_work_items(actor_user_id)
+        else:
+            ref = grievance_ref_or_id.strip()
+            with self._open_rls(actor_user_id, self._settings) as conn:
+                self._require_staff(conn, actor_user_id)
+                try:
+                    key = str(UUID(ref))
+                    predicate = "id = %s"
+                except ValueError:
+                    key = ref
+                    predicate = "UPPER(tracking_ref) = UPPER(%s)"
+                row = conn.execute(
+                    "SELECT id, version FROM app.grievances WHERE " + predicate, (key,)
+                ).fetchone()
+                if row is None:
+                    raise HTTPException(status_code=404, detail="Grievance unavailable.")
+                scoped_grievance_id = UUID(str(row[0]))
+                case_version = row[1]
+                grievance_ref_or_id = str(scoped_grievance_id)
+                rows = conn.execute(
+                    self._WORK_ITEM_SELECT_SQL
+                    + " WHERE wi.grievance_id = %s ORDER BY wi.updated_at DESC LIMIT 60",
+                    (grievance_ref_or_id,),
+                ).fetchall()
+                work_items = [self._row_to_work_execution(r) for r in rows]
+                run_ids = [str(w.employee_run_id) for w in work_items if w.employee_run_id]
+                if run_ids:
+                    # Only return employee runs linked to visible work items. Never
+                    # return conversation messages or raw provider error details.
+                    run_rows = conn.execute(
+                        """
+                        SELECT id, thread_id, department_id, published_revision_id,
+                               published_revision_number, workflow_run_id, correlation_id,
+                               status, model_provider, model_name, steps_used, tool_calls_used,
+                               elapsed_active_ms, resumable, duration_ms, error_code,
+                               NULL AS error_detail, tool_summary, started_at,
+                               completed_at, created_at
+                        FROM app.department_ai_runs
+                        WHERE id = ANY(%s::uuid[])
+                        ORDER BY created_at, id
+                        """,
+                        (run_ids,),
+                    ).fetchall()
+                    runs = [_row_to_run(r) for r in run_rows]
         assignments = self.list_assignments_for_actor(
             actor_user_id, grievance_ref_or_id=grievance_ref_or_id
         )
         approvals = self.list_approvals(actor_user_id, grievance_ref_or_id=grievance_ref_or_id)
-        scoped_grievance_id: UUID | None = None
-        if grievance_ref_or_id:
-            for a in assignments:
-                if a.grievance_id is not None:
-                    scoped_grievance_id = a.grievance_id
-                    break
-            if scoped_grievance_id is None:
-                for wi in work_items:
-                    if (
-                        wi.tracking_ref == grievance_ref_or_id
-                        or str(wi.work_item.grievance_id) == grievance_ref_or_id
-                    ):
-                        scoped_grievance_id = wi.work_item.grievance_id
-                        break
         events = self.list_execution_events(
             actor_user_id,
             grievance_id=scoped_grievance_id,
             limit=200 if scoped_grievance_id else 120,
         )
         return StaffSupervisorOverviewResponse(
+            grievance_version=case_version,
+            runs=runs,
             work_items=work_items,
             assignments=assignments,
             approvals=approvals,
