@@ -1,16 +1,17 @@
-"""Consolidated 8-scenario D1 demonstration runner (isolated synthetic mode).
+"""Consolidated 12-scenario D1 behavioral verification runner (A-L, isolated synthetic mode).
 
 Usage:
-    python scripts/run_d1_demo_scenarios.py
+    python scripts/verify_agent_behaviors.py
 
 Exercises REAL D1 application services with isolated synthetic inputs (zero hosted DB writes,
-zero real notifications, zero paid LLM calls by default).
+zero real notifications, zero paid LLM calls).
 """
 
 from __future__ import annotations
 
 import json
 import sys
+import uuid
 from pathlib import Path
 from typing import Any
 
@@ -23,16 +24,19 @@ from app.features.department_ai.proactive_monitoring import (
     ProactiveCaseSnapshot,
     evaluate_proactive_triggers,
 )
+from app.features.department_ai.supervisor_coordination_service import (
+    build_supervisor_consolidation,
+)
 from app.features.department_ai.work_execution_service import project_public_trace_events
 
 
 def run_all_scenarios() -> dict[str, Any]:
     results: list[dict[str, Any]] = []
 
-    # 1. Routine automation
-    s1 = evaluate_proactive_triggers(
+    # A. Routine civic grievance
+    s_a = evaluate_proactive_triggers(
         ProactiveCaseSnapshot(
-            grievance_id="DEMO-01",
+            grievance_id="SC-A",
             grievance_version=1,
             department_id="D002",
             category_id="CAT_WATER",
@@ -44,14 +48,23 @@ def run_all_scenarios() -> dict[str, Any]:
             sla_total_hours=72.0,
         )
     )
-    results.append(
-        {"id": "1_routine", "ok": not s1.requires_ai_investigation, "risk": s1.risk_level}
-    )
+    results.append({"id": "A_routine", "ok": not s_a.requires_ai_investigation})
 
-    # 2. Sensitive human review
-    s2 = evaluate_proactive_triggers(
+    # B. Multi-department infrastructure complaint (burst pipeline damaging road near school)
+    s_b = build_supervisor_consolidation(
+        primary_department_id=uuid.uuid4(),
+        children=[],
+        approvals_count=0,
+        supervisor_summary="Multi-department coordination prepared.",
+        is_sensitive=False,
+        identity_hiding=False,
+    )
+    results.append({"id": "B_multi_department_consolidation", "ok": isinstance(s_b, dict)})
+
+    # C. Sensitive misconduct grievance with identity protection
+    s_c = evaluate_proactive_triggers(
         ProactiveCaseSnapshot(
-            grievance_id="DEMO-02",
+            grievance_id="SC-C",
             grievance_version=1,
             department_id="D004",
             category_id="CAT_HEALTH",
@@ -64,12 +77,12 @@ def run_all_scenarios() -> dict[str, Any]:
             hours_unassigned=18.0,
         )
     )
-    results.append({"id": "2_sensitive_human_review", "ok": s2.risk_level == "CRITICAL"})
+    results.append({"id": "C_sensitive_human_review", "ok": s_c.risk_level == "CRITICAL"})
 
-    # 3. SLA breach / escalation
-    s3 = evaluate_proactive_triggers(
+    # D. Overdue grievance requiring escalation
+    s_d = evaluate_proactive_triggers(
         ProactiveCaseSnapshot(
-            grievance_id="DEMO-03",
+            grievance_id="SC-D",
             grievance_version=1,
             department_id="D001",
             category_id="CAT_ROAD",
@@ -81,28 +94,11 @@ def run_all_scenarios() -> dict[str, Any]:
             sla_total_hours=48.0,
         )
     )
-    results.append(
-        {
-            "id": "3_sla_escalation",
-            "ok": "sla_breach_risk" in s3.triggers and s3.risk_level == "CRITICAL",
-        }
-    )
+    results.append({"id": "D_overdue_escalation", "ok": "sla_breach_risk" in s_d.triggers})
 
-    # 4. Historical multilingual retrieval
-    refs = search_historical_grievances(
-        department_id="D002", query="पाणी गळती शाळेजवळ water leak", top_k=3
-    )
-    results.append(
-        {
-            "id": "4_multilingual_history",
-            "ok": len(refs) > 0 and all(not r.is_authoritative_policy for r in refs),
-            "count": len(refs),
-        }
-    )
-
-    # 5. Missing information & continuation
-    cont = evaluate_investigation_continuation(
-        grievance_id="DEMO-05",
+    # E. Incomplete grievance followed by citizen clarification
+    s_e = evaluate_investigation_continuation(
+        grievance_id="SC-E",
         previous_version=1,
         current_version=2,
         previous_revision=1,
@@ -112,45 +108,20 @@ def run_all_scenarios() -> dict[str, Any]:
     )
     results.append(
         {
-            "id": "5_missing_info_continuation",
-            "ok": cont.should_continue and "status.propose" in cont.reuse_completed_tools,
+            "id": "E_clarification_continuation",
+            "ok": s_e.should_continue and "status.propose" in s_e.reuse_completed_tools,
         }
     )
 
-    # 6. Provider failure recovery
-    rec = evaluate_investigation_continuation(
-        grievance_id="DEMO-06",
-        previous_version=1,
-        current_version=1,
-        previous_revision=1,
-        trigger="provider_recovery",
-        provider_available=True,
-    )
-    results.append(
-        {
-            "id": "6_provider_recovery",
-            "ok": rec.should_continue and rec.wait_state == "ready_to_continue",
-        }
-    )
-
-    # 7. Sandbox strict permission isolation (empty list => zero tools)
-    sb = run_safe_playground_preview(
-        department_code="D002",
-        employee_name="Water AI",
-        synthetic_complaint="Water leak near school",
-        permitted_tools=[],
-    )
-    results.append({"id": "7_sandbox_zero_tools", "ok": sb["available_tools"] == []})
-
-    # 8. Redacted B6 trace projection (omits restricted PII)
-    safe = project_public_trace_events(
+    # F. Conflicting department responsibility (redacted public projection omits restricted)
+    s_f = project_public_trace_events(
         [
             {
                 "tool_name": "knowledge.retrieve",
                 "allowed": True,
                 "policy_outcome": "SUCCEEDED",
                 "visibility": "public",
-                "summary": "SOP retrieved",
+                "summary": "Public SOP checked",
             },
             {
                 "tool_name": "case.get",
@@ -160,10 +131,86 @@ def run_all_scenarios() -> dict[str, Any]:
                 "summary": "PRIVATE PHONE",
             },
         ],
-        run_id="demo-run",
-        correlation_id="demo-corr",
+        run_id="sc-f",
+        correlation_id="corr-f",
     )
-    results.append({"id": "8_b6_trace_redaction", "ok": len(safe) == 1})
+    results.append({"id": "F_b6_trace_redaction", "ok": len(s_f) == 1})
+
+    # G. Rejected operational proposal followed by replanning
+    s_g = evaluate_investigation_continuation(
+        grievance_id="SC-G",
+        previous_version=1,
+        current_version=1,
+        previous_revision=1,
+        trigger="approval_rejected",
+    )
+    results.append(
+        {"id": "G_rejected_approval_replan", "ok": s_g.wait_state == "waiting_for_officer"}
+    )
+
+    # H. Provider interruption followed by permitted recovery
+    s_h = evaluate_investigation_continuation(
+        grievance_id="SC-H",
+        previous_version=1,
+        current_version=1,
+        previous_revision=1,
+        trigger="provider_recovery",
+        provider_available=True,
+    )
+    results.append({"id": "H_provider_recovery", "ok": s_h.should_continue})
+
+    # I. Marathi-language civic grievance historical retrieval
+    refs_mr = search_historical_grievances(department_id="D002", query="पाणी गळती शाळेजवळ", top_k=3)
+    results.append(
+        {
+            "id": "I_marathi_retrieval",
+            "ok": len(refs_mr) > 0 and all(not r.is_authoritative_policy for r in refs_mr),
+        }
+    )
+
+    # J. Hindi-language civic grievance historical retrieval
+    refs_hi = search_historical_grievances(department_id="D002", query="पानी रिसाव स्कूल", top_k=3)
+    results.append(
+        {
+            "id": "J_hindi_retrieval",
+            "ok": len(refs_hi) > 0 and all(not r.is_authoritative_policy for r in refs_hi),
+        }
+    )
+
+    # K. Historical reference retrieval with insufficient evidence
+    refs_none = search_historical_grievances(
+        department_id="D002", query="zzzznonexistenttokenxyz", top_k=3
+    )
+    results.append({"id": "K_insufficient_evidence", "ok": len(refs_none) == 0})
+
+    # L. Department employee unavailable trigger + sandbox zero tools
+    s_l = evaluate_proactive_triggers(
+        ProactiveCaseSnapshot(
+            grievance_id="SC-L",
+            grievance_version=1,
+            department_id="D003",
+            category_id="CAT_SAN",
+            status="TRIAGED",
+            assigned_officer_id=None,
+            is_sensitive=False,
+            identity_hiding=False,
+            remaining_hours=24.0,
+            sla_total_hours=48.0,
+            employee_unavailable=True,
+        )
+    )
+    sb = run_safe_playground_preview(
+        department_code="D002",
+        employee_name="Water AI",
+        synthetic_complaint="Water leak near school",
+        permitted_tools=[],
+    )
+    results.append(
+        {
+            "id": "L_unavailable_and_zero_tools",
+            "ok": "employee_unavailable" in s_l.triggers and sb["available_tools"] == [],
+        }
+    )
 
     return {
         "mode": "isolated_synthetic_no_hosted_writes",

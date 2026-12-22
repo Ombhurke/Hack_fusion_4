@@ -306,7 +306,7 @@ def get_sanitized_trace_projection(
     actor: AuthenticatedCitizen = Depends(get_current_citizen),
     supervisor_svc: SupervisorCoordinationService = Depends(get_supervisor_coordination_service),
 ) -> SanitizedTraceProjectionResponse:
-    """Return strict allowlist-projected demonstration trace events (staff-authenticated only)."""
+    """Return strict allowlist-projected execution trace events (staff-authenticated only)."""
     overview = supervisor_svc.get_overview(actor)
     projected: list[dict[str, Any]] = []
     omitted = 0
@@ -653,7 +653,7 @@ def publish_execution_trace(
     if dashboard.scope != "platform_admin":
         raise HTTPException(
             status_code=403,
-            detail="Administrator authority is required to publish a demonstration trace.",
+            detail="Administrator authority is required to publish an execution trace.",
         )
 
     overview = supervisor_svc.get_overview(actor)
