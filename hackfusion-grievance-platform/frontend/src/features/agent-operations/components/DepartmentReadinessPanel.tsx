@@ -10,6 +10,7 @@ export const DepartmentReadinessPanel: React.FC = () => {
   const [report, setReport] = useState<DepartmentReadinessReport | null>(null)
   const [templates, setTemplates] = useState<DepartmentOnboardingTemplate[]>([])
   const [previewCode, setPreviewCode] = useState<string | null>(null)
+  const [copiedCode, setCopiedCode] = useState<string | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
 
@@ -142,9 +143,24 @@ export const DepartmentReadinessPanel: React.FC = () => {
               Draft Onboarding Template · {selectedTemplate.department_code}{' '}
               {selectedTemplate.department_name}
             </h4>
-            <span className="text-[11px] text-[var(--ls-muted)]">
-              Preview only · Not saved or published automatically
-            </span>
+            <div className="flex items-center gap-2">
+              <span className="text-[11px] text-[var(--ls-muted)]">
+                Preview only · Not saved or published automatically
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  if (navigator.clipboard) {
+                    void navigator.clipboard.writeText(JSON.stringify(selectedTemplate, null, 2))
+                  }
+                  setCopiedCode(selectedTemplate.department_code)
+                  window.setTimeout(() => setCopiedCode(null), 2000)
+                }}
+                className="rounded border border-[var(--ls-border-strong)] bg-white px-2 py-0.5 text-[11px] font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-hover)]"
+              >
+                {copiedCode === selectedTemplate.department_code ? 'Copied' : 'Copy draft JSON'}
+              </button>
+            </div>
           </div>
           <p className="text-[var(--ls-ink)]">
             <strong>Purpose:</strong> {selectedTemplate.suggested_purpose}

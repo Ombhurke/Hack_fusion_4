@@ -22,6 +22,7 @@ import {
 import { AgentTimelineAndReplay } from './components/AgentTimelineAndReplay'
 import { DepartmentReadinessPanel } from './components/DepartmentReadinessPanel'
 import { DistrictIntelligencePanel } from './components/DistrictIntelligencePanel'
+import { MemoryAndFeedbackPanel } from './components/MemoryAndFeedbackPanel'
 import { MultiAgentGraphView } from './components/MultiAgentGraphView'
 import { SafePlaygroundPanel } from './components/SafePlaygroundPanel'
 import { TracePublicationPanel } from './components/TracePublicationPanel'
@@ -41,6 +42,7 @@ import type {
 type OpsTab =
   | 'workspace'
   | 'inbox'
+  | 'memory'
   | 'analytics'
   | 'readiness'
   | 'intelligence'
@@ -50,6 +52,7 @@ type OpsTab =
 const TABS: Array<{ id: OpsTab; label: string }> = [
   { id: 'workspace', label: 'Investigation Workspace' },
   { id: 'inbox', label: 'Intervention Inbox' },
+  { id: 'memory', label: 'Memory & Feedback' },
   { id: 'analytics', label: 'Analytics' },
   { id: 'readiness', label: 'Readiness' },
   { id: 'intelligence', label: 'District Intelligence' },
@@ -704,6 +707,8 @@ const AgentOperationsCenterContent: React.FC = () => {
         ) : null}
 
         {!loading && activeTab === 'readiness' ? <DepartmentReadinessPanel /> : null}
+
+        {!loading && activeTab === 'memory' ? <MemoryAndFeedbackPanel /> : null}
 
         {!loading && activeTab === 'intelligence' ? (
           <DistrictIntelligencePanel intelligence={intelligence} />
