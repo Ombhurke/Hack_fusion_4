@@ -28,6 +28,7 @@ def _dept_display_name(code: str) -> str:
     rec = official_department_map().get(code.strip().upper())
     return rec.department_name if rec else code.strip().upper()
 
+
 FeedbackKind = Literal[
     "helpful",
     "unhelpful",
@@ -282,7 +283,11 @@ def run_safe_playground_preview(
 ) -> dict[str, Any]:
     """Sandbox preview for Department AI Studio — zero DB writes, assignments, or alerts."""
     dept_norm = department_code.strip().upper()
-    tools = list(permitted_tools or ["case.get", "knowledge.retrieve", "history.search"])
+    # D1-28: None = default read-only tools; [] = strictly ZERO tools (never auto-grant).
+    if permitted_tools is None:
+        tools = ["case.get", "knowledge.retrieve", "history.search"]
+    else:
+        tools = [str(t).strip() for t in permitted_tools if str(t).strip()]
     hist_hits = (
         search_historical_grievances(
             department_id=dept_norm,
@@ -292,11 +297,10 @@ def run_safe_playground_preview(
         if "history.search" in tools
         else []
     )
-    proposed_tools = ["case.get"]
-    if "knowledge.retrieve" in tools:
-        proposed_tools.append("knowledge.retrieve")
-    if "history.search" in tools:
-        proposed_tools.append("history.search")
+    proposed_tools: list[str] = []
+    for candidate_tool in ("case.get", "knowledge.retrieve", "history.search"):
+        if candidate_tool in tools:
+            proposed_tools.append(candidate_tool)
 
     write_tools = [t for t in tools if t.startswith("status.") or t.startswith("assignment.")]
     return {
@@ -312,6 +316,7 @@ def run_safe_playground_preview(
             investigation_objective.strip()
             or "Analyze synthetic complaint and preview tool/approval decisions."
         ),
+        "available_tools": tools,
         "tool_selection_preview": proposed_tools,
         "approval_gated_tools": write_tools if require_approval_for_writes else [],
         "historical_reference_preview": [
