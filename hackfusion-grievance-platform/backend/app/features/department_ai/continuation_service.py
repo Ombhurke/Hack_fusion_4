@@ -22,6 +22,7 @@ from app.features.department_ai.agent_memory import (
 ContinuationLifecycleStatus = Literal[
     "received",
     "validated",
+    "queued_for_reassessment",
     "processing",
     "completed",
     "retryable_failure",
@@ -100,6 +101,7 @@ class InvestigationContinuationService:
                 if existing.status in {"completed", "terminal_failure", "processing"}:
                     return existing.decision, False, existing.status
                 if existing.status in {
+                    "queued_for_reassessment",
                     "retryable_failure",
                     "waiting_for_info",
                     "waiting_for_intervention",
@@ -148,6 +150,24 @@ class InvestigationContinuationService:
                 raise KeyError(f"Unknown continuation event_id '{event_id}'.")
             rec.status = "completed"
             rec.last_error = None
+            rec.updated_at = datetime.now(UTC).isoformat()
+            return rec.status
+
+    def mark_queued(self, event_id: str) -> ContinuationLifecycleStatus:
+        with self._lock:
+            rec = self._records.get(event_id)
+            if rec is None:
+                raise KeyError(f"Unknown continuation event_id '{event_id}'.")
+            rec.status = "queued_for_reassessment"
+            rec.updated_at = datetime.now(UTC).isoformat()
+            return rec.status
+
+    def mark_waiting(self, event_id: str, *, for_info: bool = False) -> ContinuationLifecycleStatus:
+        with self._lock:
+            rec = self._records.get(event_id)
+            if rec is None:
+                raise KeyError(f"Unknown continuation event_id '{event_id}'.")
+            rec.status = "waiting_for_info" if for_info else "waiting_for_intervention"
             rec.updated_at = datetime.now(UTC).isoformat()
             return rec.status
 
@@ -201,8 +221,13 @@ def record_domain_continuation(
     completed_tool_ids: tuple[str, ...] = (),
     consequential_tool_ids: tuple[str, ...] = (),
     provider_available: bool = True,
+    execution_completed: bool = False,
 ) -> tuple[ContinuationDecision, bool, ContinuationLifecycleStatus]:
-    """Trusted backend producer helper used by approval, dispute & intake services."""
+    """Trusted backend producer helper used by approval, dispute & intake services.
+
+    Honesty invariant: never marks an event ``completed`` unless ``execution_completed=True``;
+    accepted but unexecuted events transition to ``queued_for_reassessment``.
+    """
     svc = get_continuation_service()
     ev = ContinuationEvent(
         event_id=event_id,
@@ -217,5 +242,5 @@ def record_domain_continuation(
     )
     decision, should_exec, status = svc.begin_event(ev, preview=False)
     if should_exec:
-        status = svc.mark_completed(event_id)
+        status = svc.mark_completed(event_id) if execution_completed else svc.mark_queued(event_id)
     return decision, should_exec, status

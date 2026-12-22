@@ -76,9 +76,8 @@ class AiApprovalService:
                     grievance_id=str(approval.grievance_id),
                     trigger="approval_accepted",
                     previous_version=max(1, approval.expected_case_version or 1),
-                    current_version=max(
-                        1, (approval.expected_case_version or 1) + (1 if executed else 0)
-                    ),
+                    current_version=max(1, approval.expected_case_version or 1),
+                    execution_completed=bool(executed),
                 )
             elif approval.status == "REJECTED":
                 record_domain_continuation(
@@ -87,6 +86,7 @@ class AiApprovalService:
                     trigger="approval_rejected",
                     previous_version=max(1, approval.expected_case_version or 1),
                     current_version=max(1, approval.expected_case_version or 1),
+                    execution_completed=False,
                 )
         except Exception:
             # Never break committed approval response if optional continuation recording fails.

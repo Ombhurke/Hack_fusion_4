@@ -122,3 +122,20 @@ def test_d1_prompt_enforces_d3_sensitive_and_no_auto_reject_invariants() -> None
     assert "cannot be rejected" in prompt
     assert "RESTRICTED CASE" in prompt
     assert SimpleNamespace(ok=True).ok is True
+
+
+def test_unexecuted_domain_continuation_is_queued_not_falsely_completed() -> None:
+    from app.features.department_ai.continuation_service import record_domain_continuation
+
+    ev_id = f"queued-check:{uuid4().hex[:8]}"
+    decision, should_exec, lifecycle = record_domain_continuation(
+        event_id=ev_id,
+        grievance_id=str(uuid4()),
+        trigger="grievance_version_change",
+        previous_version=4,
+        current_version=5,
+        execution_completed=False,
+    )
+    assert decision.should_continue is True
+    assert should_exec is True
+    assert lifecycle == "queued_for_reassessment"

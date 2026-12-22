@@ -911,6 +911,7 @@ def apply_supervisor_dispute_decision(
         next_status = from_status
         next_review_status = "REJECTED"
         next_updated_at = current_updated_at
+        new_version = current_version
 
         try:
             if payload.decision == "ACCEPT_REOPEN":
@@ -943,6 +944,7 @@ def apply_supervisor_dispute_decision(
                 next_review_status = "ACCEPTED_REOPENED"
                 next_updated_at = transition_res.updated_at
                 history_id = transition_res.status_history_id
+                new_version = getattr(transition_res, "version", current_version) or current_version
 
             with conn.cursor() as cur:
                 cur.execute(
@@ -1000,6 +1002,22 @@ def apply_supervisor_dispute_decision(
                 status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
                 detail=("Database permissions for dispute review decisions are required."),
             ) from exc
+
+    if payload.decision == "ACCEPT_REOPEN" and next_review_status == "ACCEPTED_REOPENED":
+        try:
+            from app.features.department_ai.continuation_service import record_domain_continuation
+
+            record_domain_continuation(
+                event_id=f"supervisor-dispute:{dispute_id}:reopened",
+                grievance_id=str(grievance_id),
+                trigger="grievance_version_change",
+                previous_version=max(1, int(current_version)),
+                current_version=max(int(current_version), int(new_version)),
+                execution_completed=False,
+            )
+        except Exception:
+            # Post-commit continuation recording must never mask a committed supervisor decision.
+            pass
 
     return SupervisorDisputeDecisionResponse(
         dispute_id=dispute_id,

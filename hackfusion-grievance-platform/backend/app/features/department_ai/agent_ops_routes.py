@@ -1293,8 +1293,14 @@ def dispatch_investigation_continuation(
                     rec.error_detail or "Work item execution failed.",
                     retryable=True,
                 )
-            else:
+            elif dispatched_status in {"COMPLETED", "HANDLED"}:
                 lifecycle_status = _CONTINUATION_SERVICE.mark_completed(payload.event_id)
+            elif dispatched_status in {"WAITING_FOR_REVIEW", "WAITING_FOR_APPROVAL"}:
+                lifecycle_status = _CONTINUATION_SERVICE.mark_waiting(
+                    payload.event_id, for_info=False
+                )
+            else:
+                lifecycle_status = _CONTINUATION_SERVICE.mark_queued(payload.event_id)
         except Exception as exc:
             lifecycle_status = _CONTINUATION_SERVICE.mark_failed(
                 payload.event_id, str(exc), retryable=True

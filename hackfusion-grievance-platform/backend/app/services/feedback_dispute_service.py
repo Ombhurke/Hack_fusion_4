@@ -549,12 +549,20 @@ def submit_resolution_dispute(
                         record_domain_continuation,
                     )
 
+                    ver_row = conn.execute(
+                        "SELECT version FROM app.grievances WHERE id = %s",
+                        (grievance_id,),
+                    ).fetchone()
+                    actual_version = (
+                        int(ver_row[0]) if ver_row is not None and ver_row[0] is not None else 1
+                    )
                     record_domain_continuation(
                         event_id=f"dispute:{dispute_item.id}:reopened",
                         grievance_id=str(grievance_id),
                         trigger="grievance_version_change",
-                        previous_version=1,
-                        current_version=2,
+                        previous_version=max(1, actual_version - 1),
+                        current_version=actual_version,
+                        execution_completed=False,
                     )
                 except Exception:
                     # Never roll back committed dispute reopen if continuation signal fails.
