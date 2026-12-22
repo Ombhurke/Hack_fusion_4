@@ -554,6 +554,9 @@ export interface TriageExecutionEventSummary {
   event_type: string
   actor_kind: string
   occurred_at: string
+  workflow_run_id?: string | null
+  grievance_id?: string | null
+  correlation_id?: string | null
   safe_payload: Record<string, unknown>
 }
 

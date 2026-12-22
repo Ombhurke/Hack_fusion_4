@@ -432,7 +432,7 @@
         "grainMonthly": "Monthly",
         "sourceLabel": "Data source",
         "sourceLive": "Live operational grievances",
-        "sourceSynthetic": "Synthetic demo history",
+        "sourceSynthetic": "Synthetic historical baseline",
         "applyFilters": "Apply filters",
         "previousPeriod": "Previous period",
         "nextPeriod": "Next period",

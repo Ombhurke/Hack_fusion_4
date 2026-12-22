@@ -278,6 +278,19 @@ TOOL_CATALOG: dict[str, ToolCatalogEntry] = {
         ),
         is_read_only=True,
     ),
+    "history.search": ToolCatalogEntry(
+        tool_name="history.search",
+        display_name="Search Historical Reference Cases",
+        category="read",
+        risk_tier="low",
+        requires_human_approval=False,
+        supports_scope_patterns=True,
+        description=(
+            "Search resolved/closed historical reference grievances strictly within this "
+            "department (English, Hindi, Marathi lexical retrieval; advisory only, not policy)."
+        ),
+        is_read_only=True,
+    ),
     "incident.propose_link": ToolCatalogEntry(
         tool_name="incident.propose_link",
         display_name="Propose Incident Cluster Link",

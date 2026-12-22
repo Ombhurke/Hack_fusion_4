@@ -7,6 +7,7 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, Query, status
 
 from app.core.auth import AuthenticatedCitizen, get_current_citizen
+from app.features.department_ai.agent_ops_routes import agent_ops_router
 from app.features.department_ai.approval_service import AiApprovalService
 from app.features.department_ai.classification_schemas import (
     ConfirmOrCorrectRoutingRequest,
@@ -29,6 +30,7 @@ from app.features.department_ai.dependencies import (
     get_supervisor_coordination_service,
     get_work_execution_service,
 )
+from app.features.department_ai.agent_ops_routes import agent_ops_router
 from app.features.department_ai.email_routes import email_router
 from app.features.department_ai.knowledge_incident_routes import ki_router
 from app.features.department_ai.operations_routes import ops_router
@@ -70,6 +72,7 @@ router = APIRouter(tags=["department-ai"])
 router.include_router(email_router)
 router.include_router(ki_router)
 router.include_router(ops_router)
+router.include_router(agent_ops_router)
 
 __all__ = [
     "router",

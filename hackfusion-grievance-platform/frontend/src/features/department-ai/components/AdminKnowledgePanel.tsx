@@ -3,6 +3,9 @@ import {
   createAdminKnowledgeSource,
   deleteAdminKnowledgeSource,
   fetchAdminKnowledgeSources,
+  ingestKnowledgeUpload,
+  type KnowledgeUploadPreviewResponse,
+  previewKnowledgeUpload,
   reindexAdminKnowledgeSources,
   revokeAdminKnowledgeSource,
   updateAdminKnowledgeSource,
@@ -49,6 +52,100 @@ export const AdminKnowledgePanel: React.FC<AdminKnowledgePanelProps> = ({
   const [editing, setEditing] = useState<DepartmentKnowledgeSourceRecord | null>(null)
   const [editTitle, setEditTitle] = useState('')
   const [editContent, setEditContent] = useState('')
+
+  const [uploadFile, setUploadFile] = useState<File | null>(null)
+  const [uploadPreview, setUploadPreview] = useState<KnowledgeUploadPreviewResponse | null>(null)
+  const [uploadEdited, setUploadEdited] = useState(false)
+  const [dragging, setDragging] = useState(false)
+
+  const handleSelectUploadFile = async (file: File | null) => {
+    if (!file) return
+    const allowed = ['.txt', '.md', '.csv', '.pdf', '.docx']
+    const lower = file.name.toLowerCase()
+    if (!allowed.some((ext) => lower.endsWith(ext))) {
+      setError('Unsupported file format. Allowed: .txt, .md, .csv, .pdf, .docx.')
+      return
+    }
+    if (file.size > 5 * 1024 * 1024) {
+      setError('File exceeds 5 MB upload limit.')
+      return
+    }
+    setBusy(true)
+    setError(null)
+    setNotice(null)
+    setUploadFile(file)
+    setUploadEdited(false)
+    try {
+      const preview = await previewKnowledgeUpload(file)
+      setUploadPreview(preview)
+      const baseName = file.name.replace(/\.[^.]+$/, '')
+      if (!sourceKey.trim()) {
+        setSourceKey(
+          baseName
+            .toLowerCase()
+            .replace(/[^a-z0-9]+/g, '-')
+            .replace(/^-|-$/g, '')
+            .slice(0, 48),
+        )
+      }
+      if (!title.trim()) {
+        setTitle(baseName.replace(/[-_]+/g, ' ').trim())
+      }
+      setContentBody(preview.extracted_text_preview)
+      setNotice(
+        preview.truncated
+          ? `Extracted ${preview.char_count} characters (showing first 4,000 for review). Full file will be indexed on upload unless you edit the preview text.`
+          : `Extracted ${preview.char_count} characters from ${preview.filename}. Review metadata and click "Upload & Index Full Document".`,
+      )
+    } catch (err) {
+      setUploadFile(null)
+      setUploadPreview(null)
+      setError(err instanceof Error ? err.message : 'Unable to extract document preview.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const handleIngestUpload = async () => {
+    if (!uploadFile || !sourceKey.trim() || !title.trim()) {
+      setError('Select a file and provide both source key and title before indexing.')
+      return
+    }
+    setBusy(true)
+    setError(null)
+    setNotice(null)
+    try {
+      const form = new FormData()
+      form.append('file', uploadFile)
+      form.append('department_id', departmentId)
+      form.append('source_key', sourceKey.trim().toLowerCase())
+      form.append('title', title.trim())
+      form.append('source_type', sourceType)
+      form.append('access_classification', accessClass)
+      if (jurisdictionId) form.append('jurisdiction_id', jurisdictionId)
+      form.append('cross_department_readable', String(crossDeptReadable))
+      if (uploadEdited && contentBody.trim()) {
+        form.append('corrected_text', contentBody.trim())
+      }
+      const created = await ingestKnowledgeUpload(form)
+      setSources((prev) => [created, ...prev])
+      setUploadFile(null)
+      setUploadPreview(null)
+      setUploadEdited(false)
+      setSourceKey('')
+      setTitle('')
+      setContentBody('')
+      setNotice(
+        created.ingestion_status === 'indexed'
+          ? `Uploaded & indexed "${created.title}" (${created.chunk_count} chunk(s), ${created.embedding_model}).`
+          : `Uploaded "${created.title}" with status ${created.ingestion_status}: ${created.last_error_detail ?? 'indexing pending'}.`,
+      )
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Document ingestion failed.')
+    } finally {
+      setBusy(false)
+    }
+  }
 
   useEffect(() => {
     let active = true
@@ -211,6 +308,45 @@ export const AdminKnowledgePanel: React.FC<AdminKnowledgePanelProps> = ({
         className="space-y-3 rounded border border-slate-200 bg-white p-3.5"
       >
         <div className="text-xs font-semibold text-[var(--ls-ink)]">Add Approved Knowledge Source</div>
+        <div
+          onDragOver={(e) => {
+            e.preventDefault()
+            setDragging(true)
+          }}
+          onDragLeave={() => setDragging(false)}
+          onDrop={(e) => {
+            e.preventDefault()
+            setDragging(false)
+            void handleSelectUploadFile(e.dataTransfer.files?.[0] ?? null)
+          }}
+          className={`flex flex-wrap items-center justify-between gap-2 rounded-md border border-dashed px-3 py-2.5 text-xs transition-colors ${
+            dragging ? 'border-[var(--ls-brand)] bg-sky-50' : 'border-slate-300 bg-slate-50'
+          }`}
+        >
+          <div className="text-[var(--ls-muted)]">
+            {uploadPreview && uploadFile ? (
+              <span>
+                <strong className="text-[var(--ls-ink)]">{uploadPreview.filename}</strong> ·{' '}
+                {uploadPreview.format.toUpperCase()} · {(uploadPreview.byte_size / 1024).toFixed(1)}{' '}
+                KB · {uploadPreview.char_count} chars
+                {uploadPreview.truncated && !uploadEdited ? ' (full file queued for indexing)' : ''}
+              </span>
+            ) : (
+              <span>
+                Drop a .txt, .md, .csv, .pdf, or .docx document (max 5 MB) to extract and review.
+              </span>
+            )}
+          </div>
+          <label className="cursor-pointer rounded border border-slate-300 bg-white px-2.5 py-1 font-medium text-[var(--ls-ink)] hover:bg-slate-100">
+            Choose file
+            <input
+              type="file"
+              accept=".txt,.md,.csv,.pdf,.docx"
+              className="sr-only"
+              onChange={(e) => void handleSelectUploadFile(e.target.files?.[0] ?? null)}
+            />
+          </label>
+        </div>
         <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
           <input
             type="text"
@@ -277,18 +413,48 @@ export const AdminKnowledgePanel: React.FC<AdminKnowledgePanelProps> = ({
         <textarea
           rows={4}
           value={contentBody}
-          onChange={(e) => setContentBody(e.target.value)}
+          onChange={(e) => {
+            setContentBody(e.target.value)
+            if (uploadPreview) setUploadEdited(true)
+          }}
           placeholder="Approved procedure steps, escalation rules, or circular guidance..."
           aria-label="Knowledge content body"
           className="w-full rounded border border-slate-300 p-2.5 text-xs"
         />
-        <button
-          type="submit"
-          disabled={busy}
-          className="rounded bg-[#14213d] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#1e3159] disabled:opacity-50"
-        >
-          Save &amp; Index Knowledge
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          {uploadFile ? (
+            <>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => void handleIngestUpload()}
+                className="rounded bg-[#14213d] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#1e3159] disabled:opacity-50"
+              >
+                Upload &amp; Index Full Document
+              </button>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => {
+                  setUploadFile(null)
+                  setUploadPreview(null)
+                  setUploadEdited(false)
+                }}
+                className="rounded border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-[var(--ls-ink)]"
+              >
+                Clear file
+              </button>
+            </>
+          ) : (
+            <button
+              type="submit"
+              disabled={busy}
+              className="rounded bg-[#14213d] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#1e3159] disabled:opacity-50"
+            >
+              Save &amp; Index Knowledge
+            </button>
+          )}
+        </div>
       </form>
 
       {editing && (

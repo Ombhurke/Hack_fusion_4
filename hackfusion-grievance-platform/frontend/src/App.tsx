@@ -28,6 +28,16 @@ const OfficerTeamPage = lazy(() =>
     default: m.OfficerTeamPage,
   })),
 )
+const AgentOperationsCenterPage = lazy(() =>
+  import('./features/agent-operations/AgentOperationsCenterPage').then((m) => ({
+    default: m.AgentOperationsCenterPage,
+  })),
+)
+const PublicTraceViewerPage = lazy(() =>
+  import('./features/agent-operations/PublicTraceViewerPage').then((m) => ({
+    default: m.PublicTraceViewerPage,
+  })),
+)
 const AdminOperationsPage = lazy(() =>
   import('./features/admin/AdminOperationsPage').then((m) => ({ default: m.AdminOperationsPage })),
 )
@@ -470,6 +480,10 @@ export function App() {
     if (pathname === '/services') {
       return <ServicesDirectoryPage />
     }
+    if (pathname.startsWith('/trace/')) {
+      const shareToken = decodeURIComponent(pathname.slice('/trace/'.length).split('/')[0] || '')
+      return <PublicTraceViewerPage shareToken={shareToken} />
+    }
     if (pathname.startsWith('/track')) {
       return <PublicTrackPage />
     }
@@ -567,6 +581,12 @@ export function App() {
         officerNode = (
           <SupervisorRouteGuard>
             <OfficerTeamPage initialSection="approvals" />
+          </SupervisorRouteGuard>
+        )
+      } else if (pathname.startsWith('/officer/ai/operations')) {
+        officerNode = (
+          <SupervisorRouteGuard>
+            <AgentOperationsCenterPage />
           </SupervisorRouteGuard>
         )
       } else if (pathname.startsWith('/officer/ai')) {

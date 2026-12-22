@@ -282,6 +282,9 @@ class TriageExecutionEventSummary(BaseModel):
     event_type: str
     actor_kind: str
     occurred_at: datetime
+    workflow_run_id: UUID | None = None
+    grievance_id: UUID | None = None
+    correlation_id: UUID | None = None
     safe_payload: dict[str, object] = Field(default_factory=dict)
 
 

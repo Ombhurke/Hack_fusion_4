@@ -10,6 +10,7 @@ import {
   type DataTableColumn,
 } from '../../components/ui'
 import { fetchAdminUsers } from '../../services/adminApi'
+import { SafePlaygroundPanel } from '../agent-operations/components/SafePlaygroundPanel'
 import type { AdminUserListItem } from '../../types/admin'
 import { AdminAuthStateView } from '../admin/AdminAuthGate'
 import { useAdminSessionGate } from '../admin/useAdminSessionGate'
@@ -1099,6 +1100,28 @@ export function AdminAiEmployeesPage({
                     onCatalogChanged={reloadCatalogAndEmployees}
                     mailboxRefreshKey={mailboxRefreshKey}
                   />
+                  {deptSection === 'employee' ? (
+                    <details className="mt-4 rounded-[var(--ls-radius-panel)] border border-[var(--ls-divider)] bg-[var(--ls-surface)] p-4">
+                      <summary className="cursor-pointer text-xs font-semibold text-[var(--ls-ink)]">
+                        Testing Playground (Dry-Run Preview &amp; Isolated Live Model Test)
+                      </summary>
+                      <div className="mt-3">
+                        <SafePlaygroundPanel
+                          key={selectedDept.source_department_id}
+                          departments={(catalog?.departments ?? []).map((d) => ({
+                            code: d.source_department_id,
+                            name: d.department_name,
+                          }))}
+                          initialDepartmentCode={selectedDept.source_department_id}
+                          initialEmployeeName={draft.employee_name}
+                          initialInstructions={draft.instructions}
+                          initialPermittedTools={draft.tool_grants
+                            .filter((g) => g.permission_mode !== 'deny')
+                            .map((g) => g.tool_name)}
+                        />
+                      </div>
+                    </details>
+                  ) : null}
                 </>
               ) : null}
             </div>

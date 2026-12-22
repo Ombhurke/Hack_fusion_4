@@ -7,6 +7,7 @@ Run locally or as a dedicated container process:
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import logging
 import os
@@ -19,6 +20,8 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 from uuid import UUID, uuid4
+
+import psycopg.errors
 
 from app.core.auth import AuthenticatedCitizen
 from app.core.config import Settings, get_settings
@@ -76,6 +79,7 @@ class PostgresWorkflowWorker:
         poll_interval_seconds: float = 1.0,
         min_job_interval_seconds: float | None = None,
         staged_cleanup_interval_seconds: float | None = None,
+        proactive_interval_seconds: float | None = None,
         classification_runner: ClassificationJobRunner | None = None,
         work_item_runner: WorkItemJobRunner | None = None,
     ) -> None:
@@ -98,9 +102,24 @@ class PostgresWorkflowWorker:
             else None
         )
         self._last_staged_cleanup_monotonic: float | None = None
+        if proactive_interval_seconds is not None:
+            self._proactive_interval_seconds: float | None = max(
+                0.0, float(proactive_interval_seconds)
+            )
+        elif (
+            self._settings.proactive_monitoring_enabled
+            and self._settings.proactive_interval_seconds is not None
+            and self._settings.proactive_interval_seconds > 0
+        ):
+            self._proactive_interval_seconds = float(self._settings.proactive_interval_seconds)
+        else:
+            self._proactive_interval_seconds = None
+        self._last_proactive_monotonic: float | None = None
+        self._proactive_service: Any | None = None
         self._stop_event = threading.Event()
         self._classification_runner = classification_runner
         self._work_item_runner = work_item_runner
+        self._active_job_actors: dict[UUID, UUID] = {}
 
     @property
     def worker_id(self) -> str:
@@ -260,13 +279,25 @@ class PostgresWorkflowWorker:
         error_code: str,
         error_detail: str,
         retryable: bool,
+        actor_user_id: UUID | None = None,
     ) -> str:
         terminal = (not retryable) or (job.attempt_count >= self._max_attempts)
         new_status = "DEAD_LETTER" if terminal else "FAILED"
-        backoff_s = min(300.0, self._base_backoff_seconds * (2 ** max(0, job.attempt_count - 1)))
         safe_code = redact_secrets(error_code)[:80] or "WORKER_ERROR"
         safe_detail = redact_secrets(error_detail)[:500]
-        with open_backend_service_transaction(self._settings) as conn:
+        is_rate_limit = (
+            "429" in safe_detail
+            or "rate_limit" in safe_code.lower()
+            or "rate limit" in safe_detail.lower()
+        )
+        effective_base = (
+            max(15.0, self._base_backoff_seconds) if is_rate_limit else self._base_backoff_seconds
+        )
+        backoff_s = min(300.0, effective_base * (2 ** max(0, job.attempt_count - 1)))
+        resolved_actor_id = actor_user_id or self._active_job_actors.get(job.id)
+        with open_backend_service_transaction(
+            self._settings, actor_user_id=resolved_actor_id
+        ) as conn:
             ok, reason = self._check_not_cancelled_or_stolen(conn, job)
             if not ok:
                 logger.info("Skipping failure update for job %s: %s", job.id, reason)
@@ -301,29 +332,43 @@ class PostgresWorkflowWorker:
             ).fetchone()
             if upd is None:
                 return "skipped"
-            conn.execute(
-                """
-                SELECT app.append_audit_event(
-                    %s::uuid, 'system', %s, 'app.workflow_jobs', %s,
-                    'workflow-worker-v1', 'FAILED', %s::jsonb
+            try:
+                tx_ctx = (
+                    conn.transaction()
+                    if callable(getattr(conn, "transaction", None))
+                    else contextlib.nullcontext()
                 )
-                """,
-                (
-                    str(job.grievance_id) if job.grievance_id else None,
-                    "workflow_job.dead_lettered"
-                    if new_status == "DEAD_LETTER"
-                    else "workflow_job.retry_scheduled",
-                    str(job.id),
-                    json.dumps(
-                        {
-                            "job_type": job.job_type,
-                            "attempt_count": job.attempt_count,
-                            "error_code": safe_code,
-                            "detail": safe_detail,
-                        }
-                    ),
-                ),
-            )
+                with tx_ctx:
+                    conn.execute(
+                        """
+                        SELECT app.append_audit_event(
+                            %s::uuid, 'system', %s, 'app.workflow_jobs', %s,
+                            'workflow-worker-v1', 'FAILED', %s::jsonb
+                        )
+                        """,
+                        (
+                            str(job.grievance_id) if job.grievance_id else None,
+                            "workflow_job.dead_lettered"
+                            if new_status == "DEAD_LETTER"
+                            else "workflow_job.retry_scheduled",
+                            str(job.id),
+                            json.dumps(
+                                {
+                                    "job_type": job.job_type,
+                                    "attempt_count": job.attempt_count,
+                                    "error_code": safe_code,
+                                    "detail": safe_detail,
+                                }
+                            ),
+                        ),
+                    )
+            except psycopg.errors.InsufficientPrivilege as audit_exc:
+                logger.warning(
+                    "Audit event skipped for workflow job %s (%s): %s",
+                    job.id,
+                    new_status,
+                    redact_secrets(str(audit_exc))[:200],
+                )
         return "dead_lettered" if new_status == "DEAD_LETTER" else "failed_retry_scheduled"
 
     def _run_classification_job(self, job: ClaimedWorkflowJob) -> None:
@@ -362,6 +407,8 @@ class PostgresWorkflowWorker:
                 retryable=False,
             )
         actor = AuthenticatedCitizen(user_id=row[0], email="")
+        if isinstance(row[0], UUID):
+            self._active_job_actors[job.id] = row[0]
         service = build_grievance_classification_service(self._settings)
         triage = service.classify_grievance_after_intake(
             actor=actor,
@@ -382,6 +429,16 @@ class PostgresWorkflowWorker:
             raise WorkflowJobExecutionError(
                 "CLASSIFICATION_RUN_FAILED",
                 f"Classification failed for grievance {job.grievance_id}.",
+                retryable=True,
+            )
+        if triage.classification_status == "FAILED":
+            err_text = " ".join(str(v) for v in (triage.validation_errors or ()))
+            is_rate_limit = "429" in err_text or "rate limit" in err_text.lower()
+            raise WorkflowJobExecutionError(
+                "CLASSIFICATION_RATE_LIMITED"
+                if is_rate_limit
+                else "CLASSIFICATION_PROVIDER_FAILURE",
+                err_text[:400] or f"Classification failed for grievance {job.grievance_id}.",
                 retryable=True,
             )
 
@@ -425,6 +482,8 @@ class PostgresWorkflowWorker:
                 retryable=False,
             )
         work_item_id, wi_status, citizen_user_id = row[0], str(row[1]), row[2]
+        if isinstance(citizen_user_id, UUID):
+            self._active_job_actors[job.id] = citizen_user_id
         should_resume = bool(row[3]) if len(row) > 3 else False
         if wi_status in {"COMPLETED", "HANDLED"}:
             return
@@ -447,6 +506,56 @@ class PostgresWorkflowWorker:
                 retryable=retryable,
             )
 
+    def _run_proactive_investigation_job(self, job: ClaimedWorkflowJob) -> None:
+        """Execute a proactive job strictly against its own linked work item (no stale reuse)."""
+        if self._work_item_runner is not None:
+            self._work_item_runner(job)
+            return
+        from app.features.department_ai.work_execution_service import build_work_execution_service
+
+        with open_backend_service_transaction(self._settings) as conn:
+            row = conn.execute(
+                """
+                SELECT wi.id, wi.status, g.citizen_user_id,
+                       COALESCE((r.checkpoint_state->>'has_remaining_steps')::boolean, false)
+                FROM app.department_ai_work_items wi
+                JOIN app.grievances g ON g.id = wi.grievance_id
+                LEFT JOIN app.department_ai_runs r ON r.id = wi.employee_run_id
+                WHERE wi.workflow_job_id = %s
+                LIMIT 1
+                """,
+                (str(job.id),),
+            ).fetchone()
+        if row is None:
+            raise WorkflowJobExecutionError(
+                "PROACTIVE_WORK_ITEM_NOT_FOUND",
+                f"No dedicated proactive work item linked to workflow job {job.id}.",
+                retryable=False,
+            )
+        work_item_id, wi_status, citizen_user_id = row[0], str(row[1]), row[2]
+        if isinstance(citizen_user_id, UUID):
+            self._active_job_actors[job.id] = citizen_user_id
+        should_resume = bool(row[3]) if len(row) > 3 else False
+        if wi_status in {"COMPLETED", "HANDLED"}:
+            return
+        executor = build_work_execution_service(self._settings)
+        out = executor.execute_work_item(
+            AuthenticatedCitizen(user_id=citizen_user_id, email=""),
+            work_item_id,
+            idempotency_key=f"proactive-worker:{job.id}:a{job.attempt_count}",
+            force_retry=job.attempt_count > 1,
+            is_system_worker=True,
+            resume_from_checkpoint=should_resume,
+        )
+        if out.work_item.status == "FAILED":
+            err_code = out.error_code or "WORK_ITEM_FAILED"
+            retryable = err_code not in {"UNCERTAIN_WRITE_INTERRUPTED", "RUN_REVOKED_OR_CANCELLED"}
+            raise WorkflowJobExecutionError(
+                err_code,
+                out.error_detail or "Proactive department investigation failed.",
+                retryable=retryable,
+            )
+
     def process_job(self, job: ClaimedWorkflowJob) -> str:
         """Execute a single claimed workflow job with pre-execution & post-execution fencing."""
         with open_backend_service_transaction(self._settings) as conn:
@@ -458,8 +567,18 @@ class PostgresWorkflowWorker:
         try:
             if job.job_type == "classify_and_route_grievance":
                 self._run_classification_job(job)
+            elif job.job_type == "proactive_agent_investigation":
+                self._run_proactive_investigation_job(job)
             elif job.job_type in WORK_ITEM_JOB_TYPES:
                 self._run_work_item_job(job)
+            elif job.job_type == "department_ai_turn":
+                # Legacy turn-execution job type with no active producer in backend/app/.
+                # Fail non-retryably so operators can triage orphaned rows without retry storms.
+                raise WorkflowJobExecutionError(
+                    "LEGACY_JOB_TYPE_UNSUPPORTED",
+                    "Legacy workflow job_type 'department_ai_turn' has no active worker handler.",
+                    retryable=False,
+                )
             else:
                 raise WorkflowJobExecutionError(
                     "UNSUPPORTED_JOB_TYPE",
@@ -480,6 +599,8 @@ class PostgresWorkflowWorker:
                 error_detail=str(exc) or "Unhandled worker exception.",
                 retryable=True,
             )
+        finally:
+            self._active_job_actors.pop(job.id, None)
 
         return self._complete_job(job)
 
@@ -501,6 +622,30 @@ class PostgresWorkflowWorker:
             return summary.cleaned_count
         except Exception as exc:  # pragma: no cover - non-fatal when DB unavailable
             logger.debug("Skipping staged evidence cleanup sweep: %s", exc)
+            return 0
+
+    def run_proactive_sweep(self) -> int:
+        """Run bounded deterministic proactive monitoring sweep (disabled unless configured)."""
+        try:
+            if self._proactive_service is None:
+                from app.features.department_ai.proactive_execution_service import (
+                    build_proactive_execution_service,
+                )
+
+                self._proactive_service = build_proactive_execution_service(self._settings)
+
+            res = self._proactive_service.run_cycle()
+            if res.dispatched_count:
+                logger.info(
+                    "Proactive monitoring sweep: scanned=%d eligible=%d dispatched=%d dedup=%d",
+                    res.scanned_count,
+                    res.eligible_count,
+                    res.dispatched_count,
+                    res.deduplicated_count,
+                )
+            return res.dispatched_count
+        except Exception as exc:  # pragma: no cover - non-fatal when DB unavailable
+            logger.debug("Skipping proactive monitoring sweep: %s", exc)
             return 0
 
     def run_once(self, *, max_jobs: int = 10) -> int:
@@ -527,6 +672,17 @@ class PostgresWorkflowWorker:
             self._last_staged_cleanup_monotonic = now_mono
             self.run_staged_evidence_cleanup()
 
+        if (
+            self._proactive_interval_seconds is not None
+            and self._proactive_interval_seconds > 0
+            and (
+                self._last_proactive_monotonic is None
+                or (now_mono - self._last_proactive_monotonic) >= self._proactive_interval_seconds
+            )
+        ):
+            self._last_proactive_monotonic = now_mono
+            self.run_proactive_sweep()
+
         processed = 0
         while processed < max_jobs and not self._stop_event.is_set():
             job = self.claim_next_job()
@@ -535,8 +691,16 @@ class PostgresWorkflowWorker:
             if self._min_job_interval_seconds > 0 and processed > 0:
                 if self._stop_event.wait(self._min_job_interval_seconds):
                     break
-            outcome = self.process_job(job)
-            logger.info("Processed job %s (%s): %s", job.id, job.job_type, outcome)
+            try:
+                outcome = self.process_job(job)
+                logger.info("Processed job %s (%s): %s", job.id, job.job_type, outcome)
+            except Exception as exc:
+                logger.exception(
+                    "Unexpected worker error while processing job %s (%s): %s",
+                    job.id,
+                    job.job_type,
+                    redact_secrets(str(exc))[:300],
+                )
             processed += 1
         return processed
 
@@ -560,10 +724,22 @@ class PostgresWorkflowWorker:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="LokSuno durable workflow job worker")
     parser.add_argument("--once", action="store_true", help="Drain ready jobs once and exit")
+    parser.add_argument(
+        "--max-jobs",
+        type=int,
+        default=10,
+        help="Maximum jobs to process during --once (use 1 for single-job verification).",
+    )
     parser.add_argument("--poll-interval", type=float, default=1.0)
     parser.add_argument("--lease-seconds", type=int, default=120)
     parser.add_argument("--max-attempts", type=int, default=5)
     parser.add_argument("--staged-cleanup-interval", type=float, default=300.0)
+    parser.add_argument(
+        "--proactive-interval",
+        type=float,
+        default=None,
+        help="Optional proactive sweep interval in seconds (disabled unless enabled via env/flag).",
+    )
     args = parser.parse_args(argv)
 
     logging.basicConfig(
@@ -575,6 +751,7 @@ def main(argv: list[str] | None = None) -> int:
         max_attempts=args.max_attempts,
         poll_interval_seconds=args.poll_interval,
         staged_cleanup_interval_seconds=args.staged_cleanup_interval,
+        proactive_interval_seconds=args.proactive_interval,
     )
 
     def _handle_sig(_signum: int, _frame: Any) -> None:
@@ -585,7 +762,7 @@ def main(argv: list[str] | None = None) -> int:
     signal.signal(signal.SIGTERM, _handle_sig)
 
     if args.once:
-        worker.run_once()
+        worker.run_once(max_jobs=max(1, args.max_jobs))
         return 0
     worker.run_forever()
     return 0

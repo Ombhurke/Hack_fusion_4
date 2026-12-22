@@ -188,6 +188,7 @@ class SupervisorCoordinateResponse(BaseModel):
     child_assignments: list[AiTaskAssignmentRecord] = Field(default_factory=list)
     created_approvals: list[AiActionApprovalRecord] = Field(default_factory=list)
     execution_events: list[TriageExecutionEventSummary] = Field(default_factory=list)
+    consolidation: dict[str, Any] | None = None
 
 
 class ApprovalDecisionRequest(BaseModel):

@@ -761,3 +761,47 @@ export async function applyDepartmentSplit(
     },
   )
 }
+
+export interface KnowledgeUploadPreviewResponse {
+  filename: string
+  format: string
+  byte_size: number
+  char_count: number
+  truncated?: boolean
+  extracted_text_preview: string
+  trust_classification: string
+  auto_published: boolean
+  note: string
+}
+
+export async function previewKnowledgeUpload(file: File): Promise<KnowledgeUploadPreviewResponse> {
+  const form = new FormData()
+  form.append('file', file)
+  const token = await getCurrentAccessToken()
+  const res = await fetch('/api/v1/admin/ai/knowledge/upload-preview', {
+    method: 'POST',
+    headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+    body: form,
+  })
+  if (!res.ok) {
+    const errBody = await res.json().catch(() => ({}))
+    throw new Error(errBody.detail || `Upload preview failed (${res.status}).`)
+  }
+  return (await res.json()) as KnowledgeUploadPreviewResponse
+}
+
+export async function ingestKnowledgeUpload(
+  form: FormData,
+): Promise<DepartmentKnowledgeSourceRecord> {
+  const token = await getCurrentAccessToken()
+  const res = await fetch('/api/v1/admin/ai/knowledge/upload-ingest', {
+    method: 'POST',
+    headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+    body: form,
+  })
+  if (!res.ok) {
+    const errBody = await res.json().catch(() => ({}))
+    throw new Error(errBody.detail || `Document ingestion failed (${res.status}).`)
+  }
+  return (await res.json()) as DepartmentKnowledgeSourceRecord
+}
