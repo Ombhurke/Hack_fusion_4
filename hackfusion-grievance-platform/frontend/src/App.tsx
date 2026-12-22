@@ -33,6 +33,11 @@ const AgentOperationsCenterPage = lazy(() =>
     default: m.AgentOperationsCenterPage,
   })),
 )
+const PublicTraceViewerPage = lazy(() =>
+  import('./features/agent-operations/PublicTraceViewerPage').then((m) => ({
+    default: m.PublicTraceViewerPage,
+  })),
+)
 const AdminOperationsPage = lazy(() =>
   import('./features/admin/AdminOperationsPage').then((m) => ({ default: m.AdminOperationsPage })),
 )
@@ -474,6 +479,10 @@ export function App() {
     }
     if (pathname === '/services') {
       return <ServicesDirectoryPage />
+    }
+    if (pathname.startsWith('/trace/')) {
+      const shareToken = decodeURIComponent(pathname.slice('/trace/'.length).split('/')[0] || '')
+      return <PublicTraceViewerPage shareToken={shareToken} />
     }
     if (pathname.startsWith('/track')) {
       return <PublicTrackPage />

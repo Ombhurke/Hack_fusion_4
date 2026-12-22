@@ -1,4 +1,5 @@
 export { AgentOperationsCenterPage } from './AgentOperationsCenterPage'
+export { PublicTraceViewerPage, type PublicTraceViewerPageProps } from './PublicTraceViewerPage'
 export { MultiAgentGraphView } from './components/MultiAgentGraphView'
 export { AgentTimelineAndReplay } from './components/AgentTimelineAndReplay'
 export { DistrictIntelligencePanel } from './components/DistrictIntelligencePanel'
