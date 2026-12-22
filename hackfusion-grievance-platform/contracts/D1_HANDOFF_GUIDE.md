@@ -12,9 +12,10 @@
 | `GET /officer/ai/analytics` | Active staff | Real metrics from `queue_health` + work items |
 | `GET /officer/ai/traces/sanitized` | Active staff | Strict allowlist preview (`external_publication_enabled: false`) |
 | `GET /officer/ai/intelligence` | Active staff | Historical aggregates, `min_cell_threshold >= 3`, limitations disclosed |
-| `POST /officer/ai/feedback` | Active staff | Controlled staff feedback (never auto-modifies prompts/weights) |
-| `GET /officer/ai/feedback/analytics` | Active staff | Aggregate feedback counts |
-| `POST /officer/ai/feedback/{id}/promote` | Authoritative `supervisor`/`admin` in target dept (`app.staff_assignments` / `app.is_platform_admin`) | Plain `officer` rejected with `403` |
+| `POST /officer/ai/feedback` | Active staff in target dept (`app.staff_assignments` / `app.is_platform_admin`) | Durable `PostgresAgentFeedbackRepository`; explicit `503` if migration `20261222000100` unapplied |
+| `GET /officer/ai/feedback/analytics` | Active staff (dept-scoped when filtered) | Durable `PostgresAgentFeedbackRepository.analytics`; explicit `503` if unmigrated |
+| `POST /officer/ai/feedback/{id}/promote` | Authoritative `supervisor`/`admin` in target dept (`app.staff_assignments` / `app.is_platform_admin`) | Durable atomic promotion; plain `officer` rejected with `403`; `503` if unmigrated |
+| `GET /admin/department-ai/readiness` | Platform admin | Read-only check comparing official directory vs active/published `app.department_agents` |
 | `POST /admin/ai/knowledge/upload-preview` | Platform admin (`service.list_admin_sources`) | UTF-8 `.txt`/`.md`/`.csv` ≤2 MB; `auto_published: false` |
 | `POST /admin/department-ai/playground` | Platform admin | Dry-run sandbox preview (zero side effects) |
 | `POST /admin/department-ai/playground/live` | Platform admin | Bounded 2-step `complete_turn()` sandbox with `history.search` read-only tool & simulated write proposals |
