@@ -12,7 +12,7 @@ afterEach(cleanup)
 describe('Agent Operations Center components (D1 Batch A)', () => {
   it('renders empty state cleanly for MultiAgentGraphView', () => {
     render(<MultiAgentGraphView assignments={[]} workItems={[]} />)
-    expect(screen.getByText(/No multi-agent coordination runs recorded yet/i)).toBeInTheDocument()
+    expect(screen.getByText(/No multi-agent execution graphs recorded yet/i)).toBeInTheDocument()
   })
 
   it('renders parent/child graph nodes and opens Node Inspector on click', () => {

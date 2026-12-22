@@ -118,3 +118,77 @@ export function runPlaygroundLiveTest(payload: {
     body: payload,
   })
 }
+
+export interface DemoTraceShareMeta {
+  share_token: string
+  viewer_path: string
+  title: string
+  department_name?: string | null
+  published_at: string
+  expires_at: string
+  revoked: boolean
+  expired: boolean
+  included_events: number
+  omitted_restricted_count: number
+}
+
+export function publishDemoTrace(payload: {
+  run_id: string
+  title: string
+  expires_in_minutes?: number
+}): Promise<{
+  share_token: string
+  viewer_path: string
+  public_path: string
+  expires_at: string
+  included_events: number
+  omitted_restricted_count: number
+}> {
+  return requestAgentOps('/admin/traces/publish-demo', { method: 'POST', body: payload })
+}
+
+export function listDemoTraceShares(
+  signal?: AbortSignal,
+): Promise<{ shares: DemoTraceShareMeta[] }> {
+  return requestAgentOps('/admin/traces/shares', { signal })
+}
+
+export async function revokeDemoTraceShare(shareToken: string): Promise<void> {
+  const token = await getCurrentAccessToken()
+  if (!token) {
+    throw new Error('Authentication session expired. Please sign in again.')
+  }
+  const resp = await fetch(
+    `${API_BASE}/api/v1/admin/traces/${encodeURIComponent(shareToken)}`,
+    {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${token}` },
+    },
+  )
+  if (!resp.ok) {
+    const body = (await resp.json().catch(() => null)) as { detail?: string } | null
+    throw new Error(body?.detail || `Failed to revoke share (${resp.status})`)
+  }
+}
+
+export interface DepartmentReadinessReport {
+  total_official_departments: number
+  operational_count: number
+  unconfigured_count: number
+  departments: Array<{
+    department_code: string
+    department_name: string
+    department_exists: boolean
+    employee_configured: boolean
+    employee_active: boolean
+    published_revision_available: boolean
+    operational: boolean
+    missing_requirements: string[]
+  }>
+}
+
+export function fetchDepartmentAiReadiness(
+  signal?: AbortSignal,
+): Promise<DepartmentReadinessReport> {
+  return requestAgentOps<DepartmentReadinessReport>('/admin/department-ai/readiness', { signal })
+}
