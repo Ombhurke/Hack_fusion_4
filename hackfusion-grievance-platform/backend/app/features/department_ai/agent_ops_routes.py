@@ -619,6 +619,116 @@ def get_department_ai_readiness(
     }
 
 
+# ---------------------------------------------------------------------------
+# D1-C: Judge-Accessible Redacted Public Demo Trace Viewer (Disabled by Default)
+# ---------------------------------------------------------------------------
+_DEMO_TRACE_SHARES: dict[str, dict[str, Any]] = {}
+
+
+class PublishDemoTraceRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    title: str = Field(min_length=3, max_length=120)
+    is_sensitive: bool = False
+    identity_hiding: bool = False
+    expires_in_minutes: int = Field(default=60, ge=5, le=1440)
+    events: list[dict[str, Any]] = Field(default_factory=list, max_length=100)
+
+
+@agent_ops_router.post("/admin/traces/publish-demo")
+def publish_redacted_demo_trace(
+    payload: PublishDemoTraceRequest,
+    actor: AuthenticatedCitizen = Depends(get_current_citizen),
+    ops_svc: DepartmentOperationsService = Depends(get_department_operations_service),
+) -> dict[str, Any]:
+    """Explicitly publish a revocable, expiring, B6 allowlist-projected demo trace."""
+    import secrets
+    from datetime import UTC, datetime, timedelta
+
+    from fastapi import HTTPException
+
+    dashboard = ops_svc.get_dashboard(actor)
+    if dashboard.scope != "platform_admin":
+        raise HTTPException(
+            status_code=403,
+            detail="Administrator authority is required to publish a demonstration trace.",
+        )
+    if payload.is_sensitive or payload.identity_hiding:
+        raise HTTPException(
+            status_code=403,
+            detail="Sensitive or identity-hiding runs cannot be published as public demo traces.",
+        )
+    safe_events = project_public_trace_events(
+        payload.events,
+        run_id=f"demo-{secrets.token_hex(4)}",
+        correlation_id=f"corr-{secrets.token_hex(4)}",
+    )
+    token = secrets.token_urlsafe(18)
+    now = datetime.now(UTC)
+    expires_at = now + timedelta(minutes=payload.expires_in_minutes)
+    _DEMO_TRACE_SHARES[token] = {
+        "title": sanitize_safe_summary(payload.title, max_len=120),
+        "events": safe_events,
+        "omitted_restricted_count": max(0, len(payload.events) - len(safe_events)),
+        "published_at": now.isoformat(),
+        "expires_at": expires_at.isoformat(),
+        "expires_ts": expires_at.timestamp(),
+        "revoked": False,
+    }
+    return {
+        "share_token": token,
+        "public_path": f"/api/v1/public/demo-trace/{token}",
+        "expires_at": expires_at.isoformat(),
+        "included_events": len(safe_events),
+        "omitted_restricted_count": max(0, len(payload.events) - len(safe_events)),
+    }
+
+
+@agent_ops_router.delete("/admin/traces/{share_token}")
+def revoke_redacted_demo_trace(
+    share_token: str,
+    actor: AuthenticatedCitizen = Depends(get_current_citizen),
+    ops_svc: DepartmentOperationsService = Depends(get_department_operations_service),
+) -> dict[str, Any]:
+    """Revoke a previously published demonstration trace immediately."""
+    from fastapi import HTTPException
+
+    dashboard = ops_svc.get_dashboard(actor)
+    if dashboard.scope != "platform_admin":
+        raise HTTPException(status_code=403, detail="Administrator authority required.")
+    entry = _DEMO_TRACE_SHARES.get(share_token)
+    if entry is None:
+        raise HTTPException(status_code=404, detail="Demo trace share not found.")
+    entry["revoked"] = True
+    return {"share_token": share_token, "revoked": True}
+
+
+@agent_ops_router.get("/public/demo-trace/{share_token}")
+def get_redacted_demo_trace(share_token: str) -> Any:
+    """Read-only judge demo trace returning strictly B6 allowlist-projected data (noindex)."""
+    from datetime import UTC, datetime
+
+    from fastapi import HTTPException
+    from fastapi.responses import JSONResponse
+
+    entry = _DEMO_TRACE_SHARES.get(share_token)
+    if entry is None or entry.get("revoked"):
+        raise HTTPException(status_code=404, detail="Demo trace not found or revoked.")
+    if datetime.now(UTC).timestamp() >= float(entry.get("expires_ts", 0)):
+        raise HTTPException(status_code=404, detail="Demo trace has expired.")
+    return JSONResponse(
+        content={
+            "visibility": "public_demo_redacted",
+            "title": entry["title"],
+            "published_at": entry["published_at"],
+            "expires_at": entry["expires_at"],
+            "events": entry["events"],
+            "omitted_restricted_count": entry["omitted_restricted_count"],
+        },
+        headers={"X-Robots-Tag": "noindex, nofollow"},
+    )
+
+
 @agent_ops_router.get("/officer/ai/intelligence")
 def get_predictive_district_intelligence(
     department_id: str | None = Query(default=None),
