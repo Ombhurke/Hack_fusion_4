@@ -34,6 +34,8 @@ class AssignGrievanceRequest(BaseModel):
     assigned_officer_id: uuid.UUID
     assignment_reason: str | None = Field(default=None, max_length=240)
     jurisdiction_id: uuid.UUID | None = None
+    expected_version: int | None = Field(default=None, ge=1)
+    idempotency_key: str | None = Field(default=None, max_length=128)
 
 
 class AssignGrievanceResponse(BaseModel):
@@ -44,10 +46,73 @@ class AssignGrievanceResponse(BaseModel):
     tracking_ref: str
     department_id: uuid.UUID | None
     jurisdiction_id: uuid.UUID | None
-    assigned_officer_id: uuid.UUID
+    assigned_officer_id: uuid.UUID | None
     canonical_status: str
     assignment_reason: str | None
     effective_from: datetime
+    sla_due_at_preserved: bool = True
+    replayed: bool = False
+    fallback_queue: str | None = None
+
+
+DelegationScope = Literal[
+    "FIELD_INSPECTION",
+    "ONSITE_VERIFICATION",
+    "FOLLOW_UP",
+    "CITIZEN_COORDINATION",
+]
+
+
+class FieldDelegationRequest(BaseModel):
+    """Supervisor request to delegate a field task to an eligible available officer."""
+
+    target_officer_id: uuid.UUID
+    delegation_scope: DelegationScope = "FIELD_INSPECTION"
+    rationale: str = Field(..., min_length=5, max_length=500)
+    expected_version: int | None = Field(default=None, ge=1)
+    idempotency_key: str | None = Field(default=None, max_length=128)
+    fallback_to_safe_queue: bool = True
+
+
+class FieldDelegationResponse(BaseModel):
+    """Outcome of a field delegation request (assigned or safely queued)."""
+
+    delegation_id: uuid.UUID
+    grievance_id: uuid.UUID
+    tracking_ref: str
+    outcome: Literal["DELEGATED", "SAFE_QUEUE_FALLBACK"]
+    target_officer_id: uuid.UUID | None
+    delegation_scope: DelegationScope
+    queue_name: str | None = None
+    reason: str
+    sla_due_at_snapshot: datetime | None = None
+    sla_due_at_preserved: bool = True
+    replayed: bool = False
+
+
+class SafeQueueFallbackRequest(BaseModel):
+    """Place a case in a visible accountable queue when no officer is available."""
+
+    reason: str = Field(..., min_length=5, max_length=300)
+    queue_name: Literal["UNASSIGNED_SAFE_QUEUE", "SUPERVISOR_QUEUE", "SENSITIVE_REVIEW_QUEUE"] = (
+        "UNASSIGNED_SAFE_QUEUE"
+    )
+    expected_version: int | None = Field(default=None, ge=1)
+    idempotency_key: str | None = Field(default=None, max_length=128)
+
+
+class SafeQueueFallbackResponse(BaseModel):
+    """Confirmation after keeping a grievance safely in an accountable queue."""
+
+    assignment_id: uuid.UUID | None
+    grievance_id: uuid.UUID
+    tracking_ref: str
+    queue_name: str
+    canonical_status: str
+    reason: str
+    sla_due_at_preserved: bool = True
+    effective_from: datetime
+    replayed: bool = False
 
 
 class GrievanceAssignmentHistoryItem(BaseModel):

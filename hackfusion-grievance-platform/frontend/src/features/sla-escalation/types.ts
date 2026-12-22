@@ -15,6 +15,11 @@ export interface EscalationCandidateItem {
   trigger_kind: string
   hours_remaining: number
   already_notified: boolean
+  risk_level?: string | null
+  risk_basis?: string | null
+  risk_explanation?: string | null
+  historical_sample_size?: number
+  median_resolution_hours?: number | null
 }
 
 export interface EscalationListResponse {

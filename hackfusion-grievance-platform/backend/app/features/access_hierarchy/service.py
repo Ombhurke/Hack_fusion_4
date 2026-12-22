@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import uuid
+from datetime import UTC, datetime
 from typing import Any
 
 from fastapi import HTTPException, status
@@ -103,18 +104,52 @@ def get_permission_matrix() -> RolePermissionMatrixResponse:
 
 
 def resolve_actor_tier(conn: Connection[Any], user_id: uuid.UUID) -> UserTier:
-    """Determine highest active staff role for a user."""
-    with conn.cursor() as cur:
-        cur.execute(
-            """
-            SELECT role FROM app.staff_assignments
-            WHERE user_id = %s AND is_active = true
-            """,
-            (user_id,),
-        )
-        rows = cur.fetchall()
+    """Determine highest active, unexpired staff role for a user."""
+    now = datetime.now(UTC)
+    if isinstance(conn, Connection):
+        try:
+            with conn.cursor() as cur:
+                cur.execute("SAVEPOINT p6_tier_exp")
+                cur.execute(
+                    """
+                    SELECT role, expires_at FROM app.staff_assignments
+                    WHERE user_id = %s AND is_active = true
+                    """,
+                    (user_id,),
+                )
+                rows = cur.fetchall()
+                cur.execute("RELEASE SAVEPOINT p6_tier_exp")
+        except errors.UndefinedColumn:
+            with conn.cursor() as cur:
+                cur.execute("ROLLBACK TO SAVEPOINT p6_tier_exp")
+                cur.execute(
+                    """
+                    SELECT role FROM app.staff_assignments
+                    WHERE user_id = %s AND is_active = true
+                    """,
+                    (user_id,),
+                )
+                rows = cur.fetchall()
+    else:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT role FROM app.staff_assignments
+                WHERE user_id = %s AND is_active = true
+                """,
+                (user_id,),
+            )
+            rows = cur.fetchall()
 
-    roles = {r[0].lower() for r in rows if r[0]}
+    roles: set[str] = set()
+    for r in rows:
+        if not r or not r[0]:
+            continue
+        if len(r) > 1 and isinstance(r[1], datetime):
+            exp = r[1] if r[1].tzinfo else r[1].replace(tzinfo=UTC)
+            if exp <= now:
+                continue
+        roles.add(str(r[0]).lower())
     if "admin" in roles:
         return "admin"
     if "supervisor" in roles:
@@ -122,6 +157,56 @@ def resolve_actor_tier(conn: Connection[Any], user_id: uuid.UUID) -> UserTier:
     if "officer" in roles:
         return "officer"
     return "citizen"
+
+
+def is_staff_role_expired(
+    conn: Connection[Any],
+    user_id: uuid.UUID,
+    *,
+    department_id: uuid.UUID | None = None,
+    reference_now: datetime | None = None,
+) -> bool:
+    """Check whether a staff member's active role(s) have expired (additive-column safe)."""
+    now = reference_now or datetime.now(UTC)
+    try:
+        with conn.cursor() as cur:
+            cur.execute("SAVEPOINT p6_role_expiry_chk")
+            if department_id is not None:
+                cur.execute(
+                    """
+                    SELECT expires_at
+                    FROM app.staff_assignments
+                    WHERE user_id = %s AND department_id = %s AND is_active = true
+                    """,
+                    (user_id, department_id),
+                )
+            else:
+                cur.execute(
+                    """
+                    SELECT expires_at
+                    FROM app.staff_assignments
+                    WHERE user_id = %s AND is_active = true
+                    """,
+                    (user_id,),
+                )
+            rows = cur.fetchall()
+            cur.execute("RELEASE SAVEPOINT p6_role_expiry_chk")
+    except errors.UndefinedColumn, errors.UndefinedTable:
+        with conn.cursor() as cur:
+            cur.execute("ROLLBACK TO SAVEPOINT p6_role_expiry_chk")
+        return False
+
+    if not rows:
+        return False
+    for row in rows:
+        exp = row[0] if row else None
+        if exp is None:
+            return False
+        if isinstance(exp, datetime):
+            aware = exp if exp.tzinfo else exp.replace(tzinfo=UTC)
+            if aware > now:
+                return False
+    return True
 
 
 def evaluate_access(

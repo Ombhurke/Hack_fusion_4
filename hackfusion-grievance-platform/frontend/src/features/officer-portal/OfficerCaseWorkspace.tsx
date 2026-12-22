@@ -1,8 +1,13 @@
 import React, { useContext, useEffect, useState } from 'react'
+import { LifecycleEvidenceGallery } from '../../components/LifecycleEvidenceGallery'
 import { StatusBadge } from '../../components/ui'
 import { useLocale } from '../../i18n/localeContextState'
 import { StaffScopeContext } from '../../services/staffScopeContext'
-import type { ConversationPageResponse, GrievanceAttachmentItem } from '../../types/citizen'
+import type {
+  ConversationPageResponse,
+  GrievanceAttachmentItem,
+  OfficerResolutionContextResponse,
+} from '../../types/citizen'
 import type { OfficerQueueCaseCardItem } from '../../types/officer'
 import {
   EvidenceAnalysisCard,
@@ -15,7 +20,9 @@ import { AssignmentControlPanel } from '../assignments'
 import { fetchDepartmentStaff } from '../assignments/api'
 import { CaseApprovalsAndDelegationPanel } from '../department-ai/components/CaseApprovalsAndDelegationPanel'
 import { RelatedIncidentsReviewPanel } from '../department-ai/components/RelatedIncidentsReviewPanel'
+import { RunActivityPanel } from '../department-ai/components/RunActivityPanel'
 import { TriageRoutingReviewCard } from '../department-ai/components/TriageRoutingReviewCard'
+import type { DepartmentAiRunRecord, ExecutionEventItem } from '../department-ai/types'
 import { fetchOperationalTimeline } from '../event-replay/api'
 import { OperationalReplayStudio } from '../event-replay/OperationalReplayStudio'
 import type { OperationalReplayResponse } from '../event-replay/types'
@@ -31,12 +38,26 @@ import { ReassignmentPanel, type OfficerOption } from '../reassignment'
 import { featureAuthFetch } from '../sharedAuthFetch'
 import { SlaBreakdownCard } from '../sla-monitoring'
 import { StatusTransitionPanel } from '../status-transitions'
+import {
+  fetchOfficerResolutionContext,
+  requestStaffLifecycleSignedUrl,
+} from '../status-transitions/api'
 import { AuditComparisonSection } from './AuditComparisonPanel'
+import { B6EventFeedPanel } from './B6EventFeedPanel'
+import { adaptExecutionEventsToB6, type B6OperationalEvent } from './b6OperationalEvents'
+import { OperationalPolicySummaryCard } from './OperationalPolicySummaryCard'
 
 export interface OfficerCaseWorkspaceProps {
   item: OfficerQueueCaseCardItem
   onClose: () => void
   onCaseUpdated?: () => void
+  /** Optional D1 run trace stream embedded directly into Activity & Copilot tab. */
+  aiRuns?: DepartmentAiRunRecord[]
+  aiExecutionEvents?: ExecutionEventItem[]
+  /** Optional pre-adapted B6 events (e.g., from parent or isolated fixture test). */
+  b6Events?: B6OperationalEvent[]
+  b6IsFixturePreview?: boolean
+  onRefreshAiRuns?: () => void
 }
 
 interface OfficerCaseDetailMetadata {
@@ -44,6 +65,17 @@ interface OfficerCaseDetailMetadata {
   incident_duration?: string | null
   reference_number?: string | null
   desired_outcome?: string | null
+  identity_hiding?: boolean
+  sla_risk_level?: string | null
+  sla_risk_basis?: string | null
+  sla_risk_explanation?: string | null
+  policy_outcome?: string | null
+  policy_rule_code?: string | null
+  policy_review_reason?: string | null
+  accountable_queue?: string | null
+  has_active_dispute?: boolean | null
+  ai_confidence?: number | null
+  ai_sentiment?: string | null
 }
 
 type WorkspaceTab =
@@ -57,6 +89,11 @@ export const OfficerCaseWorkspace: React.FC<OfficerCaseWorkspaceProps> = ({
   item,
   onClose,
   onCaseUpdated,
+  aiRuns = [],
+  aiExecutionEvents = [],
+  b6Events,
+  b6IsFixturePreview = false,
+  onRefreshAiRuns,
 }) => {
   const { t, formatDateTime } = useLocale()
   const staffScope = useContext(StaffScopeContext)
@@ -65,6 +102,8 @@ export const OfficerCaseWorkspace: React.FC<OfficerCaseWorkspaceProps> = ({
   const [commChannel, setCommChannel] = useState<'citizen' | 'internal'>('citizen')
   const [staffOptions, setStaffOptions] = useState<OfficerOption[]>([])
   const [caseDetailMeta, setCaseDetailMeta] = useState<OfficerCaseDetailMetadata | null>(null)
+  const [resolutionCtx, setResolutionCtx] = useState<OfficerResolutionContextResponse | null>(null)
+  const [resolutionCtxError, setResolutionCtxError] = useState<string | null>(null)
 
   // C8 Citizen-Department thread
   const [messagesPage, setMessagesPage] = useState<ConversationPageResponse | null>(null)
@@ -144,6 +183,21 @@ export const OfficerCaseWorkspace: React.FC<OfficerCaseWorkspaceProps> = ({
         })
         .catch(() => {
           if (active) setCaseAttachments([])
+        })
+      void fetchOfficerResolutionContext(item.tracking_ref)
+        .then((ctx) => {
+          if (!active) return
+          setResolutionCtx(ctx)
+          setResolutionCtxError(null)
+        })
+        .catch((err) => {
+          if (!active) return
+          setResolutionCtx(null)
+          setResolutionCtxError(
+            err instanceof Error
+              ? err.message
+              : 'Lifecycle evidence view is restricted or unavailable.',
+          )
         })
     } else if (activeTab === 'replay_ai') {
       void fetchOperationalTimeline(item.id)
@@ -392,6 +446,23 @@ export const OfficerCaseWorkspace: React.FC<OfficerCaseWorkspaceProps> = ({
 
       {activeTab === 'operations' && (
         <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
+          <OperationalPolicySummaryCard
+            data={{
+              policyOutcome: caseDetailMeta?.policy_outcome,
+              policyRuleCode: caseDetailMeta?.policy_rule_code,
+              policyReviewReason: caseDetailMeta?.policy_review_reason,
+              accountableQueue: caseDetailMeta?.accountable_queue,
+              isSensitive: Boolean(item.is_sensitive),
+              identityHiding: Boolean(caseDetailMeta?.identity_hiding),
+              assignedOfficerId: item.assigned_officer_id,
+              slaRiskLevel: caseDetailMeta?.sla_risk_level,
+              slaRiskBasis: caseDetailMeta?.sla_risk_basis,
+              slaRiskExplanation: caseDetailMeta?.sla_risk_explanation,
+              hasActiveDispute: caseDetailMeta?.has_active_dispute,
+              aiConfidence: caseDetailMeta?.ai_confidence,
+              aiSentiment: caseDetailMeta?.ai_sentiment,
+            }}
+          />
           <AssignmentControlPanel
             grievanceRefOrId={item.tracking_ref}
             departmentId={item.department_id}
@@ -602,6 +673,44 @@ export const OfficerCaseWorkspace: React.FC<OfficerCaseWorkspaceProps> = ({
             onAudienceChange={(nextAud) => setAudience(nextAud)}
           />
 
+          <section
+            aria-label="Resolution and Dispute Evidence (D2 / B5)"
+            className="rounded-lg border border-[var(--ls-border)] bg-white p-4 space-y-3"
+          >
+            <div>
+              <h3 className="text-sm font-semibold text-[var(--ls-ink)]">
+                Lifecycle Evidence — Resolution &amp; Dispute Proof (B5)
+              </h3>
+              <p className="text-xs text-[var(--ls-muted)]">
+                Embedded authorized D2 evidence gallery. Unsubmitted citizen dispute drafts remain hidden from staff.
+              </p>
+            </div>
+            {resolutionCtxError ? (
+              <div role="alert" className="rounded border border-amber-200 bg-amber-50 p-2.5 text-xs text-amber-950">
+                {resolutionCtxError}
+              </div>
+            ) : (
+              <>
+                <LifecycleEvidenceGallery
+                  title="Submitted Resolution Proof"
+                  items={(resolutionCtx?.attempts ?? []).flatMap((a) => a.evidence ?? [])}
+                  emptyText="No finalized resolution evidence uploaded yet."
+                  onRequestSignedUrl={(evidenceId) =>
+                    requestStaffLifecycleSignedUrl(item.tracking_ref, evidenceId)
+                  }
+                />
+                <LifecycleEvidenceGallery
+                  title="Finalized Citizen Dispute Evidence"
+                  items={resolutionCtx?.dispute_evidence ?? []}
+                  emptyText="No finalized dispute counter-evidence attached."
+                  onRequestSignedUrl={(evidenceId) =>
+                    requestStaffLifecycleSignedUrl(item.tracking_ref, evidenceId)
+                  }
+                />
+              </>
+            )}
+          </section>
+
           <div className="rounded-lg border border-[var(--ls-border)] bg-slate-50 p-4 space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h3 className="text-sm font-semibold text-[var(--ls-ink)]">
@@ -706,6 +815,19 @@ export const OfficerCaseWorkspace: React.FC<OfficerCaseWorkspaceProps> = ({
             initialGrievanceRef={item.tracking_ref}
             grievanceId={item.id}
             departmentId={item.department_id}
+          />
+
+          <B6EventFeedPanel
+            events={b6Events ?? adaptExecutionEventsToB6(aiExecutionEvents)}
+            canViewRestricted={isSupervisor}
+            isFixturePreview={b6IsFixturePreview}
+          />
+
+          <RunActivityPanel
+            runs={aiRuns}
+            executionEvents={aiExecutionEvents}
+            refreshing={false}
+            onRefresh={() => onRefreshAiRuns?.()}
           />
 
           <OperationalReplayStudio timeline={replayTimeline} />

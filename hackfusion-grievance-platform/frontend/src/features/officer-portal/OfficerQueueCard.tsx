@@ -6,8 +6,17 @@ import { useLocale } from '../../i18n/localeContextState'
 import type { PriorityLevel } from '../../types/citizen'
 import type { OfficerQueueCaseCardItem } from '../../types/officer'
 
+export interface OfficerQueueCardItemWithOps extends OfficerQueueCaseCardItem {
+  identity_hiding?: boolean
+  sla_risk_level?: string | null
+  policy_rule_code?: string | null
+  policy_review_reason?: string | null
+  ai_confidence?: number | null
+  ai_sentiment?: string | null
+}
+
 export interface OfficerQueueCardProps {
-  item: OfficerQueueCaseCardItem
+  item: OfficerQueueCardItemWithOps
   onOpenCase: (item: OfficerQueueCaseCardItem) => void
   headingLevel?: 2 | 3
 }
@@ -68,6 +77,39 @@ export const OfficerQueueCard: React.FC<OfficerQueueCardProps> = ({
             {item.is_sensitive ? (
               <span className="inline-flex items-center rounded border border-rose-200 bg-rose-50 px-2 py-0.5 text-xs font-medium text-rose-900">
                 {t('officerQueue.sensitiveBadge')}
+              </span>
+            ) : null}
+            {item.identity_hiding ? (
+              <span className="inline-flex items-center rounded border border-rose-300 bg-rose-50 px-2 py-0.5 text-xs font-medium text-rose-950">
+                Identity Hidden
+              </span>
+            ) : null}
+            {item.sla_risk_level ? (
+              <span
+                className={`inline-flex items-center rounded border px-2 py-0.5 text-xs font-medium ${
+                  item.sla_risk_level === 'OVERDUE'
+                    ? 'border-red-300 bg-red-50 text-red-900'
+                    : item.sla_risk_level === 'AT_RISK' || item.sla_risk_level === 'APPROACHING'
+                      ? 'border-amber-300 bg-amber-50 text-amber-950'
+                      : 'border-slate-200 bg-slate-50 text-slate-700'
+                }`}
+              >
+                SLA: {item.sla_risk_level}
+              </span>
+            ) : null}
+            {typeof item.ai_confidence === 'number' && Number.isFinite(item.ai_confidence) ? (
+              <span className="inline-flex items-center rounded border border-slate-200 bg-slate-50 px-2 py-0.5 text-[11px] font-medium text-slate-800">
+                AI Conf: {Math.round(item.ai_confidence * 100)}%
+              </span>
+            ) : null}
+            {item.ai_sentiment ? (
+              <span className="inline-flex items-center rounded border border-slate-200 bg-slate-50 px-2 py-0.5 text-[11px] font-medium text-slate-800">
+                Sentiment: {item.ai_sentiment}
+              </span>
+            ) : null}
+            {item.policy_rule_code ? (
+              <span className="inline-flex items-center rounded border border-indigo-200 bg-indigo-50 px-2 py-0.5 font-mono text-[11px] font-medium text-indigo-900">
+                {item.policy_rule_code}
               </span>
             ) : null}
           </div>

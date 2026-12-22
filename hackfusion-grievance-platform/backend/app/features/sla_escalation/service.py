@@ -14,6 +14,11 @@ from app.core.config import Settings
 from app.core.database import open_rls_transaction
 from app.features.audit.schemas import AuditEventInput
 from app.features.audit.service import record_audit_event, staff_actor_kind
+from app.features.sla.risk import (
+    SlaRiskPrediction,
+    load_category_historical_durations,
+    predict_sla_deadline_risk,
+)
 from app.features.sla_escalation.schemas import (
     EscalationCandidateItem,
     EscalationEvaluateResponse,
@@ -25,24 +30,65 @@ _ROLE_PRIORITY: dict[str, int] = {"admin": 3, "supervisor": 2, "officer": 1}
 
 
 def _resolve_actor_role(conn: Connection[Any], user_id: uuid.UUID) -> str:
-    with conn.cursor() as cur:
-        cur.execute(
-            """
-            SELECT role
-            FROM app.staff_assignments
-            WHERE user_id = %s
-              AND is_active = true
-              AND role IN ('officer', 'supervisor', 'admin')
-            """,
-            (user_id,),
-        )
-        rows = cur.fetchall()
-    if not rows:
+    now = datetime.now(UTC)
+    if isinstance(conn, Connection):
+        try:
+            with conn.cursor() as cur:
+                cur.execute("SAVEPOINT o10_role_exp")
+                cur.execute(
+                    """
+                    SELECT role, expires_at
+                    FROM app.staff_assignments
+                    WHERE user_id = %s
+                      AND is_active = true
+                      AND role IN ('officer', 'supervisor', 'admin')
+                    """,
+                    (user_id,),
+                )
+                rows = cur.fetchall()
+                cur.execute("RELEASE SAVEPOINT o10_role_exp")
+        except errors.UndefinedColumn:
+            with conn.cursor() as cur:
+                cur.execute("ROLLBACK TO SAVEPOINT o10_role_exp")
+                cur.execute(
+                    """
+                    SELECT role
+                    FROM app.staff_assignments
+                    WHERE user_id = %s
+                      AND is_active = true
+                      AND role IN ('officer', 'supervisor', 'admin')
+                    """,
+                    (user_id,),
+                )
+                rows = cur.fetchall()
+    else:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT role
+                FROM app.staff_assignments
+                WHERE user_id = %s
+                  AND is_active = true
+                  AND role IN ('officer', 'supervisor', 'admin')
+                """,
+                (user_id,),
+            )
+            rows = cur.fetchall()
+    valid_roles: list[str] = []
+    for row in rows:
+        if not row or not row[0]:
+            continue
+        if len(row) > 1 and isinstance(row[1], datetime):
+            exp = row[1] if row[1].tzinfo else row[1].replace(tzinfo=UTC)
+            if exp <= now:
+                continue
+        valid_roles.append(str(row[0]))
+    if not valid_roles:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Active officer or supervisor role required.",
         )
-    return max((str(row[0]) for row in rows), key=lambda role: _ROLE_PRIORITY.get(role, 0))
+    return max(valid_roles, key=lambda role: _ROLE_PRIORITY.get(role, 0))
 
 
 def classify_escalation(
@@ -52,6 +98,7 @@ def classify_escalation(
     priority: str,
     sla_due_at: datetime | None,
     critical_ack_due_at: datetime | None,
+    risk_prediction: SlaRiskPrediction | None = None,
 ) -> tuple[EscalationTier, str, float] | None:
     """Return (tier, trigger_kind, hours_remaining) when escalation threshold triggers."""
     if canonical_status in {"RESOLVED", "CLOSED"}:
@@ -72,6 +119,8 @@ def classify_escalation(
             return ("L2_OVERDUE", "SLA_RESOLUTION_BREACH", round(due_diff_hours, 2))
         if due_diff_hours <= 24.0:
             return ("L1_WARNING", "SLA_APPROACHING_24H", round(due_diff_hours, 2))
+        if risk_prediction is not None and risk_prediction.risk_level == "AT_RISK":
+            return ("L1_WARNING", "SLA_HISTORICAL_AT_RISK", round(due_diff_hours, 2))
 
     return None
 
@@ -90,12 +139,14 @@ def _scan_open_candidates(conn: Connection[Any], now: datetime) -> list[Escalati
                 d.department_name,
                 g.assigned_officer_id,
                 g.sla_due_at,
-                g.critical_ack_due_at
+                g.critical_ack_due_at,
+                g.category_id,
+                g.created_at
             FROM app.grievances g
             LEFT JOIN app.departments d ON d.id = g.department_id
             WHERE g.status NOT IN ('RESOLVED', 'CLOSED')
               AND (
-                  (g.sla_due_at IS NOT NULL AND g.sla_due_at <= %s + interval '24 hours')
+                  g.sla_due_at IS NOT NULL
                   OR (
                       g.priority = 'CRITICAL'
                       AND g.critical_ack_due_at IS NOT NULL
@@ -105,18 +156,46 @@ def _scan_open_candidates(conn: Connection[Any], now: datetime) -> list[Escalati
             ORDER BY g.sla_due_at ASC NULLS LAST
             LIMIT 100
             """,
-            (now, now),
+            (now,),
         )
         rows = cur.fetchall()
 
+    is_real_db = isinstance(conn, Connection)
+    hist_cache: dict[tuple[str, uuid.UUID | None, str], Any] = {}
     candidates: list[EscalationCandidateItem] = []
     for row in rows:
+        created_at = row[11] if len(row) > 11 and isinstance(row[11], datetime) else None
+        category_id = str(row[10]) if len(row) > 10 and row[10] is not None else None
+        dept_id = row[5] if isinstance(row[5], uuid.UUID) else None
+        priority = str(row[4])
+        risk_pred: SlaRiskPrediction | None = None
+        if row[8] is not None and created_at is not None:
+            hist_stats = None
+            if is_real_db and category_id:
+                cache_key = (category_id, dept_id, priority.upper())
+                if cache_key not in hist_cache:
+                    hist_cache[cache_key] = load_category_historical_durations(
+                        conn,
+                        category_id=category_id,
+                        department_id=dept_id,
+                        priority=priority,
+                    )
+                hist_stats = hist_cache[cache_key]
+            risk_pred = predict_sla_deadline_risk(
+                created_at,
+                row[8],
+                now,
+                canonical_status=str(row[3]),
+                historical_stats=hist_stats,
+            )
+
         match = classify_escalation(
             now=now,
             canonical_status=str(row[3]),
-            priority=str(row[4]),
+            priority=priority,
             sla_due_at=row[8],
             critical_ack_due_at=row[9],
+            risk_prediction=risk_pred,
         )
         if match is None:
             continue
@@ -127,7 +206,7 @@ def _scan_open_candidates(conn: Connection[Any], now: datetime) -> list[Escalati
                 tracking_ref=row[1],
                 title=row[2],
                 canonical_status=row[3],
-                priority=row[4],
+                priority=priority,
                 department_id=row[5],
                 department_name=row[6],
                 assigned_officer_id=row[7],
@@ -136,6 +215,11 @@ def _scan_open_candidates(conn: Connection[Any], now: datetime) -> list[Escalati
                 escalation_tier=tier,
                 trigger_kind=trigger_kind,
                 hours_remaining=hours_rem,
+                risk_level=risk_pred.risk_level if risk_pred else None,
+                risk_basis=risk_pred.basis if risk_pred else None,
+                risk_explanation=risk_pred.explanation if risk_pred else None,
+                historical_sample_size=risk_pred.sample_size if risk_pred else 0,
+                median_resolution_hours=(risk_pred.median_resolution_hours if risk_pred else None),
             )
         )
     return candidates
@@ -249,6 +333,7 @@ def evaluate_and_emit_escalations(
                 safe_metadata={
                     "evaluated_count": len(candidates),
                     "newly_escalated_count": newly_escalated,
+                    "duplicate_skipped_count": duplicate_skipped,
                     "mode": mode,
                 },
             ),

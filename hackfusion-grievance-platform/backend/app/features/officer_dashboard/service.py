@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import uuid
+from datetime import UTC, datetime
 from typing import Any
 
 from fastapi import HTTPException, status
@@ -41,48 +42,116 @@ _ROLE_PRIORITY: dict[str, int] = {
 
 
 def resolve_staff_scopes(conn: Connection[Any], user_id: uuid.UUID) -> list[StaffScopeItem]:
-    """Load active staff assignments for the actor or raise 403 if non-staff."""
-    with conn.cursor() as cur:
-        cur.execute(
-            """
-            SELECT
-                sa.id,
-                sa.role,
-                sa.department_id,
-                d.source_department_id,
-                d.department_name,
-                sa.jurisdiction_id,
-                j.name,
-                sa.is_active
-            FROM app.staff_assignments sa
-            LEFT JOIN app.departments d ON d.id = sa.department_id
-            LEFT JOIN app.jurisdictions j ON j.id = sa.jurisdiction_id
-            WHERE sa.user_id = %s
-              AND sa.is_active = true
-              AND sa.role IN ('officer', 'supervisor', 'admin')
-            ORDER BY sa.created_at ASC
-            """,
-            (user_id,),
-        )
-        rows = cur.fetchall()
+    """Load active, unexpired staff assignments for the actor or raise 403 if non-staff."""
+    now = datetime.now(UTC)
+    if isinstance(conn, Connection):
+        from psycopg import errors as pg_errors
 
-    scopes = [
-        StaffScopeItem(
-            assignment_id=row[0],
-            role=row[1],
-            department_id=row[2],
-            department_code=row[3],
-            department_name=row[4],
-            jurisdiction_id=row[5],
-            jurisdiction_name=row[6],
-            is_active=bool(row[7]),
+        try:
+            with conn.cursor() as cur:
+                cur.execute("SAVEPOINT o1_scopes_exp")
+                cur.execute(
+                    """
+                    SELECT
+                        sa.id,
+                        sa.role,
+                        sa.department_id,
+                        d.source_department_id,
+                        d.department_name,
+                        sa.jurisdiction_id,
+                        j.name,
+                        sa.is_active,
+                        sa.expires_at
+                    FROM app.staff_assignments sa
+                    LEFT JOIN app.departments d ON d.id = sa.department_id
+                    LEFT JOIN app.jurisdictions j ON j.id = sa.jurisdiction_id
+                    WHERE sa.user_id = %s
+                      AND sa.is_active = true
+                      AND sa.role IN ('officer', 'supervisor', 'admin')
+                    ORDER BY sa.created_at ASC
+                    """,
+                    (user_id,),
+                )
+                rows = cur.fetchall()
+                cur.execute("RELEASE SAVEPOINT o1_scopes_exp")
+        except pg_errors.UndefinedColumn:
+            with conn.cursor() as cur:
+                cur.execute("ROLLBACK TO SAVEPOINT o1_scopes_exp")
+                cur.execute(
+                    """
+                    SELECT
+                        sa.id,
+                        sa.role,
+                        sa.department_id,
+                        d.source_department_id,
+                        d.department_name,
+                        sa.jurisdiction_id,
+                        j.name,
+                        sa.is_active
+                    FROM app.staff_assignments sa
+                    LEFT JOIN app.departments d ON d.id = sa.department_id
+                    LEFT JOIN app.jurisdictions j ON j.id = sa.jurisdiction_id
+                    WHERE sa.user_id = %s
+                      AND sa.is_active = true
+                      AND sa.role IN ('officer', 'supervisor', 'admin')
+                    ORDER BY sa.created_at ASC
+                    """,
+                    (user_id,),
+                )
+                rows = cur.fetchall()
+    else:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT
+                    sa.id,
+                    sa.role,
+                    sa.department_id,
+                    d.source_department_id,
+                    d.department_name,
+                    sa.jurisdiction_id,
+                    j.name,
+                    sa.is_active
+                FROM app.staff_assignments sa
+                LEFT JOIN app.departments d ON d.id = sa.department_id
+                LEFT JOIN app.jurisdictions j ON j.id = sa.jurisdiction_id
+                WHERE sa.user_id = %s
+                  AND sa.is_active = true
+                  AND sa.role IN ('officer', 'supervisor', 'admin')
+                ORDER BY sa.created_at ASC
+                """,
+                (user_id,),
+            )
+            rows = cur.fetchall()
+
+    scopes: list[StaffScopeItem] = []
+    saw_expired = False
+    for row in rows:
+        if len(row) > 8 and isinstance(row[8], datetime):
+            exp = row[8] if row[8].tzinfo else row[8].replace(tzinfo=UTC)
+            if exp <= now:
+                saw_expired = True
+                continue
+        scopes.append(
+            StaffScopeItem(
+                assignment_id=row[0],
+                role=row[1],
+                department_id=row[2],
+                department_code=row[3],
+                department_name=row[4],
+                jurisdiction_id=row[5],
+                jurisdiction_name=row[6],
+                is_active=bool(row[7]),
+            )
         )
-        for row in rows
-    ]
     if not scopes:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Active officer or supervisor assignment required.",
+            detail=(
+                "Staff role assignment has expired."
+                if saw_expired
+                else "Active officer or supervisor assignment required."
+            ),
         )
     return scopes
 
@@ -323,6 +392,96 @@ def get_officer_grievance_detail(
                     reporter_contact_hint=priv_row[2],
                 )
 
+        # D3 enrichment: honest nullable SLA risk, latest policy decision & active dispute flag.
+        sla_risk_level: str | None = None
+        sla_risk_basis: str | None = None
+        sla_risk_explanation: str | None = None
+        policy_outcome: str | None = None
+        policy_rule_code: str | None = None
+        policy_review_reason: str | None = None
+        accountable_queue: str | None = (
+            "UNASSIGNED_SAFE_QUEUE" if assigned_officer_id is None else "ASSIGNED_OFFICER"
+        )
+        has_active_dispute: bool | None = None
+
+        if isinstance(conn, Connection) or getattr(conn, "_d3_ops_strict", False):
+            from psycopg import errors as pg_errors
+
+            from app.features.sla.risk import (
+                load_category_historical_durations,
+                predict_sla_deadline_risk,
+            )
+
+            hist_stats = load_category_historical_durations(
+                conn,
+                category_id=str(row[7]),
+                department_id=row[10] if isinstance(row[10], uuid.UUID) else None,
+                priority=str(row[5]),
+            )
+            risk_pred = predict_sla_deadline_risk(
+                row[20],
+                row[18],
+                datetime.now(UTC),
+                canonical_status=str(row[4]),
+                resolved_at=row[22],
+                historical_stats=hist_stats,
+            )
+            sla_risk_level = risk_pred.risk_level
+            sla_risk_basis = risk_pred.basis
+            sla_risk_explanation = risk_pred.explanation
+
+            try:
+                with conn.cursor() as cur:
+                    cur.execute("SAVEPOINT d3_detail_policy")
+                    cur.execute(
+                        """
+                        SELECT outcome, rule_code, reason, queue_name
+                        FROM app.operational_policy_decisions
+                        WHERE grievance_id = %s
+                        ORDER BY created_at DESC
+                        LIMIT 1
+                        """,
+                        (row[0],),
+                    )
+                    pol_row = cur.fetchone()
+                    cur.execute("RELEASE SAVEPOINT d3_detail_policy")
+                if pol_row is not None:
+                    policy_outcome = str(pol_row[0])
+                    policy_rule_code = str(pol_row[1])
+                    policy_review_reason = str(pol_row[2])
+                    accountable_queue = str(pol_row[3])
+            except (
+                pg_errors.UndefinedTable,
+                pg_errors.UndefinedColumn,
+                pg_errors.InsufficientPrivilege,
+            ):
+                with conn.cursor() as cur:
+                    cur.execute("ROLLBACK TO SAVEPOINT d3_detail_policy")
+
+            try:
+                with conn.cursor() as cur:
+                    cur.execute("SAVEPOINT d3_detail_disp")
+                    cur.execute(
+                        """
+                        SELECT EXISTS (
+                            SELECT 1 FROM app.grievance_disputes
+                            WHERE grievance_id = %s
+                              AND review_status IN ('PENDING', 'UNDER_REVIEW')
+                        )
+                        """,
+                        (row[0],),
+                    )
+                    d_row = cur.fetchone()
+                    cur.execute("RELEASE SAVEPOINT d3_detail_disp")
+                has_active_dispute = bool(d_row[0]) if d_row else False
+            except (
+                pg_errors.UndefinedTable,
+                pg_errors.UndefinedColumn,
+                pg_errors.InsufficientPrivilege,
+            ):
+                with conn.cursor() as cur:
+                    cur.execute("ROLLBACK TO SAVEPOINT d3_detail_disp")
+
     return OfficerGrievanceDetailResponse(
         id=row[0],
         tracking_ref=row[1],
@@ -358,6 +517,17 @@ def get_officer_grievance_detail(
         reference_number=row[26] if len(row) > 26 else None,
         desired_outcome=row[27] if len(row) > 27 else None,
         private_details=private_details,
+        sla_risk_level=sla_risk_level,
+        sla_risk_basis=sla_risk_basis,
+        sla_risk_explanation=sla_risk_explanation,
+        policy_outcome=policy_outcome,
+        policy_rule_code=policy_rule_code,
+        policy_review_reason=policy_review_reason,
+        accountable_queue=accountable_queue,
+        has_active_dispute=has_active_dispute,
+        # Never invent upstream AI confidence or sentiment when D1 has not supplied them.
+        ai_confidence=None,
+        ai_sentiment=None,
     )
 
 

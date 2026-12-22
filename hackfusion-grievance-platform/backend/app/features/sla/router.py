@@ -7,6 +7,7 @@ from fastapi import APIRouter, Depends
 from app.core.auth import AuthenticatedCitizen, get_current_citizen
 from app.core.config import Settings, get_settings
 from app.features.sla import service
+from app.features.sla.risk import SlaRiskPrediction
 from app.features.sla.schemas import SlaBreakdownResponse, SlaPreviewRequest
 
 router = APIRouter(prefix="/officer", tags=["sla-engine"])
@@ -20,6 +21,16 @@ def read_grievance_sla(
 ) -> SlaBreakdownResponse:
     """Return SLA deadline breakdown and health status for a grievance."""
     return service.get_grievance_sla_breakdown(actor, ref_or_id, settings)
+
+
+@router.get("/grievances/{ref_or_id}/sla/risk", response_model=SlaRiskPrediction)
+def read_grievance_sla_risk(
+    ref_or_id: str,
+    actor: AuthenticatedCitizen = Depends(get_current_citizen),
+    settings: Settings = Depends(get_settings),
+) -> SlaRiskPrediction:
+    """Return transparent statistical SLA deadline-risk prediction (not ML)."""
+    return service.get_grievance_sla_risk(actor, ref_or_id, settings)
 
 
 @router.post("/sla/preview", response_model=SlaBreakdownResponse)

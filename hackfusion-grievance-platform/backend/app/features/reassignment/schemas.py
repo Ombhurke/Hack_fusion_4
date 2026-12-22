@@ -15,6 +15,7 @@ class ReassignGrievanceRequest(BaseModel):
     reassignment_reason: str = Field(min_length=5, max_length=240)
     jurisdiction_id: uuid.UUID | None = None
     expected_version: int | None = Field(default=None, ge=1)
+    idempotency_key: str | None = Field(default=None, max_length=128)
 
     @field_validator("reassignment_reason")
     @classmethod
@@ -35,6 +36,8 @@ class ReassignGrievanceResponse(BaseModel):
     new_officer_id: uuid.UUID
     reassignment_reason: str
     effective_from: datetime
+    sla_due_at_preserved: bool = True
+    replayed: bool = False
 
 
 class ReassignmentTimelineItem(BaseModel):

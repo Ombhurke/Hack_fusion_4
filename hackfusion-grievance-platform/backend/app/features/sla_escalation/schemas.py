@@ -28,6 +28,11 @@ class EscalationCandidateItem(BaseModel):
     trigger_kind: str
     hours_remaining: float
     already_notified: bool = False
+    risk_level: str | None = None
+    risk_basis: str | None = None
+    risk_explanation: str | None = None
+    historical_sample_size: int = 0
+    median_resolution_hours: float | None = None
 
 
 class EscalationListResponse(BaseModel):

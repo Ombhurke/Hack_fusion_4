@@ -13,7 +13,11 @@ from app.features.assignments.schemas import (
     AssignGrievanceRequest,
     AssignGrievanceResponse,
     DepartmentStaffDirectoryResponse,
+    FieldDelegationRequest,
+    FieldDelegationResponse,
     GrievanceAssignmentHistoryResponse,
+    SafeQueueFallbackRequest,
+    SafeQueueFallbackResponse,
 )
 
 router = APIRouter(prefix="/officer", tags=["assignments"])
@@ -42,6 +46,28 @@ def assign_single_grievance(
 ) -> AssignGrievanceResponse:
     """Assign an open grievance to a target officer."""
     return service.assign_grievance(actor, ref_or_id, payload, settings)
+
+
+@router.post("/grievances/{ref_or_id}/delegate", response_model=FieldDelegationResponse)
+def delegate_grievance_field_task(
+    ref_or_id: str,
+    payload: FieldDelegationRequest,
+    actor: AuthenticatedCitizen = Depends(get_current_citizen),
+    settings: Settings = Depends(get_settings),
+) -> FieldDelegationResponse:
+    """Delegate a field task to an eligible officer or fall back to safe queue."""
+    return service.delegate_field_task(actor, ref_or_id, payload, settings)
+
+
+@router.post("/grievances/{ref_or_id}/safe-queue", response_model=SafeQueueFallbackResponse)
+def move_grievance_to_safe_queue(
+    ref_or_id: str,
+    payload: SafeQueueFallbackRequest,
+    actor: AuthenticatedCitizen = Depends(get_current_citizen),
+    settings: Settings = Depends(get_settings),
+) -> SafeQueueFallbackResponse:
+    """Place a grievance in a visible accountable queue preserving SLA deadlines."""
+    return service.assign_to_safe_queue(actor, ref_or_id, payload, settings)
 
 
 @router.get(

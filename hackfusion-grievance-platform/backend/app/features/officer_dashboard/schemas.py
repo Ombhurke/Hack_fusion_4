@@ -108,3 +108,14 @@ class OfficerGrievanceDetailResponse(BaseModel):
     reference_number: str | None = None
     desired_outcome: str | None = None
     private_details: OfficerPrivateDetailsProjection | None = None
+    # D3 operational enrichment (nullable; never fabricated when upstream D1 data is absent)
+    sla_risk_level: str | None = None
+    sla_risk_basis: str | None = None
+    sla_risk_explanation: str | None = None
+    policy_outcome: str | None = None
+    policy_rule_code: str | None = None
+    policy_review_reason: str | None = None
+    accountable_queue: str | None = None
+    has_active_dispute: bool | None = None
+    ai_confidence: float | None = None
+    ai_sentiment: str | None = None

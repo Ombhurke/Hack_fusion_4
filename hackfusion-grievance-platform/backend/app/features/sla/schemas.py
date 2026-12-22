@@ -7,6 +7,8 @@ from datetime import date, datetime
 
 from pydantic import BaseModel, Field
 
+from app.features.sla.risk import SlaRiskPrediction
+
 
 class SlaBreakdownResponse(BaseModel):
     """Computed SLA policy and countdown status for a grievance or preview."""
@@ -26,6 +28,7 @@ class SlaBreakdownResponse(BaseModel):
     critical_ack_due_at: datetime | None
     sla_health: str
     remaining_hours: float
+    risk_prediction: SlaRiskPrediction | None = None
 
 
 class SlaPreviewRequest(BaseModel):

@@ -37,39 +37,99 @@ class _StaffAssignmentRow:
     role: str
     department_id: uuid.UUID | None
     jurisdiction_id: uuid.UUID | None
+    expires_at: datetime | None = None
+    availability_status: str = "AVAILABLE"
+
+
+def _row_is_expired(expires_at: datetime | None, reference_now: datetime) -> bool:
+    if expires_at is None:
+        return False
+    ref = reference_now if reference_now.tzinfo else reference_now.replace(tzinfo=UTC)
+    exp = expires_at if expires_at.tzinfo else expires_at.replace(tzinfo=UTC)
+    return exp <= ref
 
 
 def _fetch_actor_assignments(
     conn: Connection[Any], user_id: uuid.UUID
 ) -> list[_StaffAssignmentRow]:
-    with conn.cursor() as cur:
-        cur.execute(
-            """
-            SELECT role, department_id, jurisdiction_id
-            FROM app.staff_assignments
-            WHERE user_id = %s
-              AND is_active = true
-              AND role IN ('officer', 'supervisor', 'admin')
-            """,
-            (user_id,),
-        )
-        rows = cur.fetchall()
+    now = datetime.now(UTC)
+    if isinstance(conn, Connection):
+        try:
+            with conn.cursor() as cur:
+                cur.execute("SAVEPOINT o3_actor_exp")
+                cur.execute(
+                    """
+                    SELECT role, department_id, jurisdiction_id, expires_at, availability_status
+                    FROM app.staff_assignments
+                    WHERE user_id = %s
+                      AND is_active = true
+                      AND role IN ('officer', 'supervisor', 'admin')
+                    """,
+                    (user_id,),
+                )
+                rows = cur.fetchall()
+                cur.execute("RELEASE SAVEPOINT o3_actor_exp")
+        except errors.UndefinedColumn:
+            with conn.cursor() as cur:
+                cur.execute("ROLLBACK TO SAVEPOINT o3_actor_exp")
+                cur.execute(
+                    """
+                    SELECT role, department_id, jurisdiction_id
+                    FROM app.staff_assignments
+                    WHERE user_id = %s
+                      AND is_active = true
+                      AND role IN ('officer', 'supervisor', 'admin')
+                    """,
+                    (user_id,),
+                )
+                rows = cur.fetchall()
+    else:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT role, department_id, jurisdiction_id
+                FROM app.staff_assignments
+                WHERE user_id = %s
+                  AND is_active = true
+                  AND role IN ('officer', 'supervisor', 'admin')
+                """,
+                (user_id,),
+            )
+            rows = cur.fetchall()
     if not rows:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Active officer or supervisor role required to manage status.",
         )
     assignments: list[_StaffAssignmentRow] = []
+    saw_any_expired = False
     for row in rows:
         role = str(row[0])
-        dept = row[1] if len(row) > 1 else None
-        jur = row[2] if len(row) > 2 else None
+        dept = row[1] if len(row) > 1 and isinstance(row[1], uuid.UUID) else None
+        jur = row[2] if len(row) > 2 and isinstance(row[2], uuid.UUID) else None
+        exp = row[3] if len(row) > 3 and isinstance(row[3], datetime) else None
+        avail = str(row[4]) if len(row) > 4 and row[4] is not None else "AVAILABLE"
+        if _row_is_expired(exp, now):
+            saw_any_expired = True
+            continue
         assignments.append(
             _StaffAssignmentRow(
                 role=role,
-                department_id=dept if isinstance(dept, uuid.UUID) else None,
-                jurisdiction_id=jur if isinstance(jur, uuid.UUID) else None,
+                department_id=dept,
+                jurisdiction_id=jur,
+                expires_at=exp,
+                availability_status=avail,
             )
+        )
+    if not assignments:
+        detail = (
+            "Staff role assignment has expired and cannot authorize status updates."
+            if saw_any_expired
+            else "Active officer or supervisor role required to manage status."
+        )
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=detail,
         )
     return assignments
 
@@ -136,18 +196,71 @@ def _check_transition_policy(
     actor_role: str,
     auto_resolution_allowed: bool,
     is_sensitive: bool = False,
+    identity_hiding: bool = False,
+    actor_kind: str = "officer",
+    confidence: float | None = None,
+    confidence_threshold: float = 0.70,
+    evidence_sufficient: bool = True,
 ) -> tuple[bool, bool, str | None]:
     """Single shared policy decision governing options and transition execution."""
-    is_reviewer = actor_role in {"supervisor", "admin"}
+    if target_status == "REJECTED":
+        return (
+            False,
+            True,
+            "AUTO_REJECT_FORBIDDEN: Grievances cannot be rejected automatically.",
+        )
+
+    is_automated = actor_kind in {"agent", "system"}
+    is_reviewer = (not is_automated) and actor_role in {"supervisor", "admin"}
     supervisor_only = False
 
-    if is_sensitive and target_status in {"RESOLVED", "CLOSED"}:
+    if (is_sensitive or identity_hiding) and target_status in {"RESOLVED", "CLOSED"}:
         supervisor_only = True
-        if not is_reviewer:
+        if is_automated:
+            code = (
+                "SENSITIVE_AUTO_CLOSE_FORBIDDEN"
+                if is_sensitive
+                else "IDENTITY_HIDING_AUTO_CLOSE_FORBIDDEN"
+            )
             return (
                 False,
                 True,
-                "Sensitive grievances require supervisor review before resolution or closure.",
+                f"{code}: Sensitive or identity-hiding grievances must never be "
+                "automatically resolved or closed.",
+            )
+        if not is_reviewer:
+            flag_label = "Sensitive" if is_sensitive else "Identity-hiding"
+            return (
+                False,
+                True,
+                f"{flag_label} grievances require supervisor review before resolution or closure.",
+            )
+    elif is_automated and target_status == "CLOSED":
+        return (
+            False,
+            True,
+            "AI_CLOSE_REQUIRES_CONFIRMATION: CLOSED requires citizen confirmation or "
+            "authorized human review.",
+        )
+    elif is_automated and target_status == "RESOLVED":
+        if not auto_resolution_allowed:
+            return (
+                False,
+                True,
+                "AUTO_RESOLUTION_DISALLOWED: Category policy requires human review.",
+            )
+        if confidence is None or confidence < confidence_threshold:
+            return (
+                False,
+                True,
+                "LOW_CONFIDENCE_REVIEW_REQUIRED: Model confidence is missing or below "
+                f"threshold ({confidence_threshold:.2f}).",
+            )
+        if not evidence_sufficient:
+            return (
+                False,
+                True,
+                "INSUFFICIENT_EVIDENCE_REVIEW_REQUIRED: Completion evidence is insufficient.",
             )
     elif target_status == "RESOLVED" and current_status == "IN_PROGRESS":
         supervisor_only = not auto_resolution_allowed
@@ -191,6 +304,7 @@ def compute_allowed_options(
     actor_role: str,
     auto_resolution_allowed: bool,
     is_sensitive: bool = False,
+    identity_hiding: bool = False,
 ) -> list[AllowedTransitionOption]:
     """Compute allowed target statuses given current status, role, and category policy."""
     candidates = ALLOWED_TRANSITIONS.get(current_status, ())
@@ -203,6 +317,7 @@ def compute_allowed_options(
             actor_role=actor_role,
             auto_resolution_allowed=auto_resolution_allowed,
             is_sensitive=is_sensitive,
+            identity_hiding=identity_hiding,
         )
         if not allowed:
             continue
@@ -238,7 +353,8 @@ def get_allowed_transitions(
                     g.auto_resolution_allowed,
                     g.department_id,
                     g.jurisdiction_id,
-                    g.is_sensitive
+                    g.is_sensitive,
+                    g.identity_hiding
                 FROM app.grievances g
                 WHERE {where_clause}
                 """,
@@ -253,6 +369,7 @@ def get_allowed_transitions(
         case_dept = row[5] if len(row) > 5 and isinstance(row[5], uuid.UUID) else None
         case_jur = row[6] if len(row) > 6 and isinstance(row[6], uuid.UUID) else None
         is_sensitive = bool(row[7]) if len(row) > 7 else False
+        identity_hiding = bool(row[8]) if len(row) > 8 else False
         actor_role = _select_role_for_case(
             assignments,
             department_id=case_dept,
@@ -266,6 +383,7 @@ def get_allowed_transitions(
         actor_role=actor_role,
         auto_resolution_allowed=auto_resolution_allowed,
         is_sensitive=is_sensitive,
+        identity_hiding=identity_hiding,
     )
     return AllowedTransitionsResponse(
         grievance_id=row[0],
@@ -288,6 +406,9 @@ def apply_status_transition_in_tx(
     actor_kind: str | None = None,
     actor_assignments: list[_StaffAssignmentRow] | None = None,
     allow_dispute_reopen: bool = False,
+    confidence: float | None = None,
+    confidence_threshold: float = 0.70,
+    evidence_sufficient: bool = True,
     payload: TransitionRequest,
 ) -> TransitionResponse:
     """Validate and apply a canonical status transition inside an active RLS transaction."""
@@ -304,7 +425,8 @@ def apply_status_transition_in_tx(
                 g.closed_at,
                 g.department_id,
                 g.jurisdiction_id,
-                g.is_sensitive
+                g.is_sensitive,
+                g.identity_hiding
             FROM app.grievances g
             WHERE {grievance_lookup_sql}
             FOR UPDATE
@@ -329,6 +451,7 @@ def apply_status_transition_in_tx(
     case_dept = row[7] if len(row) > 7 and isinstance(row[7], uuid.UUID) else None
     case_jur = row[8] if len(row) > 8 and isinstance(row[8], uuid.UUID) else None
     is_sensitive = bool(row[9]) if len(row) > 9 else False
+    identity_hiding = bool(row[10]) if len(row) > 10 else False
 
     effective_role = actor_role or "officer"
     if actor_assignments is not None:
@@ -370,6 +493,11 @@ def apply_status_transition_in_tx(
         actor_role=effective_role,
         auto_resolution_allowed=auto_resolution_allowed,
         is_sensitive=is_sensitive,
+        identity_hiding=identity_hiding,
+        actor_kind=effective_kind,
+        confidence=confidence,
+        confidence_threshold=confidence_threshold,
+        evidence_sufficient=evidence_sufficient,
     )
     if not allowed:
         raise HTTPException(

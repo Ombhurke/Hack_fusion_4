@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
+import re
 import smtplib
 import uuid
 from datetime import UTC, datetime, timedelta
 from email.message import EmailMessage
-from typing import Protocol
+from typing import Any, Literal, Protocol
 
 import psycopg
 from fastapi import HTTPException, status
@@ -37,6 +38,99 @@ _STAFF_OUTBOX_AUTH_DETAIL = (
 _SUPPRESSION_WRITE_AUTH_DETAIL = (
     "Active platform administrator or supervisor authorization is required to suppress recipients."
 )
+
+
+_EMAIL_RE = re.compile(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b")
+_PHONE_RE = re.compile(r"(?<!\d)(?:\+91[\s-]?)?[6-9]\d{9}(?!\d)")
+_LONG_ID_RE = re.compile(r"(?<!\d)\d{12,16}(?!\d)")
+
+OperationalNotificationType = Literal[
+    "ASSIGNMENT_CREATED",
+    "CASE_REASSIGNED",
+    "FIELD_TASK_DELEGATED",
+    "SAFE_QUEUE_FALLBACK",
+    "SUPERVISOR_REVIEW_REQUESTED",
+    "SUPERVISOR_REVIEW_DECISION",
+    "SLA_WARNING",
+    "SLA_ESCALATION",
+    "DISPUTE_SUBMITTED",
+    "DISPUTE_DECIDED",
+]
+
+
+def sanitize_operational_message(text: str, *, max_len: int = 280) -> str:
+    """Strip secrets, emails, phone numbers, and long IDs from operational notifications."""
+    cleaned = redact_secrets(text or "")
+    cleaned = _EMAIL_RE.sub("[redacted-email]", cleaned)
+    cleaned = _PHONE_RE.sub("[redacted-phone]", cleaned)
+    cleaned = _LONG_ID_RE.sub("[redacted-id]", cleaned)
+    cleaned = " ".join(cleaned.split()).strip()
+    return cleaned[:max_len]
+
+
+def emit_operational_notification_in_tx(
+    conn: psycopg.Connection[Any],
+    *,
+    recipient_user_id: uuid.UUID,
+    grievance_id: uuid.UUID | None,
+    notification_type: OperationalNotificationType,
+    template_key: str,
+    safe_message: str,
+    idempotency_key: str,
+) -> tuple[uuid.UUID | None, bool, Literal["persisted", "migration_pending"]]:
+    """Persist an idempotent, PII-scrubbed operational notification inside an active TX.
+
+    Returns `(notification_id, already_existed, storage_mode)`.
+    """
+    scrubbed = sanitize_operational_message(safe_message)
+    clean_key = idempotency_key.strip()[:160]
+    try:
+        with conn.cursor() as cur:
+            cur.execute("SAVEPOINT d3_op_notif_sp")
+            cur.execute(
+                """
+                INSERT INTO app.notifications (
+                    recipient_user_id,
+                    grievance_id,
+                    notification_type,
+                    template_key,
+                    safe_message,
+                    idempotency_key
+                )
+                VALUES (%s, %s, %s, %s, %s, %s)
+                ON CONFLICT (idempotency_key) DO NOTHING
+                RETURNING id
+                """,
+                (
+                    recipient_user_id,
+                    grievance_id,
+                    notification_type,
+                    template_key[:80],
+                    scrubbed,
+                    clean_key,
+                ),
+            )
+            inserted = cur.fetchone()
+            if inserted is not None:
+                cur.execute("RELEASE SAVEPOINT d3_op_notif_sp")
+                return inserted[0], False, "persisted"
+
+            cur.execute(
+                """
+                SELECT id
+                FROM app.notifications
+                WHERE idempotency_key = %s
+                LIMIT 1
+                """,
+                (clean_key,),
+            )
+            existing = cur.fetchone()
+            cur.execute("RELEASE SAVEPOINT d3_op_notif_sp")
+            return (existing[0] if existing else None), True, "persisted"
+    except errors.UndefinedTable, errors.UndefinedColumn, errors.InsufficientPrivilege:
+        with conn.cursor() as cur:
+            cur.execute("ROLLBACK TO SAVEPOINT d3_op_notif_sp")
+        return None, False, "migration_pending"
 
 
 class NotificationTransportError(RuntimeError):

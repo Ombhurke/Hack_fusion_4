@@ -934,6 +934,95 @@ def create_staff_lifecycle_signed_url(
     )
 
 
+def authorize_scoped_lifecycle_evidence_refs(
+    *,
+    actor: AuthenticatedCitizen,
+    ref_or_id: str,
+    evidence_ids: list[uuid.UUID],
+    settings: Settings,
+    review_context: str = "staff_review",
+) -> list[LifecycleEvidenceItem]:
+    """B5 boundary guard: verify authorization for every requested lifecycle evidence ID.
+
+    Rules:
+    - Staff callers must hold an active, unexpired assignment covering the grievance scope.
+    - Unsubmitted citizen `STAGED` dispute drafts are never exposed to staff.
+    - Citizen callers may inspect only their own grievance's finalized citizen-visible items
+      plus their own dispute evidence; never pending/internal officer resolution drafts.
+    - Unknown or cross-grievance evidence IDs fail closed with HTTP 403/404.
+    """
+    if not evidence_ids:
+        return []
+    unique_ids = list(dict.fromkeys(evidence_ids))
+
+    if review_context == "citizen_self":
+        with open_rls_transaction(actor.user_id, settings=settings) as conn:
+            grievance_id, _, _ = _resolve_citizen_owned_grievance(conn, actor.user_id, ref_or_id)
+            _require_lifecycle_tables(conn)
+            rows = conn.execute(
+                f"""
+                {_EVIDENCE_SELECT}
+                WHERE grievance_id = %s
+                  AND id = ANY(%s::uuid[])
+                  AND deleted_at IS NULL
+                ORDER BY created_at ASC;
+                """,
+                (grievance_id, unique_ids),
+            ).fetchall()
+            items = [_row_to_evidence_item(r) for r in rows]
+            if len(items) != len(unique_ids):
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="One or more evidence references are unauthorized or not found.",
+                )
+            for item in items:
+                if item.evidence_purpose == "RESOLUTION_EVIDENCE" and (
+                    item.visibility != "CASE_PARTICIPANTS" or item.upload_state != "FINALIZED"
+                ):
+                    raise HTTPException(
+                        status_code=status.HTTP_403_FORBIDDEN,
+                        detail="Pending or internal officer resolution evidence is restricted.",
+                    )
+                if (
+                    item.evidence_purpose == "DISPUTE_EVIDENCE"
+                    and item.uploaded_by != actor.user_id
+                ):
+                    raise HTTPException(
+                        status_code=status.HTTP_403_FORBIDDEN,
+                        detail="Cannot access another citizen's dispute evidence.",
+                    )
+            return items
+
+    grievance_id, _, _, _ = _authorize_officer_grievance(actor, ref_or_id, settings)
+    with open_rls_transaction(actor.user_id, settings=settings) as conn:
+        _require_lifecycle_tables(conn)
+        rows = conn.execute(
+            f"""
+            {_EVIDENCE_SELECT}
+            WHERE grievance_id = %s
+              AND id = ANY(%s::uuid[])
+              AND deleted_at IS NULL
+            ORDER BY created_at ASC;
+            """,
+            (grievance_id, unique_ids),
+        ).fetchall()
+        items = [_row_to_evidence_item(r) for r in rows]
+        if len(items) != len(unique_ids):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="One or more evidence references are outside this authorized grievance.",
+            )
+        for item in items:
+            if item.evidence_purpose == "DISPUTE_EVIDENCE" and (
+                item.upload_state != "FINALIZED" or item.visibility != "CASE_PARTICIPANTS"
+            ):
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="Unsubmitted citizen dispute drafts are restricted from staff access.",
+                )
+        return items
+
+
 def create_staff_attachment_signed_url(
     *,
     actor: AuthenticatedCitizen,

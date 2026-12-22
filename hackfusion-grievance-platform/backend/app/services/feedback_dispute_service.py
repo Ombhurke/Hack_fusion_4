@@ -475,14 +475,51 @@ def submit_resolution_dispute(
                 update={"evidence_items": [_row_to_evidence_item(er) for er in ev_rows]}
             )
 
-        # Invoke typed O3 transition hook cleanly; pending adapter keeps status unchanged.
-        hook_result = port.request_reopen_from_dispute(
-            conn,
-            grievance_id=grievance_id,
-            dispute_id=dispute_item.id,
-            actor_user_id=citizen.user_id,
-            dispute_reason=payload.dispute_reason,
-        )
+        # Invoke typed O3 transition hook cleanly; live citizen submission uses
+        # PendingO3TransitionAdapter so citizens can NEVER directly reopen grievances.
+        if port is DEFAULT_O3_TRANSITION_PORT:
+            hook_result = PendingO3TransitionAdapter().request_reopen_from_dispute(
+                conn,
+                grievance_id=grievance_id,
+                dispute_id=dispute_item.id,
+                actor_user_id=citizen.user_id,
+                dispute_reason=payload.dispute_reason,
+            )
+            if isinstance(conn, Connection):
+                from app.features.notifications.service import emit_operational_notification_in_tx
+
+                try:
+                    with conn.cursor() as cur:
+                        cur.execute("SAVEPOINT d3_disp_notif_lookup")
+                        cur.execute(
+                            "SELECT assigned_officer_id FROM app.grievances WHERE id = %s",
+                            (grievance_id,),
+                        )
+                        owner_row = cur.fetchone()
+                        cur.execute("RELEASE SAVEPOINT d3_disp_notif_lookup")
+                    if owner_row and owner_row[0] is not None:
+                        emit_operational_notification_in_tx(
+                            conn,
+                            recipient_user_id=owner_row[0],
+                            grievance_id=grievance_id,
+                            notification_type="DISPUTE_SUBMITTED",
+                            template_key="ops.dispute.submitted",
+                            safe_message=(
+                                f"Citizen dispute submitted for review on {tracking_ref}."
+                            ),
+                            idempotency_key=f"disp-sub:{dispute_item.id}",
+                        )
+                except Exception:
+                    with conn.cursor() as cur:
+                        cur.execute("ROLLBACK TO SAVEPOINT d3_disp_notif_lookup")
+        else:
+            hook_result = port.request_reopen_from_dispute(
+                conn,
+                grievance_id=grievance_id,
+                dispute_id=dispute_item.id,
+                actor_user_id=citizen.user_id,
+                dispute_reason=payload.dispute_reason,
+            )
         if hook_result.transition_applied and hook_result.related_status_history_id is not None:
             updated = conn.execute(
                 """

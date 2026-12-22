@@ -12,6 +12,11 @@ from psycopg import Connection, errors
 from app.core.auth import AuthenticatedCitizen
 from app.core.config import Settings
 from app.core.database import open_rls_transaction
+from app.features.assignments.service import (
+    _is_expired,
+    _is_strict_db,
+    validate_target_officer_in_tx,
+)
 from app.features.audit.schemas import AuditEventInput
 from app.features.audit.service import (
     AuditPersistenceError,
@@ -30,24 +35,73 @@ _ROLE_PRIORITY: dict[str, int] = {"admin": 3, "supervisor": 2, "officer": 1}
 
 
 def _resolve_actor_role(conn: Connection[Any], user_id: uuid.UUID) -> str:
-    with conn.cursor() as cur:
-        cur.execute(
-            """
-            SELECT role
-            FROM app.staff_assignments
-            WHERE user_id = %s
-              AND is_active = true
-              AND role IN ('officer', 'supervisor', 'admin')
-            """,
-            (user_id,),
-        )
-        rows = cur.fetchall()
+    now = datetime.now(UTC)
+    if isinstance(conn, Connection):
+        try:
+            with conn.cursor() as cur:
+                cur.execute("SAVEPOINT o9_role_exp")
+                cur.execute(
+                    """
+                    SELECT role, expires_at
+                    FROM app.staff_assignments
+                    WHERE user_id = %s
+                      AND is_active = true
+                      AND role IN ('officer', 'supervisor', 'admin')
+                    """,
+                    (user_id,),
+                )
+                rows = cur.fetchall()
+                cur.execute("RELEASE SAVEPOINT o9_role_exp")
+        except errors.UndefinedColumn:
+            with conn.cursor() as cur:
+                cur.execute("ROLLBACK TO SAVEPOINT o9_role_exp")
+                cur.execute(
+                    """
+                    SELECT role
+                    FROM app.staff_assignments
+                    WHERE user_id = %s
+                      AND is_active = true
+                      AND role IN ('officer', 'supervisor', 'admin')
+                    """,
+                    (user_id,),
+                )
+                rows = cur.fetchall()
+    else:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT role
+                FROM app.staff_assignments
+                WHERE user_id = %s
+                  AND is_active = true
+                  AND role IN ('officer', 'supervisor', 'admin')
+                """,
+                (user_id,),
+            )
+            rows = cur.fetchall()
     if not rows:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Active officer or supervisor role required for bulk assignment.",
         )
-    return max((str(row[0]) for row in rows), key=lambda role: _ROLE_PRIORITY.get(role, 0))
+    valid_roles: list[str] = []
+    saw_expired = False
+    for row in rows:
+        exp = row[1] if len(row) > 1 and isinstance(row[1], datetime) else None
+        if _is_expired(exp, now):
+            saw_expired = True
+            continue
+        valid_roles.append(str(row[0]))
+    if not valid_roles:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=(
+                "Staff role assignment has expired."
+                if saw_expired
+                else "Active officer or supervisor role required for bulk assignment."
+            ),
+        )
+    return max(valid_roles, key=lambda role: _ROLE_PRIORITY.get(role, 0))
 
 
 def preview_bulk_assignment(
@@ -128,6 +182,7 @@ def execute_bulk_assignment(
     assigned_ids: list[str] = []
 
     with open_rls_transaction(actor.user_id, settings=settings) as conn:
+        strict_db = _is_strict_db(conn)
         actor_role = _resolve_actor_role(conn, actor.user_id)
         actor_kind = "supervisor" if actor_role in {"supervisor", "admin"} else "officer"
 
@@ -193,73 +248,169 @@ def execute_bulk_assignment(
                         )
                         continue
 
+                    if strict_db:
+                        elig = validate_target_officer_in_tx(
+                            conn,
+                            target_user_id=payload.assigned_officer_id,
+                            department_id=dept_id,
+                            jurisdiction_id=juris_id,
+                            reference_now=now,
+                        )
+                        if not elig.eligible:
+                            cur.execute(f"ROLLBACK TO SAVEPOINT {sp_name}")
+                            items.append(
+                                BulkExecuteItemResult(
+                                    grievance_id=gid,
+                                    tracking_ref=tracking_ref,
+                                    outcome="failed",
+                                    message=f"{elig.reason_code}: {elig.reason}",
+                                )
+                            )
+                            continue
+
                     next_status = (
                         "ASSIGNED"
                         if curr_status in {"SUBMITTED", "TRIAGE_PENDING", "NEEDS_CLARIFICATION"}
                         else curr_status
                     )
 
-                    cur.execute(
-                        """
-                        UPDATE app.grievances
-                        SET assigned_officer_id = %s,
-                            status = %s,
-                            updated_at = %s
-                        WHERE id = %s
-                        """,
-                        (payload.assigned_officer_id, next_status, now, gid),
-                    )
-                    cur.execute(
-                        """
-                        INSERT INTO app.grievance_assignments (
-                            grievance_id,
-                            department_id,
-                            jurisdiction_id,
-                            assigned_officer_id,
-                            assigned_by_user_id,
-                            assignment_reason,
-                            effective_from
-                        )
-                        VALUES (%s, %s, %s, %s, %s, %s, %s)
-                        RETURNING id
-                        """,
-                        (
-                            gid,
-                            dept_id,
-                            juris_id,
-                            payload.assigned_officer_id,
-                            actor.user_id,
-                            f"BULK: {payload.assignment_reason}"[:240],
-                            now,
-                        ),
-                    )
-                    inserted = cur.fetchone()
-                    assignment_id = inserted[0] if inserted else uuid.uuid4()
-
-                    if next_status != curr_status:
+                    # Preserve original SLA deadlines; close prior active ownership row first.
+                    if strict_db and next_status != curr_status:
                         cur.execute(
                             """
-                            INSERT INTO app.grievance_status_history (
+                            UPDATE app.grievances
+                            SET assigned_officer_id = %s,
+                                updated_at = %s
+                            WHERE id = %s
+                            """,
+                            (payload.assigned_officer_id, now, gid),
+                        )
+                        cur.execute(
+                            """
+                            UPDATE app.grievance_assignments
+                            SET effective_to = %s
+                            WHERE grievance_id = %s
+                              AND effective_to IS NULL
+                            """,
+                            (now, gid),
+                        )
+                        cur.execute(
+                            """
+                            INSERT INTO app.grievance_assignments (
                                 grievance_id,
-                                from_status,
-                                to_status,
-                                changed_by_user_id,
-                                actor_kind,
-                                reason_code,
-                                safe_note
+                                department_id,
+                                jurisdiction_id,
+                                assigned_officer_id,
+                                assigned_by_user_id,
+                                assignment_reason,
+                                effective_from
                             )
                             VALUES (%s, %s, %s, %s, %s, %s, %s)
+                            RETURNING id
                             """,
                             (
                                 gid,
-                                curr_status,
-                                next_status,
+                                dept_id,
+                                juris_id,
+                                payload.assigned_officer_id,
                                 actor.user_id,
-                                actor_kind,
-                                "BULK_ASSIGNED",
-                                payload.assignment_reason,
+                                f"BULK: {payload.assignment_reason}"[:240],
+                                now,
                             ),
                         )
+                        inserted = cur.fetchone()
+                        assignment_id = inserted[0] if inserted else uuid.uuid4()
+
+                        from app.features.status_transitions.schemas import TransitionRequest
+                        from app.features.status_transitions.service import (
+                            apply_status_transition_in_tx,
+                        )
+
+                        apply_status_transition_in_tx(
+                            conn,
+                            grievance_lookup_sql="g.id = %s",
+                            grievance_lookup_val=gid,
+                            actor_user_id=actor.user_id,
+                            actor_role=actor_role,
+                            actor_kind=actor_kind,
+                            payload=TransitionRequest(
+                                to_status=next_status,  # type: ignore[arg-type]
+                                reason_code="BULK_ASSIGNED",
+                                safe_note=payload.assignment_reason,
+                            ),
+                        )
+                    else:
+                        cur.execute(
+                            """
+                            UPDATE app.grievances
+                            SET assigned_officer_id = %s,
+                                status = %s,
+                                updated_at = %s
+                            WHERE id = %s
+                            """,
+                            (payload.assigned_officer_id, next_status, now, gid),
+                        )
+                        if strict_db:
+                            cur.execute(
+                                """
+                                UPDATE app.grievance_assignments
+                                SET effective_to = %s
+                                WHERE grievance_id = %s
+                                  AND effective_to IS NULL
+                                """,
+                                (now, gid),
+                            )
+                        cur.execute(
+                            """
+                            INSERT INTO app.grievance_assignments (
+                                grievance_id,
+                                department_id,
+                                jurisdiction_id,
+                                assigned_officer_id,
+                                assigned_by_user_id,
+                                assignment_reason,
+                                effective_from
+                            )
+                            VALUES (%s, %s, %s, %s, %s, %s, %s)
+                            RETURNING id
+                            """,
+                            (
+                                gid,
+                                dept_id,
+                                juris_id,
+                                payload.assigned_officer_id,
+                                actor.user_id,
+                                f"BULK: {payload.assignment_reason}"[:240],
+                                now,
+                            ),
+                        )
+                        inserted = cur.fetchone()
+                        assignment_id = inserted[0] if inserted else uuid.uuid4()
+
+                        if next_status != curr_status:
+                            cur.execute(
+                                """
+                                INSERT INTO app.grievance_status_history (
+                                    grievance_id,
+                                    from_status,
+                                    to_status,
+                                    changed_by_user_id,
+                                    actor_kind,
+                                    reason_code,
+                                    safe_note
+                                )
+                                VALUES (%s, %s, %s, %s, %s, %s, %s)
+                                """,
+                                (
+                                    gid,
+                                    curr_status,
+                                    next_status,
+                                    actor.user_id,
+                                    actor_kind,
+                                    "BULK_ASSIGNED",
+                                    payload.assignment_reason,
+                                ),
+                            )
 
                     record_audit_event(
                         conn,

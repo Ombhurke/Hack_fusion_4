@@ -18,6 +18,7 @@ from app.features.audit.service import (
     record_audit_event,
     staff_actor_kind,
 )
+from app.features.notifications.service import emit_operational_notification_in_tx
 from app.features.status_transitions.schemas import TransitionRequest
 from app.features.status_transitions.service import (
     _fetch_actor_assignments,
@@ -45,25 +46,104 @@ _DECISION_TARGET_MAP: dict[SupervisorDecisionKind, tuple[str, tuple[str, ...]]] 
 }
 
 
+def _is_strict_db(conn: Any) -> bool:
+    return isinstance(conn, Connection) or bool(getattr(conn, "_d3_ops_strict", False))
+
+
+def _is_expired(expires_at: datetime | None, reference_now: datetime) -> bool:
+    if expires_at is None:
+        return False
+    ref = reference_now if reference_now.tzinfo else reference_now.replace(tzinfo=UTC)
+    exp = expires_at if expires_at.tzinfo else expires_at.replace(tzinfo=UTC)
+    return exp <= ref
+
+
+def _check_resolution_submitter_self_review(
+    conn: Connection[Any],
+    *,
+    grievance_id: uuid.UUID,
+    actor_user_id: uuid.UUID,
+) -> bool:
+    """Return True if actor submitted the latest resolution attempt for this grievance."""
+    try:
+        with conn.cursor() as cur:
+            cur.execute("SAVEPOINT d3_self_rev_chk")
+            cur.execute(
+                """
+                SELECT submitted_by_user_id
+                FROM app.grievance_resolution_attempts
+                WHERE grievance_id = %s
+                ORDER BY attempt_number DESC, created_at DESC
+                LIMIT 1
+                """,
+                (grievance_id,),
+            )
+            row = cur.fetchone()
+            cur.execute("RELEASE SAVEPOINT d3_self_rev_chk")
+        return bool(row is not None and row[0] == actor_user_id)
+    except errors.UndefinedTable, errors.UndefinedColumn, errors.InsufficientPrivilege:
+        with conn.cursor() as cur:
+            cur.execute("ROLLBACK TO SAVEPOINT d3_self_rev_chk")
+        return False
+
+
 def _require_supervisor_role(conn: Connection[Any], user_id: uuid.UUID) -> str:
-    with conn.cursor() as cur:
-        cur.execute(
-            """
-            SELECT role
-            FROM app.staff_assignments
-            WHERE user_id = %s
-              AND is_active = true
-              AND role IN ('supervisor', 'admin')
-            """,
-            (user_id,),
-        )
-        rows = cur.fetchall()
-    if not rows:
+    now = datetime.now(UTC)
+    if isinstance(conn, Connection):
+        try:
+            with conn.cursor() as cur:
+                cur.execute("SAVEPOINT o14_role_exp")
+                cur.execute(
+                    """
+                    SELECT role, expires_at
+                    FROM app.staff_assignments
+                    WHERE user_id = %s
+                      AND is_active = true
+                      AND role IN ('supervisor', 'admin')
+                    """,
+                    (user_id,),
+                )
+                rows = cur.fetchall()
+                cur.execute("RELEASE SAVEPOINT o14_role_exp")
+        except errors.UndefinedColumn:
+            with conn.cursor() as cur:
+                cur.execute("ROLLBACK TO SAVEPOINT o14_role_exp")
+                cur.execute(
+                    """
+                    SELECT role
+                    FROM app.staff_assignments
+                    WHERE user_id = %s
+                      AND is_active = true
+                      AND role IN ('supervisor', 'admin')
+                    """,
+                    (user_id,),
+                )
+                rows = cur.fetchall()
+    else:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT role
+                FROM app.staff_assignments
+                WHERE user_id = %s
+                  AND is_active = true
+                  AND role IN ('supervisor', 'admin')
+                """,
+                (user_id,),
+            )
+            rows = cur.fetchall()
+    roles: list[str] = []
+    for row in rows:
+        if not row or not row[0]:
+            continue
+        if len(row) > 1 and isinstance(row[1], datetime) and _is_expired(row[1], now):
+            continue
+        roles.append(str(row[0]))
+    if not roles:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Active supervisor or admin assignment required.",
         )
-    roles = [str(row[0]) for row in rows]
     return "admin" if "admin" in roles else "supervisor"
 
 
@@ -167,11 +247,21 @@ def apply_supervisor_decision(
     target_status, valid_sources = _DECISION_TARGET_MAP[payload.decision]
 
     with open_rls_transaction(actor.user_id, settings=settings) as conn:
+        strict_db = _is_strict_db(conn)
         actor_role = _require_supervisor_role(conn, actor.user_id)
         with conn.cursor() as cur:
             cur.execute(
                 f"""
-                SELECT g.id, g.tracking_ref, g.status, g.version, g.resolved_at, g.closed_at
+                SELECT
+                    g.id,
+                    g.tracking_ref,
+                    g.status,
+                    g.version,
+                    g.resolved_at,
+                    g.closed_at,
+                    g.department_id,
+                    g.jurisdiction_id,
+                    g.assigned_officer_id
                 FROM app.grievances g
                 WHERE {where_sql}
                   AND g.is_sensitive = false
@@ -193,6 +283,51 @@ def apply_supervisor_decision(
         current_version = int(row[3])
         resolved_at = row[4]
         closed_at = row[5]
+        department_id = row[6] if len(row) > 6 and isinstance(row[6], uuid.UUID) else None
+        jurisdiction_id = row[7] if len(row) > 7 and isinstance(row[7], uuid.UUID) else None
+        assigned_officer_id = row[8] if len(row) > 8 and isinstance(row[8], uuid.UUID) else None
+
+        if strict_db and (department_id is not None or jurisdiction_id is not None):
+            actor_role = _require_supervisor_scope(
+                conn,
+                actor.user_id,
+                department_id=department_id,
+                jurisdiction_id=jurisdiction_id,
+            )
+
+        # Independent review safeguard: block self-review of own assigned case or attempt.
+        is_self_assigned = assigned_officer_id is not None and assigned_officer_id == actor.user_id
+        is_self_attempt = strict_db and _check_resolution_submitter_self_review(
+            conn,
+            grievance_id=grievance_id,
+            actor_user_id=actor.user_id,
+        )
+        if is_self_assigned or is_self_attempt:
+            try:
+                record_audit_event(
+                    conn,
+                    AuditEventInput(
+                        grievance_id=grievance_id,
+                        actor_user_id=actor.user_id,
+                        actor_kind=staff_actor_kind(actor_role),
+                        action="supervisor.self_review_denied",
+                        target_table="app.grievances",
+                        target_id=str(grievance_id),
+                        policy_version="D3_OPS_POLICY_V1",
+                        outcome="DENIED",
+                        safe_metadata={"decision": payload.decision},
+                    ),
+                    allow_unprovisioned_fallback=True,
+                )
+            except errors.InsufficientPrivilege, AuditPersistenceError, errors.UndefinedTable:
+                pass
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail=(
+                    "SELF_REVIEW_FORBIDDEN: Independent supervisor review prohibits approving "
+                    "or closing your own assigned case or resolution submission."
+                ),
+            )
 
         if payload.expected_version is not None and payload.expected_version != current_version:
             raise HTTPException(
@@ -213,48 +348,70 @@ def apply_supervisor_decision(
         next_closed_at = now if target_status == "CLOSED" else closed_at
 
         try:
-            with conn.cursor() as cur:
-                cur.execute(
-                    """
-                    UPDATE app.grievances
-                    SET status = %s,
-                        resolved_at = %s,
-                        closed_at = %s,
-                        updated_at = %s
-                    WHERE id = %s
-                    RETURNING updated_at
-                    """,
-                    (target_status, next_resolved_at, next_closed_at, now, grievance_id),
-                )
-                upd_row = cur.fetchone()
-                updated_at = upd_row[0] if upd_row else now
-
-                cur.execute(
-                    """
-                    INSERT INTO app.grievance_status_history (
-                        grievance_id,
-                        from_status,
-                        to_status,
-                        changed_by_user_id,
-                        actor_kind,
-                        reason_code,
-                        safe_note
-                    )
-                    VALUES (%s, %s, %s, %s, %s, %s, %s)
-                    RETURNING id
-                    """,
-                    (
-                        grievance_id,
-                        from_status,
-                        target_status,
-                        actor.user_id,
-                        "supervisor",
-                        payload.decision,
-                        payload.decision_note,
+            if strict_db:
+                actor_assignments = _fetch_actor_assignments(conn, actor.user_id)
+                transition_res = apply_status_transition_in_tx(
+                    conn,
+                    grievance_lookup_sql="g.id = %s",
+                    grievance_lookup_val=grievance_id,
+                    actor_user_id=actor.user_id,
+                    actor_role=actor_role,
+                    actor_kind="supervisor",
+                    actor_assignments=actor_assignments,
+                    payload=TransitionRequest(
+                        to_status=target_status,  # type: ignore[arg-type]
+                        reason_code=payload.decision,
+                        safe_note=payload.decision_note,
+                        expected_version=payload.expected_version,
                     ),
                 )
-                hist_row = cur.fetchone()
-                history_id = hist_row[0] if hist_row else uuid.uuid4()
+                history_id = transition_res.status_history_id
+                updated_at = transition_res.updated_at
+                next_resolved_at = transition_res.resolved_at
+                next_closed_at = transition_res.closed_at
+            else:
+                with conn.cursor() as cur:
+                    cur.execute(
+                        """
+                        UPDATE app.grievances
+                        SET status = %s,
+                            resolved_at = %s,
+                            closed_at = %s,
+                            updated_at = %s
+                        WHERE id = %s
+                        RETURNING updated_at
+                        """,
+                        (target_status, next_resolved_at, next_closed_at, now, grievance_id),
+                    )
+                    upd_row = cur.fetchone()
+                    updated_at = upd_row[0] if upd_row else now
+
+                    cur.execute(
+                        """
+                        INSERT INTO app.grievance_status_history (
+                            grievance_id,
+                            from_status,
+                            to_status,
+                            changed_by_user_id,
+                            actor_kind,
+                            reason_code,
+                            safe_note
+                        )
+                        VALUES (%s, %s, %s, %s, %s, %s, %s)
+                        RETURNING id
+                        """,
+                        (
+                            grievance_id,
+                            from_status,
+                            target_status,
+                            actor.user_id,
+                            "supervisor",
+                            payload.decision,
+                            payload.decision_note,
+                        ),
+                    )
+                    hist_row = cur.fetchone()
+                    history_id = hist_row[0] if hist_row else uuid.uuid4()
 
             from app.services.lifecycle_evidence_service import (
                 update_attempt_on_supervisor_decision_in_tx,
@@ -286,6 +443,18 @@ def apply_supervisor_decision(
                 ),
                 allow_unprovisioned_fallback=False,
             )
+            if strict_db and assigned_officer_id is not None:
+                emit_operational_notification_in_tx(
+                    conn,
+                    recipient_user_id=assigned_officer_id,
+                    grievance_id=grievance_id,
+                    notification_type="SUPERVISOR_REVIEW_DECISION",
+                    template_key=f"ops.review.{payload.decision.lower()}",
+                    safe_message=(
+                        f"Supervisor decision {payload.decision} recorded for {tracking_ref}."
+                    ),
+                    idempotency_key=f"rev:{grievance_id}:{history_id}:{payload.decision}",
+                )
         except (errors.InsufficientPrivilege, AuditPersistenceError) as exc:
             raise HTTPException(
                 status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
@@ -316,32 +485,93 @@ def _require_supervisor_scope(
     department_id: uuid.UUID | None = None,
     jurisdiction_id: uuid.UUID | None = None,
 ) -> str:
-    with conn.cursor() as cur:
-        if department_id is None and jurisdiction_id is None:
-            return _require_supervisor_role(conn, user_id)
-        cur.execute(
-            """
-            SELECT role
-            FROM app.staff_assignments
-            WHERE user_id = %s
-              AND is_active = true
-              AND role IN ('supervisor', 'admin')
-              AND (
-                  role = 'admin'
-                  OR (
-                      (%s::uuid IS NULL OR department_id = %s::uuid)
+    now = datetime.now(UTC)
+    if department_id is None and jurisdiction_id is None:
+        return _require_supervisor_role(conn, user_id)
+    if isinstance(conn, Connection):
+        try:
+            with conn.cursor() as cur:
+                cur.execute("SAVEPOINT o14_scope_exp")
+                cur.execute(
+                    """
+                    SELECT role, expires_at
+                    FROM app.staff_assignments
+                    WHERE user_id = %s
+                      AND is_active = true
+                      AND role IN ('supervisor', 'admin')
                       AND (
-                          jurisdiction_id IS NULL
-                          OR %s::uuid IS NULL
-                          OR jurisdiction_id = %s::uuid
+                          role = 'admin'
+                          OR (
+                              (%s::uuid IS NULL OR department_id = %s::uuid)
+                              AND (
+                                  jurisdiction_id IS NULL
+                                  OR %s::uuid IS NULL
+                                  OR jurisdiction_id = %s::uuid
+                              )
+                          )
+                      )
+                    """,
+                    (user_id, department_id, department_id, jurisdiction_id, jurisdiction_id),
+                )
+                rows = cur.fetchall()
+                cur.execute("RELEASE SAVEPOINT o14_scope_exp")
+        except errors.UndefinedColumn:
+            with conn.cursor() as cur:
+                cur.execute("ROLLBACK TO SAVEPOINT o14_scope_exp")
+                cur.execute(
+                    """
+                    SELECT role
+                    FROM app.staff_assignments
+                    WHERE user_id = %s
+                      AND is_active = true
+                      AND role IN ('supervisor', 'admin')
+                      AND (
+                          role = 'admin'
+                          OR (
+                              (%s::uuid IS NULL OR department_id = %s::uuid)
+                              AND (
+                                  jurisdiction_id IS NULL
+                                  OR %s::uuid IS NULL
+                                  OR jurisdiction_id = %s::uuid
+                              )
+                          )
+                      )
+                    """,
+                    (user_id, department_id, department_id, jurisdiction_id, jurisdiction_id),
+                )
+                rows = cur.fetchall()
+    else:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT role
+                FROM app.staff_assignments
+                WHERE user_id = %s
+                  AND is_active = true
+                  AND role IN ('supervisor', 'admin')
+                  AND (
+                      role = 'admin'
+                      OR (
+                          (%s::uuid IS NULL OR department_id = %s::uuid)
+                          AND (
+                              jurisdiction_id IS NULL
+                              OR %s::uuid IS NULL
+                              OR jurisdiction_id = %s::uuid
+                          )
                       )
                   )
-              )
-            """,
-            (user_id, department_id, department_id, jurisdiction_id, jurisdiction_id),
-        )
-        rows = cur.fetchall()
-    if not rows:
+                """,
+                (user_id, department_id, department_id, jurisdiction_id, jurisdiction_id),
+            )
+            rows = cur.fetchall()
+    roles: list[str] = []
+    for row in rows:
+        if not row or not row[0]:
+            continue
+        if len(row) > 1 and isinstance(row[1], datetime) and _is_expired(row[1], now):
+            continue
+        roles.append(str(row[0]))
+    if not roles:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail=(
@@ -349,7 +579,6 @@ def _require_supervisor_scope(
                 "is required."
             ),
         )
-    roles = [str(row[0]) for row in rows]
     return "admin" if "admin" in roles else "supervisor"
 
 
@@ -601,6 +830,67 @@ def apply_supervisor_dispute_decision(
                     "review."
                 ),
             )
+        # Independent review safeguard for disputes: never adjudicate your own resolution.
+        if (
+            not is_sensitive
+            and assigned_officer_id is not None
+            and assigned_officer_id == actor.user_id
+        ):
+            try:
+                record_audit_event(
+                    conn,
+                    AuditEventInput(
+                        grievance_id=grievance_id,
+                        actor_user_id=actor.user_id,
+                        actor_kind=staff_actor_kind(actor_role),
+                        action="supervisor.self_review_denied",
+                        target_table="app.grievance_disputes",
+                        target_id=str(dispute_id),
+                        policy_version="D3_OPS_POLICY_V1",
+                        outcome="DENIED",
+                        safe_metadata={"decision": payload.decision, "reason": "self_assigned"},
+                    ),
+                    allow_unprovisioned_fallback=True,
+                )
+            except errors.InsufficientPrivilege, AuditPersistenceError, errors.UndefinedTable:
+                pass
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail=(
+                    "SELF_REVIEW_FORBIDDEN: A supervisor cannot adjudicate a dispute on their "
+                    "own assigned resolution."
+                ),
+            )
+        if _is_strict_db(conn) and _check_resolution_submitter_self_review(
+            conn,
+            grievance_id=grievance_id,
+            actor_user_id=actor.user_id,
+        ):
+            try:
+                record_audit_event(
+                    conn,
+                    AuditEventInput(
+                        grievance_id=grievance_id,
+                        actor_user_id=actor.user_id,
+                        actor_kind=staff_actor_kind(actor_role),
+                        action="supervisor.self_review_denied",
+                        target_table="app.grievance_disputes",
+                        target_id=str(dispute_id),
+                        policy_version="D3_OPS_POLICY_V1",
+                        outcome="DENIED",
+                        safe_metadata={"decision": payload.decision, "reason": "self_submitted"},
+                    ),
+                    allow_unprovisioned_fallback=True,
+                )
+            except errors.InsufficientPrivilege, AuditPersistenceError, errors.UndefinedTable:
+                pass
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail=(
+                    "SELF_REVIEW_FORBIDDEN: A reviewer cannot adjudicate a dispute on their "
+                    "own submitted resolution attempt."
+                ),
+            )
 
         if payload.expected_version is not None and payload.expected_version != current_version:
             raise HTTPException(
@@ -693,6 +983,18 @@ def apply_supervisor_dispute_decision(
                 ),
                 allow_unprovisioned_fallback=False,
             )
+            if _is_strict_db(conn) and assigned_officer_id is not None:
+                emit_operational_notification_in_tx(
+                    conn,
+                    recipient_user_id=assigned_officer_id,
+                    grievance_id=grievance_id,
+                    notification_type="DISPUTE_DECIDED",
+                    template_key=f"ops.dispute.{payload.decision.lower()}",
+                    safe_message=(
+                        f"Dispute decision {payload.decision} recorded for {tracking_ref}."
+                    ),
+                    idempotency_key=f"disp-dec:{dispute_id}:{payload.decision}",
+                )
         except (errors.InsufficientPrivilege, AuditPersistenceError) as exc:
             raise HTTPException(
                 status_code=status.HTTP_503_SERVICE_UNAVAILABLE,

@@ -88,6 +88,22 @@ export const SlaBreakdownCard: React.FC<SlaBreakdownCardProps> = ({ grievanceRef
               </dd>
             </div>
           ) : null}
+          {data.risk_prediction ? (
+            <div className="min-w-0 rounded border border-[var(--ls-border)] bg-[var(--ls-surface-paper)] p-2.5 sm:col-span-2">
+              <dt className="flex flex-wrap items-center justify-between gap-2 text-xs font-medium text-[var(--ls-muted)]">
+                <span>Deadline Risk Forecast (Statistical, not ML)</span>
+                <span className="rounded bg-slate-200 px-2 py-0.5 font-mono text-[11px] font-semibold text-slate-900">
+                  {data.risk_prediction.risk_level}
+                </span>
+              </dt>
+              <dd className="mt-1 text-xs text-[var(--ls-ink)]">
+                {data.risk_prediction.explanation}
+              </dd>
+              <dd className="mt-1 font-mono text-[11px] text-[var(--ls-muted)]">
+                age: {data.risk_prediction.case_age_hours}h · basis: {data.risk_prediction.basis} · n={data.risk_prediction.sample_size}
+              </dd>
+            </div>
+          ) : null}
         </dl>
       ) : null}
     </section>

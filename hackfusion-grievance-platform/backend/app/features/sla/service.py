@@ -19,6 +19,11 @@ from app.features.sla.calculator import (
     compute_sla_deadlines,
     evaluate_sla_health,
 )
+from app.features.sla.risk import (
+    SlaRiskPrediction,
+    load_category_historical_durations,
+    predict_sla_deadline_risk,
+)
 from app.features.sla.schemas import SlaBreakdownResponse, SlaPreviewRequest
 
 
@@ -195,6 +200,67 @@ def get_grievance_sla_breakdown(
         critical_ack_due_at=effective_ack,
         sla_health=health,
         remaining_hours=remaining_hours,
+        risk_prediction=predict_sla_deadline_risk(
+            created_at,
+            effective_due,
+            now,
+            canonical_status=canonical_status,
+            resolved_at=resolved_at,
+        ),
+    )
+
+
+def get_grievance_sla_risk(
+    actor: AuthenticatedCitizen,
+    ref_or_id: str,
+    settings: Settings,
+) -> SlaRiskPrediction:
+    """Compute historical-duration + age SLA risk prediction for an authorized grievance."""
+    cleaned = ref_or_id.strip()
+    try:
+        where_sql, lookup_val = "g.id = %s", uuid.UUID(cleaned)
+    except ValueError:
+        where_sql, lookup_val = "UPPER(g.tracking_ref) = UPPER(%s)", cleaned
+
+    now = datetime.now(UTC)
+    with open_rls_transaction(actor.user_id, settings=settings) as conn:
+        _ensure_staff(conn, actor.user_id)
+        with conn.cursor() as cur:
+            cur.execute(
+                f"""
+                SELECT
+                    g.category_id,
+                    g.department_id,
+                    g.priority,
+                    g.status,
+                    g.created_at,
+                    g.sla_due_at,
+                    g.resolved_at
+                FROM app.grievances g
+                WHERE {where_sql}
+                """,
+                (lookup_val,),
+            )
+            row = cur.fetchone()
+        if row is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Grievance not found or outside your scope.",
+            )
+        hist_stats = load_category_historical_durations(
+            conn,
+            category_id=str(row[0]),
+            department_id=row[1] if isinstance(row[1], uuid.UUID) else None,
+            priority=str(row[2]) if row[2] is not None else None,
+        )
+
+    return predict_sla_deadline_risk(
+        row[4],
+        row[5],
+        now,
+        canonical_status=str(row[3]),
+        resolved_at=row[6],
+        historical_stats=hist_stats,
     )
 
 

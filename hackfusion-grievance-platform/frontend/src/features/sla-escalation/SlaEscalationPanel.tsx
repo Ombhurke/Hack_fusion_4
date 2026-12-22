@@ -126,8 +126,25 @@ export const SlaEscalationPanel: React.FC = () => {
                 <div>
                   <p className="text-xs font-semibold text-[var(--ls-brand-800)]">{item.tracking_ref}</p>
                   <p className="font-semibold text-[var(--ls-ink)]">{item.title}</p>
+                  <p className="mt-0.5 text-[11px] text-[var(--ls-muted)]">
+                    Trigger: {item.trigger_kind}
+                    {item.risk_level ? ` · Risk: ${item.risk_level}` : ''}
+                    {item.historical_sample_size && item.historical_sample_size > 0
+                      ? ` (n=${item.historical_sample_size}${
+                          item.median_resolution_hours !== null &&
+                          item.median_resolution_hours !== undefined
+                            ? `, median ${item.median_resolution_hours}h`
+                            : ''
+                        })`
+                      : ''}
+                  </p>
                 </div>
-                <div className="text-right">
+                <div className="flex flex-wrap items-center justify-end gap-1.5 text-right">
+                  {item.already_notified ? (
+                    <span className="rounded bg-emerald-100 px-2 py-0.5 text-[11px] font-medium text-emerald-900">
+                      Alert Sent (Deduplicated)
+                    </span>
+                  ) : null}
                   <span className="rounded bg-amber-100 px-2.5 py-0.5 text-xs font-semibold text-amber-950">
                     {tDynamic(`slaEscalation.tiers.${item.escalation_tier}`)}
                   </span>
