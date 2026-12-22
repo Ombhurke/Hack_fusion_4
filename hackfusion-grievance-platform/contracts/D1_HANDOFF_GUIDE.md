@@ -16,9 +16,9 @@
 | `GET /officer/ai/feedback/analytics` | Active staff (dept-scoped when filtered) | Durable `PostgresAgentFeedbackRepository.analytics`; explicit `503` if unmigrated |
 | `POST /officer/ai/feedback/{id}/promote` | Authoritative `supervisor`/`admin` in target dept (`app.staff_assignments` / `app.is_platform_admin`) | Durable atomic promotion; plain `officer` rejected with `403`; `503` if unmigrated |
 | `GET /admin/department-ai/readiness` | Platform admin | Read-only check comparing official directory vs active/published `app.department_agents` |
-| `POST /admin/traces/publish-demo` | Platform admin | Publishes expiring, revocable, B6 allowlist-projected demo trace (refuses sensitive runs) |
-| `DELETE /admin/traces/{token}` | Platform admin | Immediately revokes a demo trace share token |
-| `GET /public/demo-trace/{token}` | Public read-only token | Strictly redacted events + `X-Robots-Tag: noindex, nofollow`; `404` when revoked/expired |
+| `POST /admin/traces/publish` | Platform admin | Publishes expiring, revocable, B6 allowlist-projected execution trace (refuses sensitive runs) |
+| `DELETE /admin/traces/{token}` | Platform admin | Immediately revokes a published execution trace share token |
+| `GET /public/execution-trace/{token}` | Public read-only token | Strictly redacted events + `X-Robots-Tag: noindex, nofollow` + `Cache-Control: no-store`; `404` when revoked/expired |
 | `POST /admin/ai/knowledge/upload-preview` | Platform admin (`service.list_admin_sources`) | UTF-8 `.txt`/`.md`/`.csv` ≤2 MB; `auto_published: false` |
 | `POST /admin/department-ai/playground` | Platform admin | Dry-run sandbox preview (zero side effects) |
 | `POST /admin/department-ai/playground/live` | Platform admin | Bounded 2-step `complete_turn()` sandbox with `history.search` read-only tool & simulated write proposals |

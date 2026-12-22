@@ -12,11 +12,11 @@ from fastapi import HTTPException
 
 from app.core.auth import AuthenticatedCitizen
 from app.features.department_ai.agent_ops_routes import (
-    _DEMO_TRACE_SHARES,
-    PublishDemoTraceRequest,
-    get_redacted_demo_trace,
-    publish_redacted_demo_trace,
-    revoke_redacted_demo_trace,
+    _PUBLISHED_TRACE_SHARES,
+    PublishTraceRequest,
+    get_public_execution_trace,
+    publish_execution_trace,
+    revoke_published_trace,
 )
 from app.features.department_ai.classification_schemas import DepartmentWorkItemRecord
 from app.features.department_ai.operations_schemas import (
@@ -98,7 +98,7 @@ def _make_work_exec(
 
 
 def test_demo_trace_authoritative_lookup_sensitivity_redaction_and_revoke() -> None:
-    _DEMO_TRACE_SHARES.clear()
+    _PUBLISHED_TRACE_SHARES.clear()
     admin = AuthenticatedCitizen(user_id=uuid.uuid4(), email="admin@gov.in")
     officer = AuthenticatedCitizen(user_id=uuid.uuid4(), email="officer@gov.in")
     run_id = uuid.uuid4()
@@ -126,8 +126,8 @@ def test_demo_trace_authoritative_lookup_sensitivity_redaction_and_revoke() -> N
 
     # Non-admin refused (403)
     with pytest.raises(HTTPException) as exc_role:
-        publish_redacted_demo_trace(
-            PublishDemoTraceRequest(run_id=run_id, title="Demo run"),
+        publish_execution_trace(
+            PublishTraceRequest(run_id=run_id, title="Trace run"),
             actor=officer,
             ops_svc=_OpsStub("department_staff"),  # type: ignore[arg-type]
             supervisor_svc=_SupStub([exec_rec]),  # type: ignore[arg-type]
@@ -138,8 +138,8 @@ def test_demo_trace_authoritative_lookup_sensitivity_redaction_and_revoke() -> N
     sup_no_flags = _SupStub([exec_rec])
     sup_no_flags._repo = object()  # type: ignore[assignment]
     with pytest.raises(HTTPException) as exc_missing_flags:
-        publish_redacted_demo_trace(
-            PublishDemoTraceRequest(run_id=run_id, title="No flags repo"),
+        publish_execution_trace(
+            PublishTraceRequest(run_id=run_id, title="No flags repo"),
             actor=admin,
             ops_svc=_OpsStub("platform_admin"),  # type: ignore[arg-type]
             supervisor_svc=sup_no_flags,  # type: ignore[arg-type]
@@ -148,8 +148,8 @@ def test_demo_trace_authoritative_lookup_sensitivity_redaction_and_revoke() -> N
 
     # Missing run refused (404)
     with pytest.raises(HTTPException) as exc_404_run:
-        publish_redacted_demo_trace(
-            PublishDemoTraceRequest(run_id=uuid.uuid4(), title="Missing run"),
+        publish_execution_trace(
+            PublishTraceRequest(run_id=uuid.uuid4(), title="Missing run"),
             actor=admin,
             ops_svc=_OpsStub("platform_admin"),  # type: ignore[arg-type]
             supervisor_svc=_SupStub([exec_rec]),  # type: ignore[arg-type]
@@ -158,8 +158,8 @@ def test_demo_trace_authoritative_lookup_sensitivity_redaction_and_revoke() -> N
 
     # Authoritatively sensitive run refused (403) even though client cannot set sensitivity flag
     with pytest.raises(HTTPException) as exc_sens:
-        publish_redacted_demo_trace(
-            PublishDemoTraceRequest(run_id=run_id, title="Sensitive run"),
+        publish_execution_trace(
+            PublishTraceRequest(run_id=run_id, title="Sensitive run"),
             actor=admin,
             ops_svc=_OpsStub("platform_admin"),  # type: ignore[arg-type]
             supervisor_svc=_SupStub([exec_rec], sensitive=True),  # type: ignore[arg-type]
@@ -170,8 +170,8 @@ def test_demo_trace_authoritative_lookup_sensitivity_redaction_and_revoke() -> N
     empty_run_id = uuid.uuid4()
     empty_rec = _make_work_exec(empty_run_id, [])
     with pytest.raises(HTTPException) as exc_empty:
-        publish_redacted_demo_trace(
-            PublishDemoTraceRequest(run_id=empty_run_id, title="Empty run"),
+        publish_execution_trace(
+            PublishTraceRequest(run_id=empty_run_id, title="Empty run"),
             actor=admin,
             ops_svc=_OpsStub("platform_admin"),  # type: ignore[arg-type]
             supervisor_svc=_SupStub([empty_rec]),  # type: ignore[arg-type]
@@ -179,8 +179,8 @@ def test_demo_trace_authoritative_lookup_sensitivity_redaction_and_revoke() -> N
     assert exc_empty.value.status_code == 422
 
     # Valid publish includes only public-allowlist events & sets noindex + no-store headers
-    pub = publish_redacted_demo_trace(
-        PublishDemoTraceRequest(run_id=run_id, title="Water pipeline demo", expires_in_minutes=30),
+    pub = publish_execution_trace(
+        PublishTraceRequest(run_id=run_id, title="Water pipeline trace", expires_in_minutes=30),
         actor=admin,
         ops_svc=_OpsStub("platform_admin"),  # type: ignore[arg-type]
         supervisor_svc=_SupStub([exec_rec]),  # type: ignore[arg-type]
@@ -190,32 +190,32 @@ def test_demo_trace_authoritative_lookup_sensitivity_redaction_and_revoke() -> N
     assert pub["viewer_path"].startswith("/trace/")
 
     token = pub["share_token"]
-    resp = get_redacted_demo_trace(token)
+    resp = get_public_execution_trace(token)
     assert resp.headers.get("X-Robots-Tag") == "noindex, nofollow"
     assert resp.headers.get("Cache-Control") == "no-store"
     body = json.loads(resp.body.decode("utf-8"))
-    assert body["visibility"] == "public_demo_redacted"
+    assert body["visibility"] == "public_redacted_trace"
     assert body["department_name"] == "Water Supply Department"
     assert "9999999999" not in resp.body.decode("utf-8")
 
     # Revoke immediately returns 404
-    revoke_redacted_demo_trace(
+    revoke_published_trace(
         token,
         actor=admin,
         ops_svc=_OpsStub("platform_admin"),  # type: ignore[arg-type]
     )
     with pytest.raises(HTTPException) as exc_rev:
-        get_redacted_demo_trace(token)
+        get_public_execution_trace(token)
     assert exc_rev.value.status_code == 404
 
     # Expired token returns 404
-    pub2 = publish_redacted_demo_trace(
-        PublishDemoTraceRequest(run_id=run_id, title="Expired demo", expires_in_minutes=5),
+    pub2 = publish_execution_trace(
+        PublishTraceRequest(run_id=run_id, title="Expired trace", expires_in_minutes=5),
         actor=admin,
         ops_svc=_OpsStub("platform_admin"),  # type: ignore[arg-type]
         supervisor_svc=_SupStub([exec_rec]),  # type: ignore[arg-type]
     )
-    _DEMO_TRACE_SHARES[pub2["share_token"]]["expires_ts"] = 0
+    _PUBLISHED_TRACE_SHARES[pub2["share_token"]]["expires_ts"] = 0
     with pytest.raises(HTTPException) as exc_exp:
-        get_redacted_demo_trace(pub2["share_token"])
+        get_public_execution_trace(pub2["share_token"])
     assert exc_exp.value.status_code == 404
