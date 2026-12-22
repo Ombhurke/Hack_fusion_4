@@ -1023,7 +1023,11 @@ class _Phase4WorkRepoMixin:
                 raise PermissionError(
                     "Grievance sensitivity flags unavailable or outside caller scope."
                 )
-            return bool(row[0]), bool(row[1])
+            if not isinstance(row[0], bool) or not isinstance(row[1], bool):
+                raise PermissionError(
+                    "Grievance sensitivity flags are missing or malformed; failing closed."
+                )
+            return row[0], row[1]
 
     def get_staff_overview(
         self,
