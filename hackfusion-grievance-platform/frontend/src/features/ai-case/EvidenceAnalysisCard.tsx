@@ -98,9 +98,12 @@ export const EvidenceAnalysisCard: React.FC<EvidenceAnalysisCardProps> = ({
         </ul>
       )}
 
-      <p className="rounded-md bg-slate-50 px-2.5 py-1.5 text-[11px] text-slate-500">
-        {t('aiCase.advisoryDisclaimer')}
-      </p>
+      <div className="flex flex-wrap items-center justify-between gap-2 rounded-md bg-slate-50 px-2.5 py-1.5 text-[11px] text-slate-500">
+        <span>{t('aiCase.advisoryDisclaimer')}</span>
+        <span className="font-medium text-slate-600">
+          Official verification: {analysis.is_official_verification ? 'Yes' : 'No'}
+        </span>
+      </div>
     </section>
   )
 }

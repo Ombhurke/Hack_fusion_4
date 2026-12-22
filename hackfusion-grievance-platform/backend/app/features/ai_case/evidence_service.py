@@ -61,6 +61,7 @@ def assess_image_quality_from_bytes(raw_bytes: bytes) -> ImageQualityDiagnostics
         )
 
     luma = 0.299 * arr[:, :, 0] + 0.587 * arr[:, :, 1] + 0.114 * arr[:, :, 2]
+    luma_mean = float(np.mean(luma))
     luma_std = float(np.std(luma))
     gx = np.abs(luma[:, 1:] - luma[:, :-1])
     gy = np.abs(luma[1:, :] - luma[:-1, :])
@@ -68,7 +69,9 @@ def assess_image_quality_from_bytes(raw_bytes: bytes) -> ImageQualityDiagnostics
 
     is_low_res = width < 320 or height < 240
     is_blank = luma_std < 0.03
-    is_blurry = (not is_blank) and (edge_mean < 0.012)
+    is_dark = (not is_blank) and (luma_mean < 0.12)
+    is_overexposed = (not is_blank) and (luma_mean > 0.94)
+    is_blurry = (not is_blank) and (edge_mean < 0.015)
 
     hints: list[str] = []
     if is_low_res:
@@ -78,6 +81,14 @@ def assess_image_quality_from_bytes(raw_bytes: bytes) -> ImageQualityDiagnostics
     if is_blank:
         hints.append(
             "Photo appears blank or lacks visible contrast; capture the issue in good lighting."
+        )
+    elif is_dark:
+        hints.append(
+            "Photo is too dark to inspect details clearly; retake in brighter lighting."
+        )
+    elif is_overexposed:
+        hints.append(
+            "Photo appears overexposed or washed out; retake without direct glare."
         )
     elif is_blurry:
         hints.append(
@@ -156,6 +167,12 @@ def _handle_analyse_evidence(
         metadata_note = "Metadata-only check (no raw image pixels were inspected)."
         if metadata_note not in notes:
             notes.append(metadata_note)
+    elif mime == "application/pdf" and not (
+        req.extracted_pdf_text and req.extracted_pdf_text.strip()
+    ):
+        pdf_meta_note = "Metadata-only check (no extractable PDF text was available)."
+        if pdf_meta_note not in notes:
+            notes.append(pdf_meta_note)
     if req.file_size_bytes is not None and req.file_size_bytes < 1024 and not parsed.get(
         "quality_feedback"
     ):

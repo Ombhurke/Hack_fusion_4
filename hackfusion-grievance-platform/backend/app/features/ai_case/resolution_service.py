@@ -133,9 +133,18 @@ def _handle_verify_resolution(
     )
 
     evidence_status: Literal["matched", "missing", "irrelevant", "inconclusive"] = "matched"
+    reused_original_ids = {
+        oid.strip() for oid in req.original_evidence_ids if oid.strip()
+    } & {cid.strip() for cid in req.completion_evidence_ids if cid.strip()}
     if not has_completion_evidence:
         evidence_status = "missing"
         unresolved.append("No post-resolution photo or inspection proof attached.")
+    elif reused_original_ids:
+        evidence_status = "inconclusive"
+        unresolved.append(
+            "Completion evidence reuses an original grievance attachment ID rather than new "
+            "after-repair proof; independent human verification required."
+        )
     elif comp_tags_norm & _IRRELEVANT_EVIDENCE_MARKERS or (
         orig_tags_norm
         and comp_tags_norm
@@ -165,7 +174,7 @@ def _handle_verify_resolution(
     citizen_unhappy = bool(
         req.citizen_feedback_note
         and any(
-            kw in req.citizen_feedback_note.lower()
+            kw in req.citizen_feedback_note.lower() or kw in req.citizen_feedback_note
             for kw in (
                 "not fixed",
                 "still",
@@ -175,6 +184,12 @@ def _handle_verify_resolution(
                 "dispute",
                 "अधूरा",
                 "अपूर्ण",
+                "दुरुस्त झाले नाही",
+                "अजूनही",
+                "बाकी",
+                "ठीक नहीं",
+                "अभी भी",
+                "कायम",
             )
         )
     )

@@ -56,6 +56,7 @@ describe('D2 Day 3: Evidence quality hints, comparison states, and B5 allowed/de
     )
 
     expect(screen.getByText(/Photo appears blurry or out of focus/)).toBeInTheDocument()
+    expect(screen.getByText(/Official verification: No/)).toBeInTheDocument()
     expect(
       screen.getByText(/Metadata-only check \(no raw image pixels were inspected\)\./),
     ).toBeInTheDocument()

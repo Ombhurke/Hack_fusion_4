@@ -6,6 +6,14 @@ interface ResolutionVerificationCardProps {
   verification: ResolutionVerificationResult | null
 }
 
+const evidenceStatusBadgeClass = (
+  status: ResolutionVerificationResult['evidence_comparison_status'],
+) => {
+  if (status === 'matched') return 'border-emerald-200 bg-emerald-50 text-emerald-800'
+  if (status === 'irrelevant') return 'border-red-200 bg-red-50 text-red-800'
+  return 'border-amber-200 bg-amber-50 text-amber-900'
+}
+
 export const ResolutionVerificationCard: React.FC<ResolutionVerificationCardProps> = ({
   verification,
 }) => {
@@ -24,7 +32,9 @@ export const ResolutionVerificationCard: React.FC<ResolutionVerificationCardProp
             Non-binding deterministic check
           </span>
           {verification.evidence_comparison_status && (
-            <span className="rounded-full border border-slate-200 bg-slate-50 px-2 py-0.5 text-[11px] font-medium text-slate-700">
+            <span
+              className={`rounded-full border px-2 py-0.5 text-[11px] font-medium ${evidenceStatusBadgeClass(verification.evidence_comparison_status)}`}
+            >
               Evidence: {verification.evidence_comparison_status}
             </span>
           )}
@@ -37,6 +47,14 @@ export const ResolutionVerificationCard: React.FC<ResolutionVerificationCardProp
       </div>
 
       <p className="text-xs text-slate-700">{verification.citizen_explanation}</p>
+
+      {verification.addressed_points.length > 0 && (
+        <ul className="list-disc space-y-0.5 pl-5 text-xs text-emerald-800">
+          {verification.addressed_points.map((pt) => (
+            <li key={pt}>{pt}</li>
+          ))}
+        </ul>
+      )}
 
       {verification.unresolved_points.length > 0 && (
         <div

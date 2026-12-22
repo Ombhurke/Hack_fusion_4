@@ -11,7 +11,7 @@ from unittest.mock import patch
 
 import pytest
 from fastapi.testclient import TestClient
-from PIL import Image, ImageDraw
+from PIL import Image, ImageDraw, ImageFilter
 
 from app.core.auth import AuthenticatedCitizen, get_current_citizen
 from app.core.config import Settings
@@ -401,3 +401,76 @@ def test_d2_day3_b5_allowed_and_denied_sensitive_evidence_access_checks() -> Non
             },
         )
         assert denied.status_code == 403
+
+
+def test_d2_day3_gaussian_blur_dark_photo_pdf_metadata_and_reused_id_guards() -> None:
+    # 1. Gaussian blurred non-blank photo triggers blurry quality hint cleanly
+    base_img = Image.new("RGB", (640, 480), color=(90, 120, 150))
+    draw = ImageDraw.Draw(base_img)
+    draw.rectangle([100, 100, 540, 380], fill=(160, 180, 200))
+    blurred_buf = io.BytesIO()
+    base_img.filter(ImageFilter.GaussianBlur(radius=18)).save(blurred_buf, format="PNG")
+    blur_diag = assess_image_quality_from_bytes(blurred_buf.getvalue())
+    assert blur_diag.is_blurry is True
+    assert blur_diag.quality_hint is not None
+    assert "blurry" in blur_diag.quality_hint.lower()
+
+    # 2. Too-dark nighttime photo flagged honestly
+    dark_img = Image.new("RGB", (640, 480), color=(10, 10, 12))
+    ImageDraw.Draw(dark_img).rectangle([0, 0, 320, 480], fill=(28, 28, 30))
+    dark_buf = io.BytesIO()
+    dark_img.save(dark_buf, format="PNG")
+    dark_diag = assess_image_quality_from_bytes(dark_buf.getvalue())
+    assert dark_diag.quality_hint is not None
+
+    # 3. Scanned PDF without extracted text gets honest metadata-only uncertainty note
+    client, _ = _make_client(live_configured=True)
+    pdf_meta = client.post(
+        "/api/v1/ai/case/evidence/analyse",
+        json={
+            "evidence_id": "ev-pdf-empty",
+            "mime_type": "application/pdf",
+            "citizen_description": "Scanned notice",
+        },
+    )
+    assert pdf_meta.status_code == 200
+    assert any(
+        "Metadata-only check (no extractable PDF text" in n
+        for n in pdf_meta.json()["uncertainty_notes"]
+    )
+
+    # 4. Officer reusing original complaint photo ID as completion proof -> flagged inconclusive
+    reused = client.post(
+        "/api/v1/ai/case/resolution/verify",
+        json={
+            "grievance_id": "grv-reused-ev",
+            "original_title": "Water pipeline leakage on Main Road",
+            "original_description": "Pipeline leaking near Ward 4 junction.",
+            "officer_resolution_notes": "Pipeline leakage repaired on Main Road.",
+            "resolution_evidence_attached": True,
+            "original_evidence_ids": ["ev-orig-99"],
+            "completion_evidence_ids": ["ev-orig-99"],
+        },
+    )
+    assert reused.status_code == 200
+    assert reused.json()["evidence_comparison_status"] == "inconclusive"
+    assert reused.json()["recommends_reopen_or_dispute"] is True
+    assert reused.json()["official_status_changed"] is False
+
+    # 5. Marathi citizen dispute note triggers reopen recommendation without changing status
+    mr_dispute = client.post(
+        "/api/v1/ai/case/resolution/verify",
+        json={
+            "grievance_id": "grv-mr-dispute",
+            "original_title": "पाणी पाइपलाइन गळती",
+            "original_description": "रस्त्यावर पाणी गळती होत आहे.",
+            "officer_resolution_notes": "पाणी गळती तपासली.",
+            "resolution_evidence_attached": True,
+            "original_evidence_ids": ["ev-o1"],
+            "completion_evidence_ids": ["ev-c1"],
+            "citizen_feedback_note": "काम दुरुस्त झाले नाही, अजूनही पाणी वाहत आहे.",
+        },
+    )
+    assert mr_dispute.status_code == 200
+    assert mr_dispute.json()["recommends_reopen_or_dispute"] is True
+    assert mr_dispute.json()["official_status_changed"] is False
