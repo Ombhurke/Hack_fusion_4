@@ -582,6 +582,7 @@ def get_department_ai_readiness(
             """
         ).fetchall()
     db_map = {str(r[0]): (r[1], bool(r[2])) for r in rows}
+    ai_enabled_scope = {"D001", "D002", "D005", "D007"}
     items: list[dict[str, Any]] = []
     for rec in directory:
         code = rec.department_id
@@ -589,21 +590,31 @@ def get_department_ai_readiness(
         emp_status, published = db_map.get(code, (None, False))
         configured = emp_status is not None
         active = emp_status == "active"
+        in_ai_scope = code in ai_enabled_scope or configured
         operational = bool(in_db and active and published)
         missing: list[str] = []
         if not in_db:
             missing.append("department_row_missing")
-        if not configured:
-            missing.append("employee_not_configured")
-        elif not active:
-            missing.append(f"employee_status_{emp_status}")
-        if configured and not published:
-            missing.append("no_published_revision")
+        if in_ai_scope:
+            if not configured:
+                missing.append("employee_not_configured")
+            elif not active:
+                missing.append(f"employee_status_{emp_status}")
+            if configured and not published:
+                missing.append("no_published_revision")
+        if operational:
+            readiness_state = "ai_operational"
+        elif in_ai_scope:
+            readiness_state = "ai_incomplete" if configured else "ai_unavailable"
+        else:
+            readiness_state = "human_operated"
         items.append(
             {
                 "department_code": code,
                 "department_name": rec.department_name,
                 "department_exists": in_db,
+                "ai_scope": in_ai_scope,
+                "readiness_state": readiness_state,
                 "employee_configured": configured,
                 "employee_active": active,
                 "published_revision_available": published,
@@ -614,7 +625,11 @@ def get_department_ai_readiness(
     return {
         "total_official_departments": len(items),
         "operational_count": sum(1 for i in items if i["operational"]),
-        "unconfigured_count": sum(1 for i in items if not i["employee_configured"]),
+        "ai_scope_count": sum(1 for i in items if i["ai_scope"]),
+        "human_operated_count": sum(1 for i in items if i["readiness_state"] == "human_operated"),
+        "unconfigured_count": sum(
+            1 for i in items if i["ai_scope"] and not i["employee_configured"]
+        ),
         "departments": items,
     }
 

@@ -13,12 +13,16 @@ describe('DepartmentReadinessPanel & TracePublicationPanel', () => {
     vi.spyOn(api, 'fetchDepartmentAiReadiness').mockResolvedValueOnce({
       total_official_departments: 20,
       operational_count: 4,
-      unconfigured_count: 16,
+      ai_scope_count: 4,
+      human_operated_count: 16,
+      unconfigured_count: 0,
       departments: [
         {
           department_code: 'D002',
           department_name: 'Water Supply Department',
           department_exists: true,
+          ai_scope: true,
+          readiness_state: 'ai_operational',
           employee_configured: true,
           employee_active: true,
           published_revision_available: true,
@@ -29,11 +33,13 @@ describe('DepartmentReadinessPanel & TracePublicationPanel', () => {
           department_code: 'D003',
           department_name: 'Sanitation Department',
           department_exists: true,
+          ai_scope: false,
+          readiness_state: 'human_operated',
           employee_configured: false,
           employee_active: false,
           published_revision_available: false,
           operational: false,
-          missing_requirements: ['employee_not_configured'],
+          missing_requirements: [],
         },
       ],
     })
@@ -42,9 +48,9 @@ describe('DepartmentReadinessPanel & TracePublicationPanel', () => {
     await waitFor(() => {
       expect(screen.getByText('Water Supply Department')).toBeInTheDocument()
     })
-    expect(screen.getByText('Operational')).toBeInTheDocument()
-    expect(screen.getByText('Unconfigured')).toBeInTheDocument()
-    expect(screen.getByText('employee_not_configured')).toBeInTheDocument()
+    expect(screen.getByText('AI Operational')).toBeInTheDocument()
+    expect(screen.getByText('Human-operated')).toBeInTheDocument()
+    expect(screen.getByText(/Standard Human Workflow:/i)).toBeInTheDocument()
   })
 
   it('lists active published traces and renders empty eligible state cleanly', async () => {

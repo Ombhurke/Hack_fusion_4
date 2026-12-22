@@ -174,11 +174,15 @@ export async function revokePublishedTrace(shareToken: string): Promise<void> {
 export interface DepartmentReadinessReport {
   total_official_departments: number
   operational_count: number
+  ai_scope_count?: number
+  human_operated_count?: number
   unconfigured_count: number
   departments: Array<{
     department_code: string
     department_name: string
     department_exists: boolean
+    ai_scope?: boolean
+    readiness_state?: 'ai_operational' | 'ai_incomplete' | 'ai_unavailable' | 'human_operated'
     employee_configured: boolean
     employee_active: boolean
     published_revision_available: boolean

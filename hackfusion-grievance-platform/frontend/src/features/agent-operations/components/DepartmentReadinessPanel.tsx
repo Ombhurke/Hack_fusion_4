@@ -70,11 +70,18 @@ export const DepartmentReadinessPanel: React.FC = () => {
           Official departments: <strong>{report.total_official_departments}</strong>
         </span>
         <span className="rounded border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-emerald-900">
-          Operational: <strong>{report.operational_count}</strong>
+          AI Operational: <strong>{report.operational_count}</strong>
+          {typeof report.ai_scope_count === 'number' ? ` / ${report.ai_scope_count}` : ''}
         </span>
-        <span className="rounded border border-[var(--ls-border)] bg-white px-3 py-1.5 text-[var(--ls-muted)]">
-          Unconfigured: <strong>{report.unconfigured_count}</strong>
-        </span>
+        {typeof report.human_operated_count === 'number' ? (
+          <span className="rounded border border-[var(--ls-border)] bg-white px-3 py-1.5 text-[var(--ls-muted)]">
+            Standard Human Workflow: <strong>{report.human_operated_count}</strong>
+          </span>
+        ) : (
+          <span className="rounded border border-[var(--ls-border)] bg-white px-3 py-1.5 text-[var(--ls-muted)]">
+            Unconfigured: <strong>{report.unconfigured_count}</strong>
+          </span>
+        )}
       </div>
 
       <div className="overflow-x-auto rounded-lg border border-[var(--ls-border)] bg-white">
@@ -105,11 +112,13 @@ export const DepartmentReadinessPanel: React.FC = () => {
                           : 'border-[var(--ls-border)] bg-[var(--ls-canvas)] text-[var(--ls-muted)]'
                     }`}
                   >
-                    {d.operational
-                      ? 'Operational'
-                      : d.employee_configured
-                        ? 'Needs publish'
-                        : 'Unconfigured'}
+                    {d.readiness_state === 'human_operated'
+                      ? 'Human-operated'
+                      : d.operational
+                        ? 'AI Operational'
+                        : d.employee_configured
+                          ? 'AI Incomplete'
+                          : 'AI Unavailable'}
                   </span>
                 </td>
                 <td className="px-3 py-2 text-[var(--ls-muted)]">

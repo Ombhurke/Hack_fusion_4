@@ -11,7 +11,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from threading import Lock
-from typing import Literal
+from typing import Any, Literal
 
 from app.features.department_ai.agent_memory import (
     ContinuationDecision,
@@ -52,6 +52,7 @@ class ContinuationRecord:
     status: ContinuationLifecycleStatus
     decision: ContinuationDecision
     attempts: int = 0
+    job_id: str | None = None
     last_error: str | None = None
     updated_at: str = field(default_factory=lambda: datetime.now(UTC).isoformat())
 
@@ -98,10 +99,14 @@ class InvestigationContinuationService:
         with self._lock:
             existing = self._records.get(event.event_id)
             if existing is not None:
-                if existing.status in {"completed", "terminal_failure", "processing"}:
+                if existing.status in {
+                    "completed",
+                    "terminal_failure",
+                    "processing",
+                    "queued_for_reassessment",
+                }:
                     return existing.decision, False, existing.status
                 if existing.status in {
-                    "queued_for_reassessment",
                     "retryable_failure",
                     "waiting_for_info",
                     "waiting_for_intervention",
@@ -153,12 +158,17 @@ class InvestigationContinuationService:
             rec.updated_at = datetime.now(UTC).isoformat()
             return rec.status
 
-    def mark_queued(self, event_id: str) -> ContinuationLifecycleStatus:
+    def mark_queued(
+        self, event_id: str, *, job_id: str | None = None
+    ) -> ContinuationLifecycleStatus:
         with self._lock:
             rec = self._records.get(event_id)
             if rec is None:
                 raise KeyError(f"Unknown continuation event_id '{event_id}'.")
             rec.status = "queued_for_reassessment"
+            if job_id is not None:
+                rec.job_id = job_id
+            rec.last_error = None
             rec.updated_at = datetime.now(UTC).isoformat()
             return rec.status
 
@@ -210,6 +220,77 @@ def get_continuation_service() -> InvestigationContinuationService:
     return _SHARED_CONTINUATION_SERVICE
 
 
+def enqueue_continuation_job(
+    *,
+    event_id: str,
+    grievance_id: str,
+    work_item_id: str | None = None,
+    workflow_run_id: str | None = None,
+) -> str | None:
+    """Persist an idempotent `execute_department_ai_work_item` row in `app.workflow_jobs`.
+
+    Returns the real persisted job UUID string (or existing queued job UUID on duplicate),
+    or ``None`` if no eligible department AI work item exists for the grievance.
+    """
+    from app.core.config import get_settings
+    from app.core.database import open_backend_service_transaction
+
+    idem_key = f"cont:{event_id}"[:160]
+    with open_backend_service_transaction(get_settings()) as conn:
+        existing = conn.execute(
+            "SELECT id FROM app.workflow_jobs WHERE idempotency_key = %s LIMIT 1",
+            (idem_key,),
+        ).fetchone()
+        if existing is not None:
+            return str(existing[0])
+
+        resolved_wf_run_id = workflow_run_id
+        if resolved_wf_run_id is None:
+            if work_item_id is not None:
+                wi_row = conn.execute(
+                    "SELECT workflow_run_id FROM app.department_ai_work_items "
+                    "WHERE id = %s LIMIT 1",
+                    (work_item_id,),
+                ).fetchone()
+            else:
+                wi_row = conn.execute(
+                    """
+                    SELECT workflow_run_id
+                    FROM app.department_ai_work_items
+                    WHERE grievance_id = %s
+                    ORDER BY created_at DESC
+                    LIMIT 1
+                    """,
+                    (grievance_id,),
+                ).fetchone()
+            if wi_row is None or wi_row[0] is None:
+                return None
+            resolved_wf_run_id = str(wi_row[0])
+
+        inserted = conn.execute(
+            """
+            INSERT INTO app.workflow_jobs (
+                job_type, grievance_id, workflow_run_id, idempotency_key,
+                status, attempt_count, next_retry_at
+            )
+            VALUES (
+                'execute_department_ai_work_item', %s::uuid, %s::uuid, %s,
+                'PENDING', 0, now()
+            )
+            ON CONFLICT (idempotency_key) DO NOTHING
+            RETURNING id
+            """,
+            (grievance_id, resolved_wf_run_id, idem_key),
+        ).fetchone()
+        if inserted is not None:
+            return str(inserted[0])
+        fallback = conn.execute(
+            "SELECT id FROM app.workflow_jobs WHERE idempotency_key = %s LIMIT 1",
+            (idem_key,),
+        ).fetchone()
+        return str(fallback[0]) if fallback is not None else None
+
+
 def record_domain_continuation(
     *,
     event_id: str,
@@ -222,11 +303,18 @@ def record_domain_continuation(
     consequential_tool_ids: tuple[str, ...] = (),
     provider_available: bool = True,
     execution_completed: bool = False,
+    durable_enqueue: bool = True,
+    enqueue_fn: Any | None = None,
+    work_item_id: str | None = None,
+    workflow_run_id: str | None = None,
 ) -> tuple[ContinuationDecision, bool, ContinuationLifecycleStatus]:
     """Trusted backend producer helper used by approval, dispute & intake services.
 
-    Honesty invariant: never marks an event ``completed`` unless ``execution_completed=True``;
-    accepted but unexecuted events transition to ``queued_for_reassessment``.
+    Honesty invariants:
+    - Never marks an event ``completed`` unless ``execution_completed=True``.
+    - Never marks an event ``queued_for_reassessment`` unless a real durable job ID
+      is returned by ``enqueue_fn`` / ``enqueue_continuation_job()``.
+    - On enqueue failure, records ``retryable_failure`` so a retry can re-attempt cleanly.
     """
     svc = get_continuation_service()
     ev = ContinuationEvent(
@@ -242,5 +330,24 @@ def record_domain_continuation(
     )
     decision, should_exec, status = svc.begin_event(ev, preview=False)
     if should_exec:
-        status = svc.mark_completed(event_id) if execution_completed else svc.mark_queued(event_id)
+        if execution_completed:
+            status = svc.mark_completed(event_id)
+        elif durable_enqueue:
+            fn = enqueue_fn or enqueue_continuation_job
+            try:
+                job_id = fn(
+                    event_id=event_id,
+                    grievance_id=grievance_id,
+                    work_item_id=work_item_id,
+                    workflow_run_id=workflow_run_id,
+                )
+            except Exception as exc:
+                status = svc.mark_failed(event_id, f"Durable enqueue failed: {exc}", retryable=True)
+            else:
+                if job_id:
+                    status = svc.mark_queued(event_id, job_id=str(job_id))
+                else:
+                    status = svc.mark_waiting(event_id, for_info=False)
+        else:
+            status = svc.mark_waiting(event_id, for_info=False)
     return decision, should_exec, status

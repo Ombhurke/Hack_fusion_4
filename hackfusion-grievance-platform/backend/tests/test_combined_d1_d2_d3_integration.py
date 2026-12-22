@@ -135,6 +135,7 @@ def test_unexecuted_domain_continuation_is_queued_not_falsely_completed() -> Non
         previous_version=4,
         current_version=5,
         execution_completed=False,
+        enqueue_fn=lambda **_kw: "job-synth-1",
     )
     assert decision.should_continue is True
     assert should_exec is True
