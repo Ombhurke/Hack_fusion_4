@@ -35,22 +35,29 @@ def main(argv: list[str] | None = None) -> int:
         default=None,
         help="Optional local JSON vector index output path",
     )
-    parser.add_argument(
+    mode_group = parser.add_mutually_exclusive_group()
+    mode_group.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Validate and report eligible counts without calling embedding APIs (default)",
+    )
+    mode_group.add_argument(
         "--live",
         action="store_true",
-        help="Invoke configured embedding provider (default is safe --dry-run)",
+        help="Invoke configured embedding provider and persist local JSON index",
     )
     args = parser.parse_args(argv)
+    is_dry_run = not args.live
 
     existing = load_historical_embedding_index(args.output)
     seen_fps = {e.grievance_id: e.content_sha256 for e in existing}
-    transport = HttpxEmbeddingTransport(get_settings()) if args.live else None
+    transport = HttpxEmbeddingTransport(get_settings()) if not is_dry_run else None
     report = build_historical_embedding_index(
         department_id=args.department,
         existing_fingerprints=seen_fps,
         transport=transport,
         max_records=args.max_records,
-        dry_run=not args.live,
+        dry_run=is_dry_run,
     )
     persisted_path: str | None = None
     if not report.dry_run and report.entries:

@@ -66,7 +66,9 @@ def save_historical_embedding_index(
         }
         for e in entries
     ]
-    target.write_text(json.dumps(payload), encoding="utf-8")
+    tmp_path = target.with_suffix(target.suffix + ".tmp")
+    tmp_path.write_text(json.dumps(payload), encoding="utf-8")
+    tmp_path.replace(target)
     return target
 
 

@@ -2,7 +2,8 @@
 
 - **Branch:** `feat/ai-lead` (local only — push when ready for integration)
 - **G1 Contract Version:** `1.0.0` (preserved without breaking changes)
-- **Owned Scope (D1):** `backend/app/features/department_ai/*`, `backend/app/jobs/workflow_worker.py`, `backend/scripts/index_historical_grievances.py`, `frontend/src/features/agent-operations/*`, `frontend/src/features/department-ai/AdminAiEmployeesPage.tsx` (playground embed only).
+- **Owned Scope (D1):** `backend/app/features/department_ai/*` *(EXCEPT D2-owned: `cnn_image_evaluator.py`, `incident_service.py`, `incident_repository.py`)*, `backend/app/jobs/workflow_worker.py`, `backend/scripts/index_historical_grievances.py`, `frontend/src/features/agent-operations/*`, `frontend/src/features/department-ai/AdminAiEmployeesPage.tsx` (playground embed only).
+- **D2 Ownership Exceptions inside `department_ai/`:** `cnn_image_evaluator.py`, `incident_service.py`, `incident_repository.py`.
 
 ## API Endpoints Added Under `/api/v1`
 | Method & Path | Authorization | Notes |

@@ -544,6 +544,7 @@ def run_live_isolated_playground(
 
     from app.core.config import get_settings
     from app.features.department_ai.batch_b_services import run_safe_playground_preview
+    from app.features.department_ai.embedding_client import HttpxEmbeddingTransport
     from app.features.department_ai.historical_case_retrieval import (
         load_historical_embedding_index,
         search_historical_grievances_hybrid,
@@ -570,7 +571,11 @@ def run_live_isolated_playground(
         permitted_tools=payload.permitted_tools,
         require_approval_for_writes=payload.require_approval_for_writes,
     )
-    permitted = set(payload.permitted_tools or ["case.get", "knowledge.retrieve", "history.search"])
+    # Item 8: Explicitly empty permitted_tools=[] MUST mean zero tools (never auto-grant defaults).
+    if payload.permitted_tools is None:
+        permitted = {"case.get", "knowledge.retrieve", "history.search"}
+    else:
+        permitted = set(payload.permitted_tools)
     sandbox_tools: list[ToolSchemaSpec] = []
     if "history.search" in permitted:
         sandbox_tools.append(
@@ -659,10 +664,12 @@ def run_live_isolated_playground(
                     q_text = str(tc.arguments.get("query") or payload.synthetic_complaint)
                     top_k = max(1, min(int(tc.arguments.get("top_k") or 3), 5))
                     idx = load_historical_embedding_index()
+                    embedder = HttpxEmbeddingTransport(settings) if idx else None
                     refs, r_mode = search_historical_grievances_hybrid(
                         department_id=preview["department_code"],
                         query=q_text,
                         index_entries=idx or None,
+                        transport=embedder,
                         top_k=top_k,
                     )
                     out = {
@@ -683,6 +690,7 @@ def run_live_isolated_playground(
                         ModelTurnMessage(
                             role="tool",
                             tool_call_id=tc.call_id,
+                            tool_name=tc.tool_name,
                             content=json.dumps(out),
                         )
                     )
@@ -699,6 +707,7 @@ def run_live_isolated_playground(
                         ModelTurnMessage(
                             role="tool",
                             tool_call_id=tc.call_id,
+                            tool_name=tc.tool_name,
                             content='{"executed": false, "sandbox_blocked": true}',
                         )
                     )
