@@ -8,6 +8,8 @@ interface MultiAgentGraphViewProps {
   assignments: AiTaskAssignmentRecord[]
   workItems: DepartmentWorkExecutionRecord[]
   onOpenGrievance?: (ref: string) => void
+  highlightedDepartmentCode?: string | null
+  highlightedAssignmentId?: string | null
 }
 
 const STATUS_STYLE: Record<string, string> = {
@@ -27,10 +29,24 @@ export const MultiAgentGraphView: React.FC<MultiAgentGraphViewProps> = ({
   assignments,
   workItems,
   onOpenGrievance,
+  highlightedDepartmentCode = null,
+  highlightedAssignmentId = null,
 }) => {
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [zoom, setZoom] = useState<number>(1)
   const [collapsedRoots, setCollapsedRoots] = useState<Record<string, boolean>>({})
+
+  const isHighlighted = (node: AiTaskAssignmentRecord): boolean => {
+    if (highlightedAssignmentId && node.id === highlightedAssignmentId) return true
+    if (
+      highlightedDepartmentCode &&
+      node.target_department_code &&
+      node.target_department_code.toUpperCase() === highlightedDepartmentCode.toUpperCase()
+    ) {
+      return true
+    }
+    return false
+  }
 
   const roots = useMemo(
     () => assignments.filter((a) => !a.parent_id || a.assignment_kind === 'supervisor_root'),
@@ -126,19 +142,26 @@ export const MultiAgentGraphView: React.FC<MultiAgentGraphViewProps> = ({
                       onClick={() => setSelectedId(root.id)}
                       className={`flex-1 rounded-md border px-4 py-3 text-left transition-colors ${
                         selectedId === root.id ? 'ring-2 ring-[var(--ls-brand)]/30' : ''
-                      } ${rootStyle}`}
+                      } ${isHighlighted(root) ? 'ring-2 ring-amber-500 border-amber-500' : ''} ${rootStyle}`}
                     >
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <span className="text-xs font-semibold uppercase tracking-wide">
                           Supervisor Coordinator
                         </span>
-                        <span
-                          className={`rounded border border-current/25 px-2 py-0.5 text-[11px] font-medium tabular-nums ${
-                            root.status === 'running' ? 'motion-safe:animate-pulse' : ''
-                          }`}
-                        >
-                          {root.status}
-                        </span>
+                        <div className="flex items-center gap-1.5">
+                          {isHighlighted(root) ? (
+                            <span className="rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-semibold text-amber-900">
+                              Replay active
+                            </span>
+                          ) : null}
+                          <span
+                            className={`rounded border border-current/25 px-2 py-0.5 text-[11px] font-medium tabular-nums ${
+                              root.status === 'running' ? 'motion-safe:animate-pulse' : ''
+                            }`}
+                          >
+                            {root.status}
+                          </span>
+                        </div>
                       </div>
                       <p className="mt-1 text-sm font-medium text-[var(--ls-ink)]">
                         {root.tracking_ref ? `${root.tracking_ref} · ` : ''}
@@ -204,7 +227,7 @@ export const MultiAgentGraphView: React.FC<MultiAgentGraphViewProps> = ({
                                   selectedId === child.id
                                     ? 'ring-2 ring-[var(--ls-brand)]/30'
                                     : ''
-                                } ${childStyle}`}
+                                } ${isHighlighted(child) ? 'ring-2 ring-amber-500 border-amber-500' : ''} ${childStyle}`}
                               >
                                 <div className="flex flex-wrap items-center justify-between gap-2">
                                   <span className="text-xs font-semibold">
@@ -212,13 +235,20 @@ export const MultiAgentGraphView: React.FC<MultiAgentGraphViewProps> = ({
                                       child.target_department_code ||
                                       'Department AI Employee'}
                                   </span>
-                                  <span
-                                    className={`rounded border border-current/25 px-2 py-0.5 text-[11px] font-medium tabular-nums ${
-                                      child.status === 'running' ? 'motion-safe:animate-pulse' : ''
-                                    }`}
-                                  >
-                                    {child.status}
-                                  </span>
+                                  <div className="flex items-center gap-1.5">
+                                    {isHighlighted(child) ? (
+                                      <span className="rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-semibold text-amber-900">
+                                        Replay active
+                                      </span>
+                                    ) : null}
+                                    <span
+                                      className={`rounded border border-current/25 px-2 py-0.5 text-[11px] font-medium tabular-nums ${
+                                        child.status === 'running' ? 'motion-safe:animate-pulse' : ''
+                                      }`}
+                                    >
+                                      {child.status}
+                                    </span>
+                                  </div>
                                 </div>
                                 <p className="mt-1 text-xs text-[var(--ls-ink)] line-clamp-2">
                                   {child.result_summary || child.brief}

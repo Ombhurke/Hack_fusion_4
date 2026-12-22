@@ -3,6 +3,7 @@ import type { TriageExecutionEventSummary } from '../../department-ai/types'
 
 interface AgentTimelineAndReplayProps {
   events: TriageExecutionEventSummary[]
+  onActiveEventChange?: (event: TriageExecutionEventSummary | null) => void
 }
 
 const SPEED_MS: Record<string, number> = {
@@ -29,7 +30,10 @@ function eventTone(eventType: string): string {
  * Chronological event timeline with read-only zero-side-effect replay stepping.
  * Stepping through or playing recorded events never invokes backend tools or mutations.
  */
-export const AgentTimelineAndReplay: React.FC<AgentTimelineAndReplayProps> = ({ events }) => {
+export const AgentTimelineAndReplay: React.FC<AgentTimelineAndReplayProps> = ({
+  events,
+  onActiveEventChange,
+}) => {
   const ordered = useMemo(
     () => [...events].sort((a, b) => a.seq_id - b.seq_id),
     [events],
@@ -50,7 +54,11 @@ export const AgentTimelineAndReplay: React.FC<AgentTimelineAndReplayProps> = ({ 
 
   const [cursor, setCursor] = useState<number>(ordered.length > 0 ? ordered.length - 1 : 0)
   const safeCursor = filtered.length > 0 ? Math.min(cursor, filtered.length - 1) : 0
-  const activeEvent = filtered[safeCursor]
+  const activeEvent = filtered[safeCursor] ?? null
+
+  useEffect(() => {
+    onActiveEventChange?.(activeEvent)
+  }, [activeEvent, onActiveEventChange])
 
   useEffect(() => {
     if (!playing || filtered.length <= 1) return

@@ -12,6 +12,7 @@ from __future__ import annotations
 import json
 import sys
 import uuid
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -20,6 +21,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from app.features.department_ai.agent_memory import evaluate_investigation_continuation
 from app.features.department_ai.batch_b_services import run_safe_playground_preview
 from app.features.department_ai.historical_case_retrieval import search_historical_grievances
+from app.features.department_ai.phase4_schemas import AiTaskAssignmentRecord
 from app.features.department_ai.proactive_monitoring import (
     ProactiveCaseSnapshot,
     evaluate_proactive_triggers,
@@ -28,6 +30,42 @@ from app.features.department_ai.supervisor_coordination_service import (
     build_supervisor_consolidation,
 )
 from app.features.department_ai.work_execution_service import project_public_trace_events
+
+
+def _synthetic_child(
+    *,
+    root_id: uuid.UUID,
+    dept_id: uuid.UUID,
+    dept_code: str,
+    dept_name: str,
+    brief: str,
+    summary: str,
+    status: str = "completed",
+) -> AiTaskAssignmentRecord:
+    now = datetime.now(UTC)
+    return AiTaskAssignmentRecord(
+        id=uuid.uuid4(),
+        root_id=root_id,
+        parent_id=root_id,
+        depth=1,
+        assignment_kind="department_work",
+        grievance_id=uuid.uuid4(),
+        tracking_ref="LS-2026-SYNTH",
+        requester_role="supervisor",
+        target_department_id=dept_id,
+        target_department_code=dept_code,
+        target_department_name=dept_name,
+        workflow_run_id=uuid.uuid4(),
+        correlation_id=uuid.uuid4(),
+        idempotency_key=f"synth:{dept_code}:{uuid.uuid4().hex[:8]}",
+        brief=brief,
+        status=status,  # type: ignore[arg-type]
+        outcome="done" if status == "completed" else "interrupted",
+        result_summary=summary,
+        last_activity_at=now,
+        created_at=now,
+        updated_at=now,
+    )
 
 
 def run_all_scenarios() -> dict[str, Any]:
@@ -51,15 +89,46 @@ def run_all_scenarios() -> dict[str, Any]:
     results.append({"id": "A_routine", "ok": not s_a.requires_ai_investigation})
 
     # B. Multi-department infrastructure complaint (burst pipeline damaging road near school)
+    b_root_id = uuid.uuid4()
+    b_water_id = uuid.uuid4()
+    b_roads_id = uuid.uuid4()
     s_b = build_supervisor_consolidation(
-        primary_department_id=uuid.uuid4(),
-        children=[],
+        primary_department_id=b_water_id,
+        children=[
+            _synthetic_child(
+                root_id=b_root_id,
+                dept_id=b_water_id,
+                dept_code="D002",
+                dept_name="Water Supply Department",
+                brief="Inspect burst water pipeline near school.",
+                summary="Responsibility: PRIMARY. Valve shut-off required before road repair.",
+            ),
+            _synthetic_child(
+                root_id=b_root_id,
+                dept_id=b_roads_id,
+                dept_code="D001",
+                dept_name="Public Works Department",
+                brief="Assess asphalt damage caused by water leak.",
+                summary="Responsibility: SUPPORTING. Patch road surface after D002 shuts valve.",
+            ),
+        ],
         approvals_count=0,
-        supervisor_summary="Multi-department coordination prepared.",
+        supervisor_summary="Coordinated D002 primary repair followed by D001 road restoration.",
         is_sensitive=False,
         identity_hiding=False,
     )
-    results.append({"id": "B_multi_department_consolidation", "ok": isinstance(s_b, dict)})
+    results.append(
+        {
+            "id": "B_multi_department_consolidation",
+            "ok": (
+                s_b.get("primary_department_code") == "D002"
+                and s_b.get("supporting_department_codes") == ["D001"]
+                and s_b.get("completed_departments") == ["D002", "D001"]
+                and s_b.get("coordination_mode") == "multi_department"
+                and not s_b.get("conflicts")
+            ),
+        }
+    )
 
     # C. Sensitive misconduct grievance with identity protection
     s_c = evaluate_proactive_triggers(
@@ -113,7 +182,35 @@ def run_all_scenarios() -> dict[str, Any]:
         }
     )
 
-    # F. Conflicting department responsibility (redacted public projection omits restricted)
+    # F. Conflicting department responsibility + redacted public projection omits restricted
+    f_root_id = uuid.uuid4()
+    f_water_id = uuid.uuid4()
+    f_roads_id = uuid.uuid4()
+    f_conflict = build_supervisor_consolidation(
+        primary_department_id=f_water_id,
+        children=[
+            _synthetic_child(
+                root_id=f_root_id,
+                dept_id=f_water_id,
+                dept_code="D002",
+                dept_name="Water Supply Department",
+                brief="Claim ownership assessment",
+                summary="Responsibility: PRIMARY. Water line owns this section.",
+            ),
+            _synthetic_child(
+                root_id=f_root_id,
+                dept_id=f_roads_id,
+                dept_code="D001",
+                dept_name="Public Works Department",
+                brief="Claim ownership assessment",
+                summary="Responsibility: PRIMARY. Storm drain surface belongs to PWD.",
+            ),
+        ],
+        approvals_count=0,
+        supervisor_summary="Conflicting primary ownership claims surfaced for supervisor.",
+        is_sensitive=False,
+        identity_hiding=False,
+    )
     s_f = project_public_trace_events(
         [
             {
@@ -134,7 +231,17 @@ def run_all_scenarios() -> dict[str, Any]:
         run_id="sc-f",
         correlation_id="corr-f",
     )
-    results.append({"id": "F_b6_trace_redaction", "ok": len(s_f) == 1})
+    results.append(
+        {
+            "id": "F_conflict_and_b6_redaction",
+            "ok": (
+                len(s_f) == 1
+                and bool(f_conflict.get("conflicts"))
+                and f_conflict.get("requires_human_review") is True
+                and f_conflict.get("coordination_outcome") == "human_review_required"
+            ),
+        }
+    )
 
     # G. Rejected operational proposal followed by replanning
     s_g = evaluate_investigation_continuation(

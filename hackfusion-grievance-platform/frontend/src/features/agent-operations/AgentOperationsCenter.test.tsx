@@ -24,7 +24,7 @@ describe('Agent Operations Center components (D1 Batch A)', () => {
       depth: 0,
       assignment_kind: 'supervisor_root',
       grievance_id: 'g-1',
-      tracking_ref: 'LS-2026-DEMO',
+      tracking_ref: 'LS-2026-CASE',
       work_item_id: null,
       requester_user_id: 'u-1',
       requester_role: 'supervisor',
@@ -83,30 +83,107 @@ describe('Agent Operations Center components (D1 Batch A)', () => {
 
   it('steps through recorded events in read-only replay without side effects', () => {
     const fetchSpy = vi.spyOn(globalThis, 'fetch')
+    const onActive = vi.fn()
     render(
       <AgentTimelineAndReplay
+        onActiveEventChange={onActive}
         events={[
           {
             seq_id: 1,
             event_type: 'supervisor.started',
             actor_kind: 'agent',
             occurred_at: '2026-12-22T01:00:00Z',
-            safe_payload: { step: 1 },
+            safe_payload: { step: 1, department_code: 'D002' },
           },
           {
             seq_id: 2,
             event_type: 'child.completed',
             actor_kind: 'agent',
             occurred_at: '2026-12-22T01:00:05Z',
-            safe_payload: { step: 2 },
+            safe_payload: { step: 2, department_code: 'D001' },
           },
         ]}
       />,
     )
     expect(screen.getByText(/Event 2 of 2/i)).toBeInTheDocument()
+    expect(onActive).toHaveBeenLastCalledWith(
+      expect.objectContaining({ seq_id: 2, event_type: 'child.completed' }),
+    )
     fireEvent.click(screen.getByRole('button', { name: 'Previous' }))
     expect(screen.getByText(/Event 1 of 2/i)).toBeInTheDocument()
+    expect(onActive).toHaveBeenLastCalledWith(
+      expect.objectContaining({ seq_id: 1, event_type: 'supervisor.started' }),
+    )
     expect(fetchSpy).not.toHaveBeenCalled()
+  })
+
+  it('highlights the graph node synchronized with the active replay event', () => {
+    const now = '2026-12-22T01:00:00Z'
+    const root: AiTaskAssignmentRecord = {
+      id: 'root-sync',
+      root_id: 'root-sync',
+      parent_id: null,
+      depth: 0,
+      assignment_kind: 'supervisor_root',
+      grievance_id: 'g-sync',
+      tracking_ref: 'LS-2026-SYNC',
+      work_item_id: null,
+      requester_user_id: 'u-1',
+      requester_role: 'supervisor',
+      requester_department_id: null,
+      target_department_id: 'd-water',
+      target_department_code: 'D002',
+      target_department_name: 'Water Supply Department',
+      target_jurisdiction_id: null,
+      target_department_agent_id: null,
+      pinned_revision_id: null,
+      pinned_revision_number: 1,
+      workflow_run_id: 'wf-sync',
+      workflow_job_id: null,
+      employee_run_id: null,
+      correlation_id: 'corr-sync',
+      idempotency_key: 'k-sync-root',
+      brief: 'Pipeline leak',
+      allowed_scope: {},
+      status: 'completed',
+      outcome: 'done',
+      outcome_detail: null,
+      result_summary: 'Delegated.',
+      executions: 1,
+      restarts: 0,
+      max_depth: 2,
+      max_children: 4,
+      max_steps: 8,
+      max_tool_calls: 12,
+      timeout_seconds: 45,
+      children_spawned: 1,
+      started_at: now,
+      last_activity_at: now,
+      finished_at: now,
+      created_at: now,
+      updated_at: now,
+    }
+    const child: AiTaskAssignmentRecord = {
+      ...root,
+      id: 'child-sync',
+      parent_id: 'root-sync',
+      depth: 1,
+      assignment_kind: 'department_work',
+      target_department_id: 'd-roads',
+      target_department_code: 'D001',
+      target_department_name: 'Public Works Department',
+      brief: 'Repair surface',
+      result_summary: 'Patch queued.',
+      children_spawned: 0,
+    }
+    render(
+      <MultiAgentGraphView
+        assignments={[root, child]}
+        workItems={[]}
+        highlightedDepartmentCode="D001"
+      />,
+    )
+    expect(screen.getByText(/Replay active/i)).toBeInTheDocument()
   })
 
   it('renders AiInvestigationPanel separating facts, citations and limitations', () => {

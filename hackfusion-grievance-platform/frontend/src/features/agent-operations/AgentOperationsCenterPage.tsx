@@ -8,7 +8,10 @@ import {
   executeDepartmentWorkItem,
   fetchStaffAiOverview,
 } from '../department-ai/api'
-import type { StaffSupervisorOverviewResponse } from '../department-ai/types'
+import type {
+  StaffSupervisorOverviewResponse,
+  TriageExecutionEventSummary,
+} from '../department-ai/types'
 import { getOfficerNavItems } from '../officer-portal/officerNav'
 import {
   fetchAgentAnalytics,
@@ -50,6 +53,19 @@ const TABS: Array<{ id: OpsTab; label: string }> = [
   { id: 'sanitized', label: 'Sanitized Trace' },
 ]
 
+function formatWaitingDuration(createdAt: string | null): string | null {
+  if (!createdAt) return null
+  const ts = Date.parse(createdAt)
+  if (!Number.isFinite(ts)) return null
+  const diffMin = Math.max(0, Math.floor((Date.now() - ts) / 60000))
+  if (diffMin < 1) return 'Just now'
+  if (diffMin < 60) return `Waiting ${diffMin}m`
+  const hours = Math.floor(diffMin / 60)
+  if (hours < 24) return `Waiting ${hours}h ${diffMin % 60}m`
+  const days = Math.floor(hours / 24)
+  return `Waiting ${days}d ${hours % 24}h`
+}
+
 const AgentOperationsCenterContent: React.FC = () => {
   const [activeTab, setActiveTab] = useState<OpsTab>('graph')
   const [overview, setOverview] = useState<StaffSupervisorOverviewResponse | null>(null)
@@ -65,6 +81,20 @@ const AgentOperationsCenterContent: React.FC = () => {
   const [rejectingId, setRejectingId] = useState<string | null>(null)
   const [rejectReason, setRejectReason] = useState<string>('')
   const [selectedGrievanceRef, setSelectedGrievanceRef] = useState<string>('all')
+  const [activeReplayEvent, setActiveReplayEvent] = useState<TriageExecutionEventSummary | null>(
+    null,
+  )
+
+  const highlightedDepartmentCode =
+    activeReplayEvent?.safe_payload &&
+    typeof activeReplayEvent.safe_payload.department_code === 'string'
+      ? activeReplayEvent.safe_payload.department_code
+      : null
+  const highlightedAssignmentId =
+    activeReplayEvent?.safe_payload &&
+    typeof activeReplayEvent.safe_payload.assignment_id === 'string'
+      ? activeReplayEvent.safe_payload.assignment_id
+      : null
 
   const refreshAll = useCallback(async (signal?: AbortSignal) => {
     try {
@@ -206,7 +236,10 @@ const AgentOperationsCenterContent: React.FC = () => {
             <select
               aria-label="Filter by investigation"
               value={selectedGrievanceRef}
-              onChange={(e) => setSelectedGrievanceRef(e.target.value)}
+              onChange={(e) => {
+                setSelectedGrievanceRef(e.target.value)
+                setActiveReplayEvent(null)
+              }}
               className="rounded-md border border-[var(--ls-border-strong)] bg-white px-2.5 py-1.5 text-xs text-[var(--ls-ink)]"
             >
               <option value="all">All investigations</option>
@@ -259,6 +292,8 @@ const AgentOperationsCenterContent: React.FC = () => {
                   )
             }
             onOpenGrievance={openGrievance}
+            highlightedDepartmentCode={highlightedDepartmentCode}
+            highlightedAssignmentId={highlightedAssignmentId}
           />
         ) : null}
 
@@ -324,8 +359,12 @@ const AgentOperationsCenterContent: React.FC = () => {
                       </div>
                       <p className="text-xs text-[var(--ls-ink)]">{item.reason}</p>
                       <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-[var(--ls-muted)]">
-                        <span>
+                        <span className="tabular-nums">
                           Agent: {item.responsible_agent} · Required: {item.required_decision}
+                          {(() => {
+                            const wait = formatWaitingDuration(item.created_at)
+                            return wait ? ` · ${wait}` : ''
+                          })()}
                         </span>
                         <div className="flex flex-wrap items-center gap-2">
                           {item.approval_id ? (
@@ -401,6 +440,7 @@ const AgentOperationsCenterContent: React.FC = () => {
 
         {!loading && activeTab === 'timeline' ? (
           <AgentTimelineAndReplay
+            onActiveEventChange={setActiveReplayEvent}
             events={(() => {
               const allEvents = overview?.execution_events ?? []
               if (selectedGrievanceRef === 'all') return allEvents
