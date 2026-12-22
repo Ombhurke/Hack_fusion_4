@@ -18,6 +18,7 @@ from app.features.department_ai.agent_ops_routes import (
     publish_redacted_demo_trace,
     revoke_redacted_demo_trace,
 )
+from app.features.department_ai.classification_schemas import DepartmentWorkItemRecord
 from app.features.department_ai.operations_schemas import (
     ConnectorHealthSummary,
     KnowledgeHealthSummary,
@@ -28,7 +29,6 @@ from app.features.department_ai.phase4_schemas import (
     DepartmentWorkExecutionRecord,
     StaffSupervisorOverviewResponse,
 )
-from app.features.department_ai.classification_schemas import DepartmentWorkItemRecord
 
 
 class _OpsStub:
@@ -133,6 +133,18 @@ def test_demo_trace_authoritative_lookup_sensitivity_redaction_and_revoke() -> N
             supervisor_svc=_SupStub([exec_rec]),  # type: ignore[arg-type]
         )
     assert exc_role.value.status_code == 403
+
+    # Missing sensitivity lookup MUST fail closed (403)
+    sup_no_flags = _SupStub([exec_rec])
+    sup_no_flags._repo = object()  # type: ignore[assignment]
+    with pytest.raises(HTTPException) as exc_missing_flags:
+        publish_redacted_demo_trace(
+            PublishDemoTraceRequest(run_id=run_id, title="No flags repo"),
+            actor=admin,
+            ops_svc=_OpsStub("platform_admin"),  # type: ignore[arg-type]
+            supervisor_svc=sup_no_flags,  # type: ignore[arg-type]
+        )
+    assert exc_missing_flags.value.status_code == 403
 
     # Missing run refused (404)
     with pytest.raises(HTTPException) as exc_404_run:

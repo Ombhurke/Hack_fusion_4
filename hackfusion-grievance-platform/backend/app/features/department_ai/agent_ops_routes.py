@@ -671,28 +671,38 @@ def publish_redacted_demo_trace(
             detail="Source execution run not found in authorized records.",
         )
 
-    # Authoritative sensitivity check directly against supervisor_svc repository.
+    # WP1: Fail-closed authoritative sensitivity check — MISSING lookup MUST deny publication.
     flags_fn = getattr(
         getattr(supervisor_svc, "_repo", None), "get_grievance_sensitivity_flags", None
     )
-    if callable(flags_fn):
-        try:
-            is_sensitive, identity_hiding = flags_fn(actor.user_id, target.work_item.grievance_id)
-        except Exception as exc:
-            raise HTTPException(
-                status_code=403,
-                detail="Authoritative sensitivity check failed; refusing publication.",
-            ) from exc
-        if not isinstance(is_sensitive, bool) or not isinstance(identity_hiding, bool):
-            raise HTTPException(
-                status_code=403,
-                detail="Malformed sensitivity flags; refusing publication.",
-            )
-        if is_sensitive or identity_hiding:
-            raise HTTPException(
-                status_code=403,
-                detail="Sensitive or identity-hiding runs cannot be published as public traces.",
-            )
+    if not callable(flags_fn):
+        raise HTTPException(
+            status_code=403,
+            detail="Authoritative sensitivity lookup unavailable; refusing publication.",
+        )
+    try:
+        raw_flags = flags_fn(actor.user_id, target.work_item.grievance_id)
+    except Exception as exc:
+        raise HTTPException(
+            status_code=403,
+            detail="Authoritative sensitivity check failed; refusing publication.",
+        ) from exc
+    if (
+        not isinstance(raw_flags, tuple)
+        or len(raw_flags) != 2
+        or not isinstance(raw_flags[0], bool)
+        or not isinstance(raw_flags[1], bool)
+    ):
+        raise HTTPException(
+            status_code=403,
+            detail="Malformed sensitivity flags; refusing publication.",
+        )
+    is_sensitive, identity_hiding = raw_flags
+    if is_sensitive or identity_hiding:
+        raise HTTPException(
+            status_code=403,
+            detail="Sensitive or identity-hiding runs cannot be published as public traces.",
+        )
 
     raw_receipts = list(target.tool_receipts or ())
     safe_events = project_public_trace_events(
@@ -729,6 +739,40 @@ def publish_redacted_demo_trace(
         "included_events": len(safe_events),
         "omitted_restricted_count": max(0, len(raw_receipts) - len(safe_events)),
     }
+
+
+@agent_ops_router.get("/admin/traces/shares")
+def list_redacted_demo_traces(
+    actor: AuthenticatedCitizen = Depends(get_current_citizen),
+    ops_svc: DepartmentOperationsService = Depends(get_department_operations_service),
+) -> dict[str, Any]:
+    """List demo trace share metadata (platform admin only; no private payloads)."""
+    from datetime import UTC, datetime
+
+    from fastapi import HTTPException
+
+    dashboard = ops_svc.get_dashboard(actor)
+    if dashboard.scope != "platform_admin":
+        raise HTTPException(status_code=403, detail="Administrator authority required.")
+    now_ts = datetime.now(UTC).timestamp()
+    shares = []
+    for token, entry in _DEMO_TRACE_SHARES.items():
+        expired = now_ts >= float(entry.get("expires_ts", 0))
+        shares.append(
+            {
+                "share_token": token,
+                "viewer_path": f"/trace/{token}",
+                "title": entry["title"],
+                "department_name": entry.get("department_name"),
+                "published_at": entry["published_at"],
+                "expires_at": entry["expires_at"],
+                "revoked": bool(entry.get("revoked")),
+                "expired": expired,
+                "included_events": len(entry.get("events", [])),
+                "omitted_restricted_count": entry.get("omitted_restricted_count", 0),
+            }
+        )
+    return {"shares": shares}
 
 
 @agent_ops_router.delete("/admin/traces/{share_token}")
