@@ -209,8 +209,83 @@ def get_cnn_image_evaluation_report(
     return service.get_cnn_evaluation()
 
 
-_ALLOWED_KNOWLEDGE_SUFFIXES = {".txt", ".md", ".csv"}
-_MAX_KNOWLEDGE_UPLOAD_BYTES = 2 * 1024 * 1024
+_ALLOWED_KNOWLEDGE_SUFFIXES = {".txt", ".md", ".csv", ".pdf", ".docx"}
+_MAX_KNOWLEDGE_UPLOAD_BYTES = 5 * 1024 * 1024
+_MAX_DOCX_UNCOMPRESSED_BYTES = 10 * 1024 * 1024
+
+
+def extract_knowledge_document_text(raw: bytes, suffix: str) -> str:
+    """Extract plain text from .txt, .md, .csv, .pdf (pypdf), or .docx (stdlib XML)."""
+    import io
+    import xml.etree.ElementTree as ET
+    import zipfile
+
+    if not raw:
+        raise ValueError("File is empty.")
+
+    if suffix in {".txt", ".md", ".csv"}:
+        if b"\x00" in raw:
+            raise ValueError("File contains unreadable binary bytes.")
+        try:
+            text = raw.decode("utf-8-sig").strip()
+        except UnicodeDecodeError as exc:
+            raise ValueError("File must be UTF-8 encoded text.") from exc
+        if not text:
+            raise ValueError("Uploaded document contains no extractable text.")
+        return text
+
+    if suffix == ".pdf":
+        from pypdf import PdfReader
+
+        try:
+            reader = PdfReader(io.BytesIO(raw))
+            if reader.is_encrypted:
+                raise ValueError("Encrypted PDF documents are not supported.")
+            pages: list[str] = []
+            for page in reader.pages[:40]:
+                extracted = (page.extract_text() or "").strip()
+                if extracted:
+                    pages.append(extracted)
+            text = "\n\n".join(pages).strip()
+        except ValueError:
+            raise
+        except Exception as exc:
+            raise ValueError(f"Invalid or unreadable PDF document: {exc}") from exc
+        if not text:
+            raise ValueError("PDF contains no extractable text (scanned images require OCR).")
+        return text
+
+    if suffix == ".docx":
+        try:
+            with zipfile.ZipFile(io.BytesIO(raw)) as zf:
+                if "word/document.xml" not in zf.namelist():
+                    raise ValueError("Invalid DOCX archive: missing word/document.xml.")
+                info = zf.getinfo("word/document.xml")
+                if info.file_size > _MAX_DOCX_UNCOMPRESSED_BYTES:
+                    raise ValueError("DOCX document XML exceeds safe size limit.")
+                xml_bytes = zf.read("word/document.xml")
+        except ValueError:
+            raise
+        except Exception as exc:
+            raise ValueError(f"Invalid or corrupted DOCX archive: {exc}") from exc
+        try:
+            root = ET.fromstring(xml_bytes)
+        except ET.ParseError as exc:
+            raise ValueError("Malformed XML inside DOCX document.") from exc
+        ns_t = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}t"
+        ns_p = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}p"
+        paragraphs: list[str] = []
+        for p in root.iter(ns_p):
+            runs = [node.text for node in p.iter(ns_t) if node.text]
+            line = "".join(runs).strip()
+            if line:
+                paragraphs.append(line)
+        text = "\n".join(paragraphs).strip()
+        if not text:
+            raise ValueError("DOCX document contains no extractable text.")
+        return text
+
+    raise ValueError(f"Unsupported format: {suffix}")
 
 
 @ki_router.post("/admin/ai/knowledge/upload-preview")
@@ -228,31 +303,21 @@ async def preview_uploaded_knowledge_document(
     if suffix is None:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Unsupported file type. Allowed formats: .txt, .md, .csv.",
+            detail="Unsupported file type. Allowed formats: .txt, .md, .csv, .pdf, .docx.",
         )
     raw = await file.read(_MAX_KNOWLEDGE_UPLOAD_BYTES + 1)
     if len(raw) > _MAX_KNOWLEDGE_UPLOAD_BYTES:
         raise HTTPException(
             status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
-            detail="Document exceeds 2 MB upload limit.",
-        )
-    if not raw or b"\x00" in raw:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="File is empty or contains unreadable binary bytes.",
+            detail="Document exceeds 5 MB upload limit.",
         )
     try:
-        text = raw.decode("utf-8-sig").strip()
-    except UnicodeDecodeError as exc:
+        text = extract_knowledge_document_text(raw, suffix)
+    except ValueError as exc:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="File must be UTF-8 encoded text.",
+            detail=str(exc),
         ) from exc
-    if not text:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Uploaded document contains no extractable text.",
-        )
     return {
         "filename": filename,
         "format": suffix.lstrip("."),
