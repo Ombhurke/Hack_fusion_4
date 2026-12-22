@@ -628,11 +628,9 @@ _DEMO_TRACE_SHARES: dict[str, dict[str, Any]] = {}
 class PublishDemoTraceRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
+    run_id: UUID
     title: str = Field(min_length=3, max_length=120)
-    is_sensitive: bool = False
-    identity_hiding: bool = False
     expires_in_minutes: int = Field(default=60, ge=5, le=1440)
-    events: list[dict[str, Any]] = Field(default_factory=list, max_length=100)
 
 
 @agent_ops_router.post("/admin/traces/publish-demo")
@@ -640,8 +638,12 @@ def publish_redacted_demo_trace(
     payload: PublishDemoTraceRequest,
     actor: AuthenticatedCitizen = Depends(get_current_citizen),
     ops_svc: DepartmentOperationsService = Depends(get_department_operations_service),
+    supervisor_svc: SupervisorCoordinationService = Depends(get_supervisor_coordination_service),
 ) -> dict[str, Any]:
-    """Explicitly publish a revocable, expiring, B6 allowlist-projected demo trace."""
+    """Publish a revocable, expiring demo trace retrieved authoritatively from backend state.
+
+    Never trusts client-supplied events, sensitivity, or identity-hiding flags.
+    """
     import secrets
     from datetime import UTC, datetime, timedelta
 
@@ -653,23 +655,67 @@ def publish_redacted_demo_trace(
             status_code=403,
             detail="Administrator authority is required to publish a demonstration trace.",
         )
-    if payload.is_sensitive or payload.identity_hiding:
-        raise HTTPException(
-            status_code=403,
-            detail="Sensitive or identity-hiding runs cannot be published as public demo traces.",
-        )
-    safe_events = project_public_trace_events(
-        payload.events,
-        run_id=f"demo-{secrets.token_hex(4)}",
-        correlation_id=f"corr-{secrets.token_hex(4)}",
+
+    overview = supervisor_svc.get_overview(actor)
+    target = next(
+        (
+            w
+            for w in overview.work_items
+            if w.employee_run_id == payload.run_id or w.work_item.id == payload.run_id
+        ),
+        None,
     )
+    if target is None:
+        raise HTTPException(
+            status_code=404,
+            detail="Source execution run not found in authorized records.",
+        )
+
+    # Authoritative sensitivity check directly against supervisor_svc repository.
+    flags_fn = getattr(
+        getattr(supervisor_svc, "_repo", None), "get_grievance_sensitivity_flags", None
+    )
+    if callable(flags_fn):
+        try:
+            is_sensitive, identity_hiding = flags_fn(actor.user_id, target.work_item.grievance_id)
+        except Exception as exc:
+            raise HTTPException(
+                status_code=403,
+                detail="Authoritative sensitivity check failed; refusing publication.",
+            ) from exc
+        if not isinstance(is_sensitive, bool) or not isinstance(identity_hiding, bool):
+            raise HTTPException(
+                status_code=403,
+                detail="Malformed sensitivity flags; refusing publication.",
+            )
+        if is_sensitive or identity_hiding:
+            raise HTTPException(
+                status_code=403,
+                detail="Sensitive or identity-hiding runs cannot be published as public traces.",
+            )
+
+    raw_receipts = list(target.tool_receipts or ())
+    safe_events = project_public_trace_events(
+        raw_receipts,
+        run_id=str(target.employee_run_id or target.work_item.id),
+        correlation_id=str(target.work_item.workflow_run_id),
+    )
+    if not safe_events:
+        raise HTTPException(
+            status_code=422,
+            detail="No public-safe events available to publish for this execution.",
+        )
+
     token = secrets.token_urlsafe(18)
     now = datetime.now(UTC)
     expires_at = now + timedelta(minutes=payload.expires_in_minutes)
     _DEMO_TRACE_SHARES[token] = {
         "title": sanitize_safe_summary(payload.title, max_len=120),
+        "department_code": target.department_code,
+        "department_name": target.department_name,
+        "status": target.work_item.status,
         "events": safe_events,
-        "omitted_restricted_count": max(0, len(payload.events) - len(safe_events)),
+        "omitted_restricted_count": max(0, len(raw_receipts) - len(safe_events)),
         "published_at": now.isoformat(),
         "expires_at": expires_at.isoformat(),
         "expires_ts": expires_at.timestamp(),
@@ -678,9 +724,10 @@ def publish_redacted_demo_trace(
     return {
         "share_token": token,
         "public_path": f"/api/v1/public/demo-trace/{token}",
+        "viewer_path": f"/trace/{token}",
         "expires_at": expires_at.isoformat(),
         "included_events": len(safe_events),
-        "omitted_restricted_count": max(0, len(payload.events) - len(safe_events)),
+        "omitted_restricted_count": max(0, len(raw_receipts) - len(safe_events)),
     }
 
 
@@ -720,12 +767,18 @@ def get_redacted_demo_trace(share_token: str) -> Any:
         content={
             "visibility": "public_demo_redacted",
             "title": entry["title"],
+            "department_code": entry.get("department_code"),
+            "department_name": entry.get("department_name"),
+            "status": entry.get("status"),
             "published_at": entry["published_at"],
             "expires_at": entry["expires_at"],
             "events": entry["events"],
             "omitted_restricted_count": entry["omitted_restricted_count"],
         },
-        headers={"X-Robots-Tag": "noindex, nofollow"},
+        headers={
+            "X-Robots-Tag": "noindex, nofollow",
+            "Cache-Control": "no-store",
+        },
     )
 
 
