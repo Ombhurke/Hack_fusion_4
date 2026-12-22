@@ -55,6 +55,19 @@ export const ConversationalDraftStudio: React.FC = () => {
       if (prepared.suggested_category_id) {
         setSelectedCategoryId(prepared.suggested_category_id)
       }
+      const extractedLocality =
+        prepared.location.broad_locality || prepared.location.address_text || ''
+      if (extractedLocality && !locality.trim()) {
+        setLocality(extractedLocality)
+      }
+      if (prepared.location.broad_taluka && jurisdictions.length > 0 && !selectedJurisdictionId) {
+        const matchedJur = jurisdictions.find(
+          (j) => j.name.toLowerCase() === prepared.location.broad_taluka?.toLowerCase(),
+        )
+        if (matchedJur) {
+          setSelectedJurisdictionId(matchedJur.id)
+        }
+      }
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : String(err))
     } finally {

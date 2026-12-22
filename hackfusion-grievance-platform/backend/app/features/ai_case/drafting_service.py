@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import re
 import threading
 import uuid
 from typing import Any, Literal
@@ -21,6 +22,7 @@ from app.features.ai_case.contracts import (
     ExplicitSubmissionConfirmation,
     VoiceIntakeTranscript,
 )
+from app.features.ai_case.guardrails import redact_secrets
 from app.features.ai_case.provider import CaseProviderError
 from app.features.ai_case.runtime import (
     ActorScope,
@@ -86,6 +88,257 @@ class DraftSubmitResponse(BaseModel):
 _DRAFT_STORE_LOCK = threading.Lock()
 _DRAFT_STORE: dict[str, CaseGrievanceDraftDTO] = {}
 
+_HTML_TAG_RE = re.compile(r"<[^>]+>")
+_CONTROL_CHAR_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
+_NON_SPEECH_ANNOTATION_RE = re.compile(r"\[[^\]]*\]|\([^)]*\)")
+
+_PLACEHOLDER_LOCALITIES = frozenset(
+    {
+        "current gps location",
+        "gps location",
+        "current location",
+        "live location",
+        "user location",
+        "my location",
+        "location",
+        "unknown",
+        "not provided",
+        "not specified",
+        "n/a",
+        "na",
+        "none",
+        "null",
+    }
+)
+
+_TALUKA_KEYWORDS: tuple[tuple[tuple[str, ...], str], ...] = (
+    (("ardhapur", "अर्धापूर", "अर्धापुर"), "Ardhapur"),
+    (("bhokar", "भोकर"), "Bhokar"),
+    (("biloli", "बिलोली"), "Biloli"),
+    (("degloor", "देगलूर", "देगलुर"), "Degloor"),
+    (("dharmabad", "धर्माबाद"), "Dharmabad"),
+    (("hadgaon", "हदगाव", "हदगांव"), "Hadgaon"),
+    (("himayatnagar", "हिमायतनगर"), "Himayatnagar"),
+    (("kandhar", "कंधार"), "Kandhar"),
+    (("kinwat", "किनवट"), "Kinwat"),
+    (("loha", "लोहा"), "Loha"),
+    (("mahoor", "माहूर", "माहुर"), "Mahoor"),
+    (("mudkhed", "मुदखेड", "मुदखेड़"), "Mudkhed"),
+    (("mukhed", "मुखेड"), "Mukhed"),
+    (("naigaon", "नायगाव", "नायगांव"), "Naigaon"),
+    (("nanded", "नांदेड", "नांदेड़"), "Nanded"),
+    (("umri", "उमरी"), "Umri"),
+)
+
+_LOCALITY_PHRASE_PATTERNS: tuple[re.Pattern[str], ...] = (
+    re.compile(
+        r"\b(?:near|at|in|on|opposite|behind|beside)\s+"
+        r"([A-Za-z][A-Za-z0-9\s\-]{2,45}?(?:Road|Street|Nagar|Colony|Chowk|Ward|Lane|Market|Stand|Bazar))(?=$|[\s,.;:!?])",
+        re.IGNORECASE,
+    ),
+    re.compile(
+        r"(?:आमच्या|आमचा|माझ्या|हमारे|हमारी|मेरी|मेरे|जवळ|पास|येथे|में)?\s*"
+        r"([\u0900-\u097FA-Za-z0-9\-]{2,24}(?:\s+[\u0900-\u097FA-Za-z0-9\-]{2,24}){0,2}\s*"
+        r"(?:नगर|रोड|मार्ग|चौक|गल्ली|वॉर्ड|परिसर|वसाहत|पेठ))(?=$|[\s,.;:!?])"
+    ),
+)
+
+_LOCALITY_LEADING_FILLER_RE = re.compile(
+    r"^(?:आमच्या|आमचा|माझ्या|हमारे|हमारी|मेरी|मेरे|येथील|यहाँ\s+के|in|at|near|on)\s+",
+    re.IGNORECASE,
+)
+
+_URGENCY_CRITICAL_KEYWORDS: tuple[str, ...] = (
+    "live wire",
+    "fallen electric pole",
+    "electric pole fallen",
+    "electrocution",
+    "short circuit",
+    "sparking",
+    "fire",
+    "explosion",
+    "emergency",
+    "life threatening",
+    "severe flood",
+    "जिवंत तार",
+    "वीज खांब पडला",
+    "वीज धक्का",
+    "शॉर्ट सर्किट",
+    "धोका",
+    "तात्काळ",
+    "आग",
+    "खतरा",
+    "करंट",
+    "तुरंत",
+    "बिजली का खंभा गिर",
+    "गंभीर",
+)
+
+_URGENCY_HIGH_KEYWORDS: tuple[str, ...] = (
+    "urgent",
+    "leaking",
+    "burst",
+    "overflowing",
+    "sewage",
+    "contaminated",
+    "dirty water",
+    "no water",
+    "power outage",
+    "deep pothole",
+    "blocked",
+    "पाणी नाही",
+    "पाणी गळती",
+    "नाली तुंबली",
+    "गटार",
+    "खड्डा",
+    "गंदा पानी",
+    "पाइपलाइन फूट",
+    "जलभराव",
+)
+
+_MISSING_PROMPT_I18N: dict[str, dict[str, str]] = {
+    "en": {
+        "location": "Please share the exact street/locality and taluka (or pin your location).",
+        "timing": "When did this issue start, and how long has it been happening?",
+        "outcome": "What specific action or repair would resolve this issue?",
+        "evidence": "Optional: attach a photo or PDF if available.",
+    },
+    "hi": {
+        "location": "कृपया सटीक गली/मोहल्ला और तालुका बताएं (या लोकेशन पिन करें)।",
+        "timing": "यह समस्या कब से शुरू हुई और कितने समय से हो रही है?",
+        "outcome": "इसके समाधान के लिए आप किस कार्रवाई या मरम्मत की अपेक्षा रखते हैं?",
+        "evidence": "वैकल्पिक: यदि उपलब्ध हो तो फोटो या दस्तावेज़ संलग्न करें।",
+    },
+    "mr": {
+        "location": "कृपया नेमके ठिकाण, रस्ता/भाग आणि तालुका सांगा (किंवा लोकेशन पिन करा).",
+        "timing": "ही समस्या कधीपासून सुरू झाली आणि किती दिवसांपासून आहे?",
+        "outcome": "ही समस्या सोडवण्यासाठी कोणती कार्यवाही किंवा दुरुस्ती अपेक्षित आहे?",
+        "evidence": "ऐच्छिक: शक्य असल्यास फोटो किंवा कागदपत्र जोडा.",
+    },
+}
+
+
+def sanitize_intake_text(raw: str | None, *, max_length: int = 5000) -> str:
+    """Strip HTML/script tags, control bytes, and secret tokens from intake text."""
+    if not raw:
+        return ""
+    no_tags = _HTML_TAG_RE.sub(" ", raw)
+    no_ctrl = _CONTROL_CHAR_RE.sub("", no_tags)
+    collapsed = re.sub(r"\s+", " ", redact_secrets(no_ctrl)).strip()
+    return collapsed[:max_length]
+
+
+def sanitize_intake_locality(raw: str | None) -> str:
+    """Clean locality strings and reject placeholder values like 'Current GPS Location'."""
+    cleaned = sanitize_intake_text(raw, max_length=200)
+    if not cleaned:
+        return ""
+    if cleaned.lower() in _PLACEHOLDER_LOCALITIES:
+        return ""
+    return cleaned
+
+
+def _normalize_intake_language(raw_lang: str | None, text: str) -> Literal["en", "hi", "mr"]:
+    code = (raw_lang or "").strip().lower()
+    if code in {"mr", "mar", "marathi"}:
+        return "mr"
+    if code in {"hi", "hin", "hindi"}:
+        return "hi"
+    if code in {"en", "eng", "english"}:
+        if any("\u0900" <= ch <= "\u097f" for ch in text):
+            if "ळ" in text or "ऱ" in text or any(
+                w in text for w in ("आहे", "नाही", "आमच्या", "माझ्या", "खांब", "रस्ता", "तात्काळ")
+            ):
+                return "mr"
+            return "hi"
+        return "en"
+    if any("\u0900" <= ch <= "\u097f" for ch in text):
+        if "ळ" in text or "ऱ" in text or any(
+            w in text for w in ("आहे", "नाही", "आमच्या", "माझ्या", "खांब", "रस्ता", "तात्काळ")
+        ):
+            return "mr"
+        return "hi"
+    return "en"
+
+
+def _extract_location_from_message(
+    citizen_message: str,
+    existing: DraftLocationConfirmation | None,
+) -> DraftLocationConfirmation:
+    base = existing.model_copy() if existing is not None else DraftLocationConfirmation()
+    clean_addr = sanitize_intake_locality(base.address_text)
+    clean_loc = sanitize_intake_locality(base.broad_locality)
+    clean_taluka = sanitize_intake_text(base.broad_taluka, max_length=120)
+
+    if not clean_taluka:
+        for aliases, canonical in _TALUKA_KEYWORDS:
+            alias_pattern = "|".join(re.escape(a) for a in aliases)
+            if re.search(
+                rf"(?:^|[\s,(])(?:{alias_pattern})"
+                r"(?!\s+(?:road|street|rd|lane|chowk|nagar|colony|रोड|मार्ग|चौक|नगर|गल्ली))"
+                r"(?=$|[\s,.;:!?)])",
+                citizen_message,
+                flags=re.IGNORECASE,
+            ):
+                clean_taluka = canonical
+                break
+
+    if not clean_loc and not clean_addr:
+        for pattern in _LOCALITY_PHRASE_PATTERNS:
+            match = pattern.search(citizen_message)
+            if match:
+                raw_cand = _LOCALITY_LEADING_FILLER_RE.sub("", match.group(1)).strip()
+                candidate = sanitize_intake_locality(raw_cand)
+                if candidate and len(candidate) >= 3:
+                    clean_loc = candidate
+                    clean_addr = f"{candidate}, {clean_taluka}" if clean_taluka else candidate
+                    break
+
+    return DraftLocationConfirmation(
+        address_text=clean_addr or None,
+        broad_locality=clean_loc or None,
+        broad_taluka=clean_taluka or None,
+        latitude=base.latitude,
+        longitude=base.longitude,
+        citizen_confirmed=bool(base.citizen_confirmed),
+    )
+
+
+def _extract_urgency_priority(
+    citizen_message: str,
+    model_priority: str | None,
+) -> Literal["CRITICAL", "HIGH", "MEDIUM", "LOW"]:
+    lower = citizen_message.lower()
+    if any(kw in lower or kw in citizen_message for kw in _URGENCY_CRITICAL_KEYWORDS):
+        return "CRITICAL"
+    if any(kw in lower or kw in citizen_message for kw in _URGENCY_HIGH_KEYWORDS):
+        return "HIGH" if model_priority != "CRITICAL" else "CRITICAL"
+    if model_priority in {"CRITICAL", "HIGH", "MEDIUM", "LOW"}:
+        return model_priority  # type: ignore[return-value]
+    return "MEDIUM"
+
+
+def _build_focused_missing_prompts(
+    req: PrepareDraftRequest,
+    loc: DraftLocationConfirmation,
+    lang: Literal["en", "hi", "mr"],
+    parsed: dict[str, Any],
+) -> list[str]:
+    prompts_i18n = _MISSING_PROMPT_I18N.get(lang, _MISSING_PROMPT_I18N["en"])
+    prompts: list[str] = []
+    if not loc.address_text and not loc.broad_locality and loc.latitude is None:
+        prompts.append(prompts_i18n["location"])
+    if not parsed.get("incident_duration") and not any(
+        hint in req.citizen_message.lower() or hint in req.citizen_message
+        for hint in ("day", "week", "month", "today", "yesterday", "पासून", "दिवस", "दिन", "सप्ताह")
+    ):
+        prompts.append(prompts_i18n["timing"])
+    if not parsed.get("desired_outcome") and len(req.citizen_message.strip()) < 100:
+        prompts.append(prompts_i18n["outcome"])
+    if not req.evidence_ids:
+        prompts.append(prompts_i18n["evidence"])
+    return prompts
+
 
 def _handle_voice_transcribe(
     inp: BaseModel,
@@ -93,15 +346,14 @@ def _handle_voice_transcribe(
     orchestrator: CaseIntelligenceOrchestrator,
 ) -> VoiceIntakeTranscript:
     req = VoiceTranscribeRequest.model_validate(inp)
-    transcript = (
-        req.fallback_transcript_hint.strip()
-        if req.fallback_transcript_hint and req.fallback_transcript_hint.strip()
-        else ""
-    )
+    raw_hint = req.fallback_transcript_hint or ""
+    stripped_annotations = _NON_SPEECH_ANNOTATION_RE.sub(" ", raw_hint)
+    transcript = sanitize_intake_text(stripped_annotations, max_length=5000)
     if transcript:
         provider_name = orchestrator.settings.speech_provider.strip() or "client_transcript_hint"
+        detected_lang = _normalize_intake_language(req.language_code, transcript)
         return VoiceIntakeTranscript(
-            language_code=req.language_code,
+            language_code=detected_lang,
             transcript_text=transcript,
             provider=provider_name,
             confidence=0.82,
@@ -123,12 +375,14 @@ def _handle_prepare_draft(
 ) -> CaseGrievanceDraftDTO:
     req = PrepareDraftRequest.model_validate(inp)
     _, system_prompt = CasePromptRegistry.get("grievance_drafting")
+    clean_message = sanitize_intake_text(req.citizen_message, max_length=5000)
+    resolved_lang = _normalize_intake_language(req.language_code, clean_message)
 
     completion = orchestrator.provider.complete_json(
         system_prompt=system_prompt,
         user_payload={
-            "language_code": req.language_code,
-            "citizen_message": req.citizen_message,
+            "language_code": resolved_lang,
+            "citizen_message": clean_message,
             "evidence_tags": [
                 tag for ev in req.evidence_summaries for tag in ev.issue_characteristics
             ],
@@ -137,36 +391,43 @@ def _handle_prepare_draft(
     parsed = dict(completion.parsed)
     title_raw = parsed.get("title")
     desc_raw = parsed.get("description")
-    if not isinstance(title_raw, str) or not title_raw.strip():
+    clean_title = sanitize_intake_text(
+        title_raw if isinstance(title_raw, str) else "", max_length=200
+    )
+    if len(clean_title) < 3:
         raise CaseProviderError(
             code="MALFORMED_MODEL_RESPONSE",
             detail="Model draft output did not provide a valid title.",
             status_code=502,
             retryable=False,
         )
-    loc = req.location or DraftLocationConfirmation()
-    missing_prompts: list[str] = []
-    if not loc.address_text and loc.latitude is None:
-        missing_prompts.append("Please confirm the street address or map pin for this issue.")
-    if not req.evidence_ids:
-        missing_prompts.append("Optional: attach a photo or PDF if available.")
+    clean_desc = (
+        sanitize_intake_text(desc_raw if isinstance(desc_raw, str) else "", max_length=5000)
+        or clean_message
+    )
+    loc = _extract_location_from_message(clean_message, req.location)
+    suggested_priority = _extract_urgency_priority(
+        clean_message,
+        (
+            parsed.get("suggested_priority")
+            if isinstance(parsed.get("suggested_priority"), str)
+            else None
+        ),
+    )
+    missing_prompts = _build_focused_missing_prompts(req, loc, resolved_lang, parsed)
 
     draft_id = req.draft_id or str(uuid.uuid4())
     # Conversational approval like "that looks good" must NEVER auto-submit.
     draft = CaseGrievanceDraftDTO(
         draft_id=draft_id,
         citizen_user_id=context.actor_user_id,
-        language_code=req.language_code,
-        title=title_raw.strip()[:200],
-        description=(
-            desc_raw.strip()
-            if isinstance(desc_raw, str) and desc_raw.strip()
-            else req.citizen_message
-        )[:5000],
+        language_code=resolved_lang,
+        title=clean_title,
+        description=clean_desc[:5000],
         suggested_category_id=parsed.get("suggested_category_id"),
         suggested_subcategory=parsed.get("suggested_subcategory"),
         suggested_department_code=parsed.get("suggested_department_code"),
-        suggested_priority=parsed.get("suggested_priority", "MEDIUM"),
+        suggested_priority=suggested_priority,
         location=loc,
         evidence_ids=req.evidence_ids,
         evidence_summaries=req.evidence_summaries,
@@ -296,6 +557,92 @@ def update_draft_field_for_citizen(
         return updated
 
 
+def build_sanitized_confirmed_payload(
+    draft: CaseGrievanceDraftDTO,
+    confirmation: ExplicitSubmissionConfirmation,
+) -> dict[str, Any]:
+    """Validate completeness, enforce explicit confirmation, and sanitize B1 intake fields."""
+    if not confirmation.explicit_user_confirmed:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="Explicit citizen confirmation is required before creating a grievance ticket.",
+        )
+
+    chosen_cat = sanitize_intake_text(
+        confirmation.category_id or draft.suggested_category_id or "",
+        max_length=64,
+    )
+    if not chosen_cat:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="Please confirm a valid grievance category before submitting.",
+        )
+
+    clean_title = sanitize_intake_text(draft.title, max_length=200)
+    clean_description = sanitize_intake_text(draft.description, max_length=5000)
+    if len(clean_title) < 3 or len(clean_description) < 10:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail=(
+                "Incomplete draft: title and problem description are required before submitting."
+            ),
+        )
+
+    locality = (
+        sanitize_intake_locality(confirmation.locality)
+        or sanitize_intake_locality(draft.location.broad_locality)
+        or sanitize_intake_locality(draft.location.address_text)
+    )
+    has_confirmed_pin = bool(
+        draft.location.citizen_confirmed
+        and draft.location.latitude is not None
+        and draft.location.longitude is not None
+    )
+    if len(locality) < 2:
+        if has_confirmed_pin:
+            locality = f"GPS Pin ({draft.location.latitude:.4f}, {draft.location.longitude:.4f})"
+        else:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail=(
+                    "Incomplete draft: street locality or confirmed map location is required "
+                    "before submitting."
+                ),
+            )
+
+    clean_taluka = sanitize_intake_text(draft.location.broad_taluka, max_length=120)
+    clean_ref = sanitize_intake_text(
+        confirmation.reference_number or draft.reference_number,
+        max_length=100,
+    ) or None
+    clean_outcome = sanitize_intake_text(
+        confirmation.desired_outcome or draft.desired_outcome,
+        max_length=500,
+    ) or None
+
+    return {
+        "draft_id": draft.draft_id,
+        "explicit_user_confirmed": True,
+        "category_id": chosen_cat,
+        "subcategory": confirmation.subcategory,
+        "jurisdiction_id": confirmation.jurisdiction_id,
+        "jurisdiction_code": confirmation.jurisdiction_code,
+        "taluka_name": clean_taluka,
+        "locality": locality,
+        "title": clean_title,
+        "description": clean_description,
+        "language_code": draft.language_code,
+        "priority_override": draft.suggested_priority,
+        "incident_date": confirmation.incident_date or draft.incident_date,
+        "incident_duration": confirmation.incident_duration or draft.incident_duration,
+        "reference_number": clean_ref,
+        "desired_outcome": clean_outcome,
+        "latitude": draft.location.latitude if draft.location.citizen_confirmed else None,
+        "longitude": draft.location.longitude if draft.location.citizen_confirmed else None,
+        "evidence_ids": list(draft.evidence_ids),
+    }
+
+
 def submit_draft_with_explicit_confirmation(
     draft_id: str,
     citizen_user_id: str,
@@ -324,12 +671,8 @@ def submit_draft_with_explicit_confirmation(
                 detail="Draft has already been submitted.",
             )
 
-    chosen_cat = (confirmation.category_id or draft.suggested_category_id or "").strip()
-    if not chosen_cat:
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-            detail="Please confirm a valid grievance category before submitting.",
-        )
+    sanitized = build_sanitized_confirmed_payload(draft, confirmation)
+    chosen_cat = sanitized["category_id"]
 
     try:
         citizen_uuid = uuid.UUID(citizen_user_id)
@@ -339,22 +682,14 @@ def submit_draft_with_explicit_confirmation(
             detail="Valid authenticated citizen UUID is required to submit a grievance.",
         ) from exc
 
-    locality = (
-        confirmation.locality
-        or draft.location.broad_locality
-        or draft.location.address_text
-        or "Nanded"
-    ).strip()[:200]
-    if len(locality) < 2:
-        locality = "Nanded"
-
-    chosen_incident_date = confirmation.incident_date or draft.incident_date
-    chosen_incident_duration = confirmation.incident_duration or draft.incident_duration
-    chosen_reference_number = confirmation.reference_number or draft.reference_number
-    chosen_desired_outcome = confirmation.desired_outcome or draft.desired_outcome
+    locality = sanitized["locality"]
+    chosen_incident_date = sanitized["incident_date"]
+    chosen_incident_duration = sanitized["incident_duration"]
+    chosen_reference_number = sanitized["reference_number"]
+    chosen_desired_outcome = sanitized["desired_outcome"]
 
     draft_idem_key = f"ai-draft:{draft_id}"
-    digest_base = f"{draft_id}:{draft.title}:{draft.description}:{locality}"
+    digest_base = f"{draft_id}:{sanitized['title']}:{sanitized['description']}:{locality}"
     if any(
         v is not None
         for v in (
@@ -413,7 +748,7 @@ def submit_draft_with_explicit_confirmation(
         )
 
         jurisdiction_id: uuid.UUID | None = None
-        taluka_name = (draft.location.broad_taluka or "").strip()
+        taluka_name = sanitized["taluka_name"]
         if confirmation.jurisdiction_id is not None:
             j_row = conn.execute(
                 """
@@ -477,18 +812,18 @@ def submit_draft_with_explicit_confirmation(
             category=category,
             jurisdiction_id=jurisdiction_id,
             taluka_name=taluka_name or "Nanded",
-            title=draft.title,
-            description=draft.description,
+            title=sanitized["title"],
+            description=sanitized["description"],
             locality=locality,
             preferred_language=preferred_language,
             reporter_name=reporter_name,
-            latitude=draft.location.latitude if draft.location.citizen_confirmed else None,
-            longitude=draft.location.longitude if draft.location.citizen_confirmed else None,
+            latitude=sanitized["latitude"],
+            longitude=sanitized["longitude"],
             incident_date=chosen_incident_date,
             incident_duration=chosen_incident_duration,
             reference_number=chosen_reference_number,
             desired_outcome=chosen_desired_outcome,
-            priority_override=draft.suggested_priority,
+            priority_override=sanitized["priority_override"],
             status_reason_code="AI_DRAFT_CONFIRMED_SUBMITTED",
             status_safe_note="Grievance submitted after explicit citizen confirmation of AI draft.",
             audit_action="GRIEVANCE_AI_DRAFT_SUBMITTED",

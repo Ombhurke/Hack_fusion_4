@@ -297,10 +297,24 @@ class ElevenLabsSpeechProvider:
             )
         raw_prob = body.get("language_probability")
         confidence = float(raw_prob) if raw_prob is not None else 0.9
-        raw_lang = str(body.get("language_code") or "").lower()[:2]
+        raw_lang_code = str(body.get("language_code") or "").strip().lower()
+        iso_map: dict[str, SupportedLocale] = {
+            "en": "en",
+            "eng": "en",
+            "english": "en",
+            "hi": "hi",
+            "hin": "hi",
+            "hindi": "hi",
+            "mr": "mr",
+            "mar": "mr",
+            "marathi": "mr",
+        }
+        mapped_lang = iso_map.get(raw_lang_code) or iso_map.get(raw_lang_code[:3])
+        if mapped_lang is None and raw_lang_code[:2] in {"en", "hi"}:
+            mapped_lang = raw_lang_code[:2]  # type: ignore[assignment]
         detected: SupportedLocale = (
-            raw_lang  # type: ignore[assignment]
-            if raw_lang in {"en", "hi", "mr"}
+            mapped_lang
+            if mapped_lang in {"en", "hi", "mr"}
             else detect_utterance_language(transcript, fallback=preferred_language)
         )
         # ElevenLabs returns language_probability (language ID certainty), not word accuracy.
