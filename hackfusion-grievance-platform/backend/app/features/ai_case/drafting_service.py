@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import hashlib
+import html
 import re
 import threading
+import unicodedata
 import uuid
 from typing import Any, Literal
 
@@ -22,7 +24,7 @@ from app.features.ai_case.contracts import (
     ExplicitSubmissionConfirmation,
     VoiceIntakeTranscript,
 )
-from app.features.ai_case.guardrails import redact_secrets
+from app.features.ai_case.guardrails import inspect_untrusted_text, redact_secrets
 from app.features.ai_case.provider import CaseProviderError
 from app.features.ai_case.runtime import (
     ActorScope,
@@ -90,7 +92,12 @@ class DraftSubmitResponse(BaseModel):
 _DRAFT_STORE_LOCK = threading.Lock()
 _DRAFT_STORE: dict[str, CaseGrievanceDraftDTO] = {}
 
+_SCRIPT_STYLE_BLOCK_RE = re.compile(
+    r"<\s*(script|style)[^>]*>.*?<\s*/\s*\1\s*>",
+    re.IGNORECASE | re.DOTALL,
+)
 _HTML_TAG_RE = re.compile(r"<[^>]+>")
+_JAVASCRIPT_URI_RE = re.compile(r"javascript\s*:\S*", re.IGNORECASE)
 _CONTROL_CHAR_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
 _NON_SPEECH_ANNOTATION_RE = re.compile(r"\[[^\]]*\]|\([^)]*\)")
 
@@ -139,6 +146,10 @@ _LOCALITY_PHRASE_PATTERNS: tuple[re.Pattern[str], ...] = (
         re.IGNORECASE,
     ),
     re.compile(
+        r"\b([A-Z][A-Za-z0-9\-]{2,20}(?:\s+[A-Z0-9][A-Za-z0-9\-]{1,20}){0,2}\s+"
+        r"(?:Road|Street|Nagar|Colony|Chowk|Ward|Lane|Market|Stand|Bazar|Area|Sector|Gate|Junction))(?=$|[\s,.;:!?])"
+    ),
+    re.compile(
         r"(?:आमच्या|आमचा|माझ्या|हमारे|हमारी|मेरी|मेरे|जवळ|पास|येथे|में)?\s*"
         r"([\u0900-\u097FA-Za-z0-9\-]{2,24}(?:\s+[\u0900-\u097FA-Za-z0-9\-]{2,24}){0,2}\s*"
         r"(?:नगर|रोड|मार्ग|चौक|गल्ली|वॉर्ड|परिसर|वसाहत|पेठ))(?=$|[\s,.;:!?])"
@@ -162,6 +173,11 @@ _URGENCY_CRITICAL_KEYWORDS: tuple[str, ...] = (
     "emergency",
     "life threatening",
     "severe flood",
+    "aag",
+    "dhoka",
+    "current",
+    "vij khamb",
+    "khamba gira",
     "जिवंत तार",
     "वीज खांब पडला",
     "वीज धक्का",
@@ -188,6 +204,10 @@ _URGENCY_HIGH_KEYWORDS: tuple[str, ...] = (
     "power outage",
     "deep pothole",
     "blocked",
+    "paani nahi",
+    "ganda pani",
+    "tatkal",
+    "turant",
     "पाणी नाही",
     "पाणी गळती",
     "नाली तुंबली",
@@ -221,11 +241,15 @@ _MISSING_PROMPT_I18N: dict[str, dict[str, str]] = {
 
 
 def sanitize_intake_text(raw: str | None, *, max_length: int = 5000) -> str:
-    """Strip HTML/script tags, control bytes, and secret tokens from intake text."""
+    """Strip scripts/HTML tags, JS URIs, control bytes, and secrets; NFC-normalize Unicode."""
     if not raw:
         return ""
-    no_tags = _HTML_TAG_RE.sub(" ", raw)
-    no_ctrl = _CONTROL_CHAR_RE.sub("", no_tags)
+    normalized = unicodedata.normalize("NFC", raw)
+    unescaped = html.unescape(normalized)
+    no_blocks = _SCRIPT_STYLE_BLOCK_RE.sub(" ", unescaped)
+    no_tags = _HTML_TAG_RE.sub(" ", no_blocks)
+    no_js = _JAVASCRIPT_URI_RE.sub("", no_tags)
+    no_ctrl = _CONTROL_CHAR_RE.sub("", no_js)
     collapsed = re.sub(r"\s+", " ", redact_secrets(no_ctrl)).strip()
     return collapsed[:max_length]
 
@@ -320,20 +344,62 @@ def _extract_urgency_priority(
     return "MEDIUM"
 
 
+def _extract_incident_duration(
+    text: str,
+    parsed: dict[str, Any],
+) -> Literal[
+    "today_new",
+    "days_1_7",
+    "weeks_1_4",
+    "months_1_6",
+    "months_6_plus",
+    "ongoing",
+    "unknown",
+] | None:
+    model_val = parsed.get("incident_duration")
+    allowed = {
+        "today_new",
+        "days_1_7",
+        "weeks_1_4",
+        "months_1_6",
+        "months_6_plus",
+        "ongoing",
+        "unknown",
+    }
+    if isinstance(model_val, str) and model_val in allowed:
+        return model_val  # type: ignore[return-value]
+
+    lower = text.lower()
+    if any(k in lower or k in text for k in ("6 month", "six month", "सहा महिन्यांपासून", "6 महीने से")):
+        return "months_6_plus"
+    if any(k in lower or k in text for k in ("month", "महिन्यां", "महीने", "महीनों")):
+        return "months_1_6"
+    if any(k in lower or k in text for k in ("week", "आठवड्यां", "सप्ताह", "हफ्ते")):
+        return "weeks_1_4"
+    if any(
+        k in lower or k in text
+        for k in ("yesterday", "days", "दिवसांपासून", "दिवस", "दिनों", "कल से")
+    ):
+        return "days_1_7"
+    if any(k in lower or k in text for k in ("today", "this morning", "आजपासून", "आज से")):
+        return "today_new"
+    if any(k in lower or k in text for k in ("ongoing", "recurring", "वारंवार", "लगातार")):
+        return "ongoing"
+    return None
+
+
 def _build_focused_missing_prompts(
     req: PrepareDraftRequest,
     loc: DraftLocationConfirmation,
     lang: Literal["en", "hi", "mr"],
     parsed: dict[str, Any],
+    duration: str | None = None,
 ) -> list[str]:
     prompts_i18n = _MISSING_PROMPT_I18N.get(lang, _MISSING_PROMPT_I18N["en"])
     prompts: list[str] = []
     if not loc.address_text and not loc.broad_locality and loc.latitude is None:
         prompts.append(prompts_i18n["location"])
-    if not parsed.get("incident_duration") and not any(
-        hint in req.citizen_message.lower() or hint in req.citizen_message
-        for hint in ("day", "week", "month", "today", "yesterday", "पासून", "दिवस", "दिन", "सप्ताह")
-    ):
+    if not duration and not parsed.get("incident_duration"):
         prompts.append(prompts_i18n["timing"])
     if not parsed.get("desired_outcome") and len(req.citizen_message.strip()) < 100:
         prompts.append(prompts_i18n["outcome"])
@@ -349,16 +415,26 @@ def _handle_voice_transcribe(
 ) -> VoiceIntakeTranscript:
     req = VoiceTranscribeRequest.model_validate(inp)
     raw_hint = req.fallback_transcript_hint or ""
-    stripped_annotations = _NON_SPEECH_ANNOTATION_RE.sub(" ", raw_hint)
-    transcript = sanitize_intake_text(stripped_annotations, max_length=5000)
-    if transcript:
+    if raw_hint.strip():
+        stripped_annotations = _NON_SPEECH_ANNOTATION_RE.sub(" ", raw_hint)
+        transcript = sanitize_intake_text(stripped_annotations, max_length=5000)
+        if not transcript:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail=(
+                    "No clear speech detected in voice recording; "
+                    "please speak clearly and try again."
+                ),
+            )
         provider_name = orchestrator.settings.speech_provider.strip() or "client_transcript_hint"
         detected_lang = _normalize_intake_language(req.language_code, transcript)
+        word_count = len(transcript.split())
+        confidence = 0.48 if word_count < 2 or len(transcript) < 6 else 0.82
         return VoiceIntakeTranscript(
             language_code=detected_lang,
             transcript_text=transcript,
             provider=provider_name,
-            confidence=0.82,
+            confidence=confidence,
         )
     raise CaseProviderError(
         code="PROVIDER_UNCONFIGURED",
@@ -416,7 +492,10 @@ def _handle_prepare_draft(
             else None
         ),
     )
-    missing_prompts = _build_focused_missing_prompts(req, loc, resolved_lang, parsed)
+    extracted_duration = _extract_incident_duration(clean_message, parsed)
+    missing_prompts = _build_focused_missing_prompts(
+        req, loc, resolved_lang, parsed, duration=extracted_duration
+    )
 
     draft_id = req.draft_id or str(uuid.uuid4())
     # Conversational approval like "that looks good" must NEVER auto-submit.
@@ -434,6 +513,7 @@ def _handle_prepare_draft(
         evidence_ids=req.evidence_ids,
         evidence_summaries=req.evidence_summaries,
         missing_info_prompts=missing_prompts,
+        incident_duration=extracted_duration,
         field_states={
             "title": DraftFieldState.SUGGESTED,
             "description": DraftFieldState.SUGGESTED,
@@ -552,7 +632,20 @@ def update_draft_field_for_citizen(
             }:
                 updates[req.field_name] = None
         elif req.action == DraftFieldState.EDITED and req.new_value is not None:
-            updates[req.field_name] = req.new_value
+            guard = inspect_untrusted_text(req.new_value)
+            if not guard.allowed:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail=guard.blocked_reason or "Edited value rejected by safety guardrails.",
+                )
+            max_len = 200 if req.field_name == "title" else 5000
+            clean_val = sanitize_intake_text(req.new_value, max_length=max_len)
+            if not clean_val:
+                raise HTTPException(
+                    status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                    detail="Edited field value cannot be empty after sanitization.",
+                )
+            updates[req.field_name] = clean_val
 
         updated = draft.model_copy(update=updates)
         _DRAFT_STORE[draft_id] = updated
@@ -600,7 +693,10 @@ def build_sanitized_confirmed_payload(
         and draft.location.latitude is not None
         and draft.location.longitude is not None
     )
-    if len(locality) < 2:
+    has_meaningful_locality = bool(
+        re.search(r"[A-Za-z0-9\u0900-\u097F]{2,}", locality)
+    )
+    if len(locality) < 2 or not has_meaningful_locality:
         if has_confirmed_pin:
             locality = f"GPS Pin ({draft.location.latitude:.4f}, {draft.location.longitude:.4f})"
         else:

@@ -74,6 +74,28 @@ describe('D2 Day 1: Multilingual intake, extraction, confirmation & no-ticket dr
       status: 'SUBMITTED',
     })
 
+    const updateSpy = vi.spyOn(aiCaseApi, 'updateCaseDraftField').mockResolvedValue({
+      draft_id: 'draft-mr-01',
+      citizen_user_id: 'cit-1',
+      language_code: 'mr',
+      title: 'वीज खांब कोसळल्याने गंभीर धोका',
+      description: 'Updated formal description for Degloor Road hazard.',
+      suggested_category_id: 'C010',
+      suggested_priority: 'CRITICAL',
+      location: {
+        broad_locality: 'देगलूर रोड',
+        broad_taluka: 'Nanded',
+        address_text: 'देगलूर रोड, Nanded',
+        citizen_confirmed: false,
+      },
+      evidence_ids: [],
+      evidence_summaries: [],
+      missing_info_prompts: ['ही समस्या कधीपासून सुरू झाली आणि किती दिवसांपासून आहे?'],
+      field_states: { title: 'suggested', description: 'edited' },
+      requires_explicit_submission: true,
+      is_submitted: false,
+    })
+
     render(
       <LocaleProvider>
         <ConversationalDraftStudio />
@@ -90,11 +112,28 @@ describe('D2 Day 1: Multilingual intake, extraction, confirmation & no-ticket dr
     })
 
     expect(screen.getByText('CRITICAL')).toBeInTheDocument()
+    expect(screen.getByText('mr')).toBeInTheDocument()
+    expect(
+      screen.getByText(/Drafts never create tickets until you click Confirm & Submit\./),
+    ).toBeInTheDocument()
     expect(screen.getByDisplayValue('देगलूर रोड')).toBeInTheDocument()
     expect(
       screen.getByText('ही समस्या कधीपासून सुरू झाली आणि किती दिवसांपासून आहे?'),
     ).toBeInTheDocument()
     expect(submitSpy).not.toHaveBeenCalled()
+
+    fireEvent.change(screen.getByLabelText('Description'), {
+      target: { value: 'Updated formal description for Degloor Road hazard.' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Save Description' }))
+    await waitFor(() => {
+      expect(updateSpy).toHaveBeenCalledWith(
+        'draft-mr-01',
+        'description',
+        'edited',
+        'Updated formal description for Degloor Road hazard.',
+      )
+    })
 
     fireEvent.click(screen.getByRole('button', { name: /Confirm & Submit Grievance/i }))
 

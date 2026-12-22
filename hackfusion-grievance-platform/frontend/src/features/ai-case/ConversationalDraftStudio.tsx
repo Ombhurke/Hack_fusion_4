@@ -10,6 +10,7 @@ export const ConversationalDraftStudio: React.FC = () => {
   const [message, setMessage] = useState('')
   const [draft, setDraft] = useState<CaseGrievanceDraftDTO | null>(null)
   const [editedTitle, setEditedTitle] = useState('')
+  const [editedDescription, setEditedDescription] = useState('')
   const [categories, setCategories] = useState<CategoryMasterItem[]>([])
   const [jurisdictions, setJurisdictions] = useState<JurisdictionItem[]>([])
   const [selectedCategoryId, setSelectedCategoryId] = useState('')
@@ -22,6 +23,7 @@ export const ConversationalDraftStudio: React.FC = () => {
 
   const messageInputId = useId()
   const titleInputId = useId()
+  const descriptionInputId = useId()
   const categorySelectId = useId()
   const jurisdictionSelectId = useId()
   const localityInputId = useId()
@@ -53,6 +55,7 @@ export const ConversationalDraftStudio: React.FC = () => {
       })
       setDraft(prepared)
       setEditedTitle(prepared.title)
+      setEditedDescription(prepared.description)
       if (prepared.suggested_category_id) {
         setSelectedCategoryId(prepared.suggested_category_id)
       }
@@ -94,6 +97,33 @@ export const ConversationalDraftStudio: React.FC = () => {
     } finally {
       setIsLoading(false)
     }
+  }
+
+  const handleSaveDescriptionEdit = async () => {
+    if (!draft) return
+    setIsLoading(true)
+    setErrorMsg(null)
+    try {
+      const updated = await updateCaseDraftField(
+        draft.draft_id,
+        'description',
+        'edited',
+        editedDescription,
+      )
+      setDraft(updated)
+      setEditedDescription(updated.description)
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : String(err))
+    } finally {
+      setIsLoading(false)
+    }
+  }
+
+  const priorityBadgeClass = (priority: CaseGrievanceDraftDTO['suggested_priority']) => {
+    if (priority === 'CRITICAL') return 'bg-red-100 text-red-800'
+    if (priority === 'HIGH') return 'bg-amber-100 text-amber-900'
+    if (priority === 'LOW') return 'bg-slate-200 text-slate-700'
+    return 'bg-blue-100 text-blue-800'
   }
 
   const handleExplicitSubmit = async () => {
@@ -178,9 +208,21 @@ export const ConversationalDraftStudio: React.FC = () => {
             <span className="text-xs font-semibold uppercase tracking-wide text-slate-600">
               {t('aiCase.draftPreviewLabel')}
             </span>
-            <span className="rounded bg-blue-100 px-2 py-0.5 text-xs font-medium text-blue-800">
-              {draft.suggested_priority}
-            </span>
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="rounded bg-slate-200 px-2 py-0.5 text-[11px] font-medium uppercase text-slate-700">
+                {draft.language_code}
+              </span>
+              {draft.incident_duration && (
+                <span className="rounded bg-slate-200 px-2 py-0.5 text-[11px] font-medium text-slate-700">
+                  {draft.incident_duration}
+                </span>
+              )}
+              <span
+                className={`rounded px-2 py-0.5 text-xs font-medium ${priorityBadgeClass(draft.suggested_priority)}`}
+              >
+                {draft.suggested_priority}
+              </span>
+            </div>
           </div>
 
           <div>
@@ -201,6 +243,28 @@ export const ConversationalDraftStudio: React.FC = () => {
                 className="rounded-md border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100"
               >
                 {t('aiCase.saveEditButton')}
+              </button>
+            </div>
+          </div>
+
+          <div>
+            <label htmlFor={descriptionInputId} className="block text-xs font-medium text-slate-700">
+              Description
+            </label>
+            <div className="mt-1 flex flex-col gap-2 sm:flex-row sm:items-start">
+              <textarea
+                id={descriptionInputId}
+                rows={2}
+                value={editedDescription}
+                onChange={(e) => setEditedDescription(e.target.value)}
+                className="flex-1 rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+              />
+              <button
+                type="button"
+                onClick={() => void handleSaveDescriptionEdit()}
+                className="rounded-md border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100"
+              >
+                Save Description
               </button>
             </div>
           </div>
@@ -270,14 +334,19 @@ export const ConversationalDraftStudio: React.FC = () => {
           </div>
 
           {!submittedRef ? (
-            <button
-              type="button"
-              disabled={isLoading || draft.is_submitted}
-              onClick={() => void handleExplicitSubmit()}
-              className="rounded-md bg-blue-700 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-800 disabled:opacity-50"
-            >
-              {t('aiCase.explicitConfirmSubmitButton')}
-            </button>
+            <div className="space-y-1.5">
+              <button
+                type="button"
+                disabled={isLoading || draft.is_submitted}
+                onClick={() => void handleExplicitSubmit()}
+                className="rounded-md bg-blue-700 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-800 disabled:opacity-50"
+              >
+                {t('aiCase.explicitConfirmSubmitButton')}
+              </button>
+              <p className="text-[11px] text-slate-500">
+                Drafts never create tickets until you click Confirm &amp; Submit.
+              </p>
+            </div>
           ) : (
             <div
               role="status"

@@ -138,6 +138,13 @@ def detect_utterance_language(
     if hi_dev > mr_dev and hi_dev > 0:
         return "hi"
 
+    mr_rom = len(tokens & _MARATHI_ROMAN)
+    hi_rom = len(tokens & _HINDI_ROMAN)
+    if mr_rom > hi_rom and mr_rom > 0:
+        return "mr"
+    if hi_rom > mr_rom and hi_rom > 0:
+        return "hi"
+
     has_devanagari = bool(re.search(r"[\u0900-\u097F]", text))
     if has_devanagari:
         # Marathi uses ळ/ऱ frequently or fallback if session preference is mr
@@ -145,10 +152,4 @@ def detect_utterance_language(
             return "mr"
         return "hi"
 
-    mr_rom = len(tokens & _MARATHI_ROMAN)
-    hi_rom = len(tokens & _HINDI_ROMAN)
-    if mr_rom > hi_rom and mr_rom > 0:
-        return "mr"
-    if hi_rom > mr_rom and hi_rom > 0:
-        return "hi"
     return fallback

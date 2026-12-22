@@ -75,6 +75,7 @@ export interface CaseGrievanceDraftDTO {
   evidence_summaries: EvidenceAnalysisResult[]
   missing_info_prompts: string[]
   field_states: Record<string, DraftFieldState>
+  incident_duration?: string | null
   requires_explicit_submission: true
   is_submitted: boolean
 }
