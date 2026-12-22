@@ -25,6 +25,7 @@ import { TriageRoutingReviewCard } from '../department-ai/components/TriageRouti
 import type { DepartmentAiRunRecord, ExecutionEventItem } from '../department-ai/types'
 import { fetchOperationalTimeline } from '../event-replay/api'
 import { OperationalReplayStudio } from '../event-replay/OperationalReplayStudio'
+import { useCaseAiActivity } from './useCaseAiActivity'
 import type { OperationalReplayResponse } from '../event-replay/types'
 import { EvidenceDerivativeGallery } from '../evidence-derivatives/EvidenceDerivativeGallery'
 import { validateAndDeriveEvidence } from '../evidence-derivatives/api'
@@ -98,6 +99,14 @@ export const OfficerCaseWorkspace: React.FC<OfficerCaseWorkspaceProps> = ({
   const { t, formatDateTime } = useLocale()
   const staffScope = useContext(StaffScopeContext)
   const isSupervisor = Boolean(staffScope?.isSupervisor)
+  const hasParentAiEvents = aiExecutionEvents.length > 0 || (b6Events !== undefined && b6Events.length > 0)
+  const liveAi = useCaseAiActivity(item.tracking_ref, { enabled: !hasParentAiEvents })
+  const effectiveAiEvents = hasParentAiEvents ? aiExecutionEvents : liveAi.aiExecutionEvents
+  const effectiveAiRuns = aiRuns.length > 0 ? aiRuns : liveAi.aiRuns
+  const handleRefreshAi = () => {
+    if (onRefreshAiRuns) onRefreshAiRuns()
+    liveAi.refresh()
+  }
   const [activeTab, setActiveTab] = useState<WorkspaceTab>('operations')
   const [commChannel, setCommChannel] = useState<'citizen' | 'internal'>('citizen')
   const [staffOptions, setStaffOptions] = useState<OfficerOption[]>([])
@@ -817,17 +826,30 @@ export const OfficerCaseWorkspace: React.FC<OfficerCaseWorkspaceProps> = ({
             departmentId={item.department_id}
           />
 
+          {liveAi.error ? (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">
+              <span>{liveAi.error}</span>
+              <button
+                type="button"
+                onClick={handleRefreshAi}
+                className="font-medium underline"
+              >
+                Retry
+              </button>
+            </div>
+          ) : null}
+
           <B6EventFeedPanel
-            events={b6Events ?? adaptExecutionEventsToB6(aiExecutionEvents)}
+            events={b6Events ?? adaptExecutionEventsToB6(effectiveAiEvents)}
             canViewRestricted={isSupervisor}
             isFixturePreview={b6IsFixturePreview}
           />
 
           <RunActivityPanel
-            runs={aiRuns}
-            executionEvents={aiExecutionEvents}
-            refreshing={false}
-            onRefresh={() => onRefreshAiRuns?.()}
+            runs={effectiveAiRuns}
+            executionEvents={effectiveAiEvents}
+            refreshing={liveAi.loading}
+            onRefresh={handleRefreshAi}
           />
 
           <OperationalReplayStudio timeline={replayTimeline} />
