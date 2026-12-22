@@ -18,6 +18,7 @@ export const ConversationalDraftStudio: React.FC = () => {
   const [locality, setLocality] = useState('')
   const [isLoading, setIsLoading] = useState(false)
   const [submittedRef, setSubmittedRef] = useState<string | null>(null)
+  const [wasReplayed, setWasReplayed] = useState(false)
   const [errorMsg, setErrorMsg] = useState<string | null>(null)
   const [lastFailedAction, setLastFailedAction] = useState<'prepare' | 'submit' | null>(null)
 
@@ -27,6 +28,7 @@ export const ConversationalDraftStudio: React.FC = () => {
   const categorySelectId = useId()
   const jurisdictionSelectId = useId()
   const localityInputId = useId()
+  const errorAlertId = useId()
 
   useEffect(() => {
     let active = true
@@ -142,6 +144,7 @@ export const ConversationalDraftStudio: React.FC = () => {
         locality: locality.trim() || undefined,
       })
       setSubmittedRef(res.grievance_reference)
+      setWasReplayed(Boolean(res.replayed))
       setDraft({ ...draft, is_submitted: true })
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : String(err))
@@ -160,7 +163,9 @@ export const ConversationalDraftStudio: React.FC = () => {
 
       {errorMsg && (
         <div
+          id={errorAlertId}
           role="alert"
+          aria-live="assertive"
           className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-red-200 bg-red-50 p-3 text-xs text-red-800"
         >
           <span>{errorMsg}</span>
@@ -171,7 +176,7 @@ export const ConversationalDraftStudio: React.FC = () => {
               onClick={() =>
                 void (lastFailedAction === 'submit' ? handleExplicitSubmit() : runPrepare())
               }
-              className="rounded border border-red-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-red-800 hover:bg-red-100 disabled:opacity-50"
+              className="min-h-[44px] rounded border border-red-300 bg-white px-3 py-2 text-xs font-semibold text-red-800 hover:bg-red-100 disabled:opacity-50"
             >
               Retry
             </button>
@@ -188,7 +193,12 @@ export const ConversationalDraftStudio: React.FC = () => {
             id={messageInputId}
             rows={3}
             value={message}
-            onChange={(e) => setMessage(e.target.value)}
+            aria-invalid={errorMsg ? 'true' : 'false'}
+            aria-describedby={errorMsg ? errorAlertId : undefined}
+            onChange={(e) => {
+              setMessage(e.target.value)
+              if (errorMsg) setErrorMsg(null)
+            }}
             required
             className="mt-1 block w-full rounded-md border border-slate-300 p-2 text-sm"
           />
@@ -196,7 +206,7 @@ export const ConversationalDraftStudio: React.FC = () => {
         <button
           type="submit"
           disabled={isLoading || !message.trim()}
-          className="rounded-md bg-emerald-700 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-800 disabled:opacity-50"
+          className="min-h-[44px] rounded-md bg-emerald-700 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-800 disabled:opacity-50"
         >
           {isLoading ? t('aiCase.draftPreparing') : t('aiCase.prepareDraftButton')}
         </button>
@@ -287,7 +297,7 @@ export const ConversationalDraftStudio: React.FC = () => {
                   id={categorySelectId}
                   value={selectedCategoryId}
                   onChange={(e) => setSelectedCategoryId(e.target.value)}
-                  className="mt-1 block w-full rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+                  className="mt-1 block min-h-[44px] w-full rounded-md border border-slate-300 bg-white px-2.5 py-2 text-xs"
                 >
                   <option value="">{draft.suggested_category_id || 'Select category'}</option>
                   {categories.map((cat) => (
@@ -307,7 +317,7 @@ export const ConversationalDraftStudio: React.FC = () => {
                   id={jurisdictionSelectId}
                   value={selectedJurisdictionId}
                   onChange={(e) => setSelectedJurisdictionId(e.target.value)}
-                  className="mt-1 block w-full rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+                  className="mt-1 block min-h-[44px] w-full rounded-md border border-slate-300 bg-white px-2.5 py-2 text-xs"
                 >
                   <option value="">Auto / department default</option>
                   {jurisdictions.map((j) => (
@@ -326,9 +336,12 @@ export const ConversationalDraftStudio: React.FC = () => {
                 id={localityInputId}
                 type="text"
                 value={locality}
-                onChange={(e) => setLocality(e.target.value)}
+                onChange={(e) => {
+                  setLocality(e.target.value)
+                  if (errorMsg) setErrorMsg(null)
+                }}
                 placeholder="Ward / landmark"
-                className="mt-1 block w-full rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+                className="mt-1 block min-h-[44px] w-full rounded-md border border-slate-300 bg-white px-2.5 py-2 text-xs"
               />
             </div>
           </div>
@@ -339,7 +352,7 @@ export const ConversationalDraftStudio: React.FC = () => {
                 type="button"
                 disabled={isLoading || draft.is_submitted}
                 onClick={() => void handleExplicitSubmit()}
-                className="rounded-md bg-blue-700 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-800 disabled:opacity-50"
+                className="min-h-[44px] rounded-md bg-blue-700 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-800 disabled:opacity-50"
               >
                 {t('aiCase.explicitConfirmSubmitButton')}
               </button>
@@ -350,9 +363,11 @@ export const ConversationalDraftStudio: React.FC = () => {
           ) : (
             <div
               role="status"
+              aria-live="polite"
               className="rounded-md border border-emerald-200 bg-emerald-50 p-3 text-xs font-medium text-emerald-900"
             >
               {t('aiCase.submittedSuccess')}: <span className="font-mono">{submittedRef}</span>
+              {wasReplayed ? ' (Idempotent replay — no duplicate ticket created)' : ''}
             </div>
           )}
         </div>

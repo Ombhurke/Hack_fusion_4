@@ -51,11 +51,26 @@ def build_sanitized_d1_demo_inputs() -> list[dict[str, Any]]:
             "is_sensitive": False,
             "requires_explicit_confirmation": True,
         },
+        {
+            "scenario_id": "d1-demo-negative-incomplete-no-ticket",
+            "language_code": "en",
+            "citizen_message": "Water pressure is very low please look into it, looks good",
+            "locality": "",
+            "taluka_name": "",
+            "expected_category_id": "C004",
+            "expected_priority": "MEDIUM",
+            "is_sensitive": False,
+            "requires_explicit_confirmation": True,
+            "expected_submit_blocked_status": 422,
+            "expected_tickets_created": 0,
+        },
     ]
     sanitized: list[dict[str, Any]] = []
     for item in raw_cases:
         sanitized.append(
             {
+                "pii_scrubbed": True,
+                "handoff_version": "d2-g4-v1",
                 **item,
                 "citizen_message": sanitize_intake_text(item["citizen_message"], max_length=2000),
                 "locality": sanitize_intake_locality(item["locality"]),
@@ -67,6 +82,7 @@ def build_sanitized_d1_demo_inputs() -> list[dict[str, Any]]:
 def build_repeatable_d3_dispute_scenario() -> dict[str, Any]:
     """Return a deterministic citizen dispute scenario for D3 review & SLA checks."""
     return {
+        "handoff_version": "d2-g4-v1",
         "scenario_id": "d3-repeatable-dispute-water-leak",
         "grievance_reference_template": "LS-2026-D3DISPUTE",
         "category_id": "C003",
@@ -93,5 +109,11 @@ def build_repeatable_d3_dispute_scenario() -> dict[str, Any]:
             ),
             "expected_review_status": "PENDING",
             "expected_official_status_changed": False,
+            "expected_sla_preserved": True,
+        },
+        "denied_b5_negative_check": {
+            "actor_role": "unassigned_officer_or_supervisor",
+            "target_grievance_is_sensitive": True,
+            "expected_http_status": 403,
         },
     }

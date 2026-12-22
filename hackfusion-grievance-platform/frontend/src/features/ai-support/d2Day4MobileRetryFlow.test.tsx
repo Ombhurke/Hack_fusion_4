@@ -199,4 +199,55 @@ describe('D2 Day 4: Mobile intake, confirmation, retry recovery, and separate tr
     })
     expect(messageCalls).toBe(3)
   })
+
+  it('sends Idempotency-Key on explicit submit, retries 503 with backoff, and never retries 422 validation errors', async () => {
+    let transientAttempts = 0
+    const seenKeys: string[] = []
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (_url: RequestInfo | URL, init?: RequestInit) => {
+        const hdrs = (init?.headers ?? {}) as Record<string, string>
+        if (hdrs['Idempotency-Key']) seenKeys.push(hdrs['Idempotency-Key'])
+        transientAttempts += 1
+        if (transientAttempts === 1) {
+          return new Response(JSON.stringify({ detail: 'Upstream busy' }), { status: 503 })
+        }
+        return new Response(
+          JSON.stringify({
+            draft_id: 'draft-idem-99',
+            grievance_id: '99999999-9999-4999-8999-999999999999',
+            grievance_reference: 'LS-2026-IDEM99',
+            status: 'SUBMITTED',
+            replayed: true,
+          }),
+          { status: 200 },
+        )
+      }),
+    )
+
+    const res = await aiCaseApi.submitCaseDraftExplicitly('draft-idem-99', {
+      locality: 'Degloor Road',
+    })
+    expect(transientAttempts).toBe(2)
+    expect(seenKeys).toEqual(['ai-draft-draft-idem-99', 'ai-draft-draft-idem-99'])
+    expect(res.replayed).toBe(true)
+
+    // 422 permanent validation error must fail immediately without retries
+    let validationAttempts = 0
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => {
+        validationAttempts += 1
+        return new Response(
+          JSON.stringify({ detail: 'Incomplete draft: location is required.' }),
+          { status: 422 },
+        )
+      }),
+    )
+
+    await expect(aiCaseApi.submitCaseDraftExplicitly('draft-bad-422')).rejects.toThrow(
+      /Draft submission failed \(422\): Incomplete draft: location is required\./,
+    )
+    expect(validationAttempts).toBe(1)
+  })
 })

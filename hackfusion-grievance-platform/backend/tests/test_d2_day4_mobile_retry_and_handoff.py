@@ -49,6 +49,17 @@ class _Day4DemoTransport:
                     "suggested_priority": "HIGH",
                 }
             )
+        if "very low" in msg.lower():
+            return json.dumps(
+                {
+                    "title": "Low drinking water pressure inquiry",
+                    "description": msg,
+                    "suggested_category_id": "C004",
+                    "suggested_subcategory": "Irregular water supply",
+                    "suggested_department_code": "DEPT-WATER",
+                    "suggested_priority": "MEDIUM",
+                }
+            )
         return json.dumps(
             {
                 "title": "Deep pothole hazard on Station Road in Kinwat",
@@ -77,9 +88,11 @@ def _make_client() -> tuple[TestClient, uuid.UUID]:
 def test_d2_day4_sanitized_d1_demo_inputs_and_no_auto_ticket() -> None:
     client, _ = _make_client()
     scenarios = build_sanitized_d1_demo_inputs()
-    assert len(scenarios) == 3
+    assert len(scenarios) == 4
 
     for item in scenarios:
+        assert item["pii_scrubbed"] is True
+        assert item["handoff_version"] == "d2-g4-v1"
         assert "<" not in item["citizen_message"]
         assert sanitize_intake_locality(item["locality"]) == item["locality"]
         prep = client.post(
@@ -93,14 +106,29 @@ def test_d2_day4_sanitized_d1_demo_inputs_and_no_auto_ticket() -> None:
         draft = prep.json()
         assert draft["language_code"] == item["language_code"]
         assert draft["suggested_priority"] == item["expected_priority"]
-        assert draft["location"]["broad_taluka"] == item["taluka_name"]
+        expected_taluka = item["taluka_name"] or None
+        assert draft["location"]["broad_taluka"] == expected_taluka
         assert draft["requires_explicit_submission"] is True
         assert draft["is_submitted"] is False
+
+        if item.get("expected_submit_blocked_status") == 422:
+            with patch(
+                "app.features.ai_case.drafting_service.open_rls_transaction",
+                side_effect=AssertionError("Incomplete demo draft must never open DB tx"),
+            ):
+                blocked = client.post(
+                    f"/api/v1/ai/case/drafts/{draft['draft_id']}/submit",
+                    json={"draft_id": draft["draft_id"], "explicit_user_confirmed": True},
+                )
+                assert blocked.status_code == 422
 
 
 def test_d2_day4_repeatable_d3_dispute_scenario_and_separate_tracking() -> None:
     client, actor_id = _make_client()
     scenario = build_repeatable_d3_dispute_scenario()
+    assert scenario["handoff_version"] == "d2-g4-v1"
+    assert scenario["denied_b5_negative_check"]["expected_http_status"] == 403
+    assert scenario["dispute_submission"]["expected_sla_preserved"] is True
 
     verify_resp = client.post(
         "/api/v1/ai/case/resolution/verify",
