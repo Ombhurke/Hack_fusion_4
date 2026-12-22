@@ -1,8 +1,8 @@
 import React, { useEffect, useState } from 'react'
 import type { SanitizedTraceEvent } from './types'
 
-interface PublicDemoTracePayload {
-  visibility: 'public_demo_redacted'
+interface PublicExecutionTracePayload {
+  visibility: 'public_redacted_trace'
   title: string
   department_code?: string | null
   department_name?: string | null
@@ -27,7 +27,7 @@ export interface PublicTraceViewerPageProps {
  * Renders strictly server-redacted B6 allowlist events with explicit redaction notice.
  */
 export const PublicTraceViewerPage: React.FC<PublicTraceViewerPageProps> = ({ shareToken }) => {
-  const [data, setData] = useState<PublicDemoTracePayload | null>(null)
+  const [data, setData] = useState<PublicExecutionTracePayload | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [activeIdx, setActiveIdx] = useState(0)
@@ -38,16 +38,16 @@ export const PublicTraceViewerPage: React.FC<PublicTraceViewerPageProps> = ({ sh
       void (async () => {
         try {
           const resp = await fetch(
-            `${API_BASE}/api/v1/public/demo-trace/${encodeURIComponent(shareToken)}`,
+            `${API_BASE}/api/v1/public/execution-trace/${encodeURIComponent(shareToken)}`,
             { signal: controller.signal },
           )
           if (!resp.ok) {
             if (resp.status === 404) {
-              throw new Error('This demonstration trace link is invalid, revoked, or expired.')
+              throw new Error('This execution trace link is invalid, revoked, or expired.')
             }
-            throw new Error(`Unable to load demonstration trace (${resp.status}).`)
+            throw new Error(`Unable to load execution trace (${resp.status}).`)
           }
-          const json = (await resp.json()) as PublicDemoTracePayload
+          const json = (await resp.json()) as PublicExecutionTracePayload
           if (controller.signal.aborted) return
           setData(json)
           setError(null)
@@ -75,7 +75,7 @@ export const PublicTraceViewerPage: React.FC<PublicTraceViewerPageProps> = ({ sh
         <header className="flex flex-wrap items-baseline justify-between gap-2 border-b border-[var(--ls-border)] pb-4">
           <div>
             <p className="text-xs font-semibold uppercase tracking-wide text-[var(--ls-brand)]">
-              LokSuno · Redacted Demonstration Trace
+              LokSuno · Redacted Execution Trace
             </p>
             <h1 className="mt-1 text-xl font-semibold text-[var(--ls-ink)]">
               {data?.title || 'AI Execution Trace'}

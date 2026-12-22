@@ -1,21 +1,21 @@
 import React, { useEffect, useState } from 'react'
 import {
-  type DemoTraceShareMeta,
-  listDemoTraceShares,
-  publishDemoTrace,
-  revokeDemoTraceShare,
+  type PublishedTraceMeta,
+  listPublishedTraces,
+  publishExecutionTrace,
+  revokePublishedTrace,
 } from '../api'
 import type { DepartmentWorkExecutionRecord } from '../../department-ai/types'
 
-interface DemoTracePublishPanelProps {
+interface TracePublicationPanelProps {
   workItems: DepartmentWorkExecutionRecord[]
 }
 
-export const DemoTracePublishPanel: React.FC<DemoTracePublishPanelProps> = ({ workItems }) => {
+export const TracePublicationPanel: React.FC<TracePublicationPanelProps> = ({ workItems }) => {
   const [selectedRunId, setSelectedRunId] = useState('')
   const [title, setTitle] = useState('')
   const [expiryMinutes, setExpiryMinutes] = useState(60)
-  const [shares, setShares] = useState<DemoTraceShareMeta[]>([])
+  const [shares, setShares] = useState<PublishedTraceMeta[]>([])
   const [busy, setBusy] = useState(false)
   const [message, setMessage] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -24,7 +24,7 @@ export const DemoTracePublishPanel: React.FC<DemoTracePublishPanelProps> = ({ wo
 
   const loadShares = async () => {
     try {
-      const res = await listDemoTraceShares()
+      const res = await listPublishedTraces()
       setShares(res.shares)
     } catch {
       // Non-admin staff cannot list admin shares; stay quiet & keep preview available.
@@ -53,7 +53,7 @@ export const DemoTracePublishPanel: React.FC<DemoTracePublishPanelProps> = ({ wo
     setError(null)
     setMessage(null)
     try {
-      const pub = await publishDemoTrace({
+      const pub = await publishExecutionTrace({
         run_id: runId,
         title: title.trim(),
         expires_in_minutes: expiryMinutes,
@@ -62,7 +62,7 @@ export const DemoTracePublishPanel: React.FC<DemoTracePublishPanelProps> = ({ wo
       setMessage(`Published public-safe link: ${pub.viewer_path}`)
       await loadShares()
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to publish demo trace.')
+      setError(err instanceof Error ? err.message : 'Unable to publish execution trace.')
     } finally {
       setBusy(false)
     }
@@ -72,8 +72,8 @@ export const DemoTracePublishPanel: React.FC<DemoTracePublishPanelProps> = ({ wo
     setBusy(true)
     setError(null)
     try {
-      await revokeDemoTraceShare(token)
-      setMessage('Demo trace share revoked.')
+      await revokePublishedTrace(token)
+      setMessage('Published execution trace revoked.')
       await loadShares()
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to revoke share.')
@@ -90,11 +90,11 @@ export const DemoTracePublishPanel: React.FC<DemoTracePublishPanelProps> = ({ wo
       >
         <div>
           <h3 className="text-sm font-semibold text-[var(--ls-ink)]">
-            Publish Redacted Judge Demo Trace
+            Publish Redacted Public Execution Trace
           </h3>
           <p className="text-[11px] text-[var(--ls-muted)]">
             Admin only. Sensitive and identity-hiding runs are refused server-side. Links are
-            process-local for single-instance demos, expire automatically, and can be revoked.
+            process-local for single-instance hosting, expire automatically, and can be revoked.
           </p>
         </div>
 
@@ -124,7 +124,7 @@ export const DemoTracePublishPanel: React.FC<DemoTracePublishPanelProps> = ({ wo
               type="text"
               value={title}
               onChange={(e) => setTitle(e.target.value)}
-              placeholder="Water pipeline investigation demo"
+              placeholder="Water pipeline investigation trace"
               className="w-full rounded-md border border-[var(--ls-border-strong)] bg-white px-2.5 py-1.5 text-xs"
             />
           </label>
@@ -152,7 +152,7 @@ export const DemoTracePublishPanel: React.FC<DemoTracePublishPanelProps> = ({ wo
           disabled={busy || eligible.length === 0}
           className="rounded-md border border-[var(--ls-brand)] bg-[var(--ls-brand)] px-3.5 py-1.5 text-xs font-medium text-white disabled:opacity-50"
         >
-          {busy ? 'Publishing...' : 'Publish demo link'}
+          {busy ? 'Publishing...' : 'Publish trace link'}
         </button>
       </form>
 

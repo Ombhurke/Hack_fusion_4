@@ -119,7 +119,7 @@ export function runPlaygroundLiveTest(payload: {
   })
 }
 
-export interface DemoTraceShareMeta {
+export interface PublishedTraceMeta {
   share_token: string
   viewer_path: string
   title: string
@@ -132,7 +132,7 @@ export interface DemoTraceShareMeta {
   omitted_restricted_count: number
 }
 
-export function publishDemoTrace(payload: {
+export function publishExecutionTrace(payload: {
   run_id: string
   title: string
   expires_in_minutes?: number
@@ -144,16 +144,16 @@ export function publishDemoTrace(payload: {
   included_events: number
   omitted_restricted_count: number
 }> {
-  return requestAgentOps('/admin/traces/publish-demo', { method: 'POST', body: payload })
+  return requestAgentOps('/admin/traces/publish', { method: 'POST', body: payload })
 }
 
-export function listDemoTraceShares(
+export function listPublishedTraces(
   signal?: AbortSignal,
-): Promise<{ shares: DemoTraceShareMeta[] }> {
+): Promise<{ shares: PublishedTraceMeta[] }> {
   return requestAgentOps('/admin/traces/shares', { signal })
 }
 
-export async function revokeDemoTraceShare(shareToken: string): Promise<void> {
+export async function revokePublishedTrace(shareToken: string): Promise<void> {
   const token = await getCurrentAccessToken()
   if (!token) {
     throw new Error('Authentication session expired. Please sign in again.')

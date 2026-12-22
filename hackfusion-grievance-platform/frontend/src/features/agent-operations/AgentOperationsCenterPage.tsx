@@ -17,7 +17,7 @@ import {
   fetchSanitizedTraces,
 } from './api'
 import { AgentTimelineAndReplay } from './components/AgentTimelineAndReplay'
-import { DemoTracePublishPanel } from './components/DemoTracePublishPanel'
+import { TracePublicationPanel } from './components/TracePublicationPanel'
 import { DepartmentReadinessPanel } from './components/DepartmentReadinessPanel'
 import { DistrictIntelligencePanel } from './components/DistrictIntelligencePanel'
 import { MultiAgentGraphView } from './components/MultiAgentGraphView'
@@ -400,7 +400,42 @@ const AgentOperationsCenterContent: React.FC = () => {
         ) : null}
 
         {!loading && activeTab === 'timeline' ? (
-          <AgentTimelineAndReplay events={overview?.execution_events ?? []} />
+          <AgentTimelineAndReplay
+            events={(() => {
+              const allEvents = overview?.execution_events ?? []
+              if (selectedGrievanceRef === 'all') return allEvents
+              const matchingGrievanceIds = new Set<string>(
+                [
+                  ...(overview?.assignments ?? [])
+                    .filter((a) => a.tracking_ref === selectedGrievanceRef)
+                    .map((a) => a.grievance_id),
+                  ...(overview?.work_items ?? [])
+                    .filter((w) => w.tracking_ref === selectedGrievanceRef)
+                    .map((w) => w.work_item.grievance_id),
+                ].filter((v): v is string => typeof v === 'string' && v.length > 0),
+              )
+              const matchingWorkItemIds = new Set<string>(
+                (overview?.work_items ?? [])
+                  .filter((w) => w.tracking_ref === selectedGrievanceRef)
+                  .map((w) => w.work_item.id)
+                  .filter((v): v is string => typeof v === 'string' && v.length > 0),
+              )
+              return allEvents.filter((ev) => {
+                const payload = ev.safe_payload ?? {}
+                const evRef =
+                  typeof payload.tracking_ref === 'string' ? payload.tracking_ref : null
+                const evGid =
+                  typeof payload.grievance_id === 'string' ? payload.grievance_id : null
+                const evWid =
+                  typeof payload.work_item_id === 'string' ? payload.work_item_id : null
+                return (
+                  evRef === selectedGrievanceRef ||
+                  (evGid !== null && matchingGrievanceIds.has(evGid)) ||
+                  (evWid !== null && matchingWorkItemIds.has(evWid))
+                )
+              })
+            })()}
+          />
         ) : null}
 
         {!loading && activeTab === 'analytics' ? (
@@ -459,7 +494,7 @@ const AgentOperationsCenterContent: React.FC = () => {
 
         {!loading && activeTab === 'sanitized' ? (
           <section className="space-y-4">
-            <DemoTracePublishPanel workItems={overview?.work_items ?? []} />
+            <TracePublicationPanel workItems={overview?.work_items ?? []} />
             <div className="rounded-lg border border-[var(--ls-border)] bg-white px-4 py-3 text-xs text-[var(--ls-muted)]">
               Staff-authenticated preview of strict allowlist demonstration trace projection.
               Restricted events omitted:{' '}
