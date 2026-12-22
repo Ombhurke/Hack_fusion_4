@@ -122,4 +122,43 @@ describe('executionState (authoritative run isolation & visual activity states)'
     expect(opts).toHaveLength(2)
     expect(opts.map((o) => o.runId)).toEqual(['run-1', 'run-2'])
   })
+
+  it('deduplicates duplicate seq_ids, sorts out-of-order events, and drops unattributed events', () => {
+    const a1 = makeAssignment({ id: 'root-1', root_id: 'root-1', workflow_run_id: 'run-A' })
+    const events: TriageExecutionEventSummary[] = [
+      {
+        seq_id: 20,
+        event_type: 'child.completed',
+        actor_kind: 'agent',
+        occurred_at: '2026-12-22T01:00:20Z',
+        workflow_run_id: 'run-A',
+        safe_payload: {},
+      },
+      {
+        seq_id: 10,
+        event_type: 'supervisor.started',
+        actor_kind: 'agent',
+        occurred_at: '2026-12-22T01:00:05Z',
+        workflow_run_id: 'run-A',
+        safe_payload: {},
+      },
+      {
+        seq_id: 10,
+        event_type: 'supervisor.started',
+        actor_kind: 'agent',
+        occurred_at: '2026-12-22T01:00:05Z',
+        workflow_run_id: 'run-A',
+        safe_payload: {},
+      },
+      {
+        seq_id: 99,
+        event_type: 'unknown.event',
+        actor_kind: 'system',
+        occurred_at: '2026-12-22T01:00:10Z',
+        safe_payload: {},
+      },
+    ]
+    const out = filterEventsForExecution(events, 'run-A', [a1], [])
+    expect(out.map((e) => e.seq_id)).toEqual([10, 20])
+  })
 })

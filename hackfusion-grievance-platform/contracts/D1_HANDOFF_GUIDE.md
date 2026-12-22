@@ -19,14 +19,19 @@
 | `POST /admin/traces/publish` | Platform admin | Publishes expiring, revocable, B6 allowlist-projected execution trace (refuses sensitive runs) |
 | `DELETE /admin/traces/{token}` | Platform admin | Immediately revokes a published execution trace share token |
 | `GET /public/execution-trace/{token}` | Public read-only token | Strictly redacted events + `X-Robots-Tag: noindex, nofollow` + `Cache-Control: no-store`; `404` when revoked/expired |
-| `POST /admin/ai/knowledge/upload-preview` | Platform admin (`service.list_admin_sources`) | UTF-8 `.txt`/`.md`/`.csv` ≤2 MB; `auto_published: false` |
+| `POST /admin/ai/knowledge/upload-preview` | Platform admin (`service.list_admin_sources`) | Extracts untrusted text from `.txt`/`.md`/`.csv`/`.pdf` (`pypdf`)/`.docx` (stdlib XML) ≤5 MB; `auto_published: false` |
 | `POST /admin/department-ai/playground` | Platform admin | Dry-run sandbox preview (zero side effects) |
 | `POST /admin/department-ai/playground/live` | Platform admin | Bounded 2-step `complete_turn()` sandbox with `history.search` read-only tool & simulated write proposals |
 
 ## Frontend Exports (`frontend/src/features/agent-operations/index.ts`)
-- `AgentOperationsCenterPage` (routed at `/officer/ai/operations` inside `SupervisorRouteGuard`)
+- `AgentOperationsCenterPage` (routed at `/officer/ai/operations` inside `SupervisorRouteGuard`) — unified simultaneous **Investigation Workspace** (Header + Graph Canvas + Contextual Inspector + Compact Replay Bar), Intervention Inbox with `View in workspace` navigation, Readiness, Analytics, District Intelligence, Playground, and Sanitized Trace publication.
 - `AiInvestigationPanel` (ready for D3 to mount inside `OfficerCaseWorkspace`)
 - `MultiAgentGraphView`, `AgentTimelineAndReplay`, `DistrictIntelligencePanel`, `SafePlaygroundPanel` (already embedded in `AdminAiEmployeesPage`)
+- `PublicTraceViewerPage` (routed at `/trace/:shareToken`, unauthenticated read-only)
+
+## Authoritative Event Identity (`app.execution_events`)
+- `TriageExecutionEventSummary` now exposes optional `workflow_run_id`, `grievance_id`, and `correlation_id` directly from `app.execution_events` (backward-compatible default `None`).
+- `executionState.ts` filters strictly by execution run, deduplicates by `seq_id`, sorts chronologically, and masks future steps as `Pending` during replay.
 
 ## Proposed Additive Migration (NOT Applied to Hosted Supabase)
 - `supabase/migrations/20261222000100_d1_agent_memory_and_feedback.sql`
@@ -59,7 +64,9 @@ pnpm exec vitest run src/features/department-ai/departmentAi.test.tsx src/featur
 pnpm build
 ```
 
-## Known Limitations
-- Feedback routes currently use the in-memory ledger unless swapped to `PostgresAgentFeedbackRepository` after migration `20261222000100` is applied.
-- Isolated Postgres execution and live authenticated browser screenshot QA have not been run in this environment (Docker engine unavailable).
+## Known Limitations & Hosted Supabase Snapshot (Read-Only Verified)
+- Hosted Supabase has **20** official departments and **4** active, published AI employees (`D001`, `D002`, `D005`, `D007`); 16 departments still require admin configuration/publication.
+- Migration `20261222000100_d1_agent_memory_and_feedback.sql` is **NOT yet applied** on hosted Supabase (`app.agent_memory_records`, `app.agent_feedback_records`, `app.proactive_scan_state` do not exist). Feedback routes are wired to `PostgresAgentFeedbackRepository` and return an explicit `HTTP 503` until that migration is applied (no silent in-memory fallback in production).
+- Public execution trace shares (`_PUBLISHED_TRACE_SHARES`) are process-local in-memory for single-instance operation.
+- Isolated local Postgres execution and authenticated live browser screenshot QA have not been run in this environment (Docker Desktop daemon stopped; no auth bypasses introduced).
 - Hosted Supabase was NOT mutated, no `.env` files were modified, and `feat/ai-lead` has NOT been pushed.

@@ -210,7 +210,7 @@ export function filterEventsForExecution(
     }
   }
 
-  return allEvents.filter((ev) => {
+  const filtered = allEvents.filter((ev) => {
     if (ev.workflow_run_id) {
       return ev.workflow_run_id === selectedRunId
     }
@@ -227,6 +227,22 @@ export function filterEventsForExecution(
     const evWi = typeof p.work_item_id === 'string' ? p.work_item_id : null
     if (evWi && runWorkItemIds.has(evWi)) return true
     return false
+  })
+
+  // Deduplicate by seq_id and sort deterministically even if events arrive out of order.
+  const deduped = new Map<number, TriageExecutionEventSummary>()
+  for (const ev of filtered) {
+    if (!deduped.has(ev.seq_id)) {
+      deduped.set(ev.seq_id, ev)
+    }
+  }
+  return Array.from(deduped.values()).sort((a, b) => {
+    const ta = Date.parse(a.occurred_at)
+    const tb = Date.parse(b.occurred_at)
+    if (Number.isFinite(ta) && Number.isFinite(tb) && ta !== tb) {
+      return ta - tb
+    }
+    return a.seq_id - b.seq_id
   })
 }
 
