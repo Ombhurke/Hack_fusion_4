@@ -161,4 +161,41 @@ describe('executionState (authoritative run isolation & visual activity states)'
     const out = filterEventsForExecution(events, 'run-A', [a1], [])
     expect(out.map((e) => e.seq_id)).toEqual([10, 20])
   })
+
+  it('rejects events with conflicting explicit workflow_run_id even when correlation matches', () => {
+    const a1 = makeAssignment({
+      id: 'root-1',
+      root_id: 'root-1',
+      workflow_run_id: 'run-A',
+      correlation_id: 'shared-corr',
+    })
+    const events: TriageExecutionEventSummary[] = [
+      {
+        seq_id: 1,
+        event_type: 'shared.corr.but.wrong.payload.run',
+        actor_kind: 'agent',
+        occurred_at: '2026-12-22T01:00:01Z',
+        correlation_id: 'shared-corr',
+        safe_payload: { workflow_run_id: 'run-B' },
+      },
+      {
+        seq_id: 2,
+        event_type: 'top.and.payload.disagree',
+        actor_kind: 'agent',
+        occurred_at: '2026-12-22T01:00:02Z',
+        workflow_run_id: 'run-A',
+        safe_payload: { workflow_run_id: 'run-B' },
+      },
+      {
+        seq_id: 3,
+        event_type: 'valid.fallback.corr',
+        actor_kind: 'agent',
+        occurred_at: '2026-12-22T01:00:03Z',
+        correlation_id: 'shared-corr',
+        safe_payload: {},
+      },
+    ]
+    const out = filterEventsForExecution(events, 'run-A', [a1], [])
+    expect(out.map((e) => e.seq_id)).toEqual([3])
+  })
 })

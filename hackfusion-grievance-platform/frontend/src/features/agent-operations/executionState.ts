@@ -211,21 +211,31 @@ export function filterEventsForExecution(
   }
 
   const filtered = allEvents.filter((ev) => {
-    if (ev.workflow_run_id) {
-      return ev.workflow_run_id === selectedRunId
-    }
-    if (ev.correlation_id && runCorrelationIds.has(ev.correlation_id)) {
-      return true
-    }
     const p = ev.safe_payload ?? {}
-    const evRun = typeof p.workflow_run_id === 'string' ? p.workflow_run_id : null
-    if (evRun) {
-      return evRun === selectedRunId
+    const topRun = ev.workflow_run_id || null
+    const payloadRun = typeof p.workflow_run_id === 'string' && p.workflow_run_id ? p.workflow_run_id : null
+
+    // Reject explicit conflicting identities between top-level and payload immediately.
+    if (topRun && payloadRun && topRun !== payloadRun) {
+      return false
     }
-    const evAssign = typeof p.assignment_id === 'string' ? p.assignment_id : null
-    if (evAssign && runAssignmentIds.has(evAssign)) return true
-    const evWi = typeof p.work_item_id === 'string' ? p.work_item_id : null
-    if (evWi && runWorkItemIds.has(evWi)) return true
+    const explicitRun = topRun || payloadRun
+    if (explicitRun) {
+      return explicitRun === selectedRunId
+    }
+
+    // Only use weaker correlation / assignment / work-item links when NO explicit run id exists.
+    const evAssign = typeof p.assignment_id === 'string' && p.assignment_id ? p.assignment_id : null
+    if (evAssign) {
+      return runAssignmentIds.has(evAssign)
+    }
+    const evWi = typeof p.work_item_id === 'string' && p.work_item_id ? p.work_item_id : null
+    if (evWi) {
+      return runWorkItemIds.has(evWi)
+    }
+    if (ev.correlation_id) {
+      return runCorrelationIds.has(ev.correlation_id)
+    }
     return false
   })
 

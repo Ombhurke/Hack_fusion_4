@@ -192,3 +192,61 @@ export function fetchDepartmentAiReadiness(
 ): Promise<DepartmentReadinessReport> {
   return requestAgentOps<DepartmentReadinessReport>('/admin/department-ai/readiness', { signal })
 }
+
+export interface ApprovedMemoryRecord {
+  id: string
+  category: string
+  trust_tier: string
+  content: string
+  source_ref: string
+  is_sensitive: boolean
+  created_at: string | null
+}
+
+export function fetchApprovedAgentMemory(
+  departmentId: string,
+  signal?: AbortSignal,
+): Promise<{ department_code: string; items: ApprovedMemoryRecord[]; count: number }> {
+  return requestAgentOps(
+    `/officer/ai/memory?department_id=${encodeURIComponent(departmentId)}`,
+    { signal },
+  )
+}
+
+export function revokeApprovedAgentMemory(
+  memoryId: string,
+  departmentId: string,
+): Promise<{ memory_id: string; revoked: boolean }> {
+  return requestAgentOps(`/officer/ai/memory/${encodeURIComponent(memoryId)}/revoke`, {
+    method: 'POST',
+    body: { department_id: departmentId },
+  })
+}
+
+export interface DepartmentOnboardingTemplate {
+  department_code: string
+  department_name: string
+  service_scope: string
+  already_configured: boolean
+  suggested_employee_name: string
+  suggested_purpose: string
+  suggested_instructions: string
+  suggested_read_tools: string[]
+  suggested_proposal_tools: string[]
+  require_human_approval_for_writes: boolean
+  privacy_restrictions: string[]
+  supported_languages: string[]
+  auto_created: false
+  auto_published: false
+}
+
+export function fetchDepartmentOnboardingTemplates(
+  signal?: AbortSignal,
+): Promise<{
+  total_official_departments: number
+  already_configured_count: number
+  missing_count: number
+  templates: DepartmentOnboardingTemplate[]
+}> {
+  return requestAgentOps('/admin/department-ai/onboarding-templates', { signal })
+}
