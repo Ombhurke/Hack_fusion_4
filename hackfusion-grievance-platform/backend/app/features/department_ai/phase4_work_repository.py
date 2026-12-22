@@ -976,21 +976,31 @@ class _Phase4WorkRepoMixin:
         actor_user_id: UUID,
         *,
         grievance_id: UUID | None = None,
-        limit: int = 40,
+        workflow_run_id: UUID | None = None,
+        limit: int = 80,
     ) -> list[TriageExecutionEventSummary]:
         with self._open_rls(actor_user_id, self._settings) as conn:
             self._require_staff(conn, actor_user_id)
-            where_sql = "WHERE e.grievance_id = %s" if grievance_id else ""
-            params = (str(grievance_id), limit) if grievance_id else (limit,)
+            clauses: list[str] = []
+            params: list[Any] = []
+            if grievance_id is not None:
+                clauses.append("e.grievance_id = %s")
+                params.append(str(grievance_id))
+            if workflow_run_id is not None:
+                clauses.append("e.workflow_run_id = %s")
+                params.append(str(workflow_run_id))
+            where_sql = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+            params.append(limit)
             rows = conn.execute(
                 f"""
-                SELECT e.seq_id, e.event_type, e.actor_kind, e.occurred_at, e.safe_payload
+                SELECT e.seq_id, e.event_type, e.actor_kind, e.occurred_at, e.safe_payload,
+                       e.workflow_run_id, e.grievance_id, e.correlation_id
                 FROM app.execution_events e
                 {where_sql}
                 ORDER BY e.seq_id DESC
                 LIMIT %s
                 """,
-                params,
+                tuple(params),
             ).fetchall()
             return [
                 TriageExecutionEventSummary(
@@ -999,6 +1009,9 @@ class _Phase4WorkRepoMixin:
                     actor_kind=str(r[2]),
                     occurred_at=r[3],
                     safe_payload=dict(r[4] or {}),
+                    workflow_run_id=r[5] if len(r) > 5 else None,
+                    grievance_id=r[6] if len(r) > 6 else None,
+                    correlation_id=r[7] if len(r) > 7 else None,
                 )
                 for r in reversed(rows)
             ]
@@ -1040,7 +1053,25 @@ class _Phase4WorkRepoMixin:
             actor_user_id, grievance_ref_or_id=grievance_ref_or_id
         )
         approvals = self.list_approvals(actor_user_id, grievance_ref_or_id=grievance_ref_or_id)
-        events = self.list_execution_events(actor_user_id)
+        scoped_grievance_id: UUID | None = None
+        if grievance_ref_or_id:
+            for a in assignments:
+                if a.grievance_id is not None:
+                    scoped_grievance_id = a.grievance_id
+                    break
+            if scoped_grievance_id is None:
+                for wi in work_items:
+                    if (
+                        wi.tracking_ref == grievance_ref_or_id
+                        or str(wi.work_item.grievance_id) == grievance_ref_or_id
+                    ):
+                        scoped_grievance_id = wi.work_item.grievance_id
+                        break
+        events = self.list_execution_events(
+            actor_user_id,
+            grievance_id=scoped_grievance_id,
+            limit=200 if scoped_grievance_id else 120,
+        )
         return StaffSupervisorOverviewResponse(
             work_items=work_items,
             assignments=assignments,
