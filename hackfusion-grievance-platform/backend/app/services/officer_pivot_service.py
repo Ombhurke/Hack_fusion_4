@@ -5,6 +5,7 @@ from __future__ import annotations
 import uuid
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, time
+from zoneinfo import ZoneInfo
 
 from fastapi import HTTPException, status
 
@@ -40,6 +41,7 @@ from app.services.officer_queue_service import (
 )
 
 MAX_PIVOT_ROWS = 50
+_IST_TZ = ZoneInfo("Asia/Kolkata")
 MAX_PIVOT_COLS = 25
 
 LIVE_DIMENSION_SQL: dict[PivotDimension, tuple[str, str]] = {
@@ -167,10 +169,10 @@ def _build_live_where(
         params.append(status_filter)
     if date_from is not None:
         clauses.append("g.created_at >= %s")
-        params.append(datetime.combine(date_from, time.min, tzinfo=UTC))
+        params.append(datetime.combine(date_from, time.min, tzinfo=_IST_TZ).astimezone(UTC))
     if date_to is not None:
         clauses.append("g.created_at <= %s")
-        params.append(datetime.combine(date_to, time.max, tzinfo=UTC))
+        params.append(datetime.combine(date_to, time.max, tzinfo=_IST_TZ).astimezone(UTC))
 
     return " AND ".join(clauses), params
 

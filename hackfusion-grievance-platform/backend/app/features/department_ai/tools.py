@@ -52,11 +52,12 @@ class GetGrievanceArgs(BaseModel):
 _NULL_FILTER_LITERALS = {"", "none", "null", "all", "*"}
 _OPEN_CASE_STATUSES = (
     "SUBMITTED",
-    "TRIAGED",
+    "TRIAGE_PENDING",
+    "NEEDS_CLARIFICATION",
     "ASSIGNED",
     "IN_PROGRESS",
-    "NEEDS_CLARIFICATION",
-    "ESCALATED",
+    "RESOLUTION_PENDING_REVIEW",
+    "REOPENED",
 )
 
 
@@ -608,13 +609,12 @@ class PostgresDepartmentCaseDataReader:
             params.extend([like, like, like])
 
         params.append(limit)
-        with open_backend_service_transaction(
-            self._settings, actor_user_id=ctx.actor_user_id
-        ) as conn:
+        with self._open_tx(ctx) as conn:
             rows = conn.execute(
                 f"""
                 SELECT g.id, g.tracking_ref, g.title, g.status, g.priority,
-                       j.name AS jurisdiction_name, g.sla_due_at, g.is_sensitive, g.updated_at
+                       j.name AS jurisdiction_name, g.sla_due_at, g.is_sensitive, g.updated_at,
+                       g.category_id, g.jurisdiction_id, g.broad_taluka
                 FROM app.grievances g
                 LEFT JOIN app.jurisdictions j ON j.id = g.jurisdiction_id
                 WHERE {" AND ".join(clauses)}
@@ -636,6 +636,9 @@ class PostgresDepartmentCaseDataReader:
                 "sla_due_at": r[6].isoformat() if r[6] else None,
                 "is_sensitive": bool(r[7]),
                 "updated_at": r[8].isoformat() if r[8] else None,
+                "category_id": r[9],
+                "jurisdiction_id": str(r[10]) if r[10] else None,
+                "broad_taluka": r[11],
             }
             for r in rows
         ]

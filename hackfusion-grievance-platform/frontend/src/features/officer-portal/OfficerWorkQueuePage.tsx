@@ -245,8 +245,11 @@ export const OfficerWorkQueueContent: React.FC<OfficerWorkQueueContentProps> = (
     }
   }, [outerStaffScope, queueData, isSupervisor])
 
+  const queueRequestSeqRef = useRef(0)
+
   const loadQueue = useCallback(
     async (silent = false) => {
+      const seq = ++queueRequestSeqRef.current
       if (!silent) {
         setIsLoading(true)
         setLoadError(null)
@@ -254,8 +257,10 @@ export const OfficerWorkQueueContent: React.FC<OfficerWorkQueueContentProps> = (
       }
       try {
         const response = await fetchOfficerWorkQueue(filters)
+        if (seq !== queueRequestSeqRef.current) return
         setQueueData(response)
       } catch (err) {
+        if (seq !== queueRequestSeqRef.current) return
         if (!silent) {
           if (err instanceof LokSunoApiError && err.status === 403) {
             setAccessDenied(true)
@@ -267,7 +272,7 @@ export const OfficerWorkQueueContent: React.FC<OfficerWorkQueueContentProps> = (
           }
         }
       } finally {
-        if (!silent) {
+        if (!silent && seq === queueRequestSeqRef.current) {
           setIsLoading(false)
         }
       }
@@ -1127,6 +1132,7 @@ export const OfficerWorkQueueContent: React.FC<OfficerWorkQueueContentProps> = (
               detailPane={
                 selectedCase ? (
                   <OfficerCaseWorkspace
+            key={selectedCase.id}
                     item={selectedCase}
                     onClose={handleCloseCaseWorkspace}
                     onCaseUpdated={() => void loadQueue()}

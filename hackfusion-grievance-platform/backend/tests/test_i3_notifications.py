@@ -278,7 +278,13 @@ def test_i3_dispatch_outbox_uses_real_transport_and_fails_honestly_when_unconfig
         yield _FakeConn()
 
     # 1. With unconfigured SMTP, neither row is falsely marked SENT!
-    with patch("app.features.notifications.service.open_rls_transaction", _fake_rls):
+    with (
+        patch("app.features.notifications.service.open_rls_transaction", _fake_rls),
+        patch(
+            "app.features.notifications.service.require_staff_or_platform_admin",
+            return_value=(True, set()),
+        ),
+    ):
         unconf = dispatch_outbox_batch(user_id, Settings(app_env="test", _env_file=None))
     assert unconf.dispatched_count == 0
     assert unconf.failed_count == 2
@@ -303,7 +309,13 @@ def test_i3_dispatch_outbox_uses_real_transport_and_fails_honestly_when_unconfig
                 raise NotificationTransportError("451 Temporary recipient deferral")
             sent_keys.append(idempotency_key)
 
-    with patch("app.features.notifications.service.open_rls_transaction", _fake_rls):
+    with (
+        patch("app.features.notifications.service.open_rls_transaction", _fake_rls),
+        patch(
+            "app.features.notifications.service.require_staff_or_platform_admin",
+            return_value=(True, set()),
+        ),
+    ):
         res = dispatch_outbox_batch(
             user_id,
             Settings(app_env="test", _env_file=None),

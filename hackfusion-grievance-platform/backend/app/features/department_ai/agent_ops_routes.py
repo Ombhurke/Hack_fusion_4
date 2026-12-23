@@ -401,6 +401,7 @@ def _resolve_authoritative_feedback_role(
             FROM app.staff_assignments sa
             WHERE sa.user_id = %s::uuid
               AND sa.is_active = true
+              AND (sa.expires_at IS NULL OR sa.expires_at > now())
               AND sa.department_id = %s::uuid
               AND sa.role = ANY(%s::text[])
             LIMIT 1
@@ -478,7 +479,22 @@ def get_agent_feedback_analytics(
     from app.features.department_ai.agent_memory_repository import PostgresAgentFeedbackRepository
 
     supervisor_svc.get_overview(actor)
-    if department_id is not None:
+    if department_id is None:
+        from app.core.config import get_settings
+        from app.core.database import open_rls_transaction
+
+        # Unscoped cross-department analytics are strictly platform-admin only.
+        with open_rls_transaction(actor.user_id, settings=get_settings()) as conn:
+            row = conn.execute(
+                "SELECT app.is_platform_admin(%s::uuid)",
+                (str(actor.user_id),),
+            ).fetchone()
+            if not (row and bool(row[0])):
+                raise HTTPException(
+                    status_code=403,
+                    detail="department_id is required for non-admin feedback analytics.",
+                )
+    else:
         auth = _resolve_authoritative_feedback_role(
             actor.user_id,
             department_id,
@@ -869,7 +885,20 @@ def get_predictive_district_intelligence(
     supervisor_svc: SupervisorCoordinationService = Depends(get_supervisor_coordination_service),
 ) -> dict[str, Any]:
     """Return privacy-safe recurring grievance & trend intelligence (active staff only)."""
+    from fastapi import HTTPException
+
     supervisor_svc.get_overview(actor)
+    if department_id is not None:
+        auth = _resolve_authoritative_feedback_role(
+            actor.user_id,
+            department_id,
+            allowed_roles=("officer", "supervisor", "admin"),
+        )
+        if auth is None:
+            raise HTTPException(
+                status_code=403,
+                detail="Active staff membership in the requested department is required.",
+            )
     from app.features.department_ai.batch_b_services import (
         compute_predictive_district_intelligence,
     )

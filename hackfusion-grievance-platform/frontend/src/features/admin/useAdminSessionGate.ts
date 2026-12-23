@@ -120,8 +120,11 @@ export function useAdminSessionGate(): AdminSessionState {
           setErrorMessage(err.message || 'Active platform administrator privileges are required.')
           setStatus('forbidden')
         } else {
-          // On transient 5xx/network blip, don't wipe an already-verified session in memory.
-          if (!cachedAdminSession) {
+          // On transient 5xx/network blip, keep valid in-memory session only while within TTL.
+          const isCacheFresh =
+            cachedAdminSession !== null &&
+            Date.now() - cachedAdminSession.verifiedAt < ADMIN_VERIFY_TTL_MS
+          if (!isCacheFresh) {
             setErrorMessage(
               err instanceof Error
                 ? err.message

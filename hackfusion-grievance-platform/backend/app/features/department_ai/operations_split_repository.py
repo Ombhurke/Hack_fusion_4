@@ -308,8 +308,8 @@ class _OperationsSplitMixin:
                 conn=conn,
             )
             return emp.id, (
-                emp.published_revision.id
-                if emp.published_revision
+                emp.active_published_revision.id
+                if emp.active_published_revision
                 else emp.active_published_revision_id
             )
 

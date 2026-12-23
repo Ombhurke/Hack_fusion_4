@@ -84,7 +84,12 @@ class PostgresIncidentRepository:
         self._settings = settings or get_settings()
 
     def _require_staff(
-        self, conn: Any, actor_user_id: UUID, department_id: UUID | None = None
+        self,
+        conn: Any,
+        actor_user_id: UUID,
+        department_id: UUID | None = None,
+        *,
+        allowed_roles: tuple[str, ...] = ("officer", "supervisor", "admin"),
     ) -> None:
         row = conn.execute("SELECT app.is_platform_admin(%s)", (str(actor_user_id),)).fetchone()
         if row and bool(row[0]):
@@ -94,21 +99,23 @@ class PostgresIncidentRepository:
                 """
                 SELECT 1 FROM app.staff_assignments
                 WHERE user_id = %s AND is_active = true
-                  AND role IN ('officer', 'supervisor', 'admin')
+                  AND (expires_at IS NULL OR expires_at > now())
+                  AND role = ANY(%s::text[])
                   AND department_id = %s
                 LIMIT 1
                 """,
-                (str(actor_user_id), str(department_id)),
+                (str(actor_user_id), list(allowed_roles), str(department_id)),
             ).fetchone()
         else:
             sa = conn.execute(
                 """
                 SELECT 1 FROM app.staff_assignments
                 WHERE user_id = %s AND is_active = true
-                  AND role IN ('officer', 'supervisor', 'admin')
+                  AND (expires_at IS NULL OR expires_at > now())
+                  AND role = ANY(%s::text[])
                 LIMIT 1
                 """,
-                (str(actor_user_id),),
+                (str(actor_user_id), list(allowed_roles)),
             ).fetchone()
         if not sa:
             raise HTTPException(
@@ -435,6 +442,7 @@ class PostgresIncidentRepository:
                     explanation = EXCLUDED.explanation,
                     signal_summary = EXCLUDED.signal_summary,
                     updated_at = now()
+                WHERE app.incident_grievance_links.link_status = 'PROPOSED'
                 RETURNING id
                 """,
                 (
@@ -477,7 +485,12 @@ class PostgresIncidentRepository:
             ).fetchone()
             if not row_meta:
                 raise HTTPException(status_code=404, detail="Incident link suggestion not found.")
-            self._require_staff(conn, actor_user_id, row_meta[0])
+            self._require_staff(
+                conn,
+                actor_user_id,
+                row_meta[0],
+                allowed_roles=("supervisor", "admin"),
+            )
 
         target_status: IncidentLinkStatus = {
             "approve": "LINKED",
@@ -485,7 +498,9 @@ class PostgresIncidentRepository:
             "unlink": "UNLINKED",
         }[decision]
 
-        with open_backend_service_transaction(self._settings) as conn:
+        with open_backend_service_transaction(
+            self._settings, actor_user_id=actor_user_id
+        ) as conn:
             conn.execute(
                 """
                 UPDATE app.incident_grievance_links

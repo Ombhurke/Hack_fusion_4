@@ -2228,8 +2228,8 @@ def test_case_search_normalizes_none_strings_and_pending_alias(
     import contextlib
 
     monkeypatch.setattr(
-        "app.features.department_ai.tools.open_backend_service_transaction",
-        lambda _s, actor_user_id=None: contextlib.nullcontext(_RecordingConn()),
+        "app.features.department_ai.tools.open_rls_transaction",
+        lambda _uid, settings=None: contextlib.nullcontext(_RecordingConn()),
     )
     rows = reader.search_scoped_grievances(
         ctx,

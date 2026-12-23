@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import html
 import re
 import smtplib
 import uuid
@@ -227,7 +228,7 @@ def enqueue_notification(
     outbox_id = uuid.uuid4()
     now = datetime.now(UTC)
     recipient = payload.recipient_email.strip().lower()
-    html_content = payload.body_html or f"<p>{payload.body_text}</p>"
+    html_content = payload.body_html or f"<p>{html.escape(payload.body_text)}</p>"
     initial_status = "PENDING"
 
     with open_rls_transaction(actor_id, settings=settings) as conn:
@@ -332,7 +333,12 @@ def dispatch_outbox_batch(
         with conn.cursor() as cur:
             try:
                 cur.execute("SAVEPOINT i3_dispatch_sp;")
-                if is_admin or not active_dept_ids:
+                if not is_admin and not active_dept_ids:
+                    raise HTTPException(
+                        status_code=status.HTTP_403_FORBIDDEN,
+                        detail=_STAFF_OUTBOX_AUTH_DETAIL,
+                    )
+                if is_admin:
                     cur.execute(
                         """
                         SELECT id, recipient_email, subject, body_html, body_text,
@@ -448,7 +454,12 @@ def list_outbox_items(
         with conn.cursor() as cur:
             try:
                 cur.execute("SAVEPOINT i3_list_outbox_sp;")
-                if is_admin or not active_dept_ids:
+                if not is_admin and not active_dept_ids:
+                    raise HTTPException(
+                        status_code=status.HTTP_403_FORBIDDEN,
+                        detail=_STAFF_OUTBOX_AUTH_DETAIL,
+                    )
+                if is_admin:
                     cur.execute(
                         """
                         SELECT id, recipient_email, subject, body_text, status,

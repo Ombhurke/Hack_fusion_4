@@ -210,11 +210,14 @@ def _persist_export_job_if_available(
 
 
 def neutralize_formula_injection(value: Any) -> str:
-    """Neutralize CSV/Excel formula injection (CWE-1236) on string cells."""
+    """Neutralize CSV/Excel formula injection (CWE-1236) including leading whitespace/newlines."""
     if value is None:
         return ""
     text = str(value)
-    if text.startswith(_FORMULA_PREFIXES):
+    stripped = text.lstrip(" \t\r\n")
+    if text.startswith(("\n", *_FORMULA_PREFIXES)) or (
+        stripped and stripped.startswith(_FORMULA_PREFIXES)
+    ):
         return f"'{text}"
     return text
 
