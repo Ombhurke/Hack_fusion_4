@@ -46,6 +46,7 @@ const META_CHAT_PATTERNS = [
   /^draft (the )?grievance/i,
   /^fill (the )?grievance/i,
   /^(yes|no|haan|nahi|ok|okay|done|skip|confirm|submit)\b/i,
+  /\b(?:how (?:can|do) i use|guide me on how|ai feature of this website|navigate this website)\b/i,
 ]
 
 const GENERIC_PLACEHOLDER_TITLES = new Set([
@@ -156,6 +157,12 @@ const CATEGORY_KEYWORD_GROUPS: Array<{
     categoryHints: ['transport'],
     preferredId: 'C021',
   },
+  {
+    keywords: ['ration', 'free food', 'food grain', 'food supply', 'pds', 'राशन', 'रेशन', 'अन्नधान्य'],
+    categoryHints: ['food and civil supplies', 'food'],
+    subcategoryHints: ['ration shop'],
+    preferredId: 'C025',
+  },
 ]
 
 const META_PREFIX_REGEX =
@@ -184,7 +191,7 @@ export function looksLikeCivicProblem(text: string): boolean {
   if (CATEGORY_KEYWORD_GROUPS.some((g) => g.keywords.some((kw) => clean.includes(kw)))) {
     return true
   }
-  return /\b(fallen|broken|damaged|blocked|overflowing|burst|not working|issue|problem|complaint|hazard|garbage|sewer|outage|no water|no power|dirty)\b/i.test(
+  return /\b(fallen|broken|damaged|blocked|overflowing|burst|not working|not receiving|not getting|denied|delayed|issue|problem|complaint|hazard|garbage|sewer|outage|no water|no power|dirty|bribe|corruption|encroachment|missing)\b/i.test(
     clean,
   )
 }
@@ -196,12 +203,17 @@ export function looksLikeDraftOfferReply(replyText: string): boolean {
 }
 
 export function extractCitizenIssueText(messages: ConversationSnippet[]): string {
-  const citizenLines = messages
+  const nonMetaLines = messages
     .filter((m) => m.role === 'citizen')
     .map((m) => cleanCitizenIssueStatement(m.content))
     .filter((text) => text.length >= 4 && !META_CHAT_PATTERNS.some((rx) => rx.test(text)))
 
-  return citizenLines.join('. ').trim()
+  // Keep only substantive civic problem statements when present so off-topic or
+  // navigation chat turns (e.g. "how to use ai feature", "order me headphones") never
+  // contaminate the drafted grievance text.
+  const civicLines = nonMetaLines.filter((text) => looksLikeCivicProblem(text))
+  const chosen = civicLines.length > 0 ? civicLines : nonMetaLines
+  return chosen.join('. ').trim()
 }
 
 export function extractAiDraftFromMessages(messages: ConversationSnippet[]): {

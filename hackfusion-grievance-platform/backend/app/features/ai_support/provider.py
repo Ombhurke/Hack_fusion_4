@@ -61,6 +61,15 @@ class SupportLLMResponse(BaseModel):
     attach_uploaded_files_to_form: bool = False
     evidence_policy_hint: Literal["auto", "optional_helpful", "optional_not_typical"] = "auto"
     evidence_reason: str | None = Field(default=None, max_length=240)
+    coherence_verdict: Literal[
+        "not_applicable",
+        "valid",
+        "non_civic",
+        "too_vague",
+        "implausible_location",
+        "inconsistent",
+    ] = "not_applicable"
+    coherence_issues: list[str] = Field(default_factory=list, max_length=6)
 
 
 @dataclass(frozen=True)

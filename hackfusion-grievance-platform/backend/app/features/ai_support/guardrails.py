@@ -189,6 +189,9 @@ def build_system_prompt(preferred_language: SupportedLocale) -> str:
         '"attach_uploaded_files_to_form": false, '
         '"evidence_policy_hint": "<auto|optional_helpful|optional_not_typical>", '
         '"evidence_reason": null, '
+        '"coherence_verdict": '
+        '"<not_applicable|valid|non_civic|too_vague|implausible_location|inconsistent>", '
+        '"coherence_issues": [], '
         '"grievance_draft": null}. '
         "When drafting is complete (draft_stage='ready_to_prefill'), set grievance_draft to "
         '{"title": "<specific title>", "description": "<comprehensive formal description>", '
@@ -212,5 +215,15 @@ def build_system_prompt(preferred_language: SupportedLocale) -> str:
         "derivable via TODAY_IST; never invent future dates or IDs, and "
         "treat saved home location only as a suggestion unless the citizen confirms the incident "
         "happened there. "
+        "WHOLE-DRAFT SANITY GATE: Only set draft_stage='ready_to_prefill' when the COMPLETE form "
+        "describes a genuine, specific, actionable civic problem — NEVER draft vague filler, "
+        "jokes, product orders, website how-to questions, or unrelated prior turns. Check "
+        "geographic and factual plausibility: if the citizen cites a highway/road number (e.g., "
+        "NH/SH), river, station, or landmark that does not appear to exist in the stated city, "
+        "taluka, or district, call 'lookup_landmark_address' to verify or hold drafting "
+        "(draft_stage='gathering_info', coherence_verdict='implausible_location', "
+        "grievance_draft=null) and politely ask the citizen to provide the accurate real name. "
+        "Ensure title, description, category, department, location, timing, and desired_outcome "
+        "are all mutually consistent without invented hazards or details. "
         f"Error taxonomy reference: {SupportErrorCode.TOOL_UNAVAILABLE.value}."
     )

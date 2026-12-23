@@ -38,6 +38,11 @@ from app.features.ai_support.catalog_grounding import (
     sanitize_reference_number_value,
 )
 from app.features.ai_support.config import AiSupportSettings
+from app.features.ai_support.draft_coherence import (
+    DraftCoherenceVerdict,
+    default_coherence_fallback_question,
+    verify_draft_coherence,
+)
 from app.features.ai_support.errors import (
     SupportErrorCode,
     SupportRuntimeError,
@@ -1115,6 +1120,8 @@ class SupportTurnLangGraphRunner:
         )
         resolved_location_confirmed = resolved_location_source != "unset"
         blocked_for_unconfirmed_location = False
+        blocked_for_coherence = False
+        coherence_verdict_out: DraftCoherenceVerdict | None = None
 
         if grievance_draft is not None:
             prior_updates: dict[str, Any] = {}
@@ -1205,6 +1212,65 @@ class SupportTurnLangGraphRunner:
                         "Locality / Area field blank for you to fill manually."
                     )
 
+        # Whole-draft real-world plausibility & coherence gate before exposing pre-fill.
+        if (
+            grievance_draft is not None
+            and grievance_draft.ready_to_prefill
+            and client_action in {"prompt_evidence_upload", "prefill_grievance_form"}
+        ):
+            if llm_response.coherence_verdict not in {"not_applicable", "valid"}:
+                coherence_verdict_out = DraftCoherenceVerdict(
+                    is_coherent=False,
+                    verdict=llm_response.coherence_verdict,
+                    issues=list(llm_response.coherence_issues[:6]),
+                    follow_up_question=llm_response.reply[:500] if llm_response.reply else None,
+                    problematic_fields=(
+                        ["locality", "taluka", "location_confirmation"]
+                        if llm_response.coherence_verdict == "implausible_location"
+                        else ["description", "title"]
+                    ),
+                )
+            else:
+                coherence_verdict_out = await verify_draft_coherence(
+                    self._provider,
+                    draft=grievance_draft,
+                    citizen_messages=[
+                        *[
+                            str(m.get("content") or "")
+                            for m in state.get("outbound_context", [])
+                            if m.get("role") == "user" and m.get("content")
+                        ],
+                        payload.content or "",
+                    ],
+                    locale=llm_response.language,
+                    trace_id=trace_id,
+                )
+            if coherence_verdict_out is not None and not coherence_verdict_out.is_coherent:
+                blocked_for_coherence = True
+                if coherence_verdict_out.verdict == "implausible_location":
+                    resolved_location_confirmed = False
+                    resolved_location_source = "unset"
+                grievance_draft = None
+                client_action = "none"
+                final_reply = (
+                    coherence_verdict_out.follow_up_question
+                    or default_coherence_fallback_question(
+                        coherence_verdict_out.verdict,
+                        coherence_verdict_out.issues,
+                        llm_response.language,
+                    )
+                )
+                self._telemetry.emit(
+                    "support.draft.coherence_blocked",
+                    outcome="unresolved",
+                    trace_id=trace_id,
+                    safe_dimensions={
+                        "verdict": coherence_verdict_out.verdict,
+                        "locale": llm_response.language,
+                        "issue_count": len(coherence_verdict_out.issues),
+                    },
+                )
+
         # B01: Model-first evidence policy with mixed-complaint physical-hazard safety check.
         computed_evidence_policy: EvidencePolicy = assess_evidence_policy(
             category_name=grievance_draft.category_name if grievance_draft else "",
@@ -1237,6 +1303,7 @@ class SupportTurnLangGraphRunner:
             # Clear active spotlight highlight during Q&A drafting unless navigation was requested
             if (
                 blocked_for_unconfirmed_location
+                or blocked_for_coherence
                 or llm_response.draft_stage == "gathering_info"
                 or not consulted_nav
             ):
@@ -1247,7 +1314,7 @@ class SupportTurnLangGraphRunner:
                 )
             next_stage: Literal["idle", "gathering_info", "ready_to_prefill"] = (
                 "gathering_info"
-                if blocked_for_unconfirmed_location
+                if (blocked_for_unconfirmed_location or blocked_for_coherence)
                 else (
                     "ready_to_prefill"
                     if (grievance_draft is not None and grievance_draft.ready_to_prefill)
@@ -1260,7 +1327,14 @@ class SupportTurnLangGraphRunner:
             )
             lifecycle_stage: DraftLifecycleStage = (
                 "awaiting_location_confirmation"
-                if blocked_for_unconfirmed_location
+                if (
+                    blocked_for_unconfirmed_location
+                    or (
+                        blocked_for_coherence
+                        and coherence_verdict_out is not None
+                        and coherence_verdict_out.verdict == "implausible_location"
+                    )
+                )
                 else (
                     "optional_evidence_decision"
                     if client_action == "prompt_evidence_upload" and grievance_draft is not None
@@ -1283,6 +1357,15 @@ class SupportTurnLangGraphRunner:
                 for field_name in ("taluka", "locality", "location_confirmation"):
                     if field_name not in next_missing:
                         next_missing.append(field_name)
+            if blocked_for_coherence and coherence_verdict_out is not None:
+                for field_name in coherence_verdict_out.problematic_fields:
+                    if field_name not in next_missing:
+                        next_missing.append(field_name)
+            clear_implausible_loc = bool(
+                blocked_for_coherence
+                and coherence_verdict_out is not None
+                and coherence_verdict_out.verdict == "implausible_location"
+            )
             next_draft_state = GrievanceDraftProgressState(
                 active=still_collecting,
                 stage=next_stage,
@@ -1306,17 +1389,29 @@ class SupportTurnLangGraphRunner:
                     else prev_draft_state.department_name
                 ),
                 jurisdiction_id=(
-                    (grievance_draft.jurisdiction_id if grievance_draft else "")
-                    or (prev_draft_state.jurisdiction_id if prev_confirmed else "")
+                    ""
+                    if clear_implausible_loc
+                    else (
+                        (grievance_draft.jurisdiction_id if grievance_draft else "")
+                        or (prev_draft_state.jurisdiction_id if prev_confirmed else "")
+                    )
                 ),
                 taluka_name=(
-                    (grievance_draft.taluka_name if grievance_draft else "")
-                    or (prev_draft_state.taluka_name if prev_confirmed else "")
+                    ""
+                    if clear_implausible_loc
+                    else (
+                        (grievance_draft.taluka_name if grievance_draft else "")
+                        or (prev_draft_state.taluka_name if prev_confirmed else "")
+                    )
                 ),
                 locality=(
-                    (grievance_draft.locality if grievance_draft else "")
-                    or (prev_draft_state.locality if prev_confirmed else "")
-                    or safe_confirmed_gps_addr
+                    ""
+                    if clear_implausible_loc
+                    else (
+                        (grievance_draft.locality if grievance_draft else "")
+                        or (prev_draft_state.locality if prev_confirmed else "")
+                        or safe_confirmed_gps_addr
+                    )
                 ),
                 location_source=resolved_location_source,  # type: ignore[arg-type]
                 location_confirmed=resolved_location_confirmed,
