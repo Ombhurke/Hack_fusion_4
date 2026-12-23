@@ -816,6 +816,33 @@ class PostgresWorkflowWorker:
             logger.debug("Skipping proactive monitoring sweep: %s", exc)
             return 0
 
+    def run_policy_monitor_cycle(self) -> int:
+        """Poll registered official policy sources & publish due scheduled versions when enabled."""
+        try:
+            import asyncio
+
+            from app.features.ai_support.config import get_ai_support_settings
+            from app.features.public_info.dependencies import get_policy_monitor_repository
+            from app.features.public_info.policy_monitor import PolicyMonitorService
+
+            ai_cfg = get_ai_support_settings()
+            if not ai_cfg.policy_monitoring_enabled and not ai_cfg.policy_publication_enabled:
+                return 0
+            monitor = PolicyMonitorService(
+                repo=get_policy_monitor_repository(),
+                settings=ai_cfg,
+            )
+            polled_count = 0
+            if ai_cfg.policy_monitoring_enabled:
+                results = asyncio.run(monitor.poll_all_enabled())
+                polled_count += sum(1 for r in results if r.get("review_created"))
+            if ai_cfg.policy_publication_enabled:
+                polled_count += len(monitor.publish_due_scheduled())
+            return polled_count
+        except Exception as exc:  # pragma: no cover - non-fatal background sweep
+            logger.debug("Skipping policy monitor sweep: %s", exc)
+            return 0
+
     def run_once(
         self,
         *,
@@ -860,6 +887,9 @@ class PostgresWorkflowWorker:
         ):
             self._last_proactive_monotonic = now_mono
             self.run_proactive_sweep()
+
+        if not skip_sweeps:
+            self.run_policy_monitor_cycle()
 
         processed = 0
         while processed < max_jobs and not self._stop_event.is_set():

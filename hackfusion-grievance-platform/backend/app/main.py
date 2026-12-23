@@ -29,6 +29,7 @@ from app.features.audit.router import router as audit_router
 from app.features.bulk_assignment.router import router as bulk_assignment_router
 from app.features.consent.router import router as consent_router
 from app.features.department_ai.router import router as department_ai_router
+from app.features.public_info.router import router as public_info_router
 from app.features.event_replay.router import router as event_replay_router
 from app.features.evidence_derivatives.router import router as evidence_derivatives_router
 from app.features.evidence_redaction.router import router as evidence_redaction_router
@@ -37,6 +38,7 @@ from app.features.internal_notes.router import router as internal_notes_router
 from app.features.notifications.router import router as notifications_router
 from app.features.officer_dashboard.router import router as officer_dashboard_router
 from app.features.open311.router import router as open311_router
+from app.features.public_info.router import router as public_info_router
 from app.features.reassignment.router import router as reassignment_router
 from app.features.retention_policies.router import router as retention_policies_router
 from app.features.sla.router import router as sla_router
@@ -115,6 +117,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     application.include_router(admin_router, prefix="/api/v1")
     application.include_router(ai_support_router, prefix="/api/v1")
     application.include_router(department_ai_router, prefix="/api/v1")
+    application.include_router(public_info_router, prefix="/api/v1")
 
     return application
 
