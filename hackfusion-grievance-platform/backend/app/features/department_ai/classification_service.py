@@ -96,22 +96,31 @@ def extract_json_object(raw_text: str) -> dict[str, Any]:
 def should_escalate_to_supervisor(triage: GrievanceTriageRunRecord) -> bool:
     """Return True when a validated triage record merits multi-department supervisor coordination.
 
-    Uses strictly structural triage properties — never hardcoded department names or keywords.
+    Uses structured triage outcomes and multilingual (EN/HI/MR) cross-department cues —
+    never hardcoded department names or complaint-specific rules.
     """
     if triage.classification_status != "VALIDATED":
         return False
     if triage.validation_outcome in {"AMBIGUOUS", "INVALID_MAPPING"}:
         return True
     combined = " ".join([triage.rationale or "", *(triage.uncertainty_reasons or ())]).lower()
-    return any(
-        hint in combined
-        for hint in (
-            "multiple department",
-            "cross-department",
-            "inter-department",
-            "two department",
-        )
+    hints = (
+        "multiple department",
+        "cross-department",
+        "cross department",
+        "inter-department",
+        "inter department",
+        "two department",
+        "multi-department",
+        "joint investigation",
+        "एकापेक्षा जास्त विभाग",
+        "आंतर-विभागीय",
+        "संयुक्त तपासणी",
+        "एक से अधिक विभाग",
+        "अंतर-विभागीय",
+        "संयुक्त जांच",
     )
+    return any(hint in combined for hint in hints)
 
 
 def build_classifier_messages(

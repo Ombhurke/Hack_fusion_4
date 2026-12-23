@@ -113,6 +113,6 @@ def test_worker_supervisor_trigger_uses_real_idempotency_key_field() -> None:
 
     mock_sup.coordinate_task.assert_called_once()
     req = mock_sup.coordinate_task.call_args.args[1]
-    assert req.idempotency_key == f"auto-sup:{grievance_id}"
+    assert req.idempotency_key == f"auto-sup:{grievance_id}:v1"
     assert "idempotency_key=" not in req.objective
     assert isinstance(SimpleNamespace(req=req).req.grievance_ref_or_id, str)

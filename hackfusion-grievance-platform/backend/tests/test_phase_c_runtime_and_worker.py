@@ -847,8 +847,7 @@ def test_phase4_finish_uses_10_arg_signature_and_worker_role(
             _FakeResult(one=(wf_run_id, wf_job_id, g_id, uuid.uuid4())),
             _FakeResult(),  # finish_department_ai_run
             _FakeResult(),  # workflow_runs
-            _FakeResult(),  # workflow_jobs
-            _FakeResult(),  # append_audit_event
+            _FakeResult(),  # append_audit_event (worker owns workflow_jobs finalization!)
             _FakeResult(one=wi_row),
         ]
     )
@@ -877,6 +876,90 @@ def test_phase4_finish_uses_10_arg_signature_and_worker_role(
     finish_calls = [(sql, p) for sql, p in conn.calls if "finish_department_ai_run" in sql]
     assert len(finish_calls) == 1
     assert len(finish_calls[0][1]) == 10
+    wf_job_updates = [sql for sql, _ in conn.calls if "UPDATE app.workflow_jobs" in sql]
+    assert wf_job_updates == []
+
+
+def test_phase4_finish_manual_execution_finalizes_workflow_job(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    repo = PostgresPhase4Repository(
+        Settings(database_url="postgresql://user:pass@localhost:5432/loksuno")
+    )
+    actor_id = uuid.uuid4()
+    wi_id = uuid.uuid4()
+    run_id = uuid.uuid4()
+    g_id = uuid.uuid4()
+    dept_id = uuid.uuid4()
+    wf_run_id = uuid.uuid4()
+    wf_job_id = uuid.uuid4()
+    now = datetime.now(UTC)
+    wi_row = (
+        wi_id,
+        g_id,
+        None,
+        dept_id,
+        None,
+        None,
+        wf_run_id,
+        wf_job_id,
+        None,
+        "HIGH",
+        "COMPLETED",
+        None,
+        "Finished",
+        now,
+        now,
+        "LS-2026-MAN",
+        "Manual case",
+        "IN_PROGRESS",
+        "D002",
+        "Water Supply",
+        "Water Coordinator",
+        1,
+        run_id,
+        1,
+        "Completed",
+        None,
+        None,
+        now,
+        now,
+        [],
+    )
+    conn = _ScriptedConn(
+        [
+            _FakeResult(one=("running",)),
+            _FakeResult(one=(wf_run_id, wf_job_id, g_id)),
+            _FakeResult(),  # finish_department_ai_run
+            _FakeResult(),  # workflow_runs
+            _FakeResult(),  # workflow_jobs (manual execution finalizes directly)
+            _FakeResult(),  # append_audit_event
+            _FakeResult(one=wi_row),
+        ]
+    )
+    monkeypatch.setattr(
+        "app.features.department_ai.phase4_repository.open_rls_transaction",
+        lambda _u, _s: contextlib.nullcontext(conn),
+    )
+    out = repo.finish_work_item_execution(
+        actor_id,
+        work_item_id=wi_id,
+        run_id=run_id,
+        status="completed",
+        result_summary="Manual completion",
+        error_code=None,
+        error_detail=None,
+        steps_used=1,
+        tool_calls_used=1,
+        elapsed_active_ms=90,
+        duration_ms=100,
+        tool_receipts=[],
+        checkpoint_state={},
+        is_system_worker=False,
+    )
+    assert out.work_item.status == "COMPLETED"
+    wf_job_updates = [sql for sql, _ in conn.calls if "UPDATE app.workflow_jobs" in sql]
+    assert len(wf_job_updates) == 1
 
 
 def test_operations_repository_retry_and_dead_letter_state_fencing(

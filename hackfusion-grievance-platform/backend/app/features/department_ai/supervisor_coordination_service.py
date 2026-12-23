@@ -428,24 +428,33 @@ class SupervisorCoordinationService:
         self,
         actor: AuthenticatedCitizen,
         payload: SupervisorCoordinateRequest,
+        *,
+        is_system_orchestrator: bool = False,
     ) -> SupervisorCoordinateResponse:
         idem_key = (
             payload.idempotency_key.strip()
             if payload.idempotency_key
             else f"sup:{actor.user_id}:{payload.grievance_ref_or_id}:{uuid.uuid4().hex[:12]}"
         )
-        root = self._repo.create_supervisor_root_assignment(
-            actor.user_id,
-            grievance_ref_or_id=payload.grievance_ref_or_id,
-            brief=payload.objective,
-            idempotency_key=idem_key,
-            max_depth=payload.max_depth,
-            max_children=payload.max_children,
-            timeout_seconds=payload.timeout_seconds,
-        )
+        root_kwargs: dict[str, Any] = {
+            "grievance_ref_or_id": payload.grievance_ref_or_id,
+            "brief": payload.objective,
+            "idempotency_key": idem_key,
+            "max_depth": payload.max_depth,
+            "max_children": payload.max_children,
+            "timeout_seconds": payload.timeout_seconds,
+        }
+        if is_system_orchestrator:
+            root_kwargs["is_system_orchestrator"] = True
+        root = self._repo.create_supervisor_root_assignment(actor.user_id, **root_kwargs)
         assert root.grievance_id is not None
 
-        catalogue = self._catalogue_repo.load_catalogue(actor.user_id)
+        if is_system_orchestrator and callable(
+            getattr(self._catalogue_repo, "load_catalogue_for_system", None)
+        ):
+            catalogue = self._catalogue_repo.load_catalogue_for_system()
+        else:
+            catalogue = self._catalogue_repo.load_catalogue(actor.user_id)
         provider, model = resolve_classifier_provider_and_model(self._settings)
 
         # D1-21 / A05: Authoritative sensitivity lookup — validate strict bools & FAIL CLOSED
@@ -456,7 +465,11 @@ class SupervisorCoordinationService:
         flags_fn = getattr(self._repo, "get_grievance_sensitivity_flags", None)
         if callable(flags_fn):
             try:
-                raw_flags = flags_fn(actor.user_id, root.grievance_id)
+                raw_flags = (
+                    flags_fn(actor.user_id, root.grievance_id, is_system_orchestrator=True)
+                    if is_system_orchestrator
+                    else flags_fn(actor.user_id, root.grievance_id)
+                )
                 if (
                     not isinstance(raw_flags, tuple)
                     or len(raw_flags) != 2
@@ -729,6 +742,7 @@ class SupervisorCoordinationService:
                         brief=d_args.brief,
                         mode=d_args.mode,
                         idem_key=stable_key,
+                        is_system_orchestrator=is_system_orchestrator,
                     )
                     seen_delegations[dedup_key] = child
                     children.append(child)
@@ -740,6 +754,11 @@ class SupervisorCoordinationService:
                                 actor.user_id,
                                 status_filter="PENDING",
                                 grievance_ref_or_id=str(root.grievance_id),
+                                **(
+                                    {"is_system_orchestrator": True}
+                                    if is_system_orchestrator
+                                    else {}
+                                ),
                             )
                         )
                     elif child.status in {"blocked", "failed"} and child.outcome == "denied":
@@ -857,19 +876,21 @@ class SupervisorCoordinationService:
             )
             final_summary = (f"{final_summary} | INCOMPLETE: {inc_codes}")[:1000]
 
+        sys_kw: dict[str, Any] = {"is_system_orchestrator": True} if is_system_orchestrator else {}
         root = self._repo.update_assignment_state(
             actor.user_id,
             root.id,
             status=root_status,
             outcome=root_outcome,
             result_summary=final_summary,
+            **sys_kw,
         )
         return SupervisorCoordinateResponse(
             root_assignment=root,
             child_assignments=children,
             created_approvals=created_approvals,
             execution_events=self._repo.list_execution_events(
-                actor.user_id, grievance_id=root.grievance_id
+                actor.user_id, grievance_id=root.grievance_id, **sys_kw
             ),
             consolidation=consolidation,
         )
@@ -883,8 +904,10 @@ class SupervisorCoordinationService:
         brief: str,
         mode: str,
         idem_key: str,
+        is_system_orchestrator: bool = False,
     ) -> AiTaskAssignmentRecord:
         assert parent.grievance_id is not None
+        sys_kw: dict[str, Any] = {"is_system_orchestrator": True} if is_system_orchestrator else {}
         child = self._repo.delegate_child_assignment(
             actor.user_id,
             parent_assignment_id=parent.id,
@@ -893,17 +916,19 @@ class SupervisorCoordinationService:
             brief=brief,
             mode="consult" if mode == "consult" else "work",
             idempotency_key=idem_key,
+            **sys_kw,
         )
 
         # Create/load target dept work item and execute under its pinned employee
-        target_wi = self._repo.ensure_delegated_work_item(actor.user_id, child.id)
-        executed = self._work_executor.execute_work_item(
-            actor,
-            target_wi.work_item.id,
-            idempotency_key=f"exec-child:{child.id}",
-            objective_override=brief,
-            assignment_id=child.id,
-        )
+        target_wi = self._repo.ensure_delegated_work_item(actor.user_id, child.id, **sys_kw)
+        exec_kw: dict[str, Any] = {
+            "idempotency_key": f"exec-child:{child.id}",
+            "objective_override": brief,
+            "assignment_id": child.id,
+        }
+        if is_system_orchestrator:
+            exec_kw["is_system_worker"] = True
+        executed = self._work_executor.execute_work_item(actor, target_wi.work_item.id, **exec_kw)
         status_map = {
             "COMPLETED": ("completed", "done"),
             "WAITING_FOR_REVIEW": ("waiting_approval", "needs_approval"),
@@ -922,6 +947,7 @@ class SupervisorCoordinationService:
             result_summary=executed.result_summary or executed.work_item.safe_summary,
             employee_run_id=executed.employee_run_id,
             work_item_id=executed.work_item.id,
+            **sys_kw,
         )
 
 

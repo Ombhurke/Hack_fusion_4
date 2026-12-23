@@ -600,25 +600,34 @@ class _Phase4WorkRepoMixin:
         max_depth: int,
         max_children: int,
         timeout_seconds: int,
+        is_system_orchestrator: bool = False,
     ) -> AiTaskAssignmentRecord:
-        with self._open_rls(actor_user_id, self._settings) as conn:
-            role = self._require_staff(conn, actor_user_id)
-            if role not in {"supervisor", "admin"}:
-                raise HTTPException(
-                    status_code=403,
-                    detail="Supervisor or admin authority required for supervisor coordination.",
-                )
+        with self._open_tx(actor_user_id, is_system_worker=is_system_orchestrator) as conn:
+            if is_system_orchestrator:
+                role = "system_workflow"
+                requester_uid: str | None = None
+            else:
+                role = self._require_staff(conn, actor_user_id)
+                if role not in {"supervisor", "admin"}:
+                    raise HTTPException(
+                        status_code=403,
+                        detail=(
+                            "Supervisor or admin authority required for supervisor coordination."
+                        ),
+                    )
+                requester_uid = str(actor_user_id)
             cleaned = grievance_ref_or_id.strip()
             try:
                 g_row = conn.execute(
                     "SELECT id, department_id, jurisdiction_id, is_sensitive, "
-                    "assigned_officer_id FROM app.grievances WHERE id = %s",
+                    "assigned_officer_id, identity_hiding, version FROM app.grievances "
+                    "WHERE id = %s",
                     (str(UUID(cleaned)),),
                 ).fetchone()
             except ValueError:
                 g_row = conn.execute(
                     "SELECT id, department_id, jurisdiction_id, is_sensitive, "
-                    "assigned_officer_id FROM app.grievances "
+                    "assigned_officer_id, identity_hiding, version FROM app.grievances "
                     "WHERE UPPER(tracking_ref) = UPPER(%s)",
                     (cleaned,),
                 ).fetchone()
@@ -627,8 +636,15 @@ class _Phase4WorkRepoMixin:
                     status_code=404,
                     detail="Grievance not found or outside authorized supervisor scope.",
                 )
-            gid, dept_id, jur_id, is_sens, assigned_officer = g_row
-            if is_sens and role != "admin" and assigned_officer != actor_user_id:
+            gid, dept_id, jur_id, is_sens, assigned_officer = g_row[:5]
+            id_hide = bool(g_row[5]) if len(g_row) > 5 and g_row[5] is not None else bool(is_sens)
+            case_version = int(g_row[6]) if len(g_row) > 6 and g_row[6] is not None else 1
+            if (
+                not is_system_orchestrator
+                and is_sens
+                and role != "admin"
+                and assigned_officer != actor_user_id
+            ):
                 raise HTTPException(
                     status_code=403,
                     detail="Supervisor does not have clearance for unassigned sensitive grievance.",
@@ -654,6 +670,14 @@ class _Phase4WorkRepoMixin:
             ).fetchone()
             assert wf_row is not None
             root_id = uuid.uuid4()
+            scope_payload = {
+                "role": role,
+                "origin": "system_workflow" if is_system_orchestrator else "manual_staff",
+                "department_id": str(dept_id),
+                "is_sensitive": bool(is_sens),
+                "identity_hiding": id_hide,
+                "case_version": case_version,
+            }
             conn.execute(
                 """
                 INSERT INTO app.ai_task_assignments (
@@ -672,7 +696,7 @@ class _Phase4WorkRepoMixin:
                     str(root_id),
                     str(root_id),
                     str(gid),
-                    str(actor_user_id),
+                    requester_uid,
                     role,
                     str(dept_id),
                     str(dept_id),
@@ -681,7 +705,7 @@ class _Phase4WorkRepoMixin:
                     str(corr_id),
                     idempotency_key,
                     redact_secrets(brief)[:4000],
-                    json.dumps({"role": role, "department_id": str(dept_id)}),
+                    json.dumps(scope_payload),
                     max_depth,
                     max_children,
                     timeout_seconds,
@@ -703,9 +727,14 @@ class _Phase4WorkRepoMixin:
         brief: str,
         mode: Literal["work", "consult"],
         idempotency_key: str,
+        is_system_orchestrator: bool = False,
     ) -> AiTaskAssignmentRecord:
-        with self._open_rls(actor_user_id, self._settings) as conn:
-            role = self._require_staff(conn, actor_user_id)
+        with self._open_tx(actor_user_id, is_system_worker=is_system_orchestrator) as conn:
+            role = (
+                "system_workflow"
+                if is_system_orchestrator
+                else self._require_staff(conn, actor_user_id)
+            )
             p_row = conn.execute(
                 """
                 SELECT root_id, depth, max_depth, max_children, children_spawned,
@@ -812,7 +841,7 @@ class _Phase4WorkRepoMixin:
                     int(depth) + 1,
                     "consult" if mode == "consult" else "department_work",
                     str(grievance_id),
-                    str(actor_user_id),
+                    None if is_system_orchestrator else str(actor_user_id),
                     role,
                     str(req_dept_id or p_target_dept_id),
                     str(target_dept_id),
@@ -838,10 +867,20 @@ class _Phase4WorkRepoMixin:
             return self._row_to_assignment(out)
 
     def ensure_delegated_work_item(
-        self, actor_user_id: UUID, assignment_id: UUID
+        self,
+        actor_user_id: UUID,
+        assignment_id: UUID,
+        *,
+        is_system_orchestrator: bool = False,
     ) -> DepartmentWorkExecutionRecord:
-        with self._open_rls(actor_user_id, self._settings) as conn:
-            self._require_staff(conn, actor_user_id)
+        tx = (
+            self._open_tx(actor_user_id, is_system_worker=True)
+            if is_system_orchestrator
+            else self._open_rls(actor_user_id, self._settings)
+        )
+        with tx as conn:
+            if not is_system_orchestrator:
+                self._require_staff(conn, actor_user_id)
             a_row = conn.execute(
                 """
                 SELECT grievance_id, target_department_id, target_jurisdiction_id,
@@ -908,8 +947,9 @@ class _Phase4WorkRepoMixin:
         result_summary: str | None = None,
         employee_run_id: UUID | None = None,
         work_item_id: UUID | None = None,
+        is_system_orchestrator: bool = False,
     ) -> AiTaskAssignmentRecord:
-        with self._open_rls(actor_user_id, self._settings) as conn:
+        with self._open_tx(actor_user_id, is_system_worker=is_system_orchestrator) as conn:
             conn.execute(
                 """
                 UPDATE app.ai_task_assignments
@@ -979,9 +1019,16 @@ class _Phase4WorkRepoMixin:
         grievance_id: UUID | None = None,
         workflow_run_id: UUID | None = None,
         limit: int = 80,
+        is_system_orchestrator: bool = False,
     ) -> list[TriageExecutionEventSummary]:
-        with self._open_rls(actor_user_id, self._settings) as conn:
-            self._require_staff(conn, actor_user_id)
+        tx = (
+            self._open_tx(actor_user_id, is_system_worker=True)
+            if is_system_orchestrator
+            else self._open_rls(actor_user_id, self._settings)
+        )
+        with tx as conn:
+            if not is_system_orchestrator:
+                self._require_staff(conn, actor_user_id)
             clauses: list[str] = []
             params: list[Any] = []
             if grievance_id is not None:
@@ -1021,10 +1068,18 @@ class _Phase4WorkRepoMixin:
         self,
         actor_user_id: UUID,
         grievance_id: UUID,
+        *,
+        is_system_orchestrator: bool = False,
     ) -> tuple[bool, bool]:
-        """Authoritative RLS-scoped lookup of (is_sensitive, identity_hiding) flags."""
-        with self._open_rls(actor_user_id, self._settings) as conn:
-            self._require_staff(conn, actor_user_id)
+        """Authoritative lookup of (is_sensitive, identity_hiding) flags."""
+        tx = (
+            self._open_tx(actor_user_id, is_system_worker=True)
+            if is_system_orchestrator
+            else self._open_rls(actor_user_id, self._settings)
+        )
+        with tx as conn:
+            if not is_system_orchestrator:
+                self._require_staff(conn, actor_user_id)
             row = conn.execute(
                 """
                 SELECT is_sensitive, identity_hiding

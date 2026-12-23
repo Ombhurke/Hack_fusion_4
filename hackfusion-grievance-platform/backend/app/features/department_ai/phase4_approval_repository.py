@@ -175,9 +175,16 @@ class _Phase4ApprovalRepoMixin:
         *,
         status_filter: str = "all",
         grievance_ref_or_id: str | None = None,
+        is_system_orchestrator: bool = False,
     ) -> list[AiActionApprovalRecord]:
-        with self._open_rls(actor_user_id, self._settings) as conn:
-            self._require_staff(conn, actor_user_id)
+        tx = (
+            self._open_tx(actor_user_id, is_system_worker=True)
+            if is_system_orchestrator
+            else self._open_rls(actor_user_id, self._settings)
+        )
+        with tx as conn:
+            if not is_system_orchestrator:
+                self._require_staff(conn, actor_user_id)
             clauses: list[str] = []
             params: list[Any] = []
             if status_filter != "all":

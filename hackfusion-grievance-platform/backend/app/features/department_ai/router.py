@@ -30,7 +30,6 @@ from app.features.department_ai.dependencies import (
     get_supervisor_coordination_service,
     get_work_execution_service,
 )
-from app.features.department_ai.agent_ops_routes import agent_ops_router
 from app.features.department_ai.email_routes import email_router
 from app.features.department_ai.knowledge_incident_routes import ki_router
 from app.features.department_ai.operations_routes import ops_router

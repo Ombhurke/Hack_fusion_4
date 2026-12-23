@@ -457,6 +457,13 @@ class PostgresClassificationRepository:
         with open_rls_transaction(actor_user_id, self._settings) as conn:
             return _load_catalogue_in_conn(conn)
 
+    def load_catalogue_for_system(self) -> ClassificationCatalogue:
+        """Trusted backend-only catalogue load for system workflow orchestration."""
+        from app.core.database import open_backend_service_transaction
+
+        with open_backend_service_transaction(self._settings) as conn:
+            return _load_catalogue_in_conn(conn)
+
     def load_grievance_for_classification(
         self, actor_user_id: UUID, ref_or_id: str
     ) -> GrievanceClassificationInput:

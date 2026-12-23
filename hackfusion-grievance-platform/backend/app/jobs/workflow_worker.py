@@ -446,7 +446,11 @@ class PostgresWorkflowWorker:
     def _maybe_trigger_supervisor_coordination(
         self, actor: AuthenticatedCitizen, job: ClaimedWorkflowJob, triage: Any
     ) -> None:
-        """Best-effort automatic multi-department supervisor coordination after classification."""
+        """Trusted system-workflow multi-department supervisor coordination after classification.
+
+        Never impersonates a citizen as supervisor/admin; passes `is_system_orchestrator=True`
+        with version-bound idempotency and sanitized classification facts.
+        """
         try:
             from app.features.department_ai.classification_service import (
                 should_escalate_to_supervisor,
@@ -459,23 +463,100 @@ class PostgresWorkflowWorker:
                 build_supervisor_coordination_service,
             )
 
+            g_version = int(getattr(triage, "grievance_version", 1) or 1)
+            g_title = str(getattr(triage, "grievance_title", "") or "").strip()
+            g_cat = str(getattr(triage, "current_category_id", "") or "").strip()
+            outcome = str(getattr(triage, "validation_outcome", "") or "").strip()
+            rationale = redact_secrets(str(getattr(triage, "rationale", "") or "")).strip()[:400]
+            uncertainties = ", ".join(
+                str(u) for u in (getattr(triage, "uncertainty_reasons", None) or ())
+            )[:240]
+
+            objective_parts = [
+                f"Evaluate department ownership and cross-department coordination for "
+                f"{triage.tracking_ref} (v{g_version}).",
+            ]
+            if g_title:
+                objective_parts.append(f"Issue: {redact_secrets(g_title)[:200]}.")
+            if g_cat or outcome:
+                objective_parts.append(
+                    f"Initial classification category={g_cat or 'unset'}, "
+                    f"outcome={outcome or 'unset'}."
+                )
+            if rationale:
+                objective_parts.append(f"Classifier rationale: {rationale}")
+            if uncertainties:
+                objective_parts.append(f"Uncertainty signals: {uncertainties}")
+
             sup = build_supervisor_coordination_service(self._settings)
-            sup.coordinate_task(
+            resp = sup.coordinate_task(
                 actor,
                 SupervisorCoordinateRequest(
                     grievance_ref_or_id=str(job.grievance_id),
-                    idempotency_key=f"auto-sup:{job.grievance_id}",
-                    objective=(
-                        f"Evaluate cross-department responsibility for validated grievance "
-                        f"{triage.tracking_ref}."
-                    ),
+                    idempotency_key=f"auto-sup:{job.grievance_id}:v{g_version}",
+                    objective=" ".join(objective_parts)[:1800],
                 ),
+                is_system_orchestrator=True,
             )
+            if resp.root_assignment.status in {"failed", "blocked"}:
+                self._record_worker_audit(
+                    job,
+                    "workflow_job.supervisor_coordination_attention_needed",
+                    "FAILED" if resp.root_assignment.status == "failed" else "BLOCKED",
+                    {
+                        "assignment_id": str(resp.root_assignment.id),
+                        "status": resp.root_assignment.status,
+                        "outcome": resp.root_assignment.outcome,
+                    },
+                )
         except Exception as exc:
             logger.warning(
-                "Automatic supervisor coordination skipped for job %s: %s",
+                "Automatic supervisor coordination failed for job %s: %s",
                 job.id,
                 redact_secrets(str(exc))[:200],
+            )
+            self._record_worker_audit(
+                job,
+                "workflow_job.supervisor_coordination_failed",
+                "FAILED",
+                {"error_type": type(exc).__name__},
+            )
+
+    def _record_worker_audit(
+        self,
+        job: ClaimedWorkflowJob,
+        event_type: str,
+        outcome: str,
+        details: dict[str, Any],
+    ) -> None:
+        """Best-effort audit event write preserving observability without masking root errors."""
+        if job.grievance_id is None:
+            return
+        try:
+            with open_backend_service_transaction(
+                self._settings, actor_user_id=self._active_job_actors.get(job.id)
+            ) as conn:
+                conn.execute(
+                    """
+                    SELECT app.append_audit_event(
+                        %s::uuid, 'worker', %s, 'app.workflow_jobs', %s,
+                        'workflow-worker-v1', %s, %s::jsonb
+                    )
+                    """,
+                    (
+                        str(job.grievance_id),
+                        event_type,
+                        str(job.id),
+                        outcome,
+                        json.dumps(details),
+                    ),
+                )
+        except Exception as audit_exc:
+            logger.debug(
+                "Worker audit write skipped for %s (%s): %s",
+                event_type,
+                job.id,
+                redact_secrets(str(audit_exc))[:160],
             )
 
     def _run_work_item_job(self, job: ClaimedWorkflowJob) -> None:

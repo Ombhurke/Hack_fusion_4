@@ -9,6 +9,7 @@ remain idempotent.
 from __future__ import annotations
 
 import hashlib
+import json
 import logging
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -261,7 +262,11 @@ def enqueue_continuation_job(
         source = conn.execute(
             """
             SELECT wi.id, g.department_id, da.id, da.active_published_revision_id,
-                   g.jurisdiction_id, wi.priority, wi.status
+                   g.jurisdiction_id, wi.priority, wi.status,
+                   EXISTS (
+                       SELECT 1 FROM app.ai_action_approvals a
+                       WHERE a.grievance_id = g.id AND a.status IN ('PENDING', 'APPROVED')
+                   ) AS has_active_approval
             FROM app.grievances g
             JOIN app.department_ai_work_items wi
               ON wi.grievance_id = g.id AND wi.department_id = g.department_id
@@ -274,21 +279,73 @@ def enqueue_continuation_job(
               AND (%s::uuid IS NULL OR wi.id = %s)
               AND (%s::uuid IS NULL OR wi.workflow_run_id = %s)
               AND g.status NOT IN ('CLOSED', 'REJECTED')
-              AND NOT EXISTS (SELECT 1 FROM app.ai_action_approvals a
-                  WHERE a.grievance_id = g.id AND a.status IN ('PENDING','APPROVED'))
             ORDER BY wi.created_at DESC, wi.id DESC LIMIT 1 FOR UPDATE OF g
             """,
             (grievance_id, work_item_id, work_item_id, workflow_run_id, workflow_run_id),
         ).fetchone()
-        if not source or source[6] not in {"COMPLETED", "HANDLED"}:
+        if not source:
+            # No active eligible AI employee — record an observable intervention event so
+            # human staff see the update instead of silently dropping it.
+            try:
+                conn.execute(
+                    """
+                    SELECT app.append_audit_event(
+                        %s::uuid, 'system', 'continuation.needs_human_review',
+                        'app.grievances', %s, 'continuation-v2', 'BLOCKED', %s::jsonb
+                    )
+                    """,
+                    (
+                        grievance_id,
+                        grievance_id,
+                        json.dumps({"trigger": trigger, "reason": "no_eligible_ai_employee"}),
+                    ),
+                )
+            except Exception:
+                pass
             return existing()
+
+        wi_status = str(source[6])
+        has_active_approval = bool(source[7]) if len(source) > 7 else False
+        defer_seconds = 0
+        if has_active_approval:
+            # Never silently execute a stale approval after material updates: record an
+            # observable audit event flagging pending approval(s) for human re-review, and
+            # defer reassessment briefly so human review sees both facts cleanly.
+            try:
+                conn.execute(
+                    """
+                    SELECT app.append_audit_event(
+                        %s::uuid, 'system', 'approval.evidence_updated_while_pending',
+                        'app.ai_action_approvals', %s, 'continuation-v2', 'PENDING_REVIEW',
+                        %s::jsonb
+                    )
+                    """,
+                    (
+                        grievance_id,
+                        grievance_id,
+                        json.dumps({"trigger": trigger, "event_id": event_id}),
+                    ),
+                )
+            except Exception:
+                pass
+            defer_seconds = 60
+        elif wi_status in {"RUNNING", "QUEUED_FOR_EMPLOYEE", "WAITING_FOR_REVIEW"}:
+            # Retain material updates received mid-flight in a deferred durable job
+            # (using existing workflow_jobs.next_retry_at — zero parallel queue).
+            defer_seconds = 30
+        elif wi_status not in {"COMPLETED", "HANDLED"}:
+            return existing()
+
         job = conn.execute(
             """
-            INSERT INTO app.workflow_jobs (job_type, grievance_id, idempotency_key)
-            VALUES ('execute_department_ai_work_item', %s, %s)
+            INSERT INTO app.workflow_jobs (job_type, grievance_id, idempotency_key, next_retry_at)
+            VALUES (
+                'execute_department_ai_work_item', %s, %s,
+                now() + (%s || ' seconds')::interval
+            )
             ON CONFLICT (idempotency_key) DO NOTHING RETURNING id
             """,
-            (grievance_id, key),
+            (grievance_id, key, str(defer_seconds)),
         ).fetchone()
         if not job:
             return existing()
