@@ -126,6 +126,10 @@ describe('Admin Portal (/admin/login and /admin)', () => {
 
     fireEvent.click(screen.getByRole('button', { name: '+ Add Officer' }))
     fireEvent.change(screen.getByLabelText(/Registered User/i), { target: { value: 'u-2' } })
+    fireEvent.change(screen.getByLabelText(/^Department/i), { target: { value: 'DEPT-01' } })
+    fireEvent.change(screen.getByLabelText(/Jurisdiction \(Required\)/i), {
+      target: { value: 'NANDED' },
+    })
     fireEvent.click(screen.getByRole('button', { name: /Confirm Appointment/i }))
 
     await waitFor(() => {

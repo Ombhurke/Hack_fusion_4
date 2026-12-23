@@ -26,7 +26,7 @@ interface CachedAdminSession {
 }
 
 interface InFlightVerify {
-  userId: string
+  userId: string | null
   epoch: number
   promise: Promise<{ user_id: string; email: string | null }>
 }
@@ -50,14 +50,19 @@ function ensureAuthCacheSubscription(): void {
   if (authListenerBound || typeof window === 'undefined') return
   authListenerBound = true
   subscribeCitizenAuthState((nextSession) => {
-    if (!nextSession || (cachedAdminSession && nextSession.userId !== cachedAdminSession.userId)) {
+    if (
+      !nextSession ||
+      !nextSession.isAuthenticated ||
+      !nextSession.userId ||
+      (cachedAdminSession && nextSession.userId !== cachedAdminSession.userId)
+    ) {
       invalidateAdminSessionCache()
     }
   })
 }
 
 async function verifyAdminMeForIdentity(
-  expectedUserId: string,
+  expectedUserId: string | null,
   expectedEpoch: number,
 ): Promise<{ user_id: string; email: string | null }> {
   if (
@@ -68,7 +73,10 @@ async function verifyAdminMeForIdentity(
     const reqEpoch = expectedEpoch
     const promise = verifyAdminMe()
       .then((me) => {
-        if (authEpoch === reqEpoch && me.user_id === expectedUserId) {
+        if (
+          authEpoch === reqEpoch &&
+          (expectedUserId === null || me.user_id === expectedUserId)
+        ) {
           cachedAdminSession = {
             userId: me.user_id,
             email: me.email,
@@ -101,7 +109,7 @@ export function useAdminSessionGate(): AdminSessionState {
   // on sign-out or account switch even if no route remount occurs (AQA-10).
   useEffect(() => {
     const unsubscribe = subscribeCitizenAuthState((nextSession) => {
-      if (!nextSession) {
+      if (!nextSession || !nextSession.isAuthenticated || !nextSession.userId) {
         invalidateAdminSessionCache()
         setUserId(null)
         setEmail(null)
@@ -127,16 +135,8 @@ export function useAdminSessionGate(): AdminSessionState {
       try {
         const currentSession = await getCurrentCitizenSession()
         if (!active) return
-        if (!currentSession?.userId) {
-          invalidateAdminSessionCache()
-          setUserId(null)
-          setEmail(null)
-          setErrorMessage(null)
-          setStatus('unauthenticated')
-          return
-        }
-        const sessionUserId = currentSession.userId
-        if (cachedAdminSession && cachedAdminSession.userId !== sessionUserId) {
+        const sessionUserId = currentSession?.userId ?? null
+        if (cachedAdminSession && sessionUserId && cachedAdminSession.userId !== sessionUserId) {
           invalidateAdminSessionCache()
           setStatus('checking')
           setUserId(null)
@@ -148,6 +148,7 @@ export function useAdminSessionGate(): AdminSessionState {
         if (
           retryNonce === 0 &&
           cachedAdminSession &&
+          sessionUserId !== null &&
           cachedAdminSession.userId === sessionUserId &&
           cachedAdminSession.epoch === runEpoch &&
           Date.now() - cachedAdminSession.verifiedAt < ADMIN_VERIFY_TTL_MS
@@ -159,7 +160,8 @@ export function useAdminSessionGate(): AdminSessionState {
         }
 
         const me = await verifyAdminMeForIdentity(sessionUserId, runEpoch)
-        if (!active || authEpoch !== runEpoch || me.user_id !== sessionUserId) return
+        if (!active || authEpoch !== runEpoch) return
+        if (sessionUserId !== null && me.user_id !== sessionUserId) return
         setUserId(me.user_id)
         setEmail(me.email)
         setErrorMessage(null)
@@ -212,10 +214,11 @@ export function useAdminSessionGate(): AdminSessionState {
     invalidateAdminSessionCache()
     const res = await signOutCitizenSession()
     if (!res || res.ok === false) {
-      setErrorMessage(
-        (res && 'error' in res && res.error) ||
-          'Sign-out failed. Please retry before closing this window.',
-      )
+      const errMsg =
+        res && 'error' in res && res.error && typeof res.error === 'object'
+          ? res.error.message
+          : undefined
+      setErrorMessage(errMsg || 'Sign-out failed. Please retry before closing this window.')
       setStatus('error')
       return
     }

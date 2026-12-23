@@ -135,8 +135,8 @@ describe('Officer Portal unified abstraction & Admin Ops separation', () => {
     mockOfficerAuth()
     vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(JSON.stringify({}), { status: 200 }))
     vi.spyOn(adminApi, 'verifyAdminMe').mockResolvedValue({
-      user_id: 'admin-1',
-      email: 'admin@nanded.gov.in',
+      user_id: '00000000-0000-4000-8000-000000000201',
+      email: 'officer@example.gov.in',
       is_admin: true,
     })
 

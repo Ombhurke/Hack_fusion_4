@@ -54,8 +54,13 @@ describe('Open311AdapterSandbox UI Component', () => {
       expect(screen.getByText('Pothole or Road Damage')).toBeInTheDocument()
     })
 
+    fireEvent.change(screen.getByRole('combobox'), { target: { value: 'ROAD_POTHOLE' } })
     const descInput = screen.getByLabelText(/Description/i)
     fireEvent.change(descInput, { target: { value: 'Severe road crater on Station Road' } })
+    fireEvent.change(screen.getByPlaceholderText(/Street, landmark/i), {
+      target: { value: 'Station Road, Nanded' },
+    })
+    fireEvent.click(screen.getByRole('checkbox'))
 
     const submitBtn = screen.getByRole('button', { name: /Submit Open311 Request/i })
     fireEvent.click(submitBtn)

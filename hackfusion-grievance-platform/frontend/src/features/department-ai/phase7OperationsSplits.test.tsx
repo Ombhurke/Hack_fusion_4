@@ -377,6 +377,10 @@ describe('Phase 7 Operations Controls, Rollback & Department Split UI', () => {
     fireEvent.change(screen.getByLabelText('Service Scope Description'), {
       target: { value: 'Civic street lamps and poles' },
     })
+    fireEvent.change(screen.getByLabelText(/Jurisdiction Type/i), {
+      target: { value: 'WARD' },
+    })
+    fireEvent.click(screen.getByLabelText(/Ward 1/i))
     fireEvent.click(screen.getByRole('button', { name: 'Create Department' }))
 
     await waitFor(() => {

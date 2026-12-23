@@ -1028,6 +1028,7 @@ describe('Department AI Employees Admin & Officer Views', () => {
             field: 'body.employee_name',
             code: 'required',
             message: 'Employee name is required.',
+            severity: 'error',
           },
         ],
         warnings: [],

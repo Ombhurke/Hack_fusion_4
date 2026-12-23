@@ -43,10 +43,11 @@ describe('Admin QA Follow-Up Regressions (AQA-04..AQA-12)', () => {
     invalidateAdminSessionCache()
     vi.mocked(authService.subscribeCitizenAuthState).mockReturnValue(() => undefined)
     vi.mocked(authService.getCurrentCitizenSession).mockResolvedValue({
+      isAuthenticated: true,
       userId: 'admin-a',
       email: 'admin-a@loksuno.gov.in',
-      phone: null,
-      accessToken: 'tok-a',
+      accountRole: 'citizen',
+      restoredFromStorage: false,
     })
     vi.mocked(adminApi.verifyAdminMe).mockResolvedValue({
       is_admin: true,
@@ -320,7 +321,7 @@ describe('Admin QA Follow-Up Regressions (AQA-04..AQA-12)', () => {
   })
 
   it('AQA-10: blocks stale admin verification after sign-out and reports failed sign-out honestly', async () => {
-    let authCb: ((s: { userId: string; email: string | null; phone: string | null; accessToken: string } | null) => void) | null = null
+    let authCb: ((session: authService.CitizenAuthSession | null) => void) | null = null
     vi.mocked(authService.subscribeCitizenAuthState).mockImplementation((cb) => {
       authCb = cb
       return () => undefined
@@ -335,7 +336,10 @@ describe('Admin QA Follow-Up Regressions (AQA-04..AQA-12)', () => {
     )
     vi.mocked(authService.signOutCitizenSession).mockResolvedValue({
       ok: false,
-      error: 'Network timeout while revoking session',
+      error: {
+        code: 'network_or_unknown',
+        message: 'Network timeout while revoking session',
+      },
     })
 
     function Probe() {
@@ -356,7 +360,8 @@ describe('Admin QA Follow-Up Regressions (AQA-04..AQA-12)', () => {
     await waitFor(() => {
       expect(adminApi.verifyAdminMe).toHaveBeenCalledTimes(1)
     })
-    authCb?.(null)
+    const triggerAuth = authCb as ((session: authService.CitizenAuthSession | null) => void) | null
+    triggerAuth?.(null)
     resolveVerify({ is_admin: true, user_id: 'admin-a', email: 'admin-a@loksuno.gov.in' })
     await new Promise((r) => setTimeout(r, 20))
     expect(screen.getByTestId('status').textContent).toBe('unauthenticated')
