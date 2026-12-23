@@ -29,7 +29,6 @@ from app.features.audit.router import router as audit_router
 from app.features.bulk_assignment.router import router as bulk_assignment_router
 from app.features.consent.router import router as consent_router
 from app.features.department_ai.router import router as department_ai_router
-from app.features.public_info.router import router as public_info_router
 from app.features.event_replay.router import router as event_replay_router
 from app.features.evidence_derivatives.router import router as evidence_derivatives_router
 from app.features.evidence_redaction.router import router as evidence_redaction_router

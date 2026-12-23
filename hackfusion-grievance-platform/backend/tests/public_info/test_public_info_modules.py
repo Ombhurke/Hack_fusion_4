@@ -82,7 +82,7 @@ def _settings(**overrides: object) -> AiSupportSettings:
 
 
 def test_tool_registered_as_readonly_public_and_default_flags_off() -> None:
-    default_cfg = AiSupportSettings()
+    default_cfg = AiSupportSettings(_env_file=None)
     assert default_cfg.public_information_lookup_enabled is False
     assert default_cfg.policy_monitoring_enabled is False
     assert default_cfg.policy_publication_enabled is False
