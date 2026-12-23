@@ -45,10 +45,11 @@ export function OfficerContentSkeleton({ label = 'Loading...' }: OfficerSkeleton
 export function OfficerShellSkeleton({
   label = 'Loading...',
   activePath,
-}: OfficerShellSkeletonProps) {
+  isSupervisor = false,
+}: OfficerShellSkeletonProps & { isSupervisor?: boolean }) {
   const currentPath =
     activePath ?? (typeof window !== 'undefined' ? window.location.pathname : '/officer')
-  const navItems = getOfficerNavItems(currentPath)
+  const navItems = getOfficerNavItems(currentPath, { isSupervisor })
 
   return (
     <div className="min-h-screen bg-[var(--ls-canvas)] text-[var(--ls-ink)]">
@@ -65,7 +66,7 @@ export function OfficerShellSkeleton({
                 OFFICER WORKSPACE
               </p>
               <p className="mt-0.5 text-[11px] text-[var(--ls-muted)]">
-                Nanded Municipal Corporation
+                Maharashtra Civic Redressal
               </p>
             </div>
             <nav className="space-y-1 text-sm font-medium">

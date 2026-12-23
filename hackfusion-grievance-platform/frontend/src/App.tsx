@@ -1,7 +1,11 @@
 import { Component, type ErrorInfo, type ReactNode, Suspense, lazy, useEffect, useState } from 'react'
 import { AccessibilityProvider } from './accessibility/AccessibilityContext'
 import { CitizenRouteGuard } from './features/citizen-portal/CitizenRouteGuard'
-import { OfficerRouteGuard, SupervisorRouteGuard } from './features/officer-portal/OfficerRouteGuard'
+import {
+  getCachedOfficerIsSupervisor,
+  OfficerRouteGuard,
+  SupervisorRouteGuard,
+} from './features/officer-portal/OfficerRouteGuard'
 import { getOfficerNavItems } from './features/officer-portal/officerNav'
 import { navigateSpa, resumePendingTour, startApprovedTour } from './features/ai-support/tourEngine'
 import { LocaleProvider } from './i18n/LocaleContext'
@@ -167,7 +171,9 @@ const RouteLoadingFallback = () => {
     path.startsWith('/officer') && path !== '/officer/profile' && path !== '/officer/settings'
   const isAssistant = path.startsWith('/assistant')
   const isMap = path.startsWith('/citizen/map')
-  const officerNavItems = isOfficer ? getOfficerNavItems(path) : []
+  const officerNavItems = isOfficer
+    ? getOfficerNavItems(path, { isSupervisor: getCachedOfficerIsSupervisor() })
+    : []
   return (
     <div
       role="status"
@@ -188,7 +194,7 @@ const RouteLoadingFallback = () => {
                 {isOfficer ? 'OFFICER WORKSPACE' : 'CITIZEN WORKSPACE'}
               </p>
               <p className="mt-0.5 text-[11px] text-[var(--ls-muted)]">
-                Nanded Municipal Corporation
+                Maharashtra Civic Redressal
               </p>
             </div>
             {isOfficer ? (
@@ -376,7 +382,7 @@ export function App() {
       return <AdminLoginPage />
     }
     if (pathname.startsWith('/admin/ai-employees')) {
-      return <AdminAiEmployeesPage key="admin-ai-legacy" activeNavPath="/admin/departments" />
+      return <AdminAiEmployeesPage key="admin-ai-legacy" activeNavPath="/admin/ai-employees" />
     }
     if (pathname.startsWith('/admin/departments/')) {
       const rest = pathname.slice('/admin/departments/'.length).replace(/\/+$/, '')

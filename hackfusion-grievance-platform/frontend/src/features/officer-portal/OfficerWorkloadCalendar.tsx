@@ -14,6 +14,7 @@ import {
   type CitizenAuthSession,
 } from '../../services/authService'
 import { fetchOfficerWorkloadCalendar, LokSunoApiError } from '../../services/loksunoApi'
+import { useStaffScope } from '../../services/staffScopeContext'
 import type {
   CalendarViewMode,
   OfficerCalendarEvent,
@@ -82,6 +83,7 @@ export const OfficerWorkloadCalendarContent: React.FC<OfficerWorkloadCalendarPro
   embedded = false,
 }) => {
   const { t } = useLocale()
+  const { isSupervisor } = useStaffScope()
 
   const [authSession, setAuthSession] = useState<CitizenAuthSession | null>(null)
   const [authChecking, setAuthChecking] = useState<boolean>(true)
@@ -336,7 +338,7 @@ export const OfficerWorkloadCalendarContent: React.FC<OfficerWorkloadCalendarPro
       breadcrumb="LOKSUNO / OFFICER"
       title={t('officerCalendar.navTab')}
       subtitle={t('officerCalendar.portalSubtitle')}
-      navItems={getOfficerNavItems('/officer/calendar')}
+      navItems={getOfficerNavItems('/officer/calendar', { isSupervisor })}
       userLabel={authSession.email}
       onSignOut={() => void signOutAndRedirectToLogin()}
       helpHref="/help"

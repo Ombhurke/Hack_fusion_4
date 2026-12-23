@@ -1061,7 +1061,13 @@ class PostgresDepartmentAiRepository:
                     published_revision_id=row[14],
                     published_revision_number=int(row[15]) if row[15] is not None else None,
                     published_at=row[16],
-                    runtime_health=derive_staff_runtime_health(conn_items, published=True),
+                    runtime_health=derive_staff_runtime_health(
+                        conn_items,
+                        published=True,
+                        model_configured=bool(
+                            row[6] and row[7] and str(row[7]).strip() != "unconfigured"
+                        ),
+                    ),
                 )
             )
         return views

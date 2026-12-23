@@ -3,6 +3,7 @@ import type { StaffRole } from '../officer-dashboard/types'
 import { CitizenLoginPage } from '../public/AuthPages'
 import { OfficerShellSkeleton } from './OfficerSkeleton'
 import {
+  getCurrentCitizenSession,
   processAuthCallbackAndRestoreSession,
   signOutAndRedirectToLogin,
   subscribeCitizenAuthState,
@@ -22,6 +23,35 @@ type GuardState =
   | 'forbidden'
   | 'network_error'
   | 'server_error'
+
+interface CachedOfficerScope {
+  userId: string
+  scope: StaffScopeValue
+  verifiedAt: number
+}
+
+const OFFICER_SCOPE_TTL_MS = 5 * 60 * 1000
+let cachedOfficerScope: CachedOfficerScope | null = null
+
+export function invalidateOfficerScopeCache(): void {
+  cachedOfficerScope = null
+}
+
+export function getCachedOfficerIsSupervisor(): boolean {
+  if (!cachedOfficerScope) return false
+  if (Date.now() - cachedOfficerScope.verifiedAt >= OFFICER_SCOPE_TTL_MS) return false
+  return cachedOfficerScope.scope.isSupervisor
+}
+
+subscribeCitizenAuthState((nextSession) => {
+  if (!nextSession?.isAuthenticated) {
+    invalidateOfficerScopeCache()
+    return
+  }
+  if (cachedOfficerScope && nextSession.userId && cachedOfficerScope.userId !== nextSession.userId) {
+    invalidateOfficerScopeCache()
+  }
+})
 
 function deriveStaffScope(
   actorUserId: string,
@@ -66,27 +96,54 @@ function deriveStaffScope(
  * and distinguishes network/server failures from 403/401.
  */
 export const OfficerRouteGuard: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const [guardState, setGuardState] = useState<GuardState>('checking')
+  const [guardState, setGuardState] = useState<GuardState>(() =>
+    cachedOfficerScope && Date.now() - cachedOfficerScope.verifiedAt < OFFICER_SCOPE_TTL_MS
+      ? 'authorized'
+      : 'checking',
+  )
   const [errorDetail, setErrorDetail] = useState<string | null>(null)
   const [retryToken, setRetryToken] = useState(0)
-  const [staffScope, setStaffScope] = useState<StaffScopeValue>({
-    actorUserId: '',
-    primaryRole: 'officer',
-    isSupervisor: false,
-    isAdmin: false,
-    assignments: [],
-    permittedDepartments: [],
-  })
+  const [staffScope, setStaffScope] = useState<StaffScopeValue>(() =>
+    cachedOfficerScope && Date.now() - cachedOfficerScope.verifiedAt < OFFICER_SCOPE_TTL_MS
+      ? cachedOfficerScope.scope
+      : {
+          actorUserId: '',
+          primaryRole: 'officer',
+          isSupervisor: false,
+          isAdmin: false,
+          assignments: [],
+          permittedDepartments: [],
+        },
+  )
   const [, setAuthCallbackError] = useState<AuthActionError | null>(null)
 
   useEffect(() => {
     let active = true
     let requestEpoch = 0
 
-    const checkAccess = async () => {
+    const checkAccess = async (silentIfSameUser = false) => {
       const epoch = ++requestEpoch
-      setGuardState('checking')
       setErrorDetail(null)
+
+      const existing = silentIfSameUser
+        ? await getCurrentCitizenSession().catch(() => null)
+        : null
+      if (
+        silentIfSameUser &&
+        cachedOfficerScope &&
+        existing?.isAuthenticated &&
+        existing.userId === cachedOfficerScope.userId &&
+        Date.now() - cachedOfficerScope.verifiedAt < OFFICER_SCOPE_TTL_MS
+      ) {
+        if (!active || epoch !== requestEpoch) return
+        setStaffScope(cachedOfficerScope.scope)
+        setGuardState('authorized')
+        return
+      }
+
+      if (!silentIfSameUser) {
+        setGuardState((prev) => (prev === 'authorized' && cachedOfficerScope ? prev : 'checking'))
+      }
 
       const res = await processAuthCallbackAndRestoreSession()
       if (!active || epoch !== requestEpoch) return
@@ -94,22 +151,35 @@ export const OfficerRouteGuard: React.FC<{ children: React.ReactNode }> = ({ chi
         setAuthCallbackError(res.error)
       }
       if (!res.session?.isAuthenticated) {
+        invalidateOfficerScopeCache()
         setGuardState('unauthenticated')
         return
+      }
+      if (
+        cachedOfficerScope &&
+        res.session.userId &&
+        cachedOfficerScope.userId !== res.session.userId
+      ) {
+        invalidateOfficerScopeCache()
       }
       try {
         const queue = await fetchOfficerWorkQueue({ limit: 1, offset: 0 })
         if (!active || epoch !== requestEpoch) return
-        setStaffScope(
-          deriveStaffScope(
-            queue.actor_user_id || res.session.userId || '',
-            queue.staff_roles,
-            queue.permitted_departments,
-          ),
+        const nextScope = deriveStaffScope(
+          queue.actor_user_id || res.session.userId || '',
+          queue.staff_roles,
+          queue.permitted_departments,
         )
+        cachedOfficerScope = {
+          userId: res.session.userId || nextScope.actorUserId,
+          scope: nextScope,
+          verifiedAt: Date.now(),
+        }
+        setStaffScope(nextScope)
         setGuardState('authorized')
       } catch (err) {
         if (!active || epoch !== requestEpoch) return
+        invalidateOfficerScopeCache()
         if (err instanceof LokSunoApiError) {
           if (err.status === 401) {
             setGuardState('unauthenticated')
@@ -131,14 +201,18 @@ export const OfficerRouteGuard: React.FC<{ children: React.ReactNode }> = ({ chi
       }
     }
 
-    void checkAccess()
+    const hasValidCache = Boolean(
+      cachedOfficerScope && Date.now() - cachedOfficerScope.verifiedAt < OFFICER_SCOPE_TTL_MS,
+    )
+    void checkAccess(hasValidCache && retryToken === 0)
     const unsubscribe = subscribeCitizenAuthState((nextSession) => {
       if (!active) return
       if (!nextSession?.isAuthenticated) {
         requestEpoch += 1
+        invalidateOfficerScopeCache()
         setGuardState('unauthenticated')
       } else {
-        void checkAccess()
+        void checkAccess(true)
       }
     })
     return () => {

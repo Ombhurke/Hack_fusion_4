@@ -9,6 +9,7 @@ import { CitizenRouteGuard } from '../features/citizen-portal/CitizenRouteGuard'
 import { OfficerRouteGuard, SupervisorRouteGuard } from '../features/officer-portal/OfficerRouteGuard'
 import { OfficerWorkQueuePage } from '../features/officer-portal/OfficerWorkQueuePage'
 import { getAdminNavItems } from '../features/admin/adminNav'
+import { getOfficerNavItems } from '../features/officer-portal/officerNav'
 import { LocaleProvider } from '../i18n/LocaleContext'
 import { useLocale } from '../i18n/localeContextState'
 import { PortalLayout } from '../layouts/PortalLayout'
@@ -116,6 +117,17 @@ describe('Phase 2 Navigation, Route Compatibility, and Guard Boundaries', () => 
 
     expect(getAdminNavItems('/admin/governance').find((i) => i.id === 'governance')?.active).toBe(true)
     expect(getAdminNavItems('/admin/departments').find((i) => i.id === 'departments')?.active).toBe(true)
+    expect(getAdminNavItems('/admin/ai-employees').find((i) => i.id === 'ai_studio')?.active).toBe(true)
+    expect(getAdminNavItems('/admin/settings').find((i) => i.id === 'settings')?.active).toBe(true)
+
+    const officerNav = getOfficerNavItems('/officer/ai/operations', { isSupervisor: false })
+    expect(officerNav.some((i) => i.id === 'team')).toBe(false)
+    expect(officerNav.some((i) => i.id === 'agent_ops')).toBe(false)
+
+    const supervisorNav = getOfficerNavItems('/officer/ai/operations', { isSupervisor: true })
+    expect(supervisorNav.some((i) => i.id === 'team')).toBe(true)
+    expect(supervisorNav.find((i) => i.id === 'agent_ops')?.active).toBe(true)
+    expect(supervisorNav.find((i) => i.id === 'ai')?.active).toBe(false)
   })
 
   it('rejects open redirects, callback loops, and cross-portal return destinations', () => {

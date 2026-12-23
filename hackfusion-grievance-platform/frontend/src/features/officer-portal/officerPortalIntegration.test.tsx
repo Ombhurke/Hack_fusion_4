@@ -78,8 +78,14 @@ describe('Officer Portal unified abstraction & Admin Ops separation', () => {
       '/officer/ai',
       '/officer/insights',
       '/officer/team',
+      '/officer/ai/operations',
     ])
     expect(supervisorItems.find((i) => i.id === 'team')?.active).toBe(true)
+    expect(
+      getOfficerNavItems('/officer/ai/operations', { isSupervisor: true }).find(
+        (i) => i.id === 'agent_ops',
+      )?.active,
+    ).toBe(true)
 
     const analyticsItems = getOfficerNavItems('/officer/trends')
     expect(analyticsItems.find((i) => i.id === 'insights')?.active).toBe(true)

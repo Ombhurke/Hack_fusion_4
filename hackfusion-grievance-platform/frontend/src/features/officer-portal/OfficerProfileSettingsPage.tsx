@@ -7,6 +7,7 @@ import { ErrorStateCard, LoadingStateCard } from '../../components/SystemStates'
 import { WorkspaceShell } from '../../components/WorkspaceShell'
 import { LocaleProvider } from '../../i18n/LocaleContext'
 import { signOutAndRedirectToLogin } from '../../services/authService'
+import { useStaffScope } from '../../services/staffScopeContext'
 import { fetchOfficerContext } from '../officer-dashboard/api'
 import type { OfficerContextResponse } from '../officer-dashboard/types'
 import { getOfficerNavItems } from './officerNav'
@@ -19,6 +20,7 @@ import {
 export const OfficerProfileSettingsPage: React.FC<{ mode?: 'profile' | 'settings' }> = ({
   mode = 'profile',
 }) => {
+  const { isSupervisor } = useStaffScope()
   const [context, setContext] = useState<OfficerContextResponse | null>(null)
   const [loading, setLoading] = useState(true)
   const [errorCode, setErrorCode] = useState<401 | 403 | 500 | null>(null)
@@ -70,7 +72,7 @@ export const OfficerProfileSettingsPage: React.FC<{ mode?: 'profile' | 'settings
           breadcrumb="LOKSUNO / OFFICER"
           title={mode === 'settings' ? 'Officer Settings' : 'Officer Profile'}
           subtitle="Manage your queue preferences, SLA alerts, language, accessibility, and review active department assignments."
-          navItems={getOfficerNavItems('/officer/settings')}
+          navItems={getOfficerNavItems('/officer/settings', { isSupervisor })}
           userLabel={context?.email ?? context?.display_name ?? null}
           showEmergencyCall={false}
           onSignOut={() => void signOutAndRedirectToLogin()}

@@ -4,6 +4,7 @@ import { CitizenLoginPage } from '../public/AuthPages'
 import { WorkspaceShell } from '../../components/WorkspaceShell'
 import { LocaleProvider } from '../../i18n/LocaleContext'
 import { getOfficerNavItems } from './officerNav'
+import { getCachedOfficerIsSupervisor } from './OfficerRouteGuard'
 import { OfficerContentSkeleton, OfficerShellSkeleton } from './OfficerSkeleton'
 import { useLocale } from '../../i18n/localeContextState'
 import {
@@ -318,7 +319,7 @@ export const DepartmentScorecardsPageContent: React.FC = () => {
       breadcrumb="LOKSUNO / OFFICER"
       title={t('officerScorecards.navTab')}
       subtitle={t('officerScorecards.portalSubtitle')}
-      navItems={getOfficerNavItems('/officer/analytics')}
+      navItems={getOfficerNavItems('/officer/analytics', { isSupervisor: getCachedOfficerIsSupervisor() })}
       userLabel={authSession.email}
       onSignOut={() => void signOutAndRedirectToLogin()}
       helpHref="/help"

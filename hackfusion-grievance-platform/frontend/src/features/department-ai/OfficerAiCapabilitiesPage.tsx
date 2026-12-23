@@ -36,11 +36,19 @@ import type {
 
 type AiWorkspaceTab = 'assistant' | 'email_inbox' | 'work_delegation' | 'knowledge'
 
-function formatHealthStatus(status: DepartmentCapabilityView['runtime_health']['status']): {
+function formatHealthStatus(
+  status: DepartmentCapabilityView['runtime_health']['status'],
+  source?: string,
+): {
   label: string
   tone: BadgeTone
 } {
-  if (status === 'healthy') return { label: 'Verified Healthy', tone: 'success' }
+  if (status === 'healthy') {
+    return {
+      label: source === 'persisted_health_check' ? 'Verified Healthy' : 'Configured & Ready',
+      tone: 'success',
+    }
+  }
   if (status === 'degraded') return { label: 'Degraded', tone: 'danger' }
   if (status === 'unverified') return { label: 'Unverified', tone: 'warning' }
   return { label: 'Unavailable', tone: 'neutral' }
@@ -67,6 +75,7 @@ export function OfficerAiCapabilitiesPage() {
   )
   const activityPanelOpen = showRunActivity || hasAttentionRun
   const [threadsLoading, setThreadsLoading] = useState(false)
+  const [historyError, setHistoryError] = useState<string | null>(null)
   const [refreshingDetail, setRefreshingDetail] = useState(false)
   const [sendingMessage, setSendingMessage] = useState(false)
   const [resumingRunId, setResumingRunId] = useState<string | null>(null)
@@ -98,7 +107,7 @@ export function OfficerAiCapabilitiesPage() {
 
   const loadThreadsForDepartment = useCallback(async (departmentId: string, preferredThreadId?: string) => {
     setThreadsLoading(true)
-    setChatError(null)
+    setHistoryError(null)
     try {
       const list = await fetchOfficerAiThreads(departmentId)
       const safeList = Array.isArray(list) ? list : []
@@ -114,10 +123,15 @@ export function OfficerAiCapabilitiesPage() {
       } else {
         setThreadDetail(null)
       }
-    } catch {
+    } catch (err) {
       setThreads([])
       setSelectedThreadId('')
       setThreadDetail(null)
+      setHistoryError(
+        err instanceof Error
+          ? err.message
+          : 'Could not load saved conversation history. You can still start a new conversation below.',
+      )
     } finally {
       setThreadsLoading(false)
     }
@@ -458,8 +472,18 @@ export function OfficerAiCapabilitiesPage() {
                   </span>
                 </div>
                 <StatusBadge
-                  label={formatHealthStatus(activeDepartmentView.runtime_health.status).label}
-                  tone={formatHealthStatus(activeDepartmentView.runtime_health.status).tone}
+                  label={
+                    formatHealthStatus(
+                      activeDepartmentView.runtime_health.status,
+                      activeDepartmentView.runtime_health.source,
+                    ).label
+                  }
+                  tone={
+                    formatHealthStatus(
+                      activeDepartmentView.runtime_health.status,
+                      activeDepartmentView.runtime_health.source,
+                    ).tone
+                  }
                 />
               </div>
 
@@ -550,6 +574,22 @@ export function OfficerAiCapabilitiesPage() {
                             Create Session
                           </Button>
                         </form>
+                      )}
+
+                      {historyError && (
+                        <div className="mt-3">
+                          <InlineNotice
+                            tone="warning"
+                            title="Conversation history unavailable"
+                            description={historyError}
+                            actionLabel="Retry History"
+                            onAction={() => {
+                              if (activeDepartmentView) {
+                                void loadThreadsForDepartment(activeDepartmentView.department_id)
+                              }
+                            }}
+                          />
+                        </div>
                       )}
 
                       {chatError && (

@@ -153,6 +153,18 @@ const OfficerTeamContent: React.FC<OfficerTeamPageProps> = ({
       userLabel={userEmail}
       onSignOut={() => void signOutAndRedirectToLogin()}
       showEmergencyCall={false}
+      headerAction={
+        <a
+          href="/officer/ai/operations"
+          onClick={(e) => {
+            e.preventDefault()
+            navigateSpa('/officer/ai/operations')
+          }}
+          className="inline-flex items-center rounded-[var(--ls-radius-control)] border border-[var(--ls-divider)] bg-[var(--ls-surface)] px-3 py-1.5 text-xs font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-hover)]"
+        >
+          Open Agent Ops
+        </a>
+      }
     >
       <div className="space-y-4">
         <Toolbar

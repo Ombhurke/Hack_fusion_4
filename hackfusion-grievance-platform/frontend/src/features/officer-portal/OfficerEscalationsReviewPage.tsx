@@ -43,7 +43,9 @@ const OfficerEscalationsReviewContent: React.FC<OfficerEscalationsReviewPageProp
     ? REVIEW_TABS
     : REVIEW_TABS.filter(([key]) => key !== 'closure_disputes' && key !== 'ai_approvals')
 
-  const navItems = getOfficerNavItems('/officer')
+  const navItems = getOfficerNavItems('/officer', {
+    isSupervisor: Boolean(staffScope?.isSupervisor),
+  })
   const [activeTab, setActiveTab] = useState<ReviewTab>(() => {
     if (typeof window === 'undefined') return initialTab
     const params = new URLSearchParams(window.location.search)

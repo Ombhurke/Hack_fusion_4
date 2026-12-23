@@ -4,6 +4,7 @@ import { CitizenLoginPage } from '../public/AuthPages'
 import { WorkspaceShell } from '../../components/WorkspaceShell'
 import { LocaleProvider } from '../../i18n/LocaleContext'
 import { getOfficerNavItems } from './officerNav'
+import { getCachedOfficerIsSupervisor } from './OfficerRouteGuard'
 import { OfficerContentSkeleton, OfficerShellSkeleton } from './OfficerSkeleton'
 import { translateCanonicalStatus, translatePriorityLevel } from '../../i18n/i18n'
 import { useLocale } from '../../i18n/localeContextState'
@@ -646,7 +647,7 @@ export const OfficerWorkloadDashboardContent: React.FC<OfficerWorkloadDashboardP
       workspaceLabel="OFFICER WORKSPACE"
       breadcrumb="LOKSUNO / OFFICER"
       title={t('officerWorkload.heading')}
-      navItems={getOfficerNavItems(activeNavPath)}
+      navItems={getOfficerNavItems(activeNavPath, { isSupervisor: getCachedOfficerIsSupervisor() })}
       userLabel={authSession.email}
       onSignOut={() => void signOutAndRedirectToLogin()}
       helpHref="/help"

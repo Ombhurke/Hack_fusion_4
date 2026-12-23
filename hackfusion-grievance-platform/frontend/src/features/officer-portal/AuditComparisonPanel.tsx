@@ -14,6 +14,7 @@ import {
   type CitizenAuthSession,
 } from '../../services/authService'
 import { fetchGrievanceAuditComparison, LokSunoApiError } from '../../services/loksunoApi'
+import { useStaffScope } from '../../services/staffScopeContext'
 import type { AuditComparisonFilters, AuditComparisonResponse } from '../../types/officer'
 import { AuditEventFilters } from './AuditEventFilters'
 import { AuditEventList } from './AuditEventList'
@@ -278,6 +279,7 @@ export const AuditComparisonPanelContent: React.FC<AuditComparisonPanelProps> = 
   initialRefOrId = '',
 }) => {
   const { t } = useLocale()
+  const { isSupervisor } = useStaffScope()
 
   const [authSession, setAuthSession] = useState<CitizenAuthSession | null>(null)
   const [authChecking, setAuthChecking] = useState<boolean>(true)
@@ -326,7 +328,7 @@ export const AuditComparisonPanelContent: React.FC<AuditComparisonPanelProps> = 
       breadcrumb="LOKSUNO / OFFICER"
       title={t('officerAudit.navTab')}
       subtitle={t('officerAudit.portalSubtitle')}
-      navItems={getOfficerNavItems('/officer/audit')}
+      navItems={getOfficerNavItems('/officer/audit', { isSupervisor })}
       userLabel={authSession.email}
       onSignOut={() => void signOutAndRedirectToLogin()}
       helpHref="/help"

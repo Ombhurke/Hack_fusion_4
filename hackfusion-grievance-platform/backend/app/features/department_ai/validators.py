@@ -926,6 +926,8 @@ def build_and_validate_publish_snapshot(
 def derive_staff_runtime_health(
     connectors: list[StaffConnectorCapabilityItem],
     published: bool,
+    *,
+    model_configured: bool = True,
 ) -> StaffRuntimeHealthSummary:
     if not published:
         return StaffRuntimeHealthSummary(
@@ -936,12 +938,19 @@ def derive_staff_runtime_health(
         )
     checked = [c for c in connectors if c.last_health_check_at is not None]
     if not connectors:
+        if model_configured:
+            return StaffRuntimeHealthSummary(
+                status="healthy",
+                detail=(
+                    "Published AI employee runtime is active and configured. "
+                    "No external MCP or webhook connectors are attached."
+                ),
+                source="unverified_configuration",
+                checked_at=None,
+            )
         return StaffRuntimeHealthSummary(
             status="unavailable",
-            detail=(
-                "No external connectors configured and live task runtime telemetry "
-                "is not active in Phase 1."
-            ),
+            detail="Published AI employee has no configured model provider.",
             source="no_runtime_telemetry",
             checked_at=None,
         )

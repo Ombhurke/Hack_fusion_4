@@ -1,5 +1,6 @@
 import React from 'react'
 import {
+  NavIconActivity,
   NavIconInbox,
   NavIconPerformance,
   NavIconPriority,
@@ -25,8 +26,11 @@ export function getOfficerNavItems(
     activePath === '/officer/calendar' ||
     activePath.startsWith('/officer/audit')
 
+  const isAgentOps = activePath.startsWith('/officer/ai/operations')
+
   const isAi =
-    activePath === '/officer/ai' || activePath.startsWith('/officer/ai-capabilities')
+    !isAgentOps &&
+    (activePath === '/officer/ai' || activePath.startsWith('/officer/ai-capabilities'))
 
   const isInsights =
     activePath.startsWith('/officer/insights') ||
@@ -43,6 +47,7 @@ export function getOfficerNavItems(
 
   const isInbox =
     !isGrievances &&
+    !isAgentOps &&
     !isAi &&
     !isInsights &&
     !isTeam &&
@@ -88,6 +93,13 @@ export function getOfficerNavItems(
       href: '/officer/team',
       active: isTeam,
       icon: React.createElement(NavIconWorkload),
+    })
+    items.push({
+      id: 'agent_ops',
+      label: 'Agent Ops',
+      href: '/officer/ai/operations',
+      active: isAgentOps,
+      icon: React.createElement(NavIconActivity),
     })
   }
 

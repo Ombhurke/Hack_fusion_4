@@ -111,19 +111,35 @@ export const AdminOperationsPage: React.FC<AdminOperationsPageProps> = ({
       title="Operations"
       subtitle="Runtime readiness, AI job recovery, SMTP notification outbox, and Open311 interoperability."
       headerAction={
-        <Button
-          variant="secondary"
-          size="sm"
-          onClick={() => {
-            if (activeView === 'delivery') {
-              void loadOutboxData()
-            } else {
-              void loadOverviewData()
-            }
-          }}
-        >
-          Refresh
-        </Button>
+        <div className="flex flex-wrap items-center gap-2">
+          <Button
+            variant="secondary"
+            size="sm"
+            onClick={() => navigateSpa('/admin/ai-employees')}
+          >
+            AI Studio
+          </Button>
+          <Button
+            variant="secondary"
+            size="sm"
+            onClick={() => navigateSpa('/officer/ai/operations')}
+          >
+            Agent Ops
+          </Button>
+          <Button
+            variant="secondary"
+            size="sm"
+            onClick={() => {
+              if (activeView === 'delivery') {
+                void loadOutboxData()
+              } else {
+                void loadOverviewData()
+              }
+            }}
+          >
+            Refresh
+          </Button>
+        </div>
       }
       userLabel={auth.email}
       onSignOut={() => void auth.signOutToLogin()}
