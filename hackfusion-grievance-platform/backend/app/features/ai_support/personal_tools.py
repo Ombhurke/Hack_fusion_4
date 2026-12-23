@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections import Counter
 from datetime import UTC, date, datetime
 from typing import Any, Protocol
+from zoneinfo import ZoneInfo
 
 from fastapi import HTTPException
 
@@ -13,6 +14,7 @@ from app.core.config import Settings, get_settings
 from app.core.database import open_rls_transaction
 from app.features.ai_support.errors import SupportErrorCode, SupportRuntimeError
 from app.features.ai_support.response_validation import (
+    _to_ist_date,
     detect_query_facets,
     format_authoritative_date,
     localize_status_label,
@@ -25,6 +27,8 @@ from app.features.ai_support.tool_validation import (
 )
 from app.schemas.citizen import CANONICAL_STATUS_LABELS
 from app.services import citizen_service
+
+_IST_TZ = ZoneInfo("Asia/Kolkata")
 
 _CITIZEN_VISIBLE_LIST_FIELDS = (
     "tracking_ref",
@@ -104,9 +108,25 @@ def _sanitize_list_item(item: Any) -> dict[str, Any]:
 
 
 def _sanitize_detail_item(detail: Any) -> dict[str, Any]:
-    """Project allow-listed detail fields; exclude internal notes, GPS, and private attachments."""
+    """Project allow-listed detail fields idempotently; exclude internal notes and GPS."""
     if isinstance(detail, dict):
         src = detail
+        # Idempotent re-sanitization: never wipe already-sanitized status history/clarifications.
+        if "permitted_status_history" in src and "status_history" not in src:
+            existing_hist = list(src.get("permitted_status_history") or [])
+            existing_clar = list(
+                src.get("pending_clarification_requests")
+                or [r for r in existing_hist if r.get("to_status") == "NEEDS_CLARIFICATION"]
+            )
+            latest_upd = src.get("latest_citizen_update") or (
+                existing_hist[-1] if existing_hist else None
+            )
+            return {
+                **_sanitize_list_item(src),
+                "latest_citizen_update": latest_upd,
+                "pending_clarification_requests": existing_clar,
+                "permitted_status_history": existing_hist,
+            }
         history_raw = src.get("status_history") or []
     else:
         src = {
@@ -134,7 +154,7 @@ def _sanitize_detail_item(detail: Any) -> dict[str, Any]:
     for entry in history_raw:
         e = entry if isinstance(entry, dict) else entry.model_dump(mode="json")
         to_status = e.get("to_status") or e.get("canonical_status")
-        note = e.get("citizen_note") or e.get("note") or e.get("reason")
+        note = e.get("citizen_note") or e.get("safe_note") or e.get("note") or e.get("reason")
         changed_at = _iso_or_none(e.get("changed_at") or e.get("created_at"))
         row = {
             "to_status": to_status,
@@ -401,10 +421,7 @@ def _derive_action_eligibility(
 def _parse_iso_date(value: str | None) -> date | None:
     if not value:
         return None
-    try:
-        return date.fromisoformat(value[:10])
-    except ValueError:
-        return None
+    return _to_ist_date(value)
 
 
 def execute_personal_grievance_query(
@@ -529,7 +546,35 @@ def execute_personal_grievance_query(
             "notifications": notifications,
         }
 
-    raw_items = gateway.list_grievances(citizen, status_filter=args.status_filter)
+    try:
+        raw_items = gateway.list_grievances(citizen, status_filter=args.status_filter)
+    except Exception:
+        return {
+            "lookup_mode": args.lookup_mode,
+            "lookup_status": "unavailable",
+            "found": False,
+            "total_matching": 0,
+            "counts_by_status": {},
+            "counts_by_status_labeled": {},
+            "resolved_count": 0,
+            "closed_count": 0,
+            "reopened_count": 0,
+            "needs_clarification_count": 0,
+            "overdue_count": 0,
+            "resolution_proof_summary": {
+                "evidence_lookup_status": "unavailable",
+                "total_resolved_or_closed": 0,
+                "verified_count": 0,
+                "unverifiable_count": 0,
+                "with_resolution_evidence": 0,
+                "without_resolution_evidence": 0,
+                "partial_coverage": False,
+                "citizen_original_attachments_excluded": True,
+                "per_case": [],
+            },
+            "grievances": [],
+            "notifications": [],
+        }
     sanitized = [_sanitize_list_item(i) for i in raw_items]
 
     # Dynamic in-memory filtering on structured parameters (after RLS owner-scoped fetch)
@@ -576,11 +621,19 @@ def execute_personal_grievance_query(
             continue
         due_raw = item.get("sla_due_at")
         if due_raw:
+            raw_due_str = str(due_raw).strip()
             try:
-                due_dt = datetime.fromisoformat(str(due_raw).replace("Z", "+00:00"))
-                if due_dt.tzinfo is None:
-                    due_dt = due_dt.replace(tzinfo=UTC)
-                if due_dt < now_utc:
+                if len(raw_due_str) == 10 and "T" not in raw_due_str:
+                    # Treat date-only SLA deadline as end of day IST (23:59:59+05:30).
+                    d_only = date.fromisoformat(raw_due_str)
+                    due_dt = datetime(
+                        d_only.year, d_only.month, d_only.day, 23, 59, 59, tzinfo=_IST_TZ
+                    )
+                else:
+                    due_dt = datetime.fromisoformat(raw_due_str.replace("Z", "+00:00"))
+                    if due_dt.tzinfo is None:
+                        due_dt = due_dt.replace(tzinfo=_IST_TZ)
+                if due_dt.astimezone(UTC) < now_utc:
                     overdue_count += 1
             except ValueError:
                 pass
@@ -595,7 +648,10 @@ def execute_personal_grievance_query(
         selected = filtered[:1]
         if selected and selected[0].get("tracking_ref"):
             ref = str(selected[0]["tracking_ref"])
-            detail = gateway.get_grievance_detail(citizen, ref)
+            try:
+                detail = gateway.get_grievance_detail(citizen, ref)
+            except Exception:
+                detail = None
             if detail is not None:
                 clean_d = _sanitize_detail_item(detail)
                 st = str(clean_d.get("canonical_status") or "")
@@ -662,10 +718,9 @@ def _build_proof_summary(
             raw_map = batch_fn(citizen, refs)
             if isinstance(raw_map, dict):
                 results_by_ref = raw_map
-            else:
-                unverifiable = len(refs)
         except Exception:
-            unverifiable = len(refs)
+            results_by_ref = {}
+            saw_unavailable = True
     elif callable(single_fn):
         for ref in refs:
             try:
@@ -775,7 +830,8 @@ def format_personal_grievance_card(
             if total == 0 or not grievances:
                 if locale == "hi":
                     return (
-                        f"मुझे आपके साइन-इन खाते में {ref_label} नहीं मिली (या इसे देखने की अनुमति नहीं है)। "
+                        f"मुझे आपके साइन-इन खाते में {ref_label} नहीं मिली "
+                        "(या इसे देखने की अनुमति नहीं है)। "
                         "कृपया संदर्भ संख्या जाँचें या 'मेरी शिकायतें' में अपनी शिकायतें देखें।"
                     )
                 if locale == "mr":
@@ -788,6 +844,23 @@ def format_personal_grievance_card(
                     f"I could not find {ref_label} in your signed-in account, or you do not have "
                     "access to view it. Please check the tracking reference or open My Grievances."
                 )
+
+    if str(data.get("lookup_status") or "") == "unavailable" and (total == 0 or not grievances):
+        if locale == "hi":
+            return (
+                "शिकायत रिकॉर्ड सेवा अस्थायी रूप से अनुपलब्ध होने के कारण मैं अभी आपकी "
+                "शिकायतों की सूची सत्यापित नहीं कर सकता। कृपया दोबारा प्रयास करें या "
+                "'मेरी शिकायतें' देखें।"
+            )
+        if locale == "mr":
+            return (
+                "तक्रार रेकॉर्ड सेवा तात्पुरती अनुपलब्ध असल्यामुळे मी सध्या तुमच्या तक्रारींची "
+                "यादी तपासू शकत नाही. कृपया पुन्हा प्रयत्न करा किंवा 'माझ्या तक्रारी' पहा."
+            )
+        return (
+            "I cannot verify your grievance list right now because the record service is "
+            "temporarily unavailable. Please retry or check My Grievances directly."
+        )
 
     if total == 0 or not grievances:
         if locale == "hi":
@@ -861,7 +934,22 @@ def format_personal_grievance_card(
             return f"तुमच्या खात्यात एकूण {total} तक्रारी आहेत ({breakdown})."
         return f"You have {total} grievance(s) on record ({breakdown})."
 
-    return "\n".join(_format_grievance_rows(grievances, locale))
+    rows = _format_grievance_rows(grievances, locale)
+    if total > len(rows):
+        if locale == "hi":
+            rows.append(
+                f"(कुल {total} में से {len(rows)} शिकायतें दिख रही हैं — सभी देखने के लिए 'मेरी शिकायतें' खोलें।)"
+            )
+        elif locale == "mr":
+            rows.append(
+                f"(एकूण {total} पैकी {len(rows)} तक्रारी दिसत आहेत — "
+                "सर्व पाहण्यासाठी 'माझ्या तक्रारी' उघडा.)"
+            )
+        else:
+            rows.append(
+                f"(Showing {len(rows)} of {total} grievance(s) — open My Grievances to view all.)"
+            )
+    return "\n".join(rows)
 
 
 def _format_grievance_rows(grievances: list[dict[str, Any]], locale: SupportedLocale) -> list[str]:

@@ -223,6 +223,9 @@ async def send_support_message_with_attachments(
     page_context_json: str | None = Form(default=None),
     page_observation_json: str | None = Form(default=None),
     client_context_json: str | None = Form(default=None),
+    request_id: str | None = Form(default=None),
+    target_draft_id: str | None = Form(default=None),
+    expected_draft_version: int | None = Form(default=None),
     citizen: AuthenticatedCitizen | None = Depends(get_optional_citizen),
     x_support_session_token: str | None = Header(default=None),
     orchestrator: CitizenSupportOrchestrator = Depends(get_support_orchestrator),
@@ -251,6 +254,9 @@ async def send_support_message_with_attachments(
             page_context=page_context,  # type: ignore[arg-type]
             page_observation=page_obs,  # type: ignore[arg-type]
             client_context=client_ctx,  # type: ignore[arg-type]
+            request_id=request_id,
+            target_draft_id=target_draft_id,
+            expected_draft_version=expected_draft_version,
         )
     except Exception as exc:
         raise HTTPException(
@@ -341,6 +347,39 @@ def submit_support_feedback(
     return SupportFeedbackResponse(recorded=True, event_id=event.event_id, trace_id=trace_id)
 
 
+MAX_AUDIO_UPLOAD_BYTES = 10 * 1024 * 1024
+_ALLOWED_AUDIO_MIMES = frozenset(
+    {
+        "audio/webm",
+        "audio/wav",
+        "audio/x-wav",
+        "audio/mpeg",
+        "audio/mp3",
+        "audio/ogg",
+        "audio/mp4",
+        "audio/aac",
+        "audio/flac",
+        "application/octet-stream",
+    }
+)
+
+
+async def _read_bounded_audio(audio: UploadFile) -> tuple[bytes, str]:
+    raw_ct = (audio.content_type or "audio/webm").split(";", 1)[0].strip().lower()
+    if raw_ct not in _ALLOWED_AUDIO_MIMES:
+        raise HTTPException(
+            status_code=status.HTTP_415_UNSUPPORTED_MEDIA_TYPE,
+            detail="Unsupported audio media type.",
+        )
+    data = await audio.read(MAX_AUDIO_UPLOAD_BYTES + 1)
+    if len(data) > MAX_AUDIO_UPLOAD_BYTES:
+        raise HTTPException(
+            status_code=status.HTTP_413_CONTENT_TOO_LARGE,
+            detail="Audio upload exceeds the maximum allowed size of 10 MB.",
+        )
+    return data, raw_ct
+
+
 @router.post(
     "/sessions/{session_id}/voice/transcribe",
     response_model=VoiceTranscriptionResponse,
@@ -361,10 +400,10 @@ async def transcribe_support_voice(
             citizen=citizen,
             anon_token=x_support_session_token,
         )
-        raw_bytes = await audio.read()
+        raw_bytes, audio_mime = await _read_bounded_audio(audio)
         result = await speech.transcribe(
             raw_bytes,
-            mime_type=audio.content_type or "audio/webm",
+            mime_type=audio_mime,
             preferred_language=rec.preferred_language,
         )
         return VoiceTranscriptionResponse(
@@ -397,6 +436,9 @@ async def submit_support_voice_turn(
     confirmed_transcript: str | None = Form(default=None),
     page_observation_json: str | None = Form(default=None),
     client_context_json: str | None = Form(default=None),
+    request_id: str | None = Form(default=None),
+    target_draft_id: str | None = Form(default=None),
+    expected_draft_version: int | None = Form(default=None),
     citizen: AuthenticatedCitizen | None = Depends(get_optional_citizen),
     x_support_session_token: str | None = Header(default=None),
     sessions: SupportSessionManager = Depends(get_support_session_manager),
@@ -427,11 +469,11 @@ async def submit_support_voice_turn(
                 ),
                 trace_id,
             )
-        raw_bytes = await audio.read()
+        raw_bytes, audio_mime = await _read_bounded_audio(audio)
         try:
             stt = await speech.transcribe(
                 raw_bytes,
-                mime_type=audio.content_type or "audio/webm",
+                mime_type=audio_mime,
                 preferred_language=rec.preferred_language,
             )
             transcript_text = stt.transcript
@@ -484,16 +526,24 @@ async def submit_support_voice_turn(
             language_hint=detected_lang,
             page_observation=parsed_obs,
             client_context=parsed_client_ctx,
+            request_id=request_id,
+            target_draft_id=target_draft_id,
+            expected_draft_version=expected_draft_version,
         ),
         citizen=citizen,
         anon_token=x_support_session_token,
     )
 
     speech_cfg = get_ai_speech_settings()
-    if (
+    contains_personal_data = (
         msg_resp.intent == "support.personal_grievance_status"
-        and not speech_cfg.allow_personal_audio_to_cloud_speech
-    ):
+        or any(
+            t.tool_name == "personal_grievance_lookup" and t.status == "succeeded"
+            for t in msg_resp.tool_executions
+        )
+        or any(i.intent_type == "support.personal_grievance_status" for i in msg_resp.intents)
+    )
+    if contains_personal_data and not speech_cfg.allow_personal_audio_to_cloud_speech:
         return VoiceTurnResponse(
             transcript=transcript_text,
             detected_language=msg_resp.language,

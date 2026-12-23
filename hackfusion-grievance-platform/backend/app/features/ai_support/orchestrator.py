@@ -198,7 +198,7 @@ class CitizenSupportOrchestrator:
                 ).user_message
                 if msg not in notices:
                     notices.append(msg)
-            elif summary.status == "unavailable":
+            elif summary.status in {"unavailable", "failed", "timed_out"}:
                 msg = build_safe_error_envelope(
                     SupportErrorCode.TOOL_UNAVAILABLE,
                     trace_id="tool_unavail",
@@ -236,24 +236,29 @@ class CitizenSupportOrchestrator:
         parts = []
         personal_card: str | None = None
         if personal_outputs:
-            by_ref_outputs = [o for o in personal_outputs if o.get("lookup_mode") == "by_reference"]
-            aggregate_outputs = [
-                o
-                for o in personal_outputs
-                if o.get("lookup_mode") in {"summary_counts", "filtered"}
+            seen_by_ref: set[str] = set()
+            by_ref_outputs: list[dict[str, Any]] = []
+            other_outputs: list[dict[str, Any]] = []
+            seen_other_modes: set[str] = set()
+            for o in personal_outputs:
+                if o.get("lookup_mode") == "by_reference":
+                    r_key = str(o.get("tracking_ref") or "").strip().upper()
+                    if r_key and r_key in seen_by_ref:
+                        continue
+                    if r_key:
+                        seen_by_ref.add(r_key)
+                    by_ref_outputs.append(o)
+                else:
+                    m_key = str(o.get("lookup_mode") or "list_recent")
+                    if m_key in seen_other_modes:
+                        continue
+                    seen_other_modes.add(m_key)
+                    other_outputs.append(o)
+            cards = [
+                format_personal_grievance_card(out, locale=locale, user_query=user_query)
+                for out in [*by_ref_outputs, *other_outputs]
             ]
-            if by_ref_outputs:
-                # Render every authoritative by_reference card plus any aggregate output
-                # requested in the same multi-part turn.
-                cards = [
-                    format_personal_grievance_card(out, locale=locale, user_query=user_query)
-                    for out in [*by_ref_outputs, *aggregate_outputs]
-                ]
-                personal_card = "\n\n".join(c for c in cards if c)
-            else:
-                personal_card = format_personal_grievance_card(
-                    personal_outputs[0], locale=locale, user_query=user_query
-                )
+            personal_card = "\n\n".join(c for c in cards if c)
 
         if personal_card is not None:
             parts.append(personal_card)

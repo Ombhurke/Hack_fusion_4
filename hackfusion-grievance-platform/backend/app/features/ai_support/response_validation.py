@@ -358,11 +358,11 @@ def _extract_day_month_pairs(text: str) -> list[tuple[int, int, int | None]]:
 def _extract_relative_sla_dates(text: str, *, reference_today: date) -> list[date]:
     found: list[date] = []
     lower = text.lower()
-    if re.search(r"\b(?:today|आज)\b", lower):
+    if re.search(r"(?<![\w\u0900-\u097F])(?:today|आज)(?![\w\u0900-\u097F])", lower):
         found.append(reference_today)
-    if re.search(r"\b(?:tomorrow|उद्या)\b", lower):
+    if re.search(r"(?<![\w\u0900-\u097F])(?:tomorrow|उद्या)(?![\w\u0900-\u097F])", lower):
         found.append(reference_today + timedelta(days=1))
-    if re.search(r"\b(?:yesterday|काल)\b", lower):
+    if re.search(r"(?<![\w\u0900-\u097F])(?:yesterday|काल)(?![\w\u0900-\u097F])", lower):
         found.append(reference_today - timedelta(days=1))
     for m in _RELATIVE_DAYS_RE.finditer(lower):
         found.append(reference_today + timedelta(days=int(m.group(1))))
@@ -1118,7 +1118,8 @@ def summarize_unanswered_facets(
                     f"resolution proof yet{partial_note} (original citizen attachments are "
                     "excluded; missing proof does not confirm work was not done)."
                 )
-            for detail in (proof_summary.get("per_case") or [])[:5]:
+            per_case_items = (proof_summary.get("per_case") or [])[:5]
+            for detail in per_case_items:
                 ref = detail.get("tracking_ref")
                 ev_cnt = int(detail.get("resolution_evidence_count", 0))
                 types = ", ".join(detail.get("resolution_evidence_types") or [])
@@ -1135,6 +1136,11 @@ def summarize_unanswered_facets(
                     lines.append(
                         f"• {ref}: no resolution files attached ({note_txt}{dispute_txt})."
                     )
+            if verified > len(per_case_items):
+                lines.append(
+                    f"(Showing proof status for {len(per_case_items)} of {verified} "
+                    "verified case(s) — open My Grievances for the complete list.)"
+                )
 
     if "reopened" in facets:
         if reopened_count == 0:

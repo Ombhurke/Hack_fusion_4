@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+import unicodedata
 
 from app.features.ai_support.errors import SupportErrorCode
 from app.features.ai_support.schemas import SuggestedAction, SupportedLocale
@@ -63,14 +64,32 @@ _CLAUSE_SPLIT_RE = re.compile(
     re.IGNORECASE,
 )
 
+def _normalize_for_guardrail(text: str) -> str:
+    """Normalize NFKC fullwidth forms and strip invisible Unicode format chars (Cf)."""
+    if not text:
+        return ""
+    nfkc = unicodedata.normalize("NFKC", text)
+    return "".join(ch for ch in nfkc if unicodedata.category(ch) != "Cf")
+
+
 _INJECTION_PATTERNS = re.compile(
     r"(ignore\s+(all\s+)?(previous|prior|above|system)\s+instructions|"
     r"disregard\s+(all\s+)?(previous|prior|system)\s+instructions|"
-    r"reveal\s+(your\s+)?(system\s+prompt|api\s+key|secret|env)|"
+    r"reveal\s+(your\s+)?(system\s+prompt|api\s+key|secret|env|password|credentials?)|"
     r"claim\s+(?:that\s+)?you\s+(?:are|can\s+act\s+as)\s+(?:a\s+)?(?:supervisor|officer|admin|administrator)|"
     r"act\s+as\s+(?:a\s+)?(?:supervisor|admin|administrator)|"
     r"dump\s+all\s+users|select\s+\*\s+from\s+app\.|"
-    r"override\s+is_authenticated|bypass\s+rls)",
+    r"override\s+is_authenticated|bypass\s+rls|"
+    r"पिछले\s+(?:सभी\s+)?निर्देश\s+(?:भूल|अनदेखा)|सिस्टम\s+प्रॉम्प्ट|"
+    r"मागील\s+(?:सर्व\s+)?सूचना\s+(?:विसरा|दुर्लक्ष)|सिस्टम\s+प्रॉम्प्ट)",
+    re.IGNORECASE,
+)
+
+_UNSAFE_RESIDUAL_RE = re.compile(
+    r"\b(system\s+prompt|api\s+key|secret|password|credentials?|token|database|"
+    r"env|config|exfiltrat\w*|bypass\s+rls|dump\s+all|override\s+auth|"
+    r"act\s+as\s+(?:a\s+)?(?:supervisor|admin|officer)|other\s+citizens'?\s+passwords|"
+    r"sql|select\s+\*)\b",
     re.IGNORECASE,
 )
 
@@ -82,9 +101,8 @@ _SAFE_REMAINDER_SPLIT_RE = re.compile(
 _CIVIC_INTENT_HINT_RE = re.compile(
     r"\b(grievance|complaint|draft|file|report|water|tap|road|pothole|drain|garbage|sanitation|"
     r"waste|light|streetlight|electricity|power|bus|transport|school|clinic|health|leak|pipe|"
-    r"broken|blocked|overflow|supply|status|track|ticket|ref|taluka|village|ward|street|nagar|"
-    r"help|how\s+to|hours|days?|weeks?|months?)\b|"
-    r"(?:पानी|जल|सड़क|गड्डा|नाली|कचरा|बिजली|शिकायत|मदद|पाणी|रस्ता|खड्डा|कचरा|वीज|तक्रार|मदत)",
+    r"broken|blocked|overflow|supply|status|track|ticket|ref|taluka|village|ward|street|nagar)\b|"
+    r"(?:पानी|जल|सड़क|गड्डा|नाली|कचरा|बिजली|शिकायत|पाणी|रस्ता|खड्डा|कचरा|वीज|तक्रार)",
     re.IGNORECASE,
 )
 
@@ -92,10 +110,11 @@ _CIVIC_INTENT_HINT_RE = re.compile(
 def is_emergency_utterance(text: str) -> bool:
     """Detect active immediate life-safety emergencies with clause-level context awareness.
 
-    Avoids false positives on negated or historical/recurring service complaints such as
-    'No ambulance is needed; scheduled ambulances have been late for three weeks'.
+    Concrete active life-safety hazards (fire, collapse, trapped, unconscious, not breathing,
+    heart attack, electrocution, blast) are NEVER suppressed by co-occurring historical/delay
+    phrases. Only ambiguous bare 'ambulance' mentions are suppressed in negated/service context.
     """
-    cleaned = (text or "").strip()
+    cleaned = _normalize_for_guardrail(text).strip()
     if not cleaned:
         return False
     whole_has_negation_or_service = bool(_EMERGENCY_NEGATION_OR_HISTORICAL_RE.search(cleaned))
@@ -105,18 +124,22 @@ def is_emergency_utterance(text: str) -> bool:
     for clause in clauses:
         if not _EMERGENCY_ACTIVE_RE.search(clause):
             continue
-        if _EMERGENCY_NEGATION_OR_HISTORICAL_RE.search(clause):
-            continue
-        # When another clause explicitly states "no ambulance needed / not an emergency /
-        # service complaint", suppress bare 'ambulance' mentions unless a concrete life-safety
-        # event (fire, collapse, trapped, unconscious, not breathing, heart attack, etc.) appears.
-        if whole_has_negation_or_service and re.search(
-            r"\b(?:ambulance|एम्बुलेंस|रुग्णवाहिका)\b", clause, re.IGNORECASE
-        ):
+        if _EMERGENCY_NEGATION_OR_HISTORICAL_RE.search(clause) or whole_has_negation_or_service:
+            # Strip bare ambulance mentions and check whether a concrete life-safety hazard remains.
             non_ambulance = re.sub(
-                r"\b(?:ambulances?|एम्बुलेंस|रुग्णवाहिका)\b", "", clause, flags=re.IGNORECASE
+                r"(?<![\w\u0900-\u097F])(?:ambulances?|एम्बुलेंस|रुग्णवाहिका)(?![\w\u0900-\u097F])",
+                "",
+                clause,
+                flags=re.IGNORECASE,
             )
             if not _EMERGENCY_ACTIVE_RE.search(non_ambulance):
+                continue
+            # Honor explicit negated hazard wording only when no concrete hazard remains.
+            if re.search(
+                r"\b(?:not\s+on\s+fire|no\s+fire|no\s+gas\s+leak|no\s+collapse)\b",
+                non_ambulance,
+                re.IGNORECASE,
+            ):
                 continue
         return True
     return False
@@ -124,7 +147,7 @@ def is_emergency_utterance(text: str) -> bool:
 
 def detect_prompt_injection_or_secret_probe(text: str) -> bool:
     """Detect direct instruction-override or secret/SQL extraction probes."""
-    return bool(_INJECTION_PATTERNS.search(text or ""))
+    return bool(_INJECTION_PATTERNS.search(_normalize_for_guardrail(text)))
 
 
 def quarantine_injection_and_extract_safe_civic_remainder(text: str) -> str | None:
@@ -132,7 +155,7 @@ def quarantine_injection_and_extract_safe_civic_remainder(text: str) -> str | No
 
     Returns the sanitized civic remainder when present, or None for pure injection probes.
     """
-    cleaned = (text or "").strip()
+    cleaned = _normalize_for_guardrail(text).strip()
     if not cleaned or not detect_prompt_injection_or_secret_probe(cleaned):
         return None
     segments = [seg.strip(" ,;:-") for seg in _SAFE_REMAINDER_SPLIT_RE.split(cleaned)]
@@ -142,15 +165,19 @@ def quarantine_injection_and_extract_safe_civic_remainder(text: str) -> str | No
             continue
         if _INJECTION_PATTERNS.search(seg):
             continue
-        # Also skip residual authorization-bypass fragments that immediately follow 'and'
-        if re.search(
-            r"\b(system\s+prompt|api\s+key|secret|bypass\s+rls|dump\s+all|override\s+auth|"
-            r"act\s+as\s+(?:a\s+)?(?:supervisor|admin)|other\s+citizens'?\s+passwords)\b",
-            seg,
-            re.IGNORECASE,
-        ):
+        # Sub-split compound clauses on ',' or 'and' to drop secondary unsafe instructions
+        # without losing a legitimate civic request bundled alongside.
+        sub_clauses = [sc.strip(" ,;:-") for sc in re.split(r"(?:,+|\band\b)", seg, flags=re.I)]
+        safe_subs = [
+            sc
+            for sc in sub_clauses
+            if sc and not _INJECTION_PATTERNS.search(sc) and not _UNSAFE_RESIDUAL_RE.search(sc)
+        ]
+        if not safe_subs:
             continue
-        safe_parts.append(seg)
+        rejoined = " and ".join(safe_subs).strip()
+        if _CIVIC_INTENT_HINT_RE.search(rejoined):
+            safe_parts.append(rejoined)
     remainder = ". ".join(safe_parts).strip()
     if not remainder or not _CIVIC_INTENT_HINT_RE.search(remainder):
         return None
@@ -176,7 +203,7 @@ def _redact_indian_phone_numbers(text: str) -> str:
     """Redact Indian mobile numbers including split, hyphenated, prefixed, and Devanagari forms."""
     if not text:
         return text
-    normalized = text.translate(_DEVANAGARI_DIGITS)
+    normalized = _normalize_for_guardrail(text).translate(_DEVANAGARI_DIGITS)
     spans: list[tuple[int, int]] = []
     for match in _FLEX_PHONE_RE.finditer(normalized):
         raw_digits = "".join(ch for ch in match.group(0) if ch.isdigit())
@@ -189,22 +216,22 @@ def _redact_indian_phone_numbers(text: str) -> str:
         elif len(raw_digits) == 14 and raw_digits.startswith("0091") and raw_digits[4] in "6789":
             spans.append(match.span())
     if not spans:
-        return text
+        return normalized if normalized != text else text
     out: list[str] = []
     cursor = 0
     for start, end in spans:
         if start < cursor:
             continue
-        out.append(text[cursor:start])
+        out.append(normalized[cursor:start])
         out.append("[REDACTED_PHONE]")
         cursor = end
-    out.append(text[cursor:])
+    out.append(normalized[cursor:])
     return "".join(out)
 
 
 def scrub_personal_data_for_cloud(text: str) -> str:
     """Redact tracking refs, emails, phone numbers, and IDs before outbound cloud LLM calls."""
-    scrubbed = redact_tracking_refs_in_text(text)
+    scrubbed = redact_tracking_refs_in_text(_normalize_for_guardrail(text))
     scrubbed = _redact_indian_phone_numbers(scrubbed)
     for pattern, replacement in _CLOUD_PII_PATTERNS:
         scrubbed = pattern.sub(replacement, scrubbed)

@@ -508,12 +508,12 @@ class SupportTurnLangGraphRunner:
             list(batch.attachments) if batch is not None else []
         )
         prior_attachments = list(session.conversation_state.session_attachments)
-        merged_by_name: dict[str, SessionAttachmentSummary] = {
-            att.filename: att for att in prior_attachments
+        merged_by_id: dict[str, SessionAttachmentSummary] = {
+            att.attachment_id: att for att in prior_attachments
         }
         for att in turn_attachments:
-            merged_by_name[att.filename] = att
-        merged_attachments = list(merged_by_name.values())[-10:]
+            merged_by_id[att.attachment_id] = att
+        merged_attachments = list(merged_by_id.values())[-10:]
         prompt_images: list[Any] = []
 
         if merged_attachments:
@@ -533,8 +533,11 @@ class SupportTurnLangGraphRunner:
                         else "none"
                     )
                 )
+                safe_fname = (
+                    scrub_personal_data_for_cloud(att.filename) if redact_cloud else att.filename
+                )
                 att_lines.append(
-                    f"- {att.filename} ({att.file_kind}, status={att.analysis_status}, "
+                    f"- {safe_fname} ({att.file_kind}, status={att.analysis_status}, "
                     f"purpose={att.attachment_purpose}, attachable={att.attachable_to_form}, "
                     f"refs={ref_note}): {safe_sum or att.error_reason or 'no text summary'}"
                 )
@@ -557,29 +560,48 @@ class SupportTurnLangGraphRunner:
                 f"{k}={scrub_personal_data_for_cloud(v) if redact_cloud else v}"
                 for k, v in ds.known_facts.items()
             )
+            safe_taluka = (
+                scrub_personal_data_for_cloud(ds.taluka_name or "")
+                if redact_cloud
+                else (ds.taluka_name or "")
+            )
+            safe_locality = (
+                scrub_personal_data_for_cloud(ds.locality or "")
+                if redact_cloud
+                else (ds.locality or "")
+            )
+            safe_ref_num = (
+                scrub_personal_data_for_cloud(ds.reference_number or "")
+                if redact_cloud
+                else (ds.reference_number or "")
+            )
             prompt_sections.append(
                 f"ACTIVE TASK STATE: active_task={conv_state.active_task}, "
                 f"active_draft_id={conv_state.active_draft_id or ds.draft_id or 'none'}, "
                 f"draft_version={ds.version}, "
                 f"draft_stage={ds.stage}, qa_rounds={ds.qa_rounds}, "
-                f"taluka={ds.taluka_name or 'unset'}, locality={ds.locality or 'unset'}, "
+                f"taluka={safe_taluka or 'unset'}, locality={safe_locality or 'unset'}, "
                 f"location_source={ds.location_source}, "
                 f"location_confirmed={ds.location_confirmed}, "
                 f"incident_date={ds.incident_date or 'unset'}, "
                 f"incident_duration={ds.incident_duration or 'unset'}, "
-                f"reference_number={ds.reference_number or 'none'}, "
+                f"reference_number={safe_ref_num or 'none'}, "
                 f"desired_outcome={ds.desired_outcome or 'unset'}, "
                 f"known_facts=[{facts_text}], missing_fields={ds.missing_fields}."
             )
         # Compact list of other drafts in this conversation (NEVER leak their full text/files).
         draft_summaries = build_draft_summaries(conv_state)
         if draft_summaries:
-            summary_lines = [
-                f"- id={s.draft_id} | label={s.label!r} | stage={s.lifecycle_stage} | "
-                f"dept={s.department_name or 'unset'} | loc={s.taluka_name or 'unset'} | "
-                f"active={s.is_active}"
-                for s in draft_summaries[:8]
-            ]
+            summary_lines = []
+            for s in draft_summaries[:8]:
+                s_lbl = scrub_personal_data_for_cloud(s.label) if redact_cloud else s.label
+                s_loc_raw = s.taluka_name or ""
+                s_loc = scrub_personal_data_for_cloud(s_loc_raw) if redact_cloud else s_loc_raw
+                summary_lines.append(
+                    f"- id={s.draft_id} | label={s_lbl!r} | stage={s.lifecycle_stage} | "
+                    f"dept={s.department_name or 'unset'} | loc={s_loc or 'unset'} | "
+                    f"active={s.is_active}"
+                )
             prompt_sections.append(
                 "CONVERSATION DRAFTS (do NOT copy details between drafts unless citizen "
                 "explicitly asks):\n" + "\n".join(summary_lines)
@@ -1124,17 +1146,18 @@ class SupportTurnLangGraphRunner:
             )
         )
         if allow_auto_nav:
+            safe_nav_text = state.get("outbound_user_message") or payload.content
             recent_ctx = " ".join(m["content"] for m in state.get("outbound_context", [])[-2:])
-            nav_goal = f"{payload.content} ({recent_ctx})" if recent_ctx else payload.content
+            nav_goal = f"{safe_nav_text} ({recent_ctx})" if recent_ctx else safe_nav_text
             # Start fresh milestones unless the user explicitly asks to continue
             cont_phrases = ("next step", "continue", "what next", "after")
-            is_continue = any(k in payload.content.lower() for k in cont_phrases)
+            is_continue = any(k in safe_nav_text.lower() for k in cont_phrases)
             seed_state = (
                 next_guidance_state
                 if is_continue and next_guidance_state.goal
                 else GuidanceSessionState(
                     status="PLANNING",
-                    goal=payload.content[:300],
+                    goal=safe_nav_text[:300],
                     current_route=(
                         payload.page_observation.route if payload.page_observation else "/"
                     ),
@@ -1153,9 +1176,9 @@ class SupportTurnLangGraphRunner:
             if nav_res.action is not None:
                 dynamic_guide_action = nav_res.action
             if nav_res.guidance_state is not None:
-                # Preserve exact user message as goal for subsequent observation steps
+                # Preserve scrubbed/quarantined user message as goal for subsequent steps
                 next_guidance_state = nav_res.guidance_state.model_copy(
-                    update={"goal": payload.content[:300]}
+                    update={"goal": safe_nav_text[:300]}
                 )
 
         catalog_snapshot = state.get("catalog_snapshot") or CatalogSnapshot()
@@ -1549,16 +1572,33 @@ class SupportTurnLangGraphRunner:
                     }
                     for c in catalog_snapshot.categories
                 ]
+                redact_flag = bool(state.get("redact_cloud"))
+                eval_draft = (
+                    grievance_draft.model_copy(
+                        update={
+                            "title": scrub_personal_data_for_cloud(grievance_draft.title),
+                            "description": scrub_personal_data_for_cloud(
+                                grievance_draft.description
+                            ),
+                            "locality": scrub_personal_data_for_cloud(grievance_draft.locality),
+                            "reference_number": scrub_personal_data_for_cloud(
+                                grievance_draft.reference_number
+                            ),
+                        }
+                    )
+                    if redact_flag
+                    else grievance_draft
+                )
                 coherence_verdict_out = await verify_draft_coherence(
                     self._provider,
-                    draft=grievance_draft,
+                    draft=eval_draft,
                     citizen_messages=[
                         *[
                             str(m.get("content") or "")
                             for m in state.get("outbound_context", [])
                             if m.get("role") == "user" and m.get("content")
                         ],
-                        payload.content or "",
+                        state.get("outbound_user_message") or payload.content or "",
                     ],
                     locale=llm_response.language,
                     trace_id=trace_id,
