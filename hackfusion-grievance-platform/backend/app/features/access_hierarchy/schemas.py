@@ -47,6 +47,7 @@ class AccessCheckResponse(BaseModel):
     permission_code: str
     is_allowed: bool
     effective_role: UserTier
+    is_platform_admin: bool = False
     reason: str
 
 

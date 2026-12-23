@@ -214,22 +214,35 @@ def evaluate_access(
     permission_code: str,
     settings: Settings,
 ) -> AccessCheckResponse:
-    """Check if the calling user holds the requested permission token."""
+    """Check if the calling user holds the requested departmental permission token.
+
+    Platform administrator access is intentionally kept separate from departmental
+    case-handling assignments (AQA-12): a platform admin with no active staff
+    assignment remains `citizen` tier for case-handling permissions while
+    `is_platform_admin=True` surfaces governance scope accurately.
+    """
     with open_rls_transaction(user_id, settings=settings) as conn:
         tier = resolve_actor_tier(conn, user_id)
+        is_plat_admin = is_active_platform_admin(conn, user_id)
 
     allowed_codes = {p.permission_code for p in get_all_permissions_for_tier(tier)}
     is_allowed = permission_code in allowed_codes
-    reason = (
-        f"Permission granted via '{tier}' tier."
-        if is_allowed
-        else f"Permission '{permission_code}' is not granted to '{tier}' tier."
-    )
+    if is_allowed:
+        reason = f"Permission granted via active staff assignment ('{tier}' tier)."
+    elif is_plat_admin:
+        reason = (
+            f"Platform administrator scope is active for governance and configuration, "
+            f"but '{permission_code}' requires an active departmental staff assignment "
+            f"(case-handling tier: '{tier}')."
+        )
+    else:
+        reason = f"Permission '{permission_code}' is not granted to '{tier}' tier."
 
     return AccessCheckResponse(
         permission_code=permission_code,
         is_allowed=is_allowed,
         effective_role=tier,
+        is_platform_admin=is_plat_admin,
         reason=reason,
     )
 

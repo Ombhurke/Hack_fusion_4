@@ -5,15 +5,21 @@ import type { AccessCheckResponse, RolePermissionMatrixResponse, UserTier } from
 
 interface AccessHierarchyMatrixProps {
   matrix: RolePermissionMatrixResponse | null
+  loading?: boolean
+  unavailable?: boolean
+  isPlatformAdminSession?: boolean
   onClose?: () => void
 }
 
 export const AccessHierarchyMatrix: React.FC<AccessHierarchyMatrixProps> = ({
   matrix,
+  loading = false,
+  unavailable = false,
+  isPlatformAdminSession = false,
   onClose,
 }) => {
   const { t } = useLocale()
-  const [activeTier, setActiveTier] = useState<UserTier>('officer')
+  const [activeTier, setActiveTier] = useState<UserTier | null>(null)
   const [testPerm, setTestPerm] = useState('grievance:view_dept')
   const [checkResult, setCheckResult] = useState<AccessCheckResponse | null>(null)
   const [checkError, setCheckError] = useState<string | null>(null)
@@ -38,12 +44,18 @@ export const AccessHierarchyMatrix: React.FC<AccessHierarchyMatrixProps> = ({
   if (!matrix) {
     return (
       <div className="rounded-[var(--ls-radius-panel)] border border-[var(--ls-divider)] bg-[var(--ls-surface)] p-4 text-sm text-[var(--ls-muted)]">
-        {t('access.noMatrix')}
+        {loading
+          ? 'Loading permission hierarchy…'
+          : unavailable
+            ? 'Permission hierarchy is currently unavailable.'
+            : t('access.noMatrix')}
       </div>
     )
   }
 
-  const selectedTier = matrix.tiers.find((tier) => tier.role === activeTier) || matrix.tiers[0]
+  const selectedTier = activeTier
+    ? (matrix.tiers.find((tier) => tier.role === activeTier) ?? null)
+    : null
 
   return (
     <div
@@ -55,30 +67,38 @@ export const AccessHierarchyMatrix: React.FC<AccessHierarchyMatrixProps> = ({
           <h2 className="text-base font-semibold text-[var(--ls-ink)]">
             {t('access.matrixTitle')}
           </h2>
-          <p className="text-xs text-[var(--ls-muted)]">{t('access.matrixSubtitle')}</p>
+          <p className="text-xs text-[var(--ls-muted)]">
+            {t('access.matrixSubtitle')} Read-only reference hierarchy — does not reflect or edit your active staff role.
+          </p>
         </div>
-        {onClose && (
-          <Button variant="ghost" size="sm" onClick={onClose}>
-            {t('common.close')}
-          </Button>
-        )}
+        <div className="flex items-center gap-2">
+          {isPlatformAdminSession && (
+            <StatusBadge label="Platform Scope: Active Admin" tone="info" />
+          )}
+          {onClose && (
+            <Button variant="ghost" size="sm" onClick={onClose}>
+              {t('common.close')}
+            </Button>
+          )}
+        </div>
       </div>
 
-      {/* Tier selector cards (reference hierarchy policy — non-editable) */}
+      {/* Tier selector cards (read-only reference hierarchy — not caller role) */}
       <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
         {matrix.tiers.map((tier) => (
           <button
             key={tier.role}
             type="button"
-            onClick={() => setActiveTier(tier.role)}
+            aria-pressed={activeTier === tier.role}
+            onClick={() => setActiveTier((prev) => (prev === tier.role ? null : tier.role))}
             className={`rounded-[var(--ls-radius-panel)] border p-3 text-left text-xs transition-colors ${
               activeTier === tier.role
                 ? 'border-[var(--ls-brand-800)] bg-[var(--ls-brand-50)] text-[var(--ls-brand-800)] font-semibold'
                 : 'border-[var(--ls-divider)] bg-[var(--ls-surface-subtle)] text-[var(--ls-ink-secondary)] hover:bg-[var(--ls-hover)]'
             }`}
           >
-            <div className="font-mono text-[10px] uppercase tracking-wider text-[var(--ls-muted)]">
-              Tier {tier.tier_level}
+            <div className="font-mono text-[10px] text-[var(--ls-muted)]">
+              Reference tier {tier.tier_level}
             </div>
             <div className="mt-0.5 capitalize text-[var(--ls-ink)]">{tier.display_title}</div>
             <div className="mt-0.5 text-[11px] font-normal text-[var(--ls-muted)]">
@@ -88,28 +108,34 @@ export const AccessHierarchyMatrix: React.FC<AccessHierarchyMatrixProps> = ({
         ))}
       </div>
 
-      {/* Selected Tier Permissions */}
-      <div className="space-y-2">
-        <h3 className="text-xs font-semibold text-[var(--ls-ink)]">
-          {t('access.grantedPermissionsTitle')} ({selectedTier.display_title})
-        </h3>
-        <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
-          {selectedTier.permissions.map((p) => (
-            <div
-              key={p.permission_code}
-              className="space-y-1 rounded-[var(--ls-radius-control)] border border-[var(--ls-divider)] bg-[var(--ls-surface-subtle)] p-2.5"
-            >
-              <div className="flex items-center justify-between gap-2">
-                <code className="font-mono text-[11px] font-semibold text-[var(--ls-ink)]">
-                  {p.permission_code}
-                </code>
-                <StatusBadge label={p.category} tone="neutral" />
+      {/* Selected Reference Tier Permissions */}
+      {selectedTier ? (
+        <div className="space-y-2">
+          <h3 className="text-xs font-semibold text-[var(--ls-ink)]">
+            {t('access.grantedPermissionsTitle')} ({selectedTier.display_title} · reference only)
+          </h3>
+          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
+            {selectedTier.permissions.map((p) => (
+              <div
+                key={p.permission_code}
+                className="space-y-1 rounded-[var(--ls-radius-control)] border border-[var(--ls-divider)] bg-[var(--ls-surface-subtle)] p-2.5"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <code className="font-mono text-[11px] font-semibold text-[var(--ls-ink)]">
+                    {p.permission_code}
+                  </code>
+                  <StatusBadge label={p.category} tone="neutral" />
+                </div>
+                <p className="text-[11px] text-[var(--ls-muted)]">{p.description}</p>
               </div>
-              <p className="text-[11px] text-[var(--ls-muted)]">{p.description}</p>
-            </div>
-          ))}
+            ))}
+          </div>
         </div>
-      </div>
+      ) : (
+        <p className="rounded-[var(--ls-radius-control)] border border-[var(--ls-divider)] bg-[var(--ls-surface-subtle)] px-3 py-2 text-xs text-[var(--ls-muted)]">
+          Select a reference tier above to inspect its documented permissions. Selection is for reference only and does not represent your assigned session role.
+        </p>
+      )}
 
       {/* Live Access Evaluator (Caller Effective Access Check) */}
       <div className="space-y-2.5 border-t border-[var(--ls-divider)] pt-4">
@@ -154,7 +180,15 @@ export const AccessHierarchyMatrix: React.FC<AccessHierarchyMatrixProps> = ({
             <span>
               {checkResult.is_allowed ? 'ALLOWED' : 'DENIED'} — {checkResult.reason}
             </span>
-            <StatusBadge label={checkResult.effective_role} tone="neutral" />
+            <div className="flex flex-wrap items-center gap-1.5">
+              {checkResult.is_platform_admin && (
+                <StatusBadge label="Platform Admin" tone="info" />
+              )}
+              <StatusBadge
+                label={`Case tier: ${checkResult.effective_role}`}
+                tone="neutral"
+              />
+            </div>
           </div>
         )}
       </div>

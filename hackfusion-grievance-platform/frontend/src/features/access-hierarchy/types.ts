@@ -27,6 +27,7 @@ export interface AccessCheckResponse {
   permission_code: string
   is_allowed: boolean
   effective_role: UserTier
+  is_platform_admin?: boolean
   reason: string
 }
 

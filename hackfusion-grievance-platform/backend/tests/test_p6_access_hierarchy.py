@@ -58,6 +58,9 @@ def test_p6_citizen_allowed_own_denied_admin() -> None:
         def fetchall(self) -> list[tuple[object, ...]]:
             return []  # No staff assignment -> citizen
 
+        def fetchone(self) -> tuple[object, ...]:
+            return (False,)  # Not a platform admin
+
     class _FakeConn:
         def cursor(self) -> _FakeCursor:
             return _FakeCursor()
@@ -99,6 +102,9 @@ def test_p6_officer_allowed_dept_view() -> None:
 
         def fetchall(self) -> list[tuple[object, ...]]:
             return [("officer",)]
+
+        def fetchone(self) -> tuple[object, ...]:
+            return (False,)  # Not a platform admin
 
     class _FakeConn:
         def cursor(self) -> _FakeCursor:

@@ -165,32 +165,55 @@ export const AdminOperationsPage: React.FC<AdminOperationsPageProps> = ({
 
         {activeView === 'overview' && (
           <div className="space-y-5">
-            {opsError && <InlineNotice tone="danger" description={opsError} />}
+            {opsError && (
+              <InlineNotice
+                tone="danger"
+                description={
+                  opsData
+                    ? `Runtime telemetry refresh failed (showing stale snapshot): ${opsError}`
+                    : `Runtime telemetry unavailable: ${opsError}`
+                }
+              />
+            )}
+            {outboxError && (
+              <InlineNotice
+                tone="danger"
+                description={
+                  outbox
+                    ? `Notification outbox refresh failed (showing stale snapshot): ${outboxError}`
+                    : `Notification outbox unavailable: ${outboxError}`
+                }
+              />
+            )}
 
-            {/* Hairline metric bar matching Visual Reference 01_operations.png */}
+            {/* Hairline metric bar — never fabricates 0 when loading or unavailable (AQA-11) */}
             <div className="grid grid-cols-2 divide-x divide-y divide-[var(--ls-divider)] rounded-[var(--ls-radius-panel)] border border-[var(--ls-divider)] bg-[var(--ls-surface)] sm:grid-cols-4 sm:divide-y-0">
               <div className="px-4 py-3">
                 <div className="text-xs font-medium text-[var(--ls-muted)]">Active / Blocked Runs</div>
                 <div className="mt-1 text-xl font-semibold ls-tabular text-[var(--ls-ink)]">
-                  {opsLoading && !opsData ? '…' : activeOrBlockedRuns.length}
+                  {opsData ? activeOrBlockedRuns.length : opsError ? 'Unavailable' : '…'}
                 </div>
               </div>
               <div className="px-4 py-3">
                 <div className="text-xs font-medium text-[var(--ls-muted)]">Waiting for Approval</div>
                 <div className="mt-1 text-xl font-semibold ls-tabular text-[var(--ls-ink)]">
-                  {opsLoading && !opsData ? '…' : (opsData?.pending_approvals_count ?? 0)}
+                  {opsData ? opsData.pending_approvals_count : opsError ? 'Unavailable' : '…'}
                 </div>
               </div>
               <div className="px-4 py-3">
                 <div className="text-xs font-medium text-[var(--ls-muted)]">Failed Jobs</div>
                 <div className="mt-1 text-xl font-semibold ls-tabular text-[var(--ls-ink)]">
-                  {opsLoading && !opsData ? '…' : (opsData?.queue_health?.failed_jobs ?? 0)}
+                  {opsData ? opsData.queue_health.failed_jobs : opsError ? 'Unavailable' : '…'}
                 </div>
               </div>
               <div className="px-4 py-3">
                 <div className="text-xs font-medium text-[var(--ls-muted)]">Dead-Letter Jobs</div>
                 <div className="mt-1 text-xl font-semibold ls-tabular text-[var(--ls-ink)]">
-                  {opsLoading && !opsData ? '…' : (opsData?.queue_health?.dead_letter_jobs ?? 0)}
+                  {opsData
+                    ? opsData.queue_health.dead_letter_jobs
+                    : opsError
+                      ? 'Unavailable'
+                      : '…'}
                 </div>
               </div>
             </div>
@@ -212,9 +235,27 @@ export const AdminOperationsPage: React.FC<AdminOperationsPageProps> = ({
                   </Button>
                 </div>
 
-                {failedOrDlqJobs.length === 0 &&
-                activeOrBlockedRuns.length === 0 &&
-                failedOutboxItems.length === 0 ? (
+                {(opsLoading && !opsData) || (outboxLoading && !outbox) ? (
+                  <p className="py-4 text-xs text-[var(--ls-muted)]">
+                    Loading execution telemetry and notification outbox status…
+                  </p>
+                ) : (!opsData && opsError) || (!outbox && outboxError) ? (
+                  <p className="py-4 text-xs text-[var(--ls-state-danger-fg,theme(colors.red.700))]">
+                    Intervention status is incomplete because{' '}
+                    {!opsData && opsError && !outbox && outboxError
+                      ? 'both execution telemetry and notification outbox'
+                      : !opsData && opsError
+                        ? 'execution telemetry'
+                        : 'notification outbox'}{' '}
+                    could not be loaded. Do not assume zero failures.
+                  </p>
+                ) : !opsData || !outbox ? (
+                  <p className="py-4 text-xs text-[var(--ls-muted)]">
+                    Waiting for operational telemetry and outbox data…
+                  </p>
+                ) : failedOrDlqJobs.length === 0 &&
+                  activeOrBlockedRuns.length === 0 &&
+                  failedOutboxItems.length === 0 ? (
                   <p className="py-4 text-xs text-[var(--ls-muted)]">
                     No failed jobs, blocked AI runs, or failed notifications currently need operator attention.
                   </p>
@@ -291,9 +332,17 @@ export const AdminOperationsPage: React.FC<AdminOperationsPageProps> = ({
                           ? configuredProviders.length > 0
                             ? `${configuredProviders.length} configured`
                             : 'Unconfigured'
-                          : 'Unavailable'
+                          : opsError
+                            ? 'Unavailable'
+                            : 'Loading…'
                       }
-                      tone={configuredProviders.length > 0 ? 'success' : 'warning'}
+                      tone={
+                        opsData
+                          ? configuredProviders.length > 0
+                            ? 'success'
+                            : 'warning'
+                          : 'neutral'
+                      }
                     />
                   </div>
                   <div className="flex items-center justify-between py-2.5">

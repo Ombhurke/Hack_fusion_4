@@ -28,53 +28,96 @@ from app.features.department_ai.schemas import (
 
 
 def _compute_provider_health(settings: Settings) -> list[ProviderHealthView]:
-    providers: list[ProviderHealthView] = []
-    gemini_key = bool(
-        (settings.gemini_api_key or "").strip() or (settings.llm_api_key or "").strip()
+    from app.features.department_ai.embedding_client import HttpxEmbeddingTransport
+    from app.features.department_ai.model_client import (
+        _resolve_provider_api_key,
+        resolve_runtime_provider_and_model,
     )
-    from app.features.department_ai.model_client import resolve_runtime_provider_and_model
 
-    _, resolved_model = resolve_runtime_provider_and_model(settings)
+    providers: list[ProviderHealthView] = []
+    resolved_provider, resolved_model = resolve_runtime_provider_and_model(settings)
+
+    gemini_key = bool(_resolve_provider_api_key(settings, "google_gemini"))
     providers.append(
         ProviderHealthView(
             provider_id="google_gemini",
             configured=gemini_key,
-            model_name=resolved_model,
+            model_name=resolved_model if resolved_provider == "google_gemini" else None,
             status="configured" if gemini_key else "unconfigured",
             detail=(
                 "Gemini API credentials present."
                 if gemini_key
-                else "Gemini / LLM provider credentials not configured."
+                else "Gemini API credentials not configured."
             ),
         )
     )
-    openai_key = bool((settings.openai_api_key or "").strip())
+
+    openai_key = bool(_resolve_provider_api_key(settings, "openai_compatible"))
     providers.append(
         ProviderHealthView(
             provider_id="openai_compatible",
             configured=openai_key,
-            model_name=settings.llm_model if openai_key else None,
+            model_name=(
+                resolved_model
+                if resolved_provider == "openai_compatible"
+                else (settings.llm_model if openai_key else None)
+            ),
             status="configured" if openai_key else "unconfigured",
-            detail="OpenAI credentials configured."
-            if openai_key
-            else "No OPENAI_API_KEY configured.",
+            detail=(
+                "OpenAI-compatible credentials configured."
+                if openai_key
+                else "No OpenAI-compatible API key configured."
+            ),
         )
     )
-    emb_key = bool(
-        (settings.embedding_api_key or "").strip()
-        or (settings.gemini_api_key or "").strip()
-        or openai_key
+
+    anthropic_key = bool(_resolve_provider_api_key(settings, "anthropic"))
+    providers.append(
+        ProviderHealthView(
+            provider_id="anthropic",
+            configured=anthropic_key,
+            model_name=resolved_model if resolved_provider == "anthropic" else None,
+            status="configured" if anthropic_key else "unconfigured",
+            detail=(
+                "Anthropic API credentials present."
+                if anthropic_key
+                else "No ANTHROPIC_API_KEY configured."
+            ),
+        )
     )
+
+    vllm_base = bool((settings.local_vllm_base_url or "").strip())
+    vllm_configured = resolved_provider == "local_vllm" and vllm_base
+    providers.append(
+        ProviderHealthView(
+            provider_id="local_vllm",
+            configured=vllm_configured,
+            model_name=resolved_model if vllm_configured else None,
+            status="configured" if vllm_configured else "unconfigured",
+            detail=(
+                "Local vLLM endpoint configured."
+                if vllm_configured
+                else "Local vLLM endpoint not configured."
+            ),
+        )
+    )
+
+    emb_transport = HttpxEmbeddingTransport(settings)
+    emb_configured = emb_transport.is_configured()
     providers.append(
         ProviderHealthView(
             provider_id="embedding_provider",
-            configured=emb_key,
-            model_name=settings.embedding_model or "gemini-embedding-001",
-            status="configured" if emb_key else "unconfigured",
+            configured=emb_configured,
+            model_name=emb_transport.model_name or None,
+            status="configured" if emb_configured else "unconfigured",
             detail=(
-                f"Embedding model {settings.embedding_model} ({settings.embedding_version})."
-                if emb_key
-                else "No live embedding API key configured; RAG ingestion stays unindexed."
+                f"Embedding provider {emb_transport.provider_name} "
+                f"({emb_transport.model_name}) configured."
+                if emb_configured
+                else (
+                    f"No live embedding API key configured for {emb_transport.provider_name} "
+                    f"({emb_transport.model_name}); RAG ingestion stays unindexed."
+                )
             ),
         )
     )
