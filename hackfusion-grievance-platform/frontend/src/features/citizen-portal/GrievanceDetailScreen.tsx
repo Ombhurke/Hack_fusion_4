@@ -284,8 +284,10 @@ export const GrievanceDetailScreen: React.FC<GrievanceDetailScreenProps> = ({
               <summary className="cursor-pointer font-semibold text-[var(--ls-ink)]">
                 {t('resolutionFeedback.attemptLabel', {
                   number: priorVisibleAttempts[0].attempt_number,
-                })}{' '}
-                (+{priorVisibleAttempts.length - 1})
+                })}
+                {priorVisibleAttempts.length > 1
+                  ? ` (+${priorVisibleAttempts.length - 1})`
+                  : ''}
               </summary>
               <div className="mt-2 space-y-2.5">
                 {priorVisibleAttempts.map((att) => (

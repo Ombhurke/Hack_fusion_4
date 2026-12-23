@@ -226,7 +226,7 @@ def _fetch_citizen_grievance(
                 g.title, g.public_summary, g.category_id, g.jurisdiction_id,
                 g.broad_taluka, g.broad_locality, g.created_at
             FROM app.grievances g
-            WHERE g.tracking_ref = %s AND g.citizen_user_id = %s
+            WHERE UPPER(g.tracking_ref) = UPPER(%s) AND g.citizen_user_id = %s
             LIMIT 1;
             """,
             (clean_ref, citizen_id),
@@ -302,13 +302,17 @@ def create_correction_request(
 
         if "jurisdiction_id" in payload.requested_changes:
             jur_row = conn.execute(
-                "SELECT id FROM app.jurisdictions WHERE id = %s LIMIT 1;",
+                """
+                SELECT id FROM app.jurisdictions
+                WHERE id = %s AND jurisdiction_level = 'TALUKA'
+                LIMIT 1;
+                """,
                 (uuid.UUID(str(payload.requested_changes["jurisdiction_id"])),),
             ).fetchone()
             if jur_row is None:
                 raise HTTPException(
                     status_code=status.HTTP_400_BAD_REQUEST,
-                    detail="Unknown jurisdiction_id.",
+                    detail="Unknown or non-TALUKA jurisdiction_id.",
                 )
 
         effective_changes: dict[str, str | None] = {}
@@ -694,13 +698,62 @@ def review_correction_request(
             correlation_id=str(request_id),
         )
 
-        # Apply allowlisted fields atomically to app.grievances
+        # Apply allowlisted fields atomically to app.grievances, syncing derived policy columns
         set_parts: list[str] = ["version = version + 1", "updated_at = %s"]
         update_params: list[object] = [now_utc]
         for col in changed_fields:
             set_parts.append(f"{col} = %s")
             val = req_raw[col]
             update_params.append(uuid.UUID(str(val)) if col == "jurisdiction_id" else val)
+
+        if "category_id" in changed_fields:
+            cat_policy = conn.execute(
+                """
+                SELECT
+                    d.id,
+                    cm.is_sensitive,
+                    cm.identity_hiding_default,
+                    cm.auto_resolution_allowed
+                FROM app.category_master cm
+                JOIN app.departments d ON d.source_department_id = cm.primary_department_id
+                WHERE cm.category_id = %s
+                LIMIT 1;
+                """,
+                (req_raw["category_id"],),
+            ).fetchone()
+            if cat_policy is None:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="Updated category_id has no authoritative department mapping.",
+                )
+            set_parts.extend(
+                [
+                    "department_id = %s",
+                    "is_sensitive = %s",
+                    "identity_hiding = %s",
+                    "auto_resolution_allowed = %s",
+                ]
+            )
+            update_params.extend(
+                [cat_policy[0], bool(cat_policy[1]), bool(cat_policy[2]), bool(cat_policy[3])]
+            )
+
+        if "jurisdiction_id" in changed_fields:
+            jur_info = conn.execute(
+                """
+                SELECT name FROM app.jurisdictions
+                WHERE id = %s AND jurisdiction_level = 'TALUKA'
+                LIMIT 1;
+                """,
+                (uuid.UUID(str(req_raw["jurisdiction_id"])),),
+            ).fetchone()
+            if jur_info is None:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="Updated jurisdiction_id must be a valid TALUKA jurisdiction.",
+                )
+            set_parts.append("broad_taluka = %s")
+            update_params.append(str(jur_info[0]))
 
         update_params.extend([g_id, req_version])
         updated_g = conn.execute(

@@ -887,7 +887,7 @@ const CitizenPortalContent: React.FC<PortalBridgeCallbacks> = ({
               setDetail(created)
               setSelectedRef(created.tracking_ref)
               setJustSubmittedRef(created.tracking_ref)
-              navigateTo('grievance_detail')
+              navigateTo('grievance_detail', created.tracking_ref)
             }}
             onCancel={() => {
               setAutoResumeDraft(false)

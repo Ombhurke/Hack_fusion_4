@@ -119,6 +119,8 @@ export const NewGrievanceScreen: React.FC<NewGrievanceScreenProps> = ({
   } | null>(null)
   const [isRetryingAttachments, setIsRetryingAttachments] = useState(false)
   const submitIdempotencyKeyRef = useRef<string | null>(null)
+  const submitPayloadSigRef = useRef<string | null>(null)
+  const submittingRef = useRef(false)
   const [errorMessage, setErrorMessage] = useState<string | null>(null)
   const [invalidField, setInvalidField] = useState<ValidationField>(null)
   const [stagedEvidence, setStagedEvidence] = useState<StagedEvidenceItem[]>([])
@@ -876,7 +878,7 @@ export const NewGrievanceScreen: React.FC<NewGrievanceScreenProps> = ({
 
   const handleSubmit = async (event: React.FormEvent) => {
     event.preventDefault()
-    if (isSubmitting) return
+    if (isSubmitting || submittingRef.current) return
     setErrorMessage(null)
     setInvalidField(null)
 
@@ -910,31 +912,33 @@ export const NewGrievanceScreen: React.FC<NewGrievanceScreenProps> = ({
     const cleanRefNumber = referenceNumber.trim()
     const cleanDesiredOutcome = desiredOutcome.trim()
 
-    setIsSubmitting(true)
-    if (!submitIdempotencyKeyRef.current) {
+    const payloadBody = {
+      title: cleanTitle,
+      category_id: selectedEntry.category_id,
+      subcategory: selectedEntry.subcategory,
+      description: cleanDesc,
+      jurisdiction_id: jurisdictionId,
+      locality: cleanLocality,
+      ...(locationPayload ? { location: locationPayload } : {}),
+      ...(incidentDate ? { incident_date: incidentDate } : {}),
+      ...(incidentDuration ? { incident_duration: incidentDuration } : {}),
+      ...(cleanRefNumber ? { reference_number: cleanRefNumber } : {}),
+      ...(cleanDesiredOutcome ? { desired_outcome: cleanDesiredOutcome } : {}),
+    }
+    const payloadSig = JSON.stringify(payloadBody)
+    if (!submitIdempotencyKeyRef.current || submitPayloadSigRef.current !== payloadSig) {
       submitIdempotencyKeyRef.current =
         typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
           ? crypto.randomUUID()
           : `griev-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`
+      submitPayloadSigRef.current = payloadSig
     }
+    submittingRef.current = true
+    setIsSubmitting(true)
     try {
-      const created = await createGrievance(
-        {
-          title: cleanTitle,
-          category_id: selectedEntry.category_id,
-          subcategory: selectedEntry.subcategory,
-          description: cleanDesc,
-          jurisdiction_id: jurisdictionId,
-          locality: cleanLocality,
-          ...(locationPayload ? { location: locationPayload } : {}),
-          ...(incidentDate ? { incident_date: incidentDate } : {}),
-          ...(incidentDuration ? { incident_duration: incidentDuration } : {}),
-          ...(cleanRefNumber ? { reference_number: cleanRefNumber } : {}),
-          ...(cleanDesiredOutcome ? { desired_outcome: cleanDesiredOutcome } : {}),
-        },
-        submitIdempotencyKeyRef.current,
-      )
+      const created = await createGrievance(payloadBody, submitIdempotencyKeyRef.current)
       submitIdempotencyKeyRef.current = null
+      submitPayloadSigRef.current = null
       submittedRef.current = true
       await clearDraft()
 
@@ -997,6 +1001,7 @@ export const NewGrievanceScreen: React.FC<NewGrievanceScreenProps> = ({
           : t('newGrievance.submitError'),
       )
     } finally {
+      submittingRef.current = false
       setIsSubmitting(false)
     }
   }

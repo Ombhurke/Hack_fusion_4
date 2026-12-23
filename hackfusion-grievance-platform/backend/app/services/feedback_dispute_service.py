@@ -111,7 +111,7 @@ def _resolve_owned_grievance(
             """
             SELECT g.id, g.tracking_ref, g.status
             FROM app.grievances g
-            WHERE g.tracking_ref = %s AND g.citizen_user_id = %s;
+            WHERE UPPER(g.tracking_ref) = UPPER(%s) AND g.citizen_user_id = %s;
             """,
             (lookup, citizen_user_id),
         ).fetchone()
@@ -496,22 +496,23 @@ def submit_resolution_dispute(
                             (grievance_id,),
                         )
                         owner_row = cur.fetchone()
+                        if owner_row and owner_row[0] is not None:
+                            emit_operational_notification_in_tx(
+                                conn,
+                                recipient_user_id=owner_row[0],
+                                grievance_id=grievance_id,
+                                notification_type="DISPUTE_SUBMITTED",
+                                template_key="ops.dispute.submitted",
+                                safe_message=(
+                                    f"Citizen dispute submitted for review on {tracking_ref}."
+                                ),
+                                idempotency_key=f"disp-sub:{dispute_item.id}",
+                            )
                         cur.execute("RELEASE SAVEPOINT d3_disp_notif_lookup")
-                    if owner_row and owner_row[0] is not None:
-                        emit_operational_notification_in_tx(
-                            conn,
-                            recipient_user_id=owner_row[0],
-                            grievance_id=grievance_id,
-                            notification_type="DISPUTE_SUBMITTED",
-                            template_key="ops.dispute.submitted",
-                            safe_message=(
-                                f"Citizen dispute submitted for review on {tracking_ref}."
-                            ),
-                            idempotency_key=f"disp-sub:{dispute_item.id}",
-                        )
                 except Exception:
                     with conn.cursor() as cur:
                         cur.execute("ROLLBACK TO SAVEPOINT d3_disp_notif_lookup")
+                        cur.execute("RELEASE SAVEPOINT d3_disp_notif_lookup")
         else:
             hook_result = port.request_reopen_from_dispute(
                 conn,

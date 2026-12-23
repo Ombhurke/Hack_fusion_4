@@ -21,7 +21,6 @@ function baseDetail(overrides: Partial<GrievanceDetail> = {}): GrievanceDetail {
     locality: 'Shivaji Nagar',
     canonical_status: 'SUBMITTED',
     status_label: 'Submitted',
-    status_group: 'under_review',
     priority: 'MEDIUM',
     is_sensitive: false,
     identity_hiding: false,
@@ -83,8 +82,24 @@ describe('QA Sprint Batch 1 — QA-05, QA-12, QA-13', () => {
     vi.spyOn(loksunoApi, 'fetchCitizenResolutionEvidence').mockResolvedValue({
       grievance_id: 'grv-qa-13',
       tracking_ref: 'LS-2026-QA13',
+      canonical_status: 'RESOLVED',
+      capabilities: {
+        max_resolution_files_per_attempt: 5,
+        max_dispute_files_per_dispute: 5,
+        max_image_file_size_mb: 10,
+        max_image_dimension_px: 4096,
+        allowed_resolution_mime_types: ['image/jpeg', 'image/png'],
+        allowed_dispute_mime_types: ['image/jpeg', 'image/png'],
+        video: {
+          enabled: false,
+          max_file_size_mb: 25,
+          max_duration_seconds: 60,
+          allowed_mime_types: [],
+        },
+      },
       attempts: [],
       staged_dispute_evidence: [],
+      finalized_dispute_evidence: [],
     })
     const verifySpy = vi.spyOn(aiCase, 'verifyResolutionWithAi').mockResolvedValue({
       grievance_id: 'grv-qa-13',
@@ -103,17 +118,17 @@ describe('QA Sprint Batch 1 — QA-05, QA-12, QA-13', () => {
       tracking_ref: 'LS-2026-QA13',
       canonical_status: 'RESOLVED',
       status_label: 'Resolved',
-      status_group: 'resolved',
       attachments: [
         {
           id: 'cit-supp-1',
           grievance_id: 'grv-qa-13',
           original_filename: 'citizen_still_broken.jpg',
-          mime_type: 'image/jpeg',
+          verified_mime_type: 'image/jpeg',
           file_size_bytes: 9500,
           sha256: 'abc',
           scan_status: 'CLEAN',
-          visibility: 'SHARED',
+          visibility: 'CASE_RESTRICTED',
+          exif_stripped: true,
           created_at: '2026-12-24T10:00:00Z',
         },
       ],

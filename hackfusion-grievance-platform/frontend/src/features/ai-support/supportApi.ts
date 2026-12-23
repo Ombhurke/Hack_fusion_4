@@ -45,23 +45,25 @@ async function fetchWithLatencyTolerance(
   input: string,
   init: RequestInit,
   timeoutMs = 45000,
+  allowRetry = true,
 ): Promise<Response> {
   const transientStatuses = new Set([502, 503, 504])
+  const maxAttempts = allowRetry ? 2 : 1
   let lastError: unknown = null
 
-  for (let attempt = 0; attempt < 2; attempt++) {
+  for (let attempt = 0; attempt < maxAttempts; attempt++) {
     const controller = typeof AbortController !== 'undefined' ? new AbortController() : null
     const timer = controller ? window.setTimeout(() => controller.abort(), timeoutMs) : null
     try {
       const res = await fetch(input, controller ? { ...init, signal: controller.signal } : init)
-      if (transientStatuses.has(res.status) && attempt === 0) {
+      if (transientStatuses.has(res.status) && attempt + 1 < maxAttempts) {
         await new Promise((r) => window.setTimeout(r, 600))
         continue
       }
       return res
     } catch (err) {
       lastError = err
-      if (attempt === 0) {
+      if (attempt + 1 < maxAttempts) {
         await new Promise((r) => window.setTimeout(r, 600))
         continue
       }
@@ -154,6 +156,7 @@ export async function sendSupportMessage(
       }),
     },
     45000,
+    Boolean(extras?.requestId),
   )
   return parseJsonOrThrow<SupportMessageResponse>(res)
 }
@@ -168,6 +171,7 @@ export async function sendSupportMessageWithAttachments(
   anonToken?: string | null,
   pageObservation?: SafePageObservation | null,
   clientContext?: ClientSupportContext | null,
+  extras?: SendMessageExtras,
 ): Promise<SupportMessageResponse> {
   const form = new FormData()
   form.append('content', content)
@@ -178,6 +182,15 @@ export async function sendSupportMessageWithAttachments(
   }
   if (clientContext) {
     form.append('client_context_json', JSON.stringify(clientContext))
+  }
+  if (extras?.requestId) {
+    form.append('request_id', extras.requestId)
+  }
+  if (extras?.targetDraftId) {
+    form.append('target_draft_id', extras.targetDraftId)
+  }
+  if (extras?.expectedDraftVersion !== undefined && extras?.expectedDraftVersion !== null) {
+    form.append('expected_draft_version', String(extras.expectedDraftVersion))
   }
   for (const file of files) {
     form.append('files', file)
@@ -191,6 +204,7 @@ export async function sendSupportMessageWithAttachments(
       body: form,
     },
     60000,
+    Boolean(extras?.requestId),
   )
   return parseJsonOrThrow<SupportMessageResponse>(res)
 }

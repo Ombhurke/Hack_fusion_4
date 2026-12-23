@@ -155,8 +155,19 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
           ) {
             setMessages([])
             setSessionId(null)
+            setAnonToken(null)
             setPendingAttachments([])
             setDraftFlow(INITIAL_DRAFT_FLOW)
+            setDraftSummaries([])
+            setActiveDraftId(null)
+            setActiveDraftVersion(null)
+            latestGpsRef.current = null
+            gpsRejectedRef.current = null
+            sessionAttachableFilesRef.current = []
+            draftEpochRef.current += 1
+            if (typeof window !== 'undefined') {
+              window.sessionStorage.removeItem(SESSION_STORAGE_KEY)
+            }
           }
           prevUserIdRef.current = nextUid
           setResolvedSessionUserId(nextUid)
@@ -881,7 +892,10 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
         const autoLocality =
           detected.addressText ||
           `${detected.gpsLocation!.latitude.toFixed(5)}, ${detected.gpsLocation!.longitude.toFixed(5)}`
-        saveCitizenDraftMemory({ locality: autoLocality }, activeUserId)
+        // Only save human-readable addresses into persistent memory (never raw lat, lng).
+        if (detected.addressText) {
+          saveCitizenDraftMemory({ locality: detected.addressText }, activeUserId)
+        }
         latestGpsRef.current = detected.gpsLocation ?? latestGpsRef.current
         setDraftFlow((prev) => ({
           ...prev,
@@ -957,7 +971,10 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
         const autoLocality =
           detected.addressText ||
           `${detected.gpsLocation!.latitude.toFixed(5)}, ${detected.gpsLocation!.longitude.toFixed(5)}`
-        saveCitizenDraftMemory({ locality: autoLocality }, activeUserId)
+        // Only save human-readable addresses into persistent memory (never raw lat, lng).
+        if (detected.addressText) {
+          saveCitizenDraftMemory({ locality: detected.addressText }, activeUserId)
+        }
         latestGpsRef.current = detected.gpsLocation ?? latestGpsRef.current
         setDraftFlow((prev) => ({
           ...prev,
@@ -973,6 +990,9 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
           gps_longitude: detected.gpsLocation?.longitude ?? null,
           gps_address: detected.fullDisplayAddress ?? autoLocality,
         }
+        const gpsEpoch = draftEpochRef.current
+        const gpsDraftId = activeDraftId
+        const gpsDraftVer = activeDraftVersion
         try {
           const nextResp = await sendSupportMessage(
             activeSid,
@@ -983,7 +1003,13 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
             activeTok,
             liveObs,
             ctxUpdate,
+            {
+              requestId: nextId('gps'),
+              targetDraftId: gpsDraftId,
+              expectedDraftVersion: gpsDraftVer,
+            },
           )
+          if (draftEpochRef.current !== gpsEpoch) return {}
           setMessages((prev) => [
             ...prev,
             {
@@ -1045,6 +1071,9 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
           gps_longitude: null,
           gps_address: null,
         }
+        const gpsDeniedEpoch = draftEpochRef.current
+        const gpsDeniedDraftId = activeDraftId
+        const gpsDeniedDraftVer = activeDraftVersion
         try {
           const deniedResp = await sendSupportMessage(
             activeSid,
@@ -1057,7 +1086,13 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
             activeTok,
             liveObs,
             deniedCtx,
+            {
+              requestId: nextId('gps-deny'),
+              targetDraftId: gpsDeniedDraftId,
+              expectedDraftVersion: gpsDeniedDraftVer,
+            },
           )
+          if (draftEpochRef.current !== gpsDeniedEpoch) return {}
           const reminderText = /manual|blank|allow|access/i.test(deniedResp.reply)
             ? deniedResp.reply
             : `${deniedResp.reply} You need to grant location access for auto-location, so I kept Locality / Area blank for you to fill manually.`
@@ -1370,7 +1405,10 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
         const autoLocality =
           detected.addressText ||
           `${detected.gpsLocation!.latitude.toFixed(5)}, ${detected.gpsLocation!.longitude.toFixed(5)}`
-        saveCitizenDraftMemory({ locality: autoLocality }, activeUserId)
+        // Only save human-readable addresses into persistent memory (never raw lat, lng).
+        if (detected.addressText) {
+          saveCitizenDraftMemory({ locality: detected.addressText }, activeUserId)
+        }
         setMessages((prev) => [
           ...prev,
           { id: nextId('u-gps'), role: 'citizen', content: `Detected address: ${autoLocality}` },
@@ -1540,6 +1578,18 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
         return
       }
       if (draftFlow.step === 'asking_taluka') {
+        if (/^(cancel|stop|abort|never\s*mind|skip|रद्द|थांबा)$/i.test(trimmed)) {
+          setDraftFlow((prev) => ({ ...prev, step: 'idle' }))
+          setMessages((prev) => [
+            ...prev,
+            {
+              id: nextId('a-cancel'),
+              role: 'assistant',
+              content: 'Okay, I cancelled the location step without saving that text.',
+            },
+          ])
+          return
+        }
         const matched = matchJurisdictionFromText(trimmed, draftFlow.jurisdictions)
         const jurisdictionId = matched?.id ?? ''
         const talukaName = matched?.name ?? trimmed
@@ -1554,6 +1604,18 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
         return
       }
       if (draftFlow.step === 'asking_address') {
+        if (/^(cancel|stop|abort|never\s*mind|skip|रद्द|थांबा)$/i.test(trimmed)) {
+          setDraftFlow((prev) => ({ ...prev, step: 'idle' }))
+          setMessages((prev) => [
+            ...prev,
+            {
+              id: nextId('a-cancel'),
+              role: 'assistant',
+              content: 'Okay, I cancelled the address step without saving that text.',
+            },
+          ])
+          return
+        }
         handleAddressAnswer(trimmed)
         return
       }
@@ -1647,6 +1709,7 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
               targetTok,
               liveObs,
               clientCtx,
+              requestExtras,
             )
           : sendSupportMessage(
               targetSid,
@@ -1816,13 +1879,6 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
 
   const handleDraftTransition = async (transition: TaskTransitionKind, targetDraftId?: string) => {
     if (loading) return
-    draftEpochRef.current += 1
-    latestGpsRef.current = null
-    gpsRejectedRef.current = null
-    if (transition === 'new_draft' || transition === 'cancel_current') {
-      setDraftFlow(INITIAL_DRAFT_FLOW)
-      sessionAttachableFilesRef.current = []
-    }
     const labelMap: Partial<Record<TaskTransitionKind, string>> = {
       new_draft: 'Start another grievance.',
       switch_draft: 'Continue the selected grievance draft.',
@@ -1847,6 +1903,18 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
           taskTransition: transition,
         },
       )
+      draftEpochRef.current += 1
+      latestGpsRef.current = null
+      gpsRejectedRef.current = null
+      if (
+        transition === 'new_draft' ||
+        transition === 'cancel_current' ||
+        transition === 'switch_draft'
+      ) {
+        setDraftFlow(INITIAL_DRAFT_FLOW)
+        sessionAttachableFilesRef.current = []
+        setPendingAttachments([])
+      }
       if (Array.isArray(resp.draft_summaries)) setDraftSummaries(resp.draft_summaries)
       setActiveDraftId(resp.active_draft_id ?? null)
       setActiveDraftVersion(resp.draft_version ?? null)
@@ -1855,8 +1923,18 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
         { id: nextId('u-trans'), role: 'citizen', content: text },
         { id: resp.message_id, role: 'assistant', content: resp.reply, intent: resp.intent },
       ])
-    } catch {
-      // Keep UI state intact for retry
+    } catch (err) {
+      setMessages((prev) => [
+        ...prev,
+        {
+          id: nextId('e-trans'),
+          role: 'assistant',
+          content:
+            err instanceof Error && err.message.trim()
+              ? err.message
+              : 'Could not update the active draft right now. Your local draft was preserved — please retry.',
+        },
+      ])
     } finally {
       setLoading(false)
     }
