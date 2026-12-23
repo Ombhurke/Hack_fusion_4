@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Header
 
 from app.core.auth import AuthenticatedCitizen, get_current_citizen
 from app.core.config import Settings, get_settings
@@ -30,10 +30,13 @@ def get_services() -> list[Open311ServiceItem]:
 @router.post("/requests.json", response_model=list[Open311CreatedResponse])
 def create_service_request(
     payload: Open311CreateRequest,
+    idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
     actor: AuthenticatedCitizen = Depends(get_current_citizen),
     settings: Settings = Depends(get_settings),
 ) -> list[Open311CreatedResponse]:
     """Submit a civic service request via the standard Open311 GeoReport v2 format."""
+    if not payload.idempotency_token and idempotency_key and idempotency_key.strip():
+        payload = payload.model_copy(update={"idempotency_token": idempotency_key.strip()[:100]})
     return ingest_service_request(actor_id=actor.user_id, payload=payload, settings=settings)
 
 

@@ -259,6 +259,7 @@ def ingest_service_request(
                     "address_string": address,
                     "lat": payload.lat,
                     "long": payload.long,
+                    "coordinate_provenance": payload.coordinate_provenance,
                 },
                 sort_keys=True,
             ).encode("utf-8")
