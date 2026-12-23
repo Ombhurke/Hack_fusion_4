@@ -38,6 +38,7 @@ export interface AdminDepartmentOption {
   id: string
   source_department_id: string
   department_name: string
+  jurisdiction_ids?: string[]
 }
 
 export interface AdminJurisdictionOption {

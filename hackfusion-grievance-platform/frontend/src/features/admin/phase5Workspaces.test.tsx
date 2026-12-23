@@ -317,6 +317,9 @@ describe('Phase 5 Administration Workspaces', () => {
         offset: 0,
       }
     })
+    vi.mocked(adminApi.fetchAdminUserById).mockRejectedValue(
+      new LokSunoApiError(404, 'Not found'),
+    )
     vi.mocked(accessApi.provisionStaffRole).mockResolvedValue({
       provisioning_id: 'prov-1',
       target_user_id: CITIZEN_USER_ID,
@@ -339,6 +342,7 @@ describe('Phase 5 Administration Workspaces', () => {
     await waitFor(() => {
       expect(adminApi.fetchAdminUsers).toHaveBeenCalledWith(
         expect.objectContaining({ search: 'latepage' }),
+        expect.any(AbortSignal),
       )
     })
     expect(await within(dialog).findByText(/Late Page Citizen/i)).toBeInTheDocument()

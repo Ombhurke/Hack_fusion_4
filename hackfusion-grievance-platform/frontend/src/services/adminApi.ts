@@ -5,6 +5,7 @@ import type {
   AdminOptionsResponse,
   AdminSessionStatus,
   AdminSummary,
+  AdminUserListItem,
   AdminUserListResponse,
 } from '../types/admin'
 import { getCurrentAccessToken } from './authService'
@@ -47,8 +48,8 @@ export async function verifyAdminMe(): Promise<AdminSessionStatus> {
   return adminRequest<AdminSessionStatus>('/api/v1/admin/me')
 }
 
-export async function fetchAdminSummary(): Promise<AdminSummary> {
-  return adminRequest<AdminSummary>('/api/v1/admin/summary')
+export async function fetchAdminSummary(signal?: AbortSignal): Promise<AdminSummary> {
+  return adminRequest<AdminSummary>('/api/v1/admin/summary', { signal })
 }
 
 export interface FetchAdminUsersParams {
@@ -63,6 +64,7 @@ export interface FetchAdminUsersParams {
 
 export async function fetchAdminUsers(
   params: FetchAdminUsersParams = {},
+  signal?: AbortSignal,
 ): Promise<AdminUserListResponse> {
   const query = new URLSearchParams()
   if (params.user_type) query.set('user_type', params.user_type)
@@ -74,7 +76,16 @@ export async function fetchAdminUsers(
   if (params.offset !== undefined) query.set('offset', String(params.offset))
 
   const qs = query.toString()
-  return adminRequest<AdminUserListResponse>(`/api/v1/admin/users${qs ? `?${qs}` : ''}`)
+  return adminRequest<AdminUserListResponse>(`/api/v1/admin/users${qs ? `?${qs}` : ''}`, { signal })
+}
+
+export async function fetchAdminUserById(
+  userId: string,
+  signal?: AbortSignal,
+): Promise<AdminUserListItem> {
+  return adminRequest<AdminUserListItem>(`/api/v1/admin/users/${encodeURIComponent(userId)}`, {
+    signal,
+  })
 }
 
 export async function fetchAdminOptions(): Promise<AdminOptionsResponse> {

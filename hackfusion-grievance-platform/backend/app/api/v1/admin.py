@@ -16,12 +16,14 @@ from app.schemas.admin import (
     AdminOptionsResponse,
     AdminSessionStatusResponse,
     AdminSummaryResponse,
+    AdminUserListItem,
     AdminUserListResponse,
 )
 from app.services.admin_service import (
     appoint_existing_officer,
     get_admin_options,
     get_admin_summary,
+    get_admin_user_by_id,
     invite_and_appoint_officer,
     list_admin_users,
     verify_admin_session,
@@ -72,6 +74,16 @@ def list_users(
         limit=limit,
         offset=offset,
     )
+
+
+@router.get("/users/{user_id}", response_model=AdminUserListItem)
+def get_user_by_id(
+    user_id: UUID,
+    actor: AuthenticatedCitizen = Depends(get_current_citizen),
+    settings: Settings = Depends(get_settings),
+) -> AdminUserListItem:
+    """Return a single registered user by exact ID for authorized platform admins (F10-09a)."""
+    return get_admin_user_by_id(actor, user_id, settings)
 
 
 @router.get("/options", response_model=AdminOptionsResponse)

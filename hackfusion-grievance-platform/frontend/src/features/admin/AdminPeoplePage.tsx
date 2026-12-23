@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react'
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { WorkspaceShell } from '../../components/WorkspaceShell'
 import {
   Button,
@@ -21,6 +21,7 @@ import {
   appointExistingOfficer,
   fetchAdminOptions,
   fetchAdminSummary,
+  fetchAdminUserById,
   fetchAdminUsers,
   inviteAndAppointOfficer,
 } from '../../services/adminApi'
@@ -87,11 +88,12 @@ export const AdminPeoplePage: React.FC<AdminPeoplePageProps> = ({
 }) => {
   const auth = useAdminSessionGate()
 
-  const [summary, setSummary] = useState<AdminSummary>({
-    total_users: 0,
-    total_officers: 0,
-    active_officers: 0,
-  })
+  const [summary, setSummary] = useState<AdminSummary | null>(null)
+  const [summaryError, setSummaryError] = useState<string | null>(null)
+  const directoryReqSeqRef = useRef(0)
+  const directoryAbortRef = useRef<AbortController | null>(null)
+  const pickerReqSeqRef = useRef(0)
+  const modalSubmittingRef = useRef(false)
   const [users, setUsers] = useState<AdminUserListItem[]>([])
   const [totalUsersCount, setTotalUsersCount] = useState(0)
   const [departments, setDepartments] = useState<AdminDepartmentOption[]>([])
@@ -186,28 +188,58 @@ export const AdminPeoplePage: React.FC<AdminPeoplePageProps> = ({
 
   const loadDirectory = useCallback(async () => {
     if (auth.status !== 'authorized') return
+    directoryAbortRef.current?.abort()
+    const controller = new AbortController()
+    directoryAbortRef.current = controller
+    const reqSeq = ++directoryReqSeqRef.current
     setLoading(true)
     setPageError(null)
+    setSummaryError(null)
     try {
-      const [sumRes, listRes] = await Promise.all([
-        fetchAdminSummary(),
-        fetchAdminUsers({
-          user_type: viewTab,
-          officer_status: viewTab === 'officer' ? officerStatus : 'all',
-          department_id: departmentId || undefined,
-          jurisdiction_id: jurisdictionId || undefined,
-          search: debouncedSearch || undefined,
-          limit: PAGE_SIZE,
-          offset,
-        }),
+      const [sumRes, listRes] = await Promise.allSettled([
+        fetchAdminSummary(controller.signal),
+        fetchAdminUsers(
+          {
+            user_type: viewTab,
+            officer_status: viewTab === 'officer' ? officerStatus : 'all',
+            department_id: departmentId || undefined,
+            jurisdiction_id: jurisdictionId || undefined,
+            search: debouncedSearch || undefined,
+            limit: PAGE_SIZE,
+            offset,
+          },
+          controller.signal,
+        ),
       ])
-      setSummary(sumRes)
-      setUsers(listRes.items)
-      setTotalUsersCount(listRes.total)
-    } catch (err) {
-      setPageError(err instanceof Error ? err.message : 'Failed to load people directory.')
+      if (directoryReqSeqRef.current !== reqSeq || controller.signal.aborted) return
+      if (sumRes.status === 'fulfilled') {
+        setSummary(sumRes.value)
+        setSummaryError(null)
+      } else {
+        setSummary(null)
+        setSummaryError(
+          sumRes.reason instanceof Error
+            ? sumRes.reason.message
+            : 'Failed to load directory summary counts.',
+        )
+      }
+      if (listRes.status === 'fulfilled') {
+        setUsers(listRes.value.items)
+        setTotalUsersCount(listRes.value.total)
+        setPageError(null)
+      } else {
+        setUsers([])
+        setTotalUsersCount(0)
+        setPageError(
+          listRes.reason instanceof Error
+            ? listRes.reason.message
+            : 'Failed to load people directory.',
+        )
+      }
     } finally {
-      setLoading(false)
+      if (directoryReqSeqRef.current === reqSeq && !controller.signal.aborted) {
+        setLoading(false)
+      }
     }
   }, [auth.status, debouncedSearch, departmentId, jurisdictionId, officerStatus, offset, viewTab])
 
@@ -217,10 +249,11 @@ export const AdminPeoplePage: React.FC<AdminPeoplePageProps> = ({
     }, 0)
     return () => {
       window.clearTimeout(timer)
+      directoryAbortRef.current?.abort()
     }
   }, [loadDirectory])
 
-  // Resolve inspected member for /admin/people/:memberKey directly from directory or backend lookup
+  // Resolve inspected member for /admin/people/:memberKey directly by authorized ID lookup (F10-09a)
   useEffect(() => {
     if (auth.status !== 'authorized' || !selectedMemberKey) {
       const clearTimer = window.setTimeout(() => {
@@ -236,74 +269,79 @@ export const AdminPeoplePage: React.FC<AdminPeoplePageProps> = ({
         setMemberLookupLoading(false)
         setInspectedMember(inCurrentPage)
         setMemberLookupError(null)
-        setProvDeptId((prev) => prev || inCurrentPage.department_id || departments[0]?.id || '')
-        setProvJurId((prev) => prev || inCurrentPage.jurisdiction_id || jurisdictions[0]?.id || '')
+        setProvDeptId((prev) => prev || inCurrentPage.department_id || '')
+        setProvJurId((prev) => prev || inCurrentPage.jurisdiction_id || '')
       }, 0)
       return () => window.clearTimeout(setTimer)
     }
     let active = true
+    const controller = new AbortController()
     const lookupTimer = window.setTimeout(() => {
       if (!active) return
       setMemberLookupLoading(true)
       setMemberLookupError(null)
-      void fetchAdminUsers({ limit: 100, offset: 0 })
-        .then((res) => {
-          if (!active) return
-          const found = res.items.find((u) => u.user_id === selectedMemberKey) ?? null
-          if (!found) {
-            setMemberLookupError(`No registered user matched identifier "${selectedMemberKey}".`)
-            setInspectedMember(null)
-          } else {
-            setInspectedMember(found)
-            setProvDeptId((prev) => prev || found.department_id || departments[0]?.id || '')
-            setProvJurId((prev) => prev || found.jurisdiction_id || jurisdictions[0]?.id || '')
-          }
+      void fetchAdminUserById(selectedMemberKey, controller.signal)
+        .then((found) => {
+          if (!active || controller.signal.aborted) return
+          setInspectedMember(found)
+          setProvDeptId((prev) => prev || found.department_id || '')
+          setProvJurId((prev) => prev || found.jurisdiction_id || '')
         })
         .catch((err) => {
-          if (!active) return
+          if (!active || controller.signal.aborted) return
+          setInspectedMember(null)
           setMemberLookupError(
             err instanceof Error ? err.message : 'Unable to load member details.',
           )
         })
         .finally(() => {
-          if (active) setMemberLookupLoading(false)
+          if (active && !controller.signal.aborted) setMemberLookupLoading(false)
         })
     }, 0)
     return () => {
       active = false
+      controller.abort()
       window.clearTimeout(lookupTimer)
     }
-  }, [auth.status, departments, jurisdictions, selectedMemberKey, users])
+  }, [auth.status, selectedMemberKey, users])
 
   // Independent debounced server-side user lookup inside Add Officer dialog (never locked to 20-row page)
   useEffect(() => {
     if (!isModalOpen || modalMode !== 'existing' || auth.status !== 'authorized') return
     let active = true
+    const reqSeq = ++pickerReqSeqRef.current
+    const controller = new AbortController()
     const timer = window.setTimeout(() => {
       if (!active) return
       setPickerLoading(true)
       setPickerError(null)
-      void fetchAdminUsers({
-        search: pickerQuery.trim() || undefined,
-        limit: 25,
-        offset: 0,
-      })
+      void fetchAdminUsers(
+        {
+          search: pickerQuery.trim() || undefined,
+          limit: 25,
+          offset: 0,
+        },
+        controller.signal,
+      )
         .then((res) => {
-          if (!active) return
+          if (!active || pickerReqSeqRef.current !== reqSeq || controller.signal.aborted) return
           setPickerUsers(res.items)
         })
         .catch((err) => {
-          if (!active) return
+          if (!active || pickerReqSeqRef.current !== reqSeq || controller.signal.aborted) return
           setPickerError(
             err instanceof Error ? err.message : 'Unable to search registered users on server.',
           )
         })
         .finally(() => {
-          if (active) setPickerLoading(false)
+          if (active && pickerReqSeqRef.current === reqSeq && !controller.signal.aborted) {
+            setPickerLoading(false)
+          }
         })
     }, 0)
     return () => {
       active = false
+      controller.abort()
       window.clearTimeout(timer)
     }
   }, [auth.status, isModalOpen, modalMode, pickerQuery])
@@ -324,6 +362,31 @@ export const AdminPeoplePage: React.FC<AdminPeoplePageProps> = ({
     [selectablePickerUsers, selectedUserId],
   )
 
+  const selectedModalDept = useMemo(
+    () => departments.find((d) => d.source_department_id === selectedDeptCode) ?? null,
+    [departments, selectedDeptCode],
+  )
+
+  const modalAllowedJurisdictions = useMemo(() => {
+    if (!selectedModalDept) return []
+    const mapped = selectedModalDept.jurisdiction_ids
+    if (Array.isArray(mapped) && mapped.length > 0) {
+      const allowedSet = new Set(mapped)
+      return jurisdictions.filter((j) => allowedSet.has(j.id))
+    }
+    return jurisdictions
+  }, [jurisdictions, selectedModalDept])
+
+  const selectedModalJur = useMemo(
+    () => modalAllowedJurisdictions.find((j) => j.jurisdiction_code === selectedJurCode) ?? null,
+    [modalAllowedJurisdictions, selectedJurCode],
+  )
+
+  const isInviteEmailValid = /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(inviteEmail.trim())
+  const isAppointReady =
+    Boolean(selectedModalDept && selectedModalJur) &&
+    (modalMode === 'existing' ? Boolean(selectedUserId) : isInviteEmailValid)
+
   const openAddOfficerModal = () => {
     setModalMode('existing')
     setPickerSearch('')
@@ -333,43 +396,45 @@ export const AdminPeoplePage: React.FC<AdminPeoplePageProps> = ({
     setSelectedUserId('')
     setInviteEmail('')
     setInviteDisplayName('')
-    setSelectedDeptCode(departments[0]?.source_department_id ?? '')
-    setSelectedJurCode(jurisdictions[0]?.jurisdiction_code ?? '')
+    setSelectedDeptCode('')
+    setSelectedJurCode('')
     setModalError(null)
     setIsModalOpen(true)
   }
 
   const handleAppointSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
+    if (modalSubmittingRef.current) return
     setModalError(null)
-    if (!selectedDeptCode || !selectedJurCode) {
-      setModalError('Both department and jurisdiction are required for officer appointments.')
+    if (!selectedModalDept || !selectedModalJur) {
+      setModalError('Select both an authorized department and a mapped jurisdiction.')
+      return
+    }
+    if (modalMode === 'existing' && !selectedUserId) {
+      setModalError('Please search for and select a registered user.')
+      return
+    }
+    if (modalMode === 'invite' && !isInviteEmailValid) {
+      setModalError('Please enter a valid email address to invite.')
       return
     }
 
+    modalSubmittingRef.current = true
     setModalSubmitting(true)
     try {
       if (modalMode === 'existing') {
-        if (!selectedUserId) {
-          setModalError('Please search for and select a registered user.')
-          return
-        }
         const res = await appointExistingOfficer({
           user_id: selectedUserId,
-          source_department_id: selectedDeptCode,
-          jurisdiction_code: selectedJurCode,
+          source_department_id: selectedModalDept.source_department_id,
+          jurisdiction_code: selectedModalJur.jurisdiction_code,
         })
         setBannerMessage(res.message)
       } else {
-        if (!inviteEmail.trim()) {
-          setModalError('Please enter an email address to invite.')
-          return
-        }
         const res = await inviteAndAppointOfficer({
           email: inviteEmail.trim(),
           display_name: inviteDisplayName.trim() || undefined,
-          source_department_id: selectedDeptCode,
-          jurisdiction_code: selectedJurCode,
+          source_department_id: selectedModalDept.source_department_id,
+          jurisdiction_code: selectedModalJur.jurisdiction_code,
         })
         setBannerMessage(
           `${res.message} Recipient activates access via the invited password setup link.`,
@@ -380,6 +445,7 @@ export const AdminPeoplePage: React.FC<AdminPeoplePageProps> = ({
     } catch (err) {
       setModalError(err instanceof Error ? err.message : 'Unable to complete officer appointment.')
     } finally {
+      modalSubmittingRef.current = false
       setModalSubmitting(false)
     }
   }
@@ -523,8 +589,11 @@ export const AdminPeoplePage: React.FC<AdminPeoplePageProps> = ({
           />
         )}
 
-        {(pageError || optionsError) && (
-          <InlineNotice tone="danger" description={pageError || optionsError || ''} />
+        {(pageError || optionsError || summaryError) && (
+          <InlineNotice
+            tone="danger"
+            description={[pageError, summaryError, optionsError].filter(Boolean).join(' · ')}
+          />
         )}
 
         {/* Quiet hairline metric summary matching Linear Neutral baseline */}
@@ -532,19 +601,19 @@ export const AdminPeoplePage: React.FC<AdminPeoplePageProps> = ({
           <div className="px-4 py-3">
             <div className="text-xs font-medium text-[var(--ls-muted)]">Total Users</div>
             <div className="mt-0.5 text-xl font-semibold ls-tabular text-[var(--ls-ink)]">
-              {summary.total_users}
+              {summary ? summary.total_users : loading ? '…' : '—'}
             </div>
           </div>
           <div className="px-4 py-3">
             <div className="text-xs font-medium text-[var(--ls-muted)]">Appointed Officers</div>
             <div className="mt-0.5 text-xl font-semibold ls-tabular text-[var(--ls-ink)]">
-              {summary.total_officers}
+              {summary ? summary.total_officers : loading ? '…' : '—'}
             </div>
           </div>
           <div className="px-4 py-3">
             <div className="text-xs font-medium text-[var(--ls-muted)]">Active Officers</div>
             <div className="mt-0.5 text-xl font-semibold ls-tabular text-[var(--ls-ink)]">
-              {summary.active_officers}
+              {summary ? summary.active_officers : loading ? '…' : '—'}
             </div>
           </div>
         </div>
@@ -1059,13 +1128,26 @@ export const AdminPeoplePage: React.FC<AdminPeoplePageProps> = ({
                 <Select
                   id={id}
                   value={selectedDeptCode}
-                  onChange={(e) => setSelectedDeptCode(e.target.value)}
+                  onChange={(e) => {
+                    const nextCode = e.target.value
+                    setSelectedDeptCode(nextCode)
+                    const nextDept =
+                      departments.find((d) => d.source_department_id === nextCode) ?? null
+                    if (nextDept && Array.isArray(nextDept.jurisdiction_ids) && nextDept.jurisdiction_ids.length > 0) {
+                      const currentJur = jurisdictions.find((j) => j.jurisdiction_code === selectedJurCode)
+                      if (!currentJur || !nextDept.jurisdiction_ids.includes(currentJur.id)) {
+                        setSelectedJurCode('')
+                      }
+                    } else if (!nextCode) {
+                      setSelectedJurCode('')
+                    }
+                  }}
                   required
                 >
                   <option value="">Select department…</option>
                   {departments.map((d) => (
                     <option key={d.id} value={d.source_department_id}>
-                      {d.department_name}
+                      {d.department_name} ({d.source_department_id})
                     </option>
                   ))}
                 </Select>
@@ -1078,12 +1160,19 @@ export const AdminPeoplePage: React.FC<AdminPeoplePageProps> = ({
                   id={id}
                   value={selectedJurCode}
                   onChange={(e) => setSelectedJurCode(e.target.value)}
+                  disabled={!selectedModalDept}
                   required
                 >
-                  <option value="">Select jurisdiction…</option>
-                  {jurisdictions.map((j) => (
+                  <option value="">
+                    {selectedModalDept
+                      ? modalAllowedJurisdictions.length > 0
+                        ? 'Select mapped jurisdiction…'
+                        : 'No mapped jurisdictions available'
+                      : 'Select department first…'}
+                  </option>
+                  {modalAllowedJurisdictions.map((j) => (
                     <option key={j.id} value={j.jurisdiction_code}>
-                      {j.name}
+                      {j.name} ({j.jurisdiction_level})
                     </option>
                   ))}
                 </Select>
@@ -1092,8 +1181,23 @@ export const AdminPeoplePage: React.FC<AdminPeoplePageProps> = ({
 
             <div className="rounded-[var(--ls-radius-panel)] border border-[var(--ls-divider)] bg-[var(--ls-surface-subtle)] px-3 py-2 text-xs text-[var(--ls-muted)]">
               Final Review: Appoints scoped <strong className="text-[var(--ls-ink)]">Officer</strong>{' '}
-              for {selectedDeptCode || 'selected department'} /{' '}
-              {selectedJurCode || 'selected jurisdiction'}.
+              for{' '}
+              <strong className="text-[var(--ls-ink)]">
+                {modalMode === 'existing'
+                  ? selectedPickerUser
+                    ? `${selectedPickerUser.display_name} (${selectedPickerUser.email})`
+                    : 'selected user'
+                  : inviteEmail.trim() || 'invited email'}
+              </strong>{' '}
+              in{' '}
+              <strong className="text-[var(--ls-ink)]">
+                {selectedModalDept ? selectedModalDept.department_name : 'selected department'}
+              </strong>{' '}
+              /{' '}
+              <strong className="text-[var(--ls-ink)]">
+                {selectedModalJur ? selectedModalJur.name : 'selected jurisdiction'}
+              </strong>
+              .
             </div>
 
             {modalError && <InlineNotice tone="danger" description={modalError} />}
@@ -1102,7 +1206,12 @@ export const AdminPeoplePage: React.FC<AdminPeoplePageProps> = ({
               <Button variant="secondary" size="sm" onClick={() => setIsModalOpen(false)}>
                 Cancel
               </Button>
-              <Button type="submit" variant="primary" size="sm" disabled={modalSubmitting}>
+              <Button
+                type="submit"
+                variant="primary"
+                size="sm"
+                disabled={modalSubmitting || !isAppointReady}
+              >
                 {modalSubmitting ? 'Appointing…' : 'Confirm Appointment'}
               </Button>
             </div>

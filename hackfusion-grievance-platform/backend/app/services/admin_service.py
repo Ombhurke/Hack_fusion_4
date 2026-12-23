@@ -165,6 +165,63 @@ def list_admin_users(
     return AdminUserListResponse(items=items, total=total, limit=limit, offset=offset)
 
 
+def get_admin_user_by_id(
+    actor: AuthenticatedCitizen,
+    user_id: UUID,
+    settings: Settings,
+) -> AdminUserListItem:
+    """Look up a single registered user directly by UUID (no 100-row scan)."""
+    with open_rls_transaction(actor.user_id, settings=settings) as conn:
+        _require_active_platform_admin(conn, actor.user_id)
+        try:
+            r = conn.execute(
+                """
+                SELECT
+                    user_id,
+                    display_name,
+                    email,
+                    user_type,
+                    department_id,
+                    department_name,
+                    jurisdiction_id,
+                    jurisdiction_name,
+                    status,
+                    assignment_id,
+                    created_at
+                FROM app.admin_get_user_by_id(%s);
+                """,
+                (user_id,),
+            ).fetchone()
+        except errors.UndefinedFunction as exc:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail=(
+                    "Direct user lookup requires database function app.admin_get_user_by_id "
+                    "(migration 20261224000200_admin_get_user_by_id.sql)."
+                ),
+            ) from exc
+
+    if r is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"No registered user matched identifier '{user_id}'.",
+        )
+
+    return AdminUserListItem(
+        user_id=r[0],
+        display_name=str(r[1]),
+        email=str(r[2]),
+        user_type="Admin" if (r[0] == actor.user_id and r[3] == "Citizen") else r[3],
+        department_id=r[4],
+        department_name=r[5],
+        jurisdiction_id=r[6],
+        jurisdiction_name=r[7],
+        status=r[8],
+        assignment_id=r[9],
+        created_at=r[10],
+    )
+
+
 def get_admin_options(
     actor: AuthenticatedCitizen,
     settings: Settings,
@@ -186,6 +243,17 @@ def get_admin_options(
             ORDER BY name ASC;
             """
         ).fetchall()
+        dept_jur_rows = conn.execute(
+            """
+            SELECT department_id, jurisdiction_id
+            FROM app.department_jurisdictions;
+            """
+        ).fetchall()
+
+    dept_jur_map: dict[UUID, list[UUID]] = {}
+    for pair in dept_jur_rows:
+        if pair and len(pair) >= 2:
+            dept_jur_map.setdefault(pair[0], []).append(pair[1])
 
     return AdminOptionsResponse(
         departments=[
@@ -193,6 +261,7 @@ def get_admin_options(
                 id=r[0],
                 source_department_id=str(r[1]),
                 department_name=str(r[2]),
+                jurisdiction_ids=dept_jur_map.get(r[0], []),
             )
             for r in dept_rows
         ],

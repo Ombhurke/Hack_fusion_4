@@ -46,6 +46,7 @@ class AdminDepartmentOption(BaseModel):
     id: UUID
     source_department_id: str
     department_name: str
+    jurisdiction_ids: list[UUID] = Field(default_factory=list)
 
 
 class AdminJurisdictionOption(BaseModel):

@@ -114,6 +114,8 @@ def test_admin_summary_users_and_options(monkeypatch) -> None:
                 res.fetchall.return_value = [(dept_id, "DEPT-01", "Water Supply")]
             elif "FROM app.jurisdictions" in sql:
                 res.fetchall.return_value = [(jur_id, "NANDED", "Nanded", "TALUKA")]
+            elif "FROM app.department_jurisdictions" in sql:
+                res.fetchall.return_value = [(dept_id, jur_id)]
             return res
 
         conn.execute.side_effect = _exec
@@ -141,7 +143,80 @@ def test_admin_summary_users_and_options(monkeypatch) -> None:
     opt_resp = client.get("/api/v1/admin/options")
     assert opt_resp.status_code == 200
     assert len(opt_resp.json()["departments"]) == 1
+    assert opt_resp.json()["departments"][0]["jurisdiction_ids"] == [str(jur_id)]
     assert len(opt_resp.json()["jurisdictions"]) == 1
+
+
+def test_admin_get_user_by_id_direct_lookup_and_negative_cases(monkeypatch) -> None:
+    admin_id = uuid.uuid4()
+    target_id = uuid.uuid4()
+    missing_id = uuid.uuid4()
+    now = datetime.now(UTC)
+
+    client = _client_for(AuthenticatedCitizen(user_id=admin_id, email="admin@example.com"))
+    state = {"mode": "found"}
+
+    @contextmanager
+    def _admin_tx(_user_id, settings=None, role="authenticated"):
+        conn = MagicMock()
+
+        def _exec(sql: str, params=None):
+            res = MagicMock()
+            if "FROM app.platform_admins" in sql:
+                res.fetchone.return_value = (True,)
+            elif "FROM app.admin_get_user_by_id" in sql:
+                if state["mode"] == "missing_fn":
+                    raise errors.UndefinedFunction(
+                        "function app.admin_get_user_by_id does not exist"
+                    )
+                if state["mode"] == "not_found":
+                    res.fetchone.return_value = None
+                else:
+                    res.fetchone.return_value = (
+                        target_id,
+                        "Citizen Mira",
+                        "mira@example.com",
+                        "Citizen",
+                        None,
+                        None,
+                        None,
+                        None,
+                        "Active",
+                        None,
+                        now,
+                    )
+            return res
+
+        conn.execute.side_effect = _exec
+        yield conn
+
+    monkeypatch.setattr("app.services.admin_service.open_rls_transaction", _admin_tx)
+
+    ok_resp = client.get(f"/api/v1/admin/users/{target_id}")
+    assert ok_resp.status_code == 200
+    assert ok_resp.json()["user_id"] == str(target_id)
+    assert ok_resp.json()["display_name"] == "Citizen Mira"
+
+    state["mode"] = "not_found"
+    nf_resp = client.get(f"/api/v1/admin/users/{missing_id}")
+    assert nf_resp.status_code == 404
+
+    state["mode"] = "missing_fn"
+    unavail_resp = client.get(f"/api/v1/admin/users/{target_id}")
+    assert unavail_resp.status_code == 503
+    assert "20261224000200_admin_get_user_by_id.sql" in unavail_resp.json()["detail"]
+
+    # Non-admin denied
+    non_admin = _client_for(AuthenticatedCitizen(user_id=uuid.uuid4(), email="user@example.com"))
+
+    @contextmanager
+    def _deny_tx(_user_id, settings=None, role="authenticated"):
+        conn = MagicMock()
+        conn.execute.return_value.fetchone.return_value = None
+        yield conn
+
+    monkeypatch.setattr("app.services.admin_service.open_rls_transaction", _deny_tx)
+    assert non_admin.get(f"/api/v1/admin/users/{target_id}").status_code == 403
 
 
 def test_appoint_existing_officer_and_duplicate_conflict(monkeypatch) -> None:
