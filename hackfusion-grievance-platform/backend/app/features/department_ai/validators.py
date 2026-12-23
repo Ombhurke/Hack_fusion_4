@@ -940,10 +940,11 @@ def derive_staff_runtime_health(
     if not connectors:
         if model_configured:
             return StaffRuntimeHealthSummary(
-                status="healthy",
+                status="unverified",
                 detail=(
-                    "Published AI employee runtime is active and configured. "
-                    "No external MCP or webhook connectors are attached."
+                    "Published AI employee configuration and model are set, but live provider "
+                    "connectivity has not been verified by a recent health check. "
+                    "No external MCP or webhook connectors are configured."
                 ),
                 source="unverified_configuration",
                 checked_at=None,

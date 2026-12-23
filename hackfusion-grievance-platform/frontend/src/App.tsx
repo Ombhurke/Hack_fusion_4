@@ -1,11 +1,8 @@
 import { Component, type ErrorInfo, type ReactNode, Suspense, lazy, useEffect, useState } from 'react'
 import { AccessibilityProvider } from './accessibility/AccessibilityContext'
 import { CitizenRouteGuard } from './features/citizen-portal/CitizenRouteGuard'
-import {
-  getCachedOfficerIsSupervisor,
-  OfficerRouteGuard,
-  SupervisorRouteGuard,
-} from './features/officer-portal/OfficerRouteGuard'
+import { OfficerRouteGuard, SupervisorRouteGuard } from './features/officer-portal/OfficerRouteGuard'
+import { getCachedOfficerIsSupervisor } from './features/officer-portal/officerScopeCache'
 import { getOfficerNavItems } from './features/officer-portal/officerNav'
 import { navigateSpa, resumePendingTour, startApprovedTour } from './features/ai-support/tourEngine'
 import { LocaleProvider } from './i18n/LocaleContext'

@@ -4,7 +4,7 @@ import { CitizenLoginPage } from '../public/AuthPages'
 import { WorkspaceShell } from '../../components/WorkspaceShell'
 import { LocaleProvider } from '../../i18n/LocaleContext'
 import { getOfficerNavItems } from './officerNav'
-import { getCachedOfficerIsSupervisor } from './OfficerRouteGuard'
+import { getCachedOfficerIsSupervisor } from './officerScopeCache'
 import { OfficerContentSkeleton, OfficerShellSkeleton } from './OfficerSkeleton'
 import { useLocale } from '../../i18n/localeContextState'
 import {

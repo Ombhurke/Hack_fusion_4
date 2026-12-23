@@ -43,14 +43,16 @@ function formatHealthStatus(
   label: string
   tone: BadgeTone
 } {
-  if (status === 'healthy') {
-    return {
-      label: source === 'persisted_health_check' ? 'Verified Healthy' : 'Configured & Ready',
-      tone: 'success',
-    }
+  if (status === 'healthy' && source === 'persisted_health_check') {
+    return { label: 'Verified Healthy', tone: 'success' }
   }
   if (status === 'degraded') return { label: 'Degraded', tone: 'danger' }
-  if (status === 'unverified') return { label: 'Unverified', tone: 'warning' }
+  if (status === 'unverified') {
+    return {
+      label: source === 'unverified_configuration' ? 'Configured (Unverified)' : 'Unverified',
+      tone: 'warning',
+    }
+  }
   return { label: 'Unavailable', tone: 'neutral' }
 }
 
