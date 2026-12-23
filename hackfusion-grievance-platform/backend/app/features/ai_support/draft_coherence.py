@@ -51,6 +51,7 @@ class DraftCoherenceVerdict(BaseModel):
     issues: list[str] = Field(default_factory=list, max_length=6)
     follow_up_question: str | None = Field(default=None, max_length=500)
     problematic_fields: list[str] = Field(default_factory=list, max_length=8)
+    recommended_category_id: str | None = Field(default=None, max_length=64)
 
 
 def extract_named_routes(text: str) -> list[str]:
@@ -172,10 +173,17 @@ def _build_coherence_system_prompt(locale: SupportedLocale) -> str:
         "4. WHOLE-FORM CONSISTENCY (inconsistent): Do title, description, category_name, "
         "subcategory, department_name, taluka_name, locality, incident_date, incident_duration, "
         "and desired_outcome all describe ONE coherent real-world complaint without contradicting "
-        "each other or inventing unstated hazards/facts?\n\n"
+        "each other or inventing unstated hazards/facts?\n"
+        "5. SEMANTIC CATEGORY CLASSIFICATION (recommended_category_id): Using "
+        "available_categories (when provided), select the single BEST official category_id that "
+        "truly matches the complaint's real civic meaning (NEVER match incidental words like "
+        "'live' in 'live GPS' or 'city' in 'village to city'). If the draft chose a wrong "
+        "category_id, set recommended_category_id to the accurate official category_id from "
+        "available_categories so the backend can re-ground it cleanly.\n\n"
         f"Respond in JSON ONLY with EXACTLY these keys (follow_up_question in '{locale}'):\n"
         '{"is_coherent": true, "verdict": "valid", "issues": [], '
-        '"follow_up_question": null, "problematic_fields": []}\n'
+        '"follow_up_question": null, "problematic_fields": [], '
+        '"recommended_category_id": "<official category_id or null>"}\n'
         "Allowed verdict values: valid, non_civic, too_vague, implausible_location, inconsistent. "
         "If is_coherent is false, provide a short, polite, specific follow_up_question naming "
         "what doesn't make sense and asking the citizen to provide the accurate real details."
@@ -258,9 +266,10 @@ async def verify_draft_coherence(
     citizen_messages: list[str],
     locale: SupportedLocale,
     trace_id: str = "",
+    catalog_categories: list[dict[str, str]] | None = None,
     geocode_fn: Callable[[str, str], dict[str, Any]] | None = None,
 ) -> DraftCoherenceVerdict | None:
-    """Run whole-draft plausibility & coherence review via the configured LLM provider.
+    """Run whole-draft plausibility, coherence & semantic category review via the LLM.
 
     Returns None when the provider does not support structured raw JSON critique (or returns an
     unrelated payload shape such as FakeSupportProvider's default attachment stub) or on transient
@@ -275,11 +284,13 @@ async def verify_draft_coherence(
         locale=locale,
         geocode_fn=geocode_fn,
     )
-    review_payload = {
+    review_payload: dict[str, Any] = {
         "draft": draft.model_dump(mode="json"),
         "recent_citizen_messages": [m[:400] for m in citizen_messages[-6:] if m.strip()],
         "live_location_grounding": grounding,
     }
+    if catalog_categories:
+        review_payload["available_categories"] = catalog_categories[:60]
     import json
 
     req = SupportLLMRequest(

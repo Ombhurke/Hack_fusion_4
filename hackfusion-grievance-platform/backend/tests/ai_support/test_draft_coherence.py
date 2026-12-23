@@ -297,3 +297,215 @@ def test_verify_draft_coherence_ignores_unrelated_stub_payload() -> None:
         )
     )
     assert result is None
+
+
+def test_live_gps_phrase_does_not_match_electrical_hazard() -> None:
+    from app.features.ai_support.catalog_drafting import match_category_for_issue
+
+    matched = match_category_for_issue(
+        "Use my live GPS location: Nagpur Rural Taluka, Nagpur, Maharashtra, 441111, India."
+    )
+    assert matched is None or matched["category_id"] != "C010"
+
+
+def test_compose_preserves_llm_draft_without_dumping_chat_history() -> None:
+    provider = _CriticProvider(
+        {
+            "is_coherent": True,
+            "verdict": "valid",
+            "issues": [],
+            "follow_up_question": None,
+            "problematic_fields": [],
+        }
+    )
+    runner = _make_runner(provider)
+    llm_resp = SupportLLMResponse(
+        intent="support.submission_guidance",
+        confidence_band="high",
+        clarification_needed=False,
+        reply="I have prepared your ration grievance draft.",
+        draft_stage="ready_to_prefill",
+        client_action="prefill_grievance_form",
+        grievance_draft=PrefilledGrievanceDraft(
+            title="Non-receipt of entitled free ration food grains",
+            description=(
+                "The complainant has not received entitled free food grains under the "
+                "public distribution scheme for the past 10 days."
+            ),
+            category_id="C025",
+            category_name="Food and Civil Supplies",
+            subcategory="Ration shop service grievance",
+            department_name="Food and Civil Supplies Department",
+            taluka_name="Nagpur Rural",
+            locality="Nagpur Rural Taluka",
+            ready_to_prefill=True,
+        ),
+    )
+    payload = SendSupportMessageRequest(
+        content="Use my live GPS location: Nagpur Rural Taluka, Nagpur, Maharashtra, 441111, India."
+    )
+    out = asyncio.run(
+        runner._node_compose_and_guide(
+            _make_state(
+                llm_response=llm_resp,
+                payload=payload,
+                prior_user_messages=[
+                    "Heey How Are you",
+                    "I need two headphones",
+                    (
+                        "Now government said that it will provide Free food to everyone. "
+                        "But I did not got any free food."
+                    ),
+                    "What do you mean you failed idiot",
+                    "Try again now",
+                ],
+            )
+        )
+    )  # type: ignore[arg-type]
+
+    draft = out["grievance_draft"]
+    assert draft is not None
+    assert draft.title == "Non-receipt of entitled free ration food grains"
+    assert "headphones" not in draft.description.lower()
+    assert "heey" not in draft.description.lower()
+    assert "try again" not in draft.description.lower()
+    assert "civic grievance reported" not in draft.description.lower()
+    assert draft.category_id == "C025"
+
+
+def test_evaluator_regrounds_wrong_category_using_live_catalog() -> None:
+    from app.features.ai_support.catalog_grounding import CatalogCategoryEntry
+
+    provider = _CriticProvider(
+        {
+            "is_coherent": True,
+            "verdict": "valid",
+            "issues": [],
+            "follow_up_question": None,
+            "problematic_fields": [],
+            "recommended_category_id": "C025",
+        }
+    )
+    runner = _make_runner(provider)
+    llm_resp = SupportLLMResponse(
+        intent="support.submission_guidance",
+        confidence_band="high",
+        clarification_needed=False,
+        reply="I have prepared your draft.",
+        draft_stage="ready_to_prefill",
+        client_action="prefill_grievance_form",
+        grievance_draft=PrefilledGrievanceDraft(
+            title="Non-receipt of entitled free ration food grains",
+            description="Complainant has not received entitled free food grains for 10 days.",
+            category_id="C010",
+            category_name="Street Lighting and Electricity",
+            subcategory="Exposed wire / electrical hazard",
+            department_name="Electricity Distribution Department",
+            taluka_name="Nagpur Rural",
+            locality="Nagpur Rural Taluka",
+            ready_to_prefill=True,
+        ),
+    )
+    state = _make_state(
+        llm_response=llm_resp,
+        payload=SendSupportMessageRequest(content="Nagpur Rural Taluka, not getting free food."),
+    )
+    state["catalog_snapshot"] = CatalogSnapshot(
+        categories=(
+            CatalogCategoryEntry(
+                category_id="C010",
+                category_name="Street Lighting and Electricity",
+                subcategory="Exposed wire / electrical hazard",
+                department_code="D005",
+                department_name="Electricity Distribution Department",
+                sla_days=1,
+                default_priority="CRITICAL",
+            ),
+            CatalogCategoryEntry(
+                category_id="C025",
+                category_name="Food and Civil Supplies",
+                subcategory="Ration shop service grievance",
+                department_code="D012",
+                department_name="Food and Civil Supplies Department",
+                sla_days=7,
+                default_priority="MEDIUM",
+            ),
+        )
+    )
+    out = asyncio.run(runner._node_compose_and_guide(state))  # type: ignore[arg-type]
+    draft = out["grievance_draft"]
+    assert draft is not None
+    assert draft.category_id == "C025"
+    assert draft.department_name == "Food and Civil Supplies Department"
+
+
+def test_evaluator_auto_regrounds_category_only_inconsistent_verdict() -> None:
+    from app.features.ai_support.catalog_grounding import CatalogCategoryEntry
+
+    provider = _CriticProvider(
+        {
+            "is_coherent": False,
+            "verdict": "inconsistent",
+            "issues": ["Wrong department for ration food grains."],
+            "follow_up_question": "Should this go to Food and Civil Supplies?",
+            "problematic_fields": [
+                "category_id",
+                "category_name",
+                "subcategory",
+                "department_name",
+            ],
+            "recommended_category_id": "C025",
+        }
+    )
+    runner = _make_runner(provider)
+    llm_resp = SupportLLMResponse(
+        intent="support.submission_guidance",
+        confidence_band="high",
+        clarification_needed=False,
+        reply="I have prepared your draft.",
+        draft_stage="ready_to_prefill",
+        client_action="prefill_grievance_form",
+        grievance_draft=PrefilledGrievanceDraft(
+            title="Non-receipt of entitled free ration food grains",
+            description="Complainant has not received entitled free food grains for 10 days.",
+            category_id="C010",
+            category_name="Street Lighting and Electricity",
+            subcategory="Exposed wire / electrical hazard",
+            department_name="Electricity Distribution Department",
+            taluka_name="Nagpur Rural",
+            locality="Nagpur Rural Taluka",
+            ready_to_prefill=True,
+        ),
+    )
+    state = _make_state(
+        llm_response=llm_resp,
+        payload=SendSupportMessageRequest(content="Nagpur Rural Taluka, not getting free food."),
+    )
+    state["catalog_snapshot"] = CatalogSnapshot(
+        categories=(
+            CatalogCategoryEntry(
+                category_id="C010",
+                category_name="Street Lighting and Electricity",
+                subcategory="Exposed wire / electrical hazard",
+                department_code="D005",
+                department_name="Electricity Distribution Department",
+                sla_days=1,
+                default_priority="CRITICAL",
+            ),
+            CatalogCategoryEntry(
+                category_id="C025",
+                category_name="Food and Civil Supplies",
+                subcategory="Ration shop service grievance",
+                department_code="D012",
+                department_name="Food and Civil Supplies Department",
+                sla_days=7,
+                default_priority="MEDIUM",
+            ),
+        )
+    )
+    out = asyncio.run(runner._node_compose_and_guide(state))  # type: ignore[arg-type]
+    draft = out["grievance_draft"]
+    assert draft is not None
+    assert draft.category_id == "C025"
+    assert draft.department_name == "Food and Civil Supplies Department"
+    assert out["client_action"] == "prefill_grievance_form"

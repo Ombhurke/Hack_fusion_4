@@ -46,6 +46,11 @@ const META_CHAT_PATTERNS = [
   /^draft (the )?grievance/i,
   /^fill (the )?grievance/i,
   /^(yes|no|haan|nahi|ok|okay|done|skip|confirm|submit)\b/i,
+  /^(?:he+y|hi+|hello|namaste|namaskar)\b[^a-z0-9]*(?:how are you|there|sahayak|ai)?\s*[!.?]*$/i,
+  /^use my live gps location\b/i,
+  /^detected address:/i,
+  /^try again\b/i,
+  /^what (?:does that|do you) mean\b/i,
   /\b(?:how (?:can|do) i use|guide me on how|ai feature of this website|navigate this website)\b/i,
 ]
 
@@ -55,115 +60,6 @@ const GENERIC_PLACEHOLDER_TITLES = new Set([
   'civic service request',
   'new grievance',
 ])
-
-const CATEGORY_KEYWORD_GROUPS: Array<{
-  keywords: string[]
-  categoryHints: string[]
-  subcategoryHints?: string[]
-  preferredId?: string
-}> = [
-  {
-    keywords: [
-      'pole',
-      'fallen pole',
-      'electric pole',
-      'wire',
-      'cable',
-      'exposed',
-      'shock',
-      'spark',
-      'short circuit',
-      'transformer',
-      'live',
-      'current',
-      'power',
-      'outage',
-      'msedcl',
-      'mahavitaran',
-      'बिजली',
-      'खंभा',
-      'वीज',
-      'खांब',
-    ],
-    categoryHints: ['street lighting and electricity', 'electricity', 'power', 'msedcl'],
-    subcategoryHints: ['exposed wire', 'electrical hazard', 'pole'],
-    preferredId: 'C010',
-  },
-  {
-    keywords: ['streetlight', 'street light', 'lamp', 'bulb', 'dark', 'दिवा'],
-    categoryHints: ['street lighting and electricity', 'street lighting'],
-    subcategoryHints: ['streetlight not working'],
-    preferredId: 'C009',
-  },
-  {
-    keywords: [
-      'pipe',
-      'pipeline',
-      'leak',
-      'leakage',
-      'burst',
-      'tap',
-      'water',
-      'tanker',
-      'drinking',
-      'supply',
-      'पानी',
-      'पाणी',
-      'नल',
-      'पाईप',
-    ],
-    categoryHints: ['water supply'],
-    subcategoryHints: ['pipeline leakage', 'irregular water supply', 'water quality'],
-    preferredId: 'C003',
-  },
-  {
-    keywords: [
-      'drain',
-      'drainage',
-      'sewage',
-      'sewer',
-      'gutter',
-      'flood',
-      'waterlogging',
-      'blocked',
-      'overflow',
-      'नाली',
-      'गटार',
-    ],
-    categoryHints: ['drainage and flooding', 'sanitation'],
-    subcategoryHints: ['blocked drainage'],
-    preferredId: 'C008',
-  },
-  {
-    keywords: ['garbage', 'trash', 'waste', 'litter', 'dump', 'bin', 'dustbin', 'clean', 'कचरा', 'स्वच्छता'],
-    categoryHints: ['sanitation and waste', 'sanitation'],
-    subcategoryHints: ['missed waste collection', 'open dumping'],
-    preferredId: 'C006',
-  },
-  {
-    keywords: ['pothole', 'road', 'crater', 'highway', 'asphalt', 'footpath', 'sidewalk', 'सड़क', 'गड्ढा', 'रस्ता', 'खड्डा'],
-    categoryHints: ['roads and infrastructure', 'roads'],
-    subcategoryHints: ['potholes', 'damaged roads', 'footpath'],
-    preferredId: 'C001',
-  },
-  {
-    keywords: ['health', 'hospital', 'clinic', 'mosquito', 'dengue', 'malaria', 'medical'],
-    categoryHints: ['public health services', 'health'],
-    subcategoryHints: ['public health centre', 'unsafe public sanitation'],
-    preferredId: 'C011',
-  },
-  {
-    keywords: ['bus', 'transport', 'bus stop', 'auto', 'traffic'],
-    categoryHints: ['transport'],
-    preferredId: 'C021',
-  },
-  {
-    keywords: ['ration', 'free food', 'food grain', 'food supply', 'pds', 'राशन', 'रेशन', 'अन्नधान्य'],
-    categoryHints: ['food and civil supplies', 'food'],
-    subcategoryHints: ['ration shop'],
-    preferredId: 'C025',
-  },
-]
 
 const META_PREFIX_REGEX =
   /^(?:please\s+)?(?:draft|fill)(?:\s+(?:a|the))?\s+grievance(?:\s+(?:for\s+me|for\s+this\s+issue))?\s*[:,-]?\s*/i
@@ -180,25 +76,27 @@ export function cleanCitizenIssueStatement(raw: string): string {
 }
 
 export function looksLikeCivicProblem(text: string): boolean {
-  const clean = text.trim().toLowerCase()
+  const clean = text.trim()
   if (!clean || clean.length < 6) return false
-  if (
-    /^(?:how|what|where|when|who|can you explain|show me|find my|check my)/i.test(clean) &&
-    !CATEGORY_KEYWORD_GROUPS.some((g) => g.keywords.some((kw) => clean.includes(kw)))
-  ) {
+  if (META_CHAT_PATTERNS.some((rx) => rx.test(clean))) return false
+  if (/^(?:how|what|where|when|who|can you explain|show me|find my|check my)\b/i.test(clean)) {
     return false
   }
-  if (CATEGORY_KEYWORD_GROUPS.some((g) => g.keywords.some((kw) => clean.includes(kw)))) {
-    return true
-  }
-  return /\b(fallen|broken|damaged|blocked|overflowing|burst|not working|not receiving|not getting|denied|delayed|issue|problem|complaint|hazard|garbage|sewer|outage|no water|no power|dirty|bribe|corruption|encroachment|missing)\b/i.test(
-    clean,
-  )
+  return true
 }
 
 export function looksLikeDraftOfferReply(replyText: string): boolean {
   return /(?:draft a grievance|draft.*title.*description|submission form|submit a (?:new )?grievance|raise a grievance|file a grievance)/i.test(
     replyText,
+  )
+}
+
+export function isBoilerplateDraftDescription(text: string | null | undefined): boolean {
+  const clean = (text ?? '').trim()
+  if (!clean) return false
+  return (
+    /^civic grievance reported\b/i.test(clean) ||
+    /this issue is causing significant inconvenience and concern for local residents/i.test(clean)
   )
 }
 
@@ -208,12 +106,10 @@ export function extractCitizenIssueText(messages: ConversationSnippet[]): string
     .map((m) => cleanCitizenIssueStatement(m.content))
     .filter((text) => text.length >= 4 && !META_CHAT_PATTERNS.some((rx) => rx.test(text)))
 
-  // Keep only substantive civic problem statements when present so off-topic or
-  // navigation chat turns (e.g. "how to use ai feature", "order me headphones") never
-  // contaminate the drafted grievance text.
+  // Keep only substantive civic problem statements so off-topic, greeting, GPS-echo,
+  // or navigation chat turns never contaminate the drafted grievance text.
   const civicLines = nonMetaLines.filter((text) => looksLikeCivicProblem(text))
-  const chosen = civicLines.length > 0 ? civicLines : nonMetaLines
-  return chosen.join('. ').trim()
+  return civicLines.join('. ').trim()
 }
 
 export function extractAiDraftFromMessages(messages: ConversationSnippet[]): {
@@ -242,35 +138,8 @@ export function extractAiDraftFromMessages(messages: ConversationSnippet[]): {
 }
 
 function buildSmartTitle(issueText: string): string {
-  const cleaned = cleanCitizenIssueStatement(issueText).replace(/\s+/g, ' ')
-  const lower = cleaned.toLowerCase()
-
-  if (/(electric|power|msedcl).*pole|pole.*(fall|broken|damage|lean)|fallen.*pole/i.test(lower)) {
-    return 'Dangerous fallen electric pole hazard blocking the street'
-  }
-  if (/(exposed|live|hanging|broken).*(wire|cable)|electric.*shock|spark/i.test(lower)) {
-    return 'Exposed electrical wire and public safety hazard'
-  }
-  if (/streetlight|street\s*light|lamp.*not working/i.test(lower)) {
-    return 'Non-functional street lights causing dark roadway hazard'
-  }
-  if (/pipe.*leak|leak.*pipe|burst.*pipe|water.*leak/i.test(lower)) {
-    return 'Water pipeline leakage and supply wastage complaint'
-  }
-  if (/no water|water.*shortage|irregular.*water/i.test(lower)) {
-    return 'Irregular or disrupted drinking water supply complaint'
-  }
-  if (/drain|sewage|gutter|overflow|waterlog/i.test(lower)) {
-    return 'Blocked drainage and sewage overflow in residential area'
-  }
-  if (/pothole|damaged road|broken road|crater/i.test(lower)) {
-    return 'Damaged road surface and severe pothole hazard'
-  }
-  if (/garbage|waste|litter|trash|dump/i.test(lower)) {
-    return 'Uncollected garbage and solid waste accumulation complaint'
-  }
-
-  if (!cleaned) return 'Urgent civic infrastructure complaint'
+  const cleaned = cleanCitizenIssueStatement(issueText).replace(/\s+/g, ' ').trim()
+  if (!cleaned) return ''
   const firstClause = cleaned.split(/[.!?\n]/)[0]?.trim() || cleaned
   const sentence = firstClause.charAt(0).toUpperCase() + firstClause.slice(1)
   return sentence.length > 110 ? `${sentence.slice(0, 107).trim()}...` : sentence
@@ -278,59 +147,9 @@ function buildSmartTitle(issueText: string): string {
 
 function buildDetailedDescription(issueText: string, addressHint?: string): string {
   const cleaned = cleanCitizenIssueStatement(issueText).replace(/\s+/g, ' ').replace(/[.]+$/, '')
-  const lower = cleaned.toLowerCase()
-  const locationPhrase = addressHint?.trim() ? ` near ${addressHint.trim()}` : ''
-
-  if (/(electric|power|msedcl).*pole|pole.*(fall|broken|damage|lean)|fallen.*pole/i.test(lower)) {
-    return (
-      `An electric pole has fallen down in our street${locationPhrase}, creating a severe public safety hazard ` +
-      `for residents, pedestrians, and passing vehicles due to potential live electrical lines and road obstruction. ` +
-      `Immediate site inspection, power isolation if required, and urgent removal/restoration of the damaged pole ` +
-      `are requested to prevent accidents or prolonged power supply disruption.`
-    )
-  }
-  if (/(exposed|live|hanging|broken).*(wire|cable)|electric.*shock|spark/i.test(lower)) {
-    return (
-      `Exposed or hanging electrical wiring has been observed${locationPhrase}, posing an immediate risk of electrocution ` +
-      `or short-circuit fire to citizens and children in the vicinity. Urgent electrical safety intervention and repair ` +
-      `by the Electricity Distribution Department are requested.`
-    )
-  }
-  if (/streetlight|street\s*light|lamp/i.test(lower)) {
-    return (
-      `The street lighting${locationPhrase} is currently non-functional (${cleaned}), leaving the stretch in complete darkness ` +
-      `after sunset and creating safety concerns for commuters and residents. Kindly inspect and restore the street light promptly.`
-    )
-  }
-  if (/pipe.*leak|leak|burst.*pipe/i.test(lower)) {
-    return (
-      `A water supply pipeline leakage has been reported${locationPhrase} (${cleaned}), resulting in continuous water wastage, ` +
-      `low supply pressure to households, and slippery/waterlogged road conditions. Immediate repair by the Water Supply Department is requested.`
-    )
-  }
-  if (/drain|sewage|gutter|overflow|waterlog/i.test(lower)) {
-    return (
-      `Blocked drainage and sewage overflow have been reported${locationPhrase} (${cleaned}), causing foul odour, unhygienic ` +
-      `conditions, and health risks for nearby residents. Urgent desilting and cleaning of the drain are requested.`
-    )
-  }
-  if (/pothole|damaged road|broken road|crater/i.test(lower)) {
-    return (
-      `Severe road surface damage and potholes exist${locationPhrase} (${cleaned}), causing traffic congestion and risking ` +
-      `vehicular damage and accidents for daily commuters. Urgent road repair work is requested.`
-    )
-  }
-  if (/garbage|waste|litter|trash/i.test(lower)) {
-    return (
-      `Accumulation of uncollected garbage and solid waste has been observed${locationPhrase} (${cleaned}), creating ` +
-      `unsanitary conditions and attracting stray animals and pests. Prompt waste clearance and regular collection are requested.`
-    )
-  }
-
-  return (
-    `Civic grievance reported${locationPhrase}: ${cleaned}. This issue is causing significant inconvenience and concern ` +
-    `for local residents and requires timely inspection and resolution by the concerned municipal department.`
-  )
+  if (!cleaned) return ''
+  const locationPhrase = addressHint?.trim() ? ` (Location: ${addressHint.trim()})` : ''
+  return `${cleaned}${locationPhrase}`
 }
 
 export function formatReadableAddressFromReverse(
@@ -390,7 +209,12 @@ export async function generateStructuredDraftText(params: {
   const fromChat = extractAiDraftFromMessages(combinedMessages)
   const lgDraft = params.langGraphDraft ?? null
   const lgTitle = lgDraft?.title?.trim() ?? ''
-  const lgDesc = lgDraft?.description?.trim() ?? ''
+  const rawLgDesc = lgDraft?.description?.trim() ?? ''
+  const lgDesc = isBoilerplateDraftDescription(rawLgDesc) ? '' : rawLgDesc
+  const chatDesc =
+    fromChat.description && !isBoilerplateDraftDescription(fromChat.description)
+      ? fromChat.description
+      : ''
 
   let title =
     lgTitle.length >= 5 && !GENERIC_PLACEHOLDER_TITLES.has(lgTitle.toLowerCase())
@@ -404,8 +228,8 @@ export async function generateStructuredDraftText(params: {
   let description =
     lgDesc.length >= 40
       ? lgDesc
-      : fromChat.description && fromChat.description.length >= 25
-        ? fromChat.description
+      : chatDesc.length >= 25
+        ? chatDesc
         : buildDetailedDescription(cleanedIssue, params.addressHint)
 
   let categoryHint: string | undefined =
@@ -548,28 +372,19 @@ export function matchCategoryFromCatalog(
 ): CategoryMasterItem | null {
   if (categories.length === 0) return null
 
-  const combined = [cleanCitizenIssueStatement(issueText), hints?.categoryHint, hints?.departmentHint]
+  // Resolve strictly against authoritative catalog fields (no hardcoded keyword rule tables);
+  // semantic sorting and classification are performed by the backend LLM.
+  const combined = [hints?.categoryHint, hints?.departmentHint, cleanCitizenIssueStatement(issueText)]
     .filter(Boolean)
     .join(' ')
     .toLowerCase()
 
   const rawQueryTokens = tokenizeUnicodeWords(combined)
+  if (rawQueryTokens.length === 0) return null
   const paddedQuery = ` ${rawQueryTokens.join(' ')} `
   const queryTokenSet = new Set(
     rawQueryTokens.filter((tok) => tok.length >= 3 && !CATALOG_MATCH_STOPWORDS.has(tok)),
   )
-
-  const activeCategoryHints = new Set<string>()
-  const activeSubcategoryHints = new Set<string>()
-  const preferredIds = new Set<string>()
-
-  for (const group of CATEGORY_KEYWORD_GROUPS) {
-    if (group.keywords.some((kw) => hasWholePhrase(tokenizeUnicodeWords(kw), paddedQuery))) {
-      for (const h of group.categoryHints) activeCategoryHints.add(h)
-      for (const s of group.subcategoryHints ?? []) activeSubcategoryHints.add(s)
-      if (group.preferredId) preferredIds.add(group.preferredId)
-    }
-  }
 
   let bestItem: CategoryMasterItem | null = null
   let bestScore = 0
@@ -578,22 +393,12 @@ export function matchCategoryFromCatalog(
     const catList = tokenizeUnicodeWords(cat.category_name)
     const subList = tokenizeUnicodeWords(cat.subcategory)
     const deptList = tokenizeUnicodeWords(cat.responsible_department_name)
-    const codeLower = cat.responsible_department_code.toLowerCase()
 
     const catTokenSet = new Set(catList.filter((t) => t.length >= 3 && !CATALOG_MATCH_STOPWORDS.has(t)))
     const subTokenSet = new Set(subList.filter((t) => t.length >= 3 && !CATALOG_MATCH_STOPWORDS.has(t)))
     const deptTokenSet = new Set(deptList.filter((t) => t.length >= 3 && !CATALOG_MATCH_STOPWORDS.has(t)))
-    const paddedHaystack = ` ${[...catList, ...subList, ...deptList, codeLower].join(' ')} `
-    const paddedSub = ` ${subList.join(' ')} `
     let score = 0
 
-    if (preferredIds.has(cat.category_id)) score += 12
-    for (const s of activeSubcategoryHints) {
-      if (hasWholePhrase(tokenizeUnicodeWords(s), paddedSub)) score += 10
-    }
-    for (const h of activeCategoryHints) {
-      if (hasWholePhrase(tokenizeUnicodeWords(h), paddedHaystack)) score += 6
-    }
     if (hasWholePhrase(subList, paddedQuery)) score += 12
     if (hasWholePhrase(catList, paddedQuery)) score += 8
     if (hasWholePhrase(deptList, paddedQuery)) score += 6

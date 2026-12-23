@@ -76,131 +76,6 @@ _GREETING_RE = re.compile(
     flags=re.IGNORECASE,
 )
 
-_KEYWORD_RULES: tuple[tuple[tuple[str, ...], str], ...] = (
-    (
-        (
-            "pole",
-            "fallen pole",
-            "electric pole",
-            "wire",
-            "cable",
-            "exposed",
-            "shock",
-            "spark",
-            "short circuit",
-            "transformer",
-            "live",
-            "power",
-            "outage",
-            "msedcl",
-            "बिजली",
-            "खंभा",
-            "तार",
-            "करंट",
-            "शॉर्ट सर्किट",
-            "वीज",
-            "खांब",
-            "ट्रान्सफॉर्मर",
-            "vij",
-            "bijli",
-            "khamb",
-        ),
-        "C010",
-    ),
-    (
-        ("streetlight", "street light", "lamp", "bulb", "dark", "दिवा", "बत्ती", "लाइट", "अंधार"),
-        "C009",
-    ),
-    (
-        (
-            "pipe",
-            "pipeline",
-            "leak",
-            "leakage",
-            "burst",
-            "tap",
-            "पाणी",
-            "पानी",
-            "नल",
-            "पाईप",
-            "पाइपलाइन",
-            "पाणीपुरवठा",
-            "paani",
-            "pani",
-        ),
-        "C003",
-    ),
-    (
-        (
-            "irregular",
-            "no water",
-            "water shortage",
-            "water supply",
-            "पाणी नाही",
-            "पानी नहीं",
-            "कम दबाव",
-        ),
-        "C004",
-    ),
-    (
-        (
-            "dirty water",
-            "contaminated",
-            "water quality",
-            "अशुद्ध पाणी",
-            "गंदा पानी",
-            "दुर्गंधीयुक्त",
-        ),
-        "C005",
-    ),
-    (
-        (
-            "drain",
-            "drainage",
-            "sewage",
-            "sewer",
-            "gutter",
-            "flood",
-            "waterlog",
-            "नाली",
-            "गटार",
-            "सांडपाणी",
-            "तुंबलेली",
-            "ड्रेनेज",
-            "gatar",
-            "naali",
-        ),
-        "C008",
-    ),
-    (
-        ("garbage", "trash", "waste", "collection", "dustbin", "bin", "कचरा", "कचराकुंडी", "kachra"),
-        "C006",
-    ),
-    (("open dump", "litter", "garbage dump"), "C007"),
-    (
-        (
-            "pothole",
-            "crater",
-            "road",
-            "highway",
-            "asphalt",
-            "सड़क",
-            "सडक",
-            "गड्ढा",
-            "खड्डा",
-            "खड्डे",
-            "रस्ता",
-            "रस्ते",
-            "rasta",
-            "khadda",
-            "gaddha",
-        ),
-        "C001",
-    ),
-    (("footpath", "sidewalk", "pavement", "पदपथ"), "C002"),
-    (("corrupt", "bribe", "harass", "threat", "safety", "रिश्वत", "लाच"), "C026"),
-)
-
 _FALLBACK_CATALOG: list[dict[str, str]] = [
     {
         "category_id": "C001",
@@ -287,20 +162,17 @@ def load_category_master_rows() -> tuple[dict[str, str], ...]:
 
 
 def lookup_grievance_categories(query: str, limit: int = 5) -> list[dict[str, str]]:
-    """Search Category Master rows dynamically using whole-word Unicode token matching."""
-    from app.features.ai_support.catalog_grounding import (
-        matches_keyword_boundary,
-        score_catalog_text_match,
-    )
+    """Search official Category Master rows by whole-word catalog field relevance.
+
+    Zero hardcoded keyword-to-category rules are used; semantic classification is
+    performed by the LLM against the live catalog snapshot.
+    """
+    from app.features.ai_support.catalog_grounding import score_catalog_text_match
 
     rows = load_category_master_rows()
     q = query.strip()
     if not q:
         return list(rows[:limit])
-    matched_rule_ids: set[str] = set()
-    for keywords, cid in _KEYWORD_RULES:
-        if any(matches_keyword_boundary(q, kw) for kw in keywords):
-            matched_rule_ids.add(cid)
 
     scored: list[tuple[int, dict[str, str]]] = []
     for row in rows:
@@ -310,8 +182,6 @@ def lookup_grievance_categories(query: str, limit: int = 5) -> list[dict[str, st
             subcategory=row["subcategory"],
             department_name=row["department_name"],
         )
-        if row["category_id"] in matched_rule_ids:
-            score += 12
         if score > 0:
             scored.append((score, row))
     scored.sort(key=lambda item: item[0], reverse=True)
@@ -391,25 +261,13 @@ def strip_conversational_meta(raw_text: str) -> str:
 
 
 def is_civic_problem_text(raw_text: str) -> bool:
-    """Return True when text describes an actual civic issue rather than a navigation query."""
+    """Lightweight filter rejecting empty or UI how-to/meta queries (LLM decides intent)."""
     lower = raw_text.strip().lower()
     if len(lower) < 6:
         return False
     if any(phrase in lower for phrase in _HOWTO_OR_META_PATTERNS):
         return False
-    if any(kw in lower for keywords, _ in _KEYWORD_RULES for kw in keywords):
-        return True
-    return bool(
-        re.search(
-            r"\b(fallen|broken|damaged|blocked|overflowing|burst|not working|"
-            r"hazard|leak|garbage|sewer|outage|no water|no power|complaint)\b",
-            lower,
-        )
-        or any(
-            hi_mr in raw_text
-            for hi_mr in ("पडला", "गिर", "खराब", "बंद", "तुंबली", "गळती", "फूट", "धोका", "खतरा")
-        )
-    )
+    return True
 
 
 def _build_formal_title(cleaned_issue: str) -> str:
@@ -546,23 +404,30 @@ def synthesize_unified_grievance_draft(
     )[:80]
 
     raw_title = existing_draft.title.strip() if existing_draft and existing_draft.title else ""
-    title = (
-        raw_title
-        if raw_title and raw_title.lower() not in _GENERIC_TITLES and len(raw_title) >= 8
-        else _build_formal_title(cleaned or raw_text)
-    )[:160]
+    if existing_draft is not None and raw_title:
+        title = raw_title[:160]
+    else:
+        title = (
+            raw_title
+            if raw_title and raw_title.lower() not in _GENERIC_TITLES and len(raw_title) >= 8
+            else _build_formal_title(cleaned or raw_text)
+        )[:160]
 
     raw_desc = (
         existing_draft.description.strip() if existing_draft and existing_draft.description else ""
     )
-    is_lazy_echo = (
-        not raw_desc or len(raw_desc) < 40 or raw_desc.lower() == raw_text.strip().lower()
-    )
-    description = (
-        _build_formal_description(cleaned or raw_text, resolved_locality)
-        if is_lazy_echo
-        else raw_desc
-    )[:2000]
+    if existing_draft is not None and raw_desc:
+        # Never overwrite an LLM-authored draft description with raw chat templates.
+        description = raw_desc[:2000]
+    else:
+        is_lazy_echo = (
+            not raw_desc or len(raw_desc) < 40 or raw_desc.lower() == raw_text.strip().lower()
+        )
+        description = (
+            _build_formal_description(cleaned or raw_text, resolved_locality)
+            if is_lazy_echo
+            else raw_desc
+        )[:2000]
 
     category_hint = (
         (matched_cat["category_name"] if matched_cat else "")

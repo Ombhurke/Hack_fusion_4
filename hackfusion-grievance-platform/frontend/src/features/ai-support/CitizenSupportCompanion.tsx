@@ -14,6 +14,7 @@ import {
   extractAiDraftFromMessages,
   extractCitizenIssueText,
   generateStructuredDraftText,
+  isBoilerplateDraftDescription,
   looksLikeCivicProblem,
   looksLikeDraftOfferReply,
   matchCategoryFromCatalog,
@@ -1198,11 +1199,18 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
         resolvedSeed?.title &&
           resolvedSeed.title.trim().length >= 5 &&
           resolvedSeed?.description &&
-          resolvedSeed.description.trim().length >= 40,
+          resolvedSeed.description.trim().length >= 40 &&
+          !isBoilerplateDraftDescription(resolvedSeed.description),
       )
       const fetchAiDraftPromise =
-        hasLangGraphSeed || (existingAiDraft.title && existingAiDraft.description)
-          ? Promise.resolve<string | null>(null)
+        hasLangGraphSeed ||
+        (existingAiDraft.title &&
+          existingAiDraft.description &&
+          !isBoilerplateDraftDescription(existingAiDraft.description))
+          ? Promise.resolve<{ reply: string | null; draft: PrefilledGrievanceDraft | null }>({
+              reply: null,
+              draft: null,
+            })
           : ensureSession()
               .then(({ sid, tok, jwt: sessToken }) =>
                 sendSupportMessage(
@@ -1215,10 +1223,14 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
                   captureSafePageObservation(),
                 ),
               )
-              .then((res) => (res.error ? null : res.reply))
-              .catch(() => null)
+              .then((res) =>
+                res.error
+                  ? { reply: null, draft: null }
+                  : { reply: res.reply, draft: res.grievance_draft ?? null },
+              )
+              .catch(() => ({ reply: null, draft: null }))
 
-      const [categories, jurisdictions, detected, aiDraftReplyText] = await Promise.all([
+      const [categories, jurisdictions, detected, aiDraftRes] = await Promise.all([
         hasToken
           ? fetchCategoryCatalog().catch(() => [] as CategoryMasterItem[])
           : Promise.resolve([] as CategoryMasterItem[]),
@@ -1228,17 +1240,19 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
         tryAutoDetectCurrentAddress(locale, hasToken),
         fetchAiDraftPromise,
       ])
+      const effectiveSeed = resolvedSeed ?? aiDraftRes.draft
+      const aiDraftReplyText = aiDraftRes.reply
 
       const locality =
         detected.addressText?.trim() ||
-        resolvedSeed?.locality?.trim() ||
+        effectiveSeed?.locality?.trim() ||
         ''
 
       const talukaSearchCorpus = [
         detected.fullDisplayAddress ?? '',
         locality,
-        resolvedSeed?.taluka_name ?? '',
-        resolvedSeed?.taluka_hint ?? '',
+        effectiveSeed?.taluka_name ?? '',
+        effectiveSeed?.taluka_hint ?? '',
         issueText,
       ]
         .filter(Boolean)
@@ -1247,7 +1261,7 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
 
       const resolvedTalukaName =
         matchedJurisdiction?.name ??
-        (resolvedSeed?.taluka_name?.trim() || resolvedSeed?.taluka_hint?.trim() || '')
+        (effectiveSeed?.taluka_name?.trim() || effectiveSeed?.taluka_hint?.trim() || '')
       const resolvedJurisdictionId = matchedJurisdiction?.id ?? ''
 
       const structured = await generateStructuredDraftText({
@@ -1257,33 +1271,33 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
         language: locale,
         hasAuthToken: hasToken,
         aiDraftReplyText,
-        langGraphDraft: resolvedSeed,
+        langGraphDraft: effectiveSeed,
       })
 
       const matchedCategory =
-        (resolvedSeed?.category_id
-          ? categories.find((c) => c.category_id === resolvedSeed.category_id)
+        (effectiveSeed?.category_id
+          ? categories.find((c) => c.category_id === effectiveSeed.category_id)
           : undefined) ??
         matchCategoryFromCatalog(issueText, categories, {
           categoryHint:
             structured.categoryHint ??
-            resolvedSeed?.subcategory ??
-            resolvedSeed?.category_name ??
-            resolvedSeed?.category_hint,
-          departmentHint: structured.departmentHint ?? resolvedSeed?.department_name,
+            effectiveSeed?.subcategory ??
+            effectiveSeed?.category_name ??
+            effectiveSeed?.category_hint,
+          departmentHint: structured.departmentHint ?? effectiveSeed?.department_name,
         })
 
       advanceDraftWizard({
         step: 'idle',
         title: structured.title,
         description: structured.description,
-        categoryName: matchedCategory?.category_name ?? resolvedSeed?.category_name ?? '',
-        categoryId: matchedCategory?.category_id ?? resolvedSeed?.category_id ?? '',
+        categoryName: matchedCategory?.category_name ?? effectiveSeed?.category_name ?? '',
+        categoryId: matchedCategory?.category_id ?? effectiveSeed?.category_id ?? '',
         categoryHint: structured.categoryHint ?? matchedCategory?.subcategory,
         departmentHint:
           structured.departmentHint ??
           matchedCategory?.responsible_department_name ??
-          resolvedSeed?.department_name,
+          effectiveSeed?.department_name,
         jurisdictionId: resolvedJurisdictionId,
         talukaName: resolvedTalukaName,
         locality,

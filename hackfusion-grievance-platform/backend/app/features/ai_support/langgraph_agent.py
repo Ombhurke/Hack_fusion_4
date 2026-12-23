@@ -25,7 +25,6 @@ from app.core.auth import AuthenticatedCitizen
 from app.features.ai_support.app_navigator_agent import NavigationSubAgent
 from app.features.ai_support.attachment_intelligence import AttachmentBatchAnalysis
 from app.features.ai_support.catalog_drafting import (
-    is_civic_problem_text,
     synthesize_unified_grievance_draft,
 )
 from app.features.ai_support.catalog_grounding import (
@@ -1021,28 +1020,12 @@ class SupportTurnLangGraphRunner:
             grievance_draft = None
         elif llm_response.draft_stage == "ready_to_prefill":
             if grievance_draft is None:
-                facts_summary = "; ".join(f"{k}: {v}" for k, v in merged_facts.items())
-                seed_text = facts_summary or payload.content
-                grievance_draft = _synthesize_grievance_draft(seed_text)
-            if grievance_draft is not None:
+                # Never fabricate a draft by dumping raw chat text when the LLM omitted one.
+                client_action = "none"
+            else:
                 grievance_draft = grievance_draft.model_copy(update={"ready_to_prefill": True})
                 if client_action == "none":
                     client_action = "prefill_grievance_form"
-        elif grievance_draft is None and (
-            intent_id == "support.submission_guidance"
-            or (
-                intent_id in {"support.general_help", "support.ambiguous"}
-                and is_civic_problem_text(payload.content)
-            )
-        ):
-            issue_source = payload.content
-            if not is_civic_problem_text(issue_source):
-                for candidate in reversed(state.get("outbound_context", [])):
-                    if candidate.get("role") == "user" and candidate.get("content"):
-                        if is_civic_problem_text(candidate["content"]):
-                            issue_source = candidate["content"]
-                            break
-            grievance_draft = _synthesize_grievance_draft(issue_source)
 
         cc_ctx = payload.client_context
         user_corpus = " ".join(
@@ -1145,22 +1128,36 @@ class SupportTurnLangGraphRunner:
             if prior_updates:
                 grievance_draft = grievance_draft.model_copy(update=prior_updates)
 
-            user_history_parts = [
-                str(m.get("content") or "")
-                for m in state.get("outbound_context", [])
-                if m.get("role") == "user" and m.get("content")
-            ]
-            user_history_parts.append(payload.content)
-            facts_part = "; ".join(f"{k}: {v}" for k, v in merged_facts.items())
-            if facts_part:
-                user_history_parts.append(facts_part)
-            issue_seed = " | ".join(p.strip() for p in user_history_parts if p.strip())
-            enriched = _synthesize_grievance_draft(
-                issue_seed,
-                existing_draft=grievance_draft,
-            )
-            if enriched is not None:
-                grievance_draft = enriched
+            # Enrich ONLY timing/reference/catalog metadata from the LLM's own draft + current
+            # turn phrasing — NEVER dump the full raw chat history into title/description.
+            derived_date, derived_duration = _extract_relative_timing(payload.content)
+            if not grievance_draft.incident_date:
+                date_match = _ISO_DATE_RE.search(payload.content)
+                candidate_date = date_match.group(1) if date_match else derived_date
+                if candidate_date:
+                    parsed_date = sanitize_incident_date_value(candidate_date)
+                    if parsed_date:
+                        grievance_draft = grievance_draft.model_copy(
+                            update={"incident_date": parsed_date}
+                        )
+            if derived_duration and (
+                not grievance_draft.incident_duration
+                or (
+                    grievance_draft.incident_duration == "today_new"
+                    and derived_duration != "today_new"
+                )
+            ):
+                grievance_draft = grievance_draft.model_copy(
+                    update={"incident_duration": derived_duration}
+                )
+            if not grievance_draft.reference_number:
+                ref_match = _REF_CODE_RE.search(payload.content)
+                if ref_match:
+                    candidate_ref = sanitize_reference_number_value(ref_match.group(1))
+                    if candidate_ref and any(ch.isdigit() for ch in candidate_ref):
+                        grievance_draft = grievance_draft.model_copy(
+                            update={"reference_number": candidate_ref}
+                        )
             grievance_draft = ground_grievance_draft(grievance_draft, catalog_snapshot)
 
             # Declarative backend completeness gate: never allow ready_to_prefill without a
@@ -1231,6 +1228,15 @@ class SupportTurnLangGraphRunner:
                     ),
                 )
             else:
+                eval_categories = [
+                    {
+                        "category_id": c.category_id,
+                        "category_name": c.category_name,
+                        "subcategory": c.subcategory,
+                        "department_name": c.department_name,
+                    }
+                    for c in catalog_snapshot.categories
+                ]
                 coherence_verdict_out = await verify_draft_coherence(
                     self._provider,
                     draft=grievance_draft,
@@ -1244,8 +1250,58 @@ class SupportTurnLangGraphRunner:
                     ],
                     locale=llm_response.language,
                     trace_id=trace_id,
+                    catalog_categories=eval_categories or None,
                 )
-            if coherence_verdict_out is not None and not coherence_verdict_out.is_coherent:
+            _CATEGORY_ONLY_FIELDS = {
+                "category_id",
+                "category_name",
+                "subcategory",
+                "department_name",
+            }
+            rec_id = (
+                (coherence_verdict_out.recommended_category_id or "").strip().lower()
+                if coherence_verdict_out is not None
+                else ""
+            )
+            rec_cat = (
+                next(
+                    (c for c in catalog_snapshot.categories if c.category_id.lower() == rec_id),
+                    None,
+                )
+                if rec_id and catalog_snapshot.categories
+                else None
+            )
+            is_category_only_mismatch = bool(
+                coherence_verdict_out is not None
+                and not coherence_verdict_out.is_coherent
+                and coherence_verdict_out.verdict == "inconsistent"
+                and rec_cat is not None
+                and coherence_verdict_out.problematic_fields
+                and set(coherence_verdict_out.problematic_fields).issubset(_CATEGORY_ONLY_FIELDS)
+            )
+            if is_category_only_mismatch and rec_cat is not None:
+                # Auto-reground when the ONLY issue is a misclassified category and the
+                # LLM evaluator selected a verified replacement from the live catalog.
+                grievance_draft = grievance_draft.model_copy(
+                    update={
+                        "category_id": rec_cat.category_id,
+                        "category_name": rec_cat.category_name,
+                        "subcategory": rec_cat.subcategory,
+                        "department_name": rec_cat.department_name,
+                        "category_hint": rec_cat.category_name,
+                    }
+                )
+                self._telemetry.emit(
+                    "support.draft.category_evaluated",
+                    outcome="success",
+                    trace_id=trace_id,
+                    safe_dimensions={
+                        "category_id": rec_cat.category_id,
+                        "auto_corrected": True,
+                        "locale": llm_response.language,
+                    },
+                )
+            elif coherence_verdict_out is not None and not coherence_verdict_out.is_coherent:
                 blocked_for_coherence = True
                 if coherence_verdict_out.verdict == "implausible_location":
                     resolved_location_confirmed = False
@@ -1268,6 +1324,31 @@ class SupportTurnLangGraphRunner:
                         "verdict": coherence_verdict_out.verdict,
                         "locale": llm_response.language,
                         "issue_count": len(coherence_verdict_out.issues),
+                    },
+                )
+            elif (
+                coherence_verdict_out is not None
+                and coherence_verdict_out.is_coherent
+                and rec_cat is not None
+                and rec_cat.category_id.lower() != grievance_draft.category_id.strip().lower()
+            ):
+                grievance_draft = grievance_draft.model_copy(
+                    update={
+                        "category_id": rec_cat.category_id,
+                        "category_name": rec_cat.category_name,
+                        "subcategory": rec_cat.subcategory,
+                        "department_name": rec_cat.department_name,
+                        "category_hint": rec_cat.category_name,
+                    }
+                )
+                self._telemetry.emit(
+                    "support.draft.category_evaluated",
+                    outcome="success",
+                    trace_id=trace_id,
+                    safe_dimensions={
+                        "category_id": rec_cat.category_id,
+                        "auto_corrected": False,
+                        "locale": llm_response.language,
                     },
                 )
 

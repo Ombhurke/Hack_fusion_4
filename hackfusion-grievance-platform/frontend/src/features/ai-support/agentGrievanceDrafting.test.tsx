@@ -136,6 +136,8 @@ function buildApiFetchMock(options: { onCreateGrievance?: (body: Record<string, 
       )
     }
     if (url.endsWith('/messages')) {
+      const bodyStr = String(init?.body ?? '')
+      const isDraftRequest = bodyStr.includes('Draft a formal grievance')
       return new Response(
         JSON.stringify({
           message_id: '22222222-2222-2222-2222-222222222222',
@@ -143,9 +145,22 @@ function buildApiFetchMock(options: { onCreateGrievance?: (body: Record<string, 
           intent: 'support.submission_guidance',
           confidence_band: 'high',
           clarification_needed: false,
-          reply:
-            'Sorry to hear about the fallen electric pole! Would you like me to draft this grievance?',
+          reply: isDraftRequest
+            ? '**Title:** Fallen electric pole hazard blocking the street\n**Description:** An electric pole has fallen down in our street, creating a severe public safety hazard for residents and vehicles. Urgent inspection and restoration are requested.\n**Suggested Department:** Electricity Distribution Department'
+            : 'Sorry to hear about the fallen electric pole! Would you like me to draft this grievance?',
           language: 'en',
+          grievance_draft: isDraftRequest
+            ? {
+                title: 'Fallen electric pole hazard blocking the street',
+                description:
+                  'An electric pole has fallen down in our street, creating a severe public safety hazard for residents and vehicles. Urgent inspection and restoration are requested.',
+                category_id: 'C010',
+                category_name: 'Street Lighting and Electricity',
+                subcategory: 'Exposed wire / electrical hazard',
+                department_name: 'Electricity Distribution Department',
+                ready_to_prefill: true,
+              }
+            : null,
           citations: [],
           suggested_actions: [],
           tool_executions: [],
@@ -347,7 +362,7 @@ describe('LokSuno Sahayak interactive grievance pre-filling', () => {
 
     await waitFor(() => {
       expect(
-        screen.getByText('Dangerous fallen electric pole hazard blocking the street'),
+        screen.getByText('Fallen electric pole hazard blocking the street'),
       ).toBeInTheDocument()
     })
     expect(screen.getAllByText(/Station Road, Vazirabad, Rui, Nanded/i).length).toBeGreaterThanOrEqual(1)
@@ -361,7 +376,7 @@ describe('LokSuno Sahayak interactive grievance pre-filling', () => {
     })
     const submittedBody = submissions[0]
     expect(submittedBody).toMatchObject({
-      title: 'Dangerous fallen electric pole hazard blocking the street',
+      title: 'Fallen electric pole hazard blocking the street',
       category_id: 'C010',
       subcategory: 'Exposed wire / electrical hazard',
       jurisdiction_id: '00000000-0000-4000-8000-000000000101',
