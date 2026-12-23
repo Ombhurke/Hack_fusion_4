@@ -210,6 +210,85 @@ export interface PrefilledGrievanceDraft {
   ready_to_prefill?: boolean
 }
 
+export type PublicInfoVerificationLabel =
+  | 'officially_confirmed'
+  | 'announced'
+  | 'news_reported'
+  | 'conflicting'
+  | 'unverified'
+
+export type PublicPolicyLifecycleStatus =
+  | 'announced'
+  | 'effective'
+  | 'expired'
+  | 'superseded'
+  | 'unknown'
+
+export interface PublicInfoSourceItem {
+  source_id: string
+  title: string
+  url: string
+  domain: string
+  authority_tier: 1 | 2 | 3 | 4 | 5
+  authority_label: string
+  published_date?: string | null
+  effective_date?: string | null
+  verified_official: boolean
+  snippet?: string | null
+}
+
+export interface PublicInfoClaimItem {
+  statement: string
+  status: PublicPolicyLifecycleStatus
+  verification_label: PublicInfoVerificationLabel
+  effective_date?: string | null
+  expiry_or_deadline?: string | null
+  supersedes?: string | null
+  source_ids: string[]
+  disagreement_note?: string | null
+}
+
+export interface SearchSuggestionChip {
+  label: string
+  search_url: string
+}
+
+export interface GoogleSearchAttributionPayload {
+  attribution_required: boolean
+  provider_label: 'Google Search'
+  web_search_queries: string[]
+  suggestions: SearchSuggestionChip[]
+}
+
+export interface PublicInfoNextActionItem {
+  action_id: string
+  label: string
+  kind: 'navigate' | 'draft_grievance' | 'open_portal' | 'check_case'
+  route?: string | null
+}
+
+export interface PublicInformationResultPayload {
+  answer: string
+  checked_at: string
+  checked_at_display: string
+  jurisdiction?: string | null
+  resolved_date_ist: string
+  claims: PublicInfoClaimItem[]
+  sources: PublicInfoSourceItem[]
+  next_actions: PublicInfoNextActionItem[]
+  result_state: 'answered' | 'needs_context' | 'insufficient_evidence' | 'unavailable'
+  clarifying_question?: string | null
+  verification_label: PublicInfoVerificationLabel
+  verification_summary: string
+  checklist_items: string[]
+  search_attribution?: GoogleSearchAttributionPayload | null
+  disclaimer?: string | null
+  journey_type?: string
+  mixed_personal_notice?: string | null
+  fallback_to_official_portal?: boolean
+  correlation_id: string
+}
+
 export interface SupportMessageResponse {
   message_id: string
   session_id: string
@@ -229,6 +308,7 @@ export interface SupportMessageResponse {
   client_action?: SupportClientAction
   attach_uploaded_files_to_form?: boolean
   attachments?: SessionAttachmentSummary[]
+  public_information?: PublicInformationResultPayload | null
   emergency_bypass_triggered: boolean
   handoff_recommended: boolean
   provider_used?: string | null

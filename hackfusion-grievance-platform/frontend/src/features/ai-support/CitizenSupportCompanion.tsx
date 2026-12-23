@@ -987,6 +987,7 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
               citations: nextResp.citations,
               suggestedActions: nextResp.suggested_actions,
               grievanceDraft: nextResp.grievance_draft,
+              publicInformation: nextResp.public_information ?? null,
               draftActiveQa: Boolean(
                 nextResp.draft_state?.active && nextResp.draft_state.stage === 'gathering_info',
               ),
@@ -1711,6 +1712,7 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
           citations: resp.citations,
           suggestedActions: resp.suggested_actions,
           grievanceDraft: resp.grievance_draft,
+          publicInformation: resp.public_information ?? null,
           tourId: detectedTour,
           canDraftGrievance: canOfferDraft,
           draftActiveQa: isActiveQa,
@@ -2535,6 +2537,7 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
               <>
                 <SupportMessageBubbleList
                   variant="inline"
+                  locale={locale}
                   messages={messages}
                   draftFlow={draftFlow}
                   setDraftFlow={setDraftFlow}
@@ -2812,6 +2815,7 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
                 )}
 
               <SupportMessageBubbleList
+                locale={locale}
                 messages={messages}
                 draftFlow={draftFlow}
                 setDraftFlow={setDraftFlow}

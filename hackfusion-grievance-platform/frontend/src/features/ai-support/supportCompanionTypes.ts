@@ -1,6 +1,11 @@
 import type { CategoryMasterItem, IncidentDurationCode, JurisdictionItem } from '../../types/citizen'
 import type { AgentGpsPayload } from './grievanceDraftBridge'
-import type { CitationItem, PrefilledGrievanceDraft, SuggestedAction } from './supportTypes'
+import type {
+  CitationItem,
+  PrefilledGrievanceDraft,
+  PublicInformationResultPayload,
+  SuggestedAction,
+} from './supportTypes'
 
 export interface ChatAttachmentChip {
   filename: string
@@ -17,6 +22,7 @@ export interface ChatEntry {
   citations?: CitationItem[]
   suggestedActions?: SuggestedAction[]
   grievanceDraft?: PrefilledGrievanceDraft | null
+  publicInformation?: PublicInformationResultPayload | null
   attachments?: ChatAttachmentChip[]
   attachmentWarning?: string
   errorRetryText?: string

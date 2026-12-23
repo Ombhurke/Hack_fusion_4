@@ -1,5 +1,7 @@
 import React from 'react'
+import type { LanguageCode } from '../../types/citizen'
 import { EVIDENCE_INPUT_ACCEPT } from '../evidence/evidence-utils'
+import { PublicInformationCard } from './PublicInformationCard'
 import {
   type AgentDraftFlowState,
   type ChatEntry,
@@ -8,6 +10,7 @@ import type { PrefilledGrievanceDraft } from './supportTypes'
 
 interface SupportMessageBubbleListProps {
   messages: ChatEntry[]
+  locale?: LanguageCode
   variant?: 'floating' | 'inline'
   draftFlow: AgentDraftFlowState
   setDraftFlow: React.Dispatch<React.SetStateAction<AgentDraftFlowState>>
@@ -33,6 +36,7 @@ interface SupportMessageBubbleListProps {
 
 export const SupportMessageBubbleList: React.FC<SupportMessageBubbleListProps> = ({
   messages,
+  locale = 'en',
   variant = 'floating',
   draftFlow,
   setDraftFlow,
@@ -128,6 +132,15 @@ export const SupportMessageBubbleList: React.FC<SupportMessageBubbleListProps> =
               </span>
             ))}
           </div>
+        )}
+
+        {m.publicInformation && (
+          <PublicInformationCard
+            info={m.publicInformation}
+            locale={locale}
+            onNavigateSafe={onNavigateSafe}
+            onTriggerDraftWorkflow={() => onTriggerDraftWorkflow(null)}
+          />
         )}
 
         {m.suggestedActions && m.suggestedActions.length > 0 && (
