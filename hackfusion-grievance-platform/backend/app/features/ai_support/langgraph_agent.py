@@ -1039,7 +1039,7 @@ class SupportTurnLangGraphRunner:
         has_live_gps = bool(
             cc_ctx is not None
             and cc_ctx.gps_available is True
-            and (cc_ctx.gps_address or "").strip()
+            and bool((cc_ctx.gps_address or "").strip() or (cc_ctx.saved_taluka_name or "").strip())
         )
         has_user_confirmed_suggestion = bool(
             cc_ctx is not None

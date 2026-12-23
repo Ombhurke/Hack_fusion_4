@@ -342,8 +342,12 @@ _CATALOG_MATCH_STOPWORDS = frozenset(
 
 
 def tokenize_catalog_text(text: str) -> list[str]:
-    """Extract lowercase Unicode word tokens (English, Hindi, Marathi) without punctuation."""
-    return [tok for tok in re.findall(r"[^\W_]+", (text or "").lower()) if len(tok) >= 2]
+    """Extract lowercase Unicode word tokens (preserving Devanagari vowel signs/matras)."""
+    return [
+        tok
+        for tok in re.findall(r"(?:[^\W_]|[\u0900-\u097f])+", (text or "").lower())
+        if len(tok) >= 2
+    ]
 
 
 def _whole_phrase_in(phrase_tokens: list[str], query_padded: str) -> bool:

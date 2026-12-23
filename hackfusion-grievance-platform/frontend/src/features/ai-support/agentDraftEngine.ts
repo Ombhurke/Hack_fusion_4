@@ -519,7 +519,7 @@ const CATALOG_MATCH_STOPWORDS = new Set([
 function tokenizeUnicodeWords(text: string): string[] {
   return text
     .toLowerCase()
-    .split(/[^\p{L}\p{N}]+/u)
+    .split(/[^\p{L}\p{N}\p{M}]+/u)
     .map((tok) => tok.trim())
     .filter((tok) => tok.length >= 2)
 }
