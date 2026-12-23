@@ -10,6 +10,7 @@ import {
   mapFriendlyAuthError,
   sessionToCitizenAuth,
   setAuthClientForTests,
+  signInWithGoogle,
   type MinimalAuthClient,
 } from './authService'
 
@@ -602,5 +603,34 @@ describe('LokSuno Supabase Magic Link Auth (mocked client, no real emails sent)'
     expect(onPasswordConfigured).toHaveBeenCalledTimes(1)
     expect(callOrder).toEqual(['updateUser', 'updateProfile'])
     fetchSpy.mockRestore()
+  })
+
+  it('maps Google OAuth errors truthfully instead of Magic Link messages and sets select_account', async () => {
+    const denied = mapFriendlyAuthError({
+      code: 'access_denied',
+      message: 'User denied access',
+    } as never)
+    expect(denied.message).toMatch(/Google sign-in was cancelled or denied/i)
+    expect(denied.message).not.toMatch(/Magic Link/i)
+
+    const exchangeFail = mapFriendlyAuthError({
+      code: 'server_error',
+      message: 'Unable to exchange external code',
+    } as never)
+    expect(exchangeFail.message).toMatch(/Google OAuth sign-in failed/i)
+    expect(exchangeFail.message).toMatch(/Unable to exchange external code/i)
+    expect(exchangeFail.message).not.toMatch(/Magic Link/i)
+
+    const signInWithOAuth = vi.fn().mockResolvedValue({ data: { url: 'https://accounts.google.com' }, error: null })
+    setAuthClientForTests(createMockAuthClient({ signInWithOAuth }))
+    const res = await signInWithGoogle()
+    expect(res.ok).toBe(true)
+    expect(signInWithOAuth).toHaveBeenCalledWith({
+      provider: 'google',
+      options: {
+        redirectTo: `${window.location.origin}/auth/callback`,
+        queryParams: { prompt: 'select_account' },
+      },
+    })
   })
 })

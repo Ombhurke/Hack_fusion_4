@@ -181,8 +181,38 @@ export function mapFriendlyAuthError(
   }
 
   if (
-    code.includes('otp_expired') ||
+    code.includes('access_denied') ||
+    rawMessage.includes('access_denied') ||
+    rawMessage.includes('access denied')
+  ) {
+    return {
+      code: 'expired_or_invalid',
+      message:
+        'Google sign-in was cancelled or denied. Please try again and allow access to continue.',
+    }
+  }
+
+  if (
+    code.includes('bad_oauth_state') ||
     code.includes('bad_oauth_callback') ||
+    code.includes('oauth_provider_not_supported') ||
+    code.includes('unexpected_failure') ||
+    code.includes('server_error') ||
+    rawMessage.includes('unable to exchange external code') ||
+    rawMessage.includes('bad_oauth') ||
+    rawMessage.includes('oauth')
+  ) {
+    const detail = (err?.message ?? '').trim()
+    return {
+      code: 'expired_or_invalid',
+      message: detail
+        ? `Google OAuth sign-in failed (${detail}). Verify Supabase Redirect URLs include ${typeof window !== 'undefined' ? `${window.location.origin}/auth/callback` : '/auth/callback'} and Google Cloud Console has the Supabase callback URI.`
+        : 'Google OAuth sign-in could not be completed. Verify your Supabase Redirect URLs and Google OAuth Client ID/Secret configuration.',
+    }
+  }
+
+  if (
+    code.includes('otp_expired') ||
     code.includes('flow_state') ||
     rawMessage.includes('expired') ||
     rawMessage.includes('invalid') ||
@@ -192,7 +222,7 @@ export function mapFriendlyAuthError(
     return {
       code: 'expired_or_invalid',
       message:
-        'This sign-in link has expired or has already been used. Please request a fresh Magic Link below.',
+        'This sign-in link has expired or has already been used. Please request a fresh sign-in link or retry Google sign-in below.',
     }
   }
 
@@ -210,7 +240,7 @@ export function mapFriendlyAuthError(
   return {
     code: 'network_or_unknown',
     message:
-      'We could not complete email authentication right now. Please check your connection and try again.',
+      'We could not complete authentication right now. Please check your connection and try again.',
   }
 }
 
@@ -474,9 +504,13 @@ export async function processAuthCallbackAndRestoreSession(): Promise<CallbackPr
       window.location.hash.includes('access_token=') ||
       window.location.hash.includes('error='))
 
-  // Deduplicate callback processing across React StrictMode double-mounts so a single
-  // PKCE code is never exchanged twice or lost after URL scrubbing.
-  if (inFlightCallbackPromise && (inFlightCallbackKey === currentUrlKey || currentUrlKey === '/')) {
+  // Deduplicate callback processing across React StrictMode double-mounts and
+  // URL scrubbing (/auth/callback?code=... -> /portal) so a single PKCE code is
+  // never exchanged twice or dropped.
+  if (
+    inFlightCallbackPromise &&
+    (inFlightCallbackKey === currentUrlKey || currentUrlKey === '/' || currentUrlKey === '/portal')
+  ) {
     return inFlightCallbackPromise
   }
 
@@ -534,6 +568,8 @@ export async function signInWithEmailPassword(
   email: string,
   password: string,
 ): Promise<{ session: CitizenAuthSession | null; error?: AuthActionError }> {
+  inFlightCallbackKey = null
+  inFlightCallbackPromise = null
   const auth = resolveAuthClient()
   if (!auth || !auth.signInWithPassword) {
     return {
@@ -633,6 +669,8 @@ export async function signUpWithEmailPassword(
 }
 
 export async function signInWithGoogle(): Promise<{ ok: boolean; error?: AuthActionError }> {
+  inFlightCallbackKey = null
+  inFlightCallbackPromise = null
   const auth = resolveAuthClient()
   if (!auth || !auth.signInWithOAuth) {
     return {
@@ -649,6 +687,9 @@ export async function signInWithGoogle(): Promise<{ ok: boolean; error?: AuthAct
       provider: 'google',
       options: {
         redirectTo: getMagicLinkRedirectUrl(),
+        queryParams: {
+          prompt: 'select_account',
+        },
       },
     })
     if (error) {
