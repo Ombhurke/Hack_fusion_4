@@ -272,15 +272,19 @@ def _normalize_intake_language(raw_lang: str | None, text: str) -> Literal["en",
         return "hi"
     if code in {"en", "eng", "english"}:
         if any("\u0900" <= ch <= "\u097f" for ch in text):
-            if "ळ" in text or "ऱ" in text or any(
-                w in text for w in ("आहे", "नाही", "आमच्या", "माझ्या", "खांब", "रस्ता", "तात्काळ")
+            if (
+                "ळ" in text
+                or "ऱ" in text
+                or any(w in text for w in ("आहे", "नाही", "आमच्या", "माझ्या", "खांब", "रस्ता", "तात्काळ"))
             ):
                 return "mr"
             return "hi"
         return "en"
     if any("\u0900" <= ch <= "\u097f" for ch in text):
-        if "ळ" in text or "ऱ" in text or any(
-            w in text for w in ("आहे", "नाही", "आमच्या", "माझ्या", "खांब", "रस्ता", "तात्काळ")
+        if (
+            "ळ" in text
+            or "ऱ" in text
+            or any(w in text for w in ("आहे", "नाही", "आमच्या", "माझ्या", "खांब", "रस्ता", "तात्काळ"))
         ):
             return "mr"
         return "hi"
@@ -347,15 +351,18 @@ def _extract_urgency_priority(
 def _extract_incident_duration(
     text: str,
     parsed: dict[str, Any],
-) -> Literal[
-    "today_new",
-    "days_1_7",
-    "weeks_1_4",
-    "months_1_6",
-    "months_6_plus",
-    "ongoing",
-    "unknown",
-] | None:
+) -> (
+    Literal[
+        "today_new",
+        "days_1_7",
+        "weeks_1_4",
+        "months_1_6",
+        "months_6_plus",
+        "ongoing",
+        "unknown",
+    ]
+    | None
+):
     model_val = parsed.get("incident_duration")
     allowed = {
         "today_new",
@@ -377,8 +384,7 @@ def _extract_incident_duration(
     if any(k in lower or k in text for k in ("week", "आठवड्यां", "सप्ताह", "हफ्ते")):
         return "weeks_1_4"
     if any(
-        k in lower or k in text
-        for k in ("yesterday", "days", "दिवसांपासून", "दिवस", "दिनों", "कल से")
+        k in lower or k in text for k in ("yesterday", "days", "दिवसांपासून", "दिवस", "दिनों", "कल से")
     ):
         return "days_1_7"
     if any(k in lower or k in text for k in ("today", "this morning", "आजपासून", "आज से")):
@@ -693,9 +699,7 @@ def build_sanitized_confirmed_payload(
         and draft.location.latitude is not None
         and draft.location.longitude is not None
     )
-    has_meaningful_locality = bool(
-        re.search(r"[A-Za-z0-9\u0900-\u097F]{2,}", locality)
-    )
+    has_meaningful_locality = bool(re.search(r"[A-Za-z0-9\u0900-\u097F]{2,}", locality))
     if len(locality) < 2 or not has_meaningful_locality:
         if has_confirmed_pin:
             locality = f"GPS Pin ({draft.location.latitude:.4f}, {draft.location.longitude:.4f})"
@@ -709,14 +713,20 @@ def build_sanitized_confirmed_payload(
             )
 
     clean_taluka = sanitize_intake_text(draft.location.broad_taluka, max_length=120)
-    clean_ref = sanitize_intake_text(
-        confirmation.reference_number or draft.reference_number,
-        max_length=100,
-    ) or None
-    clean_outcome = sanitize_intake_text(
-        confirmation.desired_outcome or draft.desired_outcome,
-        max_length=500,
-    ) or None
+    clean_ref = (
+        sanitize_intake_text(
+            confirmation.reference_number or draft.reference_number,
+            max_length=100,
+        )
+        or None
+    )
+    clean_outcome = (
+        sanitize_intake_text(
+            confirmation.desired_outcome or draft.desired_outcome,
+            max_length=500,
+        )
+        or None
+    )
 
     return {
         "draft_id": draft.draft_id,
@@ -918,7 +928,7 @@ def submit_draft_with_explicit_confirmation(
             actor_kind="citizen",
             category=category,
             jurisdiction_id=jurisdiction_id,
-            taluka_name=taluka_name or "Nanded",
+            taluka_name=taluka_name or "",
             title=sanitized["title"],
             description=sanitized["description"],
             locality=locality,

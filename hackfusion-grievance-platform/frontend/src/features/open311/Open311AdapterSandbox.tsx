@@ -174,7 +174,7 @@ export const Open311AdapterSandbox: React.FC = () => {
               value={address}
               onChange={(e) => setAddress(e.target.value)}
               className="mt-1 block w-full rounded-md border border-[var(--ls-border)] p-2 text-sm"
-              placeholder="e.g. Station Road, Nanded"
+              placeholder="e.g. Station Road, Pune"
             />
           </div>
           <div>

@@ -1,6 +1,5 @@
 import React, { useEffect, useId, useRef, useState } from 'react'
 import { EmergencyCallButton } from '../components/EmergencyCallButton'
-import { NandedSkylineArtwork } from '../components/NandedSkylineArtwork'
 import { useLocale } from '../i18n/localeContextState'
 import { PublicLayout } from '../layouts/PublicLayout'
 import {
@@ -322,7 +321,7 @@ export const CitizenAuthPanel: React.FC<CitizenAuthPanelProps> = ({
         <div className="mx-auto max-w-lg px-4 py-10 space-y-6">
           <div className="text-center space-y-2">
             <p className="text-[11px] font-bold uppercase tracking-widest text-[var(--ls-muted)]">
-              {'— Nanded Municipal Corporation —'}
+              {'— Maharashtra Civic Services —'}
             </p>
             <h2 className="ls-serif text-3xl font-bold text-[var(--ls-ink)]">
               {'Citizen Sign In'}
@@ -385,7 +384,6 @@ export const CitizenAuthPanel: React.FC<CitizenAuthPanelProps> = ({
             <div className="lg:col-span-5">{authCard}</div>
           </div>
 
-          <NandedSkylineArtwork />
         </section>
 
         {/* What can we help with? */}

@@ -7,8 +7,7 @@ import { AccessibilityDialog } from './AccessibilityDialog'
 import { EmergencyCallButton } from './EmergencyCallButton'
 import { LanguageSelector } from './LanguageSelector'
 import { LokSunoLogo } from './LokSunoLogo'
-import { NandedSkylineArtwork } from './NandedSkylineArtwork'
-import { NavIconWorkload } from './NavIcons'
+import { NavIconActivity, NavIconWorkload } from './NavIcons'
 import { useFocusTrap } from './ui/useFocusTrap'
 
 export interface WorkspaceNavItem {
@@ -135,22 +134,32 @@ export const WorkspaceShell: React.FC<WorkspaceShellProps> = ({
   const isOfficerWorkspace =
     workspaceLabel.toUpperCase().includes('OFFICER') ||
     workspaceLabel.toUpperCase().includes('SUPERVISOR')
-  const effectiveNavItems: WorkspaceNavItem[] =
-    isOfficerWorkspace && staffScope?.isSupervisor && !navItems.some((item) => item.id === 'team')
-      ? [
-          ...navItems,
-          {
-            id: 'team',
-            label: 'Team',
-            href: '/officer/team',
-            active:
-              typeof window !== 'undefined' &&
-              (window.location.pathname.startsWith('/officer/team') ||
-                window.location.pathname.startsWith('/officer/ai-supervisor')),
-            icon: React.createElement(NavIconWorkload),
-          },
-        ]
-      : navItems
+  const effectiveNavItems: WorkspaceNavItem[] = (() => {
+    if (!isOfficerWorkspace || !staffScope?.isSupervisor) return navItems
+    const next = [...navItems]
+    const currentPath = typeof window !== 'undefined' ? window.location.pathname : ''
+    if (!next.some((item) => item.id === 'team')) {
+      next.push({
+        id: 'team',
+        label: 'Team',
+        href: '/officer/team',
+        active:
+          currentPath.startsWith('/officer/team') ||
+          currentPath.startsWith('/officer/ai-supervisor'),
+        icon: React.createElement(NavIconWorkload),
+      })
+    }
+    if (!next.some((item) => item.id === 'agent_ops')) {
+      next.push({
+        id: 'agent_ops',
+        label: 'Agent Ops',
+        href: '/officer/ai/operations',
+        active: currentPath.startsWith('/officer/ai/operations'),
+        icon: React.createElement(NavIconActivity),
+      })
+    }
+    return next
+  })()
 
   const effectiveUserMenuItems =
     userMenuItems.length > 0
@@ -293,9 +302,6 @@ export const WorkspaceShell: React.FC<WorkspaceShellProps> = ({
           </div>
 
           <div className="flex min-w-0 max-w-full flex-wrap items-center justify-end gap-2 sm:gap-3">
-            <div className="hidden xl:block">
-              <NandedSkylineArtwork variant="compact" className="h-9 w-auto opacity-75" />
-            </div>
             {showEmergencyCall && (
               <div className="hidden sm:block">
                 <EmergencyCallButton size="sm" variant="outline" />
@@ -449,7 +455,7 @@ export const WorkspaceShell: React.FC<WorkspaceShellProps> = ({
                     {workspaceLabel}
                   </p>
                   <p className="mt-0.5 truncate text-[11px] text-[var(--ls-muted)]">
-                    {'Nanded Municipal Corporation'}
+                    {'Maharashtra Civic Services'}
                   </p>
                 </div>
               )}

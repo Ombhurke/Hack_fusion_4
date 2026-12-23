@@ -34,9 +34,9 @@ export const DEFAULT_MAP_VIEWPORT: {
   fallbackZoom: number
   gpsCaptureZoom: number
 } = {
-  // Regional map framing fallback only; never persisted as grievance coordinates.
-  fallbackCenter: { lat: 19.1383, lng: 77.321 },
-  fallbackZoom: 12,
+  // Statewide Maharashtra framing fallback only; never persisted as grievance coordinates.
+  fallbackCenter: { lat: 19.7515, lng: 75.7139 },
+  fallbackZoom: 6,
   gpsCaptureZoom: 16,
 }
 

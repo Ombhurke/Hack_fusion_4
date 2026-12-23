@@ -286,7 +286,7 @@
     "geocoding": {
       "searchHeading": "Or find a place by address / landmark",
       "searchLabel": "Address, street, or landmark",
-      "searchPlaceholder": "e.g. Vazirabad Road, Nanded",
+      "searchPlaceholder": "e.g. Station Road, Pune / Nagpur",
       "searchButton": "Search address",
       "searching": "Searching OpenStreetMap addresses...",
       "resultsCount": "{count} matching place(s) found",
@@ -401,7 +401,7 @@
         },
         "taluka_boundaries": {
           "name": "Taluka boundaries",
-          "description": "Verified Nanded taluka administrative boundary polygons from the jurisdictions database."
+          "description": "Verified administrative boundary polygons from the jurisdictions database (currently Nanded talukas; statewide expansion in progress)."
         },
         "department_service_areas": {
           "name": "Department service areas",

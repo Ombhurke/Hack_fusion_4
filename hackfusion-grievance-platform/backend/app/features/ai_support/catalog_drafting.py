@@ -347,8 +347,20 @@ def match_category_for_issue(
     return matches[0] if matches else None
 
 
+def detect_district_hint(text: str) -> str:
+    """Detect official Maharashtra district names (including renamed/Devanagari aliases).
+
+    Returns empty string if ambiguous (e.g., 'Mumbai' matching both City and Suburban)
+    so callers clarify rather than guessing silently.
+    """
+    from app.db.geospatial.maharashtra_geography import resolve_maharashtra_districts
+
+    hits = resolve_maharashtra_districts(text)
+    return hits[0].name if len(hits) == 1 else ""
+
+
 def detect_taluka_hint(text: str) -> str:
-    """Detect Nanded district Taluka names (English or Devanagari) if mentioned in text."""
+    """Detect verified Taluka names (English or Devanagari) if mentioned in text."""
     road_suffix_re = r"(?!\s+(?:road|street|rd|lane|chowk|nagar|colony|रोड|मार्ग|चौक|नगर|गल्ली))"
     for taluka in _NANDED_TALUKAS:
         if re.search(
