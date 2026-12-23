@@ -9,25 +9,6 @@ from pathlib import Path
 
 from app.features.ai_support.schemas import PrefilledGrievanceDraft
 
-_NANDED_TALUKAS: tuple[str, ...] = (
-    "Ardhapur",
-    "Bhokar",
-    "Biloli",
-    "Degloor",
-    "Dharmabad",
-    "Hadgaon",
-    "Himayatnagar",
-    "Kandhar",
-    "Kinwat",
-    "Loha",
-    "Mahoor",
-    "Mudkhed",
-    "Mukhed",
-    "Naigaon",
-    "Nanded",
-    "Umri",
-)
-
 _DEVANAGARI_TALUKA_ALIASES: tuple[tuple[str, str], ...] = (
     ("अर्धापूर", "Ardhapur"),
     ("अर्धापुर", "Ardhapur"),
@@ -359,16 +340,37 @@ def detect_district_hint(text: str) -> str:
     return hits[0].name if len(hits) == 1 else ""
 
 
-def detect_taluka_hint(text: str) -> str:
-    """Detect verified Taluka names (English or Devanagari) if mentioned in text."""
+def detect_taluka_hint(text: str, *, district_lgd_code: str | None = None) -> str:
+    """Detect official Maharashtra taluka/subdistrict names (English or Devanagari).
+
+    Uses the 355-entry statewide LGD subdistrict registry. When a taluka name exists in
+    multiple districts (e.g., 'Khed', 'Karjat', 'Akola') and no district disambiguates it,
+    returns '' instead of silently picking the first match.
+    """
+    from app.db.geospatial.maharashtra_geography import (
+        resolve_maharashtra_districts,
+        resolve_maharashtra_subdistricts,
+    )
+
+    resolved_dist = district_lgd_code
+    if resolved_dist is None:
+        dist_hits = resolve_maharashtra_districts(text)
+        if len(dist_hits) == 1:
+            resolved_dist = dist_hits[0].lgd_code
+
+    sub_hits = resolve_maharashtra_subdistricts(text, district_lgd_code=resolved_dist)
+    if len(sub_hits) == 1:
+        canonical = sub_hits[0].name
+        # Preserve established spelling alias Deglur -> Degloor for existing catalog match
+        if canonical == "Deglur":
+            return "Degloor"
+        if canonical == "Naigaon (Khairgaon)":
+            return "Naigaon"
+        return canonical
+    if len(sub_hits) > 1:
+        return ""
+
     road_suffix_re = r"(?!\s+(?:road|street|rd|lane|chowk|nagar|colony|रोड|मार्ग|चौक|नगर|गल्ली))"
-    for taluka in _NANDED_TALUKAS:
-        if re.search(
-            rf"(?:^|[\s,(]){re.escape(taluka)}{road_suffix_re}(?=$|[\s,.;:!?)])",
-            text,
-            flags=re.IGNORECASE,
-        ):
-            return taluka
     for alias, canonical in _DEVANAGARI_TALUKA_ALIASES:
         if re.search(
             rf"(?:^|[\s,(]){re.escape(alias)}{road_suffix_re}(?=$|[\s,.;:!?)])",

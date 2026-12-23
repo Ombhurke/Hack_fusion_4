@@ -73,15 +73,6 @@ export const INITIAL_DRAFT_FLOW: AgentDraftFlowState = {
   jurisdictions: [],
 }
 
-export const FALLBACK_TALUKA_OPTIONS = [
-  'Nanded',
-  'Mudkhed',
-  'Hadgaon',
-  'Kinwat',
-  'Degloor',
-  'Bhokar',
-]
-
 export const SESSION_STORAGE_KEY = 'loksuno_ai_support_session_v1'
 
 export interface VoiceAudioPlaybackState {

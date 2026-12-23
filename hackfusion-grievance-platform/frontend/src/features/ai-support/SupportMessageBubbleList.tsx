@@ -3,7 +3,6 @@ import { EVIDENCE_INPUT_ACCEPT } from '../evidence/evidence-utils'
 import {
   type AgentDraftFlowState,
   type ChatEntry,
-  FALLBACK_TALUKA_OPTIONS,
 } from './supportCompanionTypes'
 import type { PrefilledGrievanceDraft } from './supportTypes'
 
@@ -225,21 +224,24 @@ export const SupportMessageBubbleList: React.FC<SupportMessageBubbleListProps> =
         )}
 
         {m.draftPromptKind === 'taluka' && draftFlow.step === 'asking_taluka' && (
-          <div className="flex flex-wrap gap-1">
-            {(draftFlow.jurisdictions.length > 0
-              ? draftFlow.jurisdictions.map((j) => j.name)
-              : FALLBACK_TALUKA_OPTIONS
-            ).map((talukaOption) => (
-              <button
-                key={talukaOption}
-                type="button"
-                onClick={() => onSelectTaluka(talukaOption)}
-                className="rounded border border-[#14213d]/30 bg-white px-2 py-0.5 text-[11px] font-medium text-[#14213d] hover:bg-[#fffbeb]"
-              >
-                {talukaOption}
-              </button>
-            ))}
-          </div>
+          draftFlow.jurisdictions.length > 0 ? (
+            <div className="flex flex-wrap gap-1">
+              {draftFlow.jurisdictions.slice(0, 12).map((j) => (
+                <button
+                  key={j.id || j.name}
+                  type="button"
+                  onClick={() => onSelectTaluka(j.name)}
+                  className="rounded border border-[#14213d]/30 bg-white px-2 py-0.5 text-[11px] font-medium text-[#14213d] hover:bg-[#fffbeb]"
+                >
+                  {j.name}
+                </button>
+              ))}
+            </div>
+          ) : (
+            <p className="text-[11px] text-[var(--ls-muted)]">
+              Type your district and taluka/city in the box below to continue.
+            </p>
+          )
         )}
 
         {m.draftPromptKind === 'address' && draftFlow.step === 'asking_address' && (

@@ -105,7 +105,7 @@ def test_upsert_profile_preserves_omitted_fields_and_clears_explicit_nulls() -> 
     jur_id = uuid.uuid4()
     now = datetime.now(UTC)
     citizen = AuthenticatedCitizen(user_id=uid, email="citizen@example.com")
-    settings = Settings(app_env="test", _env_file=None)
+    settings = Settings(app_env="test", deployment_district_name="Nanded", _env_file=None)
 
     db_state: dict[str, object] = {
         "display_name": "Rohan Kulkarni",
@@ -218,7 +218,7 @@ def test_upsert_profile_fails_closed_when_extended_columns_missing() -> None:
     """Writing new profile fields must return 503 if migration has not been applied."""
     uid = uuid.uuid4()
     citizen = AuthenticatedCitizen(user_id=uid, email="citizen@example.com")
-    settings = Settings(app_env="test", _env_file=None)
+    settings = Settings(app_env="test", deployment_district_name="Nanded", _env_file=None)
 
     class _MissingColConn:
         def execute(self, sql: str, _params=None):
@@ -451,7 +451,7 @@ def test_citizen_detail_legacy_column_read_fallback_works() -> None:
     gid = uuid.uuid4()
     now = datetime.now(UTC)
     citizen = AuthenticatedCitizen(user_id=uid, email="citizen@example.com")
-    settings = Settings(app_env="test", _env_file=None)
+    settings = Settings(app_env="test", deployment_district_name="Nanded", _env_file=None)
 
     class _FakeRes:
         def __init__(self, *, row=None, rows=None):

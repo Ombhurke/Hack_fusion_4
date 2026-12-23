@@ -10,12 +10,15 @@
     "coverage_status": {
       "districts_count": 36,
       "districts_verified": true,
-      "statewide_talukas_imported": false,
+      "statewide_talukas_count": 355,
+      "statewide_talukas_imported_locally": true,
+      "urban_local_bodies_count": 406,
+      "urban_local_bodies_imported_locally": true,
+      "applied_to_hosted_db": false,
       "taluka_boundaries_verified_districts": ["Nanded"],
       "taluka_boundaries_verified_count": 16,
       "villages_imported": false,
-      "urban_local_bodies_imported": false,
-      "notes": "All 36 official Maharashtra districts and LGD codes are recorded, including renamed districts (Ahilyanagar, Chhatrapati Sambhajinagar, Dharashiv). Verified taluka boundary polygons are currently imported only for Nanded (16 talukas); statewide taluka, ULB, and village datasets must be ingested from authoritative LGD/census extracts before claiming full subdistrict coverage."
+      "notes": "36 official Maharashtra districts, 355 LGD subdistricts/talukas across 34 districts (Mumbai City/Suburban have 0 rural subdistricts in the LGD extract), and 406 Urban Local Bodies (27 Municipal Corporations, 248 Municipal Councils/Municipalities, 131 Nagar Panchayats) are validated locally from official LGD mirrors (OGDL-India, 2022-03-11 snapshot with post-2022 district renames applied). Verified polygon boundaries currently cover Nanded's 16 talukas only; villages and hosted DB application remain pending explicit authorization."
     },
     "envelope_epsg4326": {
       "lat_min": 15.6,
