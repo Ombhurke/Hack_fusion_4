@@ -6,17 +6,24 @@ from collections import Counter
 from datetime import UTC, date, datetime
 from typing import Any, Protocol
 
+from fastapi import HTTPException
+
 from app.core.auth import AuthenticatedCitizen
 from app.core.config import Settings, get_settings
 from app.core.database import open_rls_transaction
 from app.features.ai_support.errors import SupportErrorCode, SupportRuntimeError
 from app.features.ai_support.response_validation import (
     detect_query_facets,
+    format_authoritative_date,
     localize_status_label,
     summarize_unanswered_facets,
 )
 from app.features.ai_support.schemas import SupportedLocale
-from app.features.ai_support.tool_validation import PersonalGrievanceLookupInput
+from app.features.ai_support.tool_validation import (
+    PersonalGrievanceLookupInput,
+    normalize_tracking_ref,
+)
+from app.schemas.citizen import CANONICAL_STATUS_LABELS
 from app.services import citizen_service
 
 _CITIZEN_VISIBLE_LIST_FIELDS = (
@@ -171,11 +178,16 @@ class CitizenServicePersonalGrievanceGateway:
         citizen: AuthenticatedCitizen,
         tracking_ref: str,
     ) -> dict[str, Any] | None:
-        detail = citizen_service.get_citizen_grievance_detail(
-            citizen,
-            tracking_ref,
-            self._settings,
-        )
+        try:
+            detail = citizen_service.get_citizen_grievance_detail(
+                citizen,
+                tracking_ref,
+                self._settings,
+            )
+        except HTTPException as exc:
+            if exc.status_code in {403, 404}:
+                return None
+            raise
         return _sanitize_detail_item(detail)
 
     def list_notifications(
@@ -413,7 +425,64 @@ def execute_personal_grievance_query(
                 "tracking_ref is required for by_reference lookup.",
                 locale=locale,
             )
-        detail = gateway.get_grievance_detail(citizen, args.tracking_ref)
+        canonical_ref = (
+            normalize_tracking_ref(args.tracking_ref) or args.tracking_ref.strip().upper()
+        )
+        try:
+            detail = gateway.get_grievance_detail(citizen, canonical_ref)
+        except HTTPException as exc:
+            if exc.status_code in {403, 404}:
+                detail = None
+            else:
+                return {
+                    "lookup_mode": "by_reference",
+                    "tracking_ref": canonical_ref,
+                    "lookup_status": "unavailable",
+                    "found": False,
+                    "total_matching": 0,
+                    "resolved_count": 0,
+                    "closed_count": 0,
+                    "reopened_count": 0,
+                    "resolution_proof_summary": {
+                        "evidence_lookup_status": "unavailable",
+                        "total_resolved_or_closed": 0,
+                        "verified_count": 0,
+                        "unverifiable_count": 0,
+                        "with_resolution_evidence": 0,
+                        "without_resolution_evidence": 0,
+                        "partial_coverage": False,
+                        "citizen_original_attachments_excluded": True,
+                        "per_case": [],
+                    },
+                    "action_eligibility": None,
+                    "grievances": [],
+                    "notifications": [],
+                }
+        except Exception:
+            return {
+                "lookup_mode": "by_reference",
+                "tracking_ref": canonical_ref,
+                "lookup_status": "unavailable",
+                "found": False,
+                "total_matching": 0,
+                "resolved_count": 0,
+                "closed_count": 0,
+                "reopened_count": 0,
+                "resolution_proof_summary": {
+                    "evidence_lookup_status": "unavailable",
+                    "total_resolved_or_closed": 0,
+                    "verified_count": 0,
+                    "unverifiable_count": 0,
+                    "with_resolution_evidence": 0,
+                    "without_resolution_evidence": 0,
+                    "partial_coverage": False,
+                    "citizen_original_attachments_excluded": True,
+                    "per_case": [],
+                },
+                "action_eligibility": None,
+                "grievances": [],
+                "notifications": [],
+            }
         sanitized_detail = _sanitize_detail_item(detail) if detail is not None else None
         proof_summary = _build_proof_summary(
             gateway, citizen, [sanitized_detail] if sanitized_detail else []
@@ -424,7 +493,7 @@ def execute_personal_grievance_query(
             elig_fn = getattr(gateway, "get_grievance_action_eligibility", None)
             if callable(elig_fn):
                 try:
-                    action_eligibility = elig_fn(citizen, args.tracking_ref, st)
+                    action_eligibility = elig_fn(citizen, canonical_ref, st)
                 except Exception:
                     action_eligibility = _derive_action_eligibility(st)
             else:
@@ -435,6 +504,14 @@ def execute_personal_grievance_query(
         )
         return {
             "lookup_mode": "by_reference",
+            "tracking_ref": (
+                str(sanitized_detail.get("tracking_ref") or canonical_ref)
+                if sanitized_detail is not None
+                else canonical_ref
+            ),
+            "lookup_status": (
+                "found" if sanitized_detail is not None else "not_found_or_unauthorized"
+            ),
             "found": sanitized_detail is not None,
             "total_matching": 1 if sanitized_detail is not None else 0,
             "resolved_count": 1
@@ -674,6 +751,44 @@ def format_personal_grievance_card(
             for k, v in (data.get("counts_by_status") or {}).items()
         }
 
+    if lookup_mode_val := str(data.get("lookup_mode") or ""):
+        if lookup_mode_val == "by_reference":
+            ref_label = str(data.get("tracking_ref") or "").strip() or "that reference"
+            lookup_status = str(data.get("lookup_status") or "")
+            if lookup_status == "unavailable":
+                if locale == "hi":
+                    return (
+                        f"मैं अभी {ref_label} की स्थिति सत्यापित नहीं कर पा रहा हूँ क्योंकि "
+                        "रिकॉर्ड सेवा अस्थायी रूप से अनुपलब्ध है। कृपया दोबारा प्रयास करें या "
+                        "'मेरी शिकायतें' में सीधे देखें।"
+                    )
+                if locale == "mr":
+                    return (
+                        f"रेकॉर्ड सेवा तात्पुरती अनुपलब्ध असल्याने मी सध्या {ref_label} ची स्थिती "
+                        "तपासू शकत नाही. कृपया पुन्हा प्रयत्न करा किंवा 'माझ्या तक्रारी' मध्ये थेट पहा."
+                    )
+                return (
+                    f"I cannot verify the current status of {ref_label} right now because the "
+                    "grievance record service is temporarily unavailable. Please retry or check "
+                    "My Grievances directly."
+                )
+            if total == 0 or not grievances:
+                if locale == "hi":
+                    return (
+                        f"मुझे आपके साइन-इन खाते में {ref_label} नहीं मिली (या इसे देखने की अनुमति नहीं है)। "
+                        "कृपया संदर्भ संख्या जाँचें या 'मेरी शिकायतें' में अपनी शिकायतें देखें।"
+                    )
+                if locale == "mr":
+                    return (
+                        f"तुमच्या साइन-इन खात्यात {ref_label} आढळली नाही "
+                        "(किंवा ती पाहण्याची परवानगी नाही). "
+                        "कृपया संदर्भ क्रमांक तपासा किंवा 'माझ्या तक्रारी' मध्ये पहा."
+                    )
+                return (
+                    f"I could not find {ref_label} in your signed-in account, or you do not have "
+                    "access to view it. Please check the tracking reference or open My Grievances."
+                )
+
     if total == 0 or not grievances:
         if locale == "hi":
             return "आपके खाते में इस फ़िल्टर से संबंधित कोई शिकायत नहीं मिली।"
@@ -683,6 +798,42 @@ def format_personal_grievance_card(
 
     facets = detect_query_facets(user_query) if user_query else set()
     lookup_mode = str(data.get("lookup_mode") or "")
+    if lookup_mode == "by_reference":
+        detail_lines = _format_grievance_rows(grievances, locale)
+        latest_upd = grievances[0].get("latest_citizen_update")
+        if isinstance(latest_upd, dict):
+            note = str(latest_upd.get("citizen_visible_note") or "").strip()
+            changed = format_authoritative_date(latest_upd.get("changed_at"))
+            if note:
+                if locale == "hi":
+                    detail_lines.append(
+                        f"नवीनतम अद्यतन ({changed}): {note}" if changed else f"नवीनतम अद्यतन: {note}"
+                    )
+                elif locale == "mr":
+                    detail_lines.append(
+                        f"नवीनतम अद्यतन ({changed}): {note}" if changed else f"नवीनतम अद्यतन: {note}"
+                    )
+                else:
+                    detail_lines.append(
+                        f"Latest update ({changed}): {note}"
+                        if changed
+                        else f"Latest update: {note}"
+                    )
+        # Always distinguish resolution proof from original citizen intake attachments
+        # when user asks about proof OR when the referenced grievance is resolved/closed.
+        ref_status = str(grievances[0].get("canonical_status") or "").upper()
+        extra_facets = set(facets)
+        if ref_status in {"RESOLVED", "CLOSED"}:
+            extra_facets.add("resolution_proof")
+        extra_facets.discard("count")
+        extra_facets.discard("pending")
+        extra_facets.discard("resolved")
+        if extra_facets:
+            facet_lines = summarize_unanswered_facets(extra_facets, data, locale)
+            if facet_lines:
+                detail_lines.extend(facet_lines)
+        return "\n".join(detail_lines)
+
     if facets and (
         "resolved" in facets
         or "resolution_proof" in facets
@@ -714,10 +865,14 @@ def _format_grievance_rows(grievances: list[dict[str, Any]], locale: SupportedLo
     lines: list[str] = []
     for g in grievances[:5]:
         ref = g.get("tracking_ref") or "N/A"
-        status_raw = str(g.get("canonical_status") or "UNKNOWN")
-        status = g.get("status_label") or localize_status_label(status_raw, locale)
+        status_raw = str(g.get("canonical_status") or "UNKNOWN").upper()
+        status = (
+            CANONICAL_STATUS_LABELS[status_raw]
+            if locale == "en" and status_raw in CANONICAL_STATUS_LABELS
+            else localize_status_label(status_raw, locale)
+        )
         dept = g.get("department_name") or "Pending assignment"
-        due = g.get("sla_due_at") or "Not recorded"
+        due = format_authoritative_date(g.get("sla_due_at")) or "Not recorded"
         title = g.get("title") or ""
         if locale == "hi":
             lines.append(f"• {ref} ({title}): स्थिति {status}, विभाग {dept}, SLA देय तिथि: {due}")

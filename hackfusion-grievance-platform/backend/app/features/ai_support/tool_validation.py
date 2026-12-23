@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
+import re
 import uuid
 from dataclasses import dataclass
 from typing import Any
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
 from app.core.auth import AuthenticatedCitizen
 from app.features.ai_support.errors import SupportErrorCode, SupportRuntimeError
@@ -233,6 +234,162 @@ class CatalogLookupInput(StrictToolModel):
     limit: int = Field(default=5, ge=1, le=12)
 
 
+_TRACKING_REF_VARIANT_RE = re.compile(
+    r"\b([A-Za-z]{2,4})([\s_-]+)(\d{4})([\s_-]+)([A-Za-z0-9]{3,16})\b"
+)
+_CANONICAL_REF_RE = re.compile(r"^[A-Z]{2,4}-\d{4}-[A-Z0-9]{3,16}$")
+_NON_REF_PREFIX_WORDS = frozenset(
+    {
+        "IN",
+        "ON",
+        "OF",
+        "TO",
+        "BY",
+        "AT",
+        "OR",
+        "AS",
+        "FOR",
+        "FROM",
+        "THE",
+        "AND",
+        "BUT",
+        "WAS",
+        "ARE",
+        "HAS",
+        "HAD",
+        "NOT",
+        "ITS",
+        "HIS",
+        "HER",
+        "OUR",
+        "ALL",
+        "ANY",
+        "NEW",
+        "NOW",
+        "CAN",
+        "MAY",
+        "GET",
+        "SET",
+        "OUT",
+        "OFF",
+        "PER",
+        "VIA",
+        "DAY",
+        "JAN",
+        "FEB",
+        "MAR",
+        "APR",
+        "JUN",
+        "JUL",
+        "AUG",
+        "SEP",
+        "SEPT",
+        "OCT",
+        "NOV",
+        "DEC",
+        "DUE",
+        "YEAR",
+        "DATE",
+        "TIME",
+        "NEXT",
+        "LAST",
+        "PAST",
+        "THIS",
+        "THAT",
+        "WITH",
+        "INTO",
+        "OVER",
+        "HTTP",
+    }
+)
+
+
+def is_valid_tracking_ref_match(
+    prefix: str,
+    sep1: str,
+    year: str,
+    sep2: str,
+    suffix: str,
+) -> bool:
+    """Return True when matched tokens represent a real grievance tracking reference."""
+    p_upper = prefix.upper()
+    s_upper = suffix.upper()
+    if p_upper == "LS":
+        return True
+    if p_upper in _NON_REF_PREFIX_WORDS:
+        return False
+    if not any(ch.isdigit() for ch in s_upper):
+        return False
+    uses_space = (" " in sep1) or (" " in sep2) or ("\t" in sep1) or ("\t" in sep2)
+    if uses_space and not prefix.isupper():
+        return False
+    return year.isdigit() and len(year) == 4
+
+
+def normalize_tracking_ref(raw: str | None) -> str | None:
+    """Normalize exact, lowercase, spaced, or underscored tracking refs to canonical form."""
+    if not raw:
+        return None
+    cleaned = str(raw).strip()
+    if not cleaned:
+        return None
+    match = _TRACKING_REF_VARIANT_RE.fullmatch(cleaned)
+    if match and is_valid_tracking_ref_match(
+        match.group(1),
+        match.group(2),
+        match.group(3),
+        match.group(4),
+        match.group(5),
+    ):
+        return f"{match.group(1).upper()}-{match.group(3)}-{match.group(5).upper()}"
+    collapsed = re.sub(r"[\s_]+", "-", cleaned).upper()
+    if _CANONICAL_REF_RE.fullmatch(collapsed):
+        prefix, year, suffix = collapsed.split("-", 2)
+        if is_valid_tracking_ref_match(prefix, "-", year, "-", suffix):
+            return collapsed
+    return None
+
+
+def extract_tracking_refs(text: str | None) -> list[str]:
+    """Extract and canonicalize all grievance tracking references in free text."""
+    if not text:
+        return []
+    seen: set[str] = set()
+    ordered: list[str] = []
+    for match in _TRACKING_REF_VARIANT_RE.finditer(text):
+        prefix, sep1, year, sep2, suffix = (
+            match.group(1),
+            match.group(2),
+            match.group(3),
+            match.group(4),
+            match.group(5),
+        )
+        if not is_valid_tracking_ref_match(prefix, sep1, year, sep2, suffix):
+            continue
+        canonical = f"{prefix.upper()}-{year}-{suffix.upper()}"
+        if canonical not in seen:
+            seen.add(canonical)
+            ordered.append(canonical)
+    return ordered
+
+
+def redact_tracking_refs_in_text(text: str) -> str:
+    """Replace detected grievance tracking references with [REDACTED_REF]."""
+
+    def _replace(match: re.Match[str]) -> str:
+        if is_valid_tracking_ref_match(
+            match.group(1),
+            match.group(2),
+            match.group(3),
+            match.group(4),
+            match.group(5),
+        ):
+            return "[REDACTED_REF]"
+        return match.group(0)
+
+    return _TRACKING_REF_VARIANT_RE.sub(_replace, text)
+
+
 class PersonalGrievanceLookupInput(StrictToolModel):
     lookup_mode: str = Field(
         default="list_recent",
@@ -258,6 +415,18 @@ class PersonalGrievanceLookupInput(StrictToolModel):
     include_status_history: bool = True
     limit: int = Field(default=5, ge=1, le=10)
 
+    @field_validator("tracking_ref", mode="before")
+    @classmethod
+    def _normalize_tracking_ref(cls, value: Any) -> Any:
+        if value is None:
+            return None
+        if isinstance(value, str):
+            norm = normalize_tracking_ref(value)
+            if norm is not None:
+                return norm
+            return value.strip().upper() or None
+        return value
+
 
 class GrievanceStatusExplanationInput(StrictToolModel):
     canonical_status: str = Field(
@@ -269,6 +438,18 @@ class GrievanceStatusExplanationInput(StrictToolModel):
     )
     tracking_ref: str | None = Field(default=None, pattern=r"^[A-Z0-9-]{4,32}$")
     locale: SupportedLocale = "en"
+
+    @field_validator("tracking_ref", mode="before")
+    @classmethod
+    def _normalize_tracking_ref(cls, value: Any) -> Any:
+        if value is None:
+            return None
+        if isinstance(value, str):
+            norm = normalize_tracking_ref(value)
+            if norm is not None:
+                return norm
+            return value.strip().upper() or None
+        return value
 
 
 class ApplicationHelpInput(StrictToolModel):

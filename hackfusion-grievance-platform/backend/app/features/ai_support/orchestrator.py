@@ -31,6 +31,10 @@ from app.features.ai_support.provider import (
     SupportLLMProvider,
     SupportLLMResponse,
 )
+from app.features.ai_support.response_validation import (
+    unauthenticated_tracking_notice,
+    verify_tracking_factual_grounding,
+)
 from app.features.ai_support.schemas import (
     SendSupportMessageRequest,
     SupportedLocale,
@@ -171,12 +175,14 @@ class CitizenSupportOrchestrator:
         locale: SupportedLocale,
         *,
         user_query: str = "",
+        unauthenticated_tracking_refs: list[str] | None = None,
     ) -> str:
-        """Compose multi-part replies without letting one denied/unavailable tool drop others."""
+        """Compose multi-part replies with authoritative tracking grounding."""
         if (
             llm_response.clarification_needed
             and llm_response.clarifying_question
             and not tool_outputs
+            and not unauthenticated_tracking_refs
         ):
             return llm_response.clarifying_question
 
@@ -200,26 +206,58 @@ class CitizenSupportOrchestrator:
                 if msg not in notices:
                     notices.append(msg)
 
-        # If NO tool succeeded and there is no meaningful model reply, return the notice directly.
         llm_text = (llm_response.reply or "").strip()
+        personal_outputs = [
+            out for out in tool_outputs if "grievances" in out and "total_matching" in out
+        ]
+
+        # Guard unauthenticated tracking-ref inquiries against fabricated status/dept/SLA.
+        if unauthenticated_tracking_refs and not personal_outputs:
+            safe_llm_text, _ = verify_tracking_factual_grounding(
+                llm_text,
+                authoritative_outputs=[],
+                unauthenticated_refs=unauthenticated_tracking_refs,
+            )
+            auth_notice = unauthenticated_tracking_notice(
+                unauthenticated_tracking_refs, locale=locale
+            )
+            if auth_notice not in notices:
+                notices.insert(0, auth_notice)
+            parts = [p for p in (safe_llm_text, *notices) if p]
+            return "\n\n".join(parts)
+
+        # If NO tool succeeded and there is no meaningful model reply, return the notice directly.
         if notices and not has_succeeded_tool and not tool_outputs:
             if llm_text and (llm_response.draft_stage != "none" or len(llm_response.intents) > 1):
                 return f"{llm_text}\n\n" + "\n".join(notices)
             return "\n".join(notices)
 
-        parts: list[str] = []
+        parts = []
         personal_card: str | None = None
-        for output in tool_outputs:
-            if "grievances" in output and "total_matching" in output:
+        if personal_outputs:
+            by_ref_outputs = [o for o in personal_outputs if o.get("lookup_mode") == "by_reference"]
+            aggregate_outputs = [
+                o
+                for o in personal_outputs
+                if o.get("lookup_mode") in {"summary_counts", "filtered"}
+            ]
+            if by_ref_outputs:
+                # Render every authoritative by_reference card plus any aggregate output
+                # requested in the same multi-part turn.
+                cards = [
+                    format_personal_grievance_card(out, locale=locale, user_query=user_query)
+                    for out in [*by_ref_outputs, *aggregate_outputs]
+                ]
+                personal_card = "\n\n".join(c for c in cards if c)
+            else:
                 personal_card = format_personal_grievance_card(
-                    output, locale=locale, user_query=user_query
+                    personal_outputs[0], locale=locale, user_query=user_query
                 )
-                break
 
         if personal_card is not None:
             parts.append(personal_card)
-            # Keep grounded LLM reply when the user asked multiple things (e.g., personal counts
-            # + knowledge/policy question OR + drafting a new grievance).
+            # Keep grounded non-contradicting LLM prose only when the user asked multiple
+            # things (e.g., tracking + knowledge/policy OR + drafting a new grievance OR refusal).
             has_non_personal_work = (
                 any("snippets" in out and isinstance(out["snippets"], list) for out in tool_outputs)
                 or llm_response.draft_stage != "none"
@@ -227,7 +265,12 @@ class CitizenSupportOrchestrator:
                 or llm_response.grievance_draft is not None
             )
             if has_non_personal_work and llm_text and llm_text not in personal_card:
-                parts.append(llm_text)
+                grounded_text, _ = verify_tracking_factual_grounding(
+                    llm_text,
+                    authoritative_outputs=personal_outputs,
+                )
+                if grounded_text and grounded_text not in personal_card:
+                    parts.append(grounded_text)
         elif tool_outputs and "steps" in tool_outputs[0]:
             steps = tool_outputs[0]["steps"]
             if isinstance(steps, list) and steps:

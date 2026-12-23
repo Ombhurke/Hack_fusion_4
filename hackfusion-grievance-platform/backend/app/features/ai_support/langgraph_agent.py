@@ -107,7 +107,11 @@ from app.features.ai_support.session_manager import SupportSessionManager
 from app.features.ai_support.skills import compose_skill_prompt_block
 from app.features.ai_support.telemetry import InMemoryTelemetryEmitter
 from app.features.ai_support.tool_registry import SupportToolRegistry
-from app.features.ai_support.tool_validation import ToolExecutionContext
+from app.features.ai_support.tool_validation import (
+    ToolExecutionContext,
+    extract_tracking_refs,
+    normalize_tracking_ref,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -273,6 +277,7 @@ class SupportTurnGraphState(TypedDict, total=False):
     citations: list[CitationItem]
     tool_outputs: list[dict[str, Any]]
     active_ref: str | None
+    unauthenticated_tracking_refs: list[str]
 
     # Composed outputs & persisted guidance / drafting state
     final_reply: str
@@ -359,6 +364,19 @@ class SupportTurnLangGraphRunner:
             return "provider_error"
         llm_resp = state["llm_response"]
         if llm_resp.proposed_tool_calls:
+            return "tools"
+        payload = state.get("payload")
+        if payload is not None and extract_tracking_refs(payload.content):
+            return "tools"
+        turn_atts = state.get("turn_attachments") or []
+        if any(getattr(att, "extracted_tracking_refs", None) for att in turn_atts):
+            return "tools"
+        session = state.get("session")
+        if (
+            state.get("intent_id") == "support.personal_grievance_status"
+            and session is not None
+            and normalize_tracking_ref(session.conversation_state.active_grievance_ref)
+        ):
             return "tools"
         return "compose"
 
@@ -711,10 +729,36 @@ class SupportTurnLangGraphRunner:
         merged_attachments = state.get(
             "merged_attachments", list(session.conversation_state.session_attachments)
         )
-        turn_refs = [ref for att in turn_attachments for ref in att.extracted_tracking_refs]
-        all_attachment_refs = turn_refs or [
-            ref for att in merged_attachments for ref in att.extracted_tracking_refs
+        turn_refs = [
+            norm
+            for att in turn_attachments
+            for ref in att.extracted_tracking_refs
+            if (norm := normalize_tracking_ref(ref)) is not None
         ]
+        content_refs = extract_tracking_refs(payload.content)
+        # Merge deduplicated refs explicitly referenced in THIS turn (uploads + typed text).
+        explicit_turn_refs: list[str] = []
+        for ref in (*turn_refs, *content_refs):
+            if ref not in explicit_turn_refs:
+                explicit_turn_refs.append(ref)
+        all_attachment_refs = turn_refs or [
+            norm
+            for att in merged_attachments
+            for ref in att.extracted_tracking_refs
+            if (norm := normalize_tracking_ref(ref)) is not None
+        ]
+        session_active_ref = normalize_tracking_ref(session.conversation_state.active_grievance_ref)
+        # Ordered priority for restoring [REDACTED_REF] or malformed tracking references.
+        restore_refs: list[str] = list(explicit_turn_refs)
+        for ref in all_attachment_refs:
+            if ref not in restore_refs:
+                restore_refs.append(ref)
+        if session_active_ref and session_active_ref not in restore_refs:
+            restore_refs.append(session_active_ref)
+
+        unauthenticated_tracking_refs: list[str] = []
+        if citizen is None and explicit_turn_refs:
+            unauthenticated_tracking_refs = explicit_turn_refs[:3]
 
         tool_summaries: list[ToolExecutionSummary] = []
         citations: list[CitationItem] = []
@@ -788,18 +832,34 @@ class SupportTurnLangGraphRunner:
                 continue
 
             proposed_args = dict(proposed.arguments)
-            if proposed.tool_name == "personal_grievance_lookup" and all_attachment_refs:
+            if (
+                proposed.tool_name in {"personal_grievance_lookup", "grievance_status_explanation"}
+                and restore_refs
+            ):
                 raw_ref = str(proposed_args.get("tracking_ref") or "").strip()
-                if (
-                    not raw_ref
-                    or raw_ref.startswith("[REDACTED")
-                    or (
-                        proposed_args.get("lookup_mode") == "by_reference"
-                        and not raw_ref.startswith("LS-")
-                    )
+                norm_raw = normalize_tracking_ref(raw_ref)
+                is_redacted = (
+                    raw_ref.upper().startswith("[REDACTED") or "REDACTED_REF" in raw_ref.upper()
+                )
+                if is_redacted:
+                    if proposed.tool_name == "personal_grievance_lookup":
+                        proposed_args["lookup_mode"] = "by_reference"
+                    proposed_args["tracking_ref"] = restore_refs[0]
+                elif norm_raw is not None:
+                    proposed_args["tracking_ref"] = norm_raw
+                elif (
+                    proposed.tool_name == "personal_grievance_lookup"
+                    and proposed_args.get("lookup_mode") == "by_reference"
+                ):
+                    proposed_args["tracking_ref"] = restore_refs[0]
+                elif (
+                    proposed.tool_name == "personal_grievance_lookup"
+                    and explicit_turn_refs
+                    and not raw_ref
+                    and proposed_args.get("lookup_mode") in {"list_recent", "latest", None}
                 ):
                     proposed_args["lookup_mode"] = "by_reference"
-                    proposed_args["tracking_ref"] = all_attachment_refs[0]
+                    proposed_args["tracking_ref"] = explicit_turn_refs[0]
 
             self._telemetry.emit(
                 "support.tool.validated",
@@ -855,34 +915,56 @@ class SupportTurnLangGraphRunner:
                     },
                 )
 
-        # Safety net: when citizen uploads a receipt PDF/screenshot with an LS-... tracking ref
-        # while signed in and asks for status, execute live lookup even if LLM skipped the call.
-        already_looked_up = any(
-            s.tool_name == "personal_grievance_lookup" and s.status == "succeeded"
-            for s in tool_summaries
-        )
-        has_receipt_upload = any(
-            att.attachment_purpose == "receipt_status" for att in turn_attachments
-        )
-        if (
-            citizen is not None
-            and turn_refs
-            and not already_looked_up
-            and (has_receipt_upload or intent_id == "support.personal_grievance_status")
-        ):
-            receipt_lookup = await self._tools.execute_tool(
+        # Safety net: for EVERY signed-in citizen message referencing a tracking ID (typed
+        # exact/lowercase/spaced/underscored OR uploaded receipt) — regardless of intent — run
+        # authoritative by_reference lookup so model guesses can never stand unverified.
+        looked_up_refs: set[str] = set()
+        for out in tool_outputs:
+            if out.get("lookup_mode") == "by_reference":
+                ref_val = normalize_tracking_ref(out.get("tracking_ref"))
+                if ref_val:
+                    looked_up_refs.add(ref_val)
+                for g in out.get("grievances") or []:
+                    if isinstance(g, dict):
+                        g_ref = normalize_tracking_ref(g.get("tracking_ref"))
+                        if g_ref:
+                            looked_up_refs.add(g_ref)
+
+        forced_refs: list[str] = []
+        if citizen is not None:
+            for ref in explicit_turn_refs[:3]:
+                if ref not in looked_up_refs and ref not in forced_refs:
+                    forced_refs.append(ref)
+            # Follow-up about the previously active grievance without repeating its ID.
+            already_personal_lookup = any(
+                s.tool_name == "personal_grievance_lookup" and s.status == "succeeded"
+                for s in tool_summaries
+            )
+            if (
+                not forced_refs
+                and not explicit_turn_refs
+                and session_active_ref
+                and not already_personal_lookup
+                and intent_id == "support.personal_grievance_status"
+                and session_active_ref not in looked_up_refs
+            ):
+                forced_refs.append(session_active_ref)
+
+        for ref in forced_refs:
+            ref_lookup = await self._tools.execute_tool(
                 "personal_grievance_lookup",
-                {"lookup_mode": "by_reference", "tracking_ref": turn_refs[0]},
+                {"lookup_mode": "by_reference", "tracking_ref": ref},
                 tool_ctx,
             )
-            tool_summaries.append(receipt_lookup.summary)
-            if receipt_lookup.summary.status == "succeeded" and receipt_lookup.data:
-                tool_outputs.append(receipt_lookup.data)
+            tool_summaries.append(ref_lookup.summary)
+            if ref_lookup.summary.status == "succeeded" and ref_lookup.data:
+                tool_outputs.append(ref_lookup.data)
 
         return {
             "tool_summaries": tool_summaries,
             "citations": citations,
             "tool_outputs": tool_outputs,
+            "unauthenticated_tracking_refs": unauthenticated_tracking_refs,
         }
 
     async def _node_compose_and_guide(self, state: SupportTurnGraphState) -> dict[str, Any]:
@@ -915,6 +997,7 @@ class SupportTurnLangGraphRunner:
                 compose_outputs,
                 locale,
                 user_query=payload.content,
+                unauthenticated_tracking_refs=state.get("unauthenticated_tracking_refs") or None,
             )
         except TypeError:
             final_reply = self._compose_reply(llm_response, tool_summaries, compose_outputs, locale)

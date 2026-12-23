@@ -6,7 +6,10 @@ import re
 
 from app.features.ai_support.errors import SupportErrorCode
 from app.features.ai_support.schemas import SuggestedAction, SupportedLocale
-from app.features.ai_support.tool_validation import resolve_approved_navigation_action
+from app.features.ai_support.tool_validation import (
+    redact_tracking_refs_in_text,
+    resolve_approved_navigation_action,
+)
 
 _SYSTEM_LEAK_MARKERS = (
     "LOKSUNO_AI_SUPPORT_API_KEY",
@@ -44,7 +47,6 @@ def detect_prompt_injection_or_secret_probe(text: str) -> bool:
 
 
 _CLOUD_PII_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
-    (re.compile(r"\b[A-Z]{2,4}-\d{4}-\d{3,6}\b"), "[REDACTED_REF]"),
     (re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}"), "[REDACTED_EMAIL]"),
     (re.compile(r"(?<!\d)(?:\+91[\s-]?)?[6-9]\d{9}(?!\d)"), "[REDACTED_PHONE]"),
     (re.compile(r"\b\d{4}[\s-]?\d{4}[\s-]?\d{4}\b"), "[REDACTED_ID]"),
@@ -53,7 +55,7 @@ _CLOUD_PII_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
 
 def scrub_personal_data_for_cloud(text: str) -> str:
     """Redact tracking refs, emails, phone numbers, and IDs before outbound cloud LLM calls."""
-    scrubbed = text
+    scrubbed = redact_tracking_refs_in_text(text)
     for pattern, replacement in _CLOUD_PII_PATTERNS:
         scrubbed = pattern.sub(replacement, scrubbed)
     return scrubbed
