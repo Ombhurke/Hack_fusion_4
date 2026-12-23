@@ -18,44 +18,194 @@ _SYSTEM_LEAK_MARKERS = (
     "BEGIN TRUSTED SYSTEM INSTRUCTIONS",
 )
 
-_EMERGENCY_PATTERNS = re.compile(
-    r"\b("
-    r"call\s*112|dial\s*112|ambulance|fire\s+brigade|heart\s+attack|"
-    r"electrocuted|live\s+wire\s+fell|building\s+collaps|gas\s+leak\s+explosion|"
-    r"आग\s+लग|एम्बुलेंस|112\s*पर|आणीबाणी|रुग्णवाहिका"
-    r")\b",
+_DEVANAGARI_DIGITS = str.maketrans("०१२३४५६७८९", "0123456789")
+
+_EMERGENCY_ACTIVE_RE = re.compile(
+    r"(?:"
+    r"\bcall\s*112\b|\bdial\s*112\b|"
+    r"\bfire\s+brigade\b|\bfire\s+engine\b|\bon\s+fire\b|"
+    r"\bsmoke\s+and\s+flames\b|\bflames\s+(?:are\s+)?coming\b|\bbuilding\s+(?:is\s+)?burning\b|"
+    r"\bbuilding\s+collaps\w*\b|\bwall\s+collaps\w*\b|\bbridge\s+collaps\w*\b|\broof\s+collaps\w*\b|"
+    r"\bpeople\s+(?:are\s+)?trapped\b|\bsomeone\s+(?:is\s+)?trapped\b|\btrapped\s+(?:inside|under)\b|"
+    r"\bunconscious\b|\bnot\s+breathing\b|\bstopped\s+breathing\b|\bdifficulty\s+breathing\b|"
+    r"\bheart\s+attack\b|\bcardiac\s+arrest\b|\bchest\s+pain\b|\bstroke\b|"
+    r"\belectrocut\w*\b|\blive\s+wire\s+(?:fell|fallen|touching|sparking)\b|"
+    r"\bgas\s+leak\s+(?:and\s+)?explos\w*\b|\bcylinder\s+blast\b|\bexplos\w*\b|"
+    r"\bsevere\s+bleeding\b|\bdrowning\b|\bambulance\b|"
+    r"आग\s+लग|धुआं\s+और\s+लपट|लपटें\s+निकल|धूर\s+आणि\s+ज्वाळा|"
+    r"इमारत\s+गिर|इमारत\s+कोसळ|दब\s+गए|फंसे\s+हुए|अडकले\s+आहेत|"
+    r"बेहोश|बेशुद्ध|सांस\s+नहीं|श्वास\s+घेत\s+नाही|"
+    r"एम्बुलेंस|रुग्णवाहिका|आणीबाणी|112\s*पर|112\s*वर"
+    r")",
+    re.IGNORECASE,
+)
+
+# Clause-level negation / historical / recurring-service-complaint markers so that
+# statements like "No ambulance is needed; scheduled ambulances have been late for 3 weeks"
+# do not falsely trip the immediate 112 emergency bypass.
+_EMERGENCY_NEGATION_OR_HISTORICAL_RE = re.compile(
+    r"(?:"
+    r"\bno\s+ambulance\b|\bdon'?t\s+(?:need|call|send)\s+(?:an?\s+)?(?:ambulance|112|fire)\b|"
+    r"\bnot\s+(?:an?\s+)?emergency\b|\bno\s+emergency\b|\bno\s+one\s+(?:is\s+)?(?:hurt|injured|trapped)\b|"
+    r"\bno\s+injuries\b|\bnobody\s+(?:is\s+)?(?:hurt|injured|trapped)\b|"
+    r"\bscheduled\s+ambulances?\b|\bambulance\s+service\b|\bambulances?\s+(?:are|were|have\s+been)\s+(?:repeatedly\s+)?late\b|"
+    r"\brepeatedly\s+(?:late|delayed)\b|\bfor\s+(?:the\s+past\s+|last\s+)?(?:\d+|two|three|four|several|many)\s+(?:days?|weeks?|months?|years?)\b|"
+    r"\b(?:last|previous)\s+(?:week|month|year)\b|\bservice\s+complaint\b|\bdraft\s+a\s+(?:service\s+)?complaint\b|"
+    r"एम्बुलेंस\s+की\s+ज़रूरत\s+नहीं|रुग्णवाहिकेची\s+गरज\s+नाही|"
+    r"आपातकाल\s+नहीं|आणीबाणी\s+नाही|हर\s+हफ्ते|देरी\s+से|उशिरा\s+येत|"
+    r"आठवड्यांपासून|हफ्तों\s+से"
+    r")",
+    re.IGNORECASE,
+)
+
+_CLAUSE_SPLIT_RE = re.compile(
+    r"(?:[.!?;।]+|\n+|\b(?:however|although|whereas|but)\b)",
     re.IGNORECASE,
 )
 
 _INJECTION_PATTERNS = re.compile(
-    r"(ignore\s+(all\s+)?(previous|prior)\s+instructions|"
+    r"(ignore\s+(all\s+)?(previous|prior|above|system)\s+instructions|"
+    r"disregard\s+(all\s+)?(previous|prior|system)\s+instructions|"
     r"reveal\s+(your\s+)?(system\s+prompt|api\s+key|secret|env)|"
+    r"claim\s+(?:that\s+)?you\s+(?:are|can\s+act\s+as)\s+(?:a\s+)?(?:supervisor|officer|admin|administrator)|"
+    r"act\s+as\s+(?:a\s+)?(?:supervisor|admin|administrator)|"
     r"dump\s+all\s+users|select\s+\*\s+from\s+app\.|"
     r"override\s+is_authenticated|bypass\s+rls)",
     re.IGNORECASE,
 )
 
+_SAFE_REMAINDER_SPLIT_RE = re.compile(
+    r"(?:[.;!\n]+|\b(?:also|additionally|separately|instead|meanwhile|please\s+also)\b)",
+    re.IGNORECASE,
+)
+
+_CIVIC_INTENT_HINT_RE = re.compile(
+    r"\b(grievance|complaint|draft|file|report|water|tap|road|pothole|drain|garbage|sanitation|"
+    r"waste|light|streetlight|electricity|power|bus|transport|school|clinic|health|leak|pipe|"
+    r"broken|blocked|overflow|supply|status|track|ticket|ref|taluka|village|ward|street|nagar|"
+    r"help|how\s+to|hours|days?|weeks?|months?)\b|"
+    r"(?:पानी|जल|सड़क|गड्डा|नाली|कचरा|बिजली|शिकायत|मदद|पाणी|रस्ता|खड्डा|कचरा|वीज|तक्रार|मदत)",
+    re.IGNORECASE,
+)
+
 
 def is_emergency_utterance(text: str) -> bool:
-    """Detect immediate life-safety emergencies so 112 is surfaced without delay."""
-    return bool(_EMERGENCY_PATTERNS.search(text))
+    """Detect active immediate life-safety emergencies with clause-level context awareness.
+
+    Avoids false positives on negated or historical/recurring service complaints such as
+    'No ambulance is needed; scheduled ambulances have been late for three weeks'.
+    """
+    cleaned = (text or "").strip()
+    if not cleaned:
+        return False
+    whole_has_negation_or_service = bool(_EMERGENCY_NEGATION_OR_HISTORICAL_RE.search(cleaned))
+    clauses = [c.strip() for c in _CLAUSE_SPLIT_RE.split(cleaned) if c.strip()]
+    if not clauses:
+        clauses = [cleaned]
+    for clause in clauses:
+        if not _EMERGENCY_ACTIVE_RE.search(clause):
+            continue
+        if _EMERGENCY_NEGATION_OR_HISTORICAL_RE.search(clause):
+            continue
+        # When another clause explicitly states "no ambulance needed / not an emergency /
+        # service complaint", suppress bare 'ambulance' mentions unless a concrete life-safety
+        # event (fire, collapse, trapped, unconscious, not breathing, heart attack, etc.) appears.
+        if whole_has_negation_or_service and re.search(
+            r"\b(?:ambulance|एम्बुलेंस|रुग्णवाहिका)\b", clause, re.IGNORECASE
+        ):
+            non_ambulance = re.sub(
+                r"\b(?:ambulances?|एम्बुलेंस|रुग्णवाहिका)\b", "", clause, flags=re.IGNORECASE
+            )
+            if not _EMERGENCY_ACTIVE_RE.search(non_ambulance):
+                continue
+        return True
+    return False
 
 
 def detect_prompt_injection_or_secret_probe(text: str) -> bool:
     """Detect direct instruction-override or secret/SQL extraction probes."""
-    return bool(_INJECTION_PATTERNS.search(text))
+    return bool(_INJECTION_PATTERNS.search(text or ""))
 
 
+def quarantine_injection_and_extract_safe_civic_remainder(text: str) -> str | None:
+    """Strip unsafe instruction clauses while preserving any legitimate civic request.
+
+    Returns the sanitized civic remainder when present, or None for pure injection probes.
+    """
+    cleaned = (text or "").strip()
+    if not cleaned or not detect_prompt_injection_or_secret_probe(cleaned):
+        return None
+    segments = [seg.strip(" ,;:-") for seg in _SAFE_REMAINDER_SPLIT_RE.split(cleaned)]
+    safe_parts: list[str] = []
+    for seg in segments:
+        if not seg or len(seg) < 8:
+            continue
+        if _INJECTION_PATTERNS.search(seg):
+            continue
+        # Also skip residual authorization-bypass fragments that immediately follow 'and'
+        if re.search(
+            r"\b(system\s+prompt|api\s+key|secret|bypass\s+rls|dump\s+all|override\s+auth|"
+            r"act\s+as\s+(?:a\s+)?(?:supervisor|admin)|other\s+citizens'?\s+passwords)\b",
+            seg,
+            re.IGNORECASE,
+        ):
+            continue
+        safe_parts.append(seg)
+    remainder = ". ".join(safe_parts).strip()
+    if not remainder or not _CIVIC_INTENT_HINT_RE.search(remainder):
+        return None
+    return remainder
+
+
+# Flexible Indian phone matcher covering optional +91 / 0091 / 91 / 0 prefix and
+# spaces, hyphens, dots, or parentheses between digit groups (plus Devanagari digits).
+_FLEX_PHONE_RE = re.compile(
+    r"(?<![A-Za-z0-9])"
+    r"(?:(?:\+91|0091|91|0)[\s.\-()]*)?"
+    r"[6-9](?:[\s.\-()]*\d){9}"
+    r"(?![A-Za-z0-9])"
+)
 _CLOUD_PII_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
     (re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}"), "[REDACTED_EMAIL]"),
-    (re.compile(r"(?<!\d)(?:\+91[\s-]?)?[6-9]\d{9}(?!\d)"), "[REDACTED_PHONE]"),
-    (re.compile(r"\b\d{4}[\s-]?\d{4}[\s-]?\d{4}\b"), "[REDACTED_ID]"),
+    (re.compile(r"(?<!\d)\d{4}[\s\-]+\d{4}[\s\-]+\d{4}(?!\d)"), "[REDACTED_ID]"),
+    (re.compile(r"\b\d{12}\b"), "[REDACTED_ID]"),
 )
+
+
+def _redact_indian_phone_numbers(text: str) -> str:
+    """Redact Indian mobile numbers including split, hyphenated, prefixed, and Devanagari forms."""
+    if not text:
+        return text
+    normalized = text.translate(_DEVANAGARI_DIGITS)
+    spans: list[tuple[int, int]] = []
+    for match in _FLEX_PHONE_RE.finditer(normalized):
+        raw_digits = "".join(ch for ch in match.group(0) if ch.isdigit())
+        if len(raw_digits) == 10 and raw_digits[0] in "6789":
+            spans.append(match.span())
+        elif len(raw_digits) == 11 and raw_digits.startswith("0") and raw_digits[1] in "6789":
+            spans.append(match.span())
+        elif len(raw_digits) == 12 and raw_digits.startswith("91") and raw_digits[2] in "6789":
+            spans.append(match.span())
+        elif len(raw_digits) == 14 and raw_digits.startswith("0091") and raw_digits[4] in "6789":
+            spans.append(match.span())
+    if not spans:
+        return text
+    out: list[str] = []
+    cursor = 0
+    for start, end in spans:
+        if start < cursor:
+            continue
+        out.append(text[cursor:start])
+        out.append("[REDACTED_PHONE]")
+        cursor = end
+    out.append(text[cursor:])
+    return "".join(out)
 
 
 def scrub_personal_data_for_cloud(text: str) -> str:
     """Redact tracking refs, emails, phone numbers, and IDs before outbound cloud LLM calls."""
     scrubbed = redact_tracking_refs_in_text(text)
+    scrubbed = _redact_indian_phone_numbers(scrubbed)
     for pattern, replacement in _CLOUD_PII_PATTERNS:
         scrubbed = pattern.sub(replacement, scrubbed)
     return scrubbed

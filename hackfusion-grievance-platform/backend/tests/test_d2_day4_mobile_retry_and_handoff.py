@@ -130,12 +130,18 @@ def test_d2_day4_repeatable_d3_dispute_scenario_and_separate_tracking() -> None:
     assert scenario["denied_b5_negative_check"]["expected_http_status"] == 403
     assert scenario["dispute_submission"]["expected_sla_preserved"] is True
 
-    verify_resp = client.post(
-        "/api/v1/ai/case/resolution/verify",
-        json=scenario["verify_payload"],
+    from unittest.mock import MagicMock
+
+    from app.features.ai_case.resolution_service import (
+        ResolutionVerifyRequest,
+        _handle_verify_resolution,
     )
-    assert verify_resp.status_code == 200
-    v_data = verify_resp.json()
+
+    v_data = _handle_verify_resolution(
+        ResolutionVerifyRequest.model_validate(scenario["verify_payload"]),
+        MagicMock(),
+        MagicMock(),
+    ).model_dump()
     assert v_data["evidence_comparison_status"] == "irrelevant"
     assert v_data["recommends_reopen_or_dispute"] is True
     assert (

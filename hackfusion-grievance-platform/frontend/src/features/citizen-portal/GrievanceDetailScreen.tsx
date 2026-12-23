@@ -226,6 +226,12 @@ export const GrievanceDetailScreen: React.FC<GrievanceDetailScreenProps> = ({
       ? resolutionView.attempts.slice(1)
       : []
 
+  const canCompareResolution =
+    Boolean(latestVisibleAttempt) ||
+    detail.canonical_status === 'RESOLVED' ||
+    detail.canonical_status === 'CLOSED' ||
+    detail.canonical_status === 'REOPENED'
+
   const resolutionSection = showResolutionFeedback ? (
     <div className="space-y-4">
       {latestVisibleAttempt ? (
@@ -328,118 +334,84 @@ export const GrievanceDetailScreen: React.FC<GrievanceDetailScreenProps> = ({
           }
         }}
       />
-      {(() => {
-        const triggerVerify = () => {
-          const history = detail.status_history ?? []
-          const resolvedEntry = history
-            .slice()
-            .reverse()
-            .find(
-              (h) =>
-                h.to_status === 'RESOLVED' || h.to_status === 'RESOLUTION_PENDING_REVIEW',
-            )
-          const closedEntry = history
-            .slice()
-            .reverse()
-            .find((h) => h.to_status === 'CLOSED')
-          const resolutionEntry = resolvedEntry ?? closedEntry
-          const resolutionTimestamp = resolutionEntry
-            ? Date.parse(resolutionEntry.created_at)
-            : Number.NaN
-          const closureTimestamp = closedEntry ? Date.parse(closedEntry.created_at) : Number.NaN
-          const hasPostResolutionAttachment =
-            Number.isFinite(resolutionTimestamp) &&
-            currentAttachments.some((att) => {
-              if (att.visibility === 'OWNER_ONLY') return false
-              const createdMs = Date.parse(att.created_at)
-              if (!Number.isFinite(createdMs) || createdMs < resolutionTimestamp) {
-                return false
-              }
-              if (
-                resolvedEntry &&
-                Number.isFinite(closureTimestamp) &&
-                createdMs > closureTimestamp
-              ) {
-                return false
-              }
-              return true
-            })
+      {canCompareResolution
+        ? (() => {
+            const triggerVerify = () => {
+              // Strictly use finalized resolution-attempt-linked evidence from the
+              // authoritative resolution view (never infer proof from raw attachment timestamps
+              // or citizen supplementary uploads).
+              const attemptEvidence = (latestVisibleAttempt?.evidence ?? []).filter(
+                (ev) =>
+                  ev.evidence_purpose === 'RESOLUTION_EVIDENCE' &&
+                  ev.upload_state === 'FINALIZED',
+              )
+              const hasVerifiedResolutionEvidence = attemptEvidence.length > 0
+              const authoritativeOfficerNote = latestVisibleAttempt?.resolution_note?.trim() ?? ''
 
-          const authoritativeOfficerNote =
-            history
-              .slice()
-              .reverse()
-              .find(
-                (h) =>
-                  (h.actor_kind === 'officer' || h.actor_kind === 'supervisor') &&
-                  (h.to_status === 'RESOLVED' ||
-                    h.to_status === 'RESOLUTION_PENDING_REVIEW' ||
-                    h.to_status === 'CLOSED') &&
-                  Boolean(h.safe_note?.trim()),
-              )?.safe_note?.trim() ?? ''
-
-          const trackingRef = detail.tracking_ref
-          setAiVerifying(true)
-          setAiVerificationState({ trackingRef, result: null, error: null })
-          void verifyResolutionWithAi({
-            grievance_id: detail.id,
-            original_title: detail.title,
-            original_description: detail.description,
-            officer_resolution_notes: authoritativeOfficerNote,
-            resolution_evidence_attached: hasPostResolutionAttachment,
-            citizen_feedback_note:
-              activeResolutionOverview?.feedback?.feedback_comment ?? undefined,
-          })
-            .then((result) => {
-              setAiVerificationState({ trackingRef, result, error: null })
-            })
-            .catch((err: unknown) => {
-              setAiVerificationState({
-                trackingRef,
-                result: null,
-                error:
-                  err instanceof Error && err.message.trim()
-                    ? err.message
-                    : 'Resolution comparison check failed. Please retry.',
+              const trackingRef = detail.tracking_ref
+              setAiVerifying(true)
+              setAiVerificationState({ trackingRef, result: null, error: null })
+              void verifyResolutionWithAi({
+                grievance_id: detail.id,
+                original_title: detail.title,
+                original_description: detail.description,
+                officer_resolution_notes: authoritativeOfficerNote,
+                resolution_evidence_attached: hasVerifiedResolutionEvidence,
+                completion_evidence_ids: attemptEvidence.map((ev) => ev.id),
+                citizen_feedback_note:
+                  activeResolutionOverview?.feedback?.feedback_comment ?? undefined,
               })
-            })
-            .finally(() => setAiVerifying(false))
-        }
+                .then((result) => {
+                  setAiVerificationState({ trackingRef, result, error: null })
+                })
+                .catch((err: unknown) => {
+                  setAiVerificationState({
+                    trackingRef,
+                    result: null,
+                    error:
+                      err instanceof Error && err.message.trim()
+                        ? err.message
+                        : 'Resolution comparison check failed. Please retry.',
+                  })
+                })
+                .finally(() => setAiVerifying(false))
+            }
 
-        return (
-          <div className="space-y-3 rounded-xl border border-[var(--ls-border)] bg-white p-4">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <span className="text-xs font-semibold text-[var(--ls-ink)]">
-                Resolution Comparison Checklist (B08)
-              </span>
-              <button
-                type="button"
-                disabled={aiVerifying}
-                onClick={triggerVerify}
-                className="rounded-lg bg-[#24586D] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#1C4556] disabled:opacity-50"
-              >
-                {aiVerifying ? 'Checking...' : 'Compare Resolution Checklist'}
-              </button>
-            </div>
-            {aiVerifyError ? (
-              <div
-                role="alert"
-                className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-900"
-              >
-                <span>{aiVerifyError}</span>
-                <button
-                  type="button"
-                  onClick={triggerVerify}
-                  className="rounded border border-red-300 bg-white px-2.5 py-1 text-[11px] font-medium text-red-900 hover:bg-red-100"
-                >
-                  Retry Verification
-                </button>
+            return (
+              <div className="space-y-3 rounded-xl border border-[var(--ls-border)] bg-white p-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-xs font-semibold text-[var(--ls-ink)]">
+                    Resolution Comparison Checklist
+                  </span>
+                  <button
+                    type="button"
+                    disabled={aiVerifying}
+                    onClick={triggerVerify}
+                    className="rounded-lg bg-[#24586D] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#1C4556] disabled:opacity-50"
+                  >
+                    {aiVerifying ? 'Checking...' : 'Compare Resolution Checklist'}
+                  </button>
+                </div>
+                {aiVerifyError ? (
+                  <div
+                    role="alert"
+                    className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-900"
+                  >
+                    <span>{aiVerifyError}</span>
+                    <button
+                      type="button"
+                      onClick={triggerVerify}
+                      className="rounded border border-red-300 bg-white px-2.5 py-1 text-[11px] font-medium text-red-900 hover:bg-red-100"
+                    >
+                      Retry Verification
+                    </button>
+                  </div>
+                ) : null}
+                <ResolutionVerificationCard verification={aiVerification} />
               </div>
-            ) : null}
-            <ResolutionVerificationCard verification={aiVerification} />
-          </div>
-        )
-      })()}
+            )
+          })()
+        : null}
     </div>
   ) : null
 

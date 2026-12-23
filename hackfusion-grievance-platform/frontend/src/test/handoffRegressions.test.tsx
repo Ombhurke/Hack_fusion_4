@@ -159,6 +159,33 @@ describe('LokSuno Handoff Regressions (U/O/A)', () => {
       updated_at: '2026-12-03T09:00:00Z',
     }
 
+    vi.spyOn(loksunoApi, 'fetchCitizenResolutionEvidence').mockResolvedValue({
+      grievance_id: 'grv-1',
+      tracking_ref: 'LS-2026-RES1',
+      attempts: [
+        {
+          id: 'att-1',
+          attempt_number: 1,
+          resolution_note: 'Replaced damaged joint sleeve at Main Chowk.',
+          decision_status: 'APPROVED',
+          created_at: '2026-12-03T09:00:00Z',
+          finalized_at: '2026-12-03T09:00:00Z',
+          evidence: [
+            {
+              id: 'ev-res-1',
+              evidence_purpose: 'RESOLUTION_EVIDENCE',
+              upload_state: 'FINALIZED',
+              original_filename: 'after_repair.jpg',
+              mime_type: 'image/jpeg',
+              file_size_bytes: 12000,
+              created_at: '2026-12-03T09:00:00Z',
+            },
+          ],
+        },
+      ],
+      staged_dispute_evidence: [],
+    })
+
     const verifySpy = vi
       .spyOn(aiCase, 'verifyResolutionWithAi')
       .mockRejectedValueOnce(new Error('AI verification endpoint temporarily overloaded'))
@@ -187,6 +214,9 @@ describe('LokSuno Handoff Regressions (U/O/A)', () => {
       </LocaleProvider>,
     )
 
+    await waitFor(() => {
+      expect(screen.getByText(/Replaced damaged joint sleeve at Main Chowk/i)).toBeInTheDocument()
+    })
     fireEvent.click(screen.getByRole('button', { name: /Compare Resolution Checklist/i }))
     expect(await screen.findByText(/AI verification endpoint temporarily overloaded/i)).toBeInTheDocument()
 
@@ -201,6 +231,7 @@ describe('LokSuno Handoff Regressions (U/O/A)', () => {
       'Replaced damaged joint sleeve at Main Chowk.',
     )
     expect(secondCallArg.resolution_evidence_attached).toBe(true)
+    expect(secondCallArg.completion_evidence_ids).toEqual(['ev-res-1'])
     expect(await screen.findByText(/Non-binding deterministic check/i)).toBeInTheDocument()
     expect(screen.queryByText(/65%/i)).not.toBeInTheDocument()
   })

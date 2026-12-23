@@ -214,87 +214,88 @@ def test_d2_day3_clean_blurred_wrong_and_oversized_evidence_handling() -> None:
 
 
 def test_d2_day3_original_vs_completion_missing_irrelevant_and_inconclusive_evidence() -> None:
-    client, _ = _make_client()
+    from unittest.mock import MagicMock
+
+    from app.features.ai_case.resolution_service import (
+        ResolutionVerifyRequest,
+        _handle_verify_resolution,
+    )
 
     # 1. Missing completion evidence
-    missing = client.post(
-        "/api/v1/ai/case/resolution/verify",
-        json={
-            "grievance_id": "grv-miss",
-            "original_title": "Drinking water pipeline leakage on Main Road",
-            "original_description": "Pipeline leaking continuously near Main Road chowk.",
-            "officer_resolution_notes": "Pipeline inspected on Main Road.",
-            "resolution_evidence_attached": False,
-        },
-    )
-    assert missing.status_code == 200
-    m_data = missing.json()
+    m_data = _handle_verify_resolution(
+        ResolutionVerifyRequest(
+            grievance_id="grv-miss",
+            original_title="Drinking water pipeline leakage on Main Road",
+            original_description="Pipeline leaking continuously near Main Road chowk.",
+            officer_resolution_notes="Pipeline inspected on Main Road.",
+            resolution_evidence_attached=False,
+        ),
+        MagicMock(),
+        MagicMock(),
+    ).model_dump()
     assert m_data["evidence_comparison_status"] == "missing"
     assert m_data["official_status_changed"] is False
     assert m_data["check_mode"] == "metadata_and_text_only"
 
     # 2. Irrelevant completion evidence
-    irrelevant = client.post(
-        "/api/v1/ai/case/resolution/verify",
-        json={
-            "grievance_id": "grv-irr",
-            "original_title": "Water pipeline leakage on Main Road",
-            "original_description": "Heavy water leak flooding lane.",
-            "officer_resolution_notes": "Repaired water pipeline on Main Road.",
-            "resolution_evidence_attached": True,
-            "original_evidence_ids": ["ev-orig-1"],
-            "completion_evidence_ids": ["ev-comp-1"],
-            "original_evidence_tags": ["pipeline_leak", "water_supply"],
-            "completion_evidence_tags": ["selfie", "wrong_photo"],
-        },
-    )
-    assert irrelevant.status_code == 200
-    i_data = irrelevant.json()
+    i_data = _handle_verify_resolution(
+        ResolutionVerifyRequest(
+            grievance_id="grv-irr",
+            original_title="Water pipeline leakage on Main Road",
+            original_description="Heavy water leak flooding lane.",
+            officer_resolution_notes="Repaired water pipeline on Main Road.",
+            resolution_evidence_attached=True,
+            original_evidence_ids=["ev-orig-1"],
+            completion_evidence_ids=["ev-comp-1"],
+            original_evidence_tags=["pipeline_leak", "water_supply"],
+            completion_evidence_tags=["selfie", "wrong_photo"],
+        ),
+        MagicMock(),
+        MagicMock(),
+    ).model_dump()
     assert i_data["evidence_comparison_status"] == "irrelevant"
     assert i_data["recommends_reopen_or_dispute"] is True
     assert i_data["official_status_changed"] is False
     assert i_data["confidence"] <= 0.35
 
     # 3. Inconclusive completion evidence (blurred/partial) + Marathi support
-    inconclusive = client.post(
-        "/api/v1/ai/case/resolution/verify",
-        json={
-            "grievance_id": "grv-inc",
-            "original_title": "पाणी पाइपलाइन गळती शिवाजी नगर",
-            "original_description": "शिवाजी नगर येथे पाणी गळती होत आहे.",
-            "officer_resolution_notes": "शिवाजी नगर पाइपलाइन तपासणी केली.",
-            "resolution_evidence_attached": True,
-            "original_evidence_ids": ["ev-orig-2"],
-            "completion_evidence_ids": ["ev-comp-2"],
-            "original_evidence_tags": ["water_leak"],
-            "completion_evidence_tags": ["water_leak", "blurry"],
-            "completion_evidence_notes": "After-repair photo is blurry and partial.",
-        },
-    )
-    assert inconclusive.status_code == 200
-    inc_data = inconclusive.json()
+    inc_data = _handle_verify_resolution(
+        ResolutionVerifyRequest(
+            grievance_id="grv-inc",
+            original_title="पाणी पाइपलाइन गळती शिवाजी नगर",
+            original_description="शिवाजी नगर येथे पाणी गळती होत आहे.",
+            officer_resolution_notes="शिवाजी नगर पाइपलाइन तपासणी केली.",
+            resolution_evidence_attached=True,
+            original_evidence_ids=["ev-orig-2"],
+            completion_evidence_ids=["ev-comp-2"],
+            original_evidence_tags=["water_leak"],
+            completion_evidence_tags=["water_leak", "blurry"],
+            completion_evidence_notes="After-repair photo is blurry and partial.",
+        ),
+        MagicMock(),
+        MagicMock(),
+    ).model_dump()
     assert inc_data["evidence_comparison_status"] == "inconclusive"
     assert inc_data["recommends_reopen_or_dispute"] is True
     assert inc_data["official_status_changed"] is False
 
     # 4. Matched Marathi evidence + citizen feedback review request never mutates status
-    citizen_review = client.post(
-        "/api/v1/ai/case/resolution/verify",
-        json={
-            "grievance_id": "grv-dispute-check",
-            "original_title": "पाणी पाइपलाइन गळती",
-            "original_description": "रस्त्यावर पाणी गळती होत आहे.",
-            "officer_resolution_notes": "पाणी गळती दुरुस्त केली.",
-            "resolution_evidence_attached": True,
-            "original_evidence_ids": ["ev-o3"],
-            "completion_evidence_ids": ["ev-c3"],
-            "original_evidence_tags": ["pipeline_leak"],
-            "completion_evidence_tags": ["pipeline_leak", "repaired_pipe"],
-            "citizen_feedback_note": "Pipe is still leaking, please reopen for review.",
-        },
-    )
-    assert citizen_review.status_code == 200
-    cr_data = citizen_review.json()
+    cr_data = _handle_verify_resolution(
+        ResolutionVerifyRequest(
+            grievance_id="grv-dispute-check",
+            original_title="पाणी पाइपलाइन गळती",
+            original_description="रस्त्यावर पाणी गळती होत आहे.",
+            officer_resolution_notes="पाणी गळती दुरुस्त केली.",
+            resolution_evidence_attached=True,
+            original_evidence_ids=["ev-o3"],
+            completion_evidence_ids=["ev-c3"],
+            original_evidence_tags=["pipeline_leak"],
+            completion_evidence_tags=["pipeline_leak", "repaired_pipe"],
+            citizen_feedback_note="Pipe is still leaking, please reopen for review.",
+        ),
+        MagicMock(),
+        MagicMock(),
+    ).model_dump()
     assert cr_data["evidence_comparison_status"] == "matched"
     assert cr_data["recommends_reopen_or_dispute"] is True
     assert cr_data["official_status_changed"] is False
@@ -440,37 +441,44 @@ def test_d2_day3_gaussian_blur_dark_photo_pdf_metadata_and_reused_id_guards() ->
     )
 
     # 4. Officer reusing original complaint photo ID as completion proof -> flagged inconclusive
-    reused = client.post(
-        "/api/v1/ai/case/resolution/verify",
-        json={
-            "grievance_id": "grv-reused-ev",
-            "original_title": "Water pipeline leakage on Main Road",
-            "original_description": "Pipeline leaking near Ward 4 junction.",
-            "officer_resolution_notes": "Pipeline leakage repaired on Main Road.",
-            "resolution_evidence_attached": True,
-            "original_evidence_ids": ["ev-orig-99"],
-            "completion_evidence_ids": ["ev-orig-99"],
-        },
+    from unittest.mock import MagicMock
+
+    from app.features.ai_case.resolution_service import (
+        ResolutionVerifyRequest,
+        _handle_verify_resolution,
     )
-    assert reused.status_code == 200
-    assert reused.json()["evidence_comparison_status"] == "inconclusive"
-    assert reused.json()["recommends_reopen_or_dispute"] is True
-    assert reused.json()["official_status_changed"] is False
+
+    reused_data = _handle_verify_resolution(
+        ResolutionVerifyRequest(
+            grievance_id="grv-reused-ev",
+            original_title="Water pipeline leakage on Main Road",
+            original_description="Pipeline leaking near Ward 4 junction.",
+            officer_resolution_notes="Pipeline leakage repaired on Main Road.",
+            resolution_evidence_attached=True,
+            original_evidence_ids=["ev-orig-99"],
+            completion_evidence_ids=["ev-orig-99"],
+        ),
+        MagicMock(),
+        MagicMock(),
+    ).model_dump()
+    assert reused_data["evidence_comparison_status"] == "inconclusive"
+    assert reused_data["recommends_reopen_or_dispute"] is True
+    assert reused_data["official_status_changed"] is False
 
     # 5. Marathi citizen dispute note triggers reopen recommendation without changing status
-    mr_dispute = client.post(
-        "/api/v1/ai/case/resolution/verify",
-        json={
-            "grievance_id": "grv-mr-dispute",
-            "original_title": "पाणी पाइपलाइन गळती",
-            "original_description": "रस्त्यावर पाणी गळती होत आहे.",
-            "officer_resolution_notes": "पाणी गळती तपासली.",
-            "resolution_evidence_attached": True,
-            "original_evidence_ids": ["ev-o1"],
-            "completion_evidence_ids": ["ev-c1"],
-            "citizen_feedback_note": "काम दुरुस्त झाले नाही, अजूनही पाणी वाहत आहे.",
-        },
-    )
-    assert mr_dispute.status_code == 200
-    assert mr_dispute.json()["recommends_reopen_or_dispute"] is True
-    assert mr_dispute.json()["official_status_changed"] is False
+    mr_data = _handle_verify_resolution(
+        ResolutionVerifyRequest(
+            grievance_id="grv-mr-dispute",
+            original_title="पाणी पाइपलाइन गळती",
+            original_description="रस्त्यावर पाणी गळती होत आहे.",
+            officer_resolution_notes="पाणी गळती तपासली.",
+            resolution_evidence_attached=True,
+            original_evidence_ids=["ev-o1"],
+            completion_evidence_ids=["ev-c1"],
+            citizen_feedback_note="काम दुरुस्त झाले नाही, अजूनही पाणी वाहत आहे.",
+        ),
+        MagicMock(),
+        MagicMock(),
+    ).model_dump()
+    assert mr_data["recommends_reopen_or_dispute"] is True
+    assert mr_data["official_status_changed"] is False

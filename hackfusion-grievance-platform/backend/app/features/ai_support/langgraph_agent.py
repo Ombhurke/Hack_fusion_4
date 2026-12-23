@@ -54,6 +54,7 @@ from app.features.ai_support.guardrails import (
     emergency_response_text,
     injection_refusal_text,
     is_emergency_utterance,
+    quarantine_injection_and_extract_safe_civic_remainder,
     sanitize_assistant_reply,
     sanitize_suggested_actions,
     scrub_personal_data_for_cloud,
@@ -261,6 +262,8 @@ class SupportTurnGraphState(TypedDict, total=False):
 
     # Safety & Guardrail routing
     terminal_kind: Literal["none", "emergency", "injection", "provider_error"]
+    quarantined_injection_notice: str | None
+    sanitized_user_content: str | None
     redact_cloud: bool
     sys_prompt: str
     outbound_user_message: str
@@ -406,16 +409,28 @@ class SupportTurnLangGraphRunner:
             }
 
         if detect_prompt_injection_or_secret_probe(payload.content):
+            safe_remainder = quarantine_injection_and_extract_safe_civic_remainder(payload.content)
             self._telemetry.emit(
                 "support.safety.triggered",
                 outcome="blocked",
                 trace_id=trace_id,
                 safe_dimensions={
-                    "rule": "prompt_injection_probe",
+                    "rule": (
+                        "prompt_injection_quarantined"
+                        if safe_remainder
+                        else "prompt_injection_probe"
+                    ),
                     "locale": locale,
                     "auth_state": auth_state,
                 },
             )
+            if safe_remainder:
+                # Quarantine the unsafe override clause while continuing ONLY the safe civic task.
+                return {
+                    "terminal_kind": "none",
+                    "quarantined_injection_notice": injection_refusal_text(locale),
+                    "sanitized_user_content": safe_remainder,
+                }
             return {
                 "terminal_kind": "injection",
                 "intent_id": "support.unsupported",
@@ -429,7 +444,11 @@ class SupportTurnLangGraphRunner:
                 "next_guidance_state": session.conversation_state.guidance_state,
             }
 
-        return {"terminal_kind": "none"}
+        return {
+            "terminal_kind": "none",
+            "quarantined_injection_notice": None,
+            "sanitized_user_content": None,
+        }
 
     async def _node_prepare_context(self, state: SupportTurnGraphState) -> dict[str, Any]:
         session = state["session"]
@@ -446,8 +465,9 @@ class SupportTurnLangGraphRunner:
             session.conversation_state,
             redact_personal_turns=redact_cloud,
         )
+        effective_content = state.get("sanitized_user_content") or payload.content
         outbound_user_message = (
-            scrub_personal_data_for_cloud(payload.content) if redact_cloud else payload.content
+            scrub_personal_data_for_cloud(effective_content) if redact_cloud else effective_content
         )
         outbound_context = (
             [
@@ -1001,6 +1021,11 @@ class SupportTurnLangGraphRunner:
             )
         except TypeError:
             final_reply = self._compose_reply(llm_response, tool_summaries, compose_outputs, locale)
+        if state.get("quarantined_injection_notice"):
+            q_notice = str(state["quarantined_injection_notice"]).strip()
+            if q_notice and q_notice not in final_reply:
+                final_reply = f"{q_notice}\n\n{final_reply}".strip() if final_reply else q_notice
+
         final_reply, leak_triggered = sanitize_assistant_reply(
             final_reply, locale=llm_response.language
         )

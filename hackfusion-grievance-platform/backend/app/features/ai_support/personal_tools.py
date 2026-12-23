@@ -844,8 +844,11 @@ def format_personal_grievance_card(
         or "edit_correction" in facets
     ):
         facet_lines = summarize_unanswered_facets(facets, data, locale)
+        wants_rows = lookup_mode in {"latest", "list_recent", "filtered"} or (
+            "latest" in facets and lookup_mode != "summary_counts"
+        )
         if facet_lines:
-            if lookup_mode == "latest" or ("latest" in facets and lookup_mode != "summary_counts"):
+            if wants_rows:
                 detail_lines = _format_grievance_rows(grievances, locale)
                 return "\n".join([*detail_lines, *facet_lines])
             return "\n".join(facet_lines)

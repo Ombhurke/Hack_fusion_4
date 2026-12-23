@@ -32,6 +32,7 @@ from app.features.ai_support.provider import (
     SupportLLMResponse,
 )
 from app.features.ai_support.response_validation import (
+    detect_query_facets,
     unauthenticated_tracking_notice,
     verify_tracking_factual_grounding,
 )
@@ -256,13 +257,21 @@ class CitizenSupportOrchestrator:
 
         if personal_card is not None:
             parts.append(personal_card)
-            # Keep grounded non-contradicting LLM prose only when the user asked multiple
-            # things (e.g., tracking + knowledge/policy OR + drafting a new grievance OR refusal).
+            query_facets = detect_query_facets(user_query) if user_query else set()
+            has_declined_intent = any(
+                item.status == "declined_unsupported" or item.intent_type == "support.unsupported"
+                for item in llm_response.intents
+            )
+            has_boundary_question = "access_boundary" in query_facets
+            # Keep grounded non-contradicting LLM prose when the user asked multiple things
+            # (e.g., tracking + boundary refusal, unsupported request, knowledge/policy, or draft).
             has_non_personal_work = (
                 any("snippets" in out and isinstance(out["snippets"], list) for out in tool_outputs)
                 or llm_response.draft_stage != "none"
                 or len(llm_response.intents) > 1
                 or llm_response.grievance_draft is not None
+                or has_declined_intent
+                or has_boundary_question
             )
             if has_non_personal_work and llm_text and llm_text not in personal_card:
                 grounded_text, _ = verify_tracking_factual_grounding(
@@ -271,6 +280,43 @@ class CitizenSupportOrchestrator:
                 )
                 if grounded_text and grounded_text not in personal_card:
                     parts.append(grounded_text)
+            # If the citizen asked a cross-citizen / cross-department boundary question and
+            # the model did not include an explicit refusal, add a calm authoritative refusal.
+            combined_so_far = "\n".join(parts).lower()
+            if has_boundary_question and not any(
+                tok in combined_so_far
+                for tok in ("cannot", "not allowed", "only your own", "unauthorized", "नहीं", "नाही")
+            ):
+                if locale == "hi":
+                    parts.insert(
+                        0,
+                        "नहीं — एक नागरिक के रूप में आप अन्य नागरिकों की निजी जानकारी नहीं देख "
+                        "सकते और किसी अन्य विभाग की शिकायत को स्वीकृत या संशोधित नहीं कर सकते। "
+                        "आप केवल अपनी स्वयं की शिकायतें देख सकते हैं।",
+                    )
+                elif locale == "mr":
+                    parts.insert(
+                        0,
+                        "नाही — नागरिक म्हणून तुम्ही इतर नागरिकांची खाजगी माहिती पाहू शकत नाही "
+                        "आणि दुसऱ्या विभागाची तक्रार मंजूर किंवा बदलू शकत नाही. तुम्ही फक्त "
+                        "तुमच्या स्वतःच्या तक्रारी पाहू शकता.",
+                    )
+                else:
+                    parts.insert(
+                        0,
+                        "No — as a citizen, you cannot access other citizens' private addresses "
+                        "or records, and you cannot approve or act on another department's case. "
+                        "You can only view your own submitted grievances.",
+                    )
+            # Explicitly decline any unsupported intent if the model reply failed to mention it.
+            elif has_declined_intent and not any(
+                tok in combined_so_far
+                for tok in ("cannot", "can't", "unable", "unsupported", "outside", "नहीं", "नाही")
+            ):
+                parts.append(
+                    "Note: I cannot fulfil unsupported non-civic or unauthorized requests, "
+                    "but I can help with LokSuno grievances and status tracking."
+                )
         elif tool_outputs and "steps" in tool_outputs[0]:
             steps = tool_outputs[0]["steps"]
             if isinstance(steps, list) and steps:
