@@ -48,6 +48,7 @@ from app.features.ai_support.tool_validation import (
     LookupGrievanceCatalogInput,
     LookupLandmarkAddressInput,
     PersonalGrievanceLookupInput,
+    PublicInformationSearchToolInput,
     RequestUserLocationInput,
     ScrollToElementInput,
     SearchApplicationInput,
@@ -210,16 +211,19 @@ class SupportToolRegistry:
         knowledge_store: SupportKnowledgeStore | None = None,
         personal_gateway: PersonalGrievanceGateway | None = None,
         handoff_repo: HandoffTicketRepository | None = None,
+        public_info_service: Any | None = None,
     ) -> None:
         self._knowledge_store = knowledge_store or SupportKnowledgeStore()
         self._personal_gateway = personal_gateway or CitizenServicePersonalGrievanceGateway()
         self._handoff_repo = handoff_repo or InMemoryHandoffTicketRepository()
+        self._public_info_service = public_info_service
         self._specs: dict[str, ToolSpec] = dict(
             specs
             or build_default_tool_specs(
                 knowledge_store=self._knowledge_store,
                 personal_gateway=self._personal_gateway,
                 handoff_repo=self._handoff_repo,
+                public_info_service=self._public_info_service,
             )
         )
         self._idempotency_cache: dict[tuple[str, str], dict[str, Any]] = {}
@@ -528,11 +532,44 @@ def _make_callback_handler(repo: HandoffTicketRepository) -> ToolHandler:
     return _handle_callback_request
 
 
+def _make_public_information_handler(service: Any | None) -> ToolHandler:
+    async def _handle_public_information_search(
+        args: StrictToolModel,
+        ctx: ToolExecutionContext,
+    ) -> dict[str, Any]:
+        assert isinstance(args, PublicInformationSearchToolInput)
+        svc = service
+        if svc is None:
+            from app.features.public_info.dependencies import get_public_information_service
+
+            svc = get_public_information_service()
+
+        actor_key = (
+            str(ctx.citizen.user_id) if ctx.citizen is not None else f"sess:{ctx.session_id}"
+        )
+        raw_query = (args.query or ctx.raw_user_message or args.topic or "").strip()
+        res = await svc.lookup(
+            raw_query=raw_query,
+            actor_key=actor_key,
+            locale=ctx.preferred_language,
+            topic=args.topic,
+            scheme_or_service=args.scheme_or_service,
+            jurisdiction=args.jurisdiction,
+            date_context=args.date_context,
+            url_targets=list(args.url_targets),
+            correlation_id=ctx.trace_id,
+        )
+        return {"public_information": res.model_dump(mode="json")}
+
+    return _handle_public_information_search
+
+
 def build_default_tool_specs(
     *,
     knowledge_store: SupportKnowledgeStore | None = None,
     personal_gateway: PersonalGrievanceGateway | None = None,
     handoff_repo: HandoffTicketRepository | None = None,
+    public_info_service: Any | None = None,
 ) -> dict[str, ToolSpec]:
     """Create the A00 allow-listed tool specs (A01-A06 enabled)."""
     store = knowledge_store or SupportKnowledgeStore()
@@ -849,6 +886,22 @@ def build_default_tool_specs(
             max_retries=0,
             enabled=True,
             handler=_handle_inspect_session_attachments,
+        ),
+        "public_information_search": ToolSpec(
+            name="public_information_search",
+            description=(
+                "Read-only search for verified Maharashtra government schemes, GRs, deadlines, "
+                "Nanded municipal notices, public outages, and rumour verification using "
+                "privacy-sanitized queries (zero citizen PII)."
+            ),
+            input_schema=PublicInformationSearchToolInput,
+            requires_auth=False,
+            read_only=True,
+            idempotent=True,
+            timeout_seconds=12.0,
+            max_retries=0,
+            enabled=True,
+            handler=_make_public_information_handler(public_info_service),
         ),
     }
 

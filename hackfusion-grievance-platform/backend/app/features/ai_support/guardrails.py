@@ -171,7 +171,8 @@ def build_system_prompt(preferred_language: SupportedLocale) -> str:
         "Output ONLY a single JSON object with EXACTLY these keys and no extra keys: "
         '{"intent": "<support.general_help|support.app_navigation|support.submission_guidance|'
         "support.personal_grievance_status|support.department_service_info|support.policy_procedure|"
-        "support.notification_explanation|support.multilingual_assistance|support.voice_assistance|"
+        "support.public_information|support.notification_explanation|"
+        "support.multilingual_assistance|support.voice_assistance|"
         'support.human_handoff|support.callback_request|support.ambiguous|support.unsupported>", '
         '"confidence_band": "<high|medium|low>", '
         '"clarification_needed": false, '

@@ -276,6 +276,7 @@ class SupportTurnGraphState(TypedDict, total=False):
     ]
     grievance_draft: PrefilledGrievanceDraft | None
     attach_uploaded_files_to_form: bool
+    public_information: dict[str, Any] | None
     response: SupportMessageResponse
 
 
@@ -696,9 +697,15 @@ class SupportTurnLangGraphRunner:
             guidance_state=session.conversation_state.guidance_state,
             client_context=payload.client_context,
             attachments=tuple(merged_attachments),
+            raw_user_message=payload.content or "",
         )
 
+        public_search_calls = 0
         for proposed in llm_response.proposed_tool_calls[: self._settings.max_tool_calls_per_turn]:
+            if proposed.tool_name == "public_information_search":
+                if public_search_calls >= self._settings.public_info_max_requests_per_turn:
+                    continue
+                public_search_calls += 1
             if proposed.tool_name in {
                 "consult_navigation_agent",
                 "highlight_element",
@@ -1588,6 +1595,13 @@ class SupportTurnLangGraphRunner:
         final_reply = validated.reply
         dynamic_guide_action = validated.dynamic_guide_action
 
+        public_information_payload: dict[str, Any] | None = None
+        for output in tool_outputs:
+            pub_info = output.get("public_information")
+            if isinstance(pub_info, dict):
+                public_information_payload = pub_info
+                break
+
         return {
             "final_reply": final_reply,
             "deduped_actions": deduped_actions,
@@ -1599,6 +1613,7 @@ class SupportTurnLangGraphRunner:
             "client_action": client_action,
             "grievance_draft": grievance_draft,
             "attach_uploaded_files_to_form": attach_uploaded_files_to_form,
+            "public_information": public_information_payload,
         }
 
     async def _node_commit_turn(self, state: SupportTurnGraphState) -> dict[str, Any]:
@@ -1725,6 +1740,7 @@ class SupportTurnLangGraphRunner:
                 client_action=state.get("client_action", "none"),
                 attach_uploaded_files_to_form=state.get("attach_uploaded_files_to_form", False),
                 attachments=state.get("turn_attachments", []),
+                public_information=state.get("public_information"),
                 emergency_bypass_triggered=False,
                 handoff_recommended=llm_response.handoff_recommended,
                 provider_used=state.get("provider_used"),

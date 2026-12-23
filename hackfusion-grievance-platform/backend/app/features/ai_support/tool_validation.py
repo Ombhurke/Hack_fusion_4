@@ -150,6 +150,7 @@ class ToolExecutionContext:
     guidance_state: GuidanceSessionState | None = None
     client_context: ClientSupportContext | None = None
     attachments: tuple[SessionAttachmentSummary, ...] = ()
+    raw_user_message: str = ""
 
     @property
     def is_authenticated(self) -> bool:
@@ -160,6 +161,17 @@ class StrictToolModel(BaseModel):
     """Base tool argument schema forbidding extra/unexpected model-supplied fields."""
 
     model_config = ConfigDict(extra="forbid")
+
+
+class PublicInformationSearchToolInput(StrictToolModel):
+    """Structured tool arguments for read-only official public information search."""
+
+    query: str = Field(default="", max_length=280)
+    topic: str | None = Field(default=None, max_length=200)
+    scheme_or_service: str | None = Field(default=None, max_length=120)
+    jurisdiction: str | None = Field(default=None, max_length=120)
+    date_context: str | None = Field(default=None, max_length=64)
+    url_targets: list[str] = Field(default_factory=list, max_length=3)
 
 
 class GetCurrentPageInput(StrictToolModel):

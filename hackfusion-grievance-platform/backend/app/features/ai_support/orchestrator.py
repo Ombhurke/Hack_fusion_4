@@ -215,4 +215,13 @@ class CitizenSupportOrchestrator:
             if isinstance(steps, list) and steps:
                 return f"{llm_response.reply}\n" + "\n".join(f"- {s}" for s in steps)
 
+        for output in tool_outputs:
+            pub_info = output.get("public_information")
+            if isinstance(pub_info, dict) and isinstance(pub_info.get("answer"), str):
+                answer_text = pub_info["answer"].strip()
+                mixed_notice = pub_info.get("mixed_personal_notice")
+                if isinstance(mixed_notice, str) and mixed_notice.strip():
+                    return f"{answer_text}\n\n{mixed_notice.strip()}"
+                return answer_text
+
         return llm_response.reply

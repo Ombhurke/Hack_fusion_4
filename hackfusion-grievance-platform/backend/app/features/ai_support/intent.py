@@ -38,6 +38,7 @@ INTENT_REGISTRY: dict[str, IntentDefinition] = {
         requires_auth=False,
         allowed_tools=(
             "knowledge_search",
+            "public_information_search",
             "application_help",
             "lookup_grievance_catalog",
             "lookup_grievance_categories",
@@ -76,6 +77,7 @@ INTENT_REGISTRY: dict[str, IntentDefinition] = {
             "personal_grievance_lookup",
             "grievance_status_explanation",
             "inspect_session_attachments",
+            "public_information_search",
         ),
     ),
     "support.department_service_info": IntentDefinition(
@@ -86,6 +88,7 @@ INTENT_REGISTRY: dict[str, IntentDefinition] = {
             "lookup_grievance_catalog",
             "lookup_grievance_categories",
             "knowledge_search",
+            "public_information_search",
             "application_help",
         ),
     ),
@@ -93,7 +96,21 @@ INTENT_REGISTRY: dict[str, IntentDefinition] = {
         intent_id="support.policy_procedure",
         description="DPDP privacy policy, consent, anonymisation, retention, and portal terms.",
         requires_auth=False,
-        allowed_tools=("knowledge_search",),
+        allowed_tools=("knowledge_search", "public_information_search"),
+    ),
+    "support.public_information": IntentDefinition(
+        intent_id="support.public_information",
+        description=(
+            "Live verification of public government schemes, Maharashtra GRs, municipal notices, "
+            "deadlines, civic outages, or rumour verification."
+        ),
+        requires_auth=False,
+        allowed_tools=(
+            "public_information_search",
+            "knowledge_search",
+            "application_help",
+            "lookup_grievance_catalog",
+        ),
     ),
     "support.notification_explanation": IntentDefinition(
         intent_id="support.notification_explanation",

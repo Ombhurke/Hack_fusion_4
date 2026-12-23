@@ -386,6 +386,7 @@ class SupportMessageResponse(StrictSupportModel):
     ] = "none"
     attach_uploaded_files_to_form: bool = False
     attachments: list[SessionAttachmentSummary] = Field(default_factory=list, max_length=10)
+    public_information: dict[str, Any] | None = None
     emergency_bypass_triggered: bool = False
     handoff_recommended: bool = False
     provider_used: str | None = None
