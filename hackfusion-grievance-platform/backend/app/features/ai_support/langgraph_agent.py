@@ -10,6 +10,7 @@ Inspired by event-sourced server-harness agent architectures (e.g. MausBot/OpenM
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import re
 import time
@@ -64,7 +65,13 @@ from app.features.ai_support.guidance_graph import (
     _format_live_elements_prompt,
 )
 from app.features.ai_support.intent import is_tool_allowed_for_intent, resolve_intent
-from app.features.ai_support.memory import BoundedMemoryManager
+from app.features.ai_support.memory import (
+    BoundedMemoryManager,
+    build_draft_summaries,
+    derive_draft_label,
+    new_draft_id,
+    suspend_draft_copy,
+)
 from app.features.ai_support.provider import (
     PromptImageInput,
     SupportLLMProvider,
@@ -76,14 +83,17 @@ from app.features.ai_support.response_validation import (
     EvidencePolicy,
     assess_evidence_policy,
     build_draft_evidence_prompt,
+    evaluate_turn_coverage_and_consistency,
     validate_and_reconcile_turn_response,
 )
 from app.features.ai_support.schemas import (
     CitationItem,
     DynamicGuideAction,
     GrievanceDraftProgressState,
+    GrievanceDraftSummary,
     GuidanceSessionState,
     PrefilledGrievanceDraft,
+    RequestIntentItem,
     SendSupportMessageRequest,
     SessionAttachmentSummary,
     SuggestedAction,
@@ -271,6 +281,13 @@ class SupportTurnGraphState(TypedDict, total=False):
     next_guidance_state: GuidanceSessionState
     next_active_task: Literal["none", "grievance_drafting", "ui_guidance"]
     next_draft_state: GrievanceDraftProgressState
+    next_active_draft_id: str | None
+    next_drafts: dict[str, GrievanceDraftProgressState]
+    next_draft_order: list[str]
+    resolved_intents: list[RequestIntentItem]
+    coverage_report: dict[str, Any] | None
+    stale_ignored: bool
+    started_at: float
     client_action: Literal[
         "none", "request_live_location", "prompt_evidence_upload", "prefill_grievance_form"
     ]
@@ -504,6 +521,8 @@ class SupportTurnLangGraphRunner:
             )
             prompt_sections.append(
                 f"ACTIVE TASK STATE: active_task={conv_state.active_task}, "
+                f"active_draft_id={conv_state.active_draft_id or ds.draft_id or 'none'}, "
+                f"draft_version={ds.version}, "
                 f"draft_stage={ds.stage}, qa_rounds={ds.qa_rounds}, "
                 f"taluka={ds.taluka_name or 'unset'}, locality={ds.locality or 'unset'}, "
                 f"location_source={ds.location_source}, "
@@ -513,6 +532,19 @@ class SupportTurnLangGraphRunner:
                 f"reference_number={ds.reference_number or 'none'}, "
                 f"desired_outcome={ds.desired_outcome or 'unset'}, "
                 f"known_facts=[{facts_text}], missing_fields={ds.missing_fields}."
+            )
+        # Compact list of other drafts in this conversation (NEVER leak their full text/files).
+        draft_summaries = build_draft_summaries(conv_state)
+        if draft_summaries:
+            summary_lines = [
+                f"- id={s.draft_id} | label={s.label!r} | stage={s.lifecycle_stage} | "
+                f"dept={s.department_name or 'unset'} | loc={s.taluka_name or 'unset'} | "
+                f"active={s.is_active}"
+                for s in draft_summaries[:8]
+            ]
+            prompt_sections.append(
+                "CONVERSATION DRAFTS (do NOT copy details between drafts unless citizen "
+                "explicitly asks):\n" + "\n".join(summary_lines)
             )
 
         if payload.client_context is not None:
@@ -698,6 +730,22 @@ class SupportTurnLangGraphRunner:
             attachments=tuple(merged_attachments),
         )
 
+        # Allow tools permitted by ANY legitimate intent in a multi-intent turn.
+        active_intent_ids = {intent_id}
+        for item in llm_response.intents:
+            if item.intent_type and item.status not in {"blocked_auth", "declined_unsupported"}:
+                active_intent_ids.add(item.intent_type)
+        read_only_tool_names = {
+            "personal_grievance_lookup",
+            "lookup_grievance_catalog",
+            "lookup_grievance_categories",
+            "knowledge_search",
+            "lookup_landmark_address",
+            "inspect_session_attachments",
+            "grievance_status_explanation",
+            "application_help",
+        }
+        runnable_batch: list[tuple[str, dict[str, Any]]] = []
         for proposed in llm_response.proposed_tool_calls[: self._settings.max_tool_calls_per_turn]:
             if proposed.tool_name in {
                 "consult_navigation_agent",
@@ -718,7 +766,9 @@ class SupportTurnLangGraphRunner:
                 trace_id=trace_id,
                 safe_dimensions={"tool_name": proposed.tool_name, "intent": intent_id},
             )
-            if not is_tool_allowed_for_intent(intent_id, proposed.tool_name):
+            if not any(
+                is_tool_allowed_for_intent(iid, proposed.tool_name) for iid in active_intent_ids
+            ):
                 summary = ToolExecutionSummary(
                     tool_name=proposed.tool_name,
                     status="denied",
@@ -757,11 +807,25 @@ class SupportTurnLangGraphRunner:
                 trace_id=trace_id,
                 safe_dimensions={"tool_name": proposed.tool_name},
             )
-            result = await self._tools.execute_tool(
-                proposed.tool_name,
-                proposed_args,
-                tool_ctx,
+            runnable_batch.append((proposed.tool_name, proposed_args))
+
+        # Execute independent read-only tools concurrently; keep stateful tools sequential.
+        all_read_only = len(runnable_batch) > 1 and all(
+            tname in read_only_tool_names for tname, _ in runnable_batch
+        )
+        if all_read_only:
+            results = await asyncio.gather(
+                *(
+                    self._tools.execute_tool(tname, targs, tool_ctx)
+                    for tname, targs in runnable_batch
+                )
             )
+        else:
+            results = []
+            for tname, targs in runnable_batch:
+                results.append(await self._tools.execute_tool(tname, targs, tool_ctx))
+
+        for (tname, _), result in zip(runnable_batch, results, strict=False):
             tool_summaries.append(result.summary)
             if result.summary.status == "succeeded":
                 self._telemetry.emit(
@@ -769,7 +833,7 @@ class SupportTurnLangGraphRunner:
                     outcome="success",
                     trace_id=trace_id,
                     safe_dimensions={
-                        "tool_name": proposed.tool_name,
+                        "tool_name": tname,
                         "duration_ms": result.summary.duration_ms,
                     },
                 )
@@ -786,7 +850,7 @@ class SupportTurnLangGraphRunner:
                     outcome="failed",
                     trace_id=trace_id,
                     safe_dimensions={
-                        "tool_name": proposed.tool_name,
+                        "tool_name": tname,
                         "error_code": result.summary.error_code,
                     },
                 )
@@ -987,7 +1051,147 @@ class SupportTurnLangGraphRunner:
                 )
 
         catalog_snapshot = state.get("catalog_snapshot") or CatalogSnapshot()
-        prev_draft_state = session.conversation_state.draft_state
+        conv_state = session.conversation_state
+        next_drafts: dict[str, GrievanceDraftProgressState] = dict(conv_state.drafts)
+        next_draft_order: list[str] = list(conv_state.draft_order)
+        current_active_id = conv_state.active_draft_id or conv_state.draft_state.draft_id or None
+
+        # Migrate legacy single draft_state into drafts map without losing prior fields.
+        if (
+            current_active_id
+            and current_active_id not in next_drafts
+            and (conv_state.draft_state.active or conv_state.draft_state.category_id)
+        ):
+            next_drafts[current_active_id] = conv_state.draft_state
+            if current_active_id not in next_draft_order:
+                next_draft_order.append(current_active_id)
+
+        # Optimistic concurrency guard: reject stale responses targeting an older draft version.
+        if (
+            payload.target_draft_id
+            and payload.expected_draft_version is not None
+            and payload.target_draft_id in next_drafts
+            and payload.expected_draft_version < next_drafts[payload.target_draft_id].version
+        ):
+            current_target = next_drafts[payload.target_draft_id]
+            return {
+                "final_reply": (
+                    "Your draft was updated in a newer turn, so I ignored an older out-of-order "
+                    "response to protect your latest changes."
+                ),
+                "deduped_actions": deduped_actions,
+                "active_ref": active_ref,
+                "dynamic_guide_action": None,
+                "next_guidance_state": next_guidance_state,
+                "next_active_task": conv_state.active_task,
+                "next_draft_state": current_target,
+                "next_active_draft_id": current_active_id,
+                "next_drafts": next_drafts,
+                "next_draft_order": next_draft_order,
+                "resolved_intents": list(llm_response.intents),
+                "coverage_report": None,
+                "stale_ignored": True,
+                "client_action": "none",
+                "grievance_draft": None,
+                "attach_uploaded_files_to_form": False,
+            }
+
+        transition = (
+            payload.task_transition
+            if payload.task_transition and payload.task_transition != "none"
+            else llm_response.task_transition
+        )
+        requested_target_id = payload.target_draft_id or llm_response.target_draft_id
+        prev_draft_state = conv_state.draft_state
+        next_active_draft_id = current_active_id
+        stale_ignored = False
+
+        if transition == "new_draft":
+            # Suspend previous active draft intact — NEVER leak its fields or attachments.
+            if current_active_id and current_active_id in next_drafts:
+                next_drafts[current_active_id] = suspend_draft_copy(next_drafts[current_active_id])
+            elif prev_draft_state.active or prev_draft_state.category_id:
+                old_id = prev_draft_state.draft_id or new_draft_id()
+                next_drafts[old_id] = suspend_draft_copy(
+                    prev_draft_state.model_copy(update={"draft_id": old_id})
+                )
+                if old_id not in next_draft_order:
+                    next_draft_order.append(old_id)
+            fresh_id = new_draft_id()
+            prev_draft_state = GrievanceDraftProgressState(
+                draft_id=fresh_id,
+                version=1,
+                label=(llm_response.new_draft_label or "")[:120],
+                active=True,
+                stage="gathering_info",
+                lifecycle_stage="gathering_info",
+            )
+            next_active_draft_id = fresh_id
+            next_drafts[fresh_id] = prev_draft_state
+            next_draft_order.append(fresh_id)
+            # Explicit cross-draft location reuse ONLY when citizen explicitly requested it.
+            reuse_id = llm_response.reuse_location_from_draft_id
+            if reuse_id and reuse_id in next_drafts:
+                src_d = next_drafts[reuse_id]
+                if src_d.location_confirmed and (src_d.locality or src_d.taluka_name):
+                    prev_draft_state = prev_draft_state.model_copy(
+                        update={
+                            "district_name": src_d.district_name,
+                            "jurisdiction_id": src_d.jurisdiction_id,
+                            "taluka_name": src_d.taluka_name,
+                            "locality": src_d.locality,
+                            "latitude": src_d.latitude,
+                            "longitude": src_d.longitude,
+                            "accuracy_metres": src_d.accuracy_metres,
+                            "location_captured_at": src_d.location_captured_at,
+                            "location_source": "user_confirmed_suggestion",
+                            "location_confirmed": True,
+                        }
+                    )
+        elif transition == "switch_draft" and requested_target_id in next_drafts:
+            if (
+                current_active_id
+                and current_active_id != requested_target_id
+                and current_active_id in next_drafts
+            ):
+                next_drafts[current_active_id] = suspend_draft_copy(next_drafts[current_active_id])
+            prev_draft_state = next_drafts[requested_target_id].model_copy(
+                update={
+                    "active": True,
+                    "lifecycle_stage": (
+                        "gathering_info"
+                        if next_drafts[requested_target_id].lifecycle_stage == "suspended"
+                        else next_drafts[requested_target_id].lifecycle_stage
+                    ),
+                }
+            )
+            next_active_draft_id = requested_target_id
+        elif transition == "suspend_current" and current_active_id in next_drafts:
+            suspended = suspend_draft_copy(next_drafts[current_active_id])
+            next_drafts[current_active_id] = suspended
+            prev_draft_state = suspended
+        elif transition == "cancel_current" and current_active_id in next_drafts:
+            cancelled = next_drafts[current_active_id].model_copy(
+                update={
+                    "active": False,
+                    "stage": "idle",
+                    "lifecycle_stage": "cancelled",
+                    "version": next_drafts[current_active_id].version + 1,
+                }
+            )
+            next_drafts[current_active_id] = cancelled
+            prev_draft_state = GrievanceDraftProgressState()
+            next_active_draft_id = None
+        elif has_draft_signal and not next_active_draft_id:
+            fresh_id = new_draft_id()
+            prev_draft_state = prev_draft_state.model_copy(
+                update={
+                    "draft_id": fresh_id,
+                    "label": prev_draft_state.label or (llm_response.new_draft_label or "")[:120],
+                }
+            )
+            next_active_draft_id = fresh_id
+
         merged_facts = dict(prev_draft_state.known_facts)
         for k, v in llm_response.known_facts.items():
             clean_k = str(k).strip()[:64]
@@ -1447,53 +1651,154 @@ class SupportTurnLangGraphRunner:
                 and coherence_verdict_out is not None
                 and coherence_verdict_out.verdict == "implausible_location"
             )
+            # Bind newly uploaded turn attachments strictly to the active draft ID.
+            turn_att_ids = [
+                att.attachment_id
+                for att in state.get("turn_attachments", [])
+                if att.attachable_to_form
+            ]
+            draft_att_ids = list(prev_draft_state.attachment_ids)
+            for aid in turn_att_ids:
+                if aid not in draft_att_ids:
+                    draft_att_ids.append(aid)
+            if next_active_draft_id and turn_att_ids:
+                updated_merged: list[SessionAttachmentSummary] = []
+                for att in state.get("merged_attachments", []):
+                    if att.attachment_id in turn_att_ids and not att.draft_id:
+                        updated_merged.append(
+                            att.model_copy(update={"draft_id": next_active_draft_id})
+                        )
+                    else:
+                        updated_merged.append(att)
+                state["merged_attachments"] = updated_merged
+
+            cc_gps = payload.client_context
+            gps_lat = (
+                cc_gps.gps_latitude
+                if cc_gps is not None and cc_gps.gps_available is True
+                else prev_draft_state.latitude
+            )
+            gps_lng = (
+                cc_gps.gps_longitude
+                if cc_gps is not None and cc_gps.gps_available is True
+                else prev_draft_state.longitude
+            )
+            gps_acc = (
+                cc_gps.gps_accuracy_metres
+                if cc_gps is not None and cc_gps.gps_available is True
+                else prev_draft_state.accuracy_metres
+            )
+            gps_ts = (
+                cc_gps.gps_captured_at
+                if cc_gps is not None and cc_gps.gps_available is True
+                else prev_draft_state.location_captured_at
+            )
+            ev_status = (
+                "attached"
+                if draft_att_ids
+                else (
+                    "optional_offered"
+                    if client_action == "prompt_evidence_upload"
+                    else prev_draft_state.evidence_status
+                )
+            )
+            meta_draft = grievance_draft or llm_response.grievance_draft
+            if (
+                not resolved_location_confirmed
+                and not blocked_for_unconfirmed_location
+                and not clear_implausible_loc
+                and prev_draft_state.location_confirmed
+                and prev_draft_state.location_source
+                in {"current_turn_text", "live_gps_confirmed", "user_confirmed_suggestion"}
+            ):
+                resolved_location_confirmed = True
+                resolved_location_source = prev_draft_state.location_source
+            elif (
+                not resolved_location_confirmed
+                and not blocked_for_unconfirmed_location
+                and not clear_implausible_loc
+                and meta_draft is not None
+                and meta_draft.location_confirmed
+                and meta_draft.location_source
+                in {"current_turn_text", "live_gps_confirmed", "user_confirmed_suggestion"}
+            ):
+                resolved_location_confirmed = True
+                resolved_location_source = meta_draft.location_source
+            clear_loc = clear_implausible_loc or blocked_for_unconfirmed_location
+            next_draft_id_val = next_active_draft_id or prev_draft_state.draft_id or new_draft_id()
+            next_active_draft_id = next_draft_id_val
             next_draft_state = GrievanceDraftProgressState(
+                draft_id=next_draft_id_val,
+                version=prev_draft_state.version + 1,
+                label=(
+                    (llm_response.new_draft_label or "").strip()[:120]
+                    or prev_draft_state.label
+                    or derive_draft_label(prev_draft_state)
+                ),
                 active=still_collecting,
                 stage=next_stage,
                 lifecycle_stage=lifecycle_stage,
                 evidence_policy=computed_evidence_policy,
+                evidence_status=ev_status,  # type: ignore[arg-type]
                 qa_rounds=min(prev_draft_state.qa_rounds + 1, 20),
                 category_id=(
-                    grievance_draft.category_id if grievance_draft else prev_draft_state.category_id
+                    meta_draft.category_id if meta_draft else prev_draft_state.category_id
                 ),
                 category_name=(
-                    grievance_draft.category_name
-                    if grievance_draft
+                    meta_draft.category_name
+                    if meta_draft
                     else prev_draft_state.category_name
                 ),
                 subcategory=(
-                    grievance_draft.subcategory if grievance_draft else prev_draft_state.subcategory
+                    meta_draft.subcategory if meta_draft else prev_draft_state.subcategory
                 ),
                 department_name=(
-                    grievance_draft.department_name
-                    if grievance_draft
+                    meta_draft.department_name
+                    if meta_draft
                     else prev_draft_state.department_name
                 ),
+                district_name=prev_draft_state.district_name,
                 jurisdiction_id=(
                     ""
-                    if clear_implausible_loc
+                    if clear_loc
                     else (
-                        (grievance_draft.jurisdiction_id if grievance_draft else "")
-                        or (prev_draft_state.jurisdiction_id if prev_confirmed else "")
+                        (meta_draft.jurisdiction_id if meta_draft else "")
+                        or (
+                            prev_draft_state.jurisdiction_id
+                            if prev_draft_state.location_confirmed
+                            else ""
+                        )
                     )
                 ),
                 taluka_name=(
                     ""
-                    if clear_implausible_loc
+                    if clear_loc
                     else (
-                        (grievance_draft.taluka_name if grievance_draft else "")
-                        or (prev_draft_state.taluka_name if prev_confirmed else "")
+                        (meta_draft.taluka_name if meta_draft else "")
+                        or (
+                            prev_draft_state.taluka_name
+                            if prev_draft_state.location_confirmed
+                            else ""
+                        )
                     )
                 ),
                 locality=(
                     ""
-                    if clear_implausible_loc
+                    if clear_loc
                     else (
-                        (grievance_draft.locality if grievance_draft else "")
-                        or (prev_draft_state.locality if prev_confirmed else "")
+                        (meta_draft.locality if meta_draft else "")
+                        or (
+                            prev_draft_state.locality
+                            if prev_draft_state.location_confirmed
+                            else ""
+                        )
                         or safe_confirmed_gps_addr
                     )
                 ),
+                latitude=None if clear_implausible_loc else gps_lat,
+                longitude=None if clear_implausible_loc else gps_lng,
+                accuracy_metres=None if clear_implausible_loc else gps_acc,
+                location_captured_at=None if clear_implausible_loc else gps_ts,
                 location_source=resolved_location_source,  # type: ignore[arg-type]
                 location_confirmed=resolved_location_confirmed,
                 incident_date=sanitize_incident_date_value(
@@ -1512,9 +1817,16 @@ class SupportTurnLangGraphRunner:
                     (grievance_draft.desired_outcome if grievance_draft else "")
                     or prev_draft_state.desired_outcome
                 ),
+                sensitive=prev_draft_state.sensitive,
+                identity_hiding=prev_draft_state.identity_hiding,
+                attachment_ids=draft_att_ids[:10],
+                submission_ref=prev_draft_state.submission_ref,
                 missing_fields=next_missing[:12],
                 known_facts=merged_facts,
             )
+            next_drafts[next_draft_id_val] = next_draft_state
+            if next_draft_id_val not in next_draft_order:
+                next_draft_order.append(next_draft_id_val)
             next_active_task: Literal["none", "grievance_drafting", "ui_guidance"] = (
                 "grievance_drafting" if still_collecting else "none"
             )
@@ -1541,7 +1853,13 @@ class SupportTurnLangGraphRunner:
         merged_attachments = state.get(
             "merged_attachments", list(session.conversation_state.session_attachments)
         )
-        attachable_session_files = [a for a in merged_attachments if a.attachable_to_form]
+        # Never attach files belonging to a different draft!
+        attachable_session_files = [
+            a
+            for a in merged_attachments
+            if a.attachable_to_form
+            and (not a.draft_id or not next_active_draft_id or a.draft_id == next_active_draft_id)
+        ]
         turn_is_receipt_only = bool(turn_attachments) and all(
             a.attachment_purpose == "receipt_status" for a in turn_attachments
         )
@@ -1588,6 +1906,63 @@ class SupportTurnLangGraphRunner:
         final_reply = validated.reply
         dynamic_guide_action = validated.dynamic_guide_action
 
+        # Reconcile multi-intent list & produce coverage report (no extra LLM call).
+        resolved_intents: list[RequestIntentItem] = []
+        raw_intents = (
+            list(llm_response.intents)
+            if llm_response.intents
+            else [
+                RequestIntentItem(
+                    intent_id="req_1",
+                    intent_type=intent_id,
+                    requested_action="",
+                    status=(
+                        "declined_unsupported"
+                        if intent_id == "support.unsupported"
+                        else (
+                            "needs_clarification"
+                            if llm_response.clarification_needed
+                            else "executed"
+                        )
+                    ),
+                )
+            ]
+        )
+        for item in raw_intents:
+            st = item.status
+            if item.requires_auth and state.get("citizen") is None:
+                st = "blocked_auth"
+            elif st == "pending":
+                st = (
+                    "declined_unsupported"
+                    if item.intent_type == "support.unsupported"
+                    else (
+                        "needs_clarification" if llm_response.clarification_needed else "executed"
+                    )
+                )
+            resolved_intents.append(item.model_copy(update={"status": st}))
+
+        already_known_fields: set[str] = set()
+        if next_draft_state.location_confirmed and (
+            next_draft_state.locality or next_draft_state.taluka_name
+        ):
+            already_known_fields.add("location")
+        if next_draft_state.incident_duration:
+            already_known_fields.add("incident_duration")
+        if next_draft_state.desired_outcome:
+            already_known_fields.add("desired_outcome")
+        coverage_report = evaluate_turn_coverage_and_consistency(
+            intents=resolved_intents,
+            reply=final_reply,
+            active_draft_id=next_active_draft_id,
+            location_confirmed=resolved_location_confirmed,
+            location_source=resolved_location_source,
+            submission_ref=next_draft_state.submission_ref,
+            grievance_draft=grievance_draft,
+            already_known_fields=already_known_fields,
+            asked_missing_fields=list(next_draft_state.missing_fields),
+        )
+
         return {
             "final_reply": final_reply,
             "deduped_actions": deduped_actions,
@@ -1596,6 +1971,12 @@ class SupportTurnLangGraphRunner:
             "next_guidance_state": next_guidance_state,
             "next_active_task": next_active_task,
             "next_draft_state": next_draft_state,
+            "next_active_draft_id": next_active_draft_id,
+            "next_drafts": next_drafts,
+            "next_draft_order": next_draft_order,
+            "resolved_intents": resolved_intents,
+            "coverage_report": coverage_report,
+            "stale_ignored": stale_ignored,
             "client_action": client_action,
             "grievance_draft": grievance_draft,
             "attach_uploaded_files_to_form": attach_uploaded_files_to_form,
@@ -1680,6 +2061,11 @@ class SupportTurnLangGraphRunner:
             guidance_state=next_guidance_state,
             active_task=state.get("next_active_task"),
             draft_state=state.get("next_draft_state"),
+            active_draft_id=state.get("next_active_draft_id"),
+            drafts=state.get("next_drafts"),
+            draft_order=state.get("next_draft_order"),
+            last_turn_request_id=state["payload"].request_id,
+            last_turn_intents=state.get("resolved_intents"),
             session_attachments=state.get("merged_attachments"),
         )
         self._sessions.append_turn_messages(
@@ -1690,6 +2076,24 @@ class SupportTurnLangGraphRunner:
             now=now,
         )
 
+        draft_summaries: list[GrievanceDraftSummary] = build_draft_summaries(next_state)
+        elapsed_ms = (
+            int((time.perf_counter() - state["started_at"]) * 1000)
+            if state.get("started_at")
+            else 0
+        )
+        self._telemetry.emit(
+            "support.turn.profile",
+            outcome="success",
+            trace_id=trace_id,
+            safe_dimensions={
+                "elapsed_ms": elapsed_ms,
+                "tool_count": len(tool_summaries),
+                "intent_count": len(state.get("resolved_intents") or []),
+                "draft_count": len(draft_summaries),
+                "stale_ignored": bool(state.get("stale_ignored")),
+            },
+        )
         self._telemetry.emit(
             "support.response.generated",
             outcome="unresolved" if llm_response.clarification_needed else "success",
@@ -1705,6 +2109,7 @@ class SupportTurnLangGraphRunner:
             },
         )
 
+        next_ds = state.get("next_draft_state")
         return {
             "response": SupportMessageResponse(
                 message_id=assistant_msg.message_id,
@@ -1721,7 +2126,14 @@ class SupportTurnLangGraphRunner:
                 dynamic_guide_action=state.get("dynamic_guide_action"),
                 guidance_state=next_guidance_state,
                 grievance_draft=state.get("grievance_draft"),
-                draft_state=state.get("next_draft_state"),
+                draft_state=next_ds,
+                active_draft_id=next_state.active_draft_id,
+                draft_version=next_ds.version if next_ds is not None else None,
+                draft_summaries=draft_summaries,
+                intents=state.get("resolved_intents") or [],
+                request_id=state["payload"].request_id,
+                stale_ignored=bool(state.get("stale_ignored")),
+                coverage_report=state.get("coverage_report"),
                 client_action=state.get("client_action", "none"),
                 attach_uploaded_files_to_form=state.get("attach_uploaded_files_to_form", False),
                 attachments=state.get("turn_attachments", []),
@@ -1759,6 +2171,7 @@ class SupportTurnLangGraphRunner:
                 "now": now,
                 "user_msg_record": user_msg_record,
                 "attachment_batch": attachment_batch,
+                "started_at": time.perf_counter(),
             },
             config=config,
         )

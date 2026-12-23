@@ -19,7 +19,9 @@ from app.features.ai_support.schemas import (
     ConfidenceBand,
     PageContext,
     PrefilledGrievanceDraft,
+    RequestIntentItem,
     SupportedLocale,
+    TaskTransitionKind,
 )
 
 logger = logging.getLogger(__name__)
@@ -70,6 +72,79 @@ class SupportLLMResponse(BaseModel):
         "inconsistent",
     ] = "not_applicable"
     coherence_issues: list[str] = Field(default_factory=list, max_length=6)
+    intents: list[RequestIntentItem] = Field(default_factory=list, max_length=8)
+    task_transition: TaskTransitionKind = "none"
+    target_draft_id: str | None = Field(default=None, max_length=64)
+    reuse_location_from_draft_id: str | None = Field(default=None, max_length=64)
+    new_draft_label: str | None = Field(default=None, max_length=120)
+
+    @field_validator("intents", mode="before")
+    @classmethod
+    def _coerce_intents(cls, value: Any) -> list[dict[str, Any]]:
+        """Accept only valid dict items inside intents, coercing scalar entities cleanly."""
+        if not isinstance(value, list):
+            return []
+        normalized: list[dict[str, Any]] = []
+        for idx, item in enumerate(value[:8]):
+            if isinstance(item, RequestIntentItem):
+                normalized.append(item.model_dump())
+                continue
+            if not isinstance(item, dict):
+                continue
+            intent_type = str(item.get("intent_type") or item.get("intent") or "").strip()
+            if not intent_type:
+                continue
+            raw_entities = item.get("entities")
+            entities: dict[str, str] = {}
+            if isinstance(raw_entities, dict):
+                for ek, ev in raw_entities.items():
+                    if ev is None:
+                        continue
+                    k = str(ek).strip()
+                    if k:
+                        entities[k] = (
+                            "true" if ev is True else ("false" if ev is False else str(ev).strip())
+                        )
+            normalized.append(
+                {
+                    "intent_id": str(item.get("intent_id") or f"req_{idx + 1}")[:64],
+                    "intent_type": intent_type[:64],
+                    "target_ref": (
+                        str(item["target_ref"]).strip()[:64] if item.get("target_ref") else None
+                    ),
+                    "requested_action": str(item.get("requested_action") or "")[:240],
+                    "entities": entities,
+                    "depends_on": [
+                        str(d).strip()[:64]
+                        for d in (item.get("depends_on") or [])
+                        if isinstance(d, str) and d.strip()
+                    ][:8],
+                    "missing_info": [
+                        str(m).strip()[:64]
+                        for m in (item.get("missing_info") or [])
+                        if isinstance(m, str) and m.strip()
+                    ][:8],
+                    "requires_auth": bool(item.get("requires_auth", False)),
+                    "status": (
+                        item["status"]
+                        if item.get("status")
+                        in {
+                            "pending",
+                            "executed",
+                            "blocked_auth",
+                            "declined_unsupported",
+                            "needs_clarification",
+                            "emergency_bypass",
+                            "failed",
+                        }
+                        else "pending"
+                    ),
+                    "ambiguity_note": (
+                        str(item["ambiguity_note"])[:240] if item.get("ambiguity_note") else None
+                    ),
+                }
+            )
+        return normalized
 
     @field_validator("known_facts", mode="before")
     @classmethod

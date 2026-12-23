@@ -192,7 +192,30 @@ def build_system_prompt(preferred_language: SupportedLocale) -> str:
         '"coherence_verdict": '
         '"<not_applicable|valid|non_civic|too_vague|implausible_location|inconsistent>", '
         '"coherence_issues": [], '
+        '"intents": [{"intent_id": "req_1", "intent_type": "<intent>", '
+        '"target_ref": null, "requested_action": "<action>", "entities": {}, '
+        '"depends_on": [], "missing_info": [], "requires_auth": false, '
+        '"status": "<pending|executed|blocked_auth|declined_unsupported|needs_clarification>", '
+        '"ambiguity_note": null}], '
+        '"task_transition": "<none|continue|new_draft|switch_draft|suspend_current|'
+        'cancel_current|correct_active|merge_into_active>", '
+        '"target_draft_id": null, '
+        '"reuse_location_from_draft_id": null, '
+        '"new_draft_label": null, '
         '"grievance_draft": null}. '
+        "MULTI-INTENT & MULTI-DRAFT RULES: One message may contain multiple requests (e.g., "
+        "shopping + water grievance, or grievance counts + proof + new streetlight report, or "
+        "unauthorized admin request + valid citizen request). Decompose all requests in "
+        "'intents', decline unsupported/unauthorized parts politely WITHOUT rejecting valid "
+        "civic requests, and address every valid request. When the citizen starts a DIFFERENT "
+        "unrelated grievance in the same chat, set task_transition='new_draft' and give a short "
+        "'new_draft_label' — NEVER copy category, location, coordinates, or attachments from an "
+        "earlier draft unless the citizen explicitly asks (in which case set "
+        "reuse_location_from_draft_id to that draft's ID). Use task_transition='switch_draft' "
+        "with target_draft_id to resume a suspended draft, 'cancel_current' to drop the active "
+        "draft, and 'correct_active' to revise the active draft. Respect explicit incident "
+        "locations over device GPS, prioritize offering live GPS over saved home addresses when "
+        "location is missing, and never silently select a saved profile address. "
         "When drafting is complete (draft_stage='ready_to_prefill'), set grievance_draft to "
         '{"title": "<specific title>", "description": "<comprehensive formal description>", '
         '"category_id": "<verified id>", "category_name": "<verified category>", '

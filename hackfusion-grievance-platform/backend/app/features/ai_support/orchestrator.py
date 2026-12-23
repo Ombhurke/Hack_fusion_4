@@ -172,22 +172,40 @@ class CitizenSupportOrchestrator:
         *,
         user_query: str = "",
     ) -> str:
-        if llm_response.clarification_needed and llm_response.clarifying_question:
+        """Compose multi-part replies without letting one denied/unavailable tool drop others."""
+        if (
+            llm_response.clarification_needed
+            and llm_response.clarifying_question
+            and not tool_outputs
+        ):
             return llm_response.clarifying_question
 
+        notices: list[str] = []
+        has_succeeded_tool = any(s.status == "succeeded" for s in tool_summaries)
         for summary in tool_summaries:
             if summary.status == "denied" and summary.error_code == SupportErrorCode.AUTH_REQUIRED:
-                return build_safe_error_envelope(
+                msg = build_safe_error_envelope(
                     SupportErrorCode.AUTH_REQUIRED,
                     trace_id="tool_auth",
                     locale=locale,
                 ).user_message
-            if summary.status == "unavailable":
-                return build_safe_error_envelope(
+                if msg not in notices:
+                    notices.append(msg)
+            elif summary.status == "unavailable":
+                msg = build_safe_error_envelope(
                     SupportErrorCode.TOOL_UNAVAILABLE,
                     trace_id="tool_unavail",
                     locale=locale,
                 ).user_message
+                if msg not in notices:
+                    notices.append(msg)
+
+        # If NO tool succeeded and there is no meaningful model reply, return the notice directly.
+        llm_text = (llm_response.reply or "").strip()
+        if notices and not has_succeeded_tool and not tool_outputs:
+            if llm_text and (llm_response.draft_stage != "none" or len(llm_response.intents) > 1):
+                return f"{llm_text}\n\n" + "\n".join(notices)
+            return "\n".join(notices)
 
         parts: list[str] = []
         personal_card: str | None = None
@@ -200,19 +218,26 @@ class CitizenSupportOrchestrator:
 
         if personal_card is not None:
             parts.append(personal_card)
-            # Also surface grounded knowledge/policy answers when user asked a compound question
-            # (e.g. grievance count/status + how to edit/dispute a grievance).
-            for output in tool_outputs:
-                if "snippets" in output and isinstance(output["snippets"], list):
-                    llm_text = (llm_response.reply or "").strip()
-                    if llm_text and llm_text not in personal_card:
-                        parts.append(llm_text)
-                    break
-            return "\n\n".join(parts)
-
-        if tool_outputs and "steps" in tool_outputs[0]:
+            # Keep grounded LLM reply when the user asked multiple things (e.g., personal counts
+            # + knowledge/policy question OR + drafting a new grievance).
+            has_non_personal_work = (
+                any("snippets" in out and isinstance(out["snippets"], list) for out in tool_outputs)
+                or llm_response.draft_stage != "none"
+                or len(llm_response.intents) > 1
+                or llm_response.grievance_draft is not None
+            )
+            if has_non_personal_work and llm_text and llm_text not in personal_card:
+                parts.append(llm_text)
+        elif tool_outputs and "steps" in tool_outputs[0]:
             steps = tool_outputs[0]["steps"]
             if isinstance(steps, list) and steps:
-                return f"{llm_response.reply}\n" + "\n".join(f"- {s}" for s in steps)
+                parts.append(f"{llm_text}\n" + "\n".join(f"- {s}" for s in steps))
+            elif llm_text:
+                parts.append(llm_text)
+        elif llm_text:
+            parts.append(llm_text)
 
-        return llm_response.reply
+        if notices:
+            parts.extend(n for n in notices if n not in "\n".join(parts))
+
+        return "\n\n".join(p for p in parts if p) if parts else llm_text

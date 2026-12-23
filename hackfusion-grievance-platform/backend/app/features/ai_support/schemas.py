@@ -138,36 +138,124 @@ LocationSource = Literal[
 ]
 
 
-class GrievanceDraftProgressState(StrictSupportModel):
-    """Multi-turn drafting progress tracked cleanly on ConversationState."""
+TaskTransitionKind = Literal[
+    "none",
+    "continue",
+    "new_draft",
+    "switch_draft",
+    "suspend_current",
+    "cancel_current",
+    "correct_active",
+    "merge_into_active",
+]
 
+IntentItemStatus = Literal[
+    "pending",
+    "executed",
+    "blocked_auth",
+    "declined_unsupported",
+    "needs_clarification",
+    "emergency_bypass",
+    "failed",
+]
+
+DraftLifecycleStage = Literal[
+    "idle",
+    "gathering_info",
+    "awaiting_location_confirmation",
+    "optional_evidence_decision",
+    "awaiting_evidence_upload",
+    "awaiting_clarification",
+    "ready_to_review",
+    "awaiting_submission_confirmation",
+    "suspended",
+    "submitted",
+    "cancelled",
+    "retryable_failure",
+]
+
+EvidenceDecisionStatus = Literal[
+    "not_decided",
+    "optional_offered",
+    "attached",
+    "declined",
+    "uploading",
+    "failed",
+    "required_missing",
+]
+
+
+class RequestIntentItem(StrictSupportModel):
+    """Structured representation of one citizen request inside a single turn."""
+
+    intent_id: str = Field(..., min_length=1, max_length=64)
+    intent_type: str = Field(..., min_length=1, max_length=64)
+    target_ref: str | None = Field(default=None, max_length=64)
+    requested_action: str = Field(default="", max_length=240)
+    entities: dict[str, str] = Field(default_factory=dict)
+    depends_on: list[str] = Field(default_factory=list, max_length=8)
+    missing_info: list[str] = Field(default_factory=list, max_length=8)
+    requires_auth: bool = False
+    status: IntentItemStatus = "pending"
+    ambiguity_note: str | None = Field(default=None, max_length=240)
+
+
+class GrievanceDraftSummary(StrictSupportModel):
+    """Compact non-PII summary of an active or suspended draft for UI switching."""
+
+    draft_id: str = Field(..., min_length=1, max_length=64)
+    label: str = Field(default="Untitled grievance", max_length=120)
+    stage: Literal["idle", "gathering_info", "ready_to_prefill"] = "gathering_info"
+    lifecycle_stage: DraftLifecycleStage = "gathering_info"
+    version: int = Field(default=1, ge=1)
+    category_name: str = Field(default="", max_length=120)
+    department_name: str = Field(default="", max_length=160)
+    taluka_name: str = Field(default="", max_length=120)
+    locality: str = Field(default="", max_length=200)
+    location_source: LocationSource = "unset"
+    location_confirmed: bool = False
+    evidence_status: EvidenceDecisionStatus = "not_decided"
+    attachment_count: int = Field(default=0, ge=0)
+    is_active: bool = False
+    submission_ref: str | None = Field(default=None, max_length=32)
+
+
+class GrievanceDraftProgressState(StrictSupportModel):
+    """Multi-turn drafting progress for a single independent grievance draft."""
+
+    draft_id: str = Field(default="", max_length=64)
+    version: int = Field(default=1, ge=1)
+    label: str = Field(default="", max_length=120)
     active: bool = False
     stage: Literal["idle", "gathering_info", "ready_to_prefill"] = "idle"
-    lifecycle_stage: Literal[
-        "idle",
-        "gathering_info",
-        "awaiting_location_confirmation",
-        "optional_evidence_decision",
-        "awaiting_evidence_upload",
-        "ready_to_review",
-    ] = "idle"
+    lifecycle_stage: DraftLifecycleStage = "idle"
     evidence_policy: Literal["optional_helpful", "optional_not_typical", "recommended"] = (
         "optional_helpful"
     )
+    evidence_status: EvidenceDecisionStatus = "not_decided"
     qa_rounds: int = Field(default=0, ge=0, le=20)
     category_id: str = Field(default="", max_length=64)
     category_name: str = Field(default="", max_length=120)
     subcategory: str = Field(default="", max_length=160)
     department_name: str = Field(default="", max_length=160)
+    district_name: str = Field(default="", max_length=120)
     jurisdiction_id: str = Field(default="", max_length=64)
     taluka_name: str = Field(default="", max_length=120)
     locality: str = Field(default="", max_length=200)
+    latitude: float | None = None
+    longitude: float | None = None
+    accuracy_metres: float | None = None
+    location_captured_at: str | None = Field(default=None, max_length=40)
     location_source: LocationSource = "unset"
     location_confirmed: bool = False
     incident_date: str | None = Field(default=None, max_length=16)
     incident_duration: str | None = Field(default=None, max_length=32)
     reference_number: str = Field(default="", max_length=100)
     desired_outcome: str = Field(default="", max_length=500)
+    sensitive: bool = False
+    identity_hiding: bool = False
+    attachment_ids: list[str] = Field(default_factory=list, max_length=10)
+    submission_ref: str | None = Field(default=None, max_length=32)
     missing_fields: list[str] = Field(default_factory=list, max_length=12)
     known_facts: dict[str, str] = Field(default_factory=dict)
 
@@ -187,7 +275,10 @@ class ClientSupportContext(StrictSupportModel):
     gps_available: bool | None = None
     gps_latitude: float | None = None
     gps_longitude: float | None = None
+    gps_accuracy_metres: float | None = None
+    gps_captured_at: str | None = Field(default=None, max_length=40)
     gps_address: str | None = Field(default=None, max_length=300)
+    gps_error_code: str | None = Field(default=None, max_length=64)
     has_staged_evidence: bool = False
 
 
@@ -210,6 +301,7 @@ class SessionAttachmentSummary(StrictSupportModel):
     suspected_category: str | None = Field(default=None, max_length=120)
     suspected_severity: str | None = Field(default=None, max_length=40)
     error_reason: str | None = Field(default=None, max_length=300)
+    draft_id: str | None = Field(default=None, max_length=64)
 
 
 class ConversationState(StrictSupportModel):
@@ -223,6 +315,11 @@ class ConversationState(StrictSupportModel):
     active_grievance_ref: str | None = Field(default=None, max_length=32)
     guidance_state: GuidanceSessionState = Field(default_factory=GuidanceSessionState)
     draft_state: GrievanceDraftProgressState = Field(default_factory=GrievanceDraftProgressState)
+    active_draft_id: str | None = Field(default=None, max_length=64)
+    drafts: dict[str, GrievanceDraftProgressState] = Field(default_factory=dict)
+    draft_order: list[str] = Field(default_factory=list, max_length=20)
+    last_turn_request_id: str | None = Field(default=None, max_length=64)
+    last_turn_intents: list[RequestIntentItem] = Field(default_factory=list, max_length=10)
     session_attachments: list[SessionAttachmentSummary] = Field(default_factory=list, max_length=10)
 
 
@@ -291,6 +388,10 @@ class SendSupportMessageRequest(StrictSupportModel):
     page_context: PageContext | None = None
     page_observation: SafePageObservationPayload | None = None
     client_context: ClientSupportContext | None = None
+    request_id: str | None = Field(default=None, max_length=64)
+    target_draft_id: str | None = Field(default=None, max_length=64)
+    expected_draft_version: int | None = Field(default=None, ge=0)
+    task_transition: TaskTransitionKind | None = None
 
     @field_validator("content")
     @classmethod
@@ -381,6 +482,13 @@ class SupportMessageResponse(StrictSupportModel):
     guidance_state: GuidanceSessionState | None = None
     grievance_draft: PrefilledGrievanceDraft | None = None
     draft_state: GrievanceDraftProgressState | None = None
+    active_draft_id: str | None = None
+    draft_version: int | None = None
+    draft_summaries: list[GrievanceDraftSummary] = Field(default_factory=list)
+    intents: list[RequestIntentItem] = Field(default_factory=list)
+    request_id: str | None = None
+    stale_ignored: bool = False
+    coverage_report: dict[str, Any] | None = None
     client_action: Literal[
         "none", "request_live_location", "prompt_evidence_upload", "prefill_grievance_form"
     ] = "none"

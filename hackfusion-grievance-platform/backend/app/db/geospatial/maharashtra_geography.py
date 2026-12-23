@@ -174,6 +174,47 @@ def get_maharashtra_coverage_status() -> dict[str, Any]:
     return status
 
 
+def validate_maharashtra_hierarchy() -> dict[str, Any]:
+    """Validate parent-child integrity, duplicate talukas, and coverage across Maharashtra."""
+    districts = load_maharashtra_districts()
+    subdistricts = load_maharashtra_subdistricts()
+    ulbs = load_maharashtra_ulbs()
+
+    district_codes = {d.lgd_code for d in districts}
+    orphan_subdistricts = [
+        s.name for s in subdistricts if s.parent_district_lgd_code not in district_codes
+    ]
+    orphan_ulbs = [
+        u.name
+        for u in ulbs
+        if u.parent_district_lgd_code is not None
+        and u.parent_district_lgd_code not in district_codes
+    ]
+    districts_with_sub = {s.parent_district_lgd_code for s in subdistricts}
+    districts_without_rural_talukas = sorted(
+        f"{d.name} ({d.lgd_code})" for d in districts if d.lgd_code not in districts_with_sub
+    )
+
+    from collections import Counter
+
+    name_counts = Counter(s.name.strip().lower() for s in subdistricts)
+    duplicate_subdistrict_names = sorted(k for k, v in name_counts.items() if v > 1)
+    ulb_counts = dict(Counter(u.jurisdiction_level for u in ulbs))
+
+    return {
+        "valid": not orphan_subdistricts and not orphan_ulbs and len(districts) == 36,
+        "district_count": len(districts),
+        "subdistrict_count": len(subdistricts),
+        "districts_with_subdistricts": len(districts_with_sub),
+        "districts_without_rural_talukas": districts_without_rural_talukas,
+        "ulb_count": len(ulbs),
+        "ulb_by_level": ulb_counts,
+        "orphan_subdistricts": orphan_subdistricts,
+        "orphan_ulbs": orphan_ulbs,
+        "duplicate_subdistrict_names": duplicate_subdistrict_names,
+    }
+
+
 def is_coordinates_in_maharashtra_envelope(lat: float, lng: float) -> bool:
     """Return True if coordinates fall inside Maharashtra's EPSG:4326 bounding envelope."""
     return (

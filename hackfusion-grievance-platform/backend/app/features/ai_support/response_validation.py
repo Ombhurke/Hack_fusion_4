@@ -11,22 +11,16 @@ from dataclasses import dataclass
 from typing import Any, Literal
 
 from app.features.ai_support.schemas import (
+    DraftLifecycleStage,
     DynamicGuideAction,
     PrefilledGrievanceDraft,
+    RequestIntentItem,
     SafePageObservationPayload,
     SupportedLocale,
 )
 from app.schemas.citizen import status_to_label
 
 EvidencePolicy = Literal["optional_helpful", "optional_not_typical", "recommended"]
-DraftLifecycleStage = Literal[
-    "idle",
-    "gathering_info",
-    "awaiting_location_confirmation",
-    "optional_evidence_decision",
-    "awaiting_evidence_upload",
-    "ready_to_review",
-]
 
 _NON_VISUAL_KEYWORDS = (
     "power cut",
@@ -699,6 +693,52 @@ def summarize_unanswered_facets(
     return lines
 
 
+def evaluate_turn_coverage_and_consistency(
+    *,
+    intents: list[RequestIntentItem],
+    reply: str,
+    active_draft_id: str | None,
+    location_confirmed: bool,
+    location_source: str,
+    submission_ref: str | None,
+    grievance_draft: PrefilledGrievanceDraft | None,
+    already_known_fields: set[str],
+    asked_missing_fields: list[str],
+) -> dict[str, Any]:
+    """Produce a lightweight deterministic coverage & consistency report (no LLM call)."""
+    unhandled_intents = [item.intent_id for item in intents if item.status == "pending"]
+    blocked_auth = [item.intent_id for item in intents if item.status == "blocked_auth"]
+    declined = [item.intent_id for item in intents if item.status == "declined_unsupported"]
+    executed = [item.intent_id for item in intents if item.status == "executed"]
+
+    warnings: list[str] = []
+    if unhandled_intents:
+        warnings.append(f"unhandled_intents:{','.join(unhandled_intents)}")
+    if grievance_draft is not None and grievance_draft.ready_to_prefill and not location_confirmed:
+        warnings.append("ready_draft_without_confirmed_location")
+    if grievance_draft is not None and location_source == "saved_profile_suggestion":
+        warnings.append("unconfirmed_saved_profile_location_used")
+    if submission_ref is None and _FALSE_SUBMISSION_RE.search(reply or ""):
+        warnings.append("false_submission_claim_guarded")
+    reasked = sorted(already_known_fields.intersection(asked_missing_fields))
+    if reasked:
+        warnings.append(f"reasked_known_fields:{','.join(reasked)}")
+
+    return {
+        "intent_count": len(intents),
+        "executed_intents": executed,
+        "blocked_auth_intents": blocked_auth,
+        "declined_unsupported_intents": declined,
+        "unhandled_intents": unhandled_intents,
+        "all_intents_covered": len(unhandled_intents) == 0,
+        "active_draft_id": active_draft_id,
+        "location_confirmed": location_confirmed,
+        "location_source": location_source,
+        "has_submission_ref": bool(submission_ref),
+        "warnings": warnings,
+    }
+
+
 __all__ = [
     "DraftLifecycleStage",
     "EvidencePolicy",
@@ -706,6 +746,7 @@ __all__ = [
     "assess_evidence_policy",
     "build_draft_evidence_prompt",
     "detect_query_facets",
+    "evaluate_turn_coverage_and_consistency",
     "humanize_status_enums_in_text",
     "is_photo_decision_question_or_edit",
     "localize_status_label",
