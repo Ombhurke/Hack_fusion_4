@@ -76,6 +76,26 @@ class AiSupportSettings(BaseSettings):
     allow_personal_data_to_cloud_llm: bool = False
     rep_user_ids: str = ""
 
+    # LokSuno Hydrogen: Public Information Lookup & Policy Monitoring (all default OFF)
+    public_information_lookup_enabled: bool = False
+    policy_monitoring_enabled: bool = False
+    policy_publication_enabled: bool = False
+    policy_notifications_enabled: bool = False
+    public_info_model: str = "gemini-2.5-flash"
+    public_info_timeout_seconds: float = Field(default=12.0, gt=0.5, le=30.0)
+    public_info_max_requests_per_turn: int = Field(default=2, ge=1, le=2)
+    public_info_max_concurrency: int = Field(default=4, ge=1, le=32)
+    public_info_rate_limit_per_user_per_minute: int = Field(default=6, ge=1, le=60)
+    public_info_rate_limit_global_per_minute: int = Field(default=40, ge=1, le=500)
+    public_info_circuit_breaker_threshold: int = Field(default=3, ge=1, le=10)
+    public_info_circuit_breaker_cooldown_seconds: float = Field(default=30.0, gt=1.0, le=300.0)
+    public_info_allowed_hosts: str = (
+        "gr.maharashtra.gov.in,maharashtra.gov.in,nanded.gov.in,"
+        "nandedwaghalacorporation.in,pib.gov.in,india.gov.in,"
+        "myscheme.gov.in,lokrajya.maharashtra.gov.in"
+    )
+    public_info_reviewer_user_ids: str = ""
+
     @model_validator(mode="after")
     def _apply_shared_llm_env_defaults(self) -> AiSupportSettings:
         """Reuse LLM_PROVIDER / LLM_API_KEY / LLM_MODEL when LOKSUNO_AI_SUPPORT_* is unset."""
