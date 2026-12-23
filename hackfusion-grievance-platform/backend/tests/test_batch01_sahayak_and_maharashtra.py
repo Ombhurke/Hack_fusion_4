@@ -13,10 +13,14 @@ from app.db.geospatial.maharashtra_geography import (
     get_maharashtra_coverage_status,
     is_coordinates_in_maharashtra_envelope,
     load_maharashtra_districts,
+    load_maharashtra_subdistricts,
+    load_maharashtra_ulbs,
     resolve_maharashtra_districts,
+    resolve_maharashtra_subdistricts,
+    resolve_maharashtra_ulbs,
 )
 from app.features.ai_support.app_navigator_agent import APP_PAGE_DIRECTORY
-from app.features.ai_support.catalog_drafting import detect_district_hint
+from app.features.ai_support.catalog_drafting import detect_district_hint, detect_taluka_hint
 from app.features.ai_support.knowledge_ingestion import load_approved_loksuno_knowledge
 from app.features.ai_support.personal_tools import (
     execute_personal_grievance_query,
@@ -388,32 +392,155 @@ def test_b02_maharashtra_36_districts_aliases_and_coverage_honesty() -> None:
 
     coverage = get_maharashtra_coverage_status()
     assert coverage["districts_count"] == 36
-    assert coverage["statewide_talukas_imported"] is False
+    assert coverage["loaded_subdistricts"] == 355
+    assert coverage["loaded_ulbs"] == 406
+    assert coverage["applied_to_hosted_db"] is False
     assert coverage["taluka_boundaries_verified_districts"] == ["Nanded"]
+
+    # Real duplicate taluka names across districts must never silently pick the first one
+    assert len(load_maharashtra_subdistricts()) == 355
+    assert len(load_maharashtra_ulbs()) == 406
+    khed_all = resolve_maharashtra_subdistricts("Khed")
+    assert len(khed_all) == 2
+    assert {s.parent_district_name for s in khed_all} == {"Pune", "Ratnagiri"}
+    assert detect_taluka_hint("Water issue in Khed") == ""
+    assert detect_taluka_hint("Water issue in Khed, Pune") == "Khed"
+    assert resolve_maharashtra_ulbs("अचलपूर")
 
 
 def test_b02_maharashtra_importer_dry_run_validates_cleanly() -> None:
     import import_maharashtra_jurisdictions as importer
 
+    geo = _REPO_ROOT.parent / "data" / "geospatial"
     report = importer.validate_maharashtra_dataset(
-        _REPO_ROOT.parent / "data" / "geospatial" / "maharashtra_districts_lgd.json",
+        geo / "maharashtra_districts_lgd.json",
+        subdistricts_path=geo / "maharashtra_subdistricts_lgd.json",
+        ulbs_path=geo / "maharashtra_ulbs_lgd.json",
         dry_run=True,
     )
     assert report.valid is True
     assert report.state_count == 1
     assert report.district_count == 36
+    assert report.subdistrict_count == 355
+    assert report.ulb_count == 406
     assert report.duplicate_codes == []
     assert report.duplicate_lgd_codes == []
+    assert report.missing_parent_refs == []
+    assert "khed" in report.duplicate_taluka_names_across_districts
+
+
+def test_b01_mixed_visual_and_non_visual_uses_model_hint_and_hazard_safety() -> None:
+    # Model says non-visual + no hazard -> optional_not_typical
+    assert (
+        assess_evidence_policy(
+            title="Power cut every evening",
+            description="No electricity between 6pm and 9pm.",
+            model_hint="optional_not_typical",
+        )
+        == "optional_not_typical"
+    )
+    # Mixed complaint: power interruption + fallen electric pole -> visual safety wins!
+    assert (
+        assess_evidence_policy(
+            title="Power outage and fallen pole",
+            description="Power cut started after a fallen pole blocked the street.",
+            model_hint="optional_not_typical",
+        )
+        == "optional_helpful"
+    )
+
+
+def test_b03_more_than_five_resolved_grievances_aggregates_all_and_partial_failure() -> None:
+    now = datetime.now(UTC)
+    items = [
+        {
+            "tracking_ref": f"LS-M{i}",
+            "canonical_status": "RESOLVED",
+            "created_at": (now - timedelta(days=i)).isoformat(),
+        }
+        for i in range(8)
+    ]
+    proof_map = {
+        f"LS-M{i}": {
+            "tracking_ref": f"LS-M{i}",
+            "resolution_evidence_count": 1 if i < 5 else 0,
+            "resolution_evidence_types": ["photo"] if i < 5 else [],
+            "resolution_note_present": True,
+            "is_disputed": False,
+            "evidence_lookup_status": "checked",
+        }
+        for i in range(8)
+    }
+    gw = _FakeGrievanceGateway(items, proof_map=proof_map)
+    data = execute_personal_grievance_query(
+        gw,
+        _make_citizen(),
+        PersonalGrievanceLookupInput(lookup_mode="summary_counts", status_filter="all"),
+        locale="en",
+    )
+    ps = data["resolution_proof_summary"]
+    assert ps["total_resolved_or_closed"] == 8
+    assert ps["verified_count"] == 8
+    assert ps["with_resolution_evidence"] == 5
+    assert ps["without_resolution_evidence"] == 3
+    assert len(ps["per_case"]) == 5  # Display list capped; aggregate covers ALL 8!
+
+    # Partial failure (1 unverifiable case out of 8)
+    proof_map["LS-M7"]["evidence_lookup_status"] = "failed"
+    data_partial = execute_personal_grievance_query(
+        gw,
+        _make_citizen(),
+        PersonalGrievanceLookupInput(lookup_mode="summary_counts", status_filter="all"),
+        locale="en",
+    )
+    ps_p = data_partial["resolution_proof_summary"]
+    assert ps_p["evidence_lookup_status"] == "partial"
+    assert ps_p["verified_count"] == 7
+    assert ps_p["unverifiable_count"] == 1
+    reply_p = format_personal_grievance_card(
+        data_partial,
+        locale="en",
+        user_query="How many resolved and do they have proof?",
+    )
+    assert "7 of 8 case(s) verified" in reply_p
+
+
+def test_b04_by_reference_returns_action_eligibility_and_proof() -> None:
+    items = [
+        {
+            "tracking_ref": "LS-2026-0099",
+            "canonical_status": "CLOSED",
+            "created_at": "2026-12-01T10:00:00+00:00",
+        }
+    ]
+    gw = _FakeGrievanceGateway(items)
+    data = execute_personal_grievance_query(
+        gw,
+        _make_citizen(),
+        PersonalGrievanceLookupInput(lookup_mode="by_reference", tracking_ref="LS-2026-0099"),
+        locale="en",
+    )
+    elig = data["action_eligibility"]
+    assert elig["can_request_correction"] is False
+    assert elig["can_reopen_via_dispute"] is True
+    assert data["resolution_proof_summary"]["total_resolved_or_closed"] == 1
+    reply = format_personal_grievance_card(
+        data,
+        locale="en",
+        user_query="Can I edit LS-2026-0099?",
+    )
+    assert "Closed" in reply
 
 
 # ---------------------------------------------------------------------------
-# B08 — AI Companion runtime health distinguishes active configured vs unavailable
+# B08 — Honest AI Companion runtime health (config != verified healthy!)
 # ---------------------------------------------------------------------------
 
 
-def test_b08_runtime_health_reports_configured_published_employee_ready() -> None:
-    ready = derive_staff_runtime_health([], published=True, model_configured=True)
-    assert ready.status == "healthy"
+def test_b08_runtime_health_reports_unverified_without_persisted_check() -> None:
+    unverified = derive_staff_runtime_health([], published=True, model_configured=True)
+    assert unverified.status == "unverified"
+    assert unverified.source == "unverified_configuration"
     missing_model = derive_staff_runtime_health([], published=True, model_configured=False)
     assert missing_model.status == "unavailable"
     unpub = derive_staff_runtime_health([], published=False, model_configured=True)

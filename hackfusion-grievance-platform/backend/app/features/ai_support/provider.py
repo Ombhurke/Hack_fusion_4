@@ -59,6 +59,8 @@ class SupportLLMResponse(BaseModel):
     missing_fields: list[str] = Field(default_factory=list)
     known_facts: dict[str, str] = Field(default_factory=dict)
     attach_uploaded_files_to_form: bool = False
+    evidence_policy_hint: Literal["auto", "optional_helpful", "optional_not_typical"] = "auto"
+    evidence_reason: str | None = Field(default=None, max_length=240)
 
 
 @dataclass(frozen=True)

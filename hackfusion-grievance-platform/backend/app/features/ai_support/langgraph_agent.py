@@ -1205,8 +1205,7 @@ class SupportTurnLangGraphRunner:
                         "Locality / Area field blank for you to fill manually."
                     )
 
-        # B01: Dynamically determine evidence policy so non-visual issues (e.g., power outage,
-        # billing, missing bus route) do not stall on an irrelevant photo choice prompt.
+        # B01: Model-first evidence policy with mixed-complaint physical-hazard safety check.
         computed_evidence_policy: EvidencePolicy = assess_evidence_policy(
             category_name=grievance_draft.category_name if grievance_draft else "",
             subcategory=grievance_draft.subcategory if grievance_draft else "",
@@ -1214,6 +1213,7 @@ class SupportTurnLangGraphRunner:
             description=(
                 grievance_draft.description if grievance_draft else (payload.content or "")
             ),
+            model_hint=llm_response.evidence_policy_hint,
         )
         has_any_staged_evidence = bool(
             (payload.client_context and payload.client_context.has_staged_evidence)

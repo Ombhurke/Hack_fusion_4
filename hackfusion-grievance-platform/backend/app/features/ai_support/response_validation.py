@@ -111,17 +111,31 @@ def assess_evidence_policy(
     subcategory: str = "",
     title: str = "",
     description: str = "",
+    model_hint: str = "auto",
 ) -> EvidencePolicy:
-    """Dynamically determine whether evidence upload is typically helpful or not needed.
+    """Determine whether evidence upload is typically helpful or not needed.
 
-    Photographs are never mandatory for all grievances; outages, service-frequency issues,
-    and billing/policy requests default to optional_not_typical so citizens can review
-    immediately without being stalled on an irrelevant photo prompt.
+    Precedence:
+    1. Structured model decision (`model_hint` in {'optional_helpful', 'optional_not_typical'})
+       when provided by the LLM understanding full context, mixed complaints, spelling mistakes,
+       negation, and multilingual text.
+    2. Mixed-complaint safety rule: if BOTH physical hazard cues and non-visual cues appear
+       (e.g., power outage caused by a fallen electric pole), visual evidence stays helpful.
+    3. Keyword cues only serve as secondary fallback when `model_hint == 'auto'`.
     """
     text = f"{category_name} {subcategory} {title} {description}".lower()
-    if any(kw in text for kw in _VISUAL_DAMAGE_KEYWORDS):
+    has_visual = any(kw in text for kw in _VISUAL_DAMAGE_KEYWORDS)
+    has_non_visual = any(kw in text for kw in _NON_VISUAL_KEYWORDS)
+
+    if model_hint == "optional_helpful":
         return "optional_helpful"
-    if any(kw in text for kw in _NON_VISUAL_KEYWORDS):
+    if model_hint == "optional_not_typical":
+        # Even if model thought non-visual, preserve optional offer when a physical hazard is noted
+        return "optional_helpful" if has_visual else "optional_not_typical"
+
+    if has_visual:
+        return "optional_helpful"
+    if has_non_visual:
         return "optional_not_typical"
     return "optional_helpful"
 
@@ -395,8 +409,7 @@ def validate_and_reconcile_turn_response(
             )
         elif locale == "mr":
             safe_reply += (
-                " (टीप: चॅटवरून तक्रार आपोआप सबमिट होत नाही; कृपया फॉर्म तपासून "
-                "'Submit Grievance' दाबा.)"
+                " (टीप: चॅटवरून तक्रार आपोआप सबमिट होत नाही; कृपया फॉर्म तपासून 'Submit Grievance' दाबा.)"
             )
         else:
             safe_reply += (
@@ -538,7 +551,15 @@ def summarize_unanswered_facets(
                 lines.append(f"You have {total} grievance(s) on record ({breakdown}).")
 
     if "resolution_proof" in facets:
-        if lookup_status == "failed":
+        unverifiable = int(proof_summary.get("unverifiable_count", 0))
+        verified = int(proof_summary.get("verified_count", 0))
+        total_rc = int(proof_summary.get("total_resolved_or_closed", resolved_count + closed_count))
+        if lookup_status == "unavailable":
+            lines.append(
+                "Resolution evidence verification is not yet enabled on this database "
+                "(requires migration 20261212000100). This does not mean proof is absent."
+            )
+        elif lookup_status == "failed":
             if locale == "hi":
                 lines.append(
                     "निपटान प्रमाण अभी सत्यापित नहीं हो सके क्योंकि साक्ष्य सेवा अस्थायी रूप से "
@@ -575,24 +596,29 @@ def summarize_unanswered_facets(
         else:
             with_proof = int(proof_summary.get("with_resolution_evidence", 0))
             without_proof = int(proof_summary.get("without_resolution_evidence", 0))
+            partial_note = (
+                f" ({verified} of {total_rc} case(s) verified; {unverifiable} could not be checked)"
+                if lookup_status == "partial" and unverifiable > 0
+                else ""
+            )
             if locale == "hi":
                 lines.append(
                     f"निपटान प्रमाण: {with_proof} हल शिकायतों में अधिकारी प्रमाण उपलब्ध है, "
-                    f"और {without_proof} में अभी प्रमाण दर्ज नहीं है "
+                    f"और {without_proof} में अभी प्रमाण दर्ज नहीं है{partial_note} "
                     "(मूल नागरिक अनुलग्नक अलग रखे जाते हैं)।"
                 )
             elif locale == "mr":
                 lines.append(
                     f"निराकरण पुरावा: {with_proof} तक्रारींमध्ये अधिकारी पुरावा उपलब्ध आहे "
-                    f"आणि {without_proof} मध्ये सध्या पुरावा नोंदलेला नाही "
+                    f"आणि {without_proof} मध्ये सध्या पुरावा नोंदलेला नाही{partial_note} "
                     "(मूळ नागरिक संलग्नक वेगळे ठेवले आहेत)."
                 )
             else:
                 lines.append(
                     f"Resolution proof: {with_proof} resolved/closed case(s) have officer-"
                     f"uploaded resolution evidence and {without_proof} have no recorded "
-                    "resolution proof yet (original citizen attachments are excluded; "
-                    "missing proof does not confirm work was not done)."
+                    f"resolution proof yet{partial_note} (original citizen attachments are "
+                    "excluded; missing proof does not confirm work was not done)."
                 )
             for detail in (proof_summary.get("per_case") or [])[:5]:
                 ref = detail.get("tracking_ref")
@@ -636,11 +662,39 @@ def summarize_unanswered_facets(
             )
 
     if "dispute" in facets or "edit_correction" in facets:
-        lines.append(
-            "You can request a supervised correction on any non-closed submitted grievance "
-            "(or submit feedback/dispute a resolution on a resolved grievance) directly from "
-            "its detail page in My Grievances (/portal?view=my_grievances)."
-        )
+        elig = data.get("action_eligibility")
+        if isinstance(elig, dict):
+            available: list[str] = []
+            blocked: list[str] = []
+            if elig.get("can_edit_draft"):
+                available.append("edit this unsubmitted draft directly")
+            if elig.get("can_request_correction"):
+                available.append("submit a supervised Correction Request")
+            elif elig.get("has_pending_correction"):
+                blocked.append("a Correction Request is already pending review")
+            if elig.get("can_add_supplementary_evidence"):
+                available.append("add supplementary evidence")
+            if elig.get("can_reply_clarification"):
+                available.append("reply to the pending clarification")
+            if elig.get("can_submit_feedback_or_dispute"):
+                available.append("submit feedback or dispute the resolution")
+            elif elig.get("has_active_dispute"):
+                blocked.append("a resolution dispute is already under review")
+            if not elig.get("can_request_correction") and not elig.get("can_edit_draft"):
+                if elig.get("canonical_status") == "CLOSED":
+                    blocked.append("correction requests are blocked because the case is Closed")
+            msg = "For this grievance, you can: " + (
+                ", ".join(available) if available else "view the case record"
+            )
+            if blocked:
+                msg += f" ({'; '.join(blocked)})"
+            lines.append(msg + " from its detail page in My Grievances.")
+        else:
+            lines.append(
+                "You can request a supervised correction on any non-closed submitted grievance "
+                "(or submit feedback/dispute a resolution on a resolved grievance) directly from "
+                "its detail page in My Grievances (/portal?view=my_grievances)."
+            )
 
     return lines
 

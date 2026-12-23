@@ -213,39 +213,177 @@ class CitizenServicePersonalGrievanceGateway:
         except Exception:
             return []
 
+    def get_resolution_evidence_batch(
+        self,
+        citizen: AuthenticatedCitizen,
+        tracking_refs: list[str],
+    ) -> dict[str, dict[str, Any]]:
+        """Batch-fetch authoritative resolution proof across ALL matching tracking_refs.
+
+        Uses app.grievance_resolution_attempts & app.grievance_lifecycle_evidence with
+        evidence_purpose='RESOLUTION_EVIDENCE', upload_state='FINALIZED', deleted_at IS NULL,
+        strictly excluding citizen original uploads and dispute counter-evidence.
+        """
+        clean_refs = [r.strip() for r in tracking_refs if r and r.strip()]
+        if not clean_refs or not self._settings.database_url:
+            return {}
+        from app.services.lifecycle_evidence_service import lifecycle_tables_available
+
+        with open_rls_transaction(citizen.user_id, self._settings) as conn:
+            if not lifecycle_tables_available(conn):
+                return {
+                    ref: {
+                        "tracking_ref": ref,
+                        "resolution_evidence_count": 0,
+                        "resolution_evidence_types": [],
+                        "resolution_note_present": False,
+                        "is_disputed": False,
+                        "evidence_lookup_status": "unavailable",
+                    }
+                    for ref in clean_refs
+                }
+            rows = conn.execute(
+                """
+                WITH latest_attempts AS (
+                    SELECT DISTINCT ON (g.tracking_ref)
+                        g.id AS grievance_id,
+                        g.tracking_ref,
+                        a.id AS attempt_id,
+                        a.resolution_note,
+                        a.decision_status
+                    FROM app.grievances g
+                    LEFT JOIN app.grievance_resolution_attempts a
+                        ON a.grievance_id = g.id
+                       AND a.decision_status = 'APPROVED'
+                    WHERE g.citizen_user_id = %s
+                      AND g.tracking_ref = ANY(%s::text[])
+                    ORDER BY g.tracking_ref, a.created_at DESC NULLS LAST
+                )
+                SELECT
+                    la.tracking_ref,
+                    COUNT(le.id) AS ev_count,
+                    COALESCE(
+                        ARRAY_AGG(DISTINCT le.mime_type) FILTER (WHERE le.id IS NOT NULL),
+                        ARRAY[]::text[]
+                    ) AS mime_types,
+                    COALESCE(length(trim(COALESCE(la.resolution_note, ''))) > 0, false),
+                    EXISTS (
+                        SELECT 1 FROM app.grievance_disputes d
+                        WHERE d.grievance_id = la.grievance_id
+                          AND d.review_status IN ('PENDING', 'UNDER_REVIEW')
+                    ) AS is_disputed
+                FROM latest_attempts la
+                LEFT JOIN app.grievance_lifecycle_evidence le
+                    ON le.grievance_id = la.grievance_id
+                   AND (la.attempt_id IS NULL OR le.resolution_attempt_id = la.attempt_id)
+                   AND le.evidence_purpose = 'RESOLUTION_EVIDENCE'
+                   AND le.upload_state = 'FINALIZED'
+                   AND le.deleted_at IS NULL
+                GROUP BY la.tracking_ref, la.resolution_note, la.grievance_id;
+                """,
+                (citizen.user_id, clean_refs),
+            ).fetchall()
+
+        out: dict[str, dict[str, Any]] = {}
+        for ref, ev_count, mimes, has_note, is_disputed in rows:
+            types: list[str] = []
+            for mime in mimes or []:
+                m = str(mime or "").lower()
+                kind = (
+                    "video" if m.startswith("video/") else ("document" if "pdf" in m else "photo")
+                )
+                if kind not in types:
+                    types.append(kind)
+            out[str(ref)] = {
+                "tracking_ref": str(ref),
+                "resolution_evidence_count": int(ev_count or 0),
+                "resolution_evidence_types": types,
+                "resolution_note_present": bool(has_note),
+                "is_disputed": bool(is_disputed),
+                "evidence_lookup_status": "checked",
+            }
+        return out
+
     def get_resolution_evidence_summary(
         self,
         citizen: AuthenticatedCitizen,
         tracking_ref: str,
     ) -> dict[str, Any]:
-        """Fetch authoritative resolution proof metadata distinct from citizen uploads."""
-        from app.services import feedback_dispute_service
-
-        overview = feedback_dispute_service.get_resolution_feedback_overview(
-            citizen,
+        """Single-grievance authoritative resolution proof helper."""
+        batch = self.get_resolution_evidence_batch(citizen, [tracking_ref])
+        return batch.get(
             tracking_ref,
-            self._settings,
+            {
+                "tracking_ref": tracking_ref,
+                "resolution_evidence_count": 0,
+                "resolution_evidence_types": [],
+                "resolution_note_present": False,
+                "is_disputed": False,
+                "evidence_lookup_status": "unavailable",
+            },
         )
-        raw_res_evidence = getattr(overview, "resolution_evidence", None) or []
-        evidence_types: list[str] = []
-        for ev in raw_res_evidence:
-            mime = str(getattr(ev, "mime_type", "") or "").lower()
-            kind = (
-                "video" if mime.startswith("video/") else ("document" if "pdf" in mime else "photo")
-            )
-            if kind not in evidence_types:
-                evidence_types.append(kind)
-        latest_attempt = getattr(overview, "latest_resolution_attempt", None)
-        note = getattr(latest_attempt, "resolution_note", None) if latest_attempt else None
-        dispute_open = bool(getattr(overview, "open_dispute", None))
-        return {
-            "tracking_ref": tracking_ref,
-            "resolution_evidence_count": len(raw_res_evidence),
-            "resolution_evidence_types": evidence_types,
-            "resolution_note_present": bool(note and str(note).strip()),
-            "is_disputed": dispute_open,
-            "evidence_lookup_status": "checked",
-        }
+
+    def get_grievance_action_eligibility(
+        self,
+        citizen: AuthenticatedCitizen,
+        tracking_ref: str,
+        canonical_status: str,
+    ) -> dict[str, Any]:
+        """Check real DB-backed action eligibility for one owned grievance (B04)."""
+        st = (canonical_status or "").upper()
+        has_pending_correction = False
+        has_active_dispute = False
+        if self._settings.database_url:
+            try:
+                with open_rls_transaction(citizen.user_id, self._settings) as conn:
+                    row = conn.execute(
+                        """
+                        SELECT
+                            EXISTS (
+                                SELECT 1 FROM app.grievance_correction_requests c
+                                WHERE c.grievance_id = g.id AND c.status = 'PENDING'
+                            ),
+                            EXISTS (
+                                SELECT 1 FROM app.grievance_disputes d
+                                WHERE d.grievance_id = g.id
+                                  AND d.review_status IN ('PENDING', 'UNDER_REVIEW')
+                            )
+                        FROM app.grievances g
+                        WHERE g.citizen_user_id = %s AND g.tracking_ref = %s
+                        LIMIT 1;
+                        """,
+                        (citizen.user_id, tracking_ref),
+                    ).fetchone()
+                    if row:
+                        has_pending_correction = bool(row[0])
+                        has_active_dispute = bool(row[1])
+            except Exception:
+                pass
+        return _derive_action_eligibility(
+            st,
+            has_pending_correction=has_pending_correction,
+            has_active_dispute=has_active_dispute,
+        )
+
+
+def _derive_action_eligibility(
+    canonical_status: str,
+    *,
+    has_pending_correction: bool = False,
+    has_active_dispute: bool = False,
+) -> dict[str, Any]:
+    st = (canonical_status or "").upper()
+    return {
+        "canonical_status": st,
+        "can_edit_draft": st == "DRAFT",
+        "can_request_correction": st not in {"DRAFT", "CLOSED"} and not has_pending_correction,
+        "has_pending_correction": has_pending_correction,
+        "can_add_supplementary_evidence": st != "CLOSED",
+        "can_reply_clarification": st == "NEEDS_CLARIFICATION",
+        "can_submit_feedback_or_dispute": st in {"RESOLVED", "CLOSED"} and not has_active_dispute,
+        "has_active_dispute": has_active_dispute,
+        "can_reopen_via_dispute": st in {"RESOLVED", "CLOSED"},
+    }
 
 
 def _parse_iso_date(value: str | None) -> date | None:
@@ -277,6 +415,21 @@ def execute_personal_grievance_query(
             )
         detail = gateway.get_grievance_detail(citizen, args.tracking_ref)
         sanitized_detail = _sanitize_detail_item(detail) if detail is not None else None
+        proof_summary = _build_proof_summary(
+            gateway, citizen, [sanitized_detail] if sanitized_detail else []
+        )
+        action_eligibility: dict[str, Any] | None = None
+        if sanitized_detail is not None:
+            st = str(sanitized_detail.get("canonical_status") or "")
+            elig_fn = getattr(gateway, "get_grievance_action_eligibility", None)
+            if callable(elig_fn):
+                try:
+                    action_eligibility = elig_fn(citizen, args.tracking_ref, st)
+                except Exception:
+                    action_eligibility = _derive_action_eligibility(st)
+            else:
+                action_eligibility = _derive_action_eligibility(st)
+            sanitized_detail["action_eligibility"] = action_eligibility
         notifications = (
             gateway.list_notifications(citizen, limit=5) if args.include_notifications else []
         )
@@ -284,6 +437,17 @@ def execute_personal_grievance_query(
             "lookup_mode": "by_reference",
             "found": sanitized_detail is not None,
             "total_matching": 1 if sanitized_detail is not None else 0,
+            "resolved_count": 1
+            if sanitized_detail and sanitized_detail.get("canonical_status") == "RESOLVED"
+            else 0,
+            "closed_count": 1
+            if sanitized_detail and sanitized_detail.get("canonical_status") == "CLOSED"
+            else 0,
+            "reopened_count": 1
+            if sanitized_detail and sanitized_detail.get("canonical_status") == "REOPENED"
+            else 0,
+            "resolution_proof_summary": proof_summary,
+            "action_eligibility": action_eligibility,
             "grievances": [sanitized_detail] if sanitized_detail is not None else [],
             "notifications": notifications,
         }
@@ -344,55 +508,30 @@ def execute_personal_grievance_query(
             except ValueError:
                 pass
 
-    # Inspect authoritative resolution proof metadata for resolved/closed cases
-    proof_cases: list[dict[str, Any]] = []
-    evidence_lookup_status = "not_applicable"
-    with_evidence = 0
-    without_evidence = 0
-    target_proof_items = (resolved_items + closed_items)[:5]
-    if target_proof_items:
-        summary_fn = getattr(gateway, "get_resolution_evidence_summary", None)
-        if callable(summary_fn):
-            evidence_lookup_status = "checked"
-            for item in target_proof_items:
-                ref = str(item.get("tracking_ref") or "").strip()
-                if not ref:
-                    continue
-                try:
-                    ev_info = summary_fn(citizen, ref)
-                    if not isinstance(ev_info, dict):
-                        evidence_lookup_status = "failed"
-                        continue
-                    if ev_info.get("evidence_lookup_status") == "failed":
-                        evidence_lookup_status = "failed"
-                        continue
-                    cnt = int(ev_info.get("resolution_evidence_count", 0))
-                    if cnt > 0:
-                        with_evidence += 1
-                    else:
-                        without_evidence += 1
-                    proof_cases.append(ev_info)
-                except Exception:
-                    evidence_lookup_status = "failed"
-        else:
-            evidence_lookup_status = "unavailable"
-
-    resolution_proof_summary = {
-        "evidence_lookup_status": evidence_lookup_status,
-        "with_resolution_evidence": with_evidence,
-        "without_resolution_evidence": without_evidence,
-        "citizen_original_attachments_excluded": True,
-        "per_case": proof_cases,
-    }
+    # Inspect authoritative resolution proof across ALL matching resolved/closed grievances
+    # (never truncated to 5 for aggregate counts; display list per_case capped at 5).
+    resolution_proof_summary = _build_proof_summary(gateway, citizen, resolved_items + closed_items)
 
     if args.lookup_mode == "summary_counts":
         selected = filtered[: args.limit]
     elif args.lookup_mode == "latest":
         selected = filtered[:1]
         if selected and selected[0].get("tracking_ref"):
-            detail = gateway.get_grievance_detail(citizen, str(selected[0]["tracking_ref"]))
+            ref = str(selected[0]["tracking_ref"])
+            detail = gateway.get_grievance_detail(citizen, ref)
             if detail is not None:
-                selected = [_sanitize_detail_item(detail)]
+                clean_d = _sanitize_detail_item(detail)
+                st = str(clean_d.get("canonical_status") or "")
+                elig_fn = getattr(gateway, "get_grievance_action_eligibility", None)
+                try:
+                    clean_d["action_eligibility"] = (
+                        elig_fn(citizen, ref, st)
+                        if callable(elig_fn)
+                        else _derive_action_eligibility(st)
+                    )
+                except Exception:
+                    clean_d["action_eligibility"] = _derive_action_eligibility(st)
+                selected = [clean_d]
     else:
         selected = filtered[: args.limit]
 
@@ -412,6 +551,110 @@ def execute_personal_grievance_query(
         "resolution_proof_summary": resolution_proof_summary,
         "grievances": selected,
         "notifications": notifications,
+    }
+
+
+def _build_proof_summary(
+    gateway: PersonalGrievanceGateway,
+    citizen: AuthenticatedCitizen,
+    target_items: list[dict[str, Any]],
+) -> dict[str, Any]:
+    """Aggregate authoritative resolution proof over EVERY matching resolved/closed case."""
+    refs = [str(i.get("tracking_ref") or "").strip() for i in target_items if i.get("tracking_ref")]
+    if not refs:
+        return {
+            "evidence_lookup_status": "not_applicable",
+            "total_resolved_or_closed": 0,
+            "verified_count": 0,
+            "unverifiable_count": 0,
+            "with_resolution_evidence": 0,
+            "without_resolution_evidence": 0,
+            "partial_coverage": False,
+            "citizen_original_attachments_excluded": True,
+            "per_case": [],
+        }
+
+    batch_fn = getattr(gateway, "get_resolution_evidence_batch", None)
+    single_fn = getattr(gateway, "get_resolution_evidence_summary", None)
+    results_by_ref: dict[str, dict[str, Any]] = {}
+    unverifiable = 0
+    saw_unavailable = False
+
+    if callable(batch_fn):
+        try:
+            raw_map = batch_fn(citizen, refs)
+            if isinstance(raw_map, dict):
+                results_by_ref = raw_map
+            else:
+                unverifiable = len(refs)
+        except Exception:
+            unverifiable = len(refs)
+    elif callable(single_fn):
+        for ref in refs:
+            try:
+                ev = single_fn(citizen, ref)
+                if isinstance(ev, dict):
+                    results_by_ref[ref] = ev
+                else:
+                    unverifiable += 1
+            except Exception:
+                unverifiable += 1
+    else:
+        return {
+            "evidence_lookup_status": "unavailable",
+            "total_resolved_or_closed": len(refs),
+            "verified_count": 0,
+            "unverifiable_count": len(refs),
+            "with_resolution_evidence": 0,
+            "without_resolution_evidence": 0,
+            "partial_coverage": False,
+            "citizen_original_attachments_excluded": True,
+            "per_case": [],
+        }
+
+    with_evidence = 0
+    without_evidence = 0
+    verified_count = 0
+    proof_cases: list[dict[str, Any]] = []
+    for ref in refs:
+        ev_info = results_by_ref.get(ref)
+        if not ev_info:
+            unverifiable += 1
+            continue
+        status_val = str(ev_info.get("evidence_lookup_status") or "checked")
+        if status_val == "unavailable":
+            saw_unavailable = True
+            unverifiable += 1
+            continue
+        if status_val == "failed":
+            unverifiable += 1
+            continue
+        verified_count += 1
+        cnt = int(ev_info.get("resolution_evidence_count", 0))
+        if cnt > 0:
+            with_evidence += 1
+        else:
+            without_evidence += 1
+        if len(proof_cases) < 5:
+            proof_cases.append(ev_info)
+
+    if verified_count == 0 and unverifiable > 0:
+        overall_status = "unavailable" if saw_unavailable else "failed"
+    elif unverifiable > 0:
+        overall_status = "partial"
+    else:
+        overall_status = "checked"
+
+    return {
+        "evidence_lookup_status": overall_status,
+        "total_resolved_or_closed": len(refs),
+        "verified_count": verified_count,
+        "unverifiable_count": unverifiable,
+        "with_resolution_evidence": with_evidence,
+        "without_resolution_evidence": without_evidence,
+        "partial_coverage": overall_status == "partial",
+        "citizen_original_attachments_excluded": True,
+        "per_case": proof_cases,
     }
 
 

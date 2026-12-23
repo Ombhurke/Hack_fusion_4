@@ -187,6 +187,8 @@ def build_system_prompt(preferred_language: SupportedLocale) -> str:
         '"missing_fields": [], '
         '"known_facts": {}, '
         '"attach_uploaded_files_to_form": false, '
+        '"evidence_policy_hint": "<auto|optional_helpful|optional_not_typical>", '
+        '"evidence_reason": null, '
         '"grievance_draft": null}. '
         "When drafting is complete (draft_stage='ready_to_prefill'), set grievance_draft to "
         '{"title": "<specific title>", "description": "<comprehensive formal description>", '
