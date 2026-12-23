@@ -29,6 +29,7 @@ import {
   requestCitizenPortalNewGrievance,
   saveCitizenDraftMemory,
 } from './grievanceDraftBridge'
+import { ActiveDraftSwitcherBar } from './ActiveDraftSwitcherBar'
 import { MiniBotLauncher } from './MiniBotLauncher'
 import { SupportHandoffPanel } from './SupportHandoffPanel'
 import { SupportMessageBubbleList } from './SupportMessageBubbleList'
@@ -66,6 +67,8 @@ import {
 } from './supportApi'
 import type {
   ClientSupportContext,
+  GrievanceDraftSummary,
+  TaskTransitionKind,
   DynamicGuideAction,
   GrievanceDraftProgressState,
   GuidanceSessionState,
@@ -130,6 +133,10 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
   const [handoffError, setHandoffError] = useState<string | null>(null)
   const [guidanceState, setGuidanceState] = useState<GuidanceSessionState | null>(null)
   const [draftFlow, setDraftFlow] = useState<AgentDraftFlowState>(INITIAL_DRAFT_FLOW)
+  const [draftSummaries, setDraftSummaries] = useState<GrievanceDraftSummary[]>([])
+  const [activeDraftId, setActiveDraftId] = useState<string | null>(null)
+  const [activeDraftVersion, setActiveDraftVersion] = useState<number | null>(null)
+  const draftEpochRef = useRef(0)
   const [resolvedSessionUserId, setResolvedSessionUserId] = useState<string | null>(null)
   const activeUserId = userId ?? resolvedSessionUserId
   const prevUserIdRef = useRef<string | null>(activeUserId)
@@ -1621,6 +1628,13 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
       const liveObs = captureSafePageObservation()
       let resp: Awaited<ReturnType<typeof sendSupportMessage>>
       const clientCtx = buildClientSupportContext()
+      const requestEpoch = draftEpochRef.current
+      const requestId = nextId('req')
+      const requestExtras = {
+        requestId,
+        targetDraftId: activeDraftId,
+        expectedDraftVersion: activeDraftVersion,
+      }
       const sendRequest = (targetSid: string, targetJwt: string | null, targetTok: string | null) =>
         filesToSend.length > 0
           ? sendSupportMessageWithAttachments(
@@ -1643,6 +1657,7 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
               targetTok,
               liveObs,
               clientCtx,
+              requestExtras,
             )
 
       try {
@@ -1657,6 +1672,20 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
         } else {
           throw err
         }
+      }
+
+      // Discard late responses arriving after a draft switch/new-draft transition.
+      if (requestEpoch !== draftEpochRef.current || resp.stale_ignored) {
+        return
+      }
+      if (Array.isArray(resp.draft_summaries)) {
+        setDraftSummaries(resp.draft_summaries)
+      }
+      if (resp.active_draft_id !== undefined) {
+        setActiveDraftId(resp.active_draft_id ?? null)
+      }
+      if (resp.draft_version !== undefined) {
+        setActiveDraftVersion(resp.draft_version ?? null)
       }
 
       if (filesToSend.length > 0) {
@@ -1776,8 +1805,60 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
     setPendingAttachments([])
     setAttachmentInputError(null)
     setDraftFlow(INITIAL_DRAFT_FLOW)
+    setDraftSummaries([])
+    setActiveDraftId(null)
+    setActiveDraftVersion(null)
+    draftEpochRef.current += 1
     if (typeof window !== 'undefined') {
       window.sessionStorage.removeItem(SESSION_STORAGE_KEY)
+    }
+  }
+
+  const handleDraftTransition = async (transition: TaskTransitionKind, targetDraftId?: string) => {
+    if (loading) return
+    draftEpochRef.current += 1
+    latestGpsRef.current = null
+    gpsRejectedRef.current = null
+    if (transition === 'new_draft' || transition === 'cancel_current') {
+      setDraftFlow(INITIAL_DRAFT_FLOW)
+      sessionAttachableFilesRef.current = []
+    }
+    const labelMap: Partial<Record<TaskTransitionKind, string>> = {
+      new_draft: 'Start another grievance.',
+      switch_draft: 'Continue the selected grievance draft.',
+      cancel_current: 'Cancel this grievance draft.',
+    }
+    const text = labelMap[transition] ?? 'Continue drafting.'
+    setLoading(true)
+    try {
+      const { sid, tok, jwt } = await ensureSession()
+      const resp = await sendSupportMessage(
+        sid,
+        text,
+        locale,
+        pageMeta.context,
+        jwt,
+        tok,
+        captureSafePageObservation(),
+        buildClientSupportContext(),
+        {
+          requestId: nextId('tr'),
+          targetDraftId: targetDraftId ?? activeDraftId,
+          taskTransition: transition,
+        },
+      )
+      if (Array.isArray(resp.draft_summaries)) setDraftSummaries(resp.draft_summaries)
+      setActiveDraftId(resp.active_draft_id ?? null)
+      setActiveDraftVersion(resp.draft_version ?? null)
+      setMessages((prev) => [
+        ...prev,
+        { id: nextId('u-trans'), role: 'citizen', content: text },
+        { id: resp.message_id, role: 'assistant', content: resp.reply, intent: resp.intent },
+      ])
+    } catch {
+      // Keep UI state intact for retry
+    } finally {
+      setLoading(false)
     }
   }
 
@@ -2533,6 +2614,13 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
               </div>
             ) : (
               <>
+                <ActiveDraftSwitcherBar
+                  drafts={draftSummaries}
+                  activeDraftId={activeDraftId}
+                  disabled={loading}
+                  onTransition={(t, id) => { void handleDraftTransition(t, id) }}
+                  onRequestLocation={() => { void handleRetryLocationForAddress() }}
+                />
                 <SupportMessageBubbleList
                   variant="inline"
                   messages={messages}
@@ -2811,6 +2899,13 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
                   </div>
                 )}
 
+              <ActiveDraftSwitcherBar
+                drafts={draftSummaries}
+                activeDraftId={activeDraftId}
+                disabled={loading}
+                onTransition={(t, id) => { void handleDraftTransition(t, id) }}
+                onRequestLocation={() => { void handleRetryLocationForAddress() }}
+              />
               <SupportMessageBubbleList
                 messages={messages}
                 draftFlow={draftFlow}

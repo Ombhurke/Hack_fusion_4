@@ -8,8 +8,16 @@ import type {
   SupportedLocale,
   SupportMessageResponse,
   SupportSessionResponse,
+  TaskTransitionKind,
   VoiceTurnResponse,
 } from './supportTypes'
+
+export interface SendMessageExtras {
+  requestId?: string
+  targetDraftId?: string | null
+  expectedDraftVersion?: number | null
+  taskTransition?: TaskTransitionKind | null
+}
 
 const API_BASE =
   (import.meta.env.VITE_API_BASE_URL as string | undefined)?.replace(/\/$/, '') ||
@@ -124,6 +132,7 @@ export async function sendSupportMessage(
   anonToken?: string | null,
   pageObservation?: SafePageObservation | null,
   clientContext?: ClientSupportContext | null,
+  extras?: SendMessageExtras,
 ): Promise<SupportMessageResponse> {
   const res = await fetchWithLatencyTolerance(
     `${API_BASE}/api/v1/ai/support/sessions/${sessionId}/messages`,
@@ -136,6 +145,12 @@ export async function sendSupportMessage(
         page_context: pageContext,
         ...(pageObservation ? { page_observation: pageObservation } : {}),
         ...(clientContext ? { client_context: clientContext } : {}),
+        ...(extras?.requestId ? { request_id: extras.requestId } : {}),
+        ...(extras?.targetDraftId ? { target_draft_id: extras.targetDraftId } : {}),
+        ...(extras?.expectedDraftVersion !== undefined && extras?.expectedDraftVersion !== null
+          ? { expected_draft_version: extras.expectedDraftVersion }
+          : {}),
+        ...(extras?.taskTransition ? { task_transition: extras.taskTransition } : {}),
       }),
     },
     45000,

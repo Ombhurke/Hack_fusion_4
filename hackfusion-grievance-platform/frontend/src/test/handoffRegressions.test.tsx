@@ -284,7 +284,7 @@ describe('LokSuno Handoff Regressions (U/O/A)', () => {
     fireEvent.click(screen.getByRole('button', { name: /User menu/i }))
     fireEvent.click(screen.getByRole('menuitem', { name: /Sign Out/i }))
     expect(
-      await screen.findByText(/We could not complete email authentication right now/i),
+      await screen.findByText(/We could not complete authentication right now/i),
     ).toBeInTheDocument()
     expect(screen.getByText(/Account B User/i)).toBeInTheDocument()
   })
