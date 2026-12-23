@@ -1,4 +1,9 @@
-export type AdminOperationsViewKey = 'overview' | 'executions' | 'delivery' | 'integrations'
+export type AdminOperationsViewKey =
+  | 'overview'
+  | 'executions'
+  | 'delivery'
+  | 'integrations'
+  | 'policy_monitor'
 
 export function normalizeOperationsView(raw?: string | null): AdminOperationsViewKey {
   const key = (raw ?? '').trim().toLowerCase()
@@ -12,6 +17,9 @@ export function normalizeOperationsView(raw?: string | null): AdminOperationsVie
     case 'integrations':
     case 'open311_i1':
       return 'integrations'
+    case 'policy_monitor':
+    case 'policy-monitor':
+      return 'policy_monitor'
     case 'overview':
     default:
       return 'overview'

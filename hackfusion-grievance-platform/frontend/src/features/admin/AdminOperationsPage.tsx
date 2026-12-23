@@ -15,6 +15,7 @@ import { fetchOutboxList } from '../notifications/api'
 import type { OutboxListResponse } from '../notifications/types'
 import { Open311AdapterSandbox } from '../open311'
 import { AdminAuthStateView } from './AdminAuthGate'
+import { PolicyMonitorPanel } from './PolicyMonitorPanel'
 import { getAdminNavItems } from './adminNav'
 import { normalizeOperationsView, type AdminOperationsViewKey } from './adminViewUtils'
 import { useAdminSessionGate } from './useAdminSessionGate'
@@ -160,6 +161,7 @@ export const AdminOperationsPage: React.FC<AdminOperationsPageProps> = ({
             { value: 'executions', label: 'Executions' },
             { value: 'delivery', label: 'Delivery' },
             { value: 'integrations', label: 'Integrations' },
+            { value: 'policy_monitor', label: 'Policy Monitor' },
           ]}
         />
 
@@ -356,6 +358,8 @@ export const AdminOperationsPage: React.FC<AdminOperationsPageProps> = ({
             <Open311AdapterSandbox />
           </div>
         )}
+
+        {activeView === 'policy_monitor' && <PolicyMonitorPanel />}
       </div>
     </WorkspaceShell>
   )
