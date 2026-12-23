@@ -36,8 +36,10 @@ interface AdminEmployeeEditorSectionsProps {
   selectedProviderMeta: AdminAiCatalogResponse['providers'][number] | undefined
   departmentJurisdictions: JurisdictionReferenceOption[]
   preview: DraftValidationPreviewResponse | null
+  isCurrentDraftValidated: boolean
   isValidating: boolean
   isPublishing: boolean
+  mutationBusy?: boolean
   publishNote: string
   setPublishNote: (note: string) => void
   revisions: DepartmentAgentRevisionRecord[]
@@ -140,8 +142,10 @@ export function AdminEmployeeEditorSections({
   selectedProviderMeta,
   departmentJurisdictions,
   preview,
+  isCurrentDraftValidated,
   isValidating,
   isPublishing,
+  mutationBusy = false,
   publishNote,
   setPublishNote,
   revisions,
@@ -166,6 +170,7 @@ export function AdminEmployeeEditorSections({
   const [pendingRollbackRev, setPendingRollbackRev] = useState<DepartmentAgentRevisionRecord | null>(
     null,
   )
+  const [confirmPublishOpen, setConfirmPublishOpen] = useState(false)
 
   const diffs = useMemo(
     () =>
@@ -805,6 +810,11 @@ export function AdminEmployeeEditorSections({
             <p className="mt-1 text-xs text-[var(--ls-muted)]">
               Publishing saves the validated draft and creates a permanent immutable snapshot that future department AI runs will pin to.
             </p>
+            {!isCurrentDraftValidated && (
+              <p className="mt-2 text-xs text-amber-800">
+                Run Validate &amp; Preview on the current draft cleanly before publishing a revision.
+              </p>
+            )}
             <div className="mt-3 flex flex-wrap items-center gap-2">
               <input
                 type="text"
@@ -817,12 +827,26 @@ export function AdminEmployeeEditorSections({
               <Button
                 variant="primary"
                 size="sm"
-                onClick={() => void onPublish()}
-                disabled={isPublishing}
+                onClick={() => setConfirmPublishOpen(true)}
+                disabled={isPublishing || mutationBusy || !isCurrentDraftValidated}
               >
                 {isPublishing ? 'Publishing…' : 'Publish Revision'}
               </Button>
             </div>
+            <ConfirmDialog
+              open={confirmPublishOpen}
+              title={`Publish revision for ${selectedDept.department_name}`}
+              description={`Saves draft v${selectedPersistedEmployee?.draft_version ?? 0} and publishes a new immutable snapshot. Scope: ${draft.scope_mode}. Provider: ${draft.model_provider} (${draft.model_name}). Enabled capabilities: ${draft.enabled_capabilities.join(', ') || 'none'}. Tool grants: ${draft.tool_grants.length}.`}
+              confirmLabel="Confirm & Publish"
+              cancelLabel="Cancel"
+              confirmVariant="primary"
+              loading={isPublishing}
+              onClose={() => setConfirmPublishOpen(false)}
+              onConfirm={() => {
+                setConfirmPublishOpen(false)
+                void onPublish()
+              }}
+            />
           </section>
 
           <section className="space-y-3 rounded-[var(--ls-radius-panel)] border border-[var(--ls-divider)] bg-[var(--ls-surface)] p-4">
