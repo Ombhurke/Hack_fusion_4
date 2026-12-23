@@ -46,6 +46,9 @@ class _RecordingConn:
         self.results = list(results)
         self.calls: list[tuple[str, tuple[Any, ...]]] = []
 
+    def transaction(self) -> Any:
+        return contextlib.nullcontext()
+
     def execute(self, sql: str, params: tuple[Any, ...] = ()) -> _FakeCursorResult:
         self.calls.append((sql, params))
         return self.results.pop(0) if self.results else _FakeCursorResult()
@@ -176,14 +179,15 @@ def test_wp1_manual_citizen_denied_while_system_workflow_creates_root(
         )
     assert exc_info.value.status_code == 403
 
-    # 2. Trusted system_workflow path uses service tx with requester_user_id=NULL.
+    # 2. Trusted system path uses canonical DB role 'system' with requester_user_id=NULL
+    #    and preserves origin='system_workflow' in allowed_scope metadata.
     root_row = _make_assignment_row(
         root_id=uuid4(),
         grievance_id=grievance_id,
         dept_id=dept_id,
         wf_run_id=wf_run_id,
         requester_user_id=None,
-        requester_role="system_workflow",
+        requester_role="system",
         idem_key=f"auto-sup:{grievance_id}:v3",
     )
     svc_conn = _RecordingConn(
@@ -210,13 +214,14 @@ def test_wp1_manual_citizen_denied_while_system_workflow_creates_root(
         is_system_orchestrator=True,
     )
     assert isinstance(created, AiTaskAssignmentRecord)
-    assert created.requester_role == "system_workflow"
+    assert created.requester_role == "system"
     assert created.requester_user_id is None
+    assert created.allowed_scope.get("origin") == "system_workflow"
     insert_call = next(
         p for sql, p in svc_conn.calls if "INSERT INTO app.ai_task_assignments" in sql
     )
     assert insert_call[3] is None  # requester_user_id stored as NULL, never citizen or admin
-    assert insert_call[4] == "system_workflow"
+    assert insert_call[4] == "system"
 
 
 def test_wp1_worker_passes_system_flag_versioned_key_and_rich_context() -> None:
@@ -300,7 +305,7 @@ def test_wp2_running_work_item_defers_continuation_and_pending_approval_audits(
     )
     monkeypatch.setattr(
         "app.core.database.open_backend_service_transaction",
-        lambda _s: contextlib.nullcontext(conn_run),
+        lambda _s, actor_user_id=None: contextlib.nullcontext(conn_run),
     )
     out = enqueue_continuation_job(
         event_id="new_evidence:ev1",
@@ -312,56 +317,147 @@ def test_wp2_running_work_item_defers_continuation_and_pending_approval_audits(
     insert_job = next(p for sql, p in conn_run.calls if "INSERT INTO app.workflow_jobs" in sql)
     assert insert_job[2] == "30"
 
-    # Case B: Pending approval -> audit event emitted & defer 60s
+    # Case B: Pending approval with authenticated actor -> audit event emitted & defer 60s
     conn_appr = _RecordingConn(
         [
             _FakeCursorResult(one=None),
             _FakeCursorResult(
                 one=(wi_id, dept_id, agent_id, rev_id, None, "HIGH", "WAITING_FOR_REVIEW", True)
             ),
-            _FakeCursorResult(),  # append_audit_event
+            _FakeCursorResult(),  # append_audit_event (inside savepoint)
             _FakeCursorResult(one=(job_id,)),
             _FakeCursorResult(one=(run_id,)),
         ]
     )
     monkeypatch.setattr(
         "app.core.database.open_backend_service_transaction",
-        lambda _s: contextlib.nullcontext(conn_appr),
+        lambda _s, actor_user_id=None: contextlib.nullcontext(conn_appr),
     )
     enqueue_continuation_job(
         event_id="new_evidence:ev2",
         grievance_id=g_id,
         trigger="new_evidence",
         settings=Settings(database_url="postgresql://user:pass@localhost:5432/loksuno"),
+        actor_user_id=uuid4(),
     )
     audit_sqls = [
-        sql for sql, _ in conn_appr.calls if "approval.evidence_updated_while_pending" in sql
+        (sql, p)
+        for sql, p in conn_appr.calls
+        if "append_audit_event" in sql and "approval.evidence_updated_while_pending" in p
     ]
     assert len(audit_sqls) == 1
     insert_appr = next(p for sql, p in conn_appr.calls if "INSERT INTO app.workflow_jobs" in sql)
     assert insert_appr[2] == "60"
 
-    # Case C: No eligible AI employee -> observable human-review audit event
+    # Case C: No eligible AI employee with actor -> observable human-review audit event
     conn_none = _RecordingConn(
         [
             _FakeCursorResult(one=None),
             _FakeCursorResult(one=None),
-            _FakeCursorResult(),  # append_audit_event
+            _FakeCursorResult(),  # append_audit_event (inside savepoint)
             _FakeCursorResult(one=None),
         ]
     )
     monkeypatch.setattr(
         "app.core.database.open_backend_service_transaction",
-        lambda _s: contextlib.nullcontext(conn_none),
+        lambda _s, actor_user_id=None: contextlib.nullcontext(conn_none),
     )
     res_none = enqueue_continuation_job(
         event_id="new_evidence:ev3",
         grievance_id=g_id,
         trigger="new_evidence",
         settings=Settings(database_url="postgresql://user:pass@localhost:5432/loksuno"),
+        actor_user_id=uuid4(),
     )
     assert res_none is None
-    assert any("continuation.needs_human_review" in sql for sql, _ in conn_none.calls)
+    assert any(
+        "append_audit_event" in sql and "continuation.needs_human_review" in p
+        for sql, p in conn_none.calls
+    )
+
+    # Case D: Unattributed system enqueue MUST skip append_audit_event (no 42501 abort)
+    conn_no_actor = _RecordingConn(
+        [
+            _FakeCursorResult(one=None),
+            _FakeCursorResult(one=None),
+            _FakeCursorResult(one=None),
+        ]
+    )
+    monkeypatch.setattr(
+        "app.core.database.open_backend_service_transaction",
+        lambda _s, actor_user_id=None: contextlib.nullcontext(conn_no_actor),
+    )
+    assert (
+        enqueue_continuation_job(
+            event_id="new_evidence:ev4",
+            grievance_id=g_id,
+            trigger="new_evidence",
+            settings=Settings(database_url="postgresql://user:pass@localhost:5432/loksuno"),
+        )
+        is None
+    )
+    assert not any("append_audit_event" in sql for sql, _ in conn_no_actor.calls)
+
+
+def test_pass2_stale_evidence_invalidates_pending_approval_even_same_version(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from datetime import timedelta
+
+    from app.features.department_ai.phase4_schemas import ApprovalDecisionRequest
+
+    repo = PostgresPhase4Repository(
+        Settings(database_url="postgresql://user:pass@localhost:5432/loksuno")
+    )
+    sup_id = uuid4()
+    approval_id = uuid4()
+    g_id = uuid4()
+    now = datetime.now(UTC)
+    conn = _RecordingConn(
+        [
+            _FakeCursorResult(one=(False,)),  # is_platform_admin
+            _FakeCursorResult(one=("supervisor",)),  # active supervisor role
+            _FakeCursorResult(
+                one=("PENDING", now + timedelta(hours=1), 2, 2, g_id, now - timedelta(minutes=5))
+            ),
+            _FakeCursorResult(one=(True,)),  # new attachment arrived after ap.created_at
+            _FakeCursorResult(),  # UPDATE status = 'FAILED'
+        ]
+    )
+    monkeypatch.setattr(
+        "app.features.department_ai.phase4_repository.open_rls_transaction",
+        lambda _u, _s: contextlib.nullcontext(conn),
+    )
+    with pytest.raises(HTTPException) as exc:
+        repo.decide_and_execute_approval(
+            sup_id,
+            approval_id,
+            ApprovalDecisionRequest(decision="approve", decision_note="Approve action"),
+        )
+    assert exc.value.status_code == 409
+    assert "new evidence" in str(exc.value.detail).lower()
+    assert any("UPDATE app.ai_action_approvals" in sql and "FAILED" in sql for sql, _ in conn.calls)
+
+
+def test_pass2_worker_targeted_claim_binds_grievance_and_job_uuids(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    worker = PostgresWorkflowWorker(
+        settings=Settings(database_url="postgresql://user:pass@localhost:5432/loksuno")
+    )
+    g_id = uuid4()
+    j_id = uuid4()
+    conn = _RecordingConn([_FakeCursorResult(one=None)])
+    monkeypatch.setattr(
+        "app.jobs.workflow_worker.open_backend_service_transaction",
+        lambda _s, actor_user_id=None: contextlib.nullcontext(conn),
+    )
+    assert worker.claim_next_job(target_grievance_id=g_id, target_job_id=j_id) is None
+    sql, params = conn.calls[0]
+    assert "j.grievance_id = %s::uuid" in sql
+    assert "j.id = %s::uuid" in sql
+    assert str(g_id) in params
+    assert str(j_id) in params
 
 
 def test_wp8_four_dept_config_prep_validates_tools_and_preserves_scope() -> None:

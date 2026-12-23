@@ -235,7 +235,8 @@ class _Phase4ApprovalRepoMixin:
                 )
             pre_row = pre_conn.execute(
                 """
-                SELECT ap.status, ap.expires_at, ap.expected_case_version, g.version
+                SELECT ap.status, ap.expires_at, ap.expected_case_version, g.version,
+                       ap.grievance_id, ap.created_at
                 FROM app.ai_action_approvals ap
                 JOIN app.grievances g ON g.id = ap.grievance_id
                 WHERE ap.id = %s
@@ -273,6 +274,52 @@ class _Phase4ApprovalRepoMixin:
                     pre_error_detail = (
                         f"Stale case version: expected {pre_row[2]}, current is {pre_row[3]}."
                     )
+                elif payload.decision == "approve" and len(pre_row) >= 6 and pre_row[5]:
+                    # WP1.3: Guard against material evidence/updates arriving AFTER approval
+                    # creation even when grievance.version itself was not incremented.
+                    stale_evidence = False
+                    try:
+                        with pre_conn.transaction():
+                            ev_row = pre_conn.execute(
+                                """
+                                SELECT
+                                    EXISTS (
+                                        SELECT 1 FROM app.grievance_attachments ga
+                                        WHERE ga.grievance_id = %s AND ga.created_at > %s
+                                    )
+                                    OR EXISTS (
+                                        SELECT 1 FROM app.audit_events ae
+                                        WHERE ae.grievance_id = %s
+                                          AND ae.action = 'approval.evidence_updated_while_pending'
+                                          AND ae.occurred_at > %s
+                                    )
+                                """,
+                                (
+                                    str(pre_row[4]),
+                                    pre_row[5],
+                                    str(pre_row[4]),
+                                    pre_row[5],
+                                ),
+                            ).fetchone()
+                            stale_evidence = bool(ev_row and ev_row[0])
+                    except Exception:
+                        stale_evidence = False
+                    if stale_evidence:
+                        note = (
+                            "Invalidated: new evidence or material update arrived after "
+                            "this approval was proposed. Re-run investigation first."
+                        )
+                        pre_conn.execute(
+                            """
+                            UPDATE app.ai_action_approvals
+                            SET status = 'FAILED',
+                                decision_note = %s,
+                                updated_at = now()
+                            WHERE id = %s AND status = 'PENDING'
+                            """,
+                            (note, str(approval_id)),
+                        )
+                        pre_error_detail = note
         if pre_error_detail is not None:
             raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=pre_error_detail)
 

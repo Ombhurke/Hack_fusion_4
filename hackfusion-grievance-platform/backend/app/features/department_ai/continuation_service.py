@@ -229,6 +229,55 @@ class ReassessmentJob:
     status: str
 
 
+def _try_append_continuation_audit(
+    conn: Any,
+    *,
+    grievance_id: str,
+    action: str,
+    target_table: str,
+    outcome: str,
+    metadata: dict[str, Any],
+    actor_user_id: Any = None,
+) -> None:
+    """Safely record an optional continuation audit event inside a savepoint.
+
+    Never impersonates an admin/staff actor when `actor_user_id` is absent (since
+    `app.append_audit_event()` requires `app.current_actor_id()`), and uses a
+    PostgreSQL savepoint (`conn.transaction()`) so any SQL failure never aborts
+    the outer workflow_jobs transaction.
+    """
+    if actor_user_id is None:
+        logging.getLogger(__name__).info(
+            "Skipping append_audit_event(%s) for unattributed system enqueue on %s",
+            action,
+            grievance_id,
+        )
+        return
+    try:
+        with conn.transaction():
+            conn.execute(
+                """
+                SELECT app.append_audit_event(
+                    %s::uuid, 'system', %s, %s, %s, 'continuation-v2', %s, %s::jsonb
+                )
+                """,
+                (
+                    grievance_id,
+                    action,
+                    target_table,
+                    grievance_id,
+                    outcome,
+                    json.dumps(metadata),
+                ),
+            )
+    except Exception as exc:
+        logging.getLogger(__name__).warning(
+            "Continuation audit event %s skipped safely via savepoint (%s)",
+            action,
+            type(exc).__name__,
+        )
+
+
 def enqueue_continuation_job(
     *,
     event_id: str,
@@ -237,6 +286,7 @@ def enqueue_continuation_job(
     work_item_id: str | None = None,
     workflow_run_id: str | None = None,
     settings: Any = None,
+    actor_user_id: Any = None,
 ) -> ReassessmentJob | None:
     """Atomically create a fresh read-only investigation, preserving closed history."""
     from app.core.config import get_settings
@@ -244,7 +294,13 @@ def enqueue_continuation_job(
 
     digest = hashlib.sha256(f"{grievance_id}:{event_id}".encode()).hexdigest()
     key = f"cont:v2:{trigger}:{digest}"
-    with open_backend_service_transaction(settings or get_settings()) as conn:
+    cfg = settings or get_settings()
+    tx = (
+        open_backend_service_transaction(cfg, actor_user_id=actor_user_id)
+        if actor_user_id is not None
+        else open_backend_service_transaction(cfg)
+    )
+    with tx as conn:
         # A duplicate may already be terminal, even after the API process restarts.
         def existing() -> ReassessmentJob | None:
             row = conn.execute(
@@ -286,22 +342,15 @@ def enqueue_continuation_job(
         if not source:
             # No active eligible AI employee — record an observable intervention event so
             # human staff see the update instead of silently dropping it.
-            try:
-                conn.execute(
-                    """
-                    SELECT app.append_audit_event(
-                        %s::uuid, 'system', 'continuation.needs_human_review',
-                        'app.grievances', %s, 'continuation-v2', 'BLOCKED', %s::jsonb
-                    )
-                    """,
-                    (
-                        grievance_id,
-                        grievance_id,
-                        json.dumps({"trigger": trigger, "reason": "no_eligible_ai_employee"}),
-                    ),
-                )
-            except Exception:
-                pass
+            _try_append_continuation_audit(
+                conn,
+                grievance_id=grievance_id,
+                action="continuation.needs_human_review",
+                target_table="app.grievances",
+                outcome="BLOCKED",
+                metadata={"trigger": trigger, "reason": "no_eligible_ai_employee"},
+                actor_user_id=actor_user_id,
+            )
             return existing()
 
         wi_status = str(source[6])
@@ -311,23 +360,15 @@ def enqueue_continuation_job(
             # Never silently execute a stale approval after material updates: record an
             # observable audit event flagging pending approval(s) for human re-review, and
             # defer reassessment briefly so human review sees both facts cleanly.
-            try:
-                conn.execute(
-                    """
-                    SELECT app.append_audit_event(
-                        %s::uuid, 'system', 'approval.evidence_updated_while_pending',
-                        'app.ai_action_approvals', %s, 'continuation-v2', 'PENDING_REVIEW',
-                        %s::jsonb
-                    )
-                    """,
-                    (
-                        grievance_id,
-                        grievance_id,
-                        json.dumps({"trigger": trigger, "event_id": event_id}),
-                    ),
-                )
-            except Exception:
-                pass
+            _try_append_continuation_audit(
+                conn,
+                grievance_id=grievance_id,
+                action="approval.evidence_updated_while_pending",
+                target_table="app.ai_action_approvals",
+                outcome="PENDING_REVIEW",
+                metadata={"trigger": trigger, "event_id": event_id},
+                actor_user_id=actor_user_id,
+            )
             defer_seconds = 60
         elif wi_status in {"RUNNING", "QUEUED_FOR_EMPLOYEE", "WAITING_FOR_REVIEW"}:
             # Retain material updates received mid-flight in a deferred durable job
@@ -382,7 +423,12 @@ def enqueue_continuation_job(
 
 
 def notify_case_update(
-    grievance_id: Any, trigger: ReassessmentTrigger, source_id: Any, settings: Any
+    grievance_id: Any,
+    trigger: ReassessmentTrigger,
+    source_id: Any,
+    settings: Any,
+    *,
+    actor_user_id: Any = None,
 ) -> None:
     """A committed reply/upload need not increment the grievance version."""
     from app.core.database import open_backend_service_transaction
@@ -400,6 +446,7 @@ def notify_case_update(
                 previous_version=row[0],
                 current_version=row[0],
                 settings=settings,
+                actor_user_id=actor_user_id,
             )
     except Exception:
         logging.getLogger(__name__).warning("Unable to schedule committed %s", trigger)
@@ -422,6 +469,7 @@ def record_domain_continuation(
     enqueue_fn: Any | None = None,
     work_item_id: str | None = None,
     workflow_run_id: str | None = None,
+    actor_user_id: Any = None,
 ) -> tuple[ContinuationDecision, bool, ContinuationLifecycleStatus]:
     """Trusted backend producer helper used by approval, dispute & intake services.
 
@@ -451,7 +499,15 @@ def record_domain_continuation(
             fn = enqueue_fn or enqueue_continuation_job
             try:
                 job_id = fn(
-                    **({} if enqueue_fn else {"trigger": trigger, "settings": settings}),
+                    **(
+                        {}
+                        if enqueue_fn
+                        else {
+                            "trigger": trigger,
+                            "settings": settings,
+                            "actor_user_id": actor_user_id,
+                        }
+                    ),
                     event_id=event_id,
                     grievance_id=grievance_id,
                     work_item_id=work_item_id,

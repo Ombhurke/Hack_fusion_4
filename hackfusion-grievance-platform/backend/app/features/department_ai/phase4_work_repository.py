@@ -604,7 +604,7 @@ class _Phase4WorkRepoMixin:
     ) -> AiTaskAssignmentRecord:
         with self._open_tx(actor_user_id, is_system_worker=is_system_orchestrator) as conn:
             if is_system_orchestrator:
-                role = "system_workflow"
+                role = "system"
                 requester_uid: str | None = None
             else:
                 role = self._require_staff(conn, actor_user_id)
@@ -730,11 +730,7 @@ class _Phase4WorkRepoMixin:
         is_system_orchestrator: bool = False,
     ) -> AiTaskAssignmentRecord:
         with self._open_tx(actor_user_id, is_system_worker=is_system_orchestrator) as conn:
-            role = (
-                "system_workflow"
-                if is_system_orchestrator
-                else self._require_staff(conn, actor_user_id)
-            )
+            role = "system" if is_system_orchestrator else self._require_staff(conn, actor_user_id)
             p_row = conn.execute(
                 """
                 SELECT root_id, depth, max_depth, max_children, children_spawned,

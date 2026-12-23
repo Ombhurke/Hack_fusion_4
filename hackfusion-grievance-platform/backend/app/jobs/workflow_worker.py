@@ -133,8 +133,17 @@ class PostgresWorkflowWorker:
         """Signal the worker loop to exit cleanly after the current job finishes."""
         self._stop_event.set()
 
-    def claim_next_job(self) -> ClaimedWorkflowJob | None:
-        """Atomically claim one eligible PENDING, due FAILED, or expired LEASED workflow job."""
+    def claim_next_job(
+        self,
+        *,
+        target_grievance_id: UUID | None = None,
+        target_job_id: UUID | None = None,
+    ) -> ClaimedWorkflowJob | None:
+        """Atomically claim one eligible PENDING, due FAILED, or expired LEASED workflow job.
+
+        Optional `target_grievance_id` / `target_job_id` restrict claiming strictly to an
+        explicitly authorized test grievance or job without draining unrelated backlog items.
+        """
         with open_backend_service_transaction(self._settings) as conn:
             row = conn.execute(
                 """
@@ -158,6 +167,8 @@ class PostgresWorkflowWorker:
                             AND j.lease_until <= now()
                         )
                     )
+                      AND (%s::uuid IS NULL OR j.grievance_id = %s::uuid)
+                      AND (%s::uuid IS NULL OR j.id = %s::uuid)
                       AND NOT EXISTS (
                           SELECT 1
                           FROM app.workflow_runs wr
@@ -204,6 +215,10 @@ class PostgresWorkflowWorker:
                 (
                     self._max_attempts,
                     self._max_attempts,
+                    str(target_grievance_id) if target_grievance_id else None,
+                    str(target_grievance_id) if target_grievance_id else None,
+                    str(target_job_id) if target_job_id else None,
+                    str(target_job_id) if target_job_id else None,
                     self._worker_id,
                     self._lease_seconds,
                 ),
@@ -529,28 +544,33 @@ class PostgresWorkflowWorker:
         outcome: str,
         details: dict[str, Any],
     ) -> None:
-        """Best-effort audit event write preserving observability without masking root errors."""
-        if job.grievance_id is None:
+        """Best-effort audit event write matching audit_events CHECK constraints."""
+        actor_uid = self._active_job_actors.get(job.id)
+        if job.grievance_id is None or actor_uid is None:
+            logger.info(
+                "Skipping append_audit_event(%s) for unattributed worker job %s",
+                event_type,
+                job.id,
+            )
             return
         try:
-            with open_backend_service_transaction(
-                self._settings, actor_user_id=self._active_job_actors.get(job.id)
-            ) as conn:
-                conn.execute(
-                    """
-                    SELECT app.append_audit_event(
-                        %s::uuid, 'worker', %s, 'app.workflow_jobs', %s,
-                        'workflow-worker-v1', %s, %s::jsonb
+            with open_backend_service_transaction(self._settings, actor_user_id=actor_uid) as conn:
+                with conn.transaction():
+                    conn.execute(
+                        """
+                        SELECT app.append_audit_event(
+                            %s::uuid, 'system', %s, 'app.workflow_jobs', %s,
+                            'workflow-worker-v1', %s, %s::jsonb
+                        )
+                        """,
+                        (
+                            str(job.grievance_id),
+                            event_type,
+                            str(job.id),
+                            outcome,
+                            json.dumps(details),
+                        ),
                     )
-                    """,
-                    (
-                        str(job.grievance_id),
-                        event_type,
-                        str(job.id),
-                        outcome,
-                        json.dumps(details),
-                    ),
-                )
         except Exception as audit_exc:
             logger.debug(
                 "Worker audit write skipped for %s (%s): %s",
@@ -796,20 +816,29 @@ class PostgresWorkflowWorker:
             logger.debug("Skipping proactive monitoring sweep: %s", exc)
             return 0
 
-    def run_once(self, *, max_jobs: int = 10) -> int:
+    def run_once(
+        self,
+        *,
+        max_jobs: int = 10,
+        target_grievance_id: UUID | None = None,
+        target_job_id: UUID | None = None,
+    ) -> int:
         """Activate due scheduled splits, sweep due staged uploads, then drain ready jobs."""
-        try:
-            from app.features.department_ai.operations_repository import (
-                PostgresOperationsRepository,
-            )
+        skip_sweeps = target_grievance_id is not None or target_job_id is not None
+        if not skip_sweeps:
+            try:
+                from app.features.department_ai.operations_repository import (
+                    PostgresOperationsRepository,
+                )
 
-            PostgresOperationsRepository(self._settings).activate_due_department_splits()
-        except Exception as exc:  # pragma: no cover - non-fatal when split table absent
-            logger.debug("Skipping scheduled split activation check: %s", exc)
+                PostgresOperationsRepository(self._settings).activate_due_department_splits()
+            except Exception as exc:  # pragma: no cover - non-fatal when split table absent
+                logger.debug("Skipping scheduled split activation check: %s", exc)
 
         now_mono = time.monotonic()
         if (
-            self._staged_cleanup_interval_seconds is not None
+            not skip_sweeps
+            and self._staged_cleanup_interval_seconds is not None
             and self._staged_cleanup_interval_seconds > 0
             and (
                 self._last_staged_cleanup_monotonic is None
@@ -821,7 +850,8 @@ class PostgresWorkflowWorker:
             self.run_staged_evidence_cleanup()
 
         if (
-            self._proactive_interval_seconds is not None
+            not skip_sweeps
+            and self._proactive_interval_seconds is not None
             and self._proactive_interval_seconds > 0
             and (
                 self._last_proactive_monotonic is None
@@ -833,7 +863,14 @@ class PostgresWorkflowWorker:
 
         processed = 0
         while processed < max_jobs and not self._stop_event.is_set():
-            job = self.claim_next_job()
+            job = (
+                self.claim_next_job(
+                    target_grievance_id=target_grievance_id,
+                    target_job_id=target_job_id,
+                )
+                if skip_sweeps
+                else self.claim_next_job()
+            )
             if job is None:
                 break
             if self._min_job_interval_seconds > 0 and processed > 0:
@@ -888,6 +925,18 @@ def main(argv: list[str] | None = None) -> int:
         default=None,
         help="Optional proactive sweep interval in seconds (disabled unless enabled via env/flag).",
     )
+    parser.add_argument(
+        "--grievance-id",
+        type=UUID,
+        default=None,
+        help="Optional UUID restricting execution to jobs for this grievance only.",
+    )
+    parser.add_argument(
+        "--job-id",
+        type=UUID,
+        default=None,
+        help="Optional UUID restricting execution to one explicit workflow job.",
+    )
     args = parser.parse_args(argv)
 
     logging.basicConfig(
@@ -909,8 +958,12 @@ def main(argv: list[str] | None = None) -> int:
     signal.signal(signal.SIGINT, _handle_sig)
     signal.signal(signal.SIGTERM, _handle_sig)
 
-    if args.once:
-        worker.run_once(max_jobs=max(1, args.max_jobs))
+    if args.once or args.grievance_id is not None or args.job_id is not None:
+        worker.run_once(
+            max_jobs=max(1, args.max_jobs),
+            target_grievance_id=args.grievance_id,
+            target_job_id=args.job_id,
+        )
         return 0
     worker.run_forever()
     return 0
