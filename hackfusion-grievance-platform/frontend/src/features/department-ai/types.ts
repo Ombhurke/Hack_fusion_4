@@ -1353,7 +1353,7 @@ export interface DepartmentSplitPlanView {
   source_department_code: string | null
   source_department_name: string | null
   effective_at: string
-  plan_status: 'DRAFT' | 'VALIDATED' | 'APPLIED' | 'FAILED' | 'CANCELLED'
+  plan_status: 'DRAFT' | 'VALIDATED' | 'SCHEDULED' | 'APPLIED' | 'FAILED' | 'CANCELLED'
   plan_version: number
   successors: SplitSuccessorSpec[]
   routing_rules: SplitCategoryRoutingRule[]
@@ -1363,6 +1363,13 @@ export interface DepartmentSplitPlanView {
     queued_count?: number
     running_count?: number
     waiting_approval_count?: number
+    queued_work_items?: number
+    running_work_items?: number
+    waiting_for_review?: number
+    blocked_work_items?: number
+    failed_work_items?: number
+    pending_approvals?: number
+    historical_grievances_preserved?: number
     items?: OpenWorkInventoryItem[]
     [key: string]: unknown
   }

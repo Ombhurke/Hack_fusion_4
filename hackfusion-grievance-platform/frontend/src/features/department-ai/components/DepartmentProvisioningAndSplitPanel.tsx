@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react'
+import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { Button, ConfirmDialog, FormField, InlineNotice, Input, Select, StatusBadge } from '../../../components/ui'
 import {
   applyDepartmentSplit,
@@ -6,6 +6,11 @@ import {
   fetchDepartmentSplitPlans,
   previewDepartmentSplit,
 } from '../api'
+import {
+  defaultFutureIstDateTimeLocal,
+  formatIstDisplay,
+  parseIstDateTimeLocalToIso,
+} from '../istDateTime'
 import type {
   AgentTemplateSummary,
   CategoryPolicySummary,
@@ -36,18 +41,24 @@ export const DepartmentProvisioningAndSplitPanel: React.FC<
   mode = 'both',
   lockedSourceDepartmentId = null,
 }) => {
-  // Add Department form state (zero hardcoded department examples as defaults)
+  // Add Department form state — explicit governance choices, no silent defaults (AQA-09)
   const [sourceDeptId, setSourceDeptId] = useState('')
   const [deptName, setDeptName] = useState('')
   const [serviceScope, setServiceScope] = useState('')
+  const [jurisdictionType, setJurisdictionType] = useState<string>('')
+  const [isExempt24x7, setIsExempt24x7] = useState<boolean>(false)
   const [selectedJurisdictionIds, setSelectedJurisdictionIds] = useState<string[]>([])
+  const [jurisdictionSearch, setJurisdictionSearch] = useState<string>('')
   const [catCode, setCatCode] = useState('')
   const [catName, setCatName] = useState('')
   const [catSubcategory, setCatSubcategory] = useState('')
-  const [catSlaDays, setCatSlaDays] = useState(5)
+  const [catSlaDays, setCatSlaDays] = useState<string>('')
+  const [catPriority, setCatPriority] = useState<string>('')
+  const [catSensitive, setCatSensitive] = useState<'' | 'yes' | 'no'>('')
+  const [catIdentityHiding, setCatIdentityHiding] = useState<'' | 'yes' | 'no'>('')
   const [provisionTemplateId, setProvisionTemplateId] = useState<string>('')
   const [employeeName, setEmployeeName] = useState('')
-  const [autoPublishEmployee, setAutoPublishEmployee] = useState(true)
+  const [autoPublishEmployee, setAutoPublishEmployee] = useState(false)
   const [isCreatingDept, setIsCreatingDept] = useState(false)
 
   // Split Department wizard state — explicit admin-defined successors, jurisdictions & category routing
@@ -78,13 +89,14 @@ export const DepartmentProvisioningAndSplitPanel: React.FC<
     () => sourceDept?.jurisdiction_ids ?? [],
   )
   const [categoryMappings, setCategoryMappings] = useState<Record<string, 'A' | 'B' | ''>>({})
-  const [effectiveAt, setEffectiveAt] = useState(() => new Date().toISOString().slice(0, 16))
+  const [effectiveAt, setEffectiveAt] = useState(() => defaultFutureIstDateTimeLocal(new Date(), 60))
   const [activePlan, setActivePlan] = useState<DepartmentSplitPlanView | null>(null)
   const [decisionsByWorkItem, setDecisionsByWorkItem] = useState<Record<string, WorkItemMigrationDecision>>({})
   const [retireSourceDept, setRetireSourceDept] = useState(true)
   const [isPreviewing, setIsPreviewing] = useState(false)
   const [isApplying, setIsApplying] = useState(false)
   const [confirmApplyOpen, setConfirmApplyOpen] = useState(false)
+  const previewSeqRef = useRef(0)
 
   const [error, setError] = useState<string | null>(null)
   const [banner, setBanner] = useState<string | null>(null)
@@ -126,10 +138,41 @@ export const DepartmentProvisioningAndSplitPanel: React.FC<
   }, [lockedSourceDepartmentId, mode])
 
   const invalidateSplitPreview = () => {
-    if (activePlan) {
-      setActivePlan(null)
-    }
+    previewSeqRef.current += 1
+    setActivePlan(null)
+    setDecisionsByWorkItem({})
+    setConfirmApplyOpen(false)
   }
+
+  const groupedFilteredJurisdictions = useMemo(() => {
+    const q = jurisdictionSearch.trim().toLowerCase()
+    const filtered = q
+      ? jurisdictions.filter(
+          (j) =>
+            j.name.toLowerCase().includes(q) ||
+            j.jurisdiction_code.toLowerCase().includes(q) ||
+            j.jurisdiction_level.toLowerCase().includes(q),
+        )
+      : jurisdictions
+    const groups = new Map<string, JurisdictionReferenceOption[]>()
+    for (const j of filtered) {
+      const level = j.jurisdiction_level || 'OTHER'
+      const list = groups.get(level) ?? []
+      list.push(j)
+      groups.set(level, list)
+    }
+    return Array.from(groups.entries())
+  }, [jurisdictions, jurisdictionSearch])
+
+  const selectedJurisdictionObjects = useMemo(
+    () => jurisdictions.filter((j) => selectedJurisdictionIds.includes(j.id)),
+    [jurisdictions, selectedJurisdictionIds],
+  )
+
+  const resolvedEffectiveIso = useMemo(
+    () => parseIstDateTimeLocalToIso(effectiveAt),
+    [effectiveAt],
+  )
 
   const toggleJurisdiction = (id: string) => {
     setSelectedJurisdictionIds((prev) =>
@@ -151,33 +194,82 @@ export const DepartmentProvisioningAndSplitPanel: React.FC<
       setError('Department code, name, and service scope are required.')
       return
     }
+    if (!jurisdictionType) {
+      setError('Select an explicit jurisdiction type before creating the department.')
+      return
+    }
+    if (selectedJurisdictionIds.length === 0) {
+      setError('Bind at least one authoritative jurisdiction to the department.')
+      return
+    }
+
+    const anyCategoryInput = Boolean(
+      catCode.trim() ||
+        catName.trim() ||
+        catSubcategory.trim() ||
+        catSlaDays.trim() ||
+        catPriority ||
+        catSensitive ||
+        catIdentityHiding,
+    )
+    let categoryPayload: Array<{
+      category_id: string
+      category_name: string
+      subcategory: string
+      default_assignee_label: string
+      sla_days: number
+      sensitive: boolean
+      identity_hiding: boolean
+      default_priority: 'LOW' | 'MEDIUM' | 'HIGH' | 'CRITICAL'
+      auto_resolution_allowed: boolean
+      policy_note: string
+    }> = []
+
+    if (anyCategoryInput) {
+      if (!catCode.trim() || !catName.trim()) {
+        setError(
+          'Partial category entered: provide both Category Code and Category Name, or clear all category fields.',
+        )
+        return
+      }
+      const parsedSla = Number(catSlaDays)
+      if (!catSlaDays.trim() || !Number.isInteger(parsedSla) || parsedSla < 1 || parsedSla > 90) {
+        setError('Specify an explicit integer SLA between 1 and 90 days for the initial category.')
+        return
+      }
+      if (!catPriority || !catSensitive || !catIdentityHiding) {
+        setError(
+          'Specify explicit Priority, Sensitive handling, and Identity-hiding policies for the initial category.',
+        )
+        return
+      }
+      categoryPayload = [
+        {
+          category_id: catCode.trim().toUpperCase(),
+          category_name: catName.trim(),
+          subcategory: catSubcategory.trim() || catName.trim(),
+          default_assignee_label: 'Department Inspector',
+          sla_days: parsedSla,
+          sensitive: catSensitive === 'yes',
+          identity_hiding: catIdentityHiding === 'yes',
+          default_priority: catPriority as 'LOW' | 'MEDIUM' | 'HIGH' | 'CRITICAL',
+          auto_resolution_allowed: false,
+          policy_note: 'Provisioned via Platform Admin Department Catalogue',
+        },
+      ]
+    }
+
     setIsCreatingDept(true)
     try {
       const created = await createAdminDepartment({
         source_department_id: sourceDeptId.trim().toUpperCase(),
         department_name: deptName.trim(),
         service_scope: serviceScope.trim(),
-        jurisdiction_type: 'WARD',
-        is_exempt_24x7: false,
+        jurisdiction_type: jurisdictionType as 'WARD' | 'TALUKA' | 'DISTRICT' | 'STATE' | 'MUNICIPAL',
+        is_exempt_24x7: isExempt24x7,
         existing_jurisdiction_ids: selectedJurisdictionIds,
         new_jurisdictions: [],
-        categories:
-          catCode.trim() && catName.trim()
-            ? [
-                {
-                  category_id: catCode.trim().toUpperCase(),
-                  category_name: catName.trim(),
-                  subcategory: catSubcategory.trim() || catName.trim(),
-                  default_assignee_label: 'Department Inspector',
-                  sla_days: catSlaDays,
-                  sensitive: false,
-                  identity_hiding: false,
-                  default_priority: 'MEDIUM',
-                  auto_resolution_allowed: false,
-                  policy_note: 'Provisioned via Platform Admin Department Catalogue',
-                },
-              ]
-            : [],
+        categories: categoryPayload,
         provision_template_id: provisionTemplateId || null,
         employee_name: employeeName.trim() || null,
         auto_publish_employee: autoPublishEmployee,
@@ -188,9 +280,17 @@ export const DepartmentProvisioningAndSplitPanel: React.FC<
       setSourceDeptId('')
       setDeptName('')
       setServiceScope('')
+      setJurisdictionType('')
+      setIsExempt24x7(false)
+      setSelectedJurisdictionIds([])
       setCatCode('')
       setCatName('')
       setCatSubcategory('')
+      setCatSlaDays('')
+      setCatPriority('')
+      setCatSensitive('')
+      setCatIdentityHiding('')
+      setAutoPublishEmployee(false)
       await onCatalogChanged()
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to create department.')
@@ -205,6 +305,15 @@ export const DepartmentProvisioningAndSplitPanel: React.FC<
     setBanner(null)
     if (!effectiveSourceDeptId) {
       setError('Select a source department to split.')
+      return
+    }
+    const isoEffective = parseIstDateTimeLocalToIso(effectiveAt)
+    if (!isoEffective) {
+      setError('Enter a valid Effective Date / Time in IST (YYYY-MM-DDTHH:mm).')
+      return
+    }
+    if (new Date(isoEffective).getTime() <= Date.now()) {
+      setError('Effective cutover time (IST) must be in the future.')
       return
     }
     const codeA = successorACode.trim().toUpperCase()
@@ -231,11 +340,12 @@ export const DepartmentProvisioningAndSplitPanel: React.FC<
       target_source_department_id: categoryMappings[cat.category_id] === 'B' ? codeB : codeA,
     }))
 
+    const reqSeq = ++previewSeqRef.current
     setIsPreviewing(true)
     try {
       const plan = await previewDepartmentSplit({
         source_department_id: effectiveSourceDeptId,
-        effective_at: new Date(effectiveAt).toISOString(),
+        effective_at: isoEffective,
         successors: [
           {
             source_department_id: codeA,
@@ -257,6 +367,7 @@ export const DepartmentProvisioningAndSplitPanel: React.FC<
         routing_rules: routingRules,
         work_decisions: [],
       })
+      if (previewSeqRef.current !== reqSeq) return
       setActivePlan(plan)
 
       const initialDecisions: Record<string, WorkItemMigrationDecision> = {}
@@ -271,6 +382,7 @@ export const DepartmentProvisioningAndSplitPanel: React.FC<
 
       if (typeof fetchDepartmentSplitPlans === 'function') {
         const updatedPlans = await fetchDepartmentSplitPlans()
+        if (previewSeqRef.current !== reqSeq) return
         if (Array.isArray(updatedPlans)) {
           setSplitPlans(
             lockedSourceDepartmentId
@@ -279,13 +391,23 @@ export const DepartmentProvisioningAndSplitPanel: React.FC<
           )
         }
       }
+      const openCount =
+        plan.open_work_inventory.open_count ??
+        ((plan.open_work_inventory.queued_work_items ?? 0) +
+          (plan.open_work_inventory.running_work_items ?? 0) +
+          (plan.open_work_inventory.waiting_for_review ?? 0) +
+          (plan.open_work_inventory.blocked_work_items ?? 0) +
+          (plan.open_work_inventory.failed_work_items ?? 0))
       setBanner(
-        `Previewed split plan v${plan.plan_version}: ${plan.open_work_inventory.open_count ?? 0} open work items, ${plan.conflicts.length} conflicts detected.`,
+        `Previewed split plan v${plan.plan_version}: ${openCount} open work items, ${plan.conflicts.length} conflicts detected.`,
       )
     } catch (err) {
+      if (previewSeqRef.current !== reqSeq) return
       setError(err instanceof Error ? err.message : 'Unable to preview department split.')
     } finally {
-      setIsPreviewing(false)
+      if (previewSeqRef.current === reqSeq) {
+        setIsPreviewing(false)
+      }
     }
   }
 
@@ -306,8 +428,8 @@ export const DepartmentProvisioningAndSplitPanel: React.FC<
       const isFutureCutover = new Date(applied.effective_at).getTime() > Date.now()
       setBanner(
         isFutureCutover
-          ? `Applied split cutover (${applied.plan_status}) scheduled for ${new Date(applied.effective_at).toLocaleString()}. Background workflow worker activation is required at effective time.`
-          : `Applied department split (${applied.plan_status}). Future complaints at/after ${new Date(applied.effective_at).toLocaleString()} route via successor rules while historical cases remain preserved.`,
+          ? `Applied split cutover (${applied.plan_status}) scheduled for ${formatIstDisplay(applied.effective_at)}. Background workflow worker activation is required at effective time.`
+          : `Applied department split (${applied.plan_status}). Future complaints at/after ${formatIstDisplay(applied.effective_at)} route via successor rules while historical cases remain preserved.`,
       )
       await onCatalogChanged()
       if (typeof fetchDepartmentSplitPlans === 'function') {
@@ -397,19 +519,50 @@ export const DepartmentProvisioningAndSplitPanel: React.FC<
               </div>
             </div>
 
-            <div>
-              <label htmlFor="new-dept-scope" className="block text-xs font-medium text-[var(--ls-ink)]">
-                Service Scope Description
-              </label>
-              <Input
-                id="new-dept-scope"
-                type="text"
-                required
-                value={serviceScope}
-                onChange={(e) => setServiceScope(e.target.value)}
-                placeholder="Describe the civic mandate and case categories owned by this department"
-                className="mt-1"
-              />
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+              <div>
+                <label htmlFor="new-dept-scope" className="block text-xs font-medium text-[var(--ls-ink)]">
+                  Service Scope Description
+                </label>
+                <Input
+                  id="new-dept-scope"
+                  type="text"
+                  required
+                  value={serviceScope}
+                  onChange={(e) => setServiceScope(e.target.value)}
+                  placeholder="Describe the civic mandate and case categories owned by this department"
+                  className="mt-1"
+                />
+              </div>
+              <div>
+                <label htmlFor="new-dept-jur-type" className="block text-xs font-medium text-[var(--ls-ink)]">
+                  Jurisdiction Type *
+                </label>
+                <Select
+                  id="new-dept-jur-type"
+                  value={jurisdictionType}
+                  onChange={(e) => setJurisdictionType(e.target.value)}
+                  required
+                  className="mt-1"
+                >
+                  <option value="">Select jurisdiction type…</option>
+                  <option value="STATE">State</option>
+                  <option value="DISTRICT">District</option>
+                  <option value="TALUKA">Taluka</option>
+                  <option value="MUNICIPAL">Municipal</option>
+                  <option value="WARD">Ward</option>
+                </Select>
+              </div>
+              <div className="flex items-end pb-2">
+                <label className="flex items-center gap-2 text-xs text-[var(--ls-ink)]">
+                  <input
+                    type="checkbox"
+                    checked={isExempt24x7}
+                    onChange={(e) => setIsExempt24x7(e.target.checked)}
+                  />
+                  24×7 emergency/essential SLA calendar
+                </label>
+              </div>
             </div>
 
             {provisionTemplateId ? (
@@ -434,83 +587,205 @@ export const DepartmentProvisioningAndSplitPanel: React.FC<
                       checked={autoPublishEmployee}
                       onChange={(e) => setAutoPublishEmployee(e.target.checked)}
                     />
-                    Publish initial v1 revision automatically
+                    Publish initial v1 revision automatically (default off — review tool grants first)
                   </label>
                 </div>
               </div>
             ) : null}
 
-            <div>
-              <p className="text-xs font-medium text-[var(--ls-ink)]">
-                Bind Authoritative Jurisdictions
-              </p>
-              <div className="mt-1.5 flex flex-wrap gap-2">
-                {jurisdictions.map((j) => {
-                  const active = selectedJurisdictionIds.includes(j.id)
-                  return (
-                    <button
+            <div className="space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <label htmlFor="new-dept-jur-search" className="text-xs font-medium text-[var(--ls-ink)]">
+                  Bind Authoritative Jurisdictions * ({selectedJurisdictionIds.length} selected)
+                </label>
+                {selectedJurisdictionIds.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setSelectedJurisdictionIds([])}
+                    className="text-[11px] font-medium text-[var(--ls-muted)] underline hover:text-[var(--ls-ink)]"
+                  >
+                    Clear selection
+                  </button>
+                )}
+              </div>
+
+              {selectedJurisdictionObjects.length > 0 && (
+                <div className="flex flex-wrap gap-1.5" aria-label="Selected jurisdictions">
+                  {selectedJurisdictionObjects.slice(0, 12).map((j) => (
+                    <span
                       key={j.id}
-                      type="button"
-                      onClick={() => toggleJurisdiction(j.id)}
-                      className={`rounded-[var(--ls-radius-control)] border px-2.5 py-1 text-xs font-medium transition-colors ${
-                        active
-                          ? 'border-[var(--ls-brand-800)] bg-[var(--ls-brand-800)] text-white'
-                          : 'border-[var(--ls-border)] bg-[var(--ls-surface)] text-[var(--ls-ink-secondary)] hover:bg-[var(--ls-hover)]'
-                      }`}
+                      className="inline-flex items-center gap-1 rounded-[var(--ls-radius-control)] border border-[var(--ls-brand-800)] bg-[var(--ls-brand-50)] px-2 py-0.5 text-[11px] font-medium text-[var(--ls-brand-800)]"
                     >
-                      {j.name} ({j.jurisdiction_code})
-                    </button>
-                  )
-                })}
+                      {j.name}
+                      <button
+                        type="button"
+                        aria-label={`Remove ${j.name}`}
+                        onClick={() => toggleJurisdiction(j.id)}
+                        className="ml-0.5 text-[var(--ls-brand-800)] hover:opacity-75"
+                      >
+                        ×
+                      </button>
+                    </span>
+                  ))}
+                  {selectedJurisdictionObjects.length > 12 && (
+                    <span className="self-center text-[11px] text-[var(--ls-muted)]">
+                      +{selectedJurisdictionObjects.length - 12} more selected
+                    </span>
+                  )}
+                </div>
+              )}
+
+              <Input
+                id="new-dept-jur-search"
+                type="search"
+                value={jurisdictionSearch}
+                onChange={(e) => setJurisdictionSearch(e.target.value)}
+                placeholder={`Search ${jurisdictions.length} jurisdictions by name, code, or level…`}
+              />
+
+              <div
+                role="group"
+                aria-label="Available jurisdictions grouped by level"
+                className="max-h-56 space-y-3 overflow-y-auto rounded-[var(--ls-radius-control)] border border-[var(--ls-divider)] bg-[var(--ls-surface-subtle)] p-3"
+              >
+                {groupedFilteredJurisdictions.length === 0 ? (
+                  <p className="text-xs text-[var(--ls-muted)]">
+                    No jurisdictions matched &ldquo;{jurisdictionSearch}&rdquo;.
+                  </p>
+                ) : (
+                  groupedFilteredJurisdictions.map(([level, list]) => (
+                    <div key={level} className="space-y-1.5">
+                      <div className="text-[11px] font-semibold text-[var(--ls-muted)]">
+                        {level} ({list.length})
+                      </div>
+                      <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2 lg:grid-cols-3">
+                        {list.map((j) => {
+                          const active = selectedJurisdictionIds.includes(j.id)
+                          return (
+                            <label
+                              key={j.id}
+                              className={`flex cursor-pointer items-center gap-2 rounded-[var(--ls-radius-control)] border px-2 py-1.5 text-xs transition-colors ${
+                                active
+                                  ? 'border-[var(--ls-brand-800)] bg-[var(--ls-brand-50)] text-[var(--ls-ink)]'
+                                  : 'border-[var(--ls-divider)] bg-[var(--ls-surface)] text-[var(--ls-ink-secondary)] hover:bg-[var(--ls-hover)]'
+                              }`}
+                            >
+                              <input
+                                type="checkbox"
+                                checked={active}
+                                onChange={() => toggleJurisdiction(j.id)}
+                              />
+                              <span className="truncate">
+                                {j.name}{' '}
+                                <span className="font-mono text-[10px] text-[var(--ls-muted)]">
+                                  ({j.jurisdiction_code})
+                                </span>
+                              </span>
+                            </label>
+                          )
+                        })}
+                      </div>
+                    </div>
+                  ))
+                )}
               </div>
             </div>
 
-            <div className="grid grid-cols-1 gap-3 rounded-[var(--ls-radius-panel)] border border-[var(--ls-divider)] bg-[var(--ls-surface-subtle)] p-3 sm:grid-cols-4">
-              <FormField label="Initial Category Code" htmlFor="new-cat-code">
-                {({ id }) => (
-                  <Input
-                    id={id}
-                    type="text"
-                    value={catCode}
-                    onChange={(e) => setCatCode(e.target.value)}
-                    placeholder="e.g. CAT-CIVIC-01"
-                  />
-                )}
-              </FormField>
-              <FormField label="Category Name" htmlFor="new-cat-name">
-                {({ id }) => (
-                  <Input
-                    id={id}
-                    type="text"
-                    value={catName}
-                    onChange={(e) => setCatName(e.target.value)}
-                    placeholder="Category label"
-                  />
-                )}
-              </FormField>
-              <FormField label="Subcategory" htmlFor="new-cat-sub">
-                {({ id }) => (
-                  <Input
-                    id={id}
-                    type="text"
-                    value={catSubcategory}
-                    onChange={(e) => setCatSubcategory(e.target.value)}
-                    placeholder="Subcategory"
-                  />
-                )}
-              </FormField>
-              <FormField label="SLA Days" htmlFor="new-cat-sla">
-                {({ id }) => (
-                  <Input
-                    id={id}
-                    type="number"
-                    min={1}
-                    max={90}
-                    value={catSlaDays}
-                    onChange={(e) => setCatSlaDays(Number(e.target.value) || 5)}
-                  />
-                )}
-              </FormField>
+            <div className="space-y-3 rounded-[var(--ls-radius-panel)] border border-[var(--ls-divider)] bg-[var(--ls-surface-subtle)] p-3">
+              <div className="text-xs font-medium text-[var(--ls-ink)]">
+                Optional Initial Category Policy (leave all fields blank to skip)
+              </div>
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-4">
+                <FormField label="Initial Category Code" htmlFor="new-cat-code">
+                  {({ id }) => (
+                    <Input
+                      id={id}
+                      type="text"
+                      value={catCode}
+                      onChange={(e) => setCatCode(e.target.value)}
+                      placeholder="e.g. CAT-CIVIC-01"
+                    />
+                  )}
+                </FormField>
+                <FormField label="Category Name" htmlFor="new-cat-name">
+                  {({ id }) => (
+                    <Input
+                      id={id}
+                      type="text"
+                      value={catName}
+                      onChange={(e) => setCatName(e.target.value)}
+                      placeholder="Category label"
+                    />
+                  )}
+                </FormField>
+                <FormField label="Subcategory" htmlFor="new-cat-sub">
+                  {({ id }) => (
+                    <Input
+                      id={id}
+                      type="text"
+                      value={catSubcategory}
+                      onChange={(e) => setCatSubcategory(e.target.value)}
+                      placeholder="Subcategory"
+                    />
+                  )}
+                </FormField>
+                <FormField label="SLA Days (1-90)" htmlFor="new-cat-sla">
+                  {({ id }) => (
+                    <Input
+                      id={id}
+                      type="number"
+                      min={1}
+                      max={90}
+                      value={catSlaDays}
+                      onChange={(e) => setCatSlaDays(e.target.value)}
+                      placeholder="Required if category set"
+                    />
+                  )}
+                </FormField>
+              </div>
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                <FormField label="Default Priority" htmlFor="new-cat-priority">
+                  {({ id }) => (
+                    <Select
+                      id={id}
+                      value={catPriority}
+                      onChange={(e) => setCatPriority(e.target.value)}
+                    >
+                      <option value="">Select priority…</option>
+                      <option value="LOW">Low</option>
+                      <option value="MEDIUM">Medium</option>
+                      <option value="HIGH">High</option>
+                      <option value="CRITICAL">Critical</option>
+                    </Select>
+                  )}
+                </FormField>
+                <FormField label="Sensitive Handling" htmlFor="new-cat-sensitive">
+                  {({ id }) => (
+                    <Select
+                      id={id}
+                      value={catSensitive}
+                      onChange={(e) => setCatSensitive(e.target.value as '' | 'yes' | 'no')}
+                    >
+                      <option value="">Select…</option>
+                      <option value="no">Standard (non-sensitive)</option>
+                      <option value="yes">Sensitive (restricted handling)</option>
+                    </Select>
+                  )}
+                </FormField>
+                <FormField label="Identity Hiding" htmlFor="new-cat-identity">
+                  {({ id }) => (
+                    <Select
+                      id={id}
+                      value={catIdentityHiding}
+                      onChange={(e) => setCatIdentityHiding(e.target.value as '' | 'yes' | 'no')}
+                    >
+                      <option value="">Select…</option>
+                      <option value="no">Standard identity visibility</option>
+                      <option value="yes">Hide reporter identity</option>
+                    </Select>
+                  )}
+                </FormField>
+              </div>
             </div>
 
             <div className="flex justify-end">
@@ -562,17 +837,27 @@ export const DepartmentProvisioningAndSplitPanel: React.FC<
                   </Select>
                 )}
               </FormField>
-              <FormField label="Effective Date / Time" htmlFor="split-effective-at">
+              <FormField
+                label="Effective Date / Time (IST · Asia/Kolkata, UTC+05:30)"
+                htmlFor="split-effective-at"
+              >
                 {({ id }) => (
-                  <Input
-                    id={id}
-                    type="datetime-local"
-                    value={effectiveAt}
-                    onChange={(e) => {
-                      setEffectiveAt(e.target.value)
-                      invalidateSplitPreview()
-                    }}
-                  />
+                  <div className="space-y-1">
+                    <Input
+                      id={id}
+                      type="datetime-local"
+                      value={effectiveAt}
+                      onChange={(e) => {
+                        setEffectiveAt(e.target.value)
+                        invalidateSplitPreview()
+                      }}
+                    />
+                    <div className="font-mono text-[10px] text-[var(--ls-muted)]">
+                      {resolvedEffectiveIso
+                        ? `UTC instant: ${resolvedEffectiveIso}`
+                        : 'Invalid IST date/time format'}
+                    </div>
+                  </div>
                 )}
               </FormField>
             </div>
@@ -758,7 +1043,8 @@ export const DepartmentProvisioningAndSplitPanel: React.FC<
                     tone={
                       activePlan.plan_status === 'APPLIED'
                         ? 'success'
-                        : activePlan.plan_status === 'VALIDATED'
+                        : activePlan.plan_status === 'VALIDATED' ||
+                            activePlan.plan_status === 'SCHEDULED'
                           ? 'warning'
                           : activePlan.plan_status === 'FAILED'
                             ? 'danger'
@@ -767,9 +1053,22 @@ export const DepartmentProvisioningAndSplitPanel: React.FC<
                   />
                 </div>
                 <span className="ls-tabular text-[var(--ls-muted)]">
-                  Open Work: {activePlan.open_work_inventory.open_count ?? 0} (Queued{' '}
-                  {activePlan.open_work_inventory.queued_count ?? 0} · Running{' '}
-                  {activePlan.open_work_inventory.running_count ?? 0})
+                  Open Work:{' '}
+                  {activePlan.open_work_inventory.open_count ??
+                    ((activePlan.open_work_inventory.queued_work_items ?? 0) +
+                      (activePlan.open_work_inventory.running_work_items ?? 0) +
+                      (activePlan.open_work_inventory.waiting_for_review ?? 0) +
+                      (activePlan.open_work_inventory.blocked_work_items ?? 0) +
+                      (activePlan.open_work_inventory.failed_work_items ?? 0))}{' '}
+                  (Queued{' '}
+                  {activePlan.open_work_inventory.queued_count ??
+                    activePlan.open_work_inventory.queued_work_items ??
+                    0}{' '}
+                  · Running{' '}
+                  {activePlan.open_work_inventory.running_count ??
+                    activePlan.open_work_inventory.running_work_items ??
+                    0}
+                  )
                 </span>
               </div>
 
@@ -907,7 +1206,7 @@ export const DepartmentProvisioningAndSplitPanel: React.FC<
                       <span className="font-mono">{plan.plan_status}</span>)
                     </span>
                     <span className="ls-tabular text-[var(--ls-muted)]">
-                      Effective {new Date(plan.effective_at).toLocaleString()}
+                      Effective {formatIstDisplay(plan.effective_at)}
                     </span>
                   </div>
                 ))}
@@ -922,7 +1221,7 @@ export const DepartmentProvisioningAndSplitPanel: React.FC<
         onClose={() => setConfirmApplyOpen(false)}
         onConfirm={() => void handleApplySplit()}
         title="Confirm Department Split Cutover"
-        description={`Apply reviewed split plan v${activePlan?.plan_version ?? 1} for ${sourceDept?.department_name || 'source department'} creating ${successorACode.trim().toUpperCase()} and ${successorBCode.trim().toUpperCase()} effective ${new Date(effectiveAt).toLocaleString()}?`}
+        description={`Apply reviewed split plan v${activePlan?.plan_version ?? 1} for ${sourceDept?.department_name || 'source department'} creating ${successorACode.trim().toUpperCase()} and ${successorBCode.trim().toUpperCase()} effective ${resolvedEffectiveIso ? formatIstDisplay(resolvedEffectiveIso) : effectiveAt}?`}
         confirmLabel={isApplying ? 'Applying…' : 'Confirm Split'}
         confirmVariant="danger"
         loading={isApplying}
