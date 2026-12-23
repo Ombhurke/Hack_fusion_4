@@ -794,6 +794,23 @@ def test_unified_langgraph_agent_drafts_catalog_grounded_grievance_and_navigates
                 "and highlighted New Grievance so you can review and submit it right away."
             ),
             language=req.preferred_language,
+            grievance_draft=PrefilledGrievanceDraft(
+                title="Fallen electric pole hazard near Biloli",
+                description=(
+                    "An electric pole has fallen in our street near Biloli, creating a "
+                    "public safety hazard. Urgent inspection and restoration are requested."
+                ),
+                category_id="C010",
+                category_name="Street Lighting and Electricity",
+                subcategory="Exposed wire / electrical hazard",
+                department_name="Electricity Distribution Department",
+                taluka_name="Biloli",
+                taluka_hint="Biloli",
+                locality="Biloli",
+                location_source="current_turn_text",
+                location_confirmed=True,
+                ready_to_prefill=True,
+            ),
             proposed_tool_calls=[
                 ProposedToolCall(
                     call_id="nav1",
@@ -865,7 +882,8 @@ def test_unified_langgraph_agent_drafts_catalog_grounded_grievance_and_navigates
     assert draft["department_name"] == "Electricity Distribution Department"
     assert draft["taluka_hint"] == "Biloli"
     assert len(draft["description"]) > 50
-    assert body["dynamic_guide_action"]["target_id"] == "citizen.nav.new_grievance"
+    # Single-task arbitration suppresses competing UI spotlights while drafting a grievance.
+    assert body["dynamic_guide_action"] is None
 
     # 3. Session fetch exposes persisted conversation_state cleanly
     get_ses = client.get(f"/api/v1/ai/support/sessions/{sid}", headers=hdrs)

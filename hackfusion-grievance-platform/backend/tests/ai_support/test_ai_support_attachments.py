@@ -240,7 +240,8 @@ def test_multiple_images_validate_locally_without_vision_and_auto_attach_draft()
         )
     )
 
-    assert len(provider.raw_calls) == 0
+    # Verify zero vision/image LLM calls (text-only draft coherence review may run).
+    assert all(not c.images for c in provider.raw_calls)
     assert resp.client_action == "prefill_grievance_form"
     assert resp.attach_uploaded_files_to_form is True
     assert resp.grievance_draft is not None
