@@ -28,7 +28,7 @@ class KnowledgeDocument:
     source_type: str
     content: str
     authority_rank: int = 80
-    jurisdiction_scope: str = "nanded_municipal"
+    jurisdiction_scope: str = "maharashtra"
     locale: str = "en"
     version: str = "1.0"
     is_approved: bool = True
@@ -200,6 +200,41 @@ def load_approved_loksuno_knowledge() -> list[KnowledgeDocument]:
                 "(National Emergency Number), 100 (Police), 101 (Fire), or 108 (Ambulance) "
                 "directly from your phone dialer. LokSuno is a municipal grievance redressal "
                 "portal and not an emergency dispatch service."
+            ),
+        ),
+        KnowledgeDocument(
+            doc_id="guide-corrections-disputes-lifecycle",
+            title="LokSuno Guide: Editing, Corrections, Clarifications & Disputes",
+            source_type="policy",
+            authority_rank=100,
+            locale="en",
+            version="2.1",
+            source_uri="/portal?view=my_grievances",
+            content=(
+                "Editing and updating grievances on LokSuno:\n"
+                "- Unsubmitted Draft: You can freely edit every field, location, and file before "
+                "clicking Submit Grievance on /portal?view=new_grievance.\n"
+                "- Submitted Grievance (Correction Request): Once submitted (and not CLOSED), "
+                "citizens cannot directly overwrite the original record, BUT LokSuno provides a "
+                "supervised Correction Request workflow on the grievance detail page "
+                "(/portal/grievances/<tracking_ref>). You can request changes to the title, "
+                "summary/description, category, jurisdiction/taluka, or locality with a reason. "
+                "The original submission is preserved and changes apply with an immutable audit "
+                "log once reviewed and approved by an officer or supervisor. Only one pending "
+                "correction request is allowed at a time; CLOSED and DRAFT grievances cannot "
+                "submit correction requests.\n"
+                "- Supplementary Evidence: Add extra photos or PDFs on the grievance detail page.\n"
+                "- Clarification Replies: When status is Needs Clarification, reply directly in "
+                "the grievance communication thread.\n"
+                "- Resolution Feedback, Disputes & Reopening: When a grievance is Resolved, you "
+                "can submit satisfaction feedback or file a resolution dispute with optional "
+                "supporting evidence from the grievance detail page to request review/reopening.\n"
+                "Hindi: सबमिट करने से पहले ड्राफ्ट को सीधे बदला जा सकता है। सबमिट के बाद (बंद होने से पहले) "
+                "सीधे ओवरराइट नहीं होता, लेकिन शिकायत विवरण पेज से सुधार अनुरोध (Correction Request), "
+                "अतिरिक्त सबूत, स्पष्टीकरण उत्तर व विवाद (Dispute/Reopen) दर्ज किया जा सकता है।\n"
+                "Marathi: सबमिट करण्यापूर्वी मसुदा थेट बदलता येतो. सबमिट केल्यानंतर (बंद होण्यापूर्वी) "
+                "थेट बदल करता येत नाही, पण तक्रार तपशील पृष्ठावरून दुरुस्ती विनंती (Correction Request), "
+                "अतिरिक्त पुरावे, स्पष्टीकरण उत्तर आणि निराकरणावर आक्षेप (Dispute/Reopen) नोंदवता येतो."
             ),
         ),
         KnowledgeDocument(

@@ -3,13 +3,18 @@
 from __future__ import annotations
 
 from collections import Counter
-from datetime import date, datetime
+from datetime import UTC, date, datetime
 from typing import Any, Protocol
 
 from app.core.auth import AuthenticatedCitizen
 from app.core.config import Settings, get_settings
 from app.core.database import open_rls_transaction
 from app.features.ai_support.errors import SupportErrorCode, SupportRuntimeError
+from app.features.ai_support.response_validation import (
+    detect_query_facets,
+    localize_status_label,
+    summarize_unanswered_facets,
+)
 from app.features.ai_support.schemas import SupportedLocale
 from app.features.ai_support.tool_validation import PersonalGrievanceLookupInput
 from app.services import citizen_service
@@ -208,6 +213,40 @@ class CitizenServicePersonalGrievanceGateway:
         except Exception:
             return []
 
+    def get_resolution_evidence_summary(
+        self,
+        citizen: AuthenticatedCitizen,
+        tracking_ref: str,
+    ) -> dict[str, Any]:
+        """Fetch authoritative resolution proof metadata distinct from citizen uploads."""
+        from app.services import feedback_dispute_service
+
+        overview = feedback_dispute_service.get_resolution_feedback_overview(
+            citizen,
+            tracking_ref,
+            self._settings,
+        )
+        raw_res_evidence = getattr(overview, "resolution_evidence", None) or []
+        evidence_types: list[str] = []
+        for ev in raw_res_evidence:
+            mime = str(getattr(ev, "mime_type", "") or "").lower()
+            kind = (
+                "video" if mime.startswith("video/") else ("document" if "pdf" in mime else "photo")
+            )
+            if kind not in evidence_types:
+                evidence_types.append(kind)
+        latest_attempt = getattr(overview, "latest_resolution_attempt", None)
+        note = getattr(latest_attempt, "resolution_note", None) if latest_attempt else None
+        dispute_open = bool(getattr(overview, "open_dispute", None))
+        return {
+            "tracking_ref": tracking_ref,
+            "resolution_evidence_count": len(raw_res_evidence),
+            "resolution_evidence_types": evidence_types,
+            "resolution_note_present": bool(note and str(note).strip()),
+            "is_disputed": dispute_open,
+            "evidence_lookup_status": "checked",
+        }
+
 
 def _parse_iso_date(value: str | None) -> date | None:
     if not value:
@@ -276,6 +315,75 @@ def execute_personal_grievance_query(
 
     filtered.sort(key=lambda x: str(x.get("created_at") or ""), reverse=True)
     counts_by_status = dict(Counter(str(i.get("canonical_status") or "UNKNOWN") for i in filtered))
+    counts_by_status_labeled = dict(
+        Counter(
+            localize_status_label(str(i.get("canonical_status") or "UNKNOWN"), locale)
+            for i in filtered
+        )
+    )
+    resolved_items = [i for i in filtered if i.get("canonical_status") == "RESOLVED"]
+    closed_items = [i for i in filtered if i.get("canonical_status") == "CLOSED"]
+    reopened_items = [i for i in filtered if i.get("canonical_status") == "REOPENED"]
+    clarification_items = [
+        i for i in filtered if i.get("canonical_status") == "NEEDS_CLARIFICATION"
+    ]
+    now_utc = datetime.now(UTC)
+    overdue_count = 0
+    for item in filtered:
+        st = str(item.get("canonical_status") or "")
+        if st in {"RESOLVED", "CLOSED", "DRAFT"}:
+            continue
+        due_raw = item.get("sla_due_at")
+        if due_raw:
+            try:
+                due_dt = datetime.fromisoformat(str(due_raw).replace("Z", "+00:00"))
+                if due_dt.tzinfo is None:
+                    due_dt = due_dt.replace(tzinfo=UTC)
+                if due_dt < now_utc:
+                    overdue_count += 1
+            except ValueError:
+                pass
+
+    # Inspect authoritative resolution proof metadata for resolved/closed cases
+    proof_cases: list[dict[str, Any]] = []
+    evidence_lookup_status = "not_applicable"
+    with_evidence = 0
+    without_evidence = 0
+    target_proof_items = (resolved_items + closed_items)[:5]
+    if target_proof_items:
+        summary_fn = getattr(gateway, "get_resolution_evidence_summary", None)
+        if callable(summary_fn):
+            evidence_lookup_status = "checked"
+            for item in target_proof_items:
+                ref = str(item.get("tracking_ref") or "").strip()
+                if not ref:
+                    continue
+                try:
+                    ev_info = summary_fn(citizen, ref)
+                    if not isinstance(ev_info, dict):
+                        evidence_lookup_status = "failed"
+                        continue
+                    if ev_info.get("evidence_lookup_status") == "failed":
+                        evidence_lookup_status = "failed"
+                        continue
+                    cnt = int(ev_info.get("resolution_evidence_count", 0))
+                    if cnt > 0:
+                        with_evidence += 1
+                    else:
+                        without_evidence += 1
+                    proof_cases.append(ev_info)
+                except Exception:
+                    evidence_lookup_status = "failed"
+        else:
+            evidence_lookup_status = "unavailable"
+
+    resolution_proof_summary = {
+        "evidence_lookup_status": evidence_lookup_status,
+        "with_resolution_evidence": with_evidence,
+        "without_resolution_evidence": without_evidence,
+        "citizen_original_attachments_excluded": True,
+        "per_case": proof_cases,
+    }
 
     if args.lookup_mode == "summary_counts":
         selected = filtered[: args.limit]
@@ -295,16 +403,33 @@ def execute_personal_grievance_query(
         "lookup_mode": args.lookup_mode,
         "total_matching": len(filtered),
         "counts_by_status": counts_by_status,
+        "counts_by_status_labeled": counts_by_status_labeled,
+        "resolved_count": len(resolved_items),
+        "closed_count": len(closed_items),
+        "reopened_count": len(reopened_items),
+        "needs_clarification_count": len(clarification_items),
+        "overdue_count": overdue_count,
+        "resolution_proof_summary": resolution_proof_summary,
         "grievances": selected,
         "notifications": notifications,
     }
 
 
-def format_personal_grievance_card(data: dict[str, Any], locale: SupportedLocale = "en") -> str:
-    """Deterministically format citizen-visible personal results without cloud LLM PII."""
+def format_personal_grievance_card(
+    data: dict[str, Any],
+    locale: SupportedLocale = "en",
+    *,
+    user_query: str = "",
+) -> str:
+    """Deterministically format localized, multi-intent personal grievance answers."""
     total = int(data.get("total_matching", 0))
     grievances: list[dict[str, Any]] = data.get("grievances") or []
-    counts: dict[str, int] = data.get("counts_by_status") or {}
+    counts_labeled: dict[str, int] = data.get("counts_by_status_labeled") or {}
+    if not counts_labeled and data.get("counts_by_status"):
+        counts_labeled = {
+            localize_status_label(k, locale): int(v)
+            for k, v in (data.get("counts_by_status") or {}).items()
+        }
 
     if total == 0 or not grievances:
         if locale == "hi":
@@ -313,18 +438,41 @@ def format_personal_grievance_card(data: dict[str, Any], locale: SupportedLocale
             return "तुमच्या खात्यात या फिल्टरशी जुळणारी कोणतीही तक्रार आढळली नाही."
         return "No grievances matching your request were found in your account."
 
-    if data.get("lookup_mode") == "summary_counts":
-        breakdown = ", ".join(f"{k}: {v}" for k, v in sorted(counts.items()))
+    facets = detect_query_facets(user_query) if user_query else set()
+    lookup_mode = str(data.get("lookup_mode") or "")
+    if facets and (
+        "resolved" in facets
+        or "resolution_proof" in facets
+        or "reopened" in facets
+        or "overdue" in facets
+        or "clarification" in facets
+        or "dispute" in facets
+        or "edit_correction" in facets
+    ):
+        facet_lines = summarize_unanswered_facets(facets, data, locale)
+        if facet_lines:
+            if lookup_mode == "latest" or ("latest" in facets and lookup_mode != "summary_counts"):
+                detail_lines = _format_grievance_rows(grievances, locale)
+                return "\n".join([*detail_lines, *facet_lines])
+            return "\n".join(facet_lines)
+
+    if lookup_mode == "summary_counts":
+        breakdown = ", ".join(f"{k}: {v}" for k, v in sorted(counts_labeled.items()))
         if locale == "hi":
             return f"आपके खाते में कुल {total} शिकायतें हैं ({breakdown})।"
         if locale == "mr":
-            return f"तुमच्या खात्यात एकूण {total} तक्रारी आहेत ({breakdown})।"
+            return f"तुमच्या खात्यात एकूण {total} तक्रारी आहेत ({breakdown})."
         return f"You have {total} grievance(s) on record ({breakdown})."
 
+    return "\n".join(_format_grievance_rows(grievances, locale))
+
+
+def _format_grievance_rows(grievances: list[dict[str, Any]], locale: SupportedLocale) -> list[str]:
     lines: list[str] = []
     for g in grievances[:5]:
         ref = g.get("tracking_ref") or "N/A"
-        status = g.get("status_label") or g.get("canonical_status") or "Unknown"
+        status_raw = str(g.get("canonical_status") or "UNKNOWN")
+        status = g.get("status_label") or localize_status_label(status_raw, locale)
         dept = g.get("department_name") or "Pending assignment"
         due = g.get("sla_due_at") or "Not recorded"
         title = g.get("title") or ""
@@ -334,4 +482,4 @@ def format_personal_grievance_card(data: dict[str, Any], locale: SupportedLocale
             lines.append(f"• {ref} ({title}): स्थिती {status}, विभाग {dept}, SLA अंतिम तारीख: {due}")
         else:
             lines.append(f"• {ref} ({title}): Status {status}, Department: {dept}, SLA due: {due}")
-    return "\n".join(lines)
+    return lines

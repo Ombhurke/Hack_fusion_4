@@ -143,6 +143,17 @@ class GrievanceDraftProgressState(StrictSupportModel):
 
     active: bool = False
     stage: Literal["idle", "gathering_info", "ready_to_prefill"] = "idle"
+    lifecycle_stage: Literal[
+        "idle",
+        "gathering_info",
+        "awaiting_location_confirmation",
+        "optional_evidence_decision",
+        "awaiting_evidence_upload",
+        "ready_to_review",
+    ] = "idle"
+    evidence_policy: Literal["optional_helpful", "optional_not_typical", "recommended"] = (
+        "optional_helpful"
+    )
     qa_rounds: int = Field(default=0, ge=0, le=20)
     category_id: str = Field(default="", max_length=64)
     category_name: str = Field(default="", max_length=120)

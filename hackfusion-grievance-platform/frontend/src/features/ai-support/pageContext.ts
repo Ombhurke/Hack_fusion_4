@@ -168,6 +168,30 @@ export function resolveCurrentPageMetadata(
     }
   }
 
+  if (
+    pathname.startsWith('/assistant') ||
+    pathname.startsWith('/portal/assistant') ||
+    (pathname === '/portal' && (!view || view === 'assistant' || view === 'dashboard'))
+  ) {
+    return {
+      context: {
+        route: pathname.startsWith('/assistant') ? pathname : '/portal',
+        page_title: 'Sahayak AI Assistant',
+        help_topic: 'ai_assistant',
+      },
+      guideTargets: [
+        'citizen.nav.new_grievance',
+        'citizen.nav.my_grievances',
+        'citizen.language_selector',
+      ],
+      quickActions: [
+        { id: 'explain_ai', label: l.explainRequired, prompt: l.explainRequired },
+        { id: 'status', label: l.explainStatus, prompt: l.explainStatus },
+        { id: 'lang', label: l.changeLang, prompt: l.changeLang, tourId: 'change_language' },
+      ],
+    }
+  }
+
   return {
     context: {
       route: pathname || '/',

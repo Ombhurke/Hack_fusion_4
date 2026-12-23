@@ -169,6 +169,8 @@ class CitizenSupportOrchestrator:
         tool_summaries: list[ToolExecutionSummary],
         tool_outputs: list[dict[str, Any]],
         locale: SupportedLocale,
+        *,
+        user_query: str = "",
     ) -> str:
         if llm_response.clarification_needed and llm_response.clarifying_question:
             return llm_response.clarifying_question
@@ -187,9 +189,26 @@ class CitizenSupportOrchestrator:
                     locale=locale,
                 ).user_message
 
+        parts: list[str] = []
+        personal_card: str | None = None
         for output in tool_outputs:
             if "grievances" in output and "total_matching" in output:
-                return format_personal_grievance_card(output, locale=locale)
+                personal_card = format_personal_grievance_card(
+                    output, locale=locale, user_query=user_query
+                )
+                break
+
+        if personal_card is not None:
+            parts.append(personal_card)
+            # Also surface grounded knowledge/policy answers when user asked a compound question
+            # (e.g. grievance count/status + how to edit/dispute a grievance).
+            for output in tool_outputs:
+                if "snippets" in output and isinstance(output["snippets"], list):
+                    llm_text = (llm_response.reply or "").strip()
+                    if llm_text and llm_text not in personal_card:
+                        parts.append(llm_text)
+                    break
+            return "\n\n".join(parts)
 
         if tool_outputs and "steps" in tool_outputs[0]:
             steps = tool_outputs[0]["steps"]

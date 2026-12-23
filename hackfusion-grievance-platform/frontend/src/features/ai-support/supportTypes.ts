@@ -78,6 +78,14 @@ export type LocationSource =
 export interface GrievanceDraftProgressState {
   active: boolean
   stage: 'idle' | 'gathering_info' | 'ready_to_prefill'
+  lifecycle_stage?:
+    | 'idle'
+    | 'gathering_info'
+    | 'awaiting_location_confirmation'
+    | 'optional_evidence_decision'
+    | 'awaiting_evidence_upload'
+    | 'ready_to_review'
+  evidence_policy?: 'optional_helpful' | 'optional_not_typical' | 'recommended'
   qa_rounds: number
   category_id: string
   category_name: string

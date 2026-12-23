@@ -50,8 +50,25 @@ APP_PAGE_DIRECTORY: tuple[dict[str, Any], ...] = (
     },
     {
         "route": "/portal",
-        "title": "Citizen Dashboard",
-        "purpose": "Citizen home with overview stats, recent grievances, and Sign Out.",
+        "title": "Citizen Dashboard & Sahayak AI Assistant",
+        "purpose": (
+            "Citizen home with inline Sahayak AI assistant (describe issue, attach photos/PDF, "
+            "use live location, voice mode, talk to a person, new conversation, fill form)."
+        ),
+    },
+    {
+        "route": "/assistant",
+        "title": "Sahayak AI Assistant",
+        "purpose": (
+            "Dedicated AI assistant page to describe civic issues, use voice input, attach "
+            "photos or PDFs, share live GPS location, draft grievances, ask about existing "
+            "complaints, start a new conversation, or switch to human support."
+        ),
+    },
+    {
+        "route": "/assistant/voice",
+        "title": "Sahayak Voice Assistant",
+        "purpose": "Hands-free voice conversation with Sahayak in English, Hindi, or Marathi.",
     },
     {
         "route": "/portal?view=new_grievance",
@@ -138,8 +155,14 @@ def _build_navigator_system_prompt(
         f"ALL APPLICATION PAGES:\n{pages_block}\n\n"
         f"LIVE OBSERVED ELEMENTS ON CURRENT PAGE:\n{els_block}\n\n"
         "Instructions:\n"
-        "1. NEVER pick an element marked ALREADY_COMPLETED.\n"
-        "2. Multi-step progression vs. completion rule:\n"
+        "1. NEVER pick an element marked ALREADY_COMPLETED, and NEVER highlight a disabled "
+        "element.\n"
+        "2. PREFER ON-PAGE GUIDANCE: If the user asks how to use the current page or its AI "
+        "features (e.g., on /portal or /assistant), guide them through the visible controls RIGHT "
+        "HERE instead of redirecting them to /help FAQ.\n"
+        "3. UNAUTHORIZED REQUESTS: Never guide citizens to /admin or /officer pages or grant "
+        "elevated privileges.\n"
+        "4. Multi-step progression vs. completion rule:\n"
         "   - If ALREADY_COMPLETED only has navigation steps (e.g. 'citizen.nav.my_grievances') "
         "and the destination control needed for the user's goal (e.g. 'Download PDF Receipt', "
         "'Submit Grievance', 'Track Status', or radius control) is visible in LIVE OBSERVED "

@@ -67,6 +67,13 @@ from app.features.ai_support.provider import (
     SupportLLMRequest,
     SupportLLMResponse,
 )
+from app.features.ai_support.response_validation import (
+    DraftLifecycleStage,
+    EvidencePolicy,
+    assess_evidence_policy,
+    build_draft_evidence_prompt,
+    validate_and_reconcile_turn_response,
+)
 from app.features.ai_support.schemas import (
     CitationItem,
     DynamicGuideAction,
@@ -833,7 +840,16 @@ class SupportTurnLangGraphRunner:
                 for out in tool_outputs
             ]
 
-        final_reply = self._compose_reply(llm_response, tool_summaries, compose_outputs, locale)
+        try:
+            final_reply = self._compose_reply(
+                llm_response,
+                tool_summaries,
+                compose_outputs,
+                locale,
+                user_query=payload.content,
+            )
+        except TypeError:
+            final_reply = self._compose_reply(llm_response, tool_summaries, compose_outputs, locale)
         final_reply, leak_triggered = sanitize_assistant_reply(
             final_reply, locale=llm_response.language
         )
@@ -1189,6 +1205,34 @@ class SupportTurnLangGraphRunner:
                         "Locality / Area field blank for you to fill manually."
                     )
 
+        # B01: Dynamically determine evidence policy so non-visual issues (e.g., power outage,
+        # billing, missing bus route) do not stall on an irrelevant photo choice prompt.
+        computed_evidence_policy: EvidencePolicy = assess_evidence_policy(
+            category_name=grievance_draft.category_name if grievance_draft else "",
+            subcategory=grievance_draft.subcategory if grievance_draft else "",
+            title=grievance_draft.title if grievance_draft else "",
+            description=(
+                grievance_draft.description if grievance_draft else (payload.content or "")
+            ),
+        )
+        has_any_staged_evidence = bool(
+            (payload.client_context and payload.client_context.has_staged_evidence)
+            or any(a.attachable_to_form for a in state.get("merged_attachments", []))
+        )
+        if (
+            client_action == "prompt_evidence_upload"
+            and grievance_draft is not None
+            and (has_any_staged_evidence or computed_evidence_policy == "optional_not_typical")
+        ):
+            client_action = "prefill_grievance_form"
+        elif (
+            client_action == "prompt_evidence_upload"
+            and grievance_draft is not None
+            and grievance_draft.ready_to_prefill
+        ):
+            # Ensure reply never contradicts the visible optional-evidence prompt (B01)
+            final_reply = build_draft_evidence_prompt(grievance_draft, locale)
+
         if has_draft_signal:
             # Clear active spotlight highlight during Q&A drafting unless navigation was requested
             if (
@@ -1214,6 +1258,17 @@ class SupportTurnLangGraphRunner:
                     else "gathering_info"
                 )
             )
+            lifecycle_stage: DraftLifecycleStage = (
+                "awaiting_location_confirmation"
+                if blocked_for_unconfirmed_location
+                else (
+                    "optional_evidence_decision"
+                    if client_action == "prompt_evidence_upload" and grievance_draft is not None
+                    else (
+                        "ready_to_review" if next_stage == "ready_to_prefill" else "gathering_info"
+                    )
+                )
+            )
             still_collecting = (
                 next_stage == "gathering_info" or client_action == "prompt_evidence_upload"
             )
@@ -1231,6 +1286,8 @@ class SupportTurnLangGraphRunner:
             next_draft_state = GrievanceDraftProgressState(
                 active=still_collecting,
                 stage=next_stage,
+                lifecycle_stage=lifecycle_stage,
+                evidence_policy=computed_evidence_policy,
                 qa_rounds=min(prev_draft_state.qa_rounds + 1, 20),
                 category_id=(
                     grievance_draft.category_id if grievance_draft else prev_draft_state.category_id
@@ -1333,6 +1390,27 @@ class SupportTurnLangGraphRunner:
                 f"{failed_details}. Please upload those file(s) manually in the Evidence "
                 "Attachments section on the form."
             )
+
+        # B09: Lightweight pre-return validation (zero extra LLM call)
+        validated = validate_and_reconcile_turn_response(
+            reply=final_reply,
+            locale=llm_response.language,
+            client_action=client_action,
+            grievance_draft=grievance_draft,
+            has_draft_preview_visible=bool(
+                grievance_draft is not None and grievance_draft.ready_to_prefill
+            ),
+            location_confirmed=resolved_location_confirmed,
+            dynamic_guide_action=dynamic_guide_action,
+            page_observation=payload.page_observation,
+            is_drafting_turn=bool(
+                has_draft_signal
+                and (client_action != "none" or next_draft_state.stage == "gathering_info")
+                and not consulted_nav
+            ),
+        )
+        final_reply = validated.reply
+        dynamic_guide_action = validated.dynamic_guide_action
 
         return {
             "final_reply": final_reply,

@@ -39,7 +39,14 @@ import {
   type SpeechFallbackPlaybackState,
   type VoiceAudioPlaybackState,
 } from './supportCompanionTypes'
-import { clearActiveHighlight, executeDynamicGuideAction } from './dynamicGuideEngine'
+import {
+  clearActiveHighlight,
+  executeDynamicGuideAction,
+} from './dynamicGuideEngine'
+import {
+  classifyEvidenceChoice,
+  isEvidenceUploadDoneIntent,
+} from './evidenceDecision'
 import { resolveCurrentPageMetadata } from './pageContext'
 import { captureSafePageObservation, observeLivePage } from './pageObserver'
 import { navigateSpa } from './tourEngine'
@@ -1530,7 +1537,8 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
         return
       }
       if (draftFlow.step === 'asking_photo_choice') {
-        if (/\b(yes|yeah|yep|sure|ok|okay|haan|ha|ho|upload|photo|image|pic)\b/i.test(trimmed)) {
+        const decision = classifyEvidenceChoice(trimmed)
+        if (decision === 'accept') {
           if (!textToSend) {
             // Already appended citizen bubble in snapshot; transition straight to upload prompt
             setDraftFlow((prev) => ({ ...prev, step: 'uploading_photo', photoError: null }))
@@ -1549,23 +1557,29 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
           }
           return
         }
-        if (/\b(no|nope|nahi|nako|skip|without|fill|proceed)\b/i.test(trimmed)) {
+        if (decision === 'decline') {
           await finalizeAndFillRaiseGrievance(draftFlow)
           return
         }
-        setMessages((prev) => [
-          ...prev,
-          {
-            id: nextId('clarify-photo'),
-            role: 'assistant',
-            content: 'Would you like to upload a photo? Please reply Yes or No, or use the buttons below.',
-            draftPromptKind: 'photo_choice',
-          },
-        ])
-        return
+        if (decision === 'question_or_edit') {
+          // Exit the local photo trap so the backend LangGraph agent answers the question or edit!
+          setDraftFlow((prev) => ({ ...prev, step: 'idle' }))
+        } else {
+          setMessages((prev) => [
+            ...prev,
+            {
+              id: nextId('clarify-photo'),
+              role: 'assistant',
+              content:
+                'Would you like to attach a supporting photo before reviewing the form? Reply Yes to upload, No to continue without one, or ask a question.',
+              draftPromptKind: 'photo_choice',
+            },
+          ])
+          return
+        }
       }
       if (draftFlow.step === 'uploading_photo') {
-        if (/\b(done|fill|submit|ready|finish|skip|proceed)\b/i.test(trimmed)) {
+        if (isEvidenceUploadDoneIntent(trimmed)) {
           await finalizeAndFillRaiseGrievance(draftFlow)
           return
         }
@@ -1651,12 +1665,8 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
       const failedAttachmentNotices = (resp.attachments ?? [])
         .filter((att) => att.analysis_status === 'failed' || att.analysis_status === 'rejected')
         .map((att) => `${att.filename}: ${att.error_reason || 'could not be processed'}`)
-      const detectedTour =
-        resp.guide_instruction?.tour_id ??
-        tourHint ??
-        (resp.intent === 'support.app_navigation' || resp.intent === 'support.submission_guidance'
-          ? pageMeta.quickActions.find((q) => q.tourId)?.tourId
-          : undefined)
+      // B05: Never fall back to the first registered quickAction tour when backend gave no tourId.
+      const detectedTour = resp.guide_instruction?.tour_id ?? tourHint ?? undefined
 
       const isActiveQa = Boolean(
         resp.draft_state?.active && resp.draft_state.stage === 'gathering_info',
@@ -1802,21 +1812,24 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
           ...prev,
           { id: nextId('vu'), role: 'citizen', content: voiceRes.transcript },
         ])
-        // Handle voice confirmation during local photo prompt without re-triggering spotlight tours
+        // Handle voice confirmation during local photo prompt using unified negation-aware parser (B01)
         if (draftFlow.step === 'asking_photo_choice') {
-          const spoken = voiceRes.transcript.toLowerCase()
-          if (/\b(yes|yeah|yep|sure|ok|okay|haan|ha|ho|upload|photo|image)\b/i.test(spoken)) {
+          const decision = classifyEvidenceChoice(voiceRes.transcript)
+          if (decision === 'accept') {
             await handlePhotoChoice(true)
             return
           }
-          if (/\b(no|nope|nahi|nako|skip|without|fill|proceed)\b/i.test(spoken)) {
+          if (decision === 'decline') {
             await finalizeAndFillRaiseGrievance(draftFlow)
             return
+          }
+          if (decision === 'question_or_edit') {
+            setDraftFlow((prev) => ({ ...prev, step: 'idle' }))
           }
         }
         if (
           draftFlow.step === 'uploading_photo' &&
-          /\b(done|fill|submit|ready|finish|skip|proceed)\b/i.test(voiceRes.transcript)
+          isEvidenceUploadDoneIntent(voiceRes.transcript)
         ) {
           await finalizeAndFillRaiseGrievance(draftFlow)
           return
