@@ -11,7 +11,7 @@ from dataclasses import dataclass, field
 from typing import Any, Literal, Protocol
 
 import httpx
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
 from app.features.ai_support.config import AiSupportSettings
 from app.features.ai_support.errors import SupportErrorCode, SupportRuntimeError
@@ -70,6 +70,38 @@ class SupportLLMResponse(BaseModel):
         "inconsistent",
     ] = "not_applicable"
     coherence_issues: list[str] = Field(default_factory=list, max_length=6)
+
+    @field_validator("known_facts", mode="before")
+    @classmethod
+    def _coerce_known_facts_to_strings(cls, value: Any) -> dict[str, str]:
+        """Coerce JSON scalar values (bool/int/float) in known_facts cleanly to strings.
+
+        LLMs occasionally emit booleans like ``location_confirmed: true`` or numeric counts
+        like ``days_since_start: 10`` inside ``known_facts``. Drop ``null`` entries and
+        normalize scalars instead of failing the entire turn's schema validation.
+        """
+        if value is None or not isinstance(value, dict):
+            return {}
+        cleaned: dict[str, str] = {}
+        for raw_key, raw_val in value.items():
+            key = str(raw_key).strip()
+            if not key or raw_val is None:
+                continue
+            if isinstance(raw_val, bool):
+                cleaned[key] = "true" if raw_val else "false"
+            elif isinstance(raw_val, (int, float)):
+                cleaned[key] = str(raw_val)
+            elif isinstance(raw_val, str):
+                cleaned[key] = raw_val
+            elif isinstance(raw_val, (list, tuple)):
+                parts = [
+                    "true" if item is True else ("false" if item is False else str(item).strip())
+                    for item in raw_val
+                    if item is not None and isinstance(item, (str, bool, int, float))
+                ]
+                if parts:
+                    cleaned[key] = ", ".join(p for p in parts if p)
+        return cleaned
 
 
 @dataclass(frozen=True)
