@@ -495,6 +495,8 @@ class SupportTurnLangGraphRunner:
                 f"ACTIVE TASK STATE: active_task={conv_state.active_task}, "
                 f"draft_stage={ds.stage}, qa_rounds={ds.qa_rounds}, "
                 f"taluka={ds.taluka_name or 'unset'}, locality={ds.locality or 'unset'}, "
+                f"location_source={ds.location_source}, "
+                f"location_confirmed={ds.location_confirmed}, "
                 f"incident_date={ds.incident_date or 'unset'}, "
                 f"incident_duration={ds.incident_duration or 'unset'}, "
                 f"reference_number={ds.reference_number or 'none'}, "
@@ -514,11 +516,20 @@ class SupportTurnLangGraphRunner:
                 if redact_cloud
                 else (cc.gps_address or "")
             )
+            suggestion_confirmed = bool(cc.location_suggestion_confirmed)
+            suggestion_source = cc.location_suggestion_source
+            if suggestion_source == "none" and (cc.saved_taluka_name or safe_loc):
+                suggestion_source = "prior_draft_suggestion"
             prompt_sections.append(
-                f"CLIENT CONTEXT: saved_taluka={cc.saved_taluka_name or 'none'}, "
-                f"saved_locality={safe_loc or 'none'}, "
+                "CLIENT CONTEXT: "
+                f"unconfirmed_location_suggestion=(taluka={cc.saved_taluka_name or 'none'}, "
+                f"locality={safe_loc or 'none'}, source={suggestion_source}, "
+                f"confirmed_for_current_incident={suggestion_confirmed}), "
                 f"gps_available={cc.gps_available}, gps_address={safe_gps_addr or 'none'}, "
-                f"has_staged_evidence={cc.has_staged_evidence}."
+                f"has_staged_evidence={cc.has_staged_evidence}. "
+                "Never treat an unconfirmed suggestion as the incident location without asking "
+                "the citizen to confirm it, provide the exact village/ward/landmark, or share "
+                "live GPS."
             )
 
         catalog_ctx = format_catalog_prompt_context(catalog_snapshot)
@@ -1012,6 +1023,83 @@ class SupportTurnLangGraphRunner:
                             break
             grievance_draft = _synthesize_grievance_draft(issue_source)
 
+        cc_ctx = payload.client_context
+        user_corpus = " ".join(
+            [
+                *[
+                    str(m.get("content") or "")
+                    for m in state.get("outbound_context", [])
+                    if m.get("role") == "user" and m.get("content")
+                ],
+                payload.content or "",
+            ]
+        ).lower()
+        suggested_loc_clean = (cc_ctx.saved_locality or "").strip().lower() if cc_ctx else ""
+        suggested_tal_clean = (cc_ctx.saved_taluka_name or "").strip().lower() if cc_ctx else ""
+        has_live_gps = bool(
+            cc_ctx is not None
+            and cc_ctx.gps_available is True
+            and (cc_ctx.gps_address or "").strip()
+        )
+        has_user_confirmed_suggestion = bool(
+            cc_ctx is not None
+            and cc_ctx.location_suggestion_confirmed is True
+            and (suggested_loc_clean or suggested_tal_clean)
+        )
+        prev_confirmed = bool(
+            prev_draft_state.location_confirmed
+            and prev_draft_state.location_source
+            in {"current_turn_text", "live_gps_confirmed", "user_confirmed_suggestion"}
+            and (prev_draft_state.locality.strip() or prev_draft_state.taluka_name.strip())
+        )
+
+        draft_loc_raw = (grievance_draft.locality or "").strip() if grievance_draft else ""
+        draft_tal_raw = (grievance_draft.taluka_name or "").strip() if grievance_draft else ""
+        draft_echoes_unconfirmed_suggestion = bool(
+            not has_live_gps
+            and not has_user_confirmed_suggestion
+            and not prev_confirmed
+            and (
+                (
+                    suggested_loc_clean
+                    and draft_loc_raw.lower() == suggested_loc_clean
+                    and suggested_loc_clean not in user_corpus
+                )
+                or (
+                    suggested_tal_clean
+                    and draft_tal_raw.lower() == suggested_tal_clean
+                    and suggested_tal_clean not in user_corpus
+                    and not draft_loc_raw
+                )
+            )
+        )
+        draft_has_user_stated_location = bool(
+            grievance_draft is not None
+            and (draft_loc_raw or draft_tal_raw)
+            and not draft_echoes_unconfirmed_suggestion
+            and (
+                (grievance_draft.location_confirmed and grievance_draft.location_source != "unset")
+                or (draft_loc_raw and draft_loc_raw.lower() in user_corpus)
+                or (draft_tal_raw and draft_tal_raw.lower() in user_corpus)
+            )
+        )
+
+        resolved_location_source = (
+            "live_gps_confirmed"
+            if has_live_gps
+            else (
+                "user_confirmed_suggestion"
+                if has_user_confirmed_suggestion
+                else (
+                    prev_draft_state.location_source
+                    if prev_confirmed
+                    else ("current_turn_text" if draft_has_user_stated_location else "unset")
+                )
+            )
+        )
+        resolved_location_confirmed = resolved_location_source != "unset"
+        blocked_for_unconfirmed_location = False
+
         if grievance_draft is not None:
             prior_updates: dict[str, Any] = {}
             if not grievance_draft.incident_date and prev_draft_state.incident_date:
@@ -1022,6 +1110,15 @@ class SupportTurnLangGraphRunner:
                 prior_updates["reference_number"] = prev_draft_state.reference_number
             if not grievance_draft.desired_outcome and prev_draft_state.desired_outcome:
                 prior_updates["desired_outcome"] = prev_draft_state.desired_outcome
+            if draft_echoes_unconfirmed_suggestion:
+                prior_updates["jurisdiction_id"] = ""
+                prior_updates["taluka_name"] = ""
+                prior_updates["locality"] = ""
+                prior_updates["location_source"] = "unset"
+                prior_updates["location_confirmed"] = False
+            else:
+                prior_updates["location_source"] = resolved_location_source
+                prior_updates["location_confirmed"] = resolved_location_confirmed
             if prior_updates:
                 grievance_draft = grievance_draft.model_copy(update=prior_updates)
 
@@ -1042,9 +1139,50 @@ class SupportTurnLangGraphRunner:
             if enriched is not None:
                 grievance_draft = enriched
             grievance_draft = ground_grievance_draft(grievance_draft, catalog_snapshot)
-            if client_action in {"prompt_evidence_upload", "prefill_grievance_form"}:
+
+            # Declarative backend completeness gate: never allow ready_to_prefill without a
+            # location confirmed for THIS incident (never silently reuse unconfirmed suggestions).
+            if not resolved_location_confirmed and (
+                grievance_draft.ready_to_prefill
+                or llm_response.draft_stage == "ready_to_prefill"
+                or client_action in {"prompt_evidence_upload", "prefill_grievance_form"}
+            ):
+                blocked_for_unconfirmed_location = True
+                grievance_draft = None
+                client_action = "none"
+                if (
+                    "exact location" not in final_reply.lower()
+                    and "taluka" not in final_reply.lower()
+                ):
+                    if suggested_loc_clean or suggested_tal_clean:
+                        suggestion_label = ", ".join(
+                            p
+                            for p in (
+                                (cc_ctx.saved_locality or "").strip() if cc_ctx else "",
+                                (cc_ctx.saved_taluka_name or "").strip() if cc_ctx else "",
+                            )
+                            if p
+                        )
+                        final_reply = (
+                            f"{final_reply.rstrip()} Before I pre-fill the form, please confirm "
+                            f"the exact location (village/ward, landmark, and Taluka) for this "
+                            f"issue — should I use your saved suggestion ({suggestion_label}), a "
+                            "different location, or check your live GPS location?"
+                        )
+                    else:
+                        final_reply = (
+                            f"{final_reply.rstrip()} Before I pre-fill the form, could you share "
+                            "the exact location (village/ward, landmark, and Taluka) where this "
+                            "issue is happening — or let me know if you want to share your live "
+                            "GPS location?"
+                        )
+            elif client_action in {"prompt_evidence_upload", "prefill_grievance_form"}:
                 grievance_draft = grievance_draft.model_copy(update={"ready_to_prefill": True})
-            if not grievance_draft.locality and location_perm_denied:
+            if (
+                grievance_draft is not None
+                and not grievance_draft.locality
+                and location_perm_denied
+            ):
                 if "fill it manually" not in final_reply.lower():
                     final_reply = (
                         f"{final_reply.rstrip()} You denied browser location access, so I kept the "
@@ -1053,22 +1191,43 @@ class SupportTurnLangGraphRunner:
 
         if has_draft_signal:
             # Clear active spotlight highlight during Q&A drafting unless navigation was requested
-            if llm_response.draft_stage == "gathering_info" or not consulted_nav:
+            if (
+                blocked_for_unconfirmed_location
+                or llm_response.draft_stage == "gathering_info"
+                or not consulted_nav
+            ):
                 dynamic_guide_action = None
             if next_guidance_state.status in {"GUIDING", "WAITING_FOR_USER", "PAUSED"}:
                 next_guidance_state = next_guidance_state.model_copy(
                     update={"status": "IDLE", "highlighted_target": None}
                 )
             next_stage: Literal["idle", "gathering_info", "ready_to_prefill"] = (
-                "ready_to_prefill"
-                if (grievance_draft is not None and grievance_draft.ready_to_prefill)
-                or llm_response.draft_stage == "ready_to_prefill"
-                else "gathering_info"
+                "gathering_info"
+                if blocked_for_unconfirmed_location
+                else (
+                    "ready_to_prefill"
+                    if (grievance_draft is not None and grievance_draft.ready_to_prefill)
+                    or (
+                        llm_response.draft_stage == "ready_to_prefill"
+                        and resolved_location_confirmed
+                    )
+                    else "gathering_info"
+                )
             )
             still_collecting = (
                 next_stage == "gathering_info" or client_action == "prompt_evidence_upload"
             )
             cc = payload.client_context
+            safe_confirmed_gps_addr = (
+                (cc.gps_address or "").strip()
+                if cc is not None and cc.gps_available is True
+                else ""
+            )
+            next_missing = list(llm_response.missing_fields[:12])
+            if blocked_for_unconfirmed_location:
+                for field_name in ("taluka", "locality", "location_confirmation"):
+                    if field_name not in next_missing:
+                        next_missing.append(field_name)
             next_draft_state = GrievanceDraftProgressState(
                 active=still_collecting,
                 stage=next_stage,
@@ -1091,20 +1250,19 @@ class SupportTurnLangGraphRunner:
                 ),
                 jurisdiction_id=(
                     (grievance_draft.jurisdiction_id if grievance_draft else "")
-                    or prev_draft_state.jurisdiction_id
-                    or (cc.saved_jurisdiction_id if cc and cc.saved_jurisdiction_id else "")
+                    or (prev_draft_state.jurisdiction_id if prev_confirmed else "")
                 ),
                 taluka_name=(
                     (grievance_draft.taluka_name if grievance_draft else "")
-                    or prev_draft_state.taluka_name
-                    or (cc.saved_taluka_name if cc and cc.saved_taluka_name else "")
+                    or (prev_draft_state.taluka_name if prev_confirmed else "")
                 ),
                 locality=(
                     (grievance_draft.locality if grievance_draft else "")
-                    or prev_draft_state.locality
-                    or (cc.gps_address if cc and cc.gps_address else "")
-                    or (cc.saved_locality if cc and cc.saved_locality else "")
+                    or (prev_draft_state.locality if prev_confirmed else "")
+                    or safe_confirmed_gps_addr
                 ),
+                location_source=resolved_location_source,  # type: ignore[arg-type]
+                location_confirmed=resolved_location_confirmed,
                 incident_date=sanitize_incident_date_value(
                     (grievance_draft.incident_date if grievance_draft else None)
                     or prev_draft_state.incident_date
@@ -1121,7 +1279,7 @@ class SupportTurnLangGraphRunner:
                     (grievance_draft.desired_outcome if grievance_draft else "")
                     or prev_draft_state.desired_outcome
                 ),
-                missing_fields=list(llm_response.missing_fields[:12]),
+                missing_fields=next_missing[:12],
                 known_facts=merged_facts,
             )
             next_active_task: Literal["none", "grievance_drafting", "ui_guidance"] = (

@@ -454,6 +454,81 @@ export async function generateStructuredDraftText(params: {
   }
 }
 
+const CATALOG_MATCH_STOPWORDS = new Set([
+  'the',
+  'and',
+  'for',
+  'our',
+  'from',
+  'this',
+  'that',
+  'with',
+  'have',
+  'has',
+  'had',
+  'never',
+  'been',
+  'are',
+  'was',
+  'were',
+  'will',
+  'would',
+  'into',
+  'not',
+  'there',
+  'their',
+  'your',
+  'you',
+  'about',
+  'causing',
+  'please',
+  'request',
+  'requesting',
+  'kindly',
+  'issue',
+  'issues',
+  'problem',
+  'problems',
+  'service',
+  'services',
+  'facility',
+  'facilities',
+  'department',
+  'public',
+  'civic',
+  'concern',
+  'concerns',
+  'grievance',
+  'complaint',
+  'proper',
+  'severe',
+  'daily',
+  'ongoing',
+  'near',
+  'area',
+  'ensure',
+  'lack',
+  'introduce',
+  'scheduled',
+  'route',
+  'help',
+  'need',
+  'needs',
+])
+
+function tokenizeUnicodeWords(text: string): string[] {
+  return text
+    .toLowerCase()
+    .split(/[^\p{L}\p{N}]+/u)
+    .map((tok) => tok.trim())
+    .filter((tok) => tok.length >= 2)
+}
+
+function hasWholePhrase(phraseTokens: string[], paddedQuery: string): boolean {
+  if (phraseTokens.length === 0) return false
+  return paddedQuery.includes(` ${phraseTokens.join(' ')} `)
+}
+
 export function matchCategoryFromCatalog(
   issueText: string,
   categories: CategoryMasterItem[],
@@ -466,44 +541,54 @@ export function matchCategoryFromCatalog(
     .join(' ')
     .toLowerCase()
 
+  const rawQueryTokens = tokenizeUnicodeWords(combined)
+  const paddedQuery = ` ${rawQueryTokens.join(' ')} `
+  const queryTokenSet = new Set(
+    rawQueryTokens.filter((tok) => tok.length >= 3 && !CATALOG_MATCH_STOPWORDS.has(tok)),
+  )
+
   const activeCategoryHints = new Set<string>()
   const activeSubcategoryHints = new Set<string>()
   const preferredIds = new Set<string>()
 
   for (const group of CATEGORY_KEYWORD_GROUPS) {
-    if (group.keywords.some((kw) => combined.includes(kw))) {
+    if (group.keywords.some((kw) => hasWholePhrase(tokenizeUnicodeWords(kw), paddedQuery))) {
       for (const h of group.categoryHints) activeCategoryHints.add(h)
       for (const s of group.subcategoryHints ?? []) activeSubcategoryHints.add(s)
       if (group.preferredId) preferredIds.add(group.preferredId)
     }
   }
 
-  const tokens = combined
-    .split(/[^\p{L}\p{N}]+/u)
-    .map((tok) => tok.trim())
-    .filter((tok) => tok.length >= 3)
-
   let bestItem: CategoryMasterItem | null = null
-  let bestScore = -1
+  let bestScore = 0
 
   for (const cat of categories) {
-    const catLower = cat.category_name.toLowerCase()
-    const subLower = cat.subcategory.toLowerCase()
-    const deptLower = cat.responsible_department_name.toLowerCase()
-    const haystack = `${catLower} ${subLower} ${deptLower} ${cat.responsible_department_code.toLowerCase()}`
+    const catList = tokenizeUnicodeWords(cat.category_name)
+    const subList = tokenizeUnicodeWords(cat.subcategory)
+    const deptList = tokenizeUnicodeWords(cat.responsible_department_name)
+    const codeLower = cat.responsible_department_code.toLowerCase()
+
+    const catTokenSet = new Set(catList.filter((t) => t.length >= 3 && !CATALOG_MATCH_STOPWORDS.has(t)))
+    const subTokenSet = new Set(subList.filter((t) => t.length >= 3 && !CATALOG_MATCH_STOPWORDS.has(t)))
+    const deptTokenSet = new Set(deptList.filter((t) => t.length >= 3 && !CATALOG_MATCH_STOPWORDS.has(t)))
+    const paddedHaystack = ` ${[...catList, ...subList, ...deptList, codeLower].join(' ')} `
+    const paddedSub = ` ${subList.join(' ')} `
     let score = 0
 
     if (preferredIds.has(cat.category_id)) score += 12
     for (const s of activeSubcategoryHints) {
-      if (subLower.includes(s)) score += 10
+      if (hasWholePhrase(tokenizeUnicodeWords(s), paddedSub)) score += 10
     }
     for (const h of activeCategoryHints) {
-      if (haystack.includes(h)) score += 6
+      if (hasWholePhrase(tokenizeUnicodeWords(h), paddedHaystack)) score += 6
     }
-    for (const tok of tokens) {
-      if (subLower.includes(tok)) score += 5
-      else if (catLower.includes(tok)) score += 4
-      else if (deptLower.includes(tok)) score += 3
+    if (hasWholePhrase(subList, paddedQuery)) score += 12
+    if (hasWholePhrase(catList, paddedQuery)) score += 8
+    if (hasWholePhrase(deptList, paddedQuery)) score += 6
+    for (const tok of queryTokenSet) {
+      if (subTokenSet.has(tok)) score += 5
+      else if (catTokenSet.has(tok)) score += 4
+      else if (deptTokenSet.has(tok)) score += 3
     }
 
     if (score > bestScore) {
@@ -512,15 +597,7 @@ export function matchCategoryFromCatalog(
     }
   }
 
-  if (bestScore > 0 && bestItem) {
-    return bestItem
-  }
-
-  return (
-    categories.find((c) => /general|other|civic/i.test(c.category_name)) ??
-    categories[0] ??
-    null
-  )
+  return bestScore > 0 && bestItem ? bestItem : null
 }
 
 export function matchJurisdictionFromText(

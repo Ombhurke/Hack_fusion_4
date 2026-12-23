@@ -1050,17 +1050,22 @@ async def _handle_lookup_grievance_catalog(
 ) -> dict[str, Any]:
     assert isinstance(args, LookupGrievanceCatalogInput)
     snapshot = load_catalog_snapshot(citizen=ctx.citizen)
-    query_terms = [t for t in args.query.lower().split() if len(t) >= 2]
     cats = list(snapshot.categories)
-    if query_terms:
+    if args.query.strip():
+        from app.features.ai_support.catalog_grounding import score_catalog_text_match
+
         scored: list[tuple[int, Any]] = []
         for entry in cats:
-            text = f"{entry.category_name} {entry.subcategory} {entry.department_name}".lower()
-            score = sum(1 for tok in query_terms if tok in text)
+            score = score_catalog_text_match(
+                args.query,
+                category_name=entry.category_name,
+                subcategory=entry.subcategory,
+                department_name=entry.department_name,
+            )
             if score > 0:
                 scored.append((score, entry))
         scored.sort(key=lambda item: item[0], reverse=True)
-        matched_cats = [e for _, e in scored[:20]] if scored else cats[:25]
+        matched_cats = [e for _, e in scored[:20]]
     else:
         matched_cats = cats[:35]
 

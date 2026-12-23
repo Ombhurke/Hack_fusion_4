@@ -276,6 +276,135 @@ def sanitize_reference_number_value(value: str | None) -> str:
     return cleaned
 
 
+_CATALOG_MATCH_STOPWORDS = frozenset(
+    {
+        "the",
+        "and",
+        "for",
+        "our",
+        "from",
+        "this",
+        "that",
+        "with",
+        "have",
+        "has",
+        "had",
+        "never",
+        "been",
+        "are",
+        "was",
+        "were",
+        "will",
+        "would",
+        "into",
+        "not",
+        "there",
+        "their",
+        "your",
+        "you",
+        "about",
+        "causing",
+        "please",
+        "request",
+        "requesting",
+        "kindly",
+        "issue",
+        "issues",
+        "problem",
+        "problems",
+        "service",
+        "services",
+        "facility",
+        "facilities",
+        "department",
+        "public",
+        "civic",
+        "concern",
+        "concerns",
+        "grievance",
+        "complaint",
+        "proper",
+        "severe",
+        "daily",
+        "ongoing",
+        "near",
+        "area",
+        "ensure",
+        "lack",
+        "introduce",
+        "scheduled",
+        "route",
+        "help",
+        "need",
+        "needs",
+    }
+)
+
+
+def tokenize_catalog_text(text: str) -> list[str]:
+    """Extract lowercase Unicode word tokens (English, Hindi, Marathi) without punctuation."""
+    return [tok for tok in re.findall(r"[^\W_]+", (text or "").lower()) if len(tok) >= 2]
+
+
+def _whole_phrase_in(phrase_tokens: list[str], query_padded: str) -> bool:
+    if not phrase_tokens:
+        return False
+    return f" {' '.join(phrase_tokens)} " in query_padded
+
+
+def matches_keyword_boundary(text: str, keyword: str) -> bool:
+    """Match keyword as a whole word/phrase (never substring like 'city' in 'electricity')."""
+    kw_tokens = tokenize_catalog_text(keyword)
+    if not kw_tokens:
+        return False
+    text_padded = f" {' '.join(tokenize_catalog_text(text))} "
+    return _whole_phrase_in(kw_tokens, text_padded)
+
+
+def score_catalog_text_match(
+    query: str,
+    *,
+    category_name: str,
+    subcategory: str,
+    department_name: str,
+) -> int:
+    """Dynamically score query relevance against a catalog row using whole-word token sets."""
+    raw_query_tokens = tokenize_catalog_text(query)
+    if not raw_query_tokens:
+        return 0
+    query_tokens = {
+        tok for tok in raw_query_tokens if len(tok) >= 3 and tok not in _CATALOG_MATCH_STOPWORDS
+    }
+    if not query_tokens:
+        return 0
+    query_padded = f" {' '.join(raw_query_tokens)} "
+
+    sub_list = tokenize_catalog_text(subcategory)
+    cat_list = tokenize_catalog_text(category_name)
+    dept_list = tokenize_catalog_text(department_name)
+
+    sub_tokens = {t for t in sub_list if len(t) >= 3 and t not in _CATALOG_MATCH_STOPWORDS}
+    cat_tokens = {t for t in cat_list if len(t) >= 3 and t not in _CATALOG_MATCH_STOPWORDS}
+    dept_tokens = {t for t in dept_list if len(t) >= 3 and t not in _CATALOG_MATCH_STOPWORDS}
+
+    score = 0
+    if _whole_phrase_in(sub_list, query_padded):
+        score += 12
+    if _whole_phrase_in(cat_list, query_padded):
+        score += 8
+    if _whole_phrase_in(dept_list, query_padded):
+        score += 6
+
+    for tok in query_tokens:
+        if tok in sub_tokens:
+            score += 5
+        elif tok in cat_tokens:
+            score += 4
+        elif tok in dept_tokens:
+            score += 3
+    return score
+
+
 def ground_grievance_draft(
     draft: PrefilledGrievanceDraft,
     snapshot: CatalogSnapshot,
@@ -299,24 +428,15 @@ def ground_grievance_draft(
                     draft.department_name,
                 )
                 if p
-            ).lower()
+            )
             best_score = 0
             for c in snapshot.categories:
-                score = 0
-                if c.subcategory and c.subcategory.lower() in hints:
-                    score += 10
-                if c.category_name.lower() in hints:
-                    score += 6
-                if c.department_name.lower() in hints:
-                    score += 4
-                for tok in hints.split():
-                    if len(tok) >= 3:
-                        if tok in c.subcategory.lower():
-                            score += 3
-                        elif tok in c.category_name.lower():
-                            score += 2
-                        elif tok in c.department_name.lower():
-                            score += 1
+                score = score_catalog_text_match(
+                    hints,
+                    category_name=c.category_name,
+                    subcategory=c.subcategory,
+                    department_name=c.department_name,
+                )
                 if score > best_score:
                     best_score = score
                     cat_match = c

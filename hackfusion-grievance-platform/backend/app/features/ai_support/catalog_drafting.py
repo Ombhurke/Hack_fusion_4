@@ -282,7 +282,7 @@ def load_category_master_rows() -> tuple[dict[str, str], ...]:
         return tuple(_FALLBACK_CATALOG)
     rows: list[dict[str, str]] = []
     try:
-        with csv_path.open("r", encoding="utf-8", newline="") as handle:
+        with csv_path.open("r", encoding="utf-8-sig", newline="") as handle:
             reader = csv.DictReader(handle)
             for row in reader:
                 cid = (row.get("category_id") or "").strip()
@@ -306,32 +306,35 @@ def load_category_master_rows() -> tuple[dict[str, str], ...]:
 
 
 def lookup_grievance_categories(query: str, limit: int = 5) -> list[dict[str, str]]:
-    """Search Category Master rows matching a user query or department keyword."""
+    """Search Category Master rows dynamically using whole-word Unicode token matching."""
+    from app.features.ai_support.catalog_grounding import (
+        matches_keyword_boundary,
+        score_catalog_text_match,
+    )
+
     rows = load_category_master_rows()
-    q = query.strip().lower()
+    q = query.strip()
     if not q:
         return list(rows[:limit])
-    matched_rule_ids: list[str] = []
+    matched_rule_ids: set[str] = set()
     for keywords, cid in _KEYWORD_RULES:
-        if any(kw in q for kw in keywords):
-            matched_rule_ids.append(cid)
+        if any(matches_keyword_boundary(q, kw) for kw in keywords):
+            matched_rule_ids.add(cid)
 
     scored: list[tuple[int, dict[str, str]]] = []
-    tokens = [tok for tok in re.split(r"\W+", q) if len(tok) >= 3]
     for row in rows:
-        score = 12 if row["category_id"] in matched_rule_ids else 0
-        haystack = f"{row['category_name']} {row['subcategory']} {row['department_name']}".lower()
-        for tok in tokens:
-            if tok in row["subcategory"].lower():
-                score += 5
-            elif tok in row["category_name"].lower():
-                score += 4
-            elif tok in haystack:
-                score += 2
+        score = score_catalog_text_match(
+            q,
+            category_name=row["category_name"],
+            subcategory=row["subcategory"],
+            department_name=row["department_name"],
+        )
+        if row["category_id"] in matched_rule_ids:
+            score += 12
         if score > 0:
             scored.append((score, row))
     scored.sort(key=lambda item: item[0], reverse=True)
-    return [r for _, r in scored[:limit]] if scored else list(rows[:limit])
+    return [r for _, r in scored[:limit]] if scored else []
 
 
 def match_category_for_issue(
@@ -397,39 +400,32 @@ def is_civic_problem_text(raw_text: str) -> bool:
 
 def _build_formal_title(cleaned_issue: str) -> str:
     lower = cleaned_issue.lower()
-    if (
-        re.search(r"(electric|power|msedcl).*pole|pole.*(fall|broken|damage)|fallen.*pole", lower)
-        or any(kw in cleaned_issue for kw in ("खांब", "खंभा"))
-    ):
+    if re.search(
+        r"(electric|power|msedcl).*pole|pole.*(fall|broken|damage)|fallen.*pole", lower
+    ) or any(kw in cleaned_issue for kw in ("खांब", "खंभा")):
         return "Dangerous fallen electric pole hazard blocking the street"
-    if (
-        re.search(r"(exposed|live|hanging|broken).*(wire|cable)|shock|spark", lower)
-        or any(kw in cleaned_issue for kw in ("जिवंत तार", "वीज तार", "करंट", "शॉर्ट सर्किट"))
+    if re.search(r"(exposed|live|hanging|broken).*(wire|cable)|shock|spark", lower) or any(
+        kw in cleaned_issue for kw in ("जिवंत तार", "वीज तार", "करंट", "शॉर्ट सर्किट")
     ):
         return "Exposed electrical wire and public safety hazard"
-    if (
-        re.search(r"streetlight|street\s*light|lamp.*not working", lower)
-        or any(kw in cleaned_issue for kw in ("दिवा", "बत्ती", "लाइट"))
+    if re.search(r"streetlight|street\s*light|lamp.*not working", lower) or any(
+        kw in cleaned_issue for kw in ("दिवा", "बत्ती", "लाइट")
     ):
         return "Non-functional street lights causing dark roadway hazard"
-    if (
-        re.search(r"pipe.*leak|leak.*pipe|burst.*pipe|water.*leak", lower)
-        or any(kw in cleaned_issue for kw in ("पाइपलाइन", "पाईप", "गळती", "नल", "पाणीपुरवठा"))
+    if re.search(r"pipe.*leak|leak.*pipe|burst.*pipe|water.*leak", lower) or any(
+        kw in cleaned_issue for kw in ("पाइपलाइन", "पाईप", "गळती", "नल", "पाणीपुरवठा")
     ):
         return "Water pipeline leakage and supply wastage complaint"
-    if (
-        re.search(r"drain|sewage|gutter|overflow|waterlog", lower)
-        or any(kw in cleaned_issue for kw in ("नाली", "गटार", "सांडपाणी", "ड्रेनेज", "तुंबलेली"))
+    if re.search(r"drain|sewage|gutter|overflow|waterlog", lower) or any(
+        kw in cleaned_issue for kw in ("नाली", "गटार", "सांडपाणी", "ड्रेनेज", "तुंबलेली")
     ):
         return "Blocked drainage and sewage overflow in residential area"
-    if (
-        re.search(r"pothole|damaged road|broken road|crater", lower)
-        or any(kw in cleaned_issue for kw in ("खड्डा", "खड्डे", "गड्ढा", "रस्ता", "सड़क"))
+    if re.search(r"pothole|damaged road|broken road|crater", lower) or any(
+        kw in cleaned_issue for kw in ("खड्डा", "खड्डे", "गड्ढा", "रस्ता", "सड़क")
     ):
         return "Damaged road surface and severe pothole hazard"
-    if (
-        re.search(r"garbage|waste|litter|trash|dump", lower)
-        or any(kw in cleaned_issue for kw in ("कचरा", "कचराकुंडी"))
+    if re.search(r"garbage|waste|litter|trash|dump", lower) or any(
+        kw in cleaned_issue for kw in ("कचरा", "कचराकुंडी")
     ):
         return "Uncollected garbage and solid waste accumulation complaint"
     first_clause = re.split(r"[.!?\n]", cleaned_issue)[0].strip() or cleaned_issue
@@ -440,10 +436,9 @@ def _build_formal_title(cleaned_issue: str) -> str:
 def _build_formal_description(cleaned_issue: str, locality: str = "") -> str:
     lower = cleaned_issue.lower()
     loc_phrase = f" near {locality.strip()}" if locality.strip() else ""
-    if (
-        re.search(r"(electric|power|msedcl).*pole|pole.*(fall|broken|damage)|fallen.*pole", lower)
-        or any(kw in cleaned_issue for kw in ("खांब", "खंभा"))
-    ):
+    if re.search(
+        r"(electric|power|msedcl).*pole|pole.*(fall|broken|damage)|fallen.*pole", lower
+    ) or any(kw in cleaned_issue for kw in ("खांब", "खंभा")):
         return (
             f"An electric pole has fallen down in our street{loc_phrase} ({cleaned_issue}), "
             "creating a severe public safety hazard for residents, pedestrians, and vehicles "
@@ -451,9 +446,8 @@ def _build_formal_description(cleaned_issue: str, locality: str = "") -> str:
             "isolation if needed, and safe removal/restoration by the Electricity Distribution "
             "Department are urgently requested."
         )
-    if (
-        re.search(r"(exposed|live|hanging|broken).*(wire|cable)|shock|spark", lower)
-        or any(kw in cleaned_issue for kw in ("जिवंत तार", "वीज तार", "करंट", "शॉर्ट सर्किट"))
+    if re.search(r"(exposed|live|hanging|broken).*(wire|cable)|shock|spark", lower) or any(
+        kw in cleaned_issue for kw in ("जिवंत तार", "वीज तार", "करंट", "शॉर्ट सर्किट")
     ):
         return (
             f"Exposed or hanging electrical wiring has been reported{loc_phrase} "
@@ -461,27 +455,24 @@ def _build_formal_description(cleaned_issue: str, locality: str = "") -> str:
             "hazard. Urgent repair and electrical safety intervention by the Electricity "
             "Distribution Department are requested."
         )
-    if (
-        re.search(r"pipe.*leak|leak|burst.*pipe", lower)
-        or any(kw in cleaned_issue for kw in ("पाइपलाइन", "पाईप", "गळती", "नल", "पाणीपुरवठा"))
+    if re.search(r"pipe.*leak|leak|burst.*pipe", lower) or any(
+        kw in cleaned_issue for kw in ("पाइपलाइन", "पाईप", "गळती", "नल", "पाणीपुरवठा")
     ):
         return (
             f"A drinking water pipeline leakage has been observed{loc_phrase} ({cleaned_issue}), "
             "causing continuous water wastage, low supply pressure, and road waterlogging. "
             "Immediate pipeline repair by the Water Supply Department is requested."
         )
-    if (
-        re.search(r"drain|sewage|gutter|overflow|waterlog", lower)
-        or any(kw in cleaned_issue for kw in ("नाली", "गटार", "सांडपाणी", "ड्रेनेज", "तुंबलेली"))
+    if re.search(r"drain|sewage|gutter|overflow|waterlog", lower) or any(
+        kw in cleaned_issue for kw in ("नाली", "गटार", "सांडपाणी", "ड्रेनेज", "तुंबलेली")
     ):
         return (
             f"Blocked drainage and sewage overflow have been reported{loc_phrase} "
             f"({cleaned_issue}), creating unhygienic conditions and health risks for residents. "
             "Urgent desilting and clearance by the Sanitation Department are requested."
         )
-    if (
-        re.search(r"pothole|damaged road|broken road|crater", lower)
-        or any(kw in cleaned_issue for kw in ("खड्डा", "खड्डे", "गड्ढा", "रस्ता", "सड़क"))
+    if re.search(r"pothole|damaged road|broken road|crater", lower) or any(
+        kw in cleaned_issue for kw in ("खड्डा", "खड्डे", "गड्ढा", "रस्ता", "सड़क")
     ):
         return (
             f"Severe road surface damage and potholes exist{loc_phrase} ({cleaned_issue}), "

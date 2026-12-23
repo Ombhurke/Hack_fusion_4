@@ -737,10 +737,14 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
   const buildClientSupportContext = (): ClientSupportContext => {
     const memory = loadCitizenDraftMemory(activeUserId)
     const activeGps = latestGpsRef.current ?? draftFlow.gpsLocation
+    const savedLoc = sanitizeLocalityText(memory?.locality) || null
+    const hasSuggestion = Boolean(memory?.talukaName || savedLoc)
     return {
       saved_jurisdiction_id: memory?.jurisdictionId ?? null,
       saved_taluka_name: memory?.talukaName ?? null,
-      saved_locality: sanitizeLocalityText(memory?.locality) || null,
+      saved_locality: savedLoc,
+      location_suggestion_source: hasSuggestion ? 'prior_draft_suggestion' : 'none',
+      location_suggestion_confirmed: false,
       gps_available: activeGps ? true : gpsRejectedRef.current ? false : null,
       gps_latitude: activeGps?.latitude ?? null,
       gps_longitude: activeGps?.longitude ?? null,
@@ -789,13 +793,15 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
 
     const session = activeUserId ? null : await getCurrentCitizenSession().catch(() => null)
     const effectiveUserId = activeUserId ?? session?.userId ?? null
-    const activeGps = gpsOverride ?? latestGpsRef.current ?? draftFlow.gpsLocation
     const memory = loadCitizenDraftMemory(effectiveUserId)
+    const activeGps = gpsOverride ?? latestGpsRef.current ?? draftFlow.gpsLocation
+    const draftLocationIsConfirmedSuggestion =
+      draft.location_confirmed === true && draft.location_source === 'user_confirmed_suggestion'
     const resolvedLocality =
       sanitizeLocalityText(draft.locality) ||
       sanitizeLocalityText(activeGps?.displayAddress) ||
       sanitizeLocalityText(draftFlow.locality) ||
-      sanitizeLocalityText(memory?.locality) ||
+      (draftLocationIsConfirmedSuggestion ? sanitizeLocalityText(memory?.locality) : '') ||
       ''
 
     const matchedJurisdiction =
@@ -804,7 +810,7 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
         `${draft.taluka_name ?? ''} ${resolvedLocality} ${activeGps?.displayAddress ?? ''}`,
         jurisdictions,
       ) ??
-      (memory?.jurisdictionId
+      (draftLocationIsConfirmedSuggestion && memory?.jurisdictionId
         ? jurisdictions.find((j) => j.id === memory.jurisdictionId) ?? null
         : null)
 
@@ -820,8 +826,14 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
       categoryId: matchedCategory?.category_id ?? draft.category_id ?? '',
       categoryHint: draft.subcategory || draft.category_hint || matchedCategory?.subcategory,
       departmentHint: draft.department_name || matchedCategory?.responsible_department_name,
-      jurisdictionId: matchedJurisdiction?.id ?? draft.jurisdiction_id ?? memory?.jurisdictionId ?? '',
-      talukaName: matchedJurisdiction?.name ?? draft.taluka_name ?? memory?.talukaName ?? '',
+      jurisdictionId:
+        matchedJurisdiction?.id ??
+        draft.jurisdiction_id ??
+        (draftLocationIsConfirmedSuggestion ? memory?.jurisdictionId ?? '' : ''),
+      talukaName:
+        matchedJurisdiction?.name ??
+        draft.taluka_name ??
+        (draftLocationIsConfirmedSuggestion ? memory?.talukaName ?? '' : ''),
       locality: resolvedLocality,
       ...(draft.incident_date ? { incidentDate: draft.incident_date } : {}),
       ...(draft.incident_duration
@@ -1210,13 +1222,9 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
         fetchAiDraftPromise,
       ])
 
-      const session = activeUserId ? null : await getCurrentCitizenSession().catch(() => null)
-      const effectiveUserId = activeUserId ?? session?.userId ?? null
-      const memory = loadCitizenDraftMemory(effectiveUserId)
       const locality =
         detected.addressText?.trim() ||
         resolvedSeed?.locality?.trim() ||
-        memory?.locality?.trim() ||
         ''
 
       const talukaSearchCorpus = [
@@ -1228,20 +1236,12 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
       ]
         .filter(Boolean)
         .join(' ')
-      let matchedJurisdiction = matchJurisdictionFromText(talukaSearchCorpus, jurisdictions)
-      if (!matchedJurisdiction && memory?.jurisdictionId) {
-        matchedJurisdiction = jurisdictions.find((j) => j.id === memory.jurisdictionId) ?? null
-      }
-      if (!matchedJurisdiction && memory?.talukaName) {
-        matchedJurisdiction = matchJurisdictionFromText(memory.talukaName, jurisdictions)
-      }
+      const matchedJurisdiction = matchJurisdictionFromText(talukaSearchCorpus, jurisdictions)
 
       const resolvedTalukaName =
         matchedJurisdiction?.name ??
-        (resolvedSeed?.taluka_hint?.trim() || memory?.talukaName?.trim() || '')
-      const resolvedJurisdictionId =
-        matchedJurisdiction?.id ??
-        (memory?.jurisdictionId?.trim() || '')
+        (resolvedSeed?.taluka_name?.trim() || resolvedSeed?.taluka_hint?.trim() || '')
+      const resolvedJurisdictionId = matchedJurisdiction?.id ?? ''
 
       const structured = await generateStructuredDraftText({
         messages: activeMessages,

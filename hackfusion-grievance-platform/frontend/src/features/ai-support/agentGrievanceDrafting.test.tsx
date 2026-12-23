@@ -433,7 +433,8 @@ describe('LokSuno Sahayak interactive grievance pre-filling', () => {
     })
     unmount()
 
-    // Second draft later with location still OFF reuses saved Mudkhed + Near Shivaji Chowk for this user without asking again!
+    // Second draft later with location still OFF must NOT silently reuse prior saved location;
+    // it must ask the citizen for the Taluka/location of THIS new grievance first.
     saveCitizenDraftMemory(
       { talukaName: 'Mudkhed', locality: 'Near Shivaji Chowk, Mudkhed' },
       testUserId,
@@ -446,9 +447,11 @@ describe('LokSuno Sahayak interactive grievance pre-filling', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Send' }))
 
     await waitFor(() => {
-      expect(screen.getByText(/Do you want to upload a photo\?/i)).toBeInTheDocument()
+      expect(
+        screen.getByText(/Which Taluka \/ Jurisdiction does this issue belong to\?/i),
+      ).toBeInTheDocument()
     })
-    expect(screen.getByText(/Near Shivaji Chowk, Mudkhed/)).toBeInTheDocument()
+    expect(screen.queryByText(/Do you want to upload a photo\?/i)).not.toBeInTheDocument()
   })
 
   it('offers "Draft the grievance for me" even when AI returns support.general_help without suggested actions', async () => {
@@ -573,7 +576,10 @@ describe('LokSuno Sahayak interactive grievance pre-filling', () => {
                 subcategory: 'Exposed wire / electrical hazard',
                 department_name: 'Electricity Distribution Department',
                 taluka_hint: 'Nanded',
-                locality: '',
+                taluka_name: 'Nanded',
+                locality: 'Shivaji Nagar, Nanded',
+                location_source: 'current_turn_text',
+                location_confirmed: true,
               },
               emergency_bypass_triggered: false,
               handoff_recommended: false,

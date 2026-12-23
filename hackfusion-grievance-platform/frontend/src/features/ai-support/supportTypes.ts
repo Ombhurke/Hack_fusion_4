@@ -67,6 +67,14 @@ export interface SupportMessageRecord {
   created_at: string
 }
 
+export type LocationSource =
+  | 'current_turn_text'
+  | 'live_gps_confirmed'
+  | 'user_confirmed_suggestion'
+  | 'saved_profile_suggestion'
+  | 'prior_draft_suggestion'
+  | 'unset'
+
 export interface GrievanceDraftProgressState {
   active: boolean
   stage: 'idle' | 'gathering_info' | 'ready_to_prefill'
@@ -78,6 +86,8 @@ export interface GrievanceDraftProgressState {
   jurisdiction_id: string
   taluka_name: string
   locality: string
+  location_source?: LocationSource
+  location_confirmed?: boolean
   missing_fields: string[]
   known_facts: Record<string, string>
 }
@@ -86,6 +96,8 @@ export interface ClientSupportContext {
   saved_jurisdiction_id?: string | null
   saved_taluka_name?: string | null
   saved_locality?: string | null
+  location_suggestion_source?: 'saved_profile_suggestion' | 'prior_draft_suggestion' | 'none'
+  location_suggestion_confirmed?: boolean
   gps_available?: boolean | null
   gps_latitude?: number | null
   gps_longitude?: number | null
@@ -181,6 +193,8 @@ export interface PrefilledGrievanceDraft {
   taluka_name?: string
   taluka_hint?: string
   locality?: string
+  location_source?: LocationSource
+  location_confirmed?: boolean
   incident_date?: string | null
   incident_duration?: string | null
   reference_number?: string

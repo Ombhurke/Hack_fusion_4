@@ -128,6 +128,16 @@ class GuidanceSessionState(StrictSupportModel):
     retry_count: int = Field(default=0, ge=0, le=12)
 
 
+LocationSource = Literal[
+    "current_turn_text",
+    "live_gps_confirmed",
+    "user_confirmed_suggestion",
+    "saved_profile_suggestion",
+    "prior_draft_suggestion",
+    "unset",
+]
+
+
 class GrievanceDraftProgressState(StrictSupportModel):
     """Multi-turn drafting progress tracked cleanly on ConversationState."""
 
@@ -141,6 +151,8 @@ class GrievanceDraftProgressState(StrictSupportModel):
     jurisdiction_id: str = Field(default="", max_length=64)
     taluka_name: str = Field(default="", max_length=120)
     locality: str = Field(default="", max_length=200)
+    location_source: LocationSource = "unset"
+    location_confirmed: bool = False
     incident_date: str | None = Field(default=None, max_length=16)
     incident_duration: str | None = Field(default=None, max_length=32)
     reference_number: str = Field(default="", max_length=100)
@@ -155,6 +167,12 @@ class ClientSupportContext(StrictSupportModel):
     saved_jurisdiction_id: str | None = Field(default=None, max_length=64)
     saved_taluka_name: str | None = Field(default=None, max_length=120)
     saved_locality: str | None = Field(default=None, max_length=200)
+    location_suggestion_source: Literal[
+        "saved_profile_suggestion",
+        "prior_draft_suggestion",
+        "none",
+    ] = "none"
+    location_suggestion_confirmed: bool = False
     gps_available: bool | None = None
     gps_latitude: float | None = None
     gps_longitude: float | None = None
@@ -310,6 +328,8 @@ class PrefilledGrievanceDraft(StrictSupportModel):
     taluka_name: str = Field(default="", max_length=120)
     taluka_hint: str = Field(default="", max_length=80)
     locality: str = Field(default="", max_length=200)
+    location_source: LocationSource = "unset"
+    location_confirmed: bool = False
     incident_date: str | None = Field(default=None, max_length=16)
     incident_duration: str | None = Field(default=None, max_length=32)
     reference_number: str = Field(default="", max_length=100)

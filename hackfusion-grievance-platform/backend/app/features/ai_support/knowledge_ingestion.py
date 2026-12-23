@@ -67,7 +67,7 @@ def extract_text_from_bytes(filename: str, raw_bytes: bytes) -> str:
     if ext in {".md", ".markdown", ".txt"}:
         return raw_bytes.decode("utf-8", errors="replace").strip()
     if ext == ".csv":
-        text = raw_bytes.decode("utf-8", errors="replace")
+        text = raw_bytes.decode("utf-8-sig", errors="replace")
         reader = csv.DictReader(io.StringIO(text))
         rows = []
         for row in reader:
