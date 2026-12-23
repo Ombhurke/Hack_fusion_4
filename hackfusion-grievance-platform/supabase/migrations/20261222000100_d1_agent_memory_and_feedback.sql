@@ -108,12 +108,35 @@ REVOKE ALL ON TABLE app.proactive_scan_state FROM PUBLIC, anon;
 GRANT SELECT ON TABLE app.agent_memory_records TO authenticated;
 GRANT SELECT, INSERT ON TABLE app.agent_feedback_records TO authenticated;
 
+DO $$
+BEGIN
+    IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'loksuno_service_worker') THEN
+        EXECUTE 'GRANT SELECT, INSERT, UPDATE ON TABLE app.agent_memory_records TO loksuno_service_worker';
+        EXECUTE 'GRANT SELECT, INSERT, UPDATE ON TABLE app.agent_feedback_records TO loksuno_service_worker';
+        EXECUTE 'GRANT SELECT, INSERT, UPDATE ON TABLE app.proactive_scan_state TO loksuno_service_worker';
+    END IF;
+END
+$$;
+
 ALTER TABLE app.agent_memory_records ENABLE ROW LEVEL SECURITY;
 ALTER TABLE app.agent_memory_records FORCE ROW LEVEL SECURITY;
 ALTER TABLE app.agent_feedback_records ENABLE ROW LEVEL SECURITY;
 ALTER TABLE app.agent_feedback_records FORCE ROW LEVEL SECURITY;
 ALTER TABLE app.proactive_scan_state ENABLE ROW LEVEL SECURITY;
 ALTER TABLE app.proactive_scan_state FORCE ROW LEVEL SECURITY;
+
+DROP POLICY IF EXISTS agent_memory_service_worker_all ON app.agent_memory_records;
+DROP POLICY IF EXISTS agent_feedback_service_worker_all ON app.agent_feedback_records;
+DROP POLICY IF EXISTS proactive_scan_service_worker_all ON app.proactive_scan_state;
+DO $$
+BEGIN
+    IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'loksuno_service_worker') THEN
+        EXECUTE 'CREATE POLICY agent_memory_service_worker_all ON app.agent_memory_records FOR ALL TO loksuno_service_worker USING (true) WITH CHECK (true)';
+        EXECUTE 'CREATE POLICY agent_feedback_service_worker_all ON app.agent_feedback_records FOR ALL TO loksuno_service_worker USING (true) WITH CHECK (true)';
+        EXECUTE 'CREATE POLICY proactive_scan_service_worker_all ON app.proactive_scan_state FOR ALL TO loksuno_service_worker USING (true) WITH CHECK (true)';
+    END IF;
+END
+$$;
 
 DROP POLICY IF EXISTS agent_memory_staff_select ON app.agent_memory_records;
 CREATE POLICY agent_memory_staff_select ON app.agent_memory_records

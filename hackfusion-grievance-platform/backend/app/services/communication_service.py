@@ -306,6 +306,10 @@ def send_citizen_reply(
             ) from exc
 
     assert row is not None
+    if payload.message_kind == "CLARIFICATION":
+        from app.features.department_ai.continuation_service import notify_case_update
+
+        notify_case_update(grievance_id, "citizen_clarification", row[0], settings)
     return GrievanceMessageItem(
         id=row[0],
         grievance_id=row[1],

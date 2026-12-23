@@ -441,6 +441,42 @@ class PostgresWorkflowWorker:
                 err_text[:400] or f"Classification failed for grievance {job.grievance_id}.",
                 retryable=True,
             )
+        self._maybe_trigger_supervisor_coordination(actor, job, triage)
+
+    def _maybe_trigger_supervisor_coordination(
+        self, actor: AuthenticatedCitizen, job: ClaimedWorkflowJob, triage: Any
+    ) -> None:
+        """Best-effort automatic multi-department supervisor coordination after classification."""
+        try:
+            from app.features.department_ai.classification_service import (
+                should_escalate_to_supervisor,
+            )
+
+            if not should_escalate_to_supervisor(triage):
+                return
+            from app.features.department_ai.phase4_schemas import SupervisorCoordinateRequest
+            from app.features.department_ai.supervisor_coordination_service import (
+                build_supervisor_coordination_service,
+            )
+
+            sup = build_supervisor_coordination_service(self._settings)
+            sup.coordinate_task(
+                actor,
+                SupervisorCoordinateRequest(
+                    grievance_ref_or_id=str(job.grievance_id),
+                    idempotency_key=f"auto-sup:{job.grievance_id}",
+                    objective=(
+                        f"Evaluate cross-department responsibility for validated grievance "
+                        f"{triage.tracking_ref}."
+                    ),
+                ),
+            )
+        except Exception as exc:
+            logger.warning(
+                "Automatic supervisor coordination skipped for job %s: %s",
+                job.id,
+                redact_secrets(str(exc))[:200],
+            )
 
     def _run_work_item_job(self, job: ClaimedWorkflowJob) -> None:
         if self._work_item_runner is not None:
@@ -449,32 +485,52 @@ class PostgresWorkflowWorker:
         from app.features.department_ai.work_execution_service import build_work_execution_service
 
         with open_backend_service_transaction(self._settings) as conn:
-            row = conn.execute(
-                """
-                SELECT wi.id, wi.status, g.citizen_user_id,
-                       COALESCE((r.checkpoint_state->>'has_remaining_steps')::boolean, false)
-                FROM app.department_ai_work_items wi
-                JOIN app.grievances g ON g.id = wi.grievance_id
-                LEFT JOIN app.department_ai_runs r ON r.id = wi.employee_run_id
-                WHERE wi.workflow_job_id = %s
-                   OR (%s::uuid IS NOT NULL AND wi.workflow_run_id = %s::uuid)
-                   OR (
-                       %s::uuid IS NOT NULL
-                       AND wi.grievance_id = %s::uuid
-                       AND wi.status IN ('QUEUED_FOR_EMPLOYEE', 'BLOCKED_EMPLOYEE_UNAVAILABLE',
-                           'FAILED')
-                   )
-                ORDER BY wi.created_at DESC
-                LIMIT 1
-                """,
-                (
-                    str(job.id),
-                    str(job.workflow_run_id) if job.workflow_run_id else None,
-                    str(job.workflow_run_id) if job.workflow_run_id else None,
-                    str(job.grievance_id) if job.grievance_id else None,
-                    str(job.grievance_id) if job.grievance_id else None,
-                ),
-            ).fetchone()
+            strict_link = job.idempotency_key.startswith(("cont:", "job:work-item-resume:"))
+            if strict_link:
+                row = conn.execute(
+                    """
+                    SELECT wi.id, wi.status, g.citizen_user_id,
+                           COALESCE((r.checkpoint_state->>'has_remaining_steps')::boolean, false)
+                    FROM app.department_ai_work_items wi
+                    JOIN app.grievances g ON g.id = wi.grievance_id
+                    LEFT JOIN app.department_ai_runs r ON r.id = wi.employee_run_id
+                    WHERE wi.workflow_job_id = %s AND wi.workflow_run_id = %s
+                      AND wi.grievance_id = %s AND (%s OR wi.department_id = g.department_id)
+                    """,
+                    (
+                        job.id,
+                        job.workflow_run_id,
+                        job.grievance_id,
+                        job.idempotency_key.startswith("job:work-item-resume:"),
+                    ),
+                ).fetchone()
+            else:
+                row = conn.execute(
+                    """
+                    SELECT wi.id, wi.status, g.citizen_user_id,
+                           COALESCE((r.checkpoint_state->>'has_remaining_steps')::boolean, false)
+                    FROM app.department_ai_work_items wi
+                    JOIN app.grievances g ON g.id = wi.grievance_id
+                    LEFT JOIN app.department_ai_runs r ON r.id = wi.employee_run_id
+                    WHERE wi.workflow_job_id = %s
+                       OR (%s::uuid IS NOT NULL AND wi.workflow_run_id = %s::uuid)
+                       OR (
+                           %s::uuid IS NOT NULL
+                           AND wi.grievance_id = %s::uuid
+                           AND wi.status IN ('QUEUED_FOR_EMPLOYEE', 'BLOCKED_EMPLOYEE_UNAVAILABLE',
+                               'FAILED')
+                       )
+                    ORDER BY wi.created_at DESC
+                    LIMIT 1
+                    """,
+                    (
+                        str(job.id),
+                        str(job.workflow_run_id) if job.workflow_run_id else None,
+                        str(job.workflow_run_id) if job.workflow_run_id else None,
+                        str(job.grievance_id) if job.grievance_id else None,
+                        str(job.grievance_id) if job.grievance_id else None,
+                    ),
+                ).fetchone()
         if row is None:
             raise WorkflowJobExecutionError(
                 "WORK_ITEM_NOT_FOUND",
@@ -497,6 +553,17 @@ class PostgresWorkflowWorker:
             resume_from_checkpoint=should_resume,
         )
         final_wi_status = out.work_item.status
+        if strict_link and final_wi_status not in {
+            "COMPLETED",
+            "HANDLED",
+            "WAITING_FOR_REVIEW",
+            "FAILED",
+        }:
+            raise WorkflowJobExecutionError(
+                "REASSESSMENT_BLOCKED",
+                f"Work remains {final_wi_status}",
+                retryable=final_wi_status in {"RUNNING", "QUEUED_FOR_EMPLOYEE"},
+            )
         if final_wi_status == "FAILED":
             err_code = out.error_code or "WORK_ITEM_FAILED"
             retryable = err_code not in {"UNCERTAIN_WRITE_INTERRUPTED", "RUN_REVOKED_OR_CANCELLED"}

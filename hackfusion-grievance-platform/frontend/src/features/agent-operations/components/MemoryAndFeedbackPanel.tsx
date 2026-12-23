@@ -7,8 +7,14 @@ import {
 } from '../api'
 import type { FeedbackKind } from '../types'
 
+interface MemoryDepartmentOption {
+  code: string
+  name: string
+}
+
 interface MemoryAndFeedbackPanelProps {
   defaultDepartmentCode?: string
+  departments?: MemoryDepartmentOption[]
 }
 
 const FEEDBACK_KINDS: Array<{ id: FeedbackKind; label: string }> = [
@@ -22,11 +28,13 @@ const FEEDBACK_KINDS: Array<{ id: FeedbackKind; label: string }> = [
 ]
 
 export const MemoryAndFeedbackPanel: React.FC<MemoryAndFeedbackPanelProps> = ({
-  defaultDepartmentCode = 'D002',
+  defaultDepartmentCode = '',
+  departments = [],
 }) => {
-  const [departmentCode, setDepartmentCode] = useState(defaultDepartmentCode)
+  const [selectedDepartmentCode, setSelectedDepartmentCode] = useState(defaultDepartmentCode)
+  const departmentCode = selectedDepartmentCode || defaultDepartmentCode || departments[0]?.code || ''
   const [memories, setMemories] = useState<ApprovedMemoryRecord[]>([])
-  const [loading, setLoading] = useState(true)
+  const [loading, setLoading] = useState(Boolean(departmentCode))
   const [unavailableMsg, setUnavailableMsg] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
@@ -38,11 +46,19 @@ export const MemoryAndFeedbackPanel: React.FC<MemoryAndFeedbackPanelProps> = ({
   const [rejectionReason, setRejectionReason] = useState('')
 
   const loadMemories = useCallback(async (dept: string, signal?: AbortSignal) => {
+    const cleaned = dept.trim().toUpperCase()
+    if (!cleaned) {
+      setMemories([])
+      setUnavailableMsg(null)
+      setError(null)
+      setLoading(false)
+      return
+    }
     setLoading(true)
     setUnavailableMsg(null)
     setError(null)
     try {
-      const res = await fetchApprovedAgentMemory(dept, signal)
+      const res = await fetchApprovedAgentMemory(cleaned, signal)
       if (!signal?.aborted) setMemories(res.items)
     } catch (err) {
       if (signal?.aborted) return
@@ -130,13 +146,28 @@ export const MemoryAndFeedbackPanel: React.FC<MemoryAndFeedbackPanelProps> = ({
           </p>
         </div>
         <label className="flex items-center gap-2 text-[var(--ls-muted)]">
-          <span>Department code</span>
-          <input
-            type="text"
-            value={departmentCode}
-            onChange={(e) => setDepartmentCode(e.target.value.toUpperCase())}
-            className="w-24 rounded-md border border-[var(--ls-border-strong)] bg-white px-2.5 py-1 font-mono text-xs text-[var(--ls-ink)]"
-          />
+          <span>Department</span>
+          {departments.length > 0 ? (
+            <select
+              value={departmentCode}
+              onChange={(e) => setSelectedDepartmentCode(e.target.value)}
+              className="rounded-md border border-[var(--ls-border-strong)] bg-white px-2.5 py-1 text-xs text-[var(--ls-ink)]"
+            >
+              {departments.map((d) => (
+                <option key={d.code} value={d.code}>
+                  {d.code} — {d.name}
+                </option>
+              ))}
+            </select>
+          ) : (
+            <input
+              type="text"
+              value={departmentCode}
+              placeholder="Dept code"
+              onChange={(e) => setSelectedDepartmentCode(e.target.value.toUpperCase())}
+              className="w-28 rounded-md border border-[var(--ls-border-strong)] bg-white px-2.5 py-1 font-mono text-xs text-[var(--ls-ink)]"
+            />
+          )}
         </label>
       </div>
 

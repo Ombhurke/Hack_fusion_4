@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Callable
 from uuid import UUID
 
@@ -70,27 +71,27 @@ class AiApprovalService:
         try:
             from app.features.department_ai.continuation_service import record_domain_continuation
 
-            if approval.status in {"APPROVED", "EXECUTED"}:
+            if approval.status in {"APPROVED", "EXECUTED", "REJECTED"}:
+                accepted = approval.status != "REJECTED"
+                item = work_item.work_item if work_item else None
+                # SQL already creates the exact resume job for an approved checkpoint.
+                # Never enqueue a second job just because the approved action executed.
+                resumed = item and item.status == "QUEUED_FOR_EMPLOYEE" and item.workflow_job_id
                 record_domain_continuation(
-                    event_id=f"approval:{approval.id}:accepted",
+                    event_id=f"approval:{approval.id}:{'accepted' if accepted else 'rejected'}",
                     grievance_id=str(approval.grievance_id),
-                    trigger="approval_accepted",
+                    trigger="approval_accepted" if accepted else "approval_rejected",
                     previous_version=max(1, approval.expected_case_version or 1),
                     current_version=max(1, approval.expected_case_version or 1),
-                    execution_completed=bool(executed),
-                )
-            elif approval.status == "REJECTED":
-                record_domain_continuation(
-                    event_id=f"approval:{approval.id}:rejected",
-                    grievance_id=str(approval.grievance_id),
-                    trigger="approval_rejected",
-                    previous_version=max(1, approval.expected_case_version or 1),
-                    current_version=max(1, approval.expected_case_version or 1),
-                    execution_completed=False,
+                    work_item_id=str(approval.work_item_id) if approval.work_item_id else None,
+                    execution_completed=bool(
+                        accepted and executed and item and item.status == "COMPLETED"
+                    ),
+                    durable_enqueue=bool(resumed if accepted else approval.work_item_id),
+                    enqueue_fn=(lambda **_: str(resumed)) if accepted and resumed else None,
                 )
         except Exception:
-            # Never break committed approval response if optional continuation recording fails.
-            pass
+            logging.getLogger(__name__).warning("Could not record approval continuation")
         return ApprovalDecisionResponse(
             approval=approval,
             execution_performed=executed,

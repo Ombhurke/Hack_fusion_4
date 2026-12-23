@@ -109,6 +109,47 @@ class DepartmentModelTransport(Protocol):
     ) -> ModelTurnResponse: ...
 
 
+def resolve_runtime_provider_and_model(
+    settings: Settings | None = None,
+) -> tuple[str, str]:
+    """Single source of truth resolving configured LLM provider and model without drift."""
+    from app.core.config import get_settings
+    from app.features.department_ai.catalog import PROVIDER_CATALOG
+
+    cfg = settings if settings is not None else get_settings()
+    raw_provider = (getattr(cfg, "llm_provider", "") or "").strip().lower()
+    provider_map = {
+        "gemini": "google_gemini",
+        "google": "google_gemini",
+        "google_gemini": "google_gemini",
+        "openai": "openai_compatible",
+        "openai_compatible": "openai_compatible",
+        "anthropic": "anthropic",
+        "local_vllm": "local_vllm",
+    }
+    if raw_provider in provider_map:
+        provider = provider_map[raw_provider]
+    elif (getattr(cfg, "gemini_api_key", None) or "").strip():
+        provider = "google_gemini"
+    elif (getattr(cfg, "openai_api_key", None) or "").strip():
+        provider = "openai_compatible"
+    elif (getattr(cfg, "anthropic_api_key", None) or "").strip():
+        provider = "anthropic"
+    elif (getattr(cfg, "local_vllm_base_url", None) or "").strip():
+        provider = "local_vllm"
+    else:
+        provider = raw_provider or "google_gemini"
+
+    raw_model = (getattr(cfg, "llm_model", None) or "").strip()
+    if raw_model:
+        model = raw_model
+    elif provider in PROVIDER_CATALOG:
+        model = PROVIDER_CATALOG[provider].supported_models[0]  # type: ignore[index]
+    else:
+        model = PROVIDER_CATALOG["google_gemini"].supported_models[0]
+    return provider, model
+
+
 def _resolve_provider_api_key(settings: Settings, provider: str) -> str | None:
     if provider == "google_gemini":
         if settings.gemini_api_key and settings.gemini_api_key.strip():

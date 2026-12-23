@@ -83,6 +83,15 @@ BEGIN
 END
 $$;
 
+DROP POLICY IF EXISTS op_receipts_service_worker_all ON app.operational_action_receipts;
+DO $$
+BEGIN
+    IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'loksuno_service_worker') THEN
+        EXECUTE 'CREATE POLICY op_receipts_service_worker_all ON app.operational_action_receipts FOR ALL TO loksuno_service_worker USING (true) WITH CHECK (true)';
+    END IF;
+END
+$$;
+
 DROP POLICY IF EXISTS op_receipts_staff_select ON app.operational_action_receipts;
 CREATE POLICY op_receipts_staff_select ON app.operational_action_receipts
     FOR SELECT TO authenticated
@@ -139,6 +148,23 @@ ALTER TABLE app.field_delegations ENABLE ROW LEVEL SECURITY;
 ALTER TABLE app.field_delegations FORCE ROW LEVEL SECURITY;
 REVOKE ALL ON TABLE app.field_delegations FROM PUBLIC;
 GRANT SELECT, INSERT ON TABLE app.field_delegations TO authenticated;
+
+DO $$
+BEGIN
+    IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'loksuno_service_worker') THEN
+        EXECUTE 'GRANT SELECT, INSERT ON TABLE app.field_delegations TO loksuno_service_worker';
+    END IF;
+END
+$$;
+
+DROP POLICY IF EXISTS field_delegations_service_worker_all ON app.field_delegations;
+DO $$
+BEGIN
+    IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'loksuno_service_worker') THEN
+        EXECUTE 'CREATE POLICY field_delegations_service_worker_all ON app.field_delegations FOR ALL TO loksuno_service_worker USING (true) WITH CHECK (true)';
+    END IF;
+END
+$$;
 
 DROP POLICY IF EXISTS field_delegations_staff_select ON app.field_delegations;
 CREATE POLICY field_delegations_staff_select ON app.field_delegations
@@ -202,6 +228,15 @@ DO $$
 BEGIN
     IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'loksuno_service_worker') THEN
         EXECUTE 'GRANT SELECT, INSERT ON TABLE app.operational_policy_decisions TO loksuno_service_worker';
+    END IF;
+END
+$$;
+
+DROP POLICY IF EXISTS policy_decisions_service_worker_all ON app.operational_policy_decisions;
+DO $$
+BEGIN
+    IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'loksuno_service_worker') THEN
+        EXECUTE 'CREATE POLICY policy_decisions_service_worker_all ON app.operational_policy_decisions FOR ALL TO loksuno_service_worker USING (true) WITH CHECK (true)';
     END IF;
 END
 $$;

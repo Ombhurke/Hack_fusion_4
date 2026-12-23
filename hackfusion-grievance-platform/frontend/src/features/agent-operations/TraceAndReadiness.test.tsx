@@ -27,6 +27,9 @@ describe('DepartmentReadinessPanel & TracePublicationPanel', () => {
           employee_active: true,
           published_revision_available: true,
           operational: true,
+          scope_mode: 'selected_jurisdictions',
+          permitted_tool_count: 15,
+          indexed_source_count: 0,
           missing_requirements: [],
         },
         {
@@ -48,7 +51,9 @@ describe('DepartmentReadinessPanel & TracePublicationPanel', () => {
     await waitFor(() => {
       expect(screen.getByText('Water Supply Department')).toBeInTheDocument()
     })
-    expect(screen.getByText('AI Operational')).toBeInTheDocument()
+    expect(screen.getByText('AI published')).toBeInTheDocument()
+    expect(screen.getByText('Selected jurisdictions only')).toBeInTheDocument()
+    expect(screen.getByText('No indexed departmental guidance')).toBeInTheDocument()
     expect(screen.getByText('Human-operated')).toBeInTheDocument()
     expect(screen.getByText(/Standard Human Workflow:/i)).toBeInTheDocument()
   })

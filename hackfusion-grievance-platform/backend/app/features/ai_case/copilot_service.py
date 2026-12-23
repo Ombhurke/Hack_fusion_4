@@ -86,34 +86,34 @@ def retrieve_officer_sops(department_code: str) -> list[dict[str, str]]:
     )
 
 
-_DB_DEPT_TO_SOP_CODE: dict[str, str] = {
-    "D001": "DEPT-ROADS",
-    "D002": "DEPT-WATER",
-    "D003": "DEPT-SANITATION",
-    "D004": "DEPT-ELECTRICAL",
-}
-
-
 def normalize_sop_department_code(
     source_department_id: str | None,
     department_name: str | None = None,
 ) -> str:
-    """Resolve canonical SOP department key from DB department code or name."""
+    """Resolve canonical SOP department key dynamically from the official directory or name."""
     raw = (source_department_id or "").strip().upper()
-    if raw in _DB_DEPT_TO_SOP_CODE:
-        return _DB_DEPT_TO_SOP_CODE[raw]
     if raw in OFFICER_SOP_CATALOGUE:
         return raw
+
     name_l = (department_name or "").strip().lower()
-    if "water" in name_l:
+    if raw:
+        from app.features.department_ai.official_directory import official_department_map
+
+        official = official_department_map().get(raw)
+        if official is not None:
+            name_l = official.department_name.strip().lower()
+
+    if "public health" in name_l:
+        return raw or "DEPT-GENERAL"
+    if "water" in name_l or "pipeline" in name_l:
         return "DEPT-WATER"
     if "sanit" in name_l or "waste" in name_l or "drain" in name_l:
         return "DEPT-SANITATION"
-    if "elect" in name_l or "light" in name_l or "power" in name_l:
+    if "elect" in name_l or "streetlight" in name_l or "power supply" in name_l:
         return "DEPT-ELECTRICAL"
-    if "road" in name_l or "pwd" in name_l:
+    if "public works" in name_l or "road" in name_l or "pothole" in name_l or "pwd" in name_l:
         return "DEPT-ROADS"
-    return raw or "DEPT-ROADS"
+    return raw or "DEPT-GENERAL"
 
 
 def authorize_copilot_sops_access(

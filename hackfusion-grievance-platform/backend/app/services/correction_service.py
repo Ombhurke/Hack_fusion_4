@@ -747,4 +747,11 @@ def review_correction_request(
             ),
         ).fetchone()
         assert approved is not None
-        return _row_to_item(approved, actor.user_id)
+        item = _row_to_item(approved, actor.user_id)
+    try:
+        from app.features.department_ai.continuation_service import notify_case_update
+
+        notify_case_update(item.grievance_id, "material_grievance_update", item.id, settings)
+    except Exception:
+        pass
+    return item

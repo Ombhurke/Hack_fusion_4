@@ -8,6 +8,8 @@ remain idempotent.
 
 from __future__ import annotations
 
+import hashlib
+import logging
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from threading import Lock
@@ -220,75 +222,130 @@ def get_continuation_service() -> InvestigationContinuationService:
     return _SHARED_CONTINUATION_SERVICE
 
 
+@dataclass(frozen=True)
+class ReassessmentJob:
+    id: str
+    status: str
+
+
 def enqueue_continuation_job(
     *,
     event_id: str,
     grievance_id: str,
+    trigger: ReassessmentTrigger,
     work_item_id: str | None = None,
     workflow_run_id: str | None = None,
-) -> str | None:
-    """Persist an idempotent `execute_department_ai_work_item` row in `app.workflow_jobs`.
-
-    Returns the real persisted job UUID string (or existing queued job UUID on duplicate),
-    or ``None`` if no eligible department AI work item exists for the grievance.
-    """
+    settings: Any = None,
+) -> ReassessmentJob | None:
+    """Atomically create a fresh read-only investigation, preserving closed history."""
     from app.core.config import get_settings
     from app.core.database import open_backend_service_transaction
 
-    idem_key = f"cont:{event_id}"[:160]
-    with open_backend_service_transaction(get_settings()) as conn:
-        existing = conn.execute(
-            "SELECT id FROM app.workflow_jobs WHERE idempotency_key = %s LIMIT 1",
-            (idem_key,),
-        ).fetchone()
-        if existing is not None:
-            return str(existing[0])
+    digest = hashlib.sha256(f"{grievance_id}:{event_id}".encode()).hexdigest()
+    key = f"cont:v2:{trigger}:{digest}"
+    with open_backend_service_transaction(settings or get_settings()) as conn:
+        # A duplicate may already be terminal, even after the API process restarts.
+        def existing() -> ReassessmentJob | None:
+            row = conn.execute(
+                "SELECT id, status FROM app.workflow_jobs "
+                "WHERE idempotency_key = %s AND grievance_id = %s",
+                (key, grievance_id),
+            ).fetchone()
+            return ReassessmentJob(str(row[0]), row[1]) if row else None
 
-        resolved_wf_run_id = workflow_run_id
-        if resolved_wf_run_id is None:
-            if work_item_id is not None:
-                wi_row = conn.execute(
-                    "SELECT workflow_run_id FROM app.department_ai_work_items "
-                    "WHERE id = %s LIMIT 1",
-                    (work_item_id,),
-                ).fetchone()
-            else:
-                wi_row = conn.execute(
-                    """
-                    SELECT workflow_run_id
-                    FROM app.department_ai_work_items
-                    WHERE grievance_id = %s
-                    ORDER BY created_at DESC
-                    LIMIT 1
-                    """,
-                    (grievance_id,),
-                ).fetchone()
-            if wi_row is None or wi_row[0] is None:
-                return None
-            resolved_wf_run_id = str(wi_row[0])
-
-        inserted = conn.execute(
+        prior = existing()
+        if prior:
+            return prior
+        # Reject ambiguous cross-department and stale case links. A general case
+        # event belongs to the current owner, never the most recent child agent.
+        source = conn.execute(
             """
-            INSERT INTO app.workflow_jobs (
-                job_type, grievance_id, workflow_run_id, idempotency_key,
-                status, attempt_count, next_retry_at
-            )
-            VALUES (
-                'execute_department_ai_work_item', %s::uuid, %s::uuid, %s,
-                'PENDING', 0, now()
-            )
-            ON CONFLICT (idempotency_key) DO NOTHING
-            RETURNING id
+            SELECT wi.id, g.department_id, da.id, da.active_published_revision_id,
+                   g.jurisdiction_id, wi.priority, wi.status
+            FROM app.grievances g
+            JOIN app.department_ai_work_items wi
+              ON wi.grievance_id = g.id AND wi.department_id = g.department_id
+            JOIN app.department_agents da ON da.department_id = g.department_id
+            WHERE g.id = %s AND da.status = 'active'
+              AND da.active_published_revision_id IS NOT NULL
+              AND (da.scope_mode = 'department_all' OR
+                   (da.scope_mode = 'selected_jurisdictions'
+                    AND g.jurisdiction_id = ANY(da.jurisdiction_ids)))
+              AND (%s::uuid IS NULL OR wi.id = %s)
+              AND (%s::uuid IS NULL OR wi.workflow_run_id = %s)
+              AND g.status NOT IN ('CLOSED', 'REJECTED')
+              AND NOT EXISTS (SELECT 1 FROM app.ai_action_approvals a
+                  WHERE a.grievance_id = g.id AND a.status IN ('PENDING','APPROVED'))
+            ORDER BY wi.created_at DESC, wi.id DESC LIMIT 1 FOR UPDATE OF g
             """,
-            (grievance_id, resolved_wf_run_id, idem_key),
+            (grievance_id, work_item_id, work_item_id, workflow_run_id, workflow_run_id),
         ).fetchone()
-        if inserted is not None:
-            return str(inserted[0])
-        fallback = conn.execute(
-            "SELECT id FROM app.workflow_jobs WHERE idempotency_key = %s LIMIT 1",
-            (idem_key,),
+        if not source or source[6] not in {"COMPLETED", "HANDLED"}:
+            return existing()
+        job = conn.execute(
+            """
+            INSERT INTO app.workflow_jobs (job_type, grievance_id, idempotency_key)
+            VALUES ('execute_department_ai_work_item', %s, %s)
+            ON CONFLICT (idempotency_key) DO NOTHING RETURNING id
+            """,
+            (grievance_id, key),
         ).fetchone()
-        return str(fallback[0]) if fallback is not None else None
+        if not job:
+            return existing()
+        run = conn.execute(
+            """
+            INSERT INTO app.workflow_runs (grievance_id, workflow_name, status, correlation_id)
+            VALUES (%s, 'investigation_reassessment', 'PENDING', gen_random_uuid()) RETURNING id
+            """,
+            (grievance_id,),
+        ).fetchone()
+        if not run:
+            raise RuntimeError("Reassessment run was not created")
+        conn.execute(
+            "UPDATE app.workflow_jobs SET workflow_run_id = %s WHERE id = %s", (run[0], job[0])
+        )
+        conn.execute(
+            """
+            INSERT INTO app.department_ai_work_items
+            (grievance_id, department_id, department_agent_id, pinned_revision_id,
+             jurisdiction_id, priority, workflow_run_id, workflow_job_id, status,
+             safe_summary, idempotency_key)
+            VALUES (%s,%s,%s,%s,%s,%s,%s,%s,'QUEUED_FOR_EMPLOYEE',%s,%s)
+            """,
+            (
+                grievance_id,
+                *source[1:6],
+                run[0],
+                job[0],
+                f"Reassessment: {trigger}",
+                f"review:{source[0]}:{digest}",
+            ),
+        )
+        return ReassessmentJob(str(job[0]), "PENDING")
+
+
+def notify_case_update(
+    grievance_id: Any, trigger: ReassessmentTrigger, source_id: Any, settings: Any
+) -> None:
+    """A committed reply/upload need not increment the grievance version."""
+    from app.core.database import open_backend_service_transaction
+
+    try:
+        with open_backend_service_transaction(settings) as conn:
+            row = conn.execute(
+                "SELECT version FROM app.grievances WHERE id = %s", (grievance_id,)
+            ).fetchone()
+        if row:
+            record_domain_continuation(
+                event_id=f"{trigger}:{source_id}",
+                grievance_id=str(grievance_id),
+                trigger=trigger,
+                previous_version=row[0],
+                current_version=row[0],
+                settings=settings,
+            )
+    except Exception:
+        logging.getLogger(__name__).warning("Unable to schedule committed %s", trigger)
 
 
 def record_domain_continuation(
@@ -303,6 +360,7 @@ def record_domain_continuation(
     consequential_tool_ids: tuple[str, ...] = (),
     provider_available: bool = True,
     execution_completed: bool = False,
+    settings: Any = None,
     durable_enqueue: bool = True,
     enqueue_fn: Any | None = None,
     work_item_id: str | None = None,
@@ -336,15 +394,28 @@ def record_domain_continuation(
             fn = enqueue_fn or enqueue_continuation_job
             try:
                 job_id = fn(
+                    **({} if enqueue_fn else {"trigger": trigger, "settings": settings}),
                     event_id=event_id,
                     grievance_id=grievance_id,
                     work_item_id=work_item_id,
                     workflow_run_id=workflow_run_id,
                 )
             except Exception as exc:
-                status = svc.mark_failed(event_id, f"Durable enqueue failed: {exc}", retryable=True)
+                logging.getLogger(__name__).warning(
+                    "Reassessment enqueue failed for %s (%s)", trigger, type(exc).__name__
+                )
+                status = svc.mark_failed(event_id, "Durable enqueue failed", retryable=True)
             else:
-                if job_id:
+                if isinstance(job_id, ReassessmentJob):
+                    if job_id.status == "COMPLETED":
+                        status = svc.mark_completed(event_id)
+                    elif job_id.status in {"PENDING", "LEASED"}:
+                        status = svc.mark_queued(event_id, job_id=job_id.id)
+                    else:
+                        status = svc.mark_failed(
+                            event_id, "Existing workflow job failed", retryable=False
+                        )
+                elif job_id:
                     status = svc.mark_queued(event_id, job_id=str(job_id))
                 else:
                     status = svc.mark_waiting(event_id, for_info=False)

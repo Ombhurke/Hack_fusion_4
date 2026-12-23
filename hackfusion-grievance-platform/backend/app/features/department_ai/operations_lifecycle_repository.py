@@ -32,11 +32,14 @@ def _compute_provider_health(settings: Settings) -> list[ProviderHealthView]:
     gemini_key = bool(
         (settings.gemini_api_key or "").strip() or (settings.llm_api_key or "").strip()
     )
+    from app.features.department_ai.model_client import resolve_runtime_provider_and_model
+
+    _, resolved_model = resolve_runtime_provider_and_model(settings)
     providers.append(
         ProviderHealthView(
             provider_id="google_gemini",
             configured=gemini_key,
-            model_name=settings.llm_model or "gemini-2.5-flash",
+            model_name=resolved_model,
             status="configured" if gemini_key else "unconfigured",
             detail=(
                 "Gemini API credentials present."

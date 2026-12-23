@@ -531,13 +531,16 @@ class DepartmentEmployeeGraphRunner:
             *[_serialize_message(m) for m in prior_messages[-12:]],
             _serialize_message(ModelTurnMessage(role="user", content=user_message)),
         ]
+        from app.features.department_ai.model_client import resolve_runtime_provider_and_model
+
+        default_provider, default_model = resolve_runtime_provider_and_model()
         init_state: DepartmentAgentGraphState = {
             "thread_id": str(thread_id),
             "run_id": str(run_id),
             "pinned_revision_id": str(published_revision_id),
             "pinned_revision_number": published_revision_number,
-            "model_provider": str(config_snapshot.get("model_provider", "google_gemini")),
-            "model_name": str(config_snapshot.get("model_name", "gemini-2.5-flash")),
+            "model_provider": str(config_snapshot.get("model_provider") or default_provider),
+            "model_name": str(config_snapshot.get("model_name") or default_model),
             "temperature": float(config_snapshot.get("temperature", 0.2)),
             "max_steps": max_steps,
             "max_tool_calls": max_tool_calls,

@@ -18,7 +18,7 @@ export function buildEmptyDraftForDepartment(
   catalog: AdminAiCatalogResponse,
 ): DepartmentEmployeeDraftInput {
   const defaultProvider = catalog.providers[0]?.provider_id ?? 'google_gemini'
-  const defaultModel = catalog.providers[0]?.supported_models[0] ?? 'gemini-2.5-flash'
+  const defaultModel = catalog.providers[0]?.supported_models[0] ?? ''
   return {
     department_id: dept.id,
     template_id: null,

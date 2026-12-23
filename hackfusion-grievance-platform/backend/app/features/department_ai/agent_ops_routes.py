@@ -576,21 +576,36 @@ def get_department_ai_readiness(
         rows = conn.execute(
             """
             SELECT UPPER(d.source_department_id), da.status,
-                   (da.active_published_revision_id IS NOT NULL) AS published
+                   (rev.id IS NOT NULL) AS published, da.scope_mode,
+                   CASE WHEN jsonb_typeof(rev.config_snapshot->'tool_grants') = 'array'
+                        THEN rev.config_snapshot->'tool_grants' ELSE '[]'::jsonb END,
+                   (SELECT count(*) FROM app.department_knowledge_sources s
+                    WHERE s.department_id = d.id AND s.is_active AND s.deleted_at IS NULL
+                      AND s.revoked_at IS NULL AND s.ingestion_status = 'indexed')
             FROM app.departments d
             LEFT JOIN app.department_agents da ON da.department_id = d.id
+            LEFT JOIN app.department_agent_revisions rev ON rev.id = da.active_published_revision_id
             """
         ).fetchall()
-    db_map = {str(r[0]): (r[1], bool(r[2])) for r in rows}
-    ai_enabled_scope = {"D001", "D002", "D005", "D007"}
+    db_map = {str(r[0]): r[1:] for r in rows}
+    cfg = get_settings()
+    raw_scope = (getattr(cfg, "ai_enabled_department_codes", "") or "").strip()
+    configured_scope = {c.strip().upper() for c in raw_scope.split(",") if c.strip()}
     items: list[dict[str, Any]] = []
     for rec in directory:
         code = rec.department_id
         in_db = code in db_map
-        emp_status, published = db_map.get(code, (None, False))
+        emp_status, published, scope, grants, indexed = db_map.get(code, (None, False, None, [], 0))
+        permitted = {
+            g["tool_name"]
+            for g in grants
+            if isinstance(g, dict)
+            and isinstance(g.get("tool_name"), str)
+            and g.get("permission_mode") in {"allow", "require_approval"}
+        }
         configured = emp_status is not None
         active = emp_status == "active"
-        in_ai_scope = code in ai_enabled_scope or configured
+        in_ai_scope = code in configured_scope or configured
         operational = bool(in_db and active and published)
         missing: list[str] = []
         if not in_db:
@@ -614,6 +629,11 @@ def get_department_ai_readiness(
                 "department_name": rec.department_name,
                 "department_exists": in_db,
                 "ai_scope": in_ai_scope,
+                "scope_mode": scope,
+                "permitted_tool_count": len(permitted),
+                "indexed_source_count": indexed,
+                "case_lookup_permitted": "case.get" in permitted,
+                "knowledge_lookup_permitted": "knowledge.retrieve" in permitted,
                 "readiness_state": readiness_state,
                 "employee_configured": configured,
                 "employee_active": active,
@@ -953,12 +973,11 @@ def run_live_isolated_playground(
             )
         )
 
+    from app.features.department_ai.model_client import resolve_runtime_provider_and_model
+
     settings = get_settings()
     transport = HttpxDepartmentModelTransport(settings)
-    provider = (settings.llm_provider or "google_gemini").strip().lower()
-    if provider in {"gemini", "google", "google_gemini"}:
-        provider = "google_gemini"
-    model_name = settings.llm_model or "gemini-2.5-flash"
+    provider, model_name = resolve_runtime_provider_and_model(settings)
     messages: list[ModelTurnMessage] = [
         ModelTurnMessage(
             role="system",

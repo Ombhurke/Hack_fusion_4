@@ -70,7 +70,7 @@ export const DepartmentReadinessPanel: React.FC = () => {
           Official departments: <strong>{report.total_official_departments}</strong>
         </span>
         <span className="rounded border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-emerald-900">
-          AI Operational: <strong>{report.operational_count}</strong>
+          AI published: <strong>{report.operational_count}</strong>
           {typeof report.ai_scope_count === 'number' ? ` / ${report.ai_scope_count}` : ''}
         </span>
         {typeof report.human_operated_count === 'number' ? (
@@ -91,7 +91,7 @@ export const DepartmentReadinessPanel: React.FC = () => {
               <th className="px-3 py-2 font-medium">Code</th>
               <th className="px-3 py-2 font-medium">Department</th>
               <th className="px-3 py-2 font-medium">Status</th>
-              <th className="px-3 py-2 font-medium">Missing requirements</th>
+              <th className="px-3 py-2 font-medium">Access and setup</th>
               <th className="px-3 py-2 font-medium text-right">Onboarding</th>
             </tr>
           </thead>
@@ -115,14 +115,47 @@ export const DepartmentReadinessPanel: React.FC = () => {
                     {d.readiness_state === 'human_operated'
                       ? 'Human-operated'
                       : d.operational
-                        ? 'AI Operational'
+                        ? 'AI published'
                         : d.employee_configured
                           ? 'AI Incomplete'
                           : 'AI Unavailable'}
                   </span>
                 </td>
                 <td className="px-3 py-2 text-[var(--ls-muted)]">
-                  {d.missing_requirements.length > 0 ? d.missing_requirements.join(', ') : '—'}
+                  {(() => {
+                    const details: string[] = [...d.missing_requirements]
+                    if (d.employee_configured) {
+                      if (d.scope_mode === 'selected_jurisdictions') {
+                        details.push('Selected jurisdictions only')
+                      } else if (d.scope_mode === 'department_all') {
+                        details.push('All jurisdictions')
+                      }
+                      if (typeof d.permitted_tool_count === 'number') {
+                        details.push(`${d.permitted_tool_count} permitted tools`)
+                      }
+                      if (d.case_lookup_permitted === false) {
+                        details.push('Case lookup not permitted')
+                      }
+                      if (d.knowledge_lookup_permitted === false) {
+                        details.push('Knowledge lookup not permitted')
+                      }
+                      if (d.indexed_source_count === 0) {
+                        details.push('No indexed departmental guidance')
+                      } else if (typeof d.indexed_source_count === 'number') {
+                        details.push(
+                          `${d.indexed_source_count} indexed source${d.indexed_source_count === 1 ? '' : 's'}`,
+                        )
+                      }
+                    }
+                    if (details.length === 0) return '—'
+                    return (
+                      <ul className="space-y-0.5">
+                        {details.map((item) => (
+                          <li key={item}>{item}</li>
+                        ))}
+                      </ul>
+                    )
+                  })()}
                 </td>
                 <td className="px-3 py-2 text-right">
                   {!d.employee_configured && templates.some((t) => t.department_code === d.department_code) ? (

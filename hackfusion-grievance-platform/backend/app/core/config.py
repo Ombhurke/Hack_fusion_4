@@ -147,6 +147,8 @@ class Settings(BaseSettings):
     proactive_max_cases_per_cycle: int = 5
     proactive_scan_batch_size: int = 100
     proactive_cooldown_seconds: float = 900.0
+    # Comma-separated official department codes in AI scope (empty = derive dynamically from DB)
+    ai_enabled_department_codes: str = ""
 
     # Phase 5 Department Gmail OAuth & Mailbox Integration
     gmail_oauth_client_id: str | None = None

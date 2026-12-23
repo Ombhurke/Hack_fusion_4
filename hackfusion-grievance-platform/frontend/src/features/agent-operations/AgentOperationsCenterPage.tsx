@@ -145,6 +145,21 @@ const AgentOperationsCenterContent: React.FC = () => {
     [overview],
   )
 
+  const departmentOptions = useMemo(() => {
+    const map = new Map<string, string>()
+    for (const w of overview?.work_items ?? []) {
+      const code = (w.department_code ?? '').trim().toUpperCase()
+      if (code && !map.has(code)) map.set(code, w.department_name || code)
+    }
+    for (const a of overview?.assignments ?? []) {
+      const code = (a.target_department_code ?? '').trim().toUpperCase()
+      if (code && !map.has(code)) map.set(code, a.target_department_name || code)
+    }
+    return Array.from(map.entries())
+      .map(([code, name]) => ({ code, name }))
+      .sort((a, b) => a.code.localeCompare(b.code))
+  }, [overview])
+
   const runOptions = useMemo(
     () =>
       buildExecutionRunOptions(overview?.assignments ?? [], overview?.work_items ?? []).filter(
@@ -708,13 +723,23 @@ const AgentOperationsCenterContent: React.FC = () => {
 
         {!loading && activeTab === 'readiness' ? <DepartmentReadinessPanel /> : null}
 
-        {!loading && activeTab === 'memory' ? <MemoryAndFeedbackPanel /> : null}
+        {!loading && activeTab === 'memory' ? (
+          <MemoryAndFeedbackPanel
+            departments={departmentOptions}
+            defaultDepartmentCode={departmentOptions[0]?.code ?? ''}
+          />
+        ) : null}
 
         {!loading && activeTab === 'intelligence' ? (
           <DistrictIntelligencePanel intelligence={intelligence} />
         ) : null}
 
-        {!loading && activeTab === 'playground' ? <SafePlaygroundPanel /> : null}
+        {!loading && activeTab === 'playground' ? (
+          <SafePlaygroundPanel
+            departments={departmentOptions}
+            initialDepartmentCode={departmentOptions[0]?.code ?? ''}
+          />
+        ) : null}
       </div>
     </WorkspaceShell>
   )

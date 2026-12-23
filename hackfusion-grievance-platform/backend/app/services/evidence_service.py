@@ -768,6 +768,9 @@ def upload_grievance_evidence(
         ) from exc
 
     assert inserted is not None
+    from app.features.department_ai.continuation_service import notify_case_update
+
+    notify_case_update(grievance_id, "new_evidence", inserted[0], settings)
     return _row_to_attachment_item(inserted)
 
 

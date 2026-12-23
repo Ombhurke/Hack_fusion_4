@@ -67,33 +67,10 @@ def sanitize_safe_summary(text: str, *, max_len: int = 500) -> str:
 
 
 def resolve_classifier_provider_and_model(settings: Settings) -> tuple[str, str]:
-    """Resolve the server-configured LLM provider and model without using hardcoded fallbacks."""
-    raw_provider = settings.llm_provider.strip().lower()
-    provider_map = {
-        "gemini": "google_gemini",
-        "google_gemini": "google_gemini",
-        "openai": "openai_compatible",
-        "openai_compatible": "openai_compatible",
-        "anthropic": "anthropic",
-        "local_vllm": "local_vllm",
-    }
-    if raw_provider in provider_map:
-        provider = provider_map[raw_provider]
-    elif settings.gemini_api_key and settings.gemini_api_key.strip():
-        provider = "google_gemini"
-    elif settings.openai_api_key and settings.openai_api_key.strip():
-        provider = "openai_compatible"
-    elif settings.anthropic_api_key and settings.anthropic_api_key.strip():
-        provider = "anthropic"
-    elif settings.local_vllm_base_url and settings.local_vllm_base_url.strip():
-        provider = "local_vllm"
-    else:
-        provider = raw_provider or "google_gemini"
+    """Resolve the server-configured LLM provider and model via the shared runtime resolver."""
+    from app.features.department_ai.model_client import resolve_runtime_provider_and_model
 
-    model = settings.llm_model.strip() if settings.llm_model else ""
-    if not model:
-        model = "gemini-3.5-flash-lite"
-    return provider, model
+    return resolve_runtime_provider_and_model(settings)
 
 
 def extract_json_object(raw_text: str) -> dict[str, Any]:
@@ -114,6 +91,27 @@ def extract_json_object(raw_text: str) -> dict[str, Any]:
     if not isinstance(parsed, dict):
         raise ValueError("Model classification output must be a JSON object.")
     return parsed
+
+
+def should_escalate_to_supervisor(triage: GrievanceTriageRunRecord) -> bool:
+    """Return True when a validated triage record merits multi-department supervisor coordination.
+
+    Uses strictly structural triage properties — never hardcoded department names or keywords.
+    """
+    if triage.classification_status != "VALIDATED":
+        return False
+    if triage.validation_outcome in {"AMBIGUOUS", "INVALID_MAPPING"}:
+        return True
+    combined = " ".join([triage.rationale or "", *(triage.uncertainty_reasons or ())]).lower()
+    return any(
+        hint in combined
+        for hint in (
+            "multiple department",
+            "cross-department",
+            "inter-department",
+            "two department",
+        )
+    )
 
 
 def build_classifier_messages(

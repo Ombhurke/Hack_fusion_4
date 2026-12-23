@@ -511,7 +511,7 @@ class _Phase4WorkRepoMixin:
                 WHERE id = %s
                   AND status = 'RUNNING'
                   AND (employee_run_id = %s OR employee_run_id IS NULL)
-                RETURNING workflow_run_id, workflow_job_id, grievance_id, correlation_id
+                RETURNING workflow_run_id, workflow_job_id, grievance_id
                 """,
                 (
                     wi_status,
@@ -531,7 +531,7 @@ class _Phase4WorkRepoMixin:
                 if cur_row is not None:
                     return self._row_to_work_execution(cur_row)
                 raise HTTPException(status_code=404, detail="Work item not found.")
-            wf_run_id, wf_job_id, grievance_id, _ = row
+            wf_run_id, wf_job_id, grievance_id = row[:3]
 
             conn.execute(
                 """
@@ -556,7 +556,8 @@ class _Phase4WorkRepoMixin:
                 "UPDATE app.workflow_runs SET status = %s, updated_at = now() WHERE id = %s",
                 (wf_status, str(wf_run_id)),
             )
-            if wf_job_id is not None:
+            if wf_job_id is not None and not is_system_worker:
+                # Leased jobs are finalized by the worker with owner and attempt fencing.
                 job_st = (
                     "COMPLETED" if status in ("completed", "waiting_for_approval") else "FAILED"
                 )

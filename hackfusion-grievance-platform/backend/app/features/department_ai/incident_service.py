@@ -325,12 +325,25 @@ class DepartmentIncidentMatchingService:
     def decide_link(
         self, actor: AuthenticatedCitizen, link_id: UUID, payload: IncidentLinkDecisionRequest
     ) -> IncidentLinkRecordView:
-        return self._repo.decide_incident_link(
+        res = self._repo.decide_incident_link(
             actor.user_id,
             link_id,
             decision=payload.decision,
             note=payload.note,
         )
+        if res.link_status == "LINKED":
+            try:
+                from app.features.department_ai.continuation_service import notify_case_update
+
+                notify_case_update(
+                    res.source_grievance_id or res.grievance_id,
+                    "new_related_incident",
+                    res.id,
+                    self._settings,
+                )
+            except Exception:
+                pass
+        return res
 
     def get_overview(
         self,

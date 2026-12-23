@@ -72,7 +72,8 @@ def test_approval_accept_and_reject_emit_domain_continuation_events() -> None:
     )
     rec_acc = cont.get_record(f"approval:{res_acc.approval.id}:accepted")
     assert rec_acc is not None
-    assert rec_acc.status == "completed"
+    # An executed approval with no linked investigation is not a completed run.
+    assert rec_acc.status == "waiting_for_intervention"
     assert rec_acc.decision.should_continue is True
 
     svc_reject = AiApprovalService(repo=_FakeRepo("REJECTED", False))  # type: ignore[arg-type]

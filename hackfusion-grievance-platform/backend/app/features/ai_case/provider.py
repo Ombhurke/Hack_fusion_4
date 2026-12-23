@@ -207,11 +207,13 @@ class CaseProviderAdapter:
         *,
         images: list[tuple[str, str]] | None = None,
     ) -> str:
-        provider = self._settings.llm_provider.strip().lower()
-        if not provider and self._settings.gemini_api_key:
-            provider = "gemini"
+        from app.features.department_ai.model_client import resolve_runtime_provider_and_model
+
+        resolved_provider, model = resolve_runtime_provider_and_model(self._settings)
+        provider = self._settings.llm_provider.strip().lower() or (
+            "gemini" if resolved_provider == "google_gemini" else resolved_provider
+        )
         api_key = self._resolve_api_key()
-        model = self._settings.llm_model or "gemini-2.5-flash"
         timeout = self._settings.llm_timeout_seconds
 
         if provider in {"gemini", "google_gemini"}:

@@ -182,6 +182,11 @@ export interface DepartmentReadinessReport {
     department_name: string
     department_exists: boolean
     ai_scope?: boolean
+    scope_mode?: string | null
+    permitted_tool_count?: number
+    indexed_source_count?: number
+    case_lookup_permitted?: boolean
+    knowledge_lookup_permitted?: boolean
     readiness_state?: 'ai_operational' | 'ai_incomplete' | 'ai_unavailable' | 'human_operated'
     employee_configured: boolean
     employee_active: boolean

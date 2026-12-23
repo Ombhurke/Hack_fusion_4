@@ -508,14 +508,36 @@ class PostgresDepartmentCaseDataReader:
                 WHERE a.grievance_id = %s
                   AND a.deleted_at IS NULL
                   AND a.visibility <> 'PRIVATE_REDACTED'
-                ORDER BY a.created_at ASC
+                ORDER BY a.created_at DESC
                 LIMIT 5
                 """,
                 (row[0],),
             ).fetchall()
 
+        clarification = None
+        if ctx.is_system_worker and row[12] is False:
+            # Only the originating citizen's own non-sensitive clarification, under
+            # their RLS identity. Never copy a raw message into an execution receipt.
+            from app.features.department_ai.classification_service import sanitize_safe_summary
+
+            with open_rls_transaction(ctx.actor_user_id, self._settings) as scoped:
+                reply = scoped.execute(
+                    """
+                    SELECT m.message_body FROM app.grievance_messages m
+                    JOIN app.grievances g ON g.id = m.grievance_id
+                    WHERE g.id = %s AND g.citizen_user_id = %s AND g.department_id = %s
+                      AND g.identity_hiding IS FALSE AND g.is_sensitive IS FALSE
+                      AND m.sender_type = 'CITIZEN' AND m.message_kind = 'CLARIFICATION'
+                    ORDER BY m.created_at DESC, m.id DESC LIMIT 1
+                    """,
+                    (row[0], ctx.actor_user_id, ctx.department_id),
+                ).fetchone()
+            if reply:
+                clarification = sanitize_safe_summary(str(reply[0]), max_len=400)
+
         return {
             "grievance_id": str(row[0]),
+            "unverified_citizen_clarification": clarification,
             "tracking_ref": row[1],
             "title": row[2],
             "public_summary": row[3],
@@ -1767,25 +1789,12 @@ class Phase2ToolExecutor:
                         grievance_id=g_id,
                     )
 
-                settings = getattr(self._reader, "_settings", None)
-                if (
-                    settings is not None
-                    and (getattr(settings, "gemini_api_key", None) or "").strip()
-                ):
-                    provider_id = "google_gemini"
-                elif settings is not None and (getattr(settings, "llm_provider", "") or "").strip():
-                    provider_id = (
-                        "google_gemini"
-                        if settings.llm_provider.strip().lower() in {"gemini", "google_gemini"}
-                        else "openai_compatible"
-                    )
-                else:
-                    provider_id = "google_gemini"
-                model_name = (
-                    (getattr(settings, "llm_model", None) or "gemini-2.5-flash")
-                    if settings is not None
-                    else "gemini-2.5-flash"
+                from app.features.department_ai.model_client import (
+                    resolve_runtime_provider_and_model,
                 )
+
+                settings = getattr(self._reader, "_settings", None)
+                provider_id, model_name = resolve_runtime_provider_and_model(settings)
                 images = [item["image"] for item in items if "image" in item]
                 prompt_lines = [
                     f"Grievance {record['tracking_ref']}: {record.get('title') or ''}",
