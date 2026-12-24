@@ -56,6 +56,11 @@ SORT_ORDER_SQL: dict[QueueSortOption, str] = {
 }
 
 from app.services.civic_impact_service import assess_vulnerable_proximity
+from app.services.domino_detector_service import (
+    DominoCoordinationContext,
+    detect_domino_dependency,
+)
+from app.services.relapse_radar_service import RelapseContext, detect_relapse_for_grievance
 
 ALLOWED_QUEUE_ROLES = ("officer", "supervisor")
 
@@ -394,6 +399,36 @@ def list_department_work_queue(
             """
         ).fetchall()
 
+        relapse_by_id: dict[uuid.UUID, RelapseContext] = {}
+        domino_by_id: dict[uuid.UUID, DominoCoordinationContext] = {}
+        for row in list_rows:
+            lat = float(row[19]) if len(row) > 19 and row[19] is not None else None
+            lon = float(row[20]) if len(row) > 20 and row[20] is not None else None
+            if lat is not None and lon is not None and not bool(row[16]):
+                rel = detect_relapse_for_grievance(
+                    conn,
+                    grievance_id=row[0],
+                    category_id=str(row[4]),
+                    latitude=lat,
+                    longitude=lon,
+                    created_at=row[17],
+                )
+                if rel.is_relapse:
+                    relapse_by_id[row[0]] = rel
+                if str(row[12]) not in ("RESOLVED", "CLOSED", "DRAFT"):
+                    dom = detect_domino_dependency(
+                        conn,
+                        grievance_id=row[0],
+                        department_id=row[7],
+                        department_name=str(row[8]),
+                        category_id=str(row[4]),
+                        latitude=lat,
+                        longitude=lon,
+                        created_at=row[17],
+                    )
+                    if dom.has_cross_dept_dependency:
+                        domino_by_id[row[0]] = dom
+
     items = []
     for row in list_rows:
         lat = float(row[19]) if len(row) > 19 and row[19] is not None else None
@@ -435,6 +470,8 @@ def list_department_work_queue(
                 created_at=row[17],
                 updated_at=row[18],
                 civic_risk=civic_risk,
+                relapse_context=relapse_by_id.get(row[0]),
+                domino_context=domino_by_id.get(row[0]),
             )
         )
 

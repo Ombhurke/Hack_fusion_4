@@ -78,6 +78,22 @@ export const OfficerQueueCard: React.FC<OfficerQueueCardProps> = ({
                 {item.civic_risk.risk_boost_reason}
               </span>
             ) : null}
+            {item.relapse_context?.is_relapse && item.relapse_context.relapse_reason ? (
+              <span
+                translate="no"
+                className="notranslate inline-flex items-center rounded border border-rose-300 bg-rose-50 px-2 py-0.5 text-xs font-semibold text-rose-900"
+              >
+                {item.relapse_context.relapse_reason}
+              </span>
+            ) : null}
+            {item.domino_context?.has_cross_dept_dependency && item.domino_context.coordination_reason ? (
+              <span
+                translate="no"
+                className="notranslate inline-flex items-center rounded border border-indigo-300 bg-indigo-50 px-2 py-0.5 text-xs font-semibold text-indigo-900"
+              >
+                {item.domino_context.coordination_reason}
+              </span>
+            ) : null}
           </div>
 
           {headingLevel === 3 ? (

@@ -36,6 +36,52 @@ export function fetchAllowedTransitions(refOrId: string): Promise<AllowedTransit
   )
 }
 
+export interface ClosureProofVerificationResult {
+  grievance_id: string
+  attachment_id: string
+  verification_status:
+    | 'VERIFIED_ONSITE'
+    | 'FLAGGED_OFFSITE'
+    | 'FLAGGED_STALE_PHOTO'
+    | 'MISSING_EXIF_METADATA'
+  distance_meters: number | null
+  captured_at: string | null
+  requires_supervisor_review: boolean
+  exif_stripped: boolean
+  summary: string
+}
+
+export async function uploadClosureProof(
+  refOrId: string,
+  file: File,
+): Promise<ClosureProofVerificationResult> {
+  const token = await getCurrentAccessToken()
+  if (!token) throw new LokSunoApiError(401, 'Session expired')
+
+  const formData = new FormData()
+  formData.append('file', file)
+
+  const response = await fetch(
+    `${API_BASE_URL}/api/v1/officer/grievances/${encodeURIComponent(refOrId)}/closure-proof`,
+    {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}` },
+      body: formData,
+    },
+  )
+  if (!response.ok) {
+    let detail = 'Closure proof upload failed'
+    try {
+      const payload = (await response.json()) as { detail?: string }
+      if (typeof payload.detail === 'string' && payload.detail.trim()) detail = payload.detail
+    } catch {
+      // ignore non-json
+    }
+    throw new LokSunoApiError(response.status, detail)
+  }
+  return (await response.json()) as ClosureProofVerificationResult
+}
+
 export function commitStatusTransition(
   refOrId: string,
   payload: {

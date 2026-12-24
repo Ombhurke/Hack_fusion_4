@@ -12,6 +12,8 @@ from app.schemas.citizen import (
     CategoryMasterItem,
     JurisdictionItem,
 )
+from app.services.domino_detector_service import DominoCoordinationContext
+from app.services.relapse_radar_service import RelapseContext
 
 CanonicalStatus = Literal[
     "DRAFT",
@@ -124,6 +126,8 @@ class OfficerQueueCaseCard(BaseModel):
     created_at: datetime
     updated_at: datetime
     civic_risk: CivicRiskContext | None = None
+    relapse_context: RelapseContext | None = None
+    domino_context: DominoCoordinationContext | None = None
 
 
 class OfficerWorkQueueResponse(BaseModel):

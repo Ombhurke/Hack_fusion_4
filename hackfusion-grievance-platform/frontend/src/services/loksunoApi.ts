@@ -170,6 +170,34 @@ export async function fetchGrievanceDetail(refOrId: string): Promise<GrievanceDe
   return apiRequest<GrievanceDetail>(`/api/v1/grievances/${encodeURIComponent(refOrId)}`)
 }
 
+export interface LegacyClosedRecordPayload {
+  title: string
+  category_id: string
+  department_id: string
+  jurisdiction_id?: string | null
+  locality: string
+  latitude: number
+  longitude: number
+  closed_at: string
+  prior_reference?: string | null
+}
+
+export interface LegacyClosedRecordResponse {
+  grievance_id: string
+  tracking_ref: string
+  closed_at: string
+  status: string
+}
+
+export async function createLegacyClosedRecord(
+  payload: LegacyClosedRecordPayload,
+): Promise<LegacyClosedRecordResponse> {
+  return apiRequest<LegacyClosedRecordResponse>('/api/v1/officer/grievances/legacy-closed', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  })
+}
+
 export async function getCitizenGrievanceQueueStatus(refOrId: string): Promise<WardQueueStatus> {
   return apiRequest<WardQueueStatus>(
     `/api/v1/grievances/${encodeURIComponent(refOrId)}/queue-status`,

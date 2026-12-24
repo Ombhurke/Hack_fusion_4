@@ -55,6 +55,28 @@ export interface OfficerQueueCaseCardItem {
   created_at: string
   updated_at: string
   civic_risk?: CivicRiskContext | null
+  relapse_context?: RelapseContext | null
+  domino_context?: DominoCoordinationContext | null
+}
+
+export interface DominoCoordinationContext {
+  has_cross_dept_dependency: boolean
+  peer_grievance_id: string | null
+  peer_tracking_ref: string | null
+  peer_department_name: string | null
+  peer_category_id: string | null
+  distance_meters: number | null
+  recommended_sequence: string | null
+  coordination_reason: string | null
+}
+
+export interface RelapseContext {
+  is_relapse: boolean
+  prior_grievance_id: string | null
+  prior_tracking_ref: string | null
+  distance_meters: number | null
+  survival_days: number | null
+  relapse_reason: string | null
 }
 
 export interface CivicRiskContext {

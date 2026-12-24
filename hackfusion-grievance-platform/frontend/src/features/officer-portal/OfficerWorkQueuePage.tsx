@@ -15,7 +15,11 @@ import {
   type AuthActionError,
   type CitizenAuthSession,
 } from '../../services/authService'
-import { fetchOfficerWorkQueue, LokSunoApiError } from '../../services/loksunoApi'
+import {
+  createLegacyClosedRecord,
+  fetchOfficerWorkQueue,
+  LokSunoApiError,
+} from '../../services/loksunoApi'
 import type { PriorityLevel } from '../../types/citizen'
 import type {
   AssignmentFilterScope,
@@ -88,6 +92,18 @@ export const OfficerWorkQueueContent: React.FC<OfficerWorkQueueContentProps> = (
     buildInitialFilters(initialViewMode),
   )
   const [searchDraft, setSearchDraft] = useState<string>('')
+  const [showLegacyForm, setShowLegacyForm] = useState(false)
+  const [legacyTitle, setLegacyTitle] = useState('')
+  const [legacyDeptId, setLegacyDeptId] = useState('')
+  const [legacyCategoryId, setLegacyCategoryId] = useState('')
+  const [legacyLocality, setLegacyLocality] = useState('')
+  const [legacyLat, setLegacyLat] = useState('19.1615')
+  const [legacyLon, setLegacyLon] = useState('77.3112')
+  const [legacyClosedDate, setLegacyClosedDate] = useState('')
+  const [legacyPriorRef, setLegacyPriorRef] = useState('')
+  const [legacySubmitting, setLegacySubmitting] = useState(false)
+  const [legacyBanner, setLegacyBanner] = useState<string | null>(null)
+  const [legacyError, setLegacyError] = useState<string | null>(null)
   const [queueData, setQueueData] = useState<OfficerWorkQueueResponse | null>(null)
   const [isLoading, setIsLoading] = useState<boolean>(false)
   const [accessDenied, setAccessDenied] = useState<boolean>(false)
@@ -300,14 +316,173 @@ export const OfficerWorkQueueContent: React.FC<OfficerWorkQueueContentProps> = (
                     </p>
                   ) : null}
                 </div>
-                <button
-                  type="button"
-                  onClick={handleResetFilters}
-                  className="rounded-md border border-[var(--ls-border)] bg-white px-3 py-1.5 text-xs font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-surface-paper)]"
-                >
-                  {t('officerQueue.resetFilters')}
-                </button>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowLegacyForm((prev) => !prev)
+                      setLegacyError(null)
+                      setLegacyBanner(null)
+                    }}
+                    className="rounded-md border border-[var(--ls-brand-800)] bg-white px-3 py-1.5 text-xs font-semibold text-[var(--ls-brand-800)] hover:bg-[var(--ls-brand-50)]"
+                  >
+                    {showLegacyForm ? 'Close Legacy Form' : '+ Log Legacy Closed Record'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleResetFilters}
+                    className="rounded-md border border-[var(--ls-border)] bg-white px-3 py-1.5 text-xs font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-surface-paper)]"
+                  >
+                    {t('officerQueue.resetFilters')}
+                  </button>
+                </div>
               </div>
+
+              {legacyBanner ? (
+                <div
+                  role="status"
+                  className="mt-3 rounded-md border border-emerald-300 bg-emerald-50 px-3.5 py-2 text-xs font-medium text-emerald-900"
+                >
+                  {legacyBanner}
+                </div>
+              ) : null}
+
+              {showLegacyForm ? (
+                <form
+                  onSubmit={async (e) => {
+                    e.preventDefault()
+                    const deptId =
+                      legacyDeptId || queueData?.permitted_departments[0]?.department_id || ''
+                    const catId =
+                      legacyCategoryId || queueData?.filter_options.categories[0]?.category_id || ''
+                    if (!deptId || !catId || !legacyClosedDate) {
+                      setLegacyError('Select department, category, and closed date.')
+                      return
+                    }
+                    setLegacySubmitting(true)
+                    setLegacyError(null)
+                    try {
+                      const created = await createLegacyClosedRecord({
+                        title: legacyTitle.trim(),
+                        department_id: deptId,
+                        category_id: catId,
+                        locality: legacyLocality.trim(),
+                        latitude: Number(legacyLat),
+                        longitude: Number(legacyLon),
+                        closed_at: new Date(`${legacyClosedDate}T12:00:00Z`).toISOString(),
+                        prior_reference: legacyPriorRef.trim() || null,
+                      })
+                      setLegacyBanner(
+                        `Logged legacy record ${created.tracking_ref}. New nearby complaints within 50m & 90 days will now auto-flag as Relapses.`,
+                      )
+                      setLegacyTitle('')
+                      setLegacyLocality('')
+                      setLegacyPriorRef('')
+                      setShowLegacyForm(false)
+                    } catch (err) {
+                      setLegacyError(
+                        err instanceof Error ? err.message : 'Failed to log legacy closed record.',
+                      )
+                    } finally {
+                      setLegacySubmitting(false)
+                    }
+                  }}
+                  className="mt-4 rounded-lg border border-slate-200 bg-slate-50 p-4"
+                >
+                  <h2 className="text-sm font-semibold text-slate-900">
+                    Log Historical / Pre-LokSuno Closed Record (90-Day Relapse Radar)
+                  </h2>
+                  <p className="mt-0.5 text-xs text-slate-600">
+                    Import an old closed fix from municipal registers so any repeat failure within 50m &amp; 90 days is flagged immediately.
+                  </p>
+                  {legacyError ? (
+                    <p role="alert" className="mt-2 text-xs font-medium text-red-700">
+                      {legacyError}
+                    </p>
+                  ) : null}
+                  <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                    <input
+                      type="text"
+                      required
+                      minLength={5}
+                      value={legacyTitle}
+                      onChange={(e) => setLegacyTitle(e.target.value)}
+                      placeholder="Issue title (e.g. Pothole patched near bus stand)"
+                      className="rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs sm:col-span-2"
+                    />
+                    <select
+                      value={legacyDeptId || queueData?.permitted_departments[0]?.department_id || ''}
+                      onChange={(e) => setLegacyDeptId(e.target.value)}
+                      className="rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+                    >
+                      {(queueData?.permitted_departments ?? []).map((d) => (
+                        <option key={`${d.department_id}-${d.role}`} value={d.department_id}>
+                          {d.department_name}
+                        </option>
+                      ))}
+                    </select>
+                    <select
+                      value={legacyCategoryId || queueData?.filter_options.categories[0]?.category_id || ''}
+                      onChange={(e) => setLegacyCategoryId(e.target.value)}
+                      className="rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+                    >
+                      {(queueData?.filter_options.categories ?? []).map((c) => (
+                        <option key={c.category_id} value={c.category_id}>
+                          {c.category_name} — {c.subcategory}
+                        </option>
+                      ))}
+                    </select>
+                    <input
+                      type="text"
+                      required
+                      minLength={2}
+                      value={legacyLocality}
+                      onChange={(e) => setLegacyLocality(e.target.value)}
+                      placeholder="Locality (e.g. Shivaji Nagar)"
+                      className="rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+                    />
+                    <input
+                      type="number"
+                      step="any"
+                      required
+                      value={legacyLat}
+                      onChange={(e) => setLegacyLat(e.target.value)}
+                      placeholder="Latitude"
+                      className="rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+                    />
+                    <input
+                      type="number"
+                      step="any"
+                      required
+                      value={legacyLon}
+                      onChange={(e) => setLegacyLon(e.target.value)}
+                      placeholder="Longitude"
+                      className="rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+                    />
+                    <input
+                      type="date"
+                      required
+                      value={legacyClosedDate}
+                      onChange={(e) => setLegacyClosedDate(e.target.value)}
+                      className="rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+                    />
+                    <input
+                      type="text"
+                      value={legacyPriorRef}
+                      onChange={(e) => setLegacyPriorRef(e.target.value)}
+                      placeholder="Old Register Ref (optional)"
+                      className="rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs sm:col-span-2"
+                    />
+                    <button
+                      type="submit"
+                      disabled={legacySubmitting}
+                      className="rounded-md bg-[var(--ls-brand-800)] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[var(--ls-brand-700)] disabled:opacity-60"
+                    >
+                      {legacySubmitting ? 'Saving…' : 'Save Legacy Record'}
+                    </button>
+                  </div>
+                </form>
+              ) : null}
 
               <div
                 className="mt-4 flex flex-wrap items-center gap-2"

@@ -385,12 +385,35 @@ def apply_status_transition_in_tx(
             detail=f"reason_code is required when transitioning to {payload.to_status}.",
         )
 
+    effective_to_status = payload.to_status
+    if effective_role == "officer" and payload.to_status == "RESOLVED":
+        try:
+            proof_row = conn.execute(
+                """
+                SELECT action
+                FROM app.audit_events
+                WHERE grievance_id = %s
+                  AND action IN ('CLOSURE_PROOF_VERIFIED', 'CLOSURE_PROOF_FLAGGED')
+                ORDER BY created_at DESC
+                LIMIT 1;
+                """,
+                (grievance_id,),
+            ).fetchone()
+            if proof_row is not None and str(proof_row[0]) == "CLOSURE_PROOF_FLAGGED":
+                effective_to_status = "RESOLUTION_PENDING_REVIEW"
+                reason_code = reason_code or "CLOSURE_PROOF_FLAGGED"
+                safe_note = (
+                    f"{safe_note} | " if safe_note else ""
+                ) + "Auto-routed to Supervisor Review: flagged/unverified closure proof."
+        except Exception:
+            pass
+
     now = datetime.now(UTC)
-    next_resolved_at = now if payload.to_status == "RESOLVED" else resolved_at
+    next_resolved_at = now if effective_to_status == "RESOLVED" else resolved_at
     next_closed_at = (
         None
-        if payload.to_status == "REOPENED"
-        else (now if payload.to_status == "CLOSED" else closed_at)
+        if effective_to_status == "REOPENED"
+        else (now if effective_to_status == "CLOSED" else closed_at)
     )
 
     try:
@@ -406,7 +429,7 @@ def apply_status_transition_in_tx(
                 RETURNING version, updated_at
                 """,
                 (
-                    payload.to_status,
+                    effective_to_status,
                     next_resolved_at,
                     next_closed_at,
                     now,
@@ -434,7 +457,7 @@ def apply_status_transition_in_tx(
                 (
                     grievance_id,
                     from_status,
-                    payload.to_status,
+                    effective_to_status,
                     actor_user_id,
                     effective_kind,
                     reason_code,
@@ -460,7 +483,7 @@ def apply_status_transition_in_tx(
                 target_id=str(grievance_id),
                 safe_metadata={
                     "from_status": from_status,
-                    "to_status": payload.to_status,
+                    "to_status": effective_to_status,
                     "reason_code": reason_code,
                 },
             ),
@@ -479,8 +502,8 @@ def apply_status_transition_in_tx(
         grievance_id=grievance_id,
         tracking_ref=tracking_ref,
         from_status=from_status,  # type: ignore[arg-type]
-        to_status=payload.to_status,
-        status_label=status_to_label(payload.to_status),
+        to_status=effective_to_status,  # type: ignore[arg-type]
+        status_label=status_to_label(effective_to_status),
         version=next_version,
         status_history_id=history_id,
         resolved_at=next_resolved_at,
