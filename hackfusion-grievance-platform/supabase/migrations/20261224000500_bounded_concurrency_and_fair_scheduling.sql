@@ -46,6 +46,8 @@ CREATE UNIQUE INDEX IF NOT EXISTS uq_workflow_jobs_active_proactive_per_grievanc
       AND status IN ('PENDING', 'LEASED', 'FAILED');
 
 -- 4. Update enqueue_grievance_classification_job to persist department_id for fast fair scheduling
+--    while preserving its exact live return signature, authorization checks, workflow_runs row,
+--    and execution_events audit entry.
 DO $$
 BEGIN
     IF to_regprocedure('app.enqueue_grievance_classification_job(uuid,text)') IS NOT NULL THEN
@@ -53,52 +55,99 @@ BEGIN
             p_grievance_id uuid,
             p_idempotency_key text
         )
-        RETURNS uuid
+        RETURNS TABLE(workflow_run_id uuid, workflow_job_id uuid, correlation_id uuid)
         LANGUAGE plpgsql
         SECURITY DEFINER
-        SET search_path = ''
+        SET search_path TO ''
         AS $fn$
         DECLARE
-            v_job_id uuid;
-            v_dept_id uuid;
+            v_actor_id uuid;
+            v_grievance app.grievances%ROWTYPE;
+            v_existing_job app.workflow_jobs%ROWTYPE;
+            v_wf_run app.workflow_runs%ROWTYPE;
+            v_corr_id uuid;
+            v_wf_run_id uuid;
+            v_wf_job_id uuid;
         BEGIN
-            SELECT g.department_id INTO v_dept_id
-            FROM app.grievances g
-            WHERE g.id = p_grievance_id;
+            v_actor_id := app.current_actor_id();
+            IF v_actor_id IS NULL THEN
+                RAISE EXCEPTION 'Authenticated actor claim is required.' USING ERRCODE = '42501';
+            END IF;
 
-            INSERT INTO app.workflow_jobs (
-                job_type,
-                grievance_id,
-                department_id,
-                idempotency_key,
-                status,
-                next_retry_at
-            )
-            VALUES (
-                'classify_and_route_grievance',
-                p_grievance_id,
-                v_dept_id,
-                p_idempotency_key,
-                'PENDING',
-                now()
-            )
-            ON CONFLICT (idempotency_key) DO NOTHING
-            RETURNING id INTO v_job_id;
+            SELECT * INTO v_grievance FROM app.grievances g WHERE g.id = p_grievance_id;
+            IF NOT FOUND THEN
+                RAISE EXCEPTION 'Grievance % not found.', p_grievance_id USING ERRCODE = 'P0002';
+            END IF;
 
-            IF v_job_id IS NULL THEN
-                SELECT j.id INTO v_job_id
-                FROM app.workflow_jobs j
-                WHERE j.idempotency_key = p_idempotency_key
-                   OR (
-                       j.grievance_id = p_grievance_id
-                       AND j.job_type = 'classify_and_route_grievance'
-                       AND j.status IN ('PENDING', 'LEASED', 'FAILED')
-                   )
-                ORDER BY j.created_at DESC
+            IF v_grievance.citizen_user_id <> v_actor_id
+               AND NOT app.is_platform_admin(v_actor_id)
+               AND NOT EXISTS (
+                   SELECT 1 FROM app.staff_assignments sa
+                   WHERE sa.user_id = v_actor_id
+                     AND sa.is_active = true
+                     AND sa.role IN ('officer', 'supervisor', 'admin')
+                     AND sa.department_id = v_grievance.department_id
+               ) THEN
+                RAISE EXCEPTION 'Not authorized to enqueue classification for this grievance.'
+                    USING ERRCODE = '42501';
+            END IF;
+
+            SELECT * INTO v_existing_job
+            FROM app.workflow_jobs wj
+            WHERE wj.idempotency_key = p_idempotency_key;
+
+            IF NOT FOUND THEN
+                SELECT * INTO v_existing_job
+                FROM app.workflow_jobs wj
+                WHERE wj.grievance_id = p_grievance_id
+                  AND wj.job_type = 'classify_and_route_grievance'
+                  AND wj.status IN ('PENDING', 'LEASED', 'FAILED')
+                ORDER BY wj.created_at DESC
                 LIMIT 1;
             END IF;
 
-            RETURN v_job_id;
+            IF FOUND THEN
+                SELECT * INTO v_wf_run FROM app.workflow_runs wr WHERE wr.id = v_existing_job.workflow_run_id;
+                RETURN QUERY SELECT v_wf_run.id, v_existing_job.id, v_wf_run.correlation_id;
+                RETURN;
+            END IF;
+
+            v_corr_id := gen_random_uuid();
+
+            INSERT INTO app.workflow_runs (
+                grievance_id, workflow_name, status, correlation_id, started_at
+            )
+            VALUES (
+                p_grievance_id, 'grievance_classification_and_dispatch', 'QUEUED', v_corr_id, now()
+            )
+            RETURNING id INTO v_wf_run_id;
+
+            INSERT INTO app.workflow_jobs (
+                job_type, grievance_id, department_id, workflow_run_id, idempotency_key, status, attempt_count
+            )
+            VALUES (
+                'classify_and_route_grievance', p_grievance_id, v_grievance.department_id, v_wf_run_id, p_idempotency_key, 'PENDING', 0
+            )
+            RETURNING id INTO v_wf_job_id;
+
+            INSERT INTO app.execution_events (
+                workflow_run_id, grievance_id, event_type, actor_kind, actor_id, correlation_id, safe_payload
+            )
+            VALUES (
+                v_wf_run_id,
+                p_grievance_id,
+                'grievance.classification_enqueued',
+                'system',
+                v_actor_id::text,
+                v_corr_id,
+                jsonb_build_object(
+                    'grievance_id', p_grievance_id,
+                    'workflow_job_id', v_wf_job_id,
+                    'idempotency_key', p_idempotency_key
+                )
+            );
+
+            RETURN QUERY SELECT v_wf_run_id, v_wf_job_id, v_corr_id;
         END;
         $fn$;
     END IF;
