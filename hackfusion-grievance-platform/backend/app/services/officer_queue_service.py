@@ -21,6 +21,7 @@ from app.schemas.citizen import (
 from app.schemas.officer_queue import (
     AssignmentFilterScope,
     CanonicalStatus,
+    CivicRiskContext,
     OfficerQueueAppliedFilters,
     OfficerQueueCaseCard,
     OfficerQueueFilterOptions,
@@ -53,6 +54,8 @@ SORT_ORDER_SQL: dict[QueueSortOption, str] = {
         f"{PRIORITY_RANK_CASE_SQL}, g.sla_due_at ASC NULLS LAST, g.created_at ASC, g.id ASC"
     ),
 }
+
+from app.services.civic_impact_service import assess_vulnerable_proximity
 
 ALLOWED_QUEUE_ROLES = ("officer", "supervisor")
 
@@ -337,11 +340,22 @@ def list_department_work_queue(
                 g.assigned_officer_id,
                 g.is_sensitive,
                 g.created_at,
-                g.updated_at
+                g.updated_at,
+                CASE
+                    WHEN g.is_sensitive = false AND gl.exact_point IS NOT NULL
+                        THEN extensions.ST_Y(gl.exact_point::extensions.geometry)
+                    ELSE NULL
+                END AS latitude,
+                CASE
+                    WHEN g.is_sensitive = false AND gl.exact_point IS NOT NULL
+                        THEN extensions.ST_X(gl.exact_point::extensions.geometry)
+                    ELSE NULL
+                END AS longitude
             FROM app.grievances g
             JOIN app.category_master cm ON cm.category_id = g.category_id
             JOIN app.departments d ON d.id = g.department_id
             LEFT JOIN app.jurisdictions j ON j.id = g.jurisdiction_id
+            LEFT JOIN app.grievance_locations gl ON gl.grievance_id = g.id
             WHERE {combined_where}
             ORDER BY {order_sql}
             LIMIT %s OFFSET %s;
@@ -380,32 +394,49 @@ def list_department_work_queue(
             """
         ).fetchall()
 
-    items = [
-        OfficerQueueCaseCard(
-            id=row[0],
-            tracking_ref=row[1],
-            title=row[2],
-            public_summary=row[3],
-            category_id=row[4],
-            category_name=row[5],
-            subcategory=row[6],
-            department_id=row[7],
-            department_name=row[8],
-            jurisdiction_id=row[9],
-            taluka_name=row[10],
-            locality=row[11],
-            canonical_status=row[12],
-            status_label=status_to_label(row[12]),
-            priority=row[13] if row[13] in VALID_PRIORITIES else None,
-            sla_due_at=row[14],
-            assigned_officer_id=row[15],
-            is_assigned_to_me=(row[15] == actor.user_id),
-            is_sensitive=bool(row[16]),
-            created_at=row[17],
-            updated_at=row[18],
+    items = []
+    for row in list_rows:
+        lat = float(row[19]) if len(row) > 19 and row[19] is not None else None
+        lon = float(row[20]) if len(row) > 20 and row[20] is not None else None
+        risk = assess_vulnerable_proximity(lat, lon)
+        civic_risk = (
+            CivicRiskContext(
+                has_vulnerable_proximity=risk.has_vulnerable_proximity,
+                nearest_landmark_name=risk.nearest_landmark_name,
+                nearest_landmark_type=risk.nearest_landmark_type,
+                distance_meters=risk.distance_meters,
+                risk_multiplier=risk.risk_multiplier,
+                risk_boost_reason=risk.risk_boost_reason,
+            )
+            if risk.has_vulnerable_proximity
+            else None
         )
-        for row in list_rows
-    ]
+        items.append(
+            OfficerQueueCaseCard(
+                id=row[0],
+                tracking_ref=row[1],
+                title=row[2],
+                public_summary=row[3],
+                category_id=row[4],
+                category_name=row[5],
+                subcategory=row[6],
+                department_id=row[7],
+                department_name=row[8],
+                jurisdiction_id=row[9],
+                taluka_name=row[10],
+                locality=row[11],
+                canonical_status=row[12],
+                status_label=status_to_label(row[12]),
+                priority=row[13] if row[13] in VALID_PRIORITIES else None,
+                sla_due_at=row[14],
+                assigned_officer_id=row[15],
+                is_assigned_to_me=(row[15] == actor.user_id),
+                is_sensitive=bool(row[16]),
+                created_at=row[17],
+                updated_at=row[18],
+                civic_risk=civic_risk,
+            )
+        )
 
     categories = [
         CategoryMasterItem(

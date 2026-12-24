@@ -34,6 +34,7 @@ import type {
   TemporalGeoViewResponse,
   TimeGrain,
   UpdateCitizenProfilePayload,
+  WardQueueStatus,
 } from '../types/citizen'
 import type {
   AuditComparisonFilters,
@@ -167,6 +168,12 @@ export async function fetchMyGrievances(
 
 export async function fetchGrievanceDetail(refOrId: string): Promise<GrievanceDetail> {
   return apiRequest<GrievanceDetail>(`/api/v1/grievances/${encodeURIComponent(refOrId)}`)
+}
+
+export async function getCitizenGrievanceQueueStatus(refOrId: string): Promise<WardQueueStatus> {
+  return apiRequest<WardQueueStatus>(
+    `/api/v1/grievances/${encodeURIComponent(refOrId)}/queue-status`,
+  )
 }
 
 function parseReceiptFilename(contentDisposition: string | null, fallbackRef: string): string {

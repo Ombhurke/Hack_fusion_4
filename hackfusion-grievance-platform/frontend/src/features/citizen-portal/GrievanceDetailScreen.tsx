@@ -1,4 +1,4 @@
-import React, { useState } from 'react'
+import React, { useEffect, useState } from 'react'
 import { EvidenceAttachmentSection } from '../../components/EvidenceAttachmentSection'
 import { GrievanceCommunicationThread } from '../../components/GrievanceCommunicationThread'
 import { ReceiptDownloadButton } from '../../components/ReceiptDownloadButton'
@@ -12,7 +12,9 @@ import type {
   GrievanceAttachmentItem,
   GrievanceDetail,
   ResolutionFeedbackOverviewResponse,
+  WardQueueStatus,
 } from '../../types/citizen'
+import { getCitizenGrievanceQueueStatus } from '../../services/loksunoApi'
 import { CitizenActivityTimeline } from '../activity-timeline'
 import {
   ResolutionVerificationCard,
@@ -65,6 +67,33 @@ export const GrievanceDetailScreen: React.FC<GrievanceDetailScreenProps> = ({
     grievanceId: string
     items: GrievanceAttachmentItem[]
   } | null>(null)
+  const [wardQueueState, setWardQueueState] = useState<{
+    trackingRef: string
+    status: WardQueueStatus
+  } | null>(null)
+
+  useEffect(() => {
+    if (!detail?.tracking_ref) return
+    let active = true
+    const ref = detail.tracking_ref
+    getCitizenGrievanceQueueStatus(ref)
+      .then((res) => {
+        if (active && res && typeof res.expected_visit_window === 'string') {
+          setWardQueueState({ trackingRef: ref, status: res })
+        }
+      })
+      .catch(() => {
+        // Non-blocking transparency card: ignore errors when offline or mocked
+      })
+    return () => {
+      active = false
+    }
+  }, [detail?.tracking_ref])
+
+  const wardQueue =
+    detail && wardQueueState && wardQueueState.trackingRef === detail.tracking_ref
+      ? wardQueueState.status
+      : null
 
   const currentAttachments =
     detail && attachmentOverrides && attachmentOverrides.grievanceId === detail.id
@@ -224,6 +253,42 @@ export const GrievanceDetailScreen: React.FC<GrievanceDetailScreenProps> = ({
             </h1>
           </div>
         </div>
+
+        {wardQueue ? (
+          <div className="mt-4 rounded-lg border border-blue-200 bg-blue-50/70 p-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 className="text-sm font-semibold text-slate-900">{t('wardQueue.title')}</h2>
+              <span translate="no" className="notranslate text-xs font-medium text-blue-900">
+                {wardQueue.jurisdiction_name || wardQueue.department_name}
+              </span>
+            </div>
+            <div className="mt-3 grid grid-cols-1 gap-3 text-xs sm:grid-cols-3">
+              <div>
+                <span className="block text-[var(--ls-muted)]">{t('wardQueue.position')}</span>
+                <span translate="no" className="notranslate text-base font-bold text-slate-900">
+                  {wardQueue.queue_position != null
+                    ? `#${wardQueue.queue_position} / ${wardQueue.total_active_in_ward}`
+                    : '—'}
+                </span>
+              </div>
+              <div>
+                <span className="block text-[var(--ls-muted)]">{t('wardQueue.expectedWindow')}</span>
+                <span translate="no" className="notranslate font-semibold text-slate-900">
+                  {wardQueue.expected_visit_window}
+                </span>
+              </div>
+              <div>
+                <span className="block text-[var(--ls-muted)]">{t('wardQueue.urgentAhead')}</span>
+                <span translate="no" className="notranslate font-semibold text-slate-900">
+                  {wardQueue.higher_urgency_ahead}
+                </span>
+              </div>
+            </div>
+            <p translate="no" className="notranslate mt-2 text-xs text-slate-700">
+              {wardQueue.transparency_note}
+            </p>
+          </div>
+        ) : null}
 
         <dl className="mt-5 grid grid-cols-1 gap-4 border-b border-[var(--ls-border)] pb-5 text-sm sm:grid-cols-2 lg:grid-cols-3">
           <div>

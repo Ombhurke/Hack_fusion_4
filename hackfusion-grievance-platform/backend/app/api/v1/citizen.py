@@ -72,6 +72,10 @@ from app.services import (
 )
 from app.services.evidence_service import StorageGateway, get_storage_gateway
 from app.services.service_area_service import ServiceAreaProvider, get_service_area_provider
+from app.services.ward_queue_service import (
+    WardQueueStatusResponse,
+    get_citizen_ward_queue_status,
+)
 
 router = APIRouter(tags=["citizen"])
 
@@ -188,6 +192,16 @@ def read_my_grievance_detail(
 ) -> GrievanceDetailResponse:
     """Return full details and status history for a citizen-owned grievance."""
     return citizen_service.get_citizen_grievance_detail(citizen, ref_or_id, settings)
+
+
+@router.get("/grievances/{ref_or_id}/queue-status", response_model=WardQueueStatusResponse)
+def read_my_grievance_queue_status(
+    ref_or_id: str,
+    citizen: AuthenticatedCitizen = Depends(get_current_citizen),
+    settings: Settings = Depends(get_settings),
+) -> WardQueueStatusResponse:
+    """Return privacy-safe live ward queue position and estimated visit window (#5)."""
+    return get_citizen_ward_queue_status(citizen, ref_or_id, settings)
 
 
 @router.get("/grievances/{ref_or_id}/receipt.pdf")

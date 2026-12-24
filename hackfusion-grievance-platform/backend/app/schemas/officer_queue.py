@@ -88,6 +88,17 @@ class OfficerQueueAppliedFilters(BaseModel):
     sort: QueueSortOption = "newest"
 
 
+class CivicRiskContext(BaseModel):
+    """Explainable vulnerable-landmark proximity risk boost (never overrides sensitivity policy)."""
+
+    has_vulnerable_proximity: bool = False
+    nearest_landmark_name: str | None = None
+    nearest_landmark_type: str | None = None
+    distance_meters: int | None = None
+    risk_multiplier: float = 1.0
+    risk_boost_reason: str | None = None
+
+
 class OfficerQueueCaseCard(BaseModel):
     """Authorized non-PII grievance summary card for the officer department queue."""
 
@@ -112,6 +123,7 @@ class OfficerQueueCaseCard(BaseModel):
     is_sensitive: bool
     created_at: datetime
     updated_at: datetime
+    civic_risk: CivicRiskContext | None = None
 
 
 class OfficerWorkQueueResponse(BaseModel):

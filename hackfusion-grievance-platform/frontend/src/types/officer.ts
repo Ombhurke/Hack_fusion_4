@@ -54,6 +54,16 @@ export interface OfficerQueueCaseCardItem {
   is_sensitive: boolean
   created_at: string
   updated_at: string
+  civic_risk?: CivicRiskContext | null
+}
+
+export interface CivicRiskContext {
+  has_vulnerable_proximity: boolean
+  nearest_landmark_name: string | null
+  nearest_landmark_type: string | null
+  distance_meters: number | null
+  risk_multiplier: number
+  risk_boost_reason: string | null
 }
 
 export interface OfficerQueueFilters {

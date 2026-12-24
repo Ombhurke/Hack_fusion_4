@@ -70,6 +70,14 @@ export const OfficerQueueCard: React.FC<OfficerQueueCardProps> = ({
                 {t('officerQueue.sensitiveBadge')}
               </span>
             ) : null}
+            {item.civic_risk?.has_vulnerable_proximity && item.civic_risk.risk_boost_reason ? (
+              <span
+                translate="no"
+                className="notranslate inline-flex items-center rounded border border-emerald-300 bg-emerald-50 px-2 py-0.5 text-xs font-semibold text-emerald-900"
+              >
+                {item.civic_risk.risk_boost_reason}
+              </span>
+            ) : null}
           </div>
 
           {headingLevel === 3 ? (

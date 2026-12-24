@@ -107,6 +107,19 @@ export interface GrievanceSummaryCounts {
   closed: number
 }
 
+export interface WardQueueStatus {
+  tracking_ref: string
+  department_name: string
+  jurisdiction_name: string | null
+  canonical_status: string
+  queue_position: number | null
+  total_active_in_ward: number
+  higher_urgency_ahead: number
+  expected_visit_window: string
+  transparency_note: string
+  sla_due_at: string | null
+}
+
 export interface GrievanceListItem {
   id: string
   tracking_ref: string

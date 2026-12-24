@@ -1587,5 +1587,11 @@
     "previewAlt": "Crop preview",
     "heading": "Profile Photo",
     "uploadAria": "Upload profile photo"
+  },
+  "wardQueue": {
+    "title": "Live Ward Queue Status",
+    "position": "Queue Position",
+    "expectedWindow": "Expected Visit Window",
+    "urgentAhead": "Higher-Urgency Cases Ahead"
   }
 }
