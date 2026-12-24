@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { verifyAdminMe } from '../../services/adminApi'
 import {
   getCurrentCitizenSession,
@@ -22,17 +22,26 @@ interface CachedAdminSession {
   userId: string
   email: string | null
   verifiedAt: number
+  epoch: number
+}
+
+interface InFlightVerify {
+  userId: string | null
+  epoch: number
+  promise: Promise<{ user_id: string; email: string | null }>
 }
 
 // Strictly in-memory (never persisted to localStorage/sessionStorage).
-// Eliminates redundant blocking "Verifying administrator session…" flashes
-// when navigating between /admin/* tabs within the same browser session.
+// Keyed by exact authenticated userId + epoch so stale completions after
+// sign-out or account switch can never repopulate cache or privileged UI (AQA-10).
 const ADMIN_VERIFY_TTL_MS = 60_000
+let authEpoch = 0
 let cachedAdminSession: CachedAdminSession | null = null
-let inFlightVerify: Promise<{ user_id: string; email: string | null }> | null = null
+let inFlightVerify: InFlightVerify | null = null
 let authListenerBound = false
 
 export function invalidateAdminSessionCache(): void {
+  authEpoch += 1
   cachedAdminSession = null
   inFlightVerify = null
 }
@@ -41,28 +50,50 @@ function ensureAuthCacheSubscription(): void {
   if (authListenerBound || typeof window === 'undefined') return
   authListenerBound = true
   subscribeCitizenAuthState((nextSession) => {
-    if (!nextSession || (cachedAdminSession && nextSession.userId !== cachedAdminSession.userId)) {
+    if (
+      !nextSession ||
+      !nextSession.isAuthenticated ||
+      !nextSession.userId ||
+      (cachedAdminSession && nextSession.userId !== cachedAdminSession.userId)
+    ) {
       invalidateAdminSessionCache()
     }
   })
 }
 
-async function verifyAdminMeSingleFlight(): Promise<{ user_id: string; email: string | null }> {
-  if (!inFlightVerify) {
-    inFlightVerify = verifyAdminMe()
+async function verifyAdminMeForIdentity(
+  expectedUserId: string | null,
+  expectedEpoch: number,
+): Promise<{ user_id: string; email: string | null }> {
+  if (
+    !inFlightVerify ||
+    inFlightVerify.userId !== expectedUserId ||
+    inFlightVerify.epoch !== expectedEpoch
+  ) {
+    const reqEpoch = expectedEpoch
+    const promise = verifyAdminMe()
       .then((me) => {
-        cachedAdminSession = {
-          userId: me.user_id,
-          email: me.email,
-          verifiedAt: Date.now(),
+        if (
+          authEpoch === reqEpoch &&
+          (expectedUserId === null || me.user_id === expectedUserId)
+        ) {
+          cachedAdminSession = {
+            userId: me.user_id,
+            email: me.email,
+            verifiedAt: Date.now(),
+            epoch: reqEpoch,
+          }
         }
         return me
       })
       .finally(() => {
-        inFlightVerify = null
+        if (inFlightVerify && inFlightVerify.epoch === reqEpoch) {
+          inFlightVerify = null
+        }
       })
+    inFlightVerify = { userId: expectedUserId, epoch: reqEpoch, promise }
   }
-  return inFlightVerify
+  return inFlightVerify.promise
 }
 
 export function useAdminSessionGate(): AdminSessionState {
@@ -74,54 +105,107 @@ export function useAdminSessionGate(): AdminSessionState {
   const [errorMessage, setErrorMessage] = useState<string | null>(null)
   const [retryNonce, setRetryNonce] = useState(0)
 
+  // A05: Track mounted identity & epoch independently from module cache so sign-out/switch
+  // always clears privileged UI regardless of subscription firing order.
+  const mountedUserIdRef = useRef<string | null>(initialCached?.userId ?? null)
+  const mountedEpochRef = useRef(0)
+
+  // Mounted hook subscribes directly to auth transitions so privileged UI clears immediately
+  // on sign-out or account switch even if no route remount occurs (AQA-10 / A05).
+  useEffect(() => {
+    const unsubscribe = subscribeCitizenAuthState((nextSession) => {
+      if (!nextSession || !nextSession.isAuthenticated || !nextSession.userId) {
+        mountedEpochRef.current += 1
+        mountedUserIdRef.current = null
+        invalidateAdminSessionCache()
+        setUserId(null)
+        setEmail(null)
+        setErrorMessage(null)
+        setStatus('unauthenticated')
+        return
+      }
+      if (
+        (mountedUserIdRef.current && nextSession.userId !== mountedUserIdRef.current) ||
+        (cachedAdminSession && nextSession.userId !== cachedAdminSession.userId)
+      ) {
+        mountedEpochRef.current += 1
+        mountedUserIdRef.current = nextSession.userId
+        invalidateAdminSessionCache()
+        setUserId(null)
+        setEmail(null)
+        setErrorMessage(null)
+        setStatus('checking')
+        setRetryNonce((n) => n + 1)
+      }
+    })
+    return unsubscribe
+  }, [])
+
   useEffect(() => {
     let active = true
+    const runMountedEpoch = mountedEpochRef.current
     const runVerify = async () => {
       try {
         const currentSession = await getCurrentCitizenSession()
-        if (!active) return
+        if (!active || mountedEpochRef.current !== runMountedEpoch) return
+        const sessionUserId = currentSession?.userId ?? null
         if (
-          cachedAdminSession &&
-          currentSession?.userId &&
-          cachedAdminSession.userId !== currentSession.userId
+          (cachedAdminSession && sessionUserId && cachedAdminSession.userId !== sessionUserId) ||
+          (mountedUserIdRef.current && sessionUserId && mountedUserIdRef.current !== sessionUserId)
         ) {
           invalidateAdminSessionCache()
+          mountedUserIdRef.current = sessionUserId
           setStatus('checking')
           setUserId(null)
           setEmail(null)
         }
-        // If we already verified this exact user within TTL and this isn't a manual retry,
-        // skip the blocking network call. Backend APIs remain authoritative on every request.
+        const runEpoch = authEpoch
+
+        // Skip blocking network call only when this exact user + epoch is fresh within TTL.
         if (
           retryNonce === 0 &&
           cachedAdminSession &&
-          currentSession?.userId === cachedAdminSession.userId &&
+          sessionUserId !== null &&
+          cachedAdminSession.userId === sessionUserId &&
+          cachedAdminSession.epoch === runEpoch &&
           Date.now() - cachedAdminSession.verifiedAt < ADMIN_VERIFY_TTL_MS
         ) {
+          mountedUserIdRef.current = cachedAdminSession.userId
           setUserId(cachedAdminSession.userId)
           setEmail(cachedAdminSession.email)
           setStatus('authorized')
           return
         }
 
-        const me = await verifyAdminMeSingleFlight()
-        if (!active) return
+        const me = await verifyAdminMeForIdentity(sessionUserId, runEpoch)
+        if (!active || authEpoch !== runEpoch || mountedEpochRef.current !== runMountedEpoch) return
+        if (sessionUserId !== null && me.user_id !== sessionUserId) return
+        mountedUserIdRef.current = me.user_id
         setUserId(me.user_id)
         setEmail(me.email)
         setErrorMessage(null)
         setStatus('authorized')
       } catch (err) {
-        if (!active) return
+        if (!active || mountedEpochRef.current !== runMountedEpoch) return
         if (err instanceof LokSunoApiError && err.status === 401) {
+          mountedUserIdRef.current = null
           invalidateAdminSessionCache()
+          setUserId(null)
+          setEmail(null)
           setStatus('unauthenticated')
         } else if (err instanceof LokSunoApiError && err.status === 403) {
+          mountedUserIdRef.current = null
           invalidateAdminSessionCache()
+          setUserId(null)
+          setEmail(null)
           setErrorMessage(err.message || 'Active platform administrator privileges are required.')
           setStatus('forbidden')
         } else {
-          // On transient 5xx/network blip, don't wipe an already-verified session in memory.
-          if (!cachedAdminSession) {
+          // On transient 5xx/network blip, keep valid in-memory session only while within TTL.
+          const isCacheFresh =
+            cachedAdminSession !== null &&
+            Date.now() - cachedAdminSession.verifiedAt < ADMIN_VERIFY_TTL_MS
+          if (!isCacheFresh) {
             setErrorMessage(
               err instanceof Error
                 ? err.message
@@ -149,7 +233,20 @@ export function useAdminSessionGate(): AdminSessionState {
 
   const signOutToLogin = useCallback(async () => {
     invalidateAdminSessionCache()
-    await signOutCitizenSession()
+    const res = await signOutCitizenSession()
+    if (!res || res.ok === false) {
+      const errMsg =
+        res && 'error' in res && res.error && typeof res.error === 'object'
+          ? res.error.message
+          : undefined
+      setErrorMessage(errMsg || 'Sign-out failed. Please retry before closing this window.')
+      setStatus('error')
+      return
+    }
+    setUserId(null)
+    setEmail(null)
+    setErrorMessage(null)
+    setStatus('unauthenticated')
     if (typeof window !== 'undefined') {
       window.location.assign('/admin/login')
     }

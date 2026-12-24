@@ -158,13 +158,30 @@ export const StagedUploadQueueList: React.FC<StagedUploadQueueListProps> = ({
   onRetry,
   onRemoveLocal,
 }) => {
+  const prevUrlsRef = React.useRef<Set<string>>(new Set())
+
   useEffect(() => {
-    return () => {
-      rows.forEach((r) => {
-        if (r.previewUrl) URL.revokeObjectURL(r.previewUrl)
-      })
+    const activeUrls = new Set<string>()
+    for (const r of rows) {
+      if (r.previewUrl) activeUrls.add(r.previewUrl)
     }
+    for (const oldUrl of prevUrlsRef.current) {
+      if (!activeUrls.has(oldUrl)) {
+        URL.revokeObjectURL(oldUrl)
+      }
+    }
+    prevUrlsRef.current = activeUrls
   }, [rows])
+
+  useEffect(() => {
+    const urlsRef = prevUrlsRef
+    return () => {
+      for (const url of urlsRef.current) {
+        URL.revokeObjectURL(url)
+      }
+      urlsRef.current = new Set()
+    }
+  }, [])
 
   if (rows.length === 0) return null
 

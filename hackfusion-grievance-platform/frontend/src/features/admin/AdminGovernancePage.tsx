@@ -51,12 +51,15 @@ export const AdminGovernancePage: React.FC<AdminGovernancePageProps> = ({
   }
 
   const [matrix, setMatrix] = useState<RolePermissionMatrixResponse | null>(null)
+  const [matrixLoading, setMatrixLoading] = useState(false)
   const [matrixError, setMatrixError] = useState<string | null>(null)
 
   const [retention, setRetention] = useState<RetentionPoliciesListResponse | null>(null)
+  const [retentionLoading, setRetentionLoading] = useState(false)
   const [retentionError, setRetentionError] = useState<string | null>(null)
 
   const [holds, setHolds] = useState<LegalHoldListResponse | null>(null)
+  const [holdsLoading, setHoldsLoading] = useState(false)
   const [holdsError, setHoldsError] = useState<string | null>(null)
   const [holdGrievanceId, setHoldGrievanceId] = useState('')
   const [holdAttachmentId, setHoldAttachmentId] = useState('')
@@ -66,6 +69,7 @@ export const AdminGovernancePage: React.FC<AdminGovernancePageProps> = ({
   const [releaseCandidate, setReleaseCandidate] = useState<LegalHoldRecord | null>(null)
 
   const [suppressions, setSuppressions] = useState<SuppressionListResponse | null>(null)
+  const [suppLoading, setSuppLoading] = useState(false)
   const [suppError, setSuppError] = useState<string | null>(null)
   const [suppEmail, setSuppEmail] = useState('')
   const [suppReason, setSuppReason] = useState('')
@@ -74,39 +78,49 @@ export const AdminGovernancePage: React.FC<AdminGovernancePageProps> = ({
 
   const loadPermissions = useCallback(async () => {
     if (auth.status !== 'authorized') return
+    setMatrixLoading(true)
     setMatrixError(null)
     try {
       const res = await fetchPermissionMatrix()
       setMatrix(res)
     } catch (err) {
       setMatrixError(err instanceof Error ? err.message : 'Unable to load permission matrix.')
+    } finally {
+      setMatrixLoading(false)
     }
   }, [auth.status])
 
   const loadRetention = useCallback(async () => {
     if (auth.status !== 'authorized') return
+    setRetentionLoading(true)
     setRetentionError(null)
     try {
       const res = await fetchRetentionPolicies()
       setRetention(res)
     } catch (err) {
       setRetentionError(err instanceof Error ? err.message : 'Unable to load retention policies.')
+    } finally {
+      setRetentionLoading(false)
     }
   }, [auth.status])
 
   const loadHolds = useCallback(async () => {
     if (auth.status !== 'authorized') return
+    setHoldsLoading(true)
     setHoldsError(null)
     try {
       const res = await fetchLegalHolds(true)
       setHolds(res)
     } catch (err) {
       setHoldsError(err instanceof Error ? err.message : 'Unable to load persisted legal holds.')
+    } finally {
+      setHoldsLoading(false)
     }
   }, [auth.status])
 
   const loadSuppressions = useCallback(async () => {
     if (auth.status !== 'authorized') return
+    setSuppLoading(true)
     setSuppError(null)
     try {
       const res = await fetchSuppressions()
@@ -115,6 +129,8 @@ export const AdminGovernancePage: React.FC<AdminGovernancePageProps> = ({
       setSuppError(
         err instanceof Error ? err.message : 'Unable to load notification suppression entries.',
       )
+    } finally {
+      setSuppLoading(false)
     }
   }, [auth.status])
 
@@ -309,14 +325,24 @@ export const AdminGovernancePage: React.FC<AdminGovernancePageProps> = ({
         {activeView === 'permissions' && (
           <div className="space-y-3">
             {matrixError && <InlineNotice tone="danger" description={matrixError} />}
-            <AccessHierarchyMatrix matrix={matrix} />
+            <AccessHierarchyMatrix
+              matrix={matrix}
+              loading={matrixLoading}
+              unavailable={Boolean(matrixError && !matrix)}
+              isPlatformAdminSession={auth.status === 'authorized'}
+            />
           </div>
         )}
 
         {activeView === 'retention' && (
           <div className="space-y-3">
             {retentionError && <InlineNotice tone="danger" description={retentionError} />}
-            <RetentionPolicyDashboard initialData={retention} onChanged={loadRetention} />
+            <RetentionPolicyDashboard
+              initialData={retention}
+              loading={retentionLoading}
+              unavailable={Boolean(retentionError && !retention)}
+              onChanged={loadRetention}
+            />
           </div>
         )}
 
@@ -411,7 +437,11 @@ export const AdminGovernancePage: React.FC<AdminGovernancePageProps> = ({
               getRowKey={(h) => h.id}
               emptyState={
                 <p className="p-6 text-center text-xs text-[var(--ls-muted)]">
-                  No persisted legal holds recorded.
+                  {holdsLoading && !holds
+                    ? 'Loading persisted legal holds…'
+                    : holdsError && !holds
+                      ? 'Legal holds are currently unavailable.'
+                      : 'No persisted legal holds recorded.'}
                 </p>
               }
             />
@@ -473,7 +503,11 @@ export const AdminGovernancePage: React.FC<AdminGovernancePageProps> = ({
               getRowKey={(s) => s.email}
               emptyState={
                 <p className="p-6 text-center text-xs text-[var(--ls-muted)]">
-                  No suppressed notification recipients recorded.
+                  {suppLoading && !suppressions
+                    ? 'Loading notification suppression list…'
+                    : suppError && !suppressions
+                      ? 'Notification suppressions are currently unavailable.'
+                      : 'No suppressed notification recipients recorded.'}
                 </p>
               }
             />

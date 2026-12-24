@@ -317,6 +317,65 @@ describe('Phase 5 Administration Workspaces', () => {
         offset: 0,
       }
     })
+    vi.mocked(adminApi.fetchAdminUserById).mockImplementation(async (uid) => {
+      if (uid === ADMIN_USER_ID) {
+        return {
+          user_id: ADMIN_USER_ID,
+          display_name: 'Platform Admin',
+          email: 'platform.admin@loksuno.gov.in',
+          user_type: 'Admin',
+          is_platform_admin: true,
+          staff_roles: [],
+          status: 'Active',
+          assignment_id: null,
+          department_id: null,
+          department_name: null,
+          jurisdiction_id: null,
+          jurisdiction_name: null,
+          assigned_departments: [],
+          assignment_count: 0,
+          assignments: [],
+          audit_history: [],
+          created_at: '2026-12-01T00:00:00Z',
+        }
+      }
+      if (uid === CITIZEN_USER_ID) {
+        return {
+          user_id: CITIZEN_USER_ID,
+          display_name: 'Asha Deshmukh',
+          email: 'asha@example.com',
+          user_type: 'Officer',
+          is_platform_admin: false,
+          staff_roles: ['officer'],
+          status: 'Active',
+          assignment_id: 'assign-42',
+          department_id: DEPT_WATER_ID,
+          department_name: 'Water Supply Department',
+          jurisdiction_id: JUR_NANDED_ID,
+          jurisdiction_name: 'Nanded',
+          assigned_departments: ['Water Supply Department'],
+          assignment_count: 1,
+          assignments: [
+            {
+              id: 'assign-42',
+              role: 'officer',
+              department_id: DEPT_WATER_ID,
+              department_name: 'Water Supply Department',
+              jurisdiction_id: JUR_NANDED_ID,
+              jurisdiction_name: 'Nanded',
+              is_active: true,
+              expires_at: null,
+              effective_status: 'active',
+              created_at: '2026-12-02T00:00:00Z',
+              updated_at: '2026-12-02T00:00:00Z',
+            },
+          ],
+          audit_history: [],
+          created_at: '2026-12-02T00:00:00Z',
+        }
+      }
+      throw new LokSunoApiError(404, 'Not found')
+    })
     vi.mocked(accessApi.provisionStaffRole).mockResolvedValue({
       provisioning_id: 'prov-1',
       target_user_id: CITIZEN_USER_ID,
@@ -328,17 +387,18 @@ describe('Phase 5 Administration Workspaces', () => {
     const { rerender } = render(<AdminPeoplePage />)
 
     expect(await screen.findByText('Asha Deshmukh')).toBeInTheDocument()
-    expect(screen.getByText('Platform Admin')).toBeInTheDocument()
+    expect(screen.getAllByText('Platform Admin').length).toBeGreaterThanOrEqual(1)
 
-    // Open Add Officer modal and test debounced server-side user picker finding page-2+ account
-    fireEvent.click(screen.getByRole('button', { name: /\+ Add Officer/i }))
-    const dialog = await screen.findByRole('dialog', { name: /Appoint Officer/i })
-    const pickerInput = within(dialog).getByLabelText(/Filter eligible accounts by name or email/i)
+    // Open Add Staff Member modal and test debounced server-side user picker finding page-2+ account
+    fireEvent.click(screen.getByRole('button', { name: /\+ Add Staff Member/i }))
+    const dialog = await screen.findByRole('dialog', { name: /Add Staff Member/i })
+    const pickerInput = within(dialog).getByLabelText(/Search accounts by name or email/i)
     fireEvent.change(pickerInput, { target: { value: 'latepage' } })
 
     await waitFor(() => {
       expect(adminApi.fetchAdminUsers).toHaveBeenCalledWith(
         expect.objectContaining({ search: 'latepage' }),
+        expect.any(AbortSignal),
       )
     })
     expect(await within(dialog).findByText(/Late Page Citizen/i)).toBeInTheDocument()
@@ -347,27 +407,29 @@ describe('Phase 5 Administration Workspaces', () => {
     // Inspect unassigned Admin in detail drawer: zero self-escalation and zero grievance links
     rerender(<AdminPeoplePage selectedMemberKey={ADMIN_USER_ID} />)
     expect(
-      await screen.findByText(/does not automatically grant operational grievance-case access/i),
+      await screen.findByText(/Operational grievance case access requires a separate active/i),
     ).toBeInTheDocument()
     expect(
       screen.getByText(/cannot modify your own role or escalate privileges/i),
     ).toBeInTheDocument()
     expect(document.querySelector('a[href*="/officer"]')).toBeNull()
 
-    // Inspect Officer in detail drawer & execute verified PROMOTE workflow with ConfirmDialog
+    // Inspect Officer in detail drawer & execute contextual Change role -> PROMOTE with confirmation
     rerender(<AdminPeoplePage selectedMemberKey={CITIZEN_USER_ID} />)
-    fireEvent.change(await screen.findByLabelText(/Operation/i), { target: { value: 'PROMOTE' } })
-    fireEvent.change(screen.getByLabelText(/Target Role/i), { target: { value: 'supervisor' } })
+    fireEvent.change(await screen.findByLabelText(/^Action$/i), {
+      target: { value: 'change_role' },
+    })
+    fireEvent.change(screen.getByLabelText(/^Role/i), { target: { value: 'supervisor' } })
     fireEvent.change(screen.getByLabelText(/^Department/i), { target: { value: DEPT_WATER_ID } })
-    fireEvent.change(screen.getByLabelText(/Audit Reason/i), {
+    fireEvent.change(screen.getByLabelText(/Audit reason/i), {
       target: { value: 'Zone supervisor promotion' },
     })
-    fireEvent.click(screen.getByRole('button', { name: /Review Provisioning Change/i }))
+    fireEvent.click(screen.getByRole('button', { name: /Review change/i }))
 
     const confirmDialog = await screen.findByRole('dialog', {
-      name: /Confirm Staff Provisioning Change/i,
+      name: /Confirm staff access change/i,
     })
-    fireEvent.click(within(confirmDialog).getByRole('button', { name: /Confirm PROMOTE/i }))
+    fireEvent.click(within(confirmDialog).getByRole('button', { name: /Confirm change/i }))
 
     await waitFor(() => {
       expect(accessApi.provisionStaffRole).toHaveBeenCalledWith(
@@ -379,41 +441,13 @@ describe('Phase 5 Administration Workspaces', () => {
         }),
       )
     })
-    // Deep-link cold mount /admin/people/:memberKey must resolve without stuck loading spinner even when directory completes mid-lookup
+    // Deep-link cold mount /admin/people/:memberKey resolves directly via fetchAdminUserById
     cleanup()
-    let resolveDelayedLookup!: (v: Awaited<ReturnType<typeof adminApi.fetchAdminUsers>>) => void
-    vi.mocked(adminApi.fetchAdminUsers).mockImplementation((params) => {
-      if (params?.limit === 100) {
-        return new Promise((res) => {
-          resolveDelayedLookup = res
-        })
-      }
-      return Promise.resolve({
-        items: [
-          {
-            user_id: ADMIN_USER_ID,
-            display_name: 'Platform Admin',
-            email: 'platform.admin@loksuno.gov.in',
-            user_type: 'Admin',
-            status: 'Active',
-            assignment_id: null,
-            department_id: null,
-            department_name: null,
-            jurisdiction_id: null,
-            jurisdiction_name: null,
-            created_at: '2026-12-01T00:00:00Z',
-          },
-        ],
-        total: 1,
-        limit: 20,
-        offset: 0,
-      })
-    })
     render(<AdminPeoplePage selectedMemberKey={ADMIN_USER_ID} />)
     expect(
-      await screen.findByText(/does not automatically grant operational grievance-case access/i),
+      await screen.findByText(/Operational grievance case access requires a separate active/i),
     ).toBeInTheDocument()
-    resolveDelayedLookup?.({ items: [], total: 0, limit: 100, offset: 0 })
+    expect(adminApi.fetchAdminUserById).toHaveBeenCalledWith(ADMIN_USER_ID, expect.any(AbortSignal))
   })
 
   it('renders readable mobile People directory cards with full metadata below md breakpoint', async () => {
@@ -467,8 +501,8 @@ describe('Phase 5 Administration Workspaces', () => {
       })
       expect(within(mobileList).getByText('Asha Deshmukh')).toBeInTheDocument()
       expect(within(mobileList).getByText('asha@example.com')).toBeInTheDocument()
-      expect(within(mobileList).getByText(/Dept: Water Supply Department/i)).toBeInTheDocument()
-      expect(within(mobileList).getByText(/Jurisdiction: Nanded/i)).toBeInTheDocument()
+      expect(within(mobileList).getByText('Water Supply Department')).toBeInTheDocument()
+      expect(within(mobileList).getByText('Officer')).toBeInTheDocument()
     } finally {
       window.matchMedia = origMatchMedia
     }

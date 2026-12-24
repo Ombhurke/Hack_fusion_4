@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
 import uuid
 from datetime import UTC, datetime
 from typing import Any
@@ -34,7 +36,36 @@ from app.features.bulk_assignment.schemas import (
 _ROLE_PRIORITY: dict[str, int] = {"admin": 3, "supervisor": 2, "officer": 1}
 
 
-def _resolve_actor_role(conn: Connection[Any], user_id: uuid.UUID) -> str:
+def _compute_preview_hash(
+    *,
+    assigned_officer_id: uuid.UUID,
+    assignment_reason: str,
+    items: list[BulkPreviewItemResult],
+) -> str:
+    canonical = {
+        "assigned_officer_id": str(assigned_officer_id),
+        "assignment_reason": assignment_reason.strip(),
+        "items": [
+            {
+                "grievance_id": str(i.grievance_id),
+                "eligible": i.eligible,
+                "reason": i.reason,
+            }
+            for i in sorted(items, key=lambda x: str(x.grievance_id))
+        ],
+    }
+    return hashlib.sha256(
+        json.dumps(canonical, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    ).hexdigest()
+
+
+def _resolve_actor_role(
+    conn: Connection[Any],
+    user_id: uuid.UUID,
+    *,
+    department_id: uuid.UUID | None = None,
+    jurisdiction_id: uuid.UUID | None = None,
+) -> str:
     now = datetime.now(UTC)
     if isinstance(conn, Connection):
         try:
@@ -42,7 +73,7 @@ def _resolve_actor_role(conn: Connection[Any], user_id: uuid.UUID) -> str:
                 cur.execute("SAVEPOINT o9_role_exp")
                 cur.execute(
                     """
-                    SELECT role, expires_at
+                    SELECT role, department_id, jurisdiction_id, expires_at
                     FROM app.staff_assignments
                     WHERE user_id = %s
                       AND is_active = true
@@ -57,7 +88,7 @@ def _resolve_actor_role(conn: Connection[Any], user_id: uuid.UUID) -> str:
                 cur.execute("ROLLBACK TO SAVEPOINT o9_role_exp")
                 cur.execute(
                     """
-                    SELECT role
+                    SELECT role, department_id, jurisdiction_id
                     FROM app.staff_assignments
                     WHERE user_id = %s
                       AND is_active = true
@@ -82,39 +113,74 @@ def _resolve_actor_role(conn: Connection[Any], user_id: uuid.UUID) -> str:
     if not rows:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Active officer or supervisor role required for bulk assignment.",
+            detail="Active supervisor or administrator role required for bulk assignment.",
         )
-    valid_roles: list[str] = []
+    valid: list[tuple[str, uuid.UUID | None, uuid.UUID | None]] = []
     saw_expired = False
     for row in rows:
-        exp = row[1] if len(row) > 1 and isinstance(row[1], datetime) else None
+        role = str(row[0])
+        dept = row[1] if len(row) > 1 and isinstance(row[1], uuid.UUID) else None
+        jur = row[2] if len(row) > 2 and isinstance(row[2], uuid.UUID) else None
+        exp = row[3] if len(row) > 3 and isinstance(row[3], datetime) else None
         if _is_expired(exp, now):
             saw_expired = True
             continue
-        valid_roles.append(str(row[0]))
-    if not valid_roles:
+        valid.append((role, dept, jur))
+    if not valid:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail=(
                 "Staff role assignment has expired."
                 if saw_expired
-                else "Active officer or supervisor role required for bulk assignment."
+                else "Active supervisor or administrator role required for bulk assignment."
             ),
         )
-    return max(valid_roles, key=lambda role: _ROLE_PRIORITY.get(role, 0))
+    has_scope_meta = any(r[1] is not None for r in valid)
+    if department_id is not None and has_scope_meta:
+        scoped = [
+            r
+            for r in valid
+            if r[1] == department_id
+            and (r[2] is None or jurisdiction_id is None or r[2] == jurisdiction_id)
+        ]
+        if not scoped:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="No active staff assignment covers this department/jurisdiction.",
+            )
+        best = max((r[0] for r in scoped), key=lambda role: _ROLE_PRIORITY.get(role, 0))
+    else:
+        best = max((r[0] for r in valid), key=lambda role: _ROLE_PRIORITY.get(role, 0))
+
+    if best not in {"supervisor", "admin"}:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Supervisor or administrator authority is required for bulk assignment.",
+        )
+    return best
 
 
-def preview_bulk_assignment(
-    actor: AuthenticatedCitizen,
+def _build_preview_in_tx(
+    conn: Connection[Any],
+    actor_user_id: uuid.UUID,
     payload: BulkAssignRequest,
-    settings: Settings,
-) -> BulkPreviewResponse:
-    """Dry-run eligibility validation across all requested grievances."""
+    *,
+    now: datetime,
+    strict_db: bool,
+) -> tuple[list[BulkPreviewItemResult], str]:
     results: list[BulkPreviewItemResult] = []
-    with open_rls_transaction(actor.user_id, settings=settings) as conn:
-        _resolve_actor_role(conn, actor.user_id)
-        with conn.cursor() as cur:
-            for gid in payload.grievance_ids:
+    with conn.cursor() as cur:
+        for gid in payload.grievance_ids:
+            if strict_db:
+                cur.execute(
+                    """
+                    SELECT tracking_ref, status, assigned_officer_id, department_id, jurisdiction_id
+                    FROM app.grievances
+                    WHERE id = %s
+                    """,
+                    (gid,),
+                )
+            else:
                 cur.execute(
                     """
                     SELECT tracking_ref, status, assigned_officer_id
@@ -123,32 +189,70 @@ def preview_bulk_assignment(
                     """,
                     (gid,),
                 )
-                row = cur.fetchone()
-                if row is None:
-                    results.append(
-                        BulkPreviewItemResult(
-                            grievance_id=gid,
-                            tracking_ref=None,
-                            eligible=False,
-                            reason="Not found or outside operational scope",
-                        )
+            row = cur.fetchone()
+            if row is None:
+                results.append(
+                    BulkPreviewItemResult(
+                        grievance_id=gid,
+                        tracking_ref=None,
+                        eligible=False,
+                        reason="Not found or outside operational scope",
                     )
-                elif row[1] == "CLOSED":
+                )
+                continue
+            dept_id = row[3] if len(row) > 3 else None
+            jur_id = row[4] if len(row) > 4 else None
+            if strict_db and dept_id is not None:
+                try:
+                    _resolve_actor_role(
+                        conn,
+                        actor_user_id,
+                        department_id=dept_id,
+                        jurisdiction_id=jur_id,
+                    )
+                except HTTPException as exc:
                     results.append(
                         BulkPreviewItemResult(
                             grievance_id=gid,
                             tracking_ref=row[0],
                             eligible=False,
-                            reason="Closed grievance cannot be assigned",
+                            reason=str(exc.detail),
                         )
                     )
-                elif row[2] == payload.assigned_officer_id:
+                    continue
+            if row[1] == "CLOSED":
+                results.append(
+                    BulkPreviewItemResult(
+                        grievance_id=gid,
+                        tracking_ref=row[0],
+                        eligible=False,
+                        reason="Closed grievance cannot be assigned",
+                    )
+                )
+            elif row[2] == payload.assigned_officer_id:
+                results.append(
+                    BulkPreviewItemResult(
+                        grievance_id=gid,
+                        tracking_ref=row[0],
+                        eligible=False,
+                        reason="Already assigned to target officer",
+                    )
+                )
+            elif strict_db:
+                elig = validate_target_officer_in_tx(
+                    conn,
+                    target_user_id=payload.assigned_officer_id,
+                    department_id=dept_id,
+                    jurisdiction_id=jur_id,
+                    reference_now=now,
+                )
+                if not elig.eligible:
                     results.append(
                         BulkPreviewItemResult(
                             grievance_id=gid,
                             tracking_ref=row[0],
                             eligible=False,
-                            reason="Already assigned to target officer",
+                            reason=f"{elig.reason_code}: {elig.reason}",
                         )
                     )
                 else:
@@ -160,6 +264,36 @@ def preview_bulk_assignment(
                             reason=f"Ready to assign from {row[1]}",
                         )
                     )
+            else:
+                results.append(
+                    BulkPreviewItemResult(
+                        grievance_id=gid,
+                        tracking_ref=row[0],
+                        eligible=True,
+                        reason=f"Ready to assign from {row[1]}",
+                    )
+                )
+    preview_hash = _compute_preview_hash(
+        assigned_officer_id=payload.assigned_officer_id,
+        assignment_reason=payload.assignment_reason,
+        items=results,
+    )
+    return results, preview_hash
+
+
+def preview_bulk_assignment(
+    actor: AuthenticatedCitizen,
+    payload: BulkAssignRequest,
+    settings: Settings,
+) -> BulkPreviewResponse:
+    """Dry-run eligibility validation across all requested grievances."""
+    now = datetime.now(UTC)
+    with open_rls_transaction(actor.user_id, settings=settings) as conn:
+        strict_db = _is_strict_db(conn)
+        _resolve_actor_role(conn, actor.user_id)
+        results, preview_hash = _build_preview_in_tx(
+            conn, actor.user_id, payload, now=now, strict_db=strict_db
+        )
 
     eligible_count = sum(1 for item in results if item.eligible)
     return BulkPreviewResponse(
@@ -167,6 +301,7 @@ def preview_bulk_assignment(
         total_requested=len(results),
         eligible_count=eligible_count,
         ineligible_count=len(results) - eligible_count,
+        preview_hash=preview_hash,
         items=results,
     )
 
@@ -185,6 +320,19 @@ def execute_bulk_assignment(
         strict_db = _is_strict_db(conn)
         actor_role = _resolve_actor_role(conn, actor.user_id)
         actor_kind = "supervisor" if actor_role in {"supervisor", "admin"} else "officer"
+
+        if payload.preview_hash:
+            _, current_hash = _build_preview_in_tx(
+                conn, actor.user_id, payload, now=now, strict_db=strict_db
+            )
+            if current_hash != payload.preview_hash:
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail=(
+                        "Bulk assignment preview is stale because case status or target officer "
+                        "eligibility changed. Please re-run Preview before confirming."
+                    ),
+                )
 
         for idx, gid in enumerate(payload.grievance_ids):
             sp_name = f"o9_item_{idx}"
@@ -249,6 +397,25 @@ def execute_bulk_assignment(
                         continue
 
                     if strict_db:
+                        if dept_id is not None:
+                            try:
+                                _resolve_actor_role(
+                                    conn,
+                                    actor.user_id,
+                                    department_id=dept_id,
+                                    jurisdiction_id=juris_id,
+                                )
+                            except HTTPException as exc:
+                                cur.execute(f"ROLLBACK TO SAVEPOINT {sp_name}")
+                                items.append(
+                                    BulkExecuteItemResult(
+                                        grievance_id=gid,
+                                        tracking_ref=tracking_ref,
+                                        outcome="failed",
+                                        message=str(exc.detail),
+                                    )
+                                )
+                                continue
                         elig = validate_target_officer_in_tx(
                             conn,
                             target_user_id=payload.assigned_officer_id,

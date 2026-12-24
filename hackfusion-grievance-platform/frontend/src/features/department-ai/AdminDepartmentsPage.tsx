@@ -235,9 +235,15 @@ export const AdminDepartmentsPage: React.FC = () => {
               </p>
             }
             emptyState={
-              <p className="p-6 text-center text-xs text-[var(--ls-muted)]">
-                No departments matched the current filter.
-              </p>
+              error ? (
+                <p className="p-6 text-center text-xs text-[var(--ls-danger)]">
+                  Department directory unavailable. Retry after resolving the error above.
+                </p>
+              ) : (
+                <p className="p-6 text-center text-xs text-[var(--ls-muted)]">
+                  No departments matched the current filter.
+                </p>
+              )
             }
           />
         </div>
@@ -261,6 +267,11 @@ export const AdminDepartmentsPage: React.FC = () => {
               await loadData()
               setCreateOpen(false)
             }}
+          />
+        ) : error ? (
+          <InlineNotice
+            tone="danger"
+            description="Unable to load authoritative catalog options. Close this dialog and retry."
           />
         ) : (
           <p className="text-xs text-[var(--ls-muted)]">Loading catalog options…</p>

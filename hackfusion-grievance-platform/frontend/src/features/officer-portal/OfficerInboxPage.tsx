@@ -488,7 +488,7 @@ const OfficerInboxContent: React.FC<OfficerInboxPageProps> = ({ initialSection =
   }, [isSupervisor])
 
   useEffect(() => {
-    if (section !== 'all') return
+    if (section !== 'all' && section !== 'replies') return
     const timer = window.setTimeout(() => {
       void loadUnifiedInboxFeeds()
     }, 0)
@@ -698,14 +698,25 @@ const OfficerInboxContent: React.FC<OfficerInboxPageProps> = ({ initialSection =
                   </div>
                 }
                 emptyState={
-                  <div className="rounded-[var(--ls-radius-panel)] border border-[var(--ls-divider)] bg-[var(--ls-surface)] p-8 text-center">
-                    <p className="text-sm font-medium text-[var(--ls-ink)]">
-                      No pending items in your inbox
-                    </p>
-                    <p className="mt-1 text-xs text-[var(--ls-muted)]">
-                      Authorized triage items, SLA alerts, citizen corrections, and inbound emails appear here when action is needed.
-                    </p>
-                  </div>
+                  feedFailures.length > 0 ? (
+                    <div className="rounded-[var(--ls-radius-panel)] border border-[var(--ls-divider)] bg-[var(--ls-surface)] p-8 text-center">
+                      <p className="text-sm font-medium text-[var(--ls-ink)]">
+                        Unable to confirm inbox items
+                      </p>
+                      <p className="mt-1 text-xs text-[var(--ls-muted)]">
+                        {feedFailures.length} source(s) failed to load above. Retry after resolving the connectivity or permission issue.
+                      </p>
+                    </div>
+                  ) : (
+                    <div className="rounded-[var(--ls-radius-panel)] border border-[var(--ls-divider)] bg-[var(--ls-surface)] p-8 text-center">
+                      <p className="text-sm font-medium text-[var(--ls-ink)]">
+                        No pending items in your inbox
+                      </p>
+                      <p className="mt-1 text-xs text-[var(--ls-muted)]">
+                        Authorized triage items, SLA alerts, citizen corrections, and inbound emails appear here when action is needed.
+                      </p>
+                    </div>
+                  )
                 }
               />
             </div>

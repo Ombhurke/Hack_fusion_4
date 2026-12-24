@@ -78,8 +78,10 @@ class AttachmentBatchAnalysis:
 
 
 def _normalize_filename(filename: str | None, index: int) -> str:
-    clean = Path((filename or "").strip()).name
-    if not clean:
+    raw = (filename or "").strip().replace("\\", "/")
+    clean = Path(raw).name
+    clean = re.sub(r"[\x00-\x1f\x7f]+", "_", clean).strip()
+    if not clean or clean in {".", ".."}:
         return f"attachment_{index + 1}"
     return clean[:180]
 
@@ -156,7 +158,7 @@ def _inspect_pdf_bytes(
             if text:
                 pages_text.append(text)
     except Exception as exc:
-        logger.warning("Failed to parse PDF attachment %s: %s", filename, exc)
+        logger.warning("Failed to parse PDF attachment %s (%s)", attachment_id, type(exc).__name__)
         return SessionAttachmentSummary(
             attachment_id=attachment_id,
             filename=filename,
@@ -213,8 +215,11 @@ def _inspect_pdf_bytes(
 
 
 def _normalize_image_bytes(data: bytes, target_mime: str) -> tuple[str, str, tuple[int, int]]:
-    """Verify image integrity via Pillow, normalize orientation/size, and return base64."""
+    """Verify image integrity & format via Pillow, normalize orientation/size, return base64."""
     with Image.open(io.BytesIO(data)) as verified:
+        fmt = (verified.format or "").upper()
+        if fmt not in {"JPEG", "PNG", "WEBP"}:
+            raise ValueError(f"Unsupported decoded image format: {fmt or 'unknown'}")
         verified.verify()
 
     with Image.open(io.BytesIO(data)) as img:
@@ -363,8 +368,15 @@ class AttachmentAnalysisSubAgent:
 
             try:
                 norm_mime, b64, dims = _normalize_image_bytes(upload.data, resolved_mime)
-            except (UnidentifiedImageError, OSError, ValueError) as exc:
-                logger.warning("Corrupt/invalid image %s: %s", filename, exc)
+            except (
+                Image.DecompressionBombError,
+                UnidentifiedImageError,
+                OSError,
+                ValueError,
+            ) as exc:
+                logger.warning(
+                    "Corrupt/invalid image %s (%s)", attachment_id, type(exc).__name__
+                )
                 reason = "Image file appears corrupted or cannot be decoded."
                 summaries.append(
                     SessionAttachmentSummary(

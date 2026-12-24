@@ -27,6 +27,7 @@ export interface AccessCheckResponse {
   permission_code: string
   is_allowed: boolean
   effective_role: UserTier
+  is_platform_admin?: boolean
   reason: string
 }
 
@@ -36,6 +37,7 @@ export interface StaffProvisioningRequest {
   department_id?: string | null
   jurisdiction_id?: string | null
   action?: ProvisionAction
+  expires_at?: string | null
   reason: string
 }
 

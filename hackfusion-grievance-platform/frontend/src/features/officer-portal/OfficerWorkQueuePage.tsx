@@ -245,8 +245,11 @@ export const OfficerWorkQueueContent: React.FC<OfficerWorkQueueContentProps> = (
     }
   }, [outerStaffScope, queueData, isSupervisor])
 
+  const queueRequestSeqRef = useRef(0)
+
   const loadQueue = useCallback(
     async (silent = false) => {
+      const seq = ++queueRequestSeqRef.current
       if (!silent) {
         setIsLoading(true)
         setLoadError(null)
@@ -254,20 +257,28 @@ export const OfficerWorkQueueContent: React.FC<OfficerWorkQueueContentProps> = (
       }
       try {
         const response = await fetchOfficerWorkQueue(filters)
+        if (seq !== queueRequestSeqRef.current) return
         setQueueData(response)
       } catch (err) {
-        if (!silent) {
-          if (err instanceof LokSunoApiError && err.status === 403) {
-            setAccessDenied(true)
-            setQueueData(null)
-          } else if (err instanceof LokSunoApiError && err.message) {
+        if (seq !== queueRequestSeqRef.current) return
+        // O05: Always clear privileged case data on auth loss (401/403), even during silent polling.
+        if (err instanceof LokSunoApiError && (err.status === 401 || err.status === 403)) {
+          setAccessDenied(true)
+          setQueueData(null)
+          setLoadError(
+            err.status === 401
+              ? 'Your session has expired. Please sign in again.'
+              : err.message || t('officerQueue.loadError'),
+          )
+        } else if (!silent) {
+          if (err instanceof LokSunoApiError && err.message) {
             setLoadError(err.message)
           } else {
             setLoadError(t('officerQueue.loadError'))
           }
         }
       } finally {
-        if (!silent) {
+        if (!silent && seq === queueRequestSeqRef.current) {
           setIsLoading(false)
         }
       }
@@ -1127,6 +1138,7 @@ export const OfficerWorkQueueContent: React.FC<OfficerWorkQueueContentProps> = (
               detailPane={
                 selectedCase ? (
                   <OfficerCaseWorkspace
+            key={selectedCase.id}
                     item={selectedCase}
                     onClose={handleCloseCaseWorkspace}
                     onCaseUpdated={() => void loadQueue()}

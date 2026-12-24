@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import uuid
+from datetime import datetime
 from typing import Literal
 
 from pydantic import BaseModel, Field
@@ -47,6 +48,7 @@ class AccessCheckResponse(BaseModel):
     permission_code: str
     is_allowed: bool
     effective_role: UserTier
+    is_platform_admin: bool = False
     reason: str
 
 
@@ -57,7 +59,9 @@ class StaffProvisioningRequest(BaseModel):
     assigned_role: Literal["officer", "supervisor", "admin"]
     department_id: uuid.UUID | None = None
     jurisdiction_id: uuid.UUID | None = None
+    assignment_id: uuid.UUID | None = None
     action: ProvisionAction = "ASSIGN"
+    expires_at: datetime | None = None
     reason: str = Field(..., min_length=3, max_length=500)
 
 

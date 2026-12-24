@@ -247,6 +247,7 @@ export const ResolutionFeedbackDisputePanel: React.FC<ResolutionFeedbackDisputeP
   const handleDisputeSubmit = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault()
     if (disputeUploadQueue.some((row) => row.status === 'uploading')) {
+      setDisputeError('Please wait for your evidence upload(s) to finish before submitting.')
       return
     }
     const trimmedReason = disputeReason.trim()

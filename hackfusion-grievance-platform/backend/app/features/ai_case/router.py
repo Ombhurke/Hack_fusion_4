@@ -47,6 +47,7 @@ from app.features.ai_case.related_incidents_service import (
 )
 from app.features.ai_case.resolution_service import (
     ResolutionVerifyRequest,
+    authorize_and_hydrate_resolution_verify_request,
     verify_resolution_for_actor,
 )
 from app.features.ai_case.runtime import (
@@ -287,10 +288,9 @@ def verify_resolution_endpoint(
     actor: AuthenticatedCitizen = Depends(get_current_citizen),
     settings: Settings = Depends(get_settings),
 ) -> ResolutionVerificationResult:
-    """Compare proposed resolution against original complaint (B08) without changing status."""
+    """Compare authoritative resolution attempt to original complaint without changing status."""
     orchestrator = get_case_orchestrator(settings)
-    context = CaseExecutionContext(
-        actor_user_id=str(actor.user_id),
-        actor_scope=ActorScope.CITIZEN,
+    context, authoritative_payload = authorize_and_hydrate_resolution_verify_request(
+        actor.user_id, payload, settings
     )
-    return verify_resolution_for_actor(orchestrator, payload, context)
+    return verify_resolution_for_actor(orchestrator, authoritative_payload, context)

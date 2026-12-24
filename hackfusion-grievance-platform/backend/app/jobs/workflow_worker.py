@@ -7,6 +7,7 @@ Run locally or as a dedicated container process:
 from __future__ import annotations
 
 import argparse
+import concurrent.futures
 import contextlib
 import json
 import logging
@@ -49,6 +50,8 @@ class ClaimedWorkflowJob:
     attempt_count: int
     lease_owner: str
     lease_until: datetime | None
+    department_id: UUID | None = None
+    provider_name: str | None = None
 
 
 class WorkflowJobExecutionError(RuntimeError):
@@ -73,7 +76,12 @@ class PostgresWorkflowWorker:
         settings: Settings | None = None,
         *,
         worker_id: str | None = None,
-        lease_seconds: int = 120,
+        lease_seconds: int | None = None,
+        heartbeat_interval_seconds: float | None = None,
+        max_concurrency: int | None = None,
+        per_department_concurrency: int | None = None,
+        per_provider_concurrency: int | None = None,
+        aging_priority_boost_seconds: float | None = None,
         max_attempts: int = 5,
         base_backoff_seconds: float = 5.0,
         poll_interval_seconds: float = 1.0,
@@ -86,9 +94,54 @@ class PostgresWorkflowWorker:
         self._settings = settings or get_settings()
         host = socket.gethostname()[:32] or "worker"
         self._worker_id = worker_id or f"loksuno-worker:{host}:{os.getpid()}:{uuid4().hex[:8]}"
-        self._lease_seconds = max(15, lease_seconds)
+        resolved_lease = (
+            self._settings.workflow_worker_lease_seconds
+            if lease_seconds is None
+            else lease_seconds
+        )
+        self._lease_seconds = max(1, int(resolved_lease))
+        raw_hb = (
+            self._settings.workflow_worker_heartbeat_interval_seconds
+            if heartbeat_interval_seconds is None
+            else heartbeat_interval_seconds
+        )
+        self._heartbeat_interval_seconds = max(
+            0.05, min(float(raw_hb), max(0.05, self._lease_seconds / 3.0))
+        )
+        self._max_concurrency = max(
+            1,
+            int(
+                self._settings.workflow_worker_max_concurrency
+                if max_concurrency is None
+                else max_concurrency
+            ),
+        )
+        self._per_department_concurrency = max(
+            1,
+            int(
+                self._settings.workflow_worker_per_department_concurrency
+                if per_department_concurrency is None
+                else per_department_concurrency
+            ),
+        )
+        self._per_provider_concurrency = max(
+            1,
+            int(
+                self._settings.workflow_worker_per_provider_concurrency
+                if per_provider_concurrency is None
+                else per_provider_concurrency
+            ),
+        )
+        self._aging_priority_boost_seconds = max(
+            1.0,
+            float(
+                self._settings.workflow_worker_aging_priority_boost_seconds
+                if aging_priority_boost_seconds is None
+                else aging_priority_boost_seconds
+            ),
+        )
         self._max_attempts = max(1, max_attempts)
-        self._base_backoff_seconds = max(1.0, base_backoff_seconds)
+        self._base_backoff_seconds = max(0.05, base_backoff_seconds)
         self._poll_interval_seconds = max(0.05, poll_interval_seconds)
         configured_pacing = (
             self._settings.workflow_worker_min_job_interval_seconds
@@ -120,6 +173,71 @@ class PostgresWorkflowWorker:
         self._classification_runner = classification_runner
         self._work_item_runner = work_item_runner
         self._active_job_actors: dict[UUID, UUID] = {}
+        self._active_job_abort_events: dict[UUID, threading.Event] = {}
+
+    @property
+    def max_concurrency(self) -> int:
+        return self._max_concurrency
+
+    @property
+    def per_department_concurrency(self) -> int:
+        return self._per_department_concurrency
+
+    @property
+    def per_provider_concurrency(self) -> int:
+        return self._per_provider_concurrency
+
+    def renew_job_lease(self, job: ClaimedWorkflowJob) -> bool:
+        """Atomically renew an active job lease; return False if lost, cancelled, or superseded."""
+        with open_backend_service_transaction(self._settings) as conn:
+            upd = conn.execute(
+                """
+                UPDATE app.workflow_jobs
+                SET lease_until = now() + (%s * interval '1 second'),
+                    updated_at = now()
+                WHERE id = %s
+                  AND status = 'LEASED'
+                  AND lease_owner = %s
+                  AND attempt_count = %s
+                RETURNING id
+                """,
+                (self._lease_seconds, str(job.id), job.lease_owner, job.attempt_count),
+            ).fetchone()
+            return upd is not None
+
+    def _start_lease_heartbeat(
+        self, job: ClaimedWorkflowJob
+    ) -> tuple[threading.Event, threading.Event, threading.Thread]:
+        stop_hb = threading.Event()
+        abort_evt = threading.Event()
+        self._active_job_abort_events[job.id] = abort_evt
+
+        def _beat() -> None:
+            while not stop_hb.wait(self._heartbeat_interval_seconds):
+                try:
+                    renewed = self.renew_job_lease(job)
+                except Exception as exc:
+                    logger.warning(
+                        "Lease heartbeat error for job %s: %s",
+                        job.id,
+                        redact_secrets(str(exc))[:160],
+                    )
+                    continue
+                if not renewed:
+                    logger.warning(
+                        "Lease lost or superseded during active run for job %s; signaling abort.",
+                        job.id,
+                    )
+                    abort_evt.set()
+                    return
+
+        thread = threading.Thread(
+            target=_beat,
+            name=f"wf-heartbeat-{str(job.id)[:8]}",
+            daemon=True,
+        )
+        thread.start()
+        return stop_hb, abort_evt, thread
 
     @property
     def worker_id(self) -> str:
@@ -139,17 +257,31 @@ class PostgresWorkflowWorker:
         target_grievance_id: UUID | None = None,
         target_job_id: UUID | None = None,
     ) -> ClaimedWorkflowJob | None:
-        """Atomically claim one eligible PENDING, due FAILED, or expired LEASED workflow job.
+        """Atomically claim one eligible job respecting global & per-department limits.
 
-        Optional `target_grievance_id` / `target_job_id` restrict claiming strictly to an
-        explicitly authorized test grievance or job without draining unrelated backlog items.
+        Uses a transaction-scoped advisory lock (`loksuno:workflow_jobs:claim`) so concurrent
+        worker replicas enforce `max_concurrency` and `per_department_concurrency` atomically
+        without duplicate active execution. Priority ordering balances sensitive, CRITICAL/HIGH,
+        and imminent SLA deadlines against aging boost so lower-priority jobs never starve.
         """
         with open_backend_service_transaction(self._settings) as conn:
+            conn.execute("SELECT pg_advisory_xact_lock(hashtext('loksuno:workflow_jobs:claim'))")
             row = conn.execute(
                 """
-                WITH candidate AS (
+                WITH active_leases AS (
+                    SELECT
+                        aj.id,
+                        g.department_id
+                    FROM app.workflow_jobs aj
+                    LEFT JOIN app.grievances g ON g.id = aj.grievance_id
+                    WHERE aj.status = 'LEASED'
+                      AND aj.lease_until IS NOT NULL
+                      AND aj.lease_until > now()
+                ),
+                candidate AS (
                     SELECT j.id
                     FROM app.workflow_jobs j
+                    LEFT JOIN app.grievances g ON g.id = j.grievance_id
                     WHERE (
                         (
                             j.status = 'PENDING'
@@ -167,6 +299,15 @@ class PostgresWorkflowWorker:
                             AND j.lease_until <= now()
                         )
                     )
+                      AND (SELECT COUNT(*) FROM active_leases) < %s
+                      AND (
+                          g.department_id IS NULL
+                          OR (
+                              SELECT COUNT(*)
+                              FROM active_leases al
+                              WHERE al.department_id = g.department_id
+                          ) < %s
+                      )
                       AND (%s::uuid IS NULL OR j.grievance_id = %s::uuid)
                       AND (%s::uuid IS NULL OR j.id = %s::uuid)
                       AND NOT EXISTS (
@@ -176,30 +317,29 @@ class PostgresWorkflowWorker:
                             AND wr.status = 'CANCELLED'
                       )
                     ORDER BY
-                        CASE
-                            WHEN COALESCE(
-                                (
-                                    SELECT g.is_sensitive
-                                    FROM app.grievances g
-                                    WHERE g.id = j.grievance_id
-                                ),
-                                false
-                            ) THEN 0
-                            ELSE 1
-                        END ASC,
-                        CASE COALESCE(
-                            (SELECT g.priority FROM app.grievances g WHERE g.id = j.grievance_id),
-                            'MEDIUM'
-                        )
-                            WHEN 'CRITICAL' THEN 0
-                            WHEN 'HIGH' THEN 1
-                            WHEN 'MEDIUM' THEN 2
-                            ELSE 3
-                        END ASC,
+                        CASE WHEN COALESCE(g.is_sensitive, false) THEN 0 ELSE 1 END ASC,
+                        (
+                            CASE COALESCE(g.priority, 'MEDIUM')
+                                WHEN 'CRITICAL' THEN 0
+                                WHEN 'HIGH' THEN 1
+                                WHEN 'MEDIUM' THEN 2
+                                ELSE 3
+                            END
+                            - LEAST(
+                                4.0,
+                                GREATEST(
+                                    0.0,
+                                    EXTRACT(
+                                        EPOCH FROM (now() - COALESCE(j.next_retry_at, j.created_at))
+                                    ) / %s
+                                )
+                            )
+                        ) ASC,
+                        COALESCE(g.sla_due_at, 'infinity'::timestamptz) ASC,
                         COALESCE(j.next_retry_at, j.created_at) ASC,
                         j.created_at ASC
                     LIMIT 1
-                    FOR UPDATE SKIP LOCKED
+                    FOR UPDATE OF j SKIP LOCKED
                 )
                 UPDATE app.workflow_jobs j
                 SET status = 'LEASED',
@@ -215,10 +355,13 @@ class PostgresWorkflowWorker:
                 (
                     self._max_attempts,
                     self._max_attempts,
+                    self._max_concurrency,
+                    self._per_department_concurrency,
                     str(target_grievance_id) if target_grievance_id else None,
                     str(target_grievance_id) if target_grievance_id else None,
                     str(target_job_id) if target_job_id else None,
                     str(target_job_id) if target_job_id else None,
+                    self._aging_priority_boost_seconds,
                     self._worker_id,
                     self._lease_seconds,
                 ),
@@ -234,6 +377,8 @@ class PostgresWorkflowWorker:
                 attempt_count=int(row[5]),
                 lease_owner=str(row[6]),
                 lease_until=row[7],
+                department_id=row[8] if len(row) > 8 else None,
+                provider_name=str(row[9]) if len(row) > 9 and row[9] is not None else None,
             )
 
     def _check_not_cancelled_or_stolen(
@@ -665,6 +810,13 @@ class PostgresWorkflowWorker:
                 f"Work remains {final_wi_status}",
                 retryable=final_wi_status in {"RUNNING", "QUEUED_FOR_EMPLOYEE"},
             )
+        if final_wi_status == "BLOCKED_EMPLOYEE_UNAVAILABLE":
+            raise WorkflowJobExecutionError(
+                "EMPLOYEE_BLOCKED",
+                out.work_item.blocked_reason
+                or "Department AI employee is missing, paused, unpublished, or out of scope.",
+                retryable=False,
+            )
         if final_wi_status == "FAILED":
             err_code = out.error_code or "WORK_ITEM_FAILED"
             retryable = err_code not in {"UNCERTAIN_WRITE_INTERRUPTED", "RUN_REVOKED_OR_CANCELLED"}
@@ -732,6 +884,7 @@ class PostgresWorkflowWorker:
                 logger.info("Skipping claimed job %s before execution: %s", job.id, reason)
                 return "skipped"
 
+        stop_hb, abort_evt, hb_thread = self._start_lease_heartbeat(job)
         try:
             if job.job_type == "classify_and_route_grievance":
                 self._run_classification_job(job)
@@ -768,7 +921,17 @@ class PostgresWorkflowWorker:
                 retryable=True,
             )
         finally:
+            stop_hb.set()
+            hb_thread.join(timeout=1.0)
+            self._active_job_abort_events.pop(job.id, None)
             self._active_job_actors.pop(job.id, None)
+
+        if abort_evt.is_set():
+            logger.warning(
+                "Aborting completion for job %s because lease was lost during execution.",
+                job.id,
+            )
+            return "skipped"
 
         return self._complete_job(job)
 
@@ -892,31 +1055,84 @@ class PostgresWorkflowWorker:
             self.run_policy_monitor_cycle()
 
         processed = 0
-        while processed < max_jobs and not self._stop_event.is_set():
-            job = (
-                self.claim_next_job(
-                    target_grievance_id=target_grievance_id,
-                    target_job_id=target_job_id,
+        if self._max_concurrency <= 1 or skip_sweeps:
+            while processed < max_jobs and not self._stop_event.is_set():
+                job = (
+                    self.claim_next_job(
+                        target_grievance_id=target_grievance_id,
+                        target_job_id=target_job_id,
+                    )
+                    if skip_sweeps
+                    else self.claim_next_job()
                 )
-                if skip_sweeps
-                else self.claim_next_job()
-            )
-            if job is None:
-                break
-            if self._min_job_interval_seconds > 0 and processed > 0:
-                if self._stop_event.wait(self._min_job_interval_seconds):
+                if job is None:
                     break
-            try:
-                outcome = self.process_job(job)
-                logger.info("Processed job %s (%s): %s", job.id, job.job_type, outcome)
-            except Exception as exc:
-                logger.exception(
-                    "Unexpected worker error while processing job %s (%s): %s",
-                    job.id,
-                    job.job_type,
-                    redact_secrets(str(exc))[:300],
+                if self._min_job_interval_seconds > 0 and processed > 0:
+                    if self._stop_event.wait(self._min_job_interval_seconds):
+                        break
+                try:
+                    outcome = self.process_job(job)
+                    logger.info("Processed job %s (%s): %s", job.id, job.job_type, outcome)
+                except Exception as exc:
+                    logger.exception(
+                        "Unexpected worker error while processing job %s (%s): %s",
+                        job.id,
+                        job.job_type,
+                        redact_secrets(str(exc))[:300],
+                    )
+                processed += 1
+            return processed
+
+        # Bounded concurrent execution across departments using ThreadPoolExecutor
+        # (never spawns one process per grievance).
+        in_flight: dict[concurrent.futures.Future[str], ClaimedWorkflowJob] = {}
+        with concurrent.futures.ThreadPoolExecutor(
+            max_workers=self._max_concurrency,
+            thread_name_prefix="loksuno-wf",
+        ) as pool:
+            while not self._stop_event.is_set():
+                # Drain completed futures first
+                done_futs = [f for f in in_flight if f.done()]
+                for fut in done_futs:
+                    finished_job = in_flight.pop(fut)
+                    try:
+                        outcome = fut.result()
+                        logger.info(
+                            "Processed job %s (%s): %s",
+                            finished_job.id,
+                            finished_job.job_type,
+                            outcome,
+                        )
+                    except Exception as exc:
+                        logger.exception(
+                            "Unexpected worker error while processing job %s (%s): %s",
+                            finished_job.id,
+                            finished_job.job_type,
+                            redact_secrets(str(exc))[:300],
+                        )
+                    processed += 1
+
+                # Claim additional jobs up to max_concurrency and max_jobs budget
+                while (
+                    len(in_flight) < self._max_concurrency
+                    and (processed + len(in_flight)) < max_jobs
+                    and not self._stop_event.is_set()
+                ):
+                    job = self.claim_next_job()
+                    if job is None:
+                        break
+                    if self._min_job_interval_seconds > 0 and (processed + len(in_flight)) > 0:
+                        if self._stop_event.wait(self._min_job_interval_seconds):
+                            break
+                    in_flight[pool.submit(self.process_job, job)] = job
+
+                if not in_flight:
+                    break
+                concurrent.futures.wait(
+                    in_flight.keys(),
+                    timeout=0.1,
+                    return_when=concurrent.futures.FIRST_COMPLETED,
                 )
-            processed += 1
         return processed
 
     def run_forever(self, *, max_idle_cycles: int | None = None) -> int:

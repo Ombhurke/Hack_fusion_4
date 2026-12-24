@@ -150,6 +150,73 @@ def test_i1_create_request_success() -> None:
     assert not any("CAT-ROADS-01" in q for q in executed_sql)
 
 
+def test_i1_rejects_partial_or_out_of_range_coordinates() -> None:
+    client = _make_client(uuid.uuid4())
+    for bad in [
+        {"service_code": "WATER_LEAK", "description": "Valid leak report", "lat": 19.1},
+        {"service_code": "WATER_LEAK", "description": "Valid leak report", "long": 77.3},
+        {
+            "service_code": "WATER_LEAK",
+            "description": "Valid leak report",
+            "lat": 95.0,
+            "long": 77.3,
+        },
+        {
+            "service_code": "WATER_LEAK",
+            "description": "Valid leak report",
+            "lat": 19.1,
+            "long": 190.0,
+        },
+        {
+            "service_code": "WATER_LEAK",
+            "description": "Valid leak report",
+            "lat": 19.1,
+            "long": 77.3,
+            "coordinate_provenance": "address_only",
+        },
+        {
+            "service_code": "WATER_LEAK",
+            "description": "Valid leak report",
+            "coordinate_provenance": "explicit_coordinates",
+        },
+    ]:
+        res = client.post("/api/v1/open311/requests.json", json=bad)
+        assert res.status_code == 422, f"Expected 422 for {bad}, got {res.status_code}"
+
+
+def test_i1_header_idempotency_key_passed_to_intake(monkeypatch) -> None:
+    import importlib
+
+    captured: list[str | None] = []
+    from app.features.open311.schemas import Open311CreatedResponse
+
+    def _fake_ingest(actor_id, payload, settings):
+        captured.append(payload.idempotency_token)
+        return [
+            Open311CreatedResponse(
+                service_request_id="311-TEST0001",
+                service_notice="Accepted",
+                account_id=str(actor_id),
+            )
+        ]
+
+    router_mod = importlib.import_module("app.features.open311.router")
+    monkeypatch.setattr(router_mod, "ingest_service_request", _fake_ingest)
+    client = _make_client(uuid.uuid4())
+    res = client.post(
+        "/api/v1/open311/requests.json",
+        headers={"Idempotency-Key": "o311-header-abc123"},
+        json={
+            "service_code": "ROAD_POTHOLE",
+            "description": "Large pothole near main market",
+            "address_string": "Market Road, Nanded",
+            "coordinate_provenance": "address_only",
+        },
+    )
+    assert res.status_code == 200
+    assert captured == ["o311-header-abc123"]
+
+
 def test_i1_unknown_service_code_rejected_400() -> None:
     user_id = uuid.uuid4()
     client = _make_client(user_id)

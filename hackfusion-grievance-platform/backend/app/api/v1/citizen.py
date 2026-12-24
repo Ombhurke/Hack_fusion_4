@@ -8,7 +8,6 @@ from uuid import UUID
 
 from fastapi import (
     APIRouter,
-    BackgroundTasks,
     Depends,
     File,
     Header,
@@ -136,17 +135,18 @@ def get_intake_classifier(
 )
 def submit_grievance(
     payload: CreateGrievanceRequest,
-    background_tasks: BackgroundTasks,
     idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
     citizen: AuthenticatedCitizen = Depends(get_current_citizen),
     settings: Settings = Depends(get_settings),
-    classifier: GrievanceClassificationService = Depends(get_intake_classifier),
 ) -> GrievanceDetailResponse:
-    """Submit a validated manual citizen grievance with database-enforced policy & queued AI
-    triage.
+    """Submit a validated manual citizen grievance with database-enforced policy & durable job.
+
+    Phase 1: Eliminates the competing FastAPI BackgroundTasks classification callback so ALL
+    intake paths (manual citizen, Sahayak, email, Open311) flow exclusively through the durable
+    `app.workflow_jobs` queue executed by fenced PostgresWorkflowWorker replicas.
     """
     if idempotency_key:
-        detail, was_created = grievance_intake_service.create_manual_grievance_idempotent(
+        detail, _was_created = grievance_intake_service.create_manual_grievance_idempotent(
             citizen,
             payload,
             settings,
@@ -154,24 +154,7 @@ def submit_grievance(
         )
     else:
         detail = citizen_service.create_manual_grievance(citizen, payload, settings)
-        was_created = True
 
-    if was_created:
-        background_tasks.add_task(
-            classifier.classify_grievance_after_intake,
-            actor=citizen,
-            grievance_id=detail.id,
-            tracking_ref=detail.tracking_ref,
-            title=detail.title,
-            description=payload.description,
-            broad_taluka=detail.taluka_name,
-            broad_locality=payload.locality,
-            submitted_category_id=detail.category_id,
-            submitted_jurisdiction_id=payload.jurisdiction_id,
-            is_sensitive=detail.is_sensitive,
-            identity_hiding=detail.identity_hiding,
-            preferred_language="en",
-        )
     return detail
 
 

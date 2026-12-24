@@ -8,12 +8,18 @@ export interface Open311ServiceItem {
   group: string
 }
 
+export type Open311CoordinateProvenance =
+  | 'explicit_coordinates'
+  | 'map_pin'
+  | 'address_only'
+
 export interface Open311CreateRequest {
   service_code: string
   description: string
   address_string?: string
   lat?: number
   long?: number
+  coordinate_provenance?: Open311CoordinateProvenance
   first_name?: string
   last_name?: string
   phone?: string

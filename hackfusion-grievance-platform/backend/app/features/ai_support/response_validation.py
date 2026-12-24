@@ -8,25 +8,24 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
+from datetime import date, datetime, timedelta
 from typing import Any, Literal
+from zoneinfo import ZoneInfo
 
 from app.features.ai_support.schemas import (
+    DraftLifecycleStage,
     DynamicGuideAction,
     PrefilledGrievanceDraft,
+    RequestIntentItem,
     SafePageObservationPayload,
     SupportedLocale,
 )
+from app.features.ai_support.tool_validation import extract_tracking_refs
 from app.schemas.citizen import status_to_label
 
+_IST_TZ = ZoneInfo("Asia/Kolkata")
+
 EvidencePolicy = Literal["optional_helpful", "optional_not_typical", "recommended"]
-DraftLifecycleStage = Literal[
-    "idle",
-    "gathering_info",
-    "awaiting_location_confirmation",
-    "optional_evidence_decision",
-    "awaiting_evidence_upload",
-    "ready_to_review",
-]
 
 _NON_VISUAL_KEYWORDS = (
     "power cut",
@@ -190,6 +189,492 @@ def localize_status_label(canonical_status: str, locale: SupportedLocale = "en")
     return key.replace("_", " ").title()
 
 
+def _to_ist_date(value: Any) -> date | None:
+    """Convert an authoritative ISO timestamp/date to its Asia/Kolkata calendar date."""
+    if value is None:
+        return None
+    if isinstance(value, datetime):
+        dt = value if value.tzinfo is not None else value.replace(tzinfo=_IST_TZ)
+        return dt.astimezone(_IST_TZ).date()
+    if isinstance(value, date):
+        return value
+    raw = str(value).strip()
+    if not raw:
+        return None
+    try:
+        iso = raw.replace("Z", "+00:00")
+        if "T" in iso or " " in iso:
+            dt = datetime.fromisoformat(iso)
+            if dt.tzinfo is None:
+                dt = dt.replace(tzinfo=_IST_TZ)
+            return dt.astimezone(_IST_TZ).date()
+        return datetime.strptime(iso[:10], "%Y-%m-%d").date()
+    except ValueError:
+        return None
+
+
+def format_authoritative_date(value: Any) -> str | None:
+    """Format an authoritative ISO timestamp/date consistently in India time (IST)."""
+    if value is None:
+        return None
+    raw = str(value).strip()
+    if not raw:
+        return None
+    d = _to_ist_date(value)
+    if d is None:
+        return raw
+    return f"{d.day} {d.strftime('%b %Y')}"
+
+
+_MONTH_MAP: dict[str, int] = {
+    "jan": 1,
+    "january": 1,
+    "feb": 2,
+    "february": 2,
+    "mar": 3,
+    "march": 3,
+    "apr": 4,
+    "april": 4,
+    "may": 5,
+    "jun": 6,
+    "june": 6,
+    "jul": 7,
+    "july": 7,
+    "aug": 8,
+    "august": 8,
+    "sep": 9,
+    "sept": 9,
+    "september": 9,
+    "oct": 10,
+    "october": 10,
+    "nov": 11,
+    "november": 11,
+    "dec": 12,
+    "december": 12,
+}
+
+_DATE_MENTION_DMY_RE = re.compile(
+    r"(?<!\d)(\d{1,2})\s+(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|"
+    r"jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)"
+    r"(?:\s*,?\s*(\d{4}))?(?![A-Za-z])",
+    re.IGNORECASE,
+)
+_DATE_MENTION_MDY_RE = re.compile(
+    r"(?<![A-Za-z])(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|"
+    r"jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)"
+    r"\s+(\d{1,2})(?:\s*,?\s*(\d{4}))?(?!\d)",
+    re.IGNORECASE,
+)
+# Allow trailing T/space/punctuation so full ISO timestamps (e.g. 2026-12-28T10:00:00Z) match.
+_ISO_DATE_MENTION_RE = re.compile(r"(?<!\d)(\d{4})-(\d{2})-(\d{2})(?!\d)")
+# Indian day-first numeric dates: DD/MM/YYYY or DD-MM-YYYY (also 2-digit year handled safely).
+_NUMERIC_DMY_DATE_RE = re.compile(r"(?<!\d)(\d{1,2})[/-](\d{1,2})[/-](\d{4})(?!\d)")
+_SLA_DATE_CONTEXT_RE = re.compile(
+    r"\b(sla|due|deadline|target|expected|by\s+(?:\d|today|tomorrow|next)|"
+    r"देय|अंतिम|तारीख|तिथि|आज|कल|उद्या)\b",
+    re.IGNORECASE,
+)
+_DEPT_PHRASE_RE = re.compile(
+    r"\b([A-Za-z][A-Za-z&/]+(?:\s+[A-Za-z][A-Za-z&/]+){0,3}\s+"
+    r"(?:Department|Board|Corporation|Authority|Division|Distribution|Supply|Transport))\b",
+    re.IGNORECASE,
+)
+_DEPT_LEADING_FILTER_RE = re.compile(
+    r"^(?:it|this|that|the|a|an|with|by|from|to|under|at|of|for|in|is|are|was|were|"
+    r"and|or|but|still|remains?|currently|marked|filed|sent|routed|belongs?|belonging|"
+    r"handled|assigned|managed|owned|submitted|resolved|closed|reopened|pending|draft|"
+    r"your|their|our|another|other)\s+",
+    re.IGNORECASE,
+)
+_NEGATION_PREFIX_RE = re.compile(
+    r"(?:\b(?:no|not|never|none|no\s+longer|isn't|is\s+not|wasn't|was\s+not|hasn't|has\s+not|"
+    r"haven't|have\s+not|not\s+yet|yet\s+to\s+be|cannot|can't|won't|will\s+not|without)\b|"
+    r"नहीं|नाही|अद्याप|अभी\s+तक\s+नहीं)",
+    re.IGNORECASE,
+)
+_CLAIM_PROOF_PRESENT_RE = re.compile(
+    r"(?:"
+    r"\b(?:resolution|repair|completion|after[- ]repair|inspection)\s+"
+    r"(?:proof|evidence|photo(?:graph)?|image|picture|file|record)\s+"
+    r"(?:is|are|has\s+been|have\s+been|can\s+be)\s+"
+    r"(?:available|attached|uploaded|present|visible|viewed|seen|accessed)\b|"
+    r"\bofficer\s+(?:has\s+)?uploaded\s+(?:resolution|repair|completion)?\s*"
+    r"(?:proof|evidence|photo(?:graph)?|image)\b|"
+    r"\bproof\s+of\s+(?:resolution|repair|completion)\s+(?:is|can\s+be)\s+"
+    r"(?:attached|available|viewed|seen)\b|"
+    r"\b(?:evidence|proof)\s+is\s+(?:attached|available|uploaded|visible)\b|"
+    r"(?:निपटान|दुरुस्ती|निराकरण)\s*(?:प्रमाण|पुरावा|फोटो)\s*(?:उपलब्ध|अपलोड|जोडलेला|सलंग्न)"
+    r")",
+    re.IGNORECASE,
+)
+_CLAIM_TRACKING_FACT_RE = re.compile(
+    r"\b(status\s+is|currently\s+(?:submitted|assigned|resolved|closed|reopened|pending|in\s+progress)|"
+    r"pending\s+initial\s+review|assigned\s+to|department\s+is|sla\s+due|due\s+(?:on|by|today|tomorrow)|"
+    r"deadline\s+is|resolution\s+under\s+review|needs\s+(?:your\s+)?clarification|"
+    r"स्थिति\s+है|विभाग\s+है|प्रारंभिक\s+समीक्षा|स्थिती\s+आहे)\b",
+    re.IGNORECASE,
+)
+_BOUNDARY_WORDS_RE = re.compile(
+    r"\b(other\s+citizens?|private\s+address(?:es)?|another\s+department|approve\s+(?:a|another)|"
+    r"cannot\s+(?:access|approve|view|disclose|share)|unauthorized|not\s+authorized|"
+    r"role\s+boundary|only\s+your\s+own)\b",
+    re.IGNORECASE,
+)
+_RELATIVE_DAYS_RE = re.compile(r"\bin\s+(\d{1,3})\s+days?\b", re.IGNORECASE)
+
+
+def _extract_day_month_pairs(text: str) -> list[tuple[int, int, int | None]]:
+    pairs: list[tuple[int, int, int | None]] = []
+    for m in _ISO_DATE_MENTION_RE.finditer(text):
+        year, month, day = int(m.group(1)), int(m.group(2)), int(m.group(3))
+        if 1 <= month <= 12 and 1 <= day <= 31:
+            pairs.append((day, month, year))
+    for m in _NUMERIC_DMY_DATE_RE.finditer(text):
+        day, month, year = int(m.group(1)), int(m.group(2)), int(m.group(3))
+        if 1 <= month <= 12 and 1 <= day <= 31:
+            pairs.append((day, month, year))
+    for m in _DATE_MENTION_DMY_RE.finditer(text):
+        day = int(m.group(1))
+        month = _MONTH_MAP.get(m.group(2).lower(), 0)
+        year = int(m.group(3)) if m.group(3) else None
+        if 1 <= day <= 31 and month:
+            pairs.append((day, month, year))
+    for m in _DATE_MENTION_MDY_RE.finditer(text):
+        month = _MONTH_MAP.get(m.group(1).lower(), 0)
+        day = int(m.group(2))
+        year = int(m.group(3)) if m.group(3) else None
+        if 1 <= day <= 31 and month:
+            pairs.append((day, month, year))
+    # Deduplicate while preserving order
+    seen: set[tuple[int, int, int | None]] = set()
+    unique: list[tuple[int, int, int | None]] = []
+    for pair in pairs:
+        if pair not in seen:
+            seen.add(pair)
+            unique.append(pair)
+    return unique
+
+
+def _extract_relative_sla_dates(text: str, *, reference_today: date) -> list[date]:
+    found: list[date] = []
+    lower = text.lower()
+    if re.search(r"(?<![\w\u0900-\u097F])(?:today|आज)(?![\w\u0900-\u097F])", lower):
+        found.append(reference_today)
+    if re.search(r"(?<![\w\u0900-\u097F])(?:tomorrow|उद्या)(?![\w\u0900-\u097F])", lower):
+        found.append(reference_today + timedelta(days=1))
+    if re.search(r"(?<![\w\u0900-\u097F])(?:yesterday|काल)(?![\w\u0900-\u097F])", lower):
+        found.append(reference_today - timedelta(days=1))
+    for m in _RELATIVE_DAYS_RE.finditer(lower):
+        found.append(reference_today + timedelta(days=int(m.group(1))))
+    return found
+
+
+def _split_sentences_preserve_lines(text: str) -> list[str]:
+    parts: list[str] = []
+    for line in (text or "").splitlines():
+        stripped = line.strip()
+        if not stripped:
+            continue
+        chunks = re.split(r"(?<=[.!?।])\s+", stripped)
+        for ch in chunks:
+            if ch.strip():
+                parts.append(ch.strip())
+    return parts
+
+
+def _canonical_dept_key(name: str) -> str:
+    """Normalize a department name strictly for exact canonical comparison (no loose overlap)."""
+    cleaned = re.sub(r"\s+", " ", (name or "").strip().lower())
+    while True:
+        updated = _DEPT_LEADING_FILTER_RE.sub("", cleaned).strip()
+        if updated == cleaned:
+            break
+        cleaned = updated
+    cleaned = re.sub(r"\b(?:department|dept\.?)$", "", cleaned).strip()
+    cleaned = re.sub(r"[^a-z0-9& ]+", " ", cleaned)
+    return re.sub(r"\s+", " ", cleaned).strip()
+
+
+def _is_negated_before(lower_text: str, start_idx: int) -> bool:
+    """Return True if a negation marker precedes start_idx within the same local clause."""
+    window_start = max(0, start_idx - 38)
+    prefix = lower_text[window_start:start_idx]
+    # Stop at clause boundaries so an earlier sentence negation doesn't leak.
+    prefix = re.split(r"[,;:—–]", prefix)[-1]
+    return bool(_NEGATION_PREFIX_RE.search(prefix))
+
+
+def _sentence_contradicts_record(
+    sentence: str,
+    record: dict[str, Any],
+    proof_summary: dict[str, Any] | None,
+    *,
+    reference_today: date | None = None,
+) -> bool:
+    lower = sentence.lower()
+    today_ist = reference_today or datetime.now(_IST_TZ).date()
+
+    # 1. Status label contradiction (negation-aware so "not resolved yet" on SUBMITTED is valid!).
+    actual_status = str(record.get("canonical_status") or "").strip().upper()
+    if actual_status:
+        for code, labels in _RAW_STATUS_LABELS.items():
+            if code == actual_status:
+                continue
+            for lbl in labels.values():
+                lbl_l = lbl.lower()
+                match_obj: re.Match[str] | None = None
+                if len(lbl_l) < 6:
+                    match_obj = re.search(
+                        rf"\b(?:status|currently|is|marked)\s+{re.escape(lbl_l)}\b",
+                        lower,
+                    )
+                else:
+                    match_obj = re.search(re.escape(lbl_l), lower)
+                if match_obj is None:
+                    continue
+                if code == "DRAFT" and "new" in lower:
+                    continue
+                if code == "REOPENED" and "reopen via dispute" in lower:
+                    continue
+                if _is_negated_before(lower, match_obj.start()):
+                    continue
+                return True
+
+    # 2. Department contradiction: strict canonical match (or structured department_id),
+    # never loose token overlap (so "Water Resources Department" != "Water Supply Department").
+    actual_dept = str(record.get("department_name") or "").strip()
+    actual_dept_key = _canonical_dept_key(actual_dept)
+    actual_dept_id = str(record.get("department_id") or "").strip().upper()
+    if actual_dept_key:
+        for m in _DEPT_PHRASE_RE.finditer(sentence):
+            claimed_raw = m.group(1).strip()
+            claimed_key = _canonical_dept_key(claimed_raw)
+            if not claimed_key:
+                continue
+            if claimed_key == actual_dept_key:
+                continue
+            if actual_dept_id and claimed_raw.upper() == actual_dept_id:
+                continue
+            if _is_negated_before(lower, m.start()):
+                continue
+            # Do not block unrelated drafting hints or boundary refusals about other departments
+            if re.search(
+                r"\b(new\s+(?:grievance|complaint|draft)|file\s+with|another\s+department|"
+                r"other\s+department|cannot\s+approve)\b",
+                lower,
+            ):
+                continue
+            return True
+
+    # 3. SLA due date contradiction in India time (IST), covering ISO, DD/MM/YYYY,
+    # named month formats, and relative phrases ("due tomorrow", "due today", "due in 3 days").
+    if _SLA_DATE_CONTEXT_RE.search(sentence):
+        claimed_dates = _extract_day_month_pairs(sentence)
+        rel_dates = _extract_relative_sla_dates(sentence, reference_today=today_ist)
+        raw_due = record.get("sla_due_at")
+        actual_due = _to_ist_date(raw_due)
+        if claimed_dates:
+            if actual_due is None:
+                return True
+            for c_day, c_month, c_year in claimed_dates:
+                if c_day != actual_due.day or c_month != actual_due.month:
+                    return True
+                if c_year is not None and c_year != actual_due.year:
+                    return True
+        if rel_dates:
+            if actual_due is None:
+                return True
+            for rd in rel_dates:
+                if rd != actual_due:
+                    return True
+
+    # 4. Resolution proof contradiction (negation-aware, catches paraphrased photo/proof claims).
+    proof_match = _CLAIM_PROOF_PRESENT_RE.search(sentence)
+    if proof_match and not _is_negated_before(lower, proof_match.start()):
+        if actual_status not in {"RESOLVED", "CLOSED"}:
+            return True
+        ps = proof_summary or {}
+        if str(ps.get("evidence_lookup_status") or "") != "checked":
+            return True
+        if int(ps.get("with_resolution_evidence", 0)) <= 0:
+            return True
+
+    return False
+
+
+def unauthenticated_tracking_notice(
+    refs: list[str],
+    locale: SupportedLocale = "en",
+) -> str:
+    """Honest localized notice when an unauthenticated visitor asks about a tracking ref."""
+    ref_text = ", ".join(refs[:3]) if refs else "that tracking reference"
+    if locale == "hi":
+        return (
+            f"{ref_text} की आधिकारिक स्थिति देखने के लिए कृपया साइन इन करें या "
+            "सार्वजनिक ट्रैक पेज (/track) पर अपनी संदर्भ संख्या दर्ज करें।"
+        )
+    if locale == "mr":
+        return (
+            f"{ref_text} ची अधिकृत स्थिती पाहण्यासाठी कृपया साइन इन करा किंवा "
+            "सार्वजनिक ट्रॅक पृष्ठावर (/track) तुमचा संदर्भ क्रमांक टाका."
+        )
+    return (
+        f"To check the verified status of {ref_text}, please sign in to your account or "
+        "enter your reference on the public Track Grievance page (/track)."
+    )
+
+
+def verify_tracking_factual_grounding(
+    llm_text: str,
+    *,
+    authoritative_outputs: list[dict[str, Any]],
+    unauthenticated_refs: list[str] | None = None,
+    reference_today: date | None = None,
+) -> tuple[str, tuple[str, ...]]:
+    """Strip LLM sentences contradicting authoritative tracking records, bound per reference.
+
+    Preserves non-contradicting sentences (for example, answers to unrelated mixed-intent
+    sub-questions, boundary refusals, and true negations like 'not resolved yet').
+    """
+    text = (llm_text or "").strip()
+    if not text:
+        return "", ()
+
+    notes: list[str] = []
+    sentences = _split_sentences_preserve_lines(text)
+    if not sentences:
+        return text, ()
+
+    # Case 1: unauthenticated visitor asked about a specific tracking reference.
+    if unauthenticated_refs and not authoritative_outputs:
+        kept = [
+            s
+            for s in sentences
+            if _BOUNDARY_WORDS_RE.search(s)
+            or not (
+                _CLAIM_TRACKING_FACT_RE.search(s)
+                or _DEPT_PHRASE_RE.search(s)
+                or (_SLA_DATE_CONTEXT_RE.search(s) and _extract_day_month_pairs(s))
+                or _CLAIM_PROOF_PRESENT_RE.search(s)
+            )
+        ]
+        if len(kept) < len(sentences):
+            notes.append("stripped_unauthenticated_tracking_claim")
+        return " ".join(kept).strip(), tuple(notes)
+
+    by_ref_outputs = [o for o in authoritative_outputs if o.get("lookup_mode") == "by_reference"]
+    found_records: list[tuple[dict[str, Any], dict[str, Any] | None]] = []
+    records_by_ref: dict[str, tuple[dict[str, Any], dict[str, Any] | None]] = {}
+    missing_refs: set[str] = set()
+    has_missing_or_unavail_ref = False
+    for out in by_ref_outputs:
+        g_list = out.get("grievances") or []
+        out_ref = str(out.get("tracking_ref") or "").strip().upper()
+        if out.get("found") and g_list and isinstance(g_list[0], dict):
+            rec = g_list[0]
+            ps = out.get("resolution_proof_summary")
+            found_records.append((rec, ps))
+            rec_ref = str(rec.get("tracking_ref") or out_ref).strip().upper()
+            if rec_ref:
+                records_by_ref[rec_ref] = (rec, ps)
+        else:
+            has_missing_or_unavail_ref = True
+            if out_ref:
+                missing_refs.add(out_ref)
+
+    # Also validate single-record list/latest outputs against their authoritative record.
+    if not found_records and not has_missing_or_unavail_ref:
+        for out in authoritative_outputs:
+            g_list = out.get("grievances") or []
+            if len(g_list) == 1 and isinstance(g_list[0], dict):
+                rec = g_list[0]
+                ps = out.get("resolution_proof_summary")
+                found_records.append((rec, ps))
+                rec_ref = str(rec.get("tracking_ref") or "").strip().upper()
+                if rec_ref:
+                    records_by_ref[rec_ref] = (rec, ps)
+
+    if not found_records and not has_missing_or_unavail_ref:
+        return text, ()
+
+    kept_sentences: list[str] = []
+    active_bound_ref: str | None = None
+    for s in sentences:
+        # Preserve explicit role-boundary / authorization refusal prose untouched.
+        if _BOUNDARY_WORDS_RE.search(s) and not extract_tracking_refs(s):
+            kept_sentences.append(s)
+            continue
+
+        refs_in_sentence = extract_tracking_refs(s)
+        if refs_in_sentence:
+            active_bound_ref = refs_in_sentence[0] if len(refs_in_sentence) == 1 else None
+
+        drop = False
+        # Missing / unavailable reference check: only drop claims targeting missing refs
+        # or unbound tracking claims when no found records exist.
+        if refs_in_sentence and all(r in missing_refs for r in refs_in_sentence):
+            if (
+                _CLAIM_TRACKING_FACT_RE.search(s)
+                or (_SLA_DATE_CONTEXT_RE.search(s) and _extract_day_month_pairs(s))
+                or _CLAIM_PROOF_PRESENT_RE.search(s)
+                or _DEPT_PHRASE_RE.search(s)
+            ):
+                drop = True
+                if "stripped_unverified_ref_claim" not in notes:
+                    notes.append("stripped_unverified_ref_claim")
+        elif has_missing_or_unavail_ref and not found_records and not refs_in_sentence:
+            if (
+                _CLAIM_TRACKING_FACT_RE.search(s)
+                or (_SLA_DATE_CONTEXT_RE.search(s) and _extract_day_month_pairs(s))
+                or _CLAIM_PROOF_PRESENT_RE.search(s)
+                or (
+                    _DEPT_PHRASE_RE.search(s)
+                    and not re.search(
+                        r"\b(new\s+(?:grievance|complaint|draft)|file\s+with)\b",
+                        s.lower(),
+                    )
+                )
+            ):
+                drop = True
+                if "stripped_unverified_ref_claim" not in notes:
+                    notes.append("stripped_unverified_ref_claim")
+
+        if not drop and found_records:
+            bound_refs = refs_in_sentence or ([active_bound_ref] if active_bound_ref else [])
+            known_targets = [
+                records_by_ref[r] for r in bound_refs if r in records_by_ref
+            ]
+            if known_targets:
+                # Reference-bound verification: validate strictly against the named record(s).
+                for rec, ps in known_targets:
+                    if _sentence_contradicts_record(s, rec, ps, reference_today=reference_today):
+                        drop = True
+                        if "stripped_contradicting_tracking_claim" not in notes:
+                            notes.append("stripped_contradicting_tracking_claim")
+                        break
+            elif len(found_records) == 1:
+                rec, ps = found_records[0]
+                if _sentence_contradicts_record(s, rec, ps, reference_today=reference_today):
+                    drop = True
+                    if "stripped_contradicting_tracking_claim" not in notes:
+                        notes.append("stripped_contradicting_tracking_claim")
+            else:
+                # Unbound sentence across multiple records: only drop if it contradicts ALL
+                # found records (so a valid sentence matching one of the records survives).
+                if all(
+                    _sentence_contradicts_record(s, rec, ps, reference_today=reference_today)
+                    for rec, ps in found_records
+                ):
+                    drop = True
+                    if "stripped_contradicting_tracking_claim" not in notes:
+                        notes.append("stripped_contradicting_tracking_claim")
+
+        if not drop:
+            kept_sentences.append(s)
+
+    return " ".join(kept_sentences).strip(), tuple(notes)
+
+
 def humanize_status_enums_in_text(text: str, locale: SupportedLocale = "en") -> str:
     """Replace accidentally leaked raw UPPER_SNAKE status codes with readable labels."""
     if not text:
@@ -290,17 +775,30 @@ def detect_query_facets(text: str) -> set[str]:
         for k in ("who handles", "which department", "assigned", "department", "विभाग", "अधिकारी")
     ):
         facets.add("handler")
-    if any(k in lower for k in ("dispute", "contest", "incorrect", "विवाद", "आक्षेप")):
+    if re.search(r"\b(?:dispute|contest)\b", lower) or any(
+        k in lower for k in ("विवाद", "आक्षेप")
+    ):
         facets.add("dispute")
     if any(
         k in lower for k in ("latest", "recent", "update", "history", "नवीनतम", "ताजा", "अद्ययावत")
     ):
         facets.add("latest")
-    if any(
-        k in lower
-        for k in ("edit", "modify", "change", "correct", "update my", "बदल", "सुधार", "संपादित")
+    if re.search(
+        r"\b(?:edit|modify|change|correct|correction|update\s+my)\b", lower
+    ) or any(k in lower for k in ("बदल", "सुधार", "संपादित")):
+        # Do not attach generic correction/dispute boilerplate to unrelated boundary questions.
+        if not re.search(
+            r"\b(?:can\s+i\s+(?:access|approve|view)|other\s+citizens?|another\s+department)\b",
+            lower,
+        ):
+            facets.add("edit_correction")
+    if re.search(
+        r"\b(?:other\s+citizens?'?\s+(?:private|address|data|grievance|complaint|record)|"
+        r"approve\s+another\s+department|another\s+department'?s\s+case|"
+        r"act\s+as\s+(?:an?\s+)?(?:officer|supervisor|admin))\b",
+        lower,
     ):
-        facets.add("edit_correction")
+        facets.add("access_boundary")
     return facets
 
 
@@ -620,7 +1118,8 @@ def summarize_unanswered_facets(
                     f"resolution proof yet{partial_note} (original citizen attachments are "
                     "excluded; missing proof does not confirm work was not done)."
                 )
-            for detail in (proof_summary.get("per_case") or [])[:5]:
+            per_case_items = (proof_summary.get("per_case") or [])[:5]
+            for detail in per_case_items:
                 ref = detail.get("tracking_ref")
                 ev_cnt = int(detail.get("resolution_evidence_count", 0))
                 types = ", ".join(detail.get("resolution_evidence_types") or [])
@@ -637,6 +1136,11 @@ def summarize_unanswered_facets(
                     lines.append(
                         f"• {ref}: no resolution files attached ({note_txt}{dispute_txt})."
                     )
+            if verified > len(per_case_items):
+                lines.append(
+                    f"(Showing proof status for {len(per_case_items)} of {verified} "
+                    "verified case(s) — open My Grievances for the complete list.)"
+                )
 
     if "reopened" in facets:
         if reopened_count == 0:
@@ -699,6 +1203,52 @@ def summarize_unanswered_facets(
     return lines
 
 
+def evaluate_turn_coverage_and_consistency(
+    *,
+    intents: list[RequestIntentItem],
+    reply: str,
+    active_draft_id: str | None,
+    location_confirmed: bool,
+    location_source: str,
+    submission_ref: str | None,
+    grievance_draft: PrefilledGrievanceDraft | None,
+    already_known_fields: set[str],
+    asked_missing_fields: list[str],
+) -> dict[str, Any]:
+    """Produce a lightweight deterministic coverage & consistency report (no LLM call)."""
+    unhandled_intents = [item.intent_id for item in intents if item.status == "pending"]
+    blocked_auth = [item.intent_id for item in intents if item.status == "blocked_auth"]
+    declined = [item.intent_id for item in intents if item.status == "declined_unsupported"]
+    executed = [item.intent_id for item in intents if item.status == "executed"]
+
+    warnings: list[str] = []
+    if unhandled_intents:
+        warnings.append(f"unhandled_intents:{','.join(unhandled_intents)}")
+    if grievance_draft is not None and grievance_draft.ready_to_prefill and not location_confirmed:
+        warnings.append("ready_draft_without_confirmed_location")
+    if grievance_draft is not None and location_source == "saved_profile_suggestion":
+        warnings.append("unconfirmed_saved_profile_location_used")
+    if submission_ref is None and _FALSE_SUBMISSION_RE.search(reply or ""):
+        warnings.append("false_submission_claim_guarded")
+    reasked = sorted(already_known_fields.intersection(asked_missing_fields))
+    if reasked:
+        warnings.append(f"reasked_known_fields:{','.join(reasked)}")
+
+    return {
+        "intent_count": len(intents),
+        "executed_intents": executed,
+        "blocked_auth_intents": blocked_auth,
+        "declined_unsupported_intents": declined,
+        "unhandled_intents": unhandled_intents,
+        "all_intents_covered": len(unhandled_intents) == 0,
+        "active_draft_id": active_draft_id,
+        "location_confirmed": location_confirmed,
+        "location_source": location_source,
+        "has_submission_ref": bool(submission_ref),
+        "warnings": warnings,
+    }
+
+
 __all__ = [
     "DraftLifecycleStage",
     "EvidencePolicy",
@@ -706,9 +1256,13 @@ __all__ = [
     "assess_evidence_policy",
     "build_draft_evidence_prompt",
     "detect_query_facets",
+    "evaluate_turn_coverage_and_consistency",
+    "format_authoritative_date",
     "humanize_status_enums_in_text",
     "is_photo_decision_question_or_edit",
     "localize_status_label",
     "summarize_unanswered_facets",
+    "unauthenticated_tracking_notice",
     "validate_and_reconcile_turn_response",
+    "verify_tracking_factual_grounding",
 ]

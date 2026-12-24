@@ -472,6 +472,25 @@ class DepartmentWorkExecutionService:
     ) -> list[DepartmentWorkExecutionRecord]:
         return self._repo.list_work_items(actor.user_id, department_id=department_id)
 
+    def list_work_items_paged(
+        self,
+        actor: AuthenticatedCitizen,
+        *,
+        bucket: str = "all",
+        department_id: UUID | None = None,
+        search: str | None = None,
+        limit: int = 25,
+        offset: int = 0,
+    ) -> Any:
+        return self._repo.list_work_items_paged(
+            actor.user_id,
+            bucket=bucket,
+            department_id=department_id,
+            search=search,
+            limit=limit,
+            offset=offset,
+        )
+
     def get_work_item(
         self, actor: AuthenticatedCitizen, work_item_id: UUID
     ) -> DepartmentWorkExecutionRecord:

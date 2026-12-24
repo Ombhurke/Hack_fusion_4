@@ -5,6 +5,7 @@ import type {
   EvidenceRedactionResponse,
 } from './types'
 
+import { extractApiErrorDetail } from '../../utils/apiError'
 import { API_V1_BASE, featureAuthFetch as authFetch } from '../sharedAuthFetch'
 
 const API_BASE = API_V1_BASE
@@ -15,7 +16,7 @@ export async function fetchEvidencePreview(
   const res = await authFetch(`${API_BASE}/evidence/${encodeURIComponent(attachmentId)}/preview`)
   if (!res.ok) {
     const errorData = await res.json().catch(() => ({}))
-    throw new Error(errorData.detail || `Failed to load evidence preview (${res.status})`)
+    throw new Error(extractApiErrorDetail(errorData, `Failed to load evidence preview (${res.status})`))
   }
   return res.json()
 }
@@ -30,7 +31,7 @@ export async function submitEvidenceRedaction(
   })
   if (!res.ok) {
     const errorData = await res.json().catch(() => ({}))
-    throw new Error(errorData.detail || `Redaction failed (${res.status})`)
+    throw new Error(extractApiErrorDetail(errorData, `Redaction failed (${res.status})`))
   }
   return res.json()
 }
@@ -41,7 +42,7 @@ export async function getAttachmentRedactionHistory(
   const res = await authFetch(`${API_BASE}/evidence/${attachmentId}/redactions`)
   if (!res.ok) {
     const errorData = await res.json().catch(() => ({}))
-    throw new Error(errorData.detail || `Failed to fetch redactions (${res.status})`)
+    throw new Error(extractApiErrorDetail(errorData, `Failed to fetch redactions (${res.status})`))
   }
   return res.json()
 }

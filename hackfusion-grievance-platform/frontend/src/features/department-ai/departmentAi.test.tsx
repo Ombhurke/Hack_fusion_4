@@ -203,6 +203,10 @@ describe('Department AI Employees Admin & Officer Views', () => {
 
     fireEvent.click(screen.getByRole('button', { name: /Publish Revision/i }))
     await waitFor(() => {
+      expect(screen.getByRole('button', { name: /Confirm & Publish/i })).toBeInTheDocument()
+    })
+    fireEvent.click(screen.getByRole('button', { name: /Confirm & Publish/i }))
+    await waitFor(() => {
       expect(screen.getByText(/Published immutable revision v1 for Water Supply/i)).toBeInTheDocument()
     })
     expect(deptAiApi.publishDepartmentAiEmployee).toHaveBeenCalledWith(DEPT_ID, '', 1)
@@ -927,5 +931,349 @@ describe('Department AI Employees Admin & Officer Views', () => {
     expect(window.location.pathname).toBe('/admin/ai-employees')
     expect(window.location.search).toBe('')
     expect(screen.getAllByText(/water@nanded\.gov\.in/i).length).toBeGreaterThanOrEqual(1)
+  })
+
+  it('AQA-01: invalidates validation state on draft edit and drops stale async validate responses', async () => {
+    const DEPT_A = '11111111-1111-4111-8111-111111111111'
+    const DEPT_B = '55555555-5555-4555-8555-555555555555'
+    vi.mocked(adminApi.verifyAdminMe).mockResolvedValue({
+      is_admin: true,
+      user_id: 'admin-1',
+      email: 'admin@loksuno.gov.in',
+    })
+    vi.mocked(deptAiApi.fetchAdminAiCatalog).mockResolvedValue({
+      providers: [
+        {
+          provider_id: 'google_gemini',
+          display_name: 'Google Gemini',
+          supported_models: ['gemini-2.5-flash'],
+          allows_custom_model_id: true,
+        },
+      ],
+      capabilities: [
+        {
+          capability_id: 'grievance_triage',
+          label: 'Grievance Triage',
+          description: 'Triage grievances.',
+        },
+      ],
+      tools: [],
+      departments: [
+        {
+          id: DEPT_A,
+          source_department_id: 'D001',
+          department_name: 'Public Works Department',
+          service_scope: 'Roads',
+          jurisdiction_type: 'TALUKA',
+          is_exempt_24x7: false,
+          jurisdiction_ids: [JUR_ID],
+        },
+        {
+          id: DEPT_B,
+          source_department_id: 'D002',
+          department_name: 'Water Supply Department',
+          service_scope: 'Water',
+          jurisdiction_type: 'TALUKA',
+          is_exempt_24x7: true,
+          jurisdiction_ids: [JUR_ID],
+        },
+      ],
+      jurisdictions: [
+        {
+          id: JUR_ID,
+          jurisdiction_code: 'NANDED',
+          name: 'Nanded',
+          jurisdiction_level: 'TALUKA',
+        },
+      ],
+      category_policies: [],
+    })
+    vi.mocked(deptAiApi.fetchAiTemplates).mockResolvedValue([])
+    vi.mocked(deptAiApi.fetchDepartmentAiEmployees).mockResolvedValue([])
+    vi.mocked(deptAiApi.fetchDepartmentAiRevisions).mockResolvedValue([])
+
+    let resolveSlowValidate!: (v: Awaited<ReturnType<typeof deptAiApi.validateDepartmentAiDraft>>) => void
+    const slowPromise = new Promise<Awaited<ReturnType<typeof deptAiApi.validateDepartmentAiDraft>>>(
+      (resolve) => {
+        resolveSlowValidate = resolve
+      },
+    )
+
+    vi.mocked(deptAiApi.validateDepartmentAiDraft)
+      .mockResolvedValueOnce({
+        valid: true,
+        publish_ready: true,
+        errors: [],
+        warnings: [],
+        department_id: DEPT_A,
+        department_name: 'Public Works Department',
+        resolved_jurisdictions: [],
+        effective_prompt_preview: 'Valid prompt A',
+        effective_permissions: {
+          allowed_tools: [],
+          approval_required_tools: [],
+          denied_tools: [],
+          configured_connectors: 0,
+          verified_connectors: 0,
+          sensitive_auto_close_blocked: true,
+          sensitive_human_review_required: true,
+        },
+        content_sha256: 'a'.repeat(64),
+      })
+      .mockResolvedValueOnce({
+        valid: false,
+        publish_ready: false,
+        errors: [
+          {
+            field: 'body.employee_name',
+            code: 'required',
+            message: 'Employee name is required.',
+            severity: 'error',
+          },
+        ],
+        warnings: [],
+        department_id: DEPT_A,
+        department_name: 'Public Works Department',
+        resolved_jurisdictions: [],
+        effective_prompt_preview: '',
+        effective_permissions: {
+          allowed_tools: [],
+          approval_required_tools: [],
+          denied_tools: [],
+          configured_connectors: 0,
+          verified_connectors: 0,
+          sensitive_auto_close_blocked: true,
+          sensitive_human_review_required: true,
+        },
+        content_sha256: 'b'.repeat(64),
+      })
+      .mockImplementationOnce(() => slowPromise)
+
+    render(<AdminAiEmployeesPage />)
+    await waitFor(() => {
+      expect(screen.getByRole('heading', { name: 'Public Works Department' })).toBeInTheDocument()
+    })
+
+    // 1. Validate succeeds
+    fireEvent.click(screen.getByRole('button', { name: /Validate & Preview/i }))
+    await waitFor(() => {
+      expect(screen.getByText(/Draft validated cleanly/i)).toBeInTheDocument()
+    })
+
+    // 2. Edit name empty -> success banner cleared immediately
+    const nameInput = screen.getByLabelText(/Employee Name/i)
+    const originalName = (nameInput as HTMLInputElement).value
+    fireEvent.change(nameInput, { target: { value: '' } })
+    expect(screen.queryByText(/Draft validated cleanly/i)).not.toBeInTheDocument()
+
+    // 3. Validate fails -> only error shown, never simultaneous success
+    fireEvent.click(screen.getByRole('button', { name: /Validate & Preview/i }))
+    await waitFor(() => {
+      expect(screen.getAllByText(/Employee name is required/i).length).toBeGreaterThanOrEqual(1)
+    })
+    expect(screen.queryByText(/Draft validated cleanly/i)).not.toBeInTheDocument()
+
+    // 4. Restore name -> stale error cleared
+    fireEvent.change(nameInput, { target: { value: originalName } })
+    expect(screen.queryByText(/Employee name is required/i)).not.toBeInTheDocument()
+
+    // 5. Slow validate started then edited before response -> stale response dropped
+    fireEvent.click(screen.getByRole('button', { name: /Validate & Preview/i }))
+    fireEvent.change(nameInput, { target: { value: `${originalName} Edited` } })
+    resolveSlowValidate({
+      valid: true,
+      publish_ready: true,
+      errors: [],
+      warnings: [],
+      department_id: DEPT_A,
+      department_name: 'Public Works Department',
+      resolved_jurisdictions: [],
+      effective_prompt_preview: 'Stale prompt A',
+      effective_permissions: {
+        allowed_tools: [],
+        approval_required_tools: [],
+        denied_tools: [],
+        configured_connectors: 0,
+        verified_connectors: 0,
+        sensitive_auto_close_blocked: true,
+        sensitive_human_review_required: true,
+      },
+      content_sha256: 'c'.repeat(64),
+    })
+    await new Promise((r) => setTimeout(r, 20))
+    expect(screen.queryByText(/Draft validated cleanly/i)).not.toBeInTheDocument()
+  })
+
+  it('AQA-02/AQA-03: gates publish on validated draft + confirmation and reports partial save/refresh errors honestly', async () => {
+    const DEPT_A = '11111111-1111-4111-8111-111111111111'
+    vi.mocked(adminApi.verifyAdminMe).mockResolvedValue({
+      is_admin: true,
+      user_id: 'admin-1',
+      email: 'admin@loksuno.gov.in',
+    })
+    vi.mocked(deptAiApi.fetchAdminAiCatalog).mockResolvedValue({
+      providers: [
+        {
+          provider_id: 'google_gemini',
+          display_name: 'Google Gemini',
+          supported_models: ['gemini-2.5-flash'],
+          allows_custom_model_id: true,
+        },
+      ],
+      capabilities: [
+        {
+          capability_id: 'grievance_triage',
+          label: 'Grievance Triage',
+          description: 'Triage grievances.',
+        },
+      ],
+      tools: [],
+      departments: [
+        {
+          id: DEPT_A,
+          source_department_id: 'D001',
+          department_name: 'Public Works Department',
+          service_scope: 'Roads',
+          jurisdiction_type: 'TALUKA',
+          is_exempt_24x7: false,
+          jurisdiction_ids: [JUR_ID],
+        },
+      ],
+      jurisdictions: [
+        {
+          id: JUR_ID,
+          jurisdiction_code: 'NANDED',
+          name: 'Nanded',
+          jurisdiction_level: 'TALUKA',
+        },
+      ],
+      category_policies: [],
+    })
+    vi.mocked(deptAiApi.fetchAiTemplates).mockResolvedValue([])
+    vi.mocked(deptAiApi.fetchDepartmentAiEmployees).mockResolvedValue([])
+    vi.mocked(deptAiApi.fetchDepartmentAiRevisions).mockRejectedValue(new Error('revisions down'))
+    vi.mocked(deptAiApi.validateDepartmentAiDraft).mockResolvedValue({
+      valid: true,
+      publish_ready: true,
+      errors: [],
+      warnings: [],
+      department_id: DEPT_A,
+      department_name: 'Public Works Department',
+      resolved_jurisdictions: [],
+      effective_prompt_preview: 'Valid prompt',
+      effective_permissions: {
+        allowed_tools: [],
+        approval_required_tools: [],
+        denied_tools: [],
+        configured_connectors: 0,
+        verified_connectors: 0,
+        sensitive_auto_close_blocked: true,
+        sensitive_human_review_required: true,
+      },
+      content_sha256: 'a'.repeat(64),
+    })
+
+    const savedEmp = {
+      id: 'emp-aqa-1',
+      department_id: DEPT_A,
+      department_name: 'Public Works Department',
+      source_department_id: 'D001',
+      template_id: null,
+      template_version_id: null,
+      employee_name: 'Public Works Department AI Coordinator',
+      purpose: 'Assist staff.',
+      instructions: 'Follow policy.',
+      model_provider: 'google_gemini' as const,
+      model_name: 'gemini-2.5-flash',
+      temperature: 0.2,
+      scope_mode: 'department_all' as const,
+      jurisdiction_ids: [],
+      resolved_jurisdictions: [],
+      enabled_capabilities: ['grievance_triage'],
+      tool_grants: [],
+      connector_bindings: [],
+      operational_limits: {
+        max_steps_per_run: 8,
+        max_tool_calls_per_run: 12,
+        max_daily_runs: 200,
+        max_tokens_per_run: 8192,
+        timeout_seconds: 45,
+      },
+      escalation_policy: {
+        approval_mode: 'strict_human_approval' as const,
+        require_human_approval_for: ['status.propose'],
+        escalation_role: 'supervisor' as const,
+        sla_breach_escalate_minutes: 120,
+        allow_auto_close_sensitive: false,
+        allow_auto_reject: false,
+        bypass_human_review_on_sensitive: false,
+      },
+      status: 'draft' as const,
+      draft_version: 2,
+      active_published_revision_id: null,
+      active_published_revision: null,
+      updated_by: 'admin-1',
+      created_at: '2026-12-24T00:00:00Z',
+      updated_at: '2026-12-24T00:00:00Z',
+    }
+    vi.mocked(deptAiApi.saveDepartmentAiDraft).mockResolvedValue(savedEmp)
+    vi.mocked(deptAiApi.publishDepartmentAiEmployee).mockRejectedValueOnce(
+      new Error('publish conflict'),
+    )
+
+    render(<AdminAiEmployeesPage />)
+    await waitFor(() => {
+      expect(screen.getByRole('heading', { name: 'Public Works Department' })).toBeInTheDocument()
+    })
+
+    // Publish button must be disabled before validation
+    fireEvent.click(screen.getByRole('button', { name: /Preview & Publish/i }))
+    expect(screen.getByRole('button', { name: /Publish Revision/i })).toBeDisabled()
+
+    // Validate -> Publish opens ConfirmDialog -> Save succeeds, publish fails -> honest partial error
+    fireEvent.click(screen.getByRole('button', { name: /Validate & Preview/i }))
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: /Publish Revision/i })).not.toBeDisabled()
+    })
+    fireEvent.click(screen.getByRole('button', { name: /Publish Revision/i }))
+    expect(screen.getByRole('dialog')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: /Confirm & Publish/i }))
+    await waitFor(() => {
+      expect(
+        screen.getByText(/Draft v2 was saved for Public Works Department, but publishing failed: publish conflict/i),
+      ).toBeInTheDocument()
+    })
+
+    // Retry publish succeeds while revision history refresh fails -> honest banner
+    vi.mocked(deptAiApi.publishDepartmentAiEmployee).mockResolvedValueOnce({
+      employee: {
+        ...savedEmp,
+        status: 'active',
+        active_published_revision_id: 'rev-1',
+      },
+      published_revision: {
+        id: 'rev-1',
+        department_agent_id: savedEmp.id,
+        department_id: DEPT_A,
+        revision_number: 1,
+        config_snapshot: {},
+        content_sha256: 'd'.repeat(64),
+        publish_note: '',
+        published_by: 'admin-1',
+        published_by_email: 'admin@loksuno.gov.in',
+        published_at: '2026-12-24T00:05:00Z',
+      },
+    })
+    fireEvent.click(screen.getByRole('button', { name: /Validate & Preview/i }))
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: /Publish Revision/i })).not.toBeDisabled()
+    })
+    fireEvent.click(screen.getByRole('button', { name: /Publish Revision/i }))
+    fireEvent.click(screen.getByRole('button', { name: /Confirm & Publish/i }))
+    await waitFor(() => {
+      expect(
+        screen.getByText(/Published immutable revision v1 for Public Works Department, but revision history refresh failed/i),
+      ).toBeInTheDocument()
+    })
   })
 })

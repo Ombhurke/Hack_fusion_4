@@ -393,7 +393,7 @@ def enqueue_continuation_job(
         run = conn.execute(
             """
             INSERT INTO app.workflow_runs (grievance_id, workflow_name, status, correlation_id)
-            VALUES (%s, 'investigation_reassessment', 'PENDING', gen_random_uuid()) RETURNING id
+            VALUES (%s, 'investigation_reassessment', 'QUEUED', gen_random_uuid()) RETURNING id
             """,
             (grievance_id,),
         ).fetchone()

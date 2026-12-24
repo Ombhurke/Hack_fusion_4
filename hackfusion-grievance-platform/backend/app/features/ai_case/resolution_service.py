@@ -3,11 +3,14 @@
 from __future__ import annotations
 
 import unicodedata
-from typing import Literal
+import uuid
+from typing import Any, Literal
 
-from fastapi import HTTPException
+from fastapi import HTTPException, status
 from pydantic import BaseModel, Field
 
+from app.core.config import Settings
+from app.core.database import open_rls_transaction
 from app.features.ai_case.contracts import (
     CaseDomainToolName,
     ResolutionVerificationResult,
@@ -18,6 +21,8 @@ from app.features.ai_case.runtime import (
     CaseIntelligenceOrchestrator,
     RegisteredTool,
 )
+from app.features.officer_dashboard.service import pick_primary_role, resolve_staff_scopes
+from app.services.lifecycle_evidence_service import lifecycle_tables_available
 
 
 class ResolutionVerifyRequest(BaseModel):
@@ -273,6 +278,174 @@ def ensure_b08_tool_registered(orchestrator: CaseIntelligenceOrchestrator) -> No
                 ),
             )
         )
+
+
+def authorize_and_hydrate_resolution_verify_request(
+    actor_user_id: uuid.UUID,
+    client_req: ResolutionVerifyRequest,
+    settings: Settings,
+) -> tuple[CaseExecutionContext, ResolutionVerifyRequest]:
+    """Derive official grievance facts, officer notes, and finalized proof strictly from DB.
+
+    Ignores client-supplied officer_resolution_notes, resolution_evidence_attached,
+    original_evidence_ids, completion_evidence_ids, and completion_evidence_tags so callers
+    cannot forge official verification inputs or read another user's case.
+    """
+    cleaned_ref = client_req.grievance_id.strip()
+    if not cleaned_ref:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Grievance not found.",
+        )
+    if not settings.database_url:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Authoritative grievance database is currently unavailable.",
+        )
+
+    try:
+        parsed_uuid = uuid.UUID(cleaned_ref)
+        where_sql = "g.id = %s"
+        lookup_param: Any = parsed_uuid
+    except ValueError:
+        where_sql = "UPPER(g.tracking_ref) = UPPER(%s)"
+        lookup_param = cleaned_ref
+
+    with open_rls_transaction(actor_user_id, settings=settings) as conn:
+        if not lifecycle_tables_available(conn):
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail=(
+                    "Resolution evidence verification is not yet enabled on this database "
+                    "(requires migration 20261212000100)."
+                ),
+            )
+        row = conn.execute(
+            f"""
+            SELECT
+                g.id,
+                g.tracking_ref,
+                g.citizen_user_id,
+                g.department_id,
+                g.jurisdiction_id,
+                g.status,
+                g.title,
+                COALESCE(pd.raw_complaint_text, g.public_summary, g.title)
+            FROM app.grievances g
+            LEFT JOIN app.grievance_private_details pd ON pd.grievance_id = g.id
+            WHERE {where_sql}
+              AND g.deleted_at IS NULL
+            LIMIT 1;
+            """,
+            (lookup_param,),
+        ).fetchone()
+
+        if row is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Grievance not found or outside your authorized scope.",
+            )
+
+        g_id, tracking_ref, citizen_owner_id, dept_id, jur_id, g_status, db_title, db_desc = row
+        actor_scope = ActorScope.CITIZEN
+        is_owner = str(citizen_owner_id) == str(actor_user_id)
+        if not is_owner:
+            scopes = resolve_staff_scopes(conn, actor_user_id)
+            in_scope = any(
+                (s.role == "admin" and s.department_id is None)
+                or (
+                    s.department_id == dept_id
+                    and (s.jurisdiction_id is None or s.jurisdiction_id == jur_id)
+                )
+                for s in scopes
+            )
+            if not in_scope:
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="You are not authorized to inspect this grievance resolution.",
+                )
+            primary_role = pick_primary_role(scopes)
+            actor_scope = (
+                ActorScope.SUPERVISOR
+                if primary_role in {"supervisor", "admin"}
+                else ActorScope.OFFICER
+            )
+
+        # Fetch original citizen attachment IDs (strictly separated from completion evidence).
+        orig_att_rows = conn.execute(
+            """
+            SELECT id
+            FROM app.grievance_attachments
+            WHERE grievance_id = %s AND deleted_at IS NULL;
+            """,
+            (g_id,),
+        ).fetchall()
+        orig_ev_ids = [str(r[0]) for r in orig_att_rows]
+
+        # Fetch latest authoritative resolution attempt (approved or pending review).
+        attempt_row = conn.execute(
+            """
+            SELECT id, resolution_note, decision_status
+            FROM app.grievance_resolution_attempts
+            WHERE grievance_id = %s
+              AND (
+                  decision_status = 'APPROVED'
+                  OR (%s = ANY(ARRAY['RESOLUTION_PENDING_REVIEW', 'RESOLVED', 'CLOSED', 'REOPENED'])
+                      AND decision_status = 'PENDING_REVIEW')
+              )
+            ORDER BY attempt_number DESC, created_at DESC
+            LIMIT 1;
+            """,
+            (g_id, str(g_status or "").upper()),
+        ).fetchone()
+
+        officer_note = ""
+        completion_ev_ids: list[str] = []
+        if attempt_row is not None:
+            attempt_id, attempt_note, _ = attempt_row
+            officer_note = str(attempt_note or "").strip()
+            comp_rows = conn.execute(
+                """
+                SELECT id
+                FROM app.grievance_lifecycle_evidence
+                WHERE grievance_id = %s
+                  AND resolution_attempt_id = %s
+                  AND evidence_purpose = 'RESOLUTION_EVIDENCE'
+                  AND upload_state = 'FINALIZED'
+                  AND deleted_at IS NULL
+                ORDER BY created_at ASC;
+                """,
+                (g_id, attempt_id),
+            ).fetchall()
+            completion_ev_ids = [str(r[0]) for r in comp_rows]
+
+        # Keep citizen feedback bounded as untrusted input;
+        # all official fields are strictly overwritten with DB-derived authoritative values.
+        authoritative_req = ResolutionVerifyRequest(
+            grievance_id=str(g_id),
+            original_title=str(db_title or tracking_ref)[:200],
+            original_description=str(db_desc or db_title or tracking_ref)[:5000],
+            officer_resolution_notes=officer_note[:5000],
+            resolution_evidence_attached=bool(completion_ev_ids),
+            citizen_feedback_note=(
+                client_req.citizen_feedback_note[:2000]
+                if client_req.citizen_feedback_note
+                else None
+            ),
+            original_evidence_ids=orig_ev_ids,
+            completion_evidence_ids=completion_ev_ids,
+            original_evidence_tags=[],
+            completion_evidence_tags=[],
+            completion_evidence_notes="",
+        )
+
+    return (
+        CaseExecutionContext(
+            actor_user_id=str(actor_user_id),
+            actor_scope=actor_scope,
+        ),
+        authoritative_req,
+    )
 
 
 def verify_resolution_for_actor(

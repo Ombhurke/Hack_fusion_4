@@ -14,6 +14,7 @@ class BulkAssignRequest(BaseModel):
     grievance_ids: list[uuid.UUID] = Field(min_length=1, max_length=50)
     assigned_officer_id: uuid.UUID
     assignment_reason: str = Field(min_length=3, max_length=240)
+    preview_hash: str | None = Field(default=None, max_length=64)
 
     @field_validator("grievance_ids")
     @classmethod
@@ -51,6 +52,7 @@ class BulkPreviewResponse(BaseModel):
     total_requested: int
     eligible_count: int
     ineligible_count: int
+    preview_hash: str = ""
     items: list[BulkPreviewItemResult]
 
 

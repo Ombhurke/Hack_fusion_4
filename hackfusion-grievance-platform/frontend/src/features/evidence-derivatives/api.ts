@@ -4,6 +4,7 @@ import type {
   EvidenceValidationResponse,
 } from './types'
 
+import { extractApiErrorDetail } from '../../utils/apiError'
 import { API_V1_BASE, featureAuthFetch as authFetch } from '../sharedAuthFetch'
 
 const API_BASE = API_V1_BASE
@@ -18,7 +19,7 @@ export async function validateAndDeriveEvidence(
   })
   if (!res.ok) {
     const errorData = await res.json().catch(() => ({}))
-    throw new Error(errorData.detail || `Validation failed (${res.status})`)
+    throw new Error(extractApiErrorDetail(errorData, `Validation failed (${res.status})`))
   }
   return res.json()
 }
@@ -29,7 +30,7 @@ export async function getAttachmentDerivatives(
   const res = await authFetch(`${API_BASE}/evidence/${attachmentId}/derivatives`)
   if (!res.ok) {
     const errorData = await res.json().catch(() => ({}))
-    throw new Error(errorData.detail || `Failed to fetch derivatives (${res.status})`)
+    throw new Error(extractApiErrorDetail(errorData, `Failed to fetch derivatives (${res.status})`))
   }
   return res.json()
 }

@@ -667,6 +667,34 @@ export interface DepartmentWorkExecutionRecord {
   started_at: string | null
   completed_at: string | null
   tool_receipts: Array<Record<string, unknown>>
+  officer_ai_status?: string | null
+  human_action_needed?: boolean | null
+  actor_hint?: string | null
+}
+
+export interface WorkItemBucketCounts {
+  active_ai: number
+  needs_my_action: number
+  pending_approvals: number
+  blocked_or_failed: number
+  completed_ai: number
+  total: number
+}
+
+export interface PaginatedWorkItemsResponse {
+  items: DepartmentWorkExecutionRecord[]
+  total: number
+  limit: number
+  offset: number
+  counts: WorkItemBucketCounts
+}
+
+export interface PaginatedApprovalsResponse {
+  items: AiActionApprovalRecord[]
+  total: number
+  pending_count: number
+  limit: number
+  offset: number
 }
 
 export interface AiTaskAssignmentRecord {
@@ -1353,7 +1381,7 @@ export interface DepartmentSplitPlanView {
   source_department_code: string | null
   source_department_name: string | null
   effective_at: string
-  plan_status: 'DRAFT' | 'VALIDATED' | 'APPLIED' | 'FAILED' | 'CANCELLED'
+  plan_status: 'DRAFT' | 'VALIDATED' | 'SCHEDULED' | 'APPLIED' | 'FAILED' | 'CANCELLED'
   plan_version: number
   successors: SplitSuccessorSpec[]
   routing_rules: SplitCategoryRoutingRule[]
@@ -1363,6 +1391,13 @@ export interface DepartmentSplitPlanView {
     queued_count?: number
     running_count?: number
     waiting_approval_count?: number
+    queued_work_items?: number
+    running_work_items?: number
+    waiting_for_review?: number
+    blocked_work_items?: number
+    failed_work_items?: number
+    pending_approvals?: number
+    historical_grievances_preserved?: number
     items?: OpenWorkInventoryItem[]
     [key: string]: unknown
   }

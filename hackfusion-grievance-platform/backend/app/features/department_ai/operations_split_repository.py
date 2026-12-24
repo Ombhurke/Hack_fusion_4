@@ -308,8 +308,8 @@ class _OperationsSplitMixin:
                 conn=conn,
             )
             return emp.id, (
-                emp.published_revision.id
-                if emp.published_revision
+                emp.active_published_revision.id
+                if emp.active_published_revision
                 else emp.active_published_revision_id
             )
 
@@ -461,7 +461,7 @@ class _OperationsSplitMixin:
                         ),
                     )
             elif dec.action == "cancel":
-                conn.execute(
+                canc_row = conn.execute(
                     """
                     UPDATE app.department_ai_work_items
                     SET status = 'HANDLED',
@@ -469,9 +469,14 @@ class _OperationsSplitMixin:
                         updated_at = now()
                     WHERE id = %s AND department_id = %s
                       AND status IN ('QUEUED_FOR_EMPLOYEE', 'BLOCKED_EMPLOYEE_UNAVAILABLE')
+                    RETURNING id
                     """,
                     (str(dec.work_item_id), str(src_dept_id)),
-                )
+                ).fetchone()
+                if canc_row is None:
+                    # Item already completed, running, or moved — record honestly instead of
+                    # claiming cancellation succeeded.
+                    pinned_kept_cnt += 1
             else:
                 pinned_kept_cnt += 1
 
@@ -631,7 +636,7 @@ class _OperationsSplitMixin:
 
         wi_rows = conn.execute(
             """
-            SELECT id, status, pinned_revision_id
+            SELECT id, status, pinned_revision_id, grievance_id, jurisdiction_id
             FROM app.department_ai_work_items
             WHERE department_id = %s
               AND status IN ('QUEUED_FOR_EMPLOYEE', 'RUNNING', 'WAITING_FOR_REVIEW',
@@ -641,7 +646,11 @@ class _OperationsSplitMixin:
         ).fetchall()
         decision_map = {d.work_item_id: d for d in work_decisions}
         queued_cnt = running_cnt = waiting_cnt = blocked_cnt = failed_cnt = 0
-        for wid, wst, _ in wi_rows:
+        inventory_items: list[dict[str, Any]] = []
+        for row in wi_rows:
+            wid, wst, pinned_rev_id = row[0], row[1], row[2]
+            gid = row[3] if len(row) > 3 else None
+            jid = row[4] if len(row) > 4 else None
             if wst == "QUEUED_FOR_EMPLOYEE":
                 queued_cnt += 1
             elif wst == "RUNNING":
@@ -652,6 +661,16 @@ class _OperationsSplitMixin:
                 blocked_cnt += 1
             elif wst == "FAILED":
                 failed_cnt += 1
+            inventory_items.append(
+                {
+                    "work_item_id": str(wid),
+                    "grievance_id": str(gid) if gid is not None else "",
+                    "status": str(wst),
+                    "jurisdiction_id": str(jid) if jid is not None else None,
+                    "pinned_revision_id": str(pinned_rev_id) if pinned_rev_id is not None else None,
+                    "is_running": wst == "RUNNING",
+                }
+            )
 
             dec = decision_map.get(wid)
             if wst in {"RUNNING", "WAITING_FOR_REVIEW"} and dec is None:
@@ -706,7 +725,13 @@ class _OperationsSplitMixin:
             or 0
         )
 
+        open_cnt = queued_cnt + running_cnt + waiting_cnt + blocked_cnt + failed_cnt
         inventory = {
+            "open_count": open_cnt,
+            "queued_count": queued_cnt,
+            "running_count": running_cnt,
+            "waiting_approval_count": ap_cnt,
+            "items": inventory_items,
             "queued_work_items": queued_cnt,
             "running_work_items": running_cnt,
             "waiting_for_review": waiting_cnt,
@@ -788,7 +813,6 @@ class _OperationsSplitMixin:
     def list_split_plans(
         self, actor_user_id: UUID, *, source_department_id: UUID | None = None
     ) -> list[DepartmentSplitPlanView]:
-        self._activate_due_splits_best_effort()
         with self._open_rls(actor_user_id, self._settings) as conn:
             self._require_admin(conn, actor_user_id)
             where = "WHERE p.source_department_id = %s" if source_department_id else ""

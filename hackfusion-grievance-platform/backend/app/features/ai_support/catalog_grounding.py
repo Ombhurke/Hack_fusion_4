@@ -485,3 +485,154 @@ def ground_grievance_draft(
         updates["taluka_name"] = jur_match.name
 
     return draft.model_copy(update=updates) if updates else draft
+
+
+@dataclass(frozen=True)
+class LocationDecision:
+    """Authoritative location selection and provenance decision for one grievance draft."""
+
+    source: str
+    confirmed: bool
+    taluka_name: str
+    district_name: str
+    locality: str
+    latitude: float | None
+    longitude: float | None
+    accuracy_metres: float | None
+    needs_confirmation: bool
+    ambiguous_matches: tuple[str, ...] = ()
+    outside_maharashtra: bool = False
+    reason: str = ""
+
+
+def evaluate_location_decision(
+    *,
+    explicit_text: str,
+    draft_locality: str = "",
+    draft_taluka: str = "",
+    gps_available: bool | None = None,
+    gps_latitude: float | None = None,
+    gps_longitude: float | None = None,
+    gps_accuracy_metres: float | None = None,
+    gps_address: str = "",
+    saved_taluka: str = "",
+    saved_locality: str = "",
+    saved_confirmed: bool = False,
+    low_accuracy_threshold_m: float = 250.0,
+) -> LocationDecision:
+    """Resolve incident location without ever silently reusing saved home addresses or Nanded.
+
+    Priority:
+    1. Explicit incident location stated in the user's message (never overridden by device GPS).
+    2. Confirmed live browser GPS (checks Maharashtra envelope & accuracy threshold).
+    3. Explicitly confirmed saved profile/prior-draft suggestion.
+    4. Unset (requires clarification / live GPS offer).
+    """
+    from app.db.geospatial.maharashtra_geography import (
+        detect_outside_maharashtra_mention,
+        is_coordinates_in_maharashtra_envelope,
+        resolve_maharashtra_districts,
+        resolve_maharashtra_subdistricts,
+    )
+
+    clean_explicit = (explicit_text or "").strip()
+    clean_draft_loc = sanitize_locality_value(draft_locality)
+    clean_draft_tal = (draft_taluka or "").strip()
+
+    # 1. Explicit location in citizen utterance always takes precedence over device GPS.
+    if clean_explicit and (clean_draft_loc or clean_draft_tal):
+        combined_exp = f"{clean_draft_tal} {clean_draft_loc}".strip()
+        outside = detect_outside_maharashtra_mention(combined_exp) is not None
+        dist_hits = resolve_maharashtra_districts(combined_exp)
+        sub_hits = resolve_maharashtra_subdistricts(
+            clean_draft_tal or combined_exp,
+            district_lgd_code=dist_hits[0].lgd_code if len(dist_hits) == 1 else None,
+        )
+        if len(sub_hits) > 1 and len(dist_hits) == 0:
+            return LocationDecision(
+                source="unset",
+                confirmed=False,
+                taluka_name=clean_draft_tal,
+                district_name="",
+                locality=clean_draft_loc,
+                latitude=None,
+                longitude=None,
+                accuracy_metres=None,
+                needs_confirmation=True,
+                ambiguous_matches=tuple(
+                    f"{s.name} ({s.parent_district_name})" for s in sub_hits[:5]
+                ),
+                outside_maharashtra=outside,
+                reason="ambiguous_subdistrict_across_districts",
+            )
+        return LocationDecision(
+            source="current_turn_text",
+            confirmed=not outside,
+            taluka_name=sub_hits[0].name if len(sub_hits) == 1 else clean_draft_tal,
+            district_name=(
+                dist_hits[0].name
+                if len(dist_hits) == 1
+                else (sub_hits[0].parent_district_name if len(sub_hits) == 1 else "")
+            ),
+            locality=clean_draft_loc,
+            latitude=None,
+            longitude=None,
+            accuracy_metres=None,
+            needs_confirmation=outside,
+            outside_maharashtra=outside,
+            reason="outside_maharashtra" if outside else "explicit_incident_location",
+        )
+
+    # 2. Confirmed live browser GPS coordinates.
+    if gps_available is True and gps_latitude is not None and gps_longitude is not None:
+        outside_env = not is_coordinates_in_maharashtra_envelope(gps_latitude, gps_longitude)
+        poor_acc = (
+            gps_accuracy_metres is not None and gps_accuracy_metres > low_accuracy_threshold_m
+        )
+        clean_gps_addr = sanitize_locality_value(gps_address)
+        return LocationDecision(
+            source="live_gps_confirmed",
+            confirmed=not outside_env and not poor_acc,
+            taluka_name=clean_draft_tal,
+            district_name="",
+            locality=clean_gps_addr,
+            latitude=gps_latitude,
+            longitude=gps_longitude,
+            accuracy_metres=gps_accuracy_metres,
+            needs_confirmation=outside_env or poor_acc or not clean_gps_addr,
+            outside_maharashtra=outside_env,
+            reason=(
+                "outside_maharashtra"
+                if outside_env
+                else ("poor_gps_accuracy" if poor_acc else "live_gps_confirmed")
+            ),
+        )
+
+    # 3. Explicitly confirmed saved profile or prior-draft suggestion.
+    if saved_confirmed and (saved_locality.strip() or saved_taluka.strip()):
+        return LocationDecision(
+            source="user_confirmed_suggestion",
+            confirmed=True,
+            taluka_name=saved_taluka.strip(),
+            district_name="",
+            locality=sanitize_locality_value(saved_locality),
+            latitude=None,
+            longitude=None,
+            accuracy_metres=None,
+            needs_confirmation=False,
+            reason="user_confirmed_suggestion",
+        )
+
+    # 4. Unset — never silently select saved home address or Nanded.
+    return LocationDecision(
+        source="unset",
+        confirmed=False,
+        taluka_name="",
+        district_name="",
+        locality="",
+        latitude=None,
+        longitude=None,
+        accuracy_metres=None,
+        needs_confirmation=True,
+        reason="location_missing",
+    )

@@ -56,8 +56,14 @@ export function classifyB6Visibility(
   eventType: string,
   safePayload: Record<string, unknown>,
 ): B6EventVisibility {
-  const explicit = typeof safePayload.visibility === 'string' ? safePayload.visibility.toLowerCase() : ''
-  if (explicit === 'restricted' || explicit === 'private' || explicit === 'internal') {
+  const explicit =
+    typeof safePayload.visibility === 'string' ? safePayload.visibility.trim().toLowerCase() : ''
+  if (
+    explicit === 'restricted' ||
+    explicit === 'staff_restricted' ||
+    explicit === 'private' ||
+    explicit === 'internal'
+  ) {
     return 'restricted'
   }
   if (safePayload.is_sensitive === true || safePayload.identity_hiding === true) {
@@ -67,7 +73,11 @@ export function classifyB6Visibility(
   if (_RESTRICTED_EVENT_PREFIXES.some((prefix) => lowered.startsWith(prefix))) {
     return 'restricted'
   }
-  return 'public'
+  // Fail closed: only explicitly marked 'public' events appear to non-supervisor officers.
+  if (explicit === 'public') {
+    return 'public'
+  }
+  return 'restricted'
 }
 
 export function adaptExecutionEventsToB6(events: ExecutionEventItem[]): B6OperationalEvent[] {

@@ -55,6 +55,14 @@ export const EvidenceAttachmentSection: React.FC<EvidenceAttachmentSectionProps>
   const [openingId, setOpeningId] = useState<string | null>(null)
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null)
   const [deletingId, setDeletingId] = useState<string | null>(null)
+  const detailAttachmentsRef = useRef<GrievanceAttachmentItem[]>(
+    props.mode === 'detail' ? props.attachments : [],
+  )
+  React.useEffect(() => {
+    if (props.mode === 'detail') {
+      detailAttachmentsRef.current = props.attachments
+    }
+  }, [props])
 
   const openFilePicker = () => {
     fileInputRef.current?.click()
@@ -132,7 +140,11 @@ export const EvidenceAttachmentSection: React.FC<EvidenceAttachmentSectionProps>
         },
       )
       setDetailQueue((prev) => prev.filter((item) => item.localId !== target.localId))
-      props.onAttachmentsChanged([...props.attachments, uploaded])
+      const nextList = detailAttachmentsRef.current.some((a) => a.id === uploaded.id)
+        ? detailAttachmentsRef.current
+        : [...detailAttachmentsRef.current, uploaded]
+      detailAttachmentsRef.current = nextList
+      props.onAttachmentsChanged(nextList)
     } catch (err) {
       const message =
         err instanceof LokSunoApiError && err.message.trim()

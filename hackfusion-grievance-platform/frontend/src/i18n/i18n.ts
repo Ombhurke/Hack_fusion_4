@@ -114,12 +114,22 @@ export function formatLocalizedDate(
   isoOrDate: string | Date,
   bcp47Locale: string,
 ): string {
+  // Preserve calendar day for YYYY-MM-DD date-only strings; convert instants to India time (IST).
+  if (typeof isoOrDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(isoOrDate.trim())) {
+    const [y, m, d] = isoOrDate.trim().split('-').map(Number)
+    const utcMidnight = new Date(Date.UTC(y, m - 1, d, 0, 0, 0))
+    try {
+      return utcMidnight.toLocaleDateString(bcp47Locale, { timeZone: 'Asia/Kolkata' })
+    } catch {
+      return utcMidnight.toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata' })
+    }
+  }
   const date = typeof isoOrDate === 'string' ? new Date(isoOrDate) : isoOrDate
   if (Number.isNaN(date.getTime())) return String(isoOrDate)
   try {
-    return date.toLocaleDateString(bcp47Locale)
+    return date.toLocaleDateString(bcp47Locale, { timeZone: 'Asia/Kolkata' })
   } catch {
-    return date.toLocaleDateString('en-IN')
+    return date.toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata' })
   }
 }
 
@@ -131,8 +141,8 @@ export function formatLocalizedDateTime(
   const date = typeof isoOrDate === 'string' ? new Date(isoOrDate) : isoOrDate
   if (!(date instanceof Date) || Number.isNaN(date.getTime())) return String(isoOrDate)
   try {
-    return date.toLocaleString(bcp47Locale)
+    return date.toLocaleString(bcp47Locale, { timeZone: 'Asia/Kolkata' })
   } catch {
-    return date.toLocaleString('en-IN')
+    return date.toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' })
   }
 }

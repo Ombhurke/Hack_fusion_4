@@ -172,7 +172,8 @@ def authorize_copilot_case_context(
                     d.source_department_id,
                     d.department_name,
                     g.jurisdiction_id,
-                    g.is_sensitive
+                    g.is_sensitive,
+                    g.identity_hiding
                 FROM app.grievances g
                 LEFT JOIN app.departments d ON d.id = g.department_id
                 WHERE {where_sql}
@@ -189,7 +190,16 @@ def authorize_copilot_case_context(
             detail="Grievance not found or outside your authorized scope.",
         )
 
-    g_id, assigned_officer_id, dept_id, source_dept_id, dept_name, jur_id, is_sensitive = row
+    (
+        g_id,
+        assigned_officer_id,
+        dept_id,
+        source_dept_id,
+        dept_name,
+        jur_id,
+        is_sensitive,
+        identity_hiding,
+    ) = row
     in_scope = any(
         (s.role == "admin" and s.department_id is None)
         or (
@@ -205,16 +215,22 @@ def authorize_copilot_case_context(
         )
 
     is_admin_global = any(s.role == "admin" and s.department_id is None for s in scopes)
-    if bool(is_sensitive) and not is_admin_global:
+    if (bool(is_sensitive) or bool(identity_hiding)) and not is_admin_global:
         if primary_role == "officer" and str(assigned_officer_id or "") != str(actor_user_id):
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
-                detail="Sensitive grievance is restricted from unassigned officers.",
+                detail=(
+                    "Sensitive or identity-hiding grievance is restricted from "
+                    "unassigned officers."
+                ),
             )
-        if primary_role == "supervisor":
+        if primary_role in {"supervisor", "admin"}:
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
-                detail="Sensitive grievance is restricted from supervisor brief generation.",
+                detail=(
+                    "Sensitive or identity-hiding grievance is restricted from non-global "
+                    "brief generation."
+                ),
             )
 
     auth_assigned_str = str(assigned_officer_id) if assigned_officer_id is not None else None

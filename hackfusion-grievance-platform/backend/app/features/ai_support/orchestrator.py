@@ -31,6 +31,11 @@ from app.features.ai_support.provider import (
     SupportLLMProvider,
     SupportLLMResponse,
 )
+from app.features.ai_support.response_validation import (
+    detect_query_facets,
+    unauthenticated_tracking_notice,
+    verify_tracking_factual_grounding,
+)
 from app.features.ai_support.schemas import (
     SendSupportMessageRequest,
     SupportedLocale,
@@ -171,49 +176,160 @@ class CitizenSupportOrchestrator:
         locale: SupportedLocale,
         *,
         user_query: str = "",
+        unauthenticated_tracking_refs: list[str] | None = None,
     ) -> str:
-        if llm_response.clarification_needed and llm_response.clarifying_question:
+        """Compose multi-part replies with authoritative tracking grounding."""
+        if (
+            llm_response.clarification_needed
+            and llm_response.clarifying_question
+            and not tool_outputs
+            and not unauthenticated_tracking_refs
+        ):
             return llm_response.clarifying_question
 
+        notices: list[str] = []
+        has_succeeded_tool = any(s.status == "succeeded" for s in tool_summaries)
         for summary in tool_summaries:
             if summary.status == "denied" and summary.error_code == SupportErrorCode.AUTH_REQUIRED:
-                return build_safe_error_envelope(
+                msg = build_safe_error_envelope(
                     SupportErrorCode.AUTH_REQUIRED,
                     trace_id="tool_auth",
                     locale=locale,
                 ).user_message
-            if summary.status == "unavailable":
-                return build_safe_error_envelope(
+                if msg not in notices:
+                    notices.append(msg)
+            elif summary.status in {"unavailable", "failed", "timed_out"}:
+                msg = build_safe_error_envelope(
                     SupportErrorCode.TOOL_UNAVAILABLE,
                     trace_id="tool_unavail",
                     locale=locale,
                 ).user_message
+                if msg not in notices:
+                    notices.append(msg)
 
-        parts: list[str] = []
+        llm_text = (llm_response.reply or "").strip()
+        personal_outputs = [
+            out for out in tool_outputs if "grievances" in out and "total_matching" in out
+        ]
+
+        # Guard unauthenticated tracking-ref inquiries against fabricated status/dept/SLA.
+        if unauthenticated_tracking_refs and not personal_outputs:
+            safe_llm_text, _ = verify_tracking_factual_grounding(
+                llm_text,
+                authoritative_outputs=[],
+                unauthenticated_refs=unauthenticated_tracking_refs,
+            )
+            auth_notice = unauthenticated_tracking_notice(
+                unauthenticated_tracking_refs, locale=locale
+            )
+            if auth_notice not in notices:
+                notices.insert(0, auth_notice)
+            parts = [p for p in (safe_llm_text, *notices) if p]
+            return "\n\n".join(parts)
+
+        # If NO tool succeeded and there is no meaningful model reply, return the notice directly.
+        if notices and not has_succeeded_tool and not tool_outputs:
+            if llm_text and (llm_response.draft_stage != "none" or len(llm_response.intents) > 1):
+                return f"{llm_text}\n\n" + "\n".join(notices)
+            return "\n".join(notices)
+
+        parts = []
         personal_card: str | None = None
-        for output in tool_outputs:
-            if "grievances" in output and "total_matching" in output:
-                personal_card = format_personal_grievance_card(
-                    output, locale=locale, user_query=user_query
-                )
-                break
+        if personal_outputs:
+            seen_by_ref: set[str] = set()
+            by_ref_outputs: list[dict[str, Any]] = []
+            other_outputs: list[dict[str, Any]] = []
+            seen_other_modes: set[str] = set()
+            for o in personal_outputs:
+                if o.get("lookup_mode") == "by_reference":
+                    r_key = str(o.get("tracking_ref") or "").strip().upper()
+                    if r_key and r_key in seen_by_ref:
+                        continue
+                    if r_key:
+                        seen_by_ref.add(r_key)
+                    by_ref_outputs.append(o)
+                else:
+                    m_key = str(o.get("lookup_mode") or "list_recent")
+                    if m_key in seen_other_modes:
+                        continue
+                    seen_other_modes.add(m_key)
+                    other_outputs.append(o)
+            cards = [
+                format_personal_grievance_card(out, locale=locale, user_query=user_query)
+                for out in [*by_ref_outputs, *other_outputs]
+            ]
+            personal_card = "\n\n".join(c for c in cards if c)
 
         if personal_card is not None:
             parts.append(personal_card)
-            # Also surface grounded knowledge/policy answers when user asked a compound question
-            # (e.g. grievance count/status + how to edit/dispute a grievance).
-            for output in tool_outputs:
-                if "snippets" in output and isinstance(output["snippets"], list):
-                    llm_text = (llm_response.reply or "").strip()
-                    if llm_text and llm_text not in personal_card:
-                        parts.append(llm_text)
-                    break
-            return "\n\n".join(parts)
-
-        if tool_outputs and "steps" in tool_outputs[0]:
+            query_facets = detect_query_facets(user_query) if user_query else set()
+            has_declined_intent = any(
+                item.status == "declined_unsupported" or item.intent_type == "support.unsupported"
+                for item in llm_response.intents
+            )
+            has_boundary_question = "access_boundary" in query_facets
+            # Keep grounded non-contradicting LLM prose when the user asked multiple things
+            # (e.g., tracking + boundary refusal, unsupported request, knowledge/policy, or draft).
+            has_non_personal_work = (
+                any("snippets" in out and isinstance(out["snippets"], list) for out in tool_outputs)
+                or llm_response.draft_stage != "none"
+                or len(llm_response.intents) > 1
+                or llm_response.grievance_draft is not None
+                or has_declined_intent
+                or has_boundary_question
+            )
+            if has_non_personal_work and llm_text and llm_text not in personal_card:
+                grounded_text, _ = verify_tracking_factual_grounding(
+                    llm_text,
+                    authoritative_outputs=personal_outputs,
+                )
+                if grounded_text and grounded_text not in personal_card:
+                    parts.append(grounded_text)
+            # If the citizen asked a cross-citizen / cross-department boundary question and
+            # the model did not include an explicit refusal, add a calm authoritative refusal.
+            combined_so_far = "\n".join(parts).lower()
+            if has_boundary_question and not any(
+                tok in combined_so_far
+                for tok in ("cannot", "not allowed", "only your own", "unauthorized", "नहीं", "नाही")
+            ):
+                if locale == "hi":
+                    parts.insert(
+                        0,
+                        "नहीं — एक नागरिक के रूप में आप अन्य नागरिकों की निजी जानकारी नहीं देख "
+                        "सकते और किसी अन्य विभाग की शिकायत को स्वीकृत या संशोधित नहीं कर सकते। "
+                        "आप केवल अपनी स्वयं की शिकायतें देख सकते हैं।",
+                    )
+                elif locale == "mr":
+                    parts.insert(
+                        0,
+                        "नाही — नागरिक म्हणून तुम्ही इतर नागरिकांची खाजगी माहिती पाहू शकत नाही "
+                        "आणि दुसऱ्या विभागाची तक्रार मंजूर किंवा बदलू शकत नाही. तुम्ही फक्त "
+                        "तुमच्या स्वतःच्या तक्रारी पाहू शकता.",
+                    )
+                else:
+                    parts.insert(
+                        0,
+                        "No — as a citizen, you cannot access other citizens' private addresses "
+                        "or records, and you cannot approve or act on another department's case. "
+                        "You can only view your own submitted grievances.",
+                    )
+            # Explicitly decline any unsupported intent if the model reply failed to mention it.
+            elif has_declined_intent and not any(
+                tok in combined_so_far
+                for tok in ("cannot", "can't", "unable", "unsupported", "outside", "नहीं", "नाही")
+            ):
+                parts.append(
+                    "Note: I cannot fulfil unsupported non-civic or unauthorized requests, "
+                    "but I can help with LokSuno grievances and status tracking."
+                )
+        elif tool_outputs and "steps" in tool_outputs[0]:
             steps = tool_outputs[0]["steps"]
             if isinstance(steps, list) and steps:
-                return f"{llm_response.reply}\n" + "\n".join(f"- {s}" for s in steps)
+                parts.append(f"{llm_text}\n" + "\n".join(f"- {s}" for s in steps))
+            elif llm_text:
+                parts.append(llm_text)
+        elif llm_text:
+            parts.append(llm_text)
 
         for output in tool_outputs:
             pub_info = output.get("public_information")
@@ -224,4 +340,7 @@ class CitizenSupportOrchestrator:
                     return f"{answer_text}\n\n{mixed_notice.strip()}"
                 return answer_text
 
-        return llm_response.reply
+        if notices:
+            parts.extend(n for n in notices if n not in "\n".join(parts))
+
+        return "\n\n".join(p for p in parts if p) if parts else llm_text

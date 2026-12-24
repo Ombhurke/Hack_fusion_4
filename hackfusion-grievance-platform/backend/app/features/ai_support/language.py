@@ -106,9 +106,33 @@ _HINDI_ROMAN = frozenset(
 )
 
 _SWITCH_PATTERNS: tuple[tuple[re.Pattern[str], SupportedLocale], ...] = (
-    (re.compile(r"\b(in\s+marathi|marathi\s+me|marathi\s+madhe|मराठीत|मराठी\s+मध्ये)\b", re.I), "mr"),
-    (re.compile(r"\b(in\s+hindi|hindi\s+me|hindi\s+mein|हिंदी\s+में|हिन्दी\s+में)\b", re.I), "hi"),
-    (re.compile(r"\b(in\s+english|switch\s+to\s+english|अंग्रेजी\s+में|इंग्रजीमध्ये)\b", re.I), "en"),
+    (
+        re.compile(
+            r"(?<![\w\u0900-\u097F])"
+            r"(in\s+marathi|marathi\s+me|marathi\s+madhe|मराठीत|मराठी\s+मध्ये)"
+            r"(?![\w\u0900-\u097F])",
+            re.I,
+        ),
+        "mr",
+    ),
+    (
+        re.compile(
+            r"(?<![\w\u0900-\u097F])"
+            r"(in\s+hindi|hindi\s+me|hindi\s+mein|हिंदी\s+में|हिन्दी\s+में)"
+            r"(?![\w\u0900-\u097F])",
+            re.I,
+        ),
+        "hi",
+    ),
+    (
+        re.compile(
+            r"(?<![\w\u0900-\u097F])"
+            r"(in\s+english|switch\s+to\s+english|अंग्रेजी\s+में|इंग्रजीमध्ये)"
+            r"(?![\w\u0900-\u097F])",
+            re.I,
+        ),
+        "en",
+    ),
 )
 
 

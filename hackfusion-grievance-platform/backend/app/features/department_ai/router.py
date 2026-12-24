@@ -40,6 +40,8 @@ from app.features.department_ai.phase4_schemas import (
     ApprovalDecisionResponse,
     DepartmentWorkExecutionRecord,
     ExecuteWorkItemRequest,
+    PaginatedApprovalsResponse,
+    PaginatedWorkItemsResponse,
     StaffSupervisorOverviewResponse,
     SupervisorCoordinateRequest,
     SupervisorCoordinateResponse,
@@ -371,6 +373,29 @@ def list_department_work_items(
     return service.list_work_items(actor, department_id=department_id)
 
 
+@router.get(
+    "/officer/ai/work-items/paged",
+    response_model=PaginatedWorkItemsResponse,
+)
+def list_department_work_items_paged(
+    bucket: str = Query(default="all"),
+    department_id: UUID | None = Query(default=None),
+    search: str | None = Query(default=None),
+    limit: int = Query(default=25, ge=1, le=100),
+    offset: int = Query(default=0, ge=0),
+    actor: AuthenticatedCitizen = Depends(get_current_citizen),
+    service: DepartmentWorkExecutionService = Depends(get_work_execution_service),
+) -> PaginatedWorkItemsResponse:
+    return service.list_work_items_paged(
+        actor,
+        bucket=bucket,
+        department_id=department_id,
+        search=search,
+        limit=limit,
+        offset=offset,
+    )
+
+
 @router.post(
     "/officer/ai/work-items/{work_item_id}/execute",
     response_model=DepartmentWorkExecutionRecord,
@@ -427,6 +452,27 @@ def list_ai_action_approvals(
 ) -> list[AiActionApprovalRecord]:
     return service.list_approvals(
         actor, status_filter=status_filter, grievance_ref_or_id=grievance_ref_or_id
+    )
+
+
+@router.get(
+    "/officer/ai/approvals/paged",
+    response_model=PaginatedApprovalsResponse,
+)
+def list_ai_action_approvals_paged(
+    status_filter: str = Query(default="all"),
+    grievance_ref_or_id: str | None = Query(default=None),
+    limit: int = Query(default=25, ge=1, le=100),
+    offset: int = Query(default=0, ge=0),
+    actor: AuthenticatedCitizen = Depends(get_current_citizen),
+    service: AiApprovalService = Depends(get_ai_approval_service),
+) -> PaginatedApprovalsResponse:
+    return service.list_approvals_paged(
+        actor,
+        status_filter=status_filter,
+        grievance_ref_or_id=grievance_ref_or_id,
+        limit=limit,
+        offset=offset,
     )
 
 

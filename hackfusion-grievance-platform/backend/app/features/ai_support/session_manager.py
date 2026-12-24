@@ -139,6 +139,10 @@ class SupportSessionManager:
             if citizen is None or record.owner_user_id != citizen.user_id:
                 raise SupportRuntimeError(SupportErrorCode.SESSION_FORBIDDEN)
         else:
+            # Never allow an authenticated citizen to attach to an anonymous token-accessible
+            # session (which would expose authenticated grievance summaries to anon_token holders).
+            if citizen is not None:
+                raise SupportRuntimeError(SupportErrorCode.SESSION_FORBIDDEN)
             if not anon_token or not record.anon_token_hash:
                 raise SupportRuntimeError(SupportErrorCode.SESSION_FORBIDDEN)
             presented_hash = hash_session_token(anon_token)

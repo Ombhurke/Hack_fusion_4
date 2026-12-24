@@ -451,7 +451,7 @@ export function OfficerAiCapabilitiesPage() {
                 <StatusBadge label="AI Employee Not Published" tone="neutral" />
               </div>
               <p className="text-xs text-[var(--ls-muted)]">
-                {activeDepartmentView.runtime_health.detail} Department Mail in your Inbox remains fully operational even while the AI employee draft is unpublished.
+                {activeDepartmentView.runtime_health.detail} Department Mail availability is managed independently from AI employee publishing; verify live mailbox connection status in your Inbox.
               </p>
             </div>
           ) : (

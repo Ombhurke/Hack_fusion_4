@@ -51,6 +51,7 @@ export interface SessionAttachmentSummary {
   suspected_category?: string | null
   suspected_severity?: string | null
   error_reason?: string | null
+  draft_id?: string | null
 }
 
 export interface SupportMessageRecord {
@@ -75,27 +76,101 @@ export type LocationSource =
   | 'prior_draft_suggestion'
   | 'unset'
 
-export interface GrievanceDraftProgressState {
-  active: boolean
+export type TaskTransitionKind =
+  | 'none'
+  | 'continue'
+  | 'new_draft'
+  | 'switch_draft'
+  | 'suspend_current'
+  | 'cancel_current'
+  | 'correct_active'
+  | 'merge_into_active'
+
+export interface RequestIntentItem {
+  intent_id: string
+  intent_type: string
+  target_ref?: string | null
+  requested_action: string
+  entities: Record<string, string>
+  depends_on: string[]
+  missing_info: string[]
+  requires_auth: boolean
+  status:
+    | 'pending'
+    | 'executed'
+    | 'blocked_auth'
+    | 'declined_unsupported'
+    | 'needs_clarification'
+    | 'emergency_bypass'
+    | 'failed'
+  ambiguity_note?: string | null
+}
+
+export interface GrievanceDraftSummary {
+  draft_id: string
+  label: string
   stage: 'idle' | 'gathering_info' | 'ready_to_prefill'
-  lifecycle_stage?:
+  lifecycle_stage:
     | 'idle'
     | 'gathering_info'
     | 'awaiting_location_confirmation'
     | 'optional_evidence_decision'
     | 'awaiting_evidence_upload'
+    | 'awaiting_clarification'
     | 'ready_to_review'
+    | 'awaiting_submission_confirmation'
+    | 'suspended'
+    | 'submitted'
+    | 'cancelled'
+    | 'retryable_failure'
+  version: number
+  category_name: string
+  department_name: string
+  taluka_name: string
+  locality: string
+  location_source: LocationSource
+  location_confirmed: boolean
+  evidence_status:
+    | 'not_decided'
+    | 'optional_offered'
+    | 'attached'
+    | 'declined'
+    | 'uploading'
+    | 'failed'
+    | 'required_missing'
+  attachment_count: number
+  is_active: boolean
+  submission_ref?: string | null
+}
+
+export interface GrievanceDraftProgressState {
+  draft_id?: string
+  version?: number
+  label?: string
+  active: boolean
+  stage: 'idle' | 'gathering_info' | 'ready_to_prefill'
+  lifecycle_stage?: GrievanceDraftSummary['lifecycle_stage']
   evidence_policy?: 'optional_helpful' | 'optional_not_typical' | 'recommended'
+  evidence_status?: GrievanceDraftSummary['evidence_status']
   qa_rounds: number
   category_id: string
   category_name: string
   subcategory: string
   department_name: string
+  district_name?: string
   jurisdiction_id: string
   taluka_name: string
   locality: string
+  latitude?: number | null
+  longitude?: number | null
+  accuracy_metres?: number | null
+  location_captured_at?: string | null
   location_source?: LocationSource
   location_confirmed?: boolean
+  sensitive?: boolean
+  identity_hiding?: boolean
+  attachment_ids?: string[]
+  submission_ref?: string | null
   missing_fields: string[]
   known_facts: Record<string, string>
 }
@@ -109,7 +184,10 @@ export interface ClientSupportContext {
   gps_available?: boolean | null
   gps_latitude?: number | null
   gps_longitude?: number | null
+  gps_accuracy_metres?: number | null
+  gps_captured_at?: string | null
   gps_address?: string | null
+  gps_error_code?: string | null
   has_staged_evidence?: boolean
 }
 
@@ -128,6 +206,9 @@ export interface SupportSessionState {
   active_grievance_ref?: string | null
   guidance_state?: GuidanceSessionState | null
   draft_state?: GrievanceDraftProgressState | null
+  active_draft_id?: string | null
+  drafts?: Record<string, GrievanceDraftProgressState>
+  draft_order?: string[]
   session_attachments?: SessionAttachmentSummary[]
 }
 
@@ -305,6 +386,13 @@ export interface SupportMessageResponse {
   guidance_state?: GuidanceSessionState | null
   grievance_draft?: PrefilledGrievanceDraft | null
   draft_state?: GrievanceDraftProgressState | null
+  active_draft_id?: string | null
+  draft_version?: number | null
+  draft_summaries?: GrievanceDraftSummary[]
+  intents?: RequestIntentItem[]
+  request_id?: string | null
+  stale_ignored?: boolean
+  coverage_report?: Record<string, unknown> | null
   client_action?: SupportClientAction
   attach_uploaded_files_to_form?: boolean
   attachments?: SessionAttachmentSummary[]
@@ -345,5 +433,12 @@ export interface VoiceTurnResponse {
   guidance_state?: GuidanceSessionState | null
   grievance_draft?: PrefilledGrievanceDraft | null
   draft_state?: GrievanceDraftProgressState | null
+  active_draft_id?: string | null
+  draft_version?: number | null
+  draft_summaries?: GrievanceDraftSummary[]
+  intents?: RequestIntentItem[]
+  request_id?: string | null
+  stale_ignored?: boolean
+  coverage_report?: Record<string, unknown> | null
   client_action?: SupportClientAction
 }

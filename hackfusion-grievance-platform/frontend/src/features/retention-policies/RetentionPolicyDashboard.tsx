@@ -11,12 +11,16 @@ import type {
 
 interface RetentionPolicyDashboardProps {
   initialData: RetentionPoliciesListResponse | null
+  loading?: boolean
+  unavailable?: boolean
   onClose?: () => void
   onChanged?: () => void | Promise<void>
 }
 
 export const RetentionPolicyDashboard: React.FC<RetentionPolicyDashboardProps> = ({
   initialData,
+  loading = false,
+  unavailable = false,
   onClose,
   onChanged,
 }) => {
@@ -90,7 +94,11 @@ export const RetentionPolicyDashboard: React.FC<RetentionPolicyDashboardProps> =
   if (!initialData) {
     return (
       <div className="rounded-[var(--ls-radius-panel)] border border-[var(--ls-divider)] bg-[var(--ls-surface)] p-4 text-sm text-[var(--ls-muted)]">
-        {t('retention.noData')}
+        {loading
+          ? 'Loading retention policies…'
+          : unavailable
+            ? 'Retention policies are currently unavailable. Retry after checking backend connectivity.'
+            : t('retention.noData')}
       </div>
     )
   }

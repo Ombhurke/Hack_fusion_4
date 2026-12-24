@@ -68,7 +68,9 @@ export const CitizenCorrectionSection: React.FC<CitizenCorrectionSectionProps> =
     setFormError(null)
     setActionMessage(null)
 
-    if (proposedValue.trim().length < 2) {
+    const val = proposedValue.trim()
+    const minLen = fieldName === 'title' ? 5 : fieldName === 'public_summary' ? 15 : 2
+    if (val.length < minLen) {
       setFormError(t('corrections.valueRequired'))
       return
     }
@@ -102,6 +104,7 @@ export const CitizenCorrectionSection: React.FC<CitizenCorrectionSectionProps> =
 
   const handleCancel = async (requestId: string) => {
     setActionMessage(null)
+    setFormError(null)
     try {
       await cancelCitizenCorrectionRequest(trackingRef, requestId)
       setActionMessage(t('corrections.cancelSuccess'))
@@ -109,6 +112,8 @@ export const CitizenCorrectionSection: React.FC<CitizenCorrectionSectionProps> =
     } catch (err) {
       if (err instanceof LokSunoApiError && err.message) {
         setFormError(err.message)
+      } else {
+        setFormError(t('corrections.submitError'))
       }
     }
   }
@@ -152,6 +157,15 @@ export const CitizenCorrectionSection: React.FC<CitizenCorrectionSectionProps> =
       {history && !history.p1_audit_writer_available ? (
         <p className="rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-950">
           {history.p1_unavailable_reason ?? t('corrections.p1PendingNotice')}
+        </p>
+      ) : null}
+
+      {formError && !showForm ? (
+        <p
+          role="alert"
+          className="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-900"
+        >
+          {formError}
         </p>
       ) : null}
 

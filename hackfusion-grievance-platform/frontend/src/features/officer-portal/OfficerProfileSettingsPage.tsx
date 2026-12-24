@@ -54,12 +54,14 @@ export const OfficerProfileSettingsPage: React.FC<{ mode?: 'profile' | 'settings
     key: K,
     value: OfficerWorkspacePrefs[K],
   ) => {
-    setPrefs((prev) => {
-      const next = { ...prev, [key]: value }
-      saveOfficerWorkspacePrefs(context?.user_id, next)
-      return next
-    })
-    setSavedNotice('Device-local workspace display preference saved for this officer account.')
+    const next = { ...prefs, [key]: value }
+    const persisted = saveOfficerWorkspacePrefs(context?.user_id, next)
+    setPrefs(next)
+    setSavedNotice(
+      persisted
+        ? 'Device-local workspace display preference saved for this officer account.'
+        : 'Unable to persist workspace preference in browser storage (storage unavailable or full).',
+    )
   }
 
   const isOnline = typeof navigator !== 'undefined' ? navigator.onLine : true

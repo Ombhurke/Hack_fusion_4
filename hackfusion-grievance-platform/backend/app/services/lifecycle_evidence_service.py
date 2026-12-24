@@ -903,7 +903,8 @@ def create_staff_lifecycle_signed_url(
             FROM app.grievance_lifecycle_evidence
             WHERE id = %s
               AND grievance_id = %s
-              AND deleted_at IS NULL;
+              AND deleted_at IS NULL
+              AND upload_state IN ('STAGED', 'FINALIZED');
             """,
             (evidence_id, grievance_id),
         ).fetchone()
@@ -1500,7 +1501,8 @@ def create_citizen_lifecycle_signed_url(
             FROM app.grievance_lifecycle_evidence
             WHERE id = %s
               AND grievance_id = %s
-              AND deleted_at IS NULL;
+              AND deleted_at IS NULL
+              AND upload_state IN ('STAGED', 'FINALIZED');
             """,
             (evidence_id, grievance_id),
         ).fetchone()

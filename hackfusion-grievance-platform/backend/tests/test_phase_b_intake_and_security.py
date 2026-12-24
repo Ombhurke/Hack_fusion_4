@@ -207,7 +207,8 @@ def test_manual_intake_idempotency_and_background_classifier(monkeypatch) -> Non
             "/api/v1/grievances", json=payload, headers={"Idempotency-Key": "client-k1"}
         )
         assert r1.status_code == 201
-        assert len(classifier_calls) == 1
+        # Phase 1: API intake no longer launches competing FastAPI BackgroundTasks callbacks.
+        assert len(classifier_calls) == 0
 
         # Replay returns existing grievance without re-scheduling classifier
         r2 = client.post(
@@ -215,7 +216,7 @@ def test_manual_intake_idempotency_and_background_classifier(monkeypatch) -> Non
         )
         assert r2.status_code == 201
         assert r2.json()["id"] == str(gid)
-        assert len(classifier_calls) == 1
+        assert len(classifier_calls) == 0
 
         # Reusing key with mutated payload fails 409 Conflict
         mutated = {**payload, "title": "Completely different issue title"}
@@ -349,4 +350,4 @@ def test_admin_invite_prevalidates_department_and_reports_step2_recovery(monkeyp
     assert r_partial.status_code == 422
     assert invite_called["count"] == 1
     assert str(invited_id) in r_partial.json()["detail"]
-    assert "Appoint Existing Officer" in r_partial.json()["detail"]
+    assert "Add assignment" in r_partial.json()["detail"]

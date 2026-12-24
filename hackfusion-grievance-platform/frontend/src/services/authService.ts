@@ -343,7 +343,13 @@ async function runAuthCallbackAndRestoreSession(): Promise<CallbackProcessResult
       : isCallbackRoute
         ? '/portal'
         : window.location.pathname || '/portal'
+    const prevPathAndSearch = `${window.location.pathname}${window.location.search}`
     window.history.replaceState({}, document.title, nextPath)
+    // A13: Notify SPA router immediately when scrubbing redirects to /forgot-password?mode=reset
+    // or /portal so React does not stay stuck on the landing page until a manual reload.
+    if (prevPathAndSearch !== nextPath && typeof window.dispatchEvent === 'function') {
+      window.dispatchEvent(new PopStateEvent('popstate'))
+    }
   }
 
   if (urlError || urlErrorCode) {

@@ -361,6 +361,41 @@ def toggle_legal_hold(
             try:
                 cur.execute("SAVEPOINT p8_hold_sp;")
                 if payload.is_active:
+                    if payload.attachment_id is not None:
+                        cur.execute(
+                            """
+                            SELECT 1
+                            FROM app.grievance_attachments
+                            WHERE id = %s AND grievance_id = %s
+                            LIMIT 1
+                            """,
+                            (payload.attachment_id, payload.grievance_id),
+                        )
+                        att_ok = cur.fetchone() is not None
+                        if not att_ok:
+                            try:
+                                cur.execute("SAVEPOINT p8_hold_lc_chk;")
+                                cur.execute(
+                                    """
+                                    SELECT 1
+                                    FROM app.grievance_lifecycle_evidence
+                                    WHERE id = %s AND grievance_id = %s
+                                    LIMIT 1
+                                    """,
+                                    (payload.attachment_id, payload.grievance_id),
+                                )
+                                att_ok = cur.fetchone() is not None
+                                cur.execute("RELEASE SAVEPOINT p8_hold_lc_chk;")
+                            except (errors.UndefinedTable, errors.UndefinedColumn):
+                                cur.execute("ROLLBACK TO SAVEPOINT p8_hold_lc_chk;")
+                        if not att_ok:
+                            raise HTTPException(
+                                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                                detail=(
+                                    "The specified attachment does not belong to "
+                                    "the target grievance."
+                                ),
+                            )
                     cur.execute(
                         """
                         INSERT INTO app.retention_holds (

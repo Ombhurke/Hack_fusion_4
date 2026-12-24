@@ -10,6 +10,7 @@ export interface BulkPreviewResponse {
   total_requested: number
   eligible_count: number
   ineligible_count: number
+  preview_hash?: string
   items: BulkPreviewItemResult[]
 }
 

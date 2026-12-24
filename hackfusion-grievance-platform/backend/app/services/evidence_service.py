@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import base64
 import io
+import logging
 import uuid
 from typing import Any, Protocol
 from urllib.parse import quote
@@ -25,6 +26,8 @@ from app.core.config import Settings
 from app.core.database import open_rls_transaction
 from app.schemas.citizen import EvidenceSignedUrlResponse, GrievanceAttachmentItem
 from app.services.evidence_validation import EvidenceValidationError, validate_evidence_payload
+
+logger = logging.getLogger(__name__)
 
 
 class StorageGateway(Protocol):
@@ -876,12 +879,7 @@ def delete_grievance_evidence(
             detail="Evidence attachment not found.",
         )
 
-    gateway.delete_object(
-        bucket=str(row[1]),
-        object_key=str(row[2]),
-        citizen_token=citizen_token,
-    )
-
+    # Soft-delete DB metadata first so a DB/RLS failure never destroys live storage bytes.
     try:
         with open_rls_transaction(citizen.user_id, settings=settings) as conn:
             updated = conn.execute(
@@ -892,7 +890,7 @@ def delete_grievance_evidence(
                   AND grievance_id = %s
                   AND uploaded_by = %s
                   AND deleted_at IS NULL
-                RETURNING id;
+                RETURNING id, storage_bucket, storage_object_key;
                 """,
                 (attachment_id, grievance_id, citizen.user_id),
             ).fetchone()
@@ -906,4 +904,17 @@ def delete_grievance_evidence(
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Evidence attachment not found.",
+        )
+
+    del_bucket = str(updated[1]) if len(updated) >= 3 else str(row[1])
+    del_key = str(updated[2]) if len(updated) >= 3 else str(row[2])
+    try:
+        gateway.delete_object(
+            bucket=del_bucket,
+            object_key=del_key,
+            citizen_token=citizen_token,
+        )
+    except Exception:
+        logger.warning(
+            "Storage delete failed after DB soft-delete for attachment %s", attachment_id
         )

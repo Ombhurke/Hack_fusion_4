@@ -305,6 +305,7 @@ export async function verifyResolutionWithAi(payload: {
   original_description: string
   officer_resolution_notes: string
   resolution_evidence_attached: boolean
+  completion_evidence_ids?: string[]
   citizen_feedback_note?: string
 }): Promise<ResolutionVerificationResult> {
   const headers = await aiCaseHeaders()

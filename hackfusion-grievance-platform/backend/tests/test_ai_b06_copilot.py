@@ -91,7 +91,16 @@ def test_b06_officer_brief_succeeds_from_db_scope_and_separates_internal_notes()
     g_id = uuid.uuid4()
 
     scope = _scope(role="officer", department_id=dept_id, jurisdiction_id=jur_id)
-    grievance_row = (g_id, officer_id, dept_id, "D002", "Water Supply Department", jur_id, False)
+    grievance_row = (
+        g_id,
+        officer_id,
+        dept_id,
+        "D002",
+        "Water Supply Department",
+        jur_id,
+        False,
+        False,
+    )
 
     with (
         patch(
@@ -165,6 +174,7 @@ def test_b06_denies_citizen_forged_headers_and_forged_assignments() -> None:
         "Water Supply Department",
         jur_id,
         False,
+        False,
     )
     with (
         patch(
@@ -204,7 +214,7 @@ def test_b06_denies_cross_department_cross_jurisdiction_and_sensitive_cases() ->
         patch(
             "app.features.ai_case.copilot_service.open_rls_transaction",
             lambda _uid, settings=None: contextlib.nullcontext(
-                _FakeConn((g_id, None, roads_dept, "D001", "Roads", jur_a, False))
+                _FakeConn((g_id, None, roads_dept, "D001", "Roads", jur_a, False, False))
             ),
         ),
         patch(
@@ -223,7 +233,7 @@ def test_b06_denies_cross_department_cross_jurisdiction_and_sensitive_cases() ->
         patch(
             "app.features.ai_case.copilot_service.open_rls_transaction",
             lambda _uid, settings=None: contextlib.nullcontext(
-                _FakeConn((g_id, None, water_dept, "D002", "Water", jur_b, False))
+                _FakeConn((g_id, None, water_dept, "D002", "Water", jur_b, False, False))
             ),
         ),
         patch(
@@ -243,7 +253,7 @@ def test_b06_denies_cross_department_cross_jurisdiction_and_sensitive_cases() ->
         patch(
             "app.features.ai_case.copilot_service.open_rls_transaction",
             lambda _uid, settings=None: contextlib.nullcontext(
-                _FakeConn((g_id, uuid.uuid4(), water_dept, "D002", "Water", jur_a, True))
+                _FakeConn((g_id, uuid.uuid4(), water_dept, "D002", "Water", jur_a, True, False))
             ),
         ),
         patch(

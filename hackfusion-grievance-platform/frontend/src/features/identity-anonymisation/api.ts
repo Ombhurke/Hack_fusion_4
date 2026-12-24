@@ -5,6 +5,7 @@ import type {
   DisclosureAudience,
 } from './types'
 
+import { extractApiErrorDetail } from '../../utils/apiError'
 import { API_V1_BASE, featureAuthFetch as authFetch } from '../sharedAuthFetch'
 
 const API_BASE = API_V1_BASE
@@ -18,7 +19,7 @@ export async function fetchAnonymisedGrievance(
   )
   if (!res.ok) {
     const errorData = await res.json().catch(() => ({}))
-    throw new Error(errorData.detail || `Failed to fetch anonymised projection (${res.status})`)
+    throw new Error(extractApiErrorDetail(errorData, `Failed to fetch anonymised projection (${res.status})`))
   }
   return res.json()
 }
@@ -33,7 +34,7 @@ export async function exportSafeBatch(
   })
   if (!res.ok) {
     const errorData = await res.json().catch(() => ({}))
-    throw new Error(errorData.detail || `Failed to export safe batch (${res.status})`)
+    throw new Error(extractApiErrorDetail(errorData, `Failed to export safe batch (${res.status})`))
   }
   return res.json()
 }

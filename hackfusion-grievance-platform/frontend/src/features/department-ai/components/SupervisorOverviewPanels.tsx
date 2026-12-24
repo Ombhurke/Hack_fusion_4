@@ -1,24 +1,25 @@
-import React, { useCallback, useContext, useEffect, useState } from 'react'
+import React, { useCallback, useContext, useEffect, useRef, useState } from 'react'
+import { StatusBadge } from '../../../components/ui'
 import { StaffScopeContext } from '../../../services/staffScopeContext'
+import { deriveOfficerAiStatusMeta } from '../aiStatus'
 import {
   coordinateSupervisorTask,
   executeDepartmentWorkItem,
+  fetchApprovalsPaged,
   fetchStaffAiOverview,
+  fetchWorkItemsPaged,
+  type WorkItemFilterBucket,
 } from '../api'
-import type { StaffSupervisorOverviewResponse } from '../types'
+import type {
+  AiActionApprovalRecord,
+  DepartmentWorkExecutionRecord,
+  StaffSupervisorOverviewResponse,
+  WorkItemBucketCounts,
+} from '../types'
 import { AiApprovalCard } from './AiApprovalCard'
 import { DelegationTreePanel } from './DelegationTreePanel'
 
-const WORK_STATUS_BADGE: Record<string, string> = {
-  QUEUED_FOR_EMPLOYEE: 'border-slate-200 bg-slate-50 text-slate-700',
-  RUNNING: 'border-[#bfdbfe] bg-[#eff6ff] text-[#1d4ed8]',
-  WAITING_FOR_REVIEW: 'border-[#fed7aa] bg-[#fff7ed] text-[#9a3412]',
-  COMPLETED: 'border-[#bbf7d0] bg-[#f0fdf4] text-[#166534]',
-  HANDLED: 'border-[#bbf7d0] bg-[#f0fdf4] text-[#166534]',
-  FAILED: 'border-[#fecaca] bg-[#fef2f2] text-[#991b1b]',
-  BLOCKED_EMPLOYEE_UNAVAILABLE: 'border-[#fecaca] bg-[#fef2f2] text-[#991b1b]',
-  ACKNOWLEDGED_BY_STAFF: 'border-slate-200 bg-slate-50 text-slate-700',
-}
+const PAGE_SIZE = 25
 
 function useOptionalStaffOverview(
   externalOverview?: StaffSupervisorOverviewResponse | null,
@@ -96,10 +97,69 @@ export const SupervisorApprovalsSection: React.FC<SupervisorApprovalsSectionProp
     onRefresh,
   )
   const [approvalFilter, setApprovalFilter] = useState<'PENDING' | 'all'>('PENDING')
+  const [pagedItems, setPagedItems] = useState<AiActionApprovalRecord[]>([])
+  const [pagedTotal, setPagedTotal] = useState<number>(0)
+  const [pagedPending, setPagedPending] = useState<number>(0)
+  const [pagedOffset, setPagedOffset] = useState<number>(0)
+  const [pagedLoading, setPagedLoading] = useState<boolean>(false)
+  const [pagedError, setPagedError] = useState<string | null>(null)
+  const useServerPaging = externalOverview === undefined
+  const reqSeqRef = useRef(0)
+
+  const loadPagedApprovals = useCallback(
+    async (filter: 'PENDING' | 'all', offset: number) => {
+      if (!useServerPaging) return
+      const seq = ++reqSeqRef.current
+      setPagedLoading(true)
+      try {
+        const res = await fetchApprovalsPaged({
+          statusFilter: filter,
+          limit: PAGE_SIZE,
+          offset,
+        })
+        if (reqSeqRef.current !== seq) return
+        setPagedItems(res.items)
+        setPagedTotal(res.total)
+        setPagedPending(res.pending_count)
+        setPagedError(null)
+      } catch (err) {
+        if (reqSeqRef.current !== seq) return
+        setPagedError(err instanceof Error ? err.message : 'Unable to load approvals.')
+      } finally {
+        if (reqSeqRef.current === seq) setPagedLoading(false)
+      }
+    },
+    [useServerPaging],
+  )
+
+  useEffect(() => {
+    if (!useServerPaging) return
+    const timer = window.setTimeout(() => {
+      void loadPagedApprovals(approvalFilter, pagedOffset)
+    }, 0)
+    return () => window.clearTimeout(timer)
+  }, [approvalFilter, loadPagedApprovals, pagedOffset, useServerPaging])
 
   const approvals = overview?.approvals ?? []
-  const filteredApprovals =
-    approvalFilter === 'PENDING' ? approvals.filter((a) => a.status === 'PENDING') : approvals
+  const filteredApprovals = useServerPaging
+    ? pagedItems
+    : approvalFilter === 'PENDING'
+      ? approvals.filter((a) => a.status === 'PENDING')
+      : approvals
+  const displayPending = useServerPaging
+    ? pagedPending
+    : approvals.filter((a) => a.status === 'PENDING').length
+  const displayTotal = useServerPaging ? pagedTotal : filteredApprovals.length
+  const effectiveLoading = useServerPaging ? pagedLoading : loading
+  const effectiveError = useServerPaging ? pagedError : error
+
+  const handleRefreshAll = async () => {
+    if (useServerPaging) {
+      await loadPagedApprovals(approvalFilter, pagedOffset)
+    } else {
+      await refresh()
+    }
+  }
 
   return (
     <section className="rounded-lg border border-[var(--ls-border)] bg-white p-5 space-y-4">
@@ -107,42 +167,48 @@ export const SupervisorApprovalsSection: React.FC<SupervisorApprovalsSectionProp
         <div>
           <p className="text-xs font-medium text-[var(--ls-muted)]">Supervisor approval gate</p>
           <h2 className="text-base font-semibold text-[var(--ls-ink)] tabular-nums">
-            Pending &amp; Recorded AI Action Approvals ({filteredApprovals.length})
+            AI Action Approvals ({displayTotal})
           </h2>
         </div>
         <div className="flex gap-2">
           <button
             type="button"
-            onClick={() => setApprovalFilter('PENDING')}
+            onClick={() => {
+              setPagedOffset(0)
+              setApprovalFilter('PENDING')
+            }}
             className={`rounded-md px-3 py-1.5 text-xs font-medium tabular-nums transition-colors ${
               approvalFilter === 'PENDING'
                 ? 'bg-[#14213d] text-white'
                 : 'border border-[var(--ls-border)] bg-white text-[var(--ls-ink)] hover:bg-slate-50'
             }`}
           >
-            Pending ({approvals.filter((a) => a.status === 'PENDING').length})
+            Pending ({displayPending})
           </button>
           <button
             type="button"
-            onClick={() => setApprovalFilter('all')}
+            onClick={() => {
+              setPagedOffset(0)
+              setApprovalFilter('all')
+            }}
             className={`rounded-md px-3 py-1.5 text-xs font-medium tabular-nums transition-colors ${
               approvalFilter === 'all'
                 ? 'bg-[#14213d] text-white'
                 : 'border border-[var(--ls-border)] bg-white text-[var(--ls-ink)] hover:bg-slate-50'
             }`}
           >
-            All ({approvals.length})
+            All ({useServerPaging ? Math.max(displayTotal, displayPending) : approvals.length})
           </button>
         </div>
       </div>
 
-      {error ? (
+      {effectiveError ? (
         <div role="alert" className="rounded-md border border-rose-300 bg-rose-50 px-3 py-2 text-xs text-rose-900">
-          {error}
+          {effectiveError}
         </div>
       ) : null}
 
-      {loading ? (
+      {effectiveLoading ? (
         <p className="text-xs text-[var(--ls-muted)]">Loading approval items...</p>
       ) : filteredApprovals.length === 0 ? (
         <p className="text-xs text-[var(--ls-muted)]">No matching approval items.</p>
@@ -153,11 +219,38 @@ export const SupervisorApprovalsSection: React.FC<SupervisorApprovalsSectionProp
               key={approval.id}
               approval={approval}
               onOpenGrievance={onOpenGrievance}
-              onDecided={() => void refresh()}
+              onDecided={() => void handleRefreshAll()}
             />
           ))}
         </div>
       )}
+
+      {useServerPaging && pagedTotal > PAGE_SIZE ? (
+        <div className="flex items-center justify-between border-t border-[var(--ls-border)] pt-3 text-xs text-[var(--ls-muted)] tabular-nums">
+          <span>
+            Showing {pagedOffset + 1}–{Math.min(pagedOffset + pagedItems.length, pagedTotal)} of{' '}
+            {pagedTotal}
+          </span>
+          <div className="flex gap-2">
+            <button
+              type="button"
+              disabled={pagedOffset === 0 || pagedLoading}
+              onClick={() => setPagedOffset((o) => Math.max(0, o - PAGE_SIZE))}
+              className="rounded border border-[var(--ls-border)] px-2.5 py-1 disabled:opacity-50"
+            >
+              Previous
+            </button>
+            <button
+              type="button"
+              disabled={pagedOffset + PAGE_SIZE >= pagedTotal || pagedLoading}
+              onClick={() => setPagedOffset((o) => o + PAGE_SIZE)}
+              className="rounded border border-[var(--ls-border)] px-2.5 py-1 disabled:opacity-50"
+            >
+              Next
+            </button>
+          </div>
+        </div>
+      ) : null}
     </section>
   )
 }
@@ -187,6 +280,91 @@ export const SupervisorWorkAndDelegationSection: React.FC<
 
   const staffScope = useContext(StaffScopeContext)
   const authorizedDepts = staffScope?.permittedDepartments ?? []
+  const isSupervisor = Boolean(staffScope?.isSupervisor)
+
+  const useServerPaging = externalOverview === undefined
+  const [bucket, setBucket] = useState<WorkItemFilterBucket>('all')
+  const [pagedItems, setPagedItems] = useState<DepartmentWorkExecutionRecord[]>([])
+  const [pagedCounts, setPagedCounts] = useState<WorkItemBucketCounts | null>(null)
+  const [pagedTotal, setPagedTotal] = useState<number>(0)
+  const [pagedOffset, setPagedOffset] = useState<number>(0)
+  const [pagedLoading, setPagedLoading] = useState<boolean>(false)
+  const [pagedError, setPagedError] = useState<string | null>(null)
+  const workSeqRef = useRef(0)
+
+  const loadPagedWorkItems = useCallback(
+    async (nextBucket: WorkItemFilterBucket, nextOffset: number) => {
+      if (!useServerPaging) return
+      const seq = ++workSeqRef.current
+      setPagedLoading(true)
+      try {
+        const res = await fetchWorkItemsPaged({
+          bucket: nextBucket,
+          limit: PAGE_SIZE,
+          offset: nextOffset,
+        })
+        if (workSeqRef.current !== seq) return
+        setPagedItems(res.items)
+        setPagedCounts(res.counts)
+        setPagedTotal(res.total)
+        setPagedError(null)
+      } catch (err) {
+        if (workSeqRef.current !== seq) return
+        setPagedError(err instanceof Error ? err.message : 'Unable to load AI work items.')
+      } finally {
+        if (workSeqRef.current === seq) setPagedLoading(false)
+      }
+    },
+    [useServerPaging],
+  )
+
+  useEffect(() => {
+    if (!useServerPaging) return
+    const timer = window.setTimeout(() => {
+      void loadPagedWorkItems(bucket, pagedOffset)
+    }, 0)
+    return () => window.clearTimeout(timer)
+  }, [bucket, loadPagedWorkItems, pagedOffset, useServerPaging])
+
+  const displayedWorkItems = useServerPaging ? pagedItems : overview?.work_items ?? []
+  const effectiveCounts: WorkItemBucketCounts = pagedCounts ?? {
+    active_ai: (overview?.work_items ?? []).filter(
+      (i) => i.work_item.status === 'QUEUED_FOR_EMPLOYEE' || i.work_item.status === 'RUNNING',
+    ).length,
+    needs_my_action: (overview?.work_items ?? []).filter((i) =>
+      [
+        'WAITING_FOR_REVIEW',
+        'ACKNOWLEDGED_BY_STAFF',
+        'BLOCKED_EMPLOYEE_UNAVAILABLE',
+        'FAILED',
+      ].includes(i.work_item.status),
+    ).length,
+    pending_approvals: (overview?.approvals ?? []).filter((a) => a.status === 'PENDING').length,
+    blocked_or_failed: (overview?.work_items ?? []).filter((i) =>
+      ['BLOCKED_EMPLOYEE_UNAVAILABLE', 'FAILED'].includes(i.work_item.status),
+    ).length,
+    completed_ai: (overview?.work_items ?? []).filter((i) =>
+      ['COMPLETED', 'HANDLED'].includes(i.work_item.status),
+    ).length,
+    total: (overview?.work_items ?? []).length,
+  }
+  const visibleWorkItems = useServerPaging
+    ? displayedWorkItems
+    : displayedWorkItems.filter((item) => {
+        const s = item.work_item.status
+        if (bucket === 'active_ai') return s === 'QUEUED_FOR_EMPLOYEE' || s === 'RUNNING'
+        if (bucket === 'needs_my_action')
+          return [
+            'WAITING_FOR_REVIEW',
+            'ACKNOWLEDGED_BY_STAFF',
+            'BLOCKED_EMPLOYEE_UNAVAILABLE',
+            'FAILED',
+          ].includes(s)
+        if (bucket === 'blocked_or_failed')
+          return s === 'BLOCKED_EMPLOYEE_UNAVAILABLE' || s === 'FAILED'
+        if (bucket === 'completed_ai') return s === 'COMPLETED' || s === 'HANDLED'
+        return true
+      })
 
   const [grievanceRef, setGrievanceRef] = useState('')
   const [objective, setObjective] = useState('')
@@ -340,16 +518,55 @@ export const SupervisorWorkAndDelegationSection: React.FC<
       </section>
 
       <section className="rounded-lg border border-[var(--ls-border)] bg-white p-5 space-y-4">
-        <div className="border-b border-[var(--ls-border)] pb-3">
-          <p className="text-xs font-medium text-[var(--ls-muted)]">Automated case queue</p>
-          <h2 className="text-base font-semibold text-[var(--ls-ink)] tabular-nums">
-            Assigned Department AI Work Items ({overview?.work_items.length ?? 0})
-          </h2>
+        <div className="flex flex-wrap items-start justify-between gap-3 border-b border-[var(--ls-border)] pb-3">
+          <div>
+            <p className="text-xs font-medium text-[var(--ls-muted)]">Department AI work queue</p>
+            <h2 className="text-base font-semibold text-[var(--ls-ink)] tabular-nums">
+              AI Work Items ({useServerPaging ? pagedTotal : visibleWorkItems.length}
+              {useServerPaging ? ` of ${effectiveCounts.total}` : ''})
+            </h2>
+          </div>
+          <div className="flex flex-wrap gap-1.5" role="group" aria-label="Filter AI work items">
+            {(
+              [
+                ['all', `All (${effectiveCounts.total})`],
+                ['active_ai', `Active AI work (${effectiveCounts.active_ai})`],
+                ['needs_my_action', `Needs my action (${effectiveCounts.needs_my_action})`],
+                ...(isSupervisor
+                  ? [['pending_approvals', `Pending approvals (${effectiveCounts.pending_approvals})`] as const]
+                  : []),
+                ['blocked_or_failed', `Blocked / failed (${effectiveCounts.blocked_or_failed})`],
+                ['completed_ai', `AI work complete (${effectiveCounts.completed_ai})`],
+              ] as ReadonlyArray<readonly [WorkItemFilterBucket, string]>
+            ).map(([key, label]) => (
+              <button
+                key={key}
+                type="button"
+                onClick={() => {
+                  setPagedOffset(0)
+                  setBucket(key)
+                }}
+                className={`rounded-md border px-2.5 py-1 text-xs font-medium tabular-nums transition-colors ${
+                  bucket === key
+                    ? 'border-[#14213d] bg-[#14213d] text-white'
+                    : 'border-[var(--ls-border)] bg-white text-[var(--ls-ink)] hover:bg-slate-50'
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
         </div>
 
-        {!loading && (!overview || overview.work_items.length === 0) ? (
+        {pagedError ? (
+          <div role="alert" className="rounded-md border border-rose-300 bg-rose-50 px-3 py-2 text-xs text-rose-900">
+            {pagedError}
+          </div>
+        ) : null}
+
+        {!(useServerPaging ? pagedLoading : loading) && visibleWorkItems.length === 0 ? (
           <p className="text-xs text-[var(--ls-muted)]">
-            No department AI work items are currently in your authorized scope.
+            No department AI work items match the selected filter in your authorized scope.
           </p>
         ) : (
           <div className="overflow-x-auto rounded-md border border-[var(--ls-border)]">
@@ -358,15 +575,20 @@ export const SupervisorWorkAndDelegationSection: React.FC<
                 <tr className="border-b border-[var(--ls-border)]">
                   <th className="px-3 py-2">Case</th>
                   <th className="px-3 py-2">Department Employee</th>
-                  <th className="px-3 py-2">Execution State</th>
-                  <th className="px-3 py-2">Result / Block</th>
+                  <th className="px-3 py-2">AI Status</th>
+                  <th className="px-3 py-2">Progress / Next step</th>
                   <th className="px-3 py-2 text-right">Action</th>
                 </tr>
               </thead>
               <tbody>
-                {overview?.work_items.map((item) => {
+                {visibleWorkItems.map((item) => {
                   const wi = item.work_item
                   const ref = item.tracking_ref || wi.grievance_id
+                  const statusMeta = deriveOfficerAiStatusMeta(wi.status, {
+                    grievanceStatus: item.grievance_status,
+                    explicitLabel: item.officer_ai_status,
+                    actorHint: item.actor_hint,
+                  })
                   const canRun =
                     wi.status === 'QUEUED_FOR_EMPLOYEE' ||
                     wi.status === 'FAILED' ||
@@ -391,25 +613,22 @@ export const SupervisorWorkAndDelegationSection: React.FC<
                         </div>
                         <div className="text-[11px] text-[var(--ls-muted)] tabular-nums">
                           {item.pinned_revision_number != null
-                            ? `Pinned Rev #${item.pinned_revision_number}`
-                            : 'Unpinned'}
+                            ? `Rev #${item.pinned_revision_number}`
+                            : 'Unpublished / unpinned'}
                         </div>
                       </td>
                       <td className="px-3 py-2.5">
-                        <span
-                          className={`inline-block rounded border px-2 py-0.5 text-[11px] font-medium ${
-                            WORK_STATUS_BADGE[wi.status] || 'border-slate-200 bg-slate-50'
-                          }`}
-                        >
-                          {wi.status}
-                        </span>
-                        <div className="mt-0.5 text-[11px] text-[var(--ls-muted)] tabular-nums">
+                        <StatusBadge label={statusMeta.label} tone={statusMeta.tone} />
+                        <div className="mt-1 text-[11px] text-[var(--ls-muted)] tabular-nums">
                           Attempts: {item.attempt_count}
                         </div>
                       </td>
-                      <td className="px-3 py-2.5 max-w-[260px]">
+                      <td className="px-3 py-2.5 max-w-[280px]">
                         <div className="text-[var(--ls-ink)] break-words">
-                          {item.result_summary || wi.blocked_reason || item.error_detail || 'Queued'}
+                          {item.result_summary ||
+                            wi.blocked_reason ||
+                            item.error_detail ||
+                            statusMeta.description}
                         </div>
                       </td>
                       <td className="px-3 py-2.5 text-right">
@@ -437,6 +656,33 @@ export const SupervisorWorkAndDelegationSection: React.FC<
             </table>
           </div>
         )}
+
+        {useServerPaging && pagedTotal > PAGE_SIZE ? (
+          <div className="flex items-center justify-between border-t border-[var(--ls-border)] pt-3 text-xs text-[var(--ls-muted)] tabular-nums">
+            <span>
+              Showing {pagedOffset + 1}–{Math.min(pagedOffset + pagedItems.length, pagedTotal)} of{' '}
+              {pagedTotal}
+            </span>
+            <div className="flex gap-2">
+              <button
+                type="button"
+                disabled={pagedOffset === 0 || pagedLoading}
+                onClick={() => setPagedOffset((o) => Math.max(0, o - PAGE_SIZE))}
+                className="rounded border border-[var(--ls-border)] px-2.5 py-1 disabled:opacity-50"
+              >
+                Previous
+              </button>
+              <button
+                type="button"
+                disabled={pagedOffset + PAGE_SIZE >= pagedTotal || pagedLoading}
+                onClick={() => setPagedOffset((o) => o + PAGE_SIZE)}
+                className="rounded border border-[var(--ls-border)] px-2.5 py-1 disabled:opacity-50"
+              >
+                Next
+              </button>
+            </div>
+          </div>
+        ) : null}
       </section>
 
       <section className="rounded-lg border border-[var(--ls-border)] bg-white p-5 space-y-4">

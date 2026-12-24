@@ -8,6 +8,7 @@ import type {
   SuppressionResponse,
 } from './types'
 
+import { extractApiErrorDetail } from '../../utils/apiError'
 import { API_V1_BASE, featureAuthFetch as authFetch } from '../sharedAuthFetch'
 
 const API_BASE = API_V1_BASE
@@ -16,7 +17,7 @@ export async function fetchOutboxList(): Promise<OutboxListResponse> {
   const res = await authFetch(`${API_BASE}/notifications/outbox`)
   if (!res.ok) {
     const errorData = await res.json().catch(() => ({}))
-    throw new Error(errorData.detail || `Failed to fetch outbox list (${res.status})`)
+    throw new Error(extractApiErrorDetail(errorData, `Failed to fetch outbox list (${res.status})`))
   }
   return res.json()
 }
@@ -27,7 +28,7 @@ export async function triggerOutboxDispatch(): Promise<OutboxDispatchResponse> {
   })
   if (!res.ok) {
     const errorData = await res.json().catch(() => ({}))
-    throw new Error(errorData.detail || `Dispatch cycle failed (${res.status})`)
+    throw new Error(extractApiErrorDetail(errorData, `Dispatch cycle failed (${res.status})`))
   }
   return res.json()
 }
@@ -42,7 +43,7 @@ export async function enqueueNotification(
   })
   if (!res.ok) {
     const errorData = await res.json().catch(() => ({}))
-    throw new Error(errorData.detail || `Enqueue failed (${res.status})`)
+    throw new Error(extractApiErrorDetail(errorData, `Enqueue failed (${res.status})`))
   }
   return res.json()
 }
@@ -57,7 +58,7 @@ export async function addSuppression(
   })
   if (!res.ok) {
     const errorData = await res.json().catch(() => ({}))
-    throw new Error(errorData.detail || `Suppression registration failed (${res.status})`)
+    throw new Error(extractApiErrorDetail(errorData, `Suppression registration failed (${res.status})`))
   }
   return res.json()
 }
@@ -66,7 +67,7 @@ export async function fetchSuppressions(): Promise<SuppressionListResponse> {
   const res = await authFetch(`${API_BASE}/notifications/suppressions`)
   if (!res.ok) {
     const errorData = await res.json().catch(() => ({}))
-    throw new Error(errorData.detail || `Failed to load suppressions (${res.status})`)
+    throw new Error(extractApiErrorDetail(errorData, `Failed to load suppressions (${res.status})`))
   }
   return res.json()
 }

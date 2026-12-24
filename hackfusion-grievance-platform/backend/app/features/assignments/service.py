@@ -150,9 +150,6 @@ def _resolve_staff_role(
             ),
         )
 
-    if any(r[0] == "admin" for r in valid):
-        return "admin"
-
     has_scope_meta = any(r[1] is not None for r in valid)
     if department_id is not None and has_scope_meta:
         scoped = [
@@ -167,6 +164,9 @@ def _resolve_staff_role(
                 detail="No active staff assignment covers this department/jurisdiction.",
             )
         return max((r[0] for r in scoped), key=lambda role: _ROLE_PRIORITY.get(role, 0))
+
+    if any(r[0] == "admin" and r[1] is None for r in valid):
+        return "admin"
 
     return max((r[0] for r in valid), key=lambda role: _ROLE_PRIORITY.get(role, 0))
 

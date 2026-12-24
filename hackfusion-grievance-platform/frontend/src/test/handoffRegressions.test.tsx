@@ -159,6 +159,61 @@ describe('LokSuno Handoff Regressions (U/O/A)', () => {
       updated_at: '2026-12-03T09:00:00Z',
     }
 
+    vi.spyOn(loksunoApi, 'fetchCitizenResolutionEvidence').mockResolvedValue({
+      grievance_id: 'grv-1',
+      tracking_ref: 'LS-2026-RES1',
+      canonical_status: 'RESOLVED',
+      capabilities: {
+        max_resolution_files_per_attempt: 5,
+        max_dispute_files_per_dispute: 5,
+        max_image_file_size_mb: 10,
+        max_image_dimension_px: 4096,
+        allowed_resolution_mime_types: ['image/jpeg', 'image/png'],
+        allowed_dispute_mime_types: ['image/jpeg', 'image/png'],
+        video: {
+          enabled: false,
+          max_file_size_mb: 25,
+          max_duration_seconds: 60,
+          allowed_mime_types: [],
+        },
+      },
+      attempts: [
+        {
+          id: 'att-1',
+          grievance_id: 'grv-1',
+          attempt_number: 1,
+          submitted_by_user_id: 'off-1',
+          resolution_note: 'Replaced damaged joint sleeve at Main Chowk.',
+          review_outcome: 'APPROVED',
+          is_citizen_visible: true,
+          created_at: '2026-12-03T09:00:00Z',
+          finalized_at: '2026-12-03T09:00:00Z',
+          evidence: [
+            {
+              id: 'ev-res-1',
+              grievance_id: 'grv-1',
+              evidence_purpose: 'RESOLUTION_EVIDENCE',
+              resolution_attempt_id: 'att-1',
+              uploaded_by: 'off-1',
+              actor_role: 'officer',
+              upload_state: 'FINALIZED',
+              original_filename: 'after_repair.jpg',
+              verified_mime_type: 'image/jpeg',
+              media_kind: 'image',
+              file_size_bytes: 12000,
+              sha256: 'c'.repeat(64),
+              exif_stripped: true,
+              metadata_sanitized: true,
+              visibility: 'CASE_PARTICIPANTS',
+              created_at: '2026-12-03T09:00:00Z',
+            },
+          ],
+        },
+      ],
+      staged_dispute_evidence: [],
+      finalized_dispute_evidence: [],
+    })
+
     const verifySpy = vi
       .spyOn(aiCase, 'verifyResolutionWithAi')
       .mockRejectedValueOnce(new Error('AI verification endpoint temporarily overloaded'))
@@ -187,6 +242,9 @@ describe('LokSuno Handoff Regressions (U/O/A)', () => {
       </LocaleProvider>,
     )
 
+    await waitFor(() => {
+      expect(screen.getByText(/Replaced damaged joint sleeve at Main Chowk/i)).toBeInTheDocument()
+    })
     fireEvent.click(screen.getByRole('button', { name: /Compare Resolution Checklist/i }))
     expect(await screen.findByText(/AI verification endpoint temporarily overloaded/i)).toBeInTheDocument()
 
@@ -201,6 +259,7 @@ describe('LokSuno Handoff Regressions (U/O/A)', () => {
       'Replaced damaged joint sleeve at Main Chowk.',
     )
     expect(secondCallArg.resolution_evidence_attached).toBe(true)
+    expect(secondCallArg.completion_evidence_ids).toEqual(['ev-res-1'])
     expect(await screen.findByText(/Non-binding deterministic check/i)).toBeInTheDocument()
     expect(screen.queryByText(/65%/i)).not.toBeInTheDocument()
   })
@@ -284,7 +343,7 @@ describe('LokSuno Handoff Regressions (U/O/A)', () => {
     fireEvent.click(screen.getByRole('button', { name: /User menu/i }))
     fireEvent.click(screen.getByRole('menuitem', { name: /Sign Out/i }))
     expect(
-      await screen.findByText(/We could not complete email authentication right now/i),
+      await screen.findByText(/We could not complete authentication right now/i),
     ).toBeInTheDocument()
     expect(screen.getByText(/Account B User/i)).toBeInTheDocument()
   })

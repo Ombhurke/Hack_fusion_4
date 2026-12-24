@@ -5,6 +5,7 @@ from __future__ import annotations
 import uuid
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, time
+from zoneinfo import ZoneInfo
 
 from fastapi import HTTPException, status
 
@@ -194,13 +195,16 @@ def _build_filter_clauses(
 
     if date_from is not None:
         clauses.append("g.created_at >= %s")
-        params.append(datetime.combine(date_from, time.min, tzinfo=UTC))
+        params.append(datetime.combine(date_from, time.min, tzinfo=_IST_TZ).astimezone(UTC))
 
     if date_to is not None:
         clauses.append("g.created_at <= %s")
-        params.append(datetime.combine(date_to, time.max, tzinfo=UTC))
+        params.append(datetime.combine(date_to, time.max, tzinfo=_IST_TZ).astimezone(UTC))
 
     return " AND ".join(clauses), params
+
+
+_IST_TZ = ZoneInfo("Asia/Kolkata")
 
 
 def _unique_authorized_departments(

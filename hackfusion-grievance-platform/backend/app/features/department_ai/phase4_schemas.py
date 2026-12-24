@@ -68,6 +68,9 @@ class DepartmentWorkExecutionRecord(BaseModel):
     started_at: datetime | None = None
     completed_at: datetime | None = None
     tool_receipts: list[dict[str, Any]] = Field(default_factory=list)
+    officer_ai_status: str | None = None
+    human_action_needed: bool | None = None
+    actor_hint: str | None = None
 
 
 class AiTaskAssignmentRecord(BaseModel):
@@ -215,6 +218,37 @@ class ApprovalDecisionResponse(BaseModel):
     execution_performed: bool = False
     resumed_work_item: DepartmentWorkExecutionRecord | None = None
     execution_events: list[TriageExecutionEventSummary] = Field(default_factory=list)
+
+
+class WorkItemBucketCounts(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    active_ai: int = 0
+    needs_my_action: int = 0
+    pending_approvals: int = 0
+    blocked_or_failed: int = 0
+    completed_ai: int = 0
+    total: int = 0
+
+
+class PaginatedWorkItemsResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    items: list[DepartmentWorkExecutionRecord] = Field(default_factory=list)
+    total: int = 0
+    limit: int = 25
+    offset: int = 0
+    counts: WorkItemBucketCounts = Field(default_factory=WorkItemBucketCounts)
+
+
+class PaginatedApprovalsResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    items: list[AiActionApprovalRecord] = Field(default_factory=list)
+    total: int = 0
+    pending_count: int = 0
+    limit: int = 25
+    offset: int = 0
 
 
 class StaffSupervisorOverviewResponse(BaseModel):

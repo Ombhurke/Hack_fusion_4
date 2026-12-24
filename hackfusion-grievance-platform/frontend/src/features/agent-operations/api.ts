@@ -1,3 +1,4 @@
+import { extractApiErrorDetail } from '../../utils/apiError'
 import { getCurrentAccessToken } from '../../services/authService'
 import type {
   AgentAnalyticsResponse,
@@ -31,8 +32,8 @@ async function requestAgentOps<T>(
     signal: options.signal,
   })
   if (!resp.ok) {
-    const body = (await resp.json().catch(() => null)) as { detail?: string } | null
-    throw new Error(body?.detail || `Request failed (${resp.status})`)
+    const body = await resp.json().catch(() => null)
+    throw new Error(extractApiErrorDetail(body, `Request failed (${resp.status})`))
   }
   return (await resp.json()) as T
 }
@@ -166,8 +167,8 @@ export async function revokePublishedTrace(shareToken: string): Promise<void> {
     },
   )
   if (!resp.ok) {
-    const body = (await resp.json().catch(() => null)) as { detail?: string } | null
-    throw new Error(body?.detail || `Failed to revoke share (${resp.status})`)
+    const body = await resp.json().catch(() => null)
+    throw new Error(extractApiErrorDetail(body, `Failed to revoke share (${resp.status})`))
   }
 }
 

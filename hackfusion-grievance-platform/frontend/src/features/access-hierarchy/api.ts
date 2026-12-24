@@ -6,6 +6,7 @@ import type {
   StaffProvisioningResponse,
 } from './types'
 
+import { extractApiErrorDetail } from '../../utils/apiError'
 import { API_V1_BASE, featureAuthFetch as authFetch } from '../sharedAuthFetch'
 
 const API_BASE = API_V1_BASE
@@ -14,7 +15,7 @@ export async function fetchPermissionMatrix(): Promise<RolePermissionMatrixRespo
   const res = await authFetch(`${API_BASE}/access/matrix`)
   if (!res.ok) {
     const errorData = await res.json().catch(() => ({}))
-    throw new Error(errorData.detail || `Failed to fetch permissions matrix (${res.status})`)
+    throw new Error(extractApiErrorDetail(errorData, `Failed to fetch permissions matrix (${res.status})`))
   }
   return res.json()
 }
@@ -29,7 +30,7 @@ export async function checkAccessPermission(
   })
   if (!res.ok) {
     const errorData = await res.json().catch(() => ({}))
-    throw new Error(errorData.detail || `Access check failed (${res.status})`)
+    throw new Error(extractApiErrorDetail(errorData, `Access check failed (${res.status})`))
   }
   return res.json()
 }
@@ -44,7 +45,7 @@ export async function provisionStaffRole(
   })
   if (!res.ok) {
     const errorData = await res.json().catch(() => ({}))
-    throw new Error(errorData.detail || `Staff provisioning failed (${res.status})`)
+    throw new Error(extractApiErrorDetail(errorData, `Staff provisioning failed (${res.status})`))
   }
   return res.json()
 }

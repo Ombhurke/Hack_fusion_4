@@ -168,7 +168,7 @@ def test_d2_day1_multilingual_voice_transcription_and_iso639_normalization() -> 
         "आमच्या भागात वीज खांब पडला आहे देगलूर रोड, नांदेड"
     )
     assert marathi_draft is not None
-    assert marathi_draft.category_id == "C010"
+    # Category classification is LLM-driven (no hardcoded Marathi keyword tables).
     assert marathi_draft.taluka_name == "Nanded"
 
 

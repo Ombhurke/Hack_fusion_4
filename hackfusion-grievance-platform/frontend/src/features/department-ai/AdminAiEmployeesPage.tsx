@@ -120,6 +120,7 @@ export function AdminAiEmployeesPage({
 
   // Department Members sub-view state
   const [deptMembers, setDeptMembers] = useState<AdminUserListItem[]>([])
+  const [deptMembersTotal, setDeptMembersTotal] = useState<number | null>(null)
   const [membersLoading, setMembersLoading] = useState(false)
   const [membersError, setMembersError] = useState<string | null>(null)
 
@@ -139,9 +140,29 @@ export function AdminAiEmployeesPage({
   const [validationIssues, setValidationIssues] = useState<ValidationIssue[]>([])
   const [mailboxRefreshKey, setMailboxRefreshKey] = useState(0)
 
-  // Dirty-state navigation guard + monotonic department switch token
+  // Dirty-state navigation guard + monotonic department/validation/mutation fencing
   const [pendingNavAction, setPendingNavAction] = useState<(() => void) | null>(null)
+  const [validatedFingerprint, setValidatedFingerprint] = useState<string | null>(null)
   const deptSwitchSeqRef = useRef(0)
+  const validateSeqRef = useRef(0)
+  const mutationBusyRef = useRef(false)
+  const currentDraftFingerprintRef = useRef<string | null>(null)
+
+  const currentDraftFingerprint = useMemo(
+    () => (draft ? JSON.stringify(draft) : null),
+    [draft],
+  )
+  useEffect(() => {
+    currentDraftFingerprintRef.current = currentDraftFingerprint
+  }, [currentDraftFingerprint])
+
+  const mutationBusy =
+    isSaving || isPublishing || isTogglingLifecycle || rollingBackId !== null
+  const isCurrentDraftValidated = Boolean(
+    preview?.valid &&
+      currentDraftFingerprint !== null &&
+      validatedFingerprint === currentDraftFingerprint,
+  )
 
   const isDirty = useMemo(() => {
     if (!draft || !baselineDraft) return false
@@ -149,8 +170,14 @@ export function AdminAiEmployeesPage({
   }, [baselineDraft, draft])
 
   const updateDraft = (next: DepartmentEmployeeDraftInput) => {
+    // AQA-01: Any edit immediately invalidates prior validation/preview/errors/status.
+    validateSeqRef.current += 1
     setDraftState(next)
     setPreview(null)
+    setValidatedFingerprint(null)
+    setStatusBanner(null)
+    setErrorMessage(null)
+    setValidationIssues([])
   }
 
   useEffect(() => {
@@ -353,6 +380,7 @@ export function AdminAiEmployeesPage({
         .then((res) => {
           if (!active) return
           setDeptMembers(res.items)
+          setDeptMembersTotal(typeof res.total === 'number' ? res.total : res.items.length)
         })
         .catch((err) => {
           if (!active) return
@@ -379,9 +407,12 @@ export function AdminAiEmployeesPage({
   }
 
   const executeSelectDepartment = async (dept: DepartmentReferenceOption) => {
+    if (mutationBusyRef.current) return
     const reqToken = ++deptSwitchSeqRef.current
+    validateSeqRef.current += 1
     setSelectedDeptId(dept.id)
     setPreview(null)
+    setValidatedFingerprint(null)
     setErrorMessage(null)
     setValidationIssues([])
     setStatusBanner(null)
@@ -409,7 +440,7 @@ export function AdminAiEmployeesPage({
   }
 
   const handleSelectDepartment = (dept: DepartmentReferenceOption) => {
-    if (dept.id === selectedDeptId) return
+    if (dept.id === selectedDeptId || mutationBusyRef.current || mutationBusy) return
     guardDirtyNavigation(() => {
       void executeSelectDepartment(dept)
     })
@@ -502,23 +533,38 @@ export function AdminAiEmployeesPage({
   }
 
   const handleValidatePreview = async () => {
-    if (!draft) return
+    if (!draft || mutationBusyRef.current) return
     const targetDeptId = draft.department_id
+    const draftFp = JSON.stringify(draft)
     const seq = deptSwitchSeqRef.current
+    const valSeq = ++validateSeqRef.current
     setIsValidating(true)
+    setPreview(null)
+    setValidatedFingerprint(null)
+    setStatusBanner(null)
     setErrorMessage(null)
     setValidationIssues([])
+    const isStale = () =>
+      deptSwitchSeqRef.current !== seq ||
+      validateSeqRef.current !== valSeq ||
+      selectedDeptId !== targetDeptId ||
+      currentDraftFingerprintRef.current !== draftFp
     try {
       const res = await validateDepartmentAiDraft(draft)
-      if (deptSwitchSeqRef.current !== seq || selectedDeptId !== targetDeptId) return
+      if (isStale()) return
       setPreview(res)
       if (!res.valid) {
+        setValidatedFingerprint(null)
         setValidationIssues(res.errors)
         setErrorMessage('Draft configuration has validation errors.')
       } else {
+        setValidatedFingerprint(draftFp)
         setStatusBanner('Draft validated cleanly. Ready to save or publish.')
       }
     } catch (err) {
+      if (isStale()) return
+      setPreview(null)
+      setValidatedFingerprint(null)
       if (err instanceof DepartmentAiValidationError) {
         setErrorMessage(err.message)
         setValidationIssues(err.issues)
@@ -526,13 +572,18 @@ export function AdminAiEmployeesPage({
         setErrorMessage(err instanceof Error ? err.message : 'Validation failed.')
       }
     } finally {
-      setIsValidating(false)
+      if (validateSeqRef.current === valSeq && deptSwitchSeqRef.current === seq) {
+        setIsValidating(false)
+      }
     }
   }
 
   const handleSaveDraft = async () => {
-    if (!draft) return
+    if (!draft || mutationBusyRef.current) return
     const targetDeptId = draft.department_id
+    const expectedFp = JSON.stringify(draft)
+    const seq = deptSwitchSeqRef.current
+    mutationBusyRef.current = true
     setIsSaving(true)
     setErrorMessage(null)
     setValidationIssues([])
@@ -546,15 +597,42 @@ export function AdminAiEmployeesPage({
         const filtered = prev.filter((e) => e.department_id !== saved.department_id)
         return [saved, ...filtered]
       })
+      if (deptSwitchSeqRef.current !== seq || selectedDeptId !== targetDeptId) return
       const savedDraft = recordToDraft(saved)
-      setDraftState(savedDraft)
-      setBaselineDraft(savedDraft)
-      setStatusBanner(
-        `Saved draft v${saved.draft_version} for ${saved.department_name}. Published revision was not altered.`,
-      )
-      const valRes = await validateDepartmentAiDraft(savedDraft)
-      setPreview(valRes)
+      const savedFp = JSON.stringify(savedDraft)
+      // Preserve newer edits made while saving; only overwrite editor when unchanged.
+      if (currentDraftFingerprintRef.current === expectedFp) {
+        setDraftState(savedDraft)
+        setBaselineDraft(savedDraft)
+        setStatusBanner(
+          `Saved draft v${saved.draft_version} for ${saved.department_name}. Published revision was not altered.`,
+        )
+        const valSeq = ++validateSeqRef.current
+        try {
+          const valRes = await validateDepartmentAiDraft(savedDraft)
+          if (
+            deptSwitchSeqRef.current !== seq ||
+            validateSeqRef.current !== valSeq ||
+            currentDraftFingerprintRef.current !== savedFp
+          ) {
+            return
+          }
+          setPreview(valRes)
+          setValidatedFingerprint(valRes.valid ? savedFp : null)
+        } catch {
+          if (deptSwitchSeqRef.current === seq && validateSeqRef.current === valSeq) {
+            setPreview(null)
+            setValidatedFingerprint(null)
+          }
+        }
+      } else {
+        setBaselineDraft(savedDraft)
+        setStatusBanner(
+          `Saved earlier draft v${saved.draft_version}; your newer unsaved edits were preserved.`,
+        )
+      }
     } catch (err) {
+      if (deptSwitchSeqRef.current !== seq) return
       if (err instanceof DepartmentAiValidationError) {
         setErrorMessage(err.message)
         setValidationIssues(err.issues)
@@ -562,47 +640,108 @@ export function AdminAiEmployeesPage({
         setErrorMessage(err instanceof Error ? err.message : 'Failed to save draft.')
       }
     } finally {
+      mutationBusyRef.current = false
       setIsSaving(false)
     }
   }
 
   const handlePublish = async () => {
-    if (!draft) return
+    if (!draft || mutationBusyRef.current) return
+    if (!isCurrentDraftValidated) {
+      setErrorMessage('Validate the current draft cleanly before publishing a revision.')
+      return
+    }
+    const targetDeptId = draft.department_id
+    const expectedFp = JSON.stringify(draft)
+    const seq = deptSwitchSeqRef.current
+    mutationBusyRef.current = true
     setIsPublishing(true)
     setErrorMessage(null)
     setValidationIssues([])
     setStatusBanner(null)
+    let savedVersion: number | null = null
+    let savedDeptName = selectedDept?.department_name ?? targetDeptId
+    let committedRevisionNumber: number | null = null
     try {
-      const saved = await saveDepartmentAiDraft(draft.department_id, {
+      const saved = await saveDepartmentAiDraft(targetDeptId, {
         ...draft,
         expected_draft_version: selectedPersistedEmployee?.draft_version ?? null,
       })
+      savedVersion = saved.draft_version
+      savedDeptName = saved.department_name
+      setEmployees((prev) => {
+        const filtered = prev.filter((e) => e.department_id !== saved.department_id)
+        return [saved, ...filtered]
+      })
+      if (deptSwitchSeqRef.current === seq && selectedDeptId === targetDeptId) {
+        const savedDraft = recordToDraft(saved)
+        setBaselineDraft(savedDraft)
+        if (currentDraftFingerprintRef.current === expectedFp) {
+          setDraftState(savedDraft)
+        }
+      }
+
       const pub = await publishDepartmentAiEmployee(
-        draft.department_id,
+        targetDeptId,
         publishNote,
         saved.draft_version,
       )
+      committedRevisionNumber = pub.published_revision.revision_number
       setEmployees((prev) => {
         const filtered = prev.filter((e) => e.department_id !== pub.employee.department_id)
         return [pub.employee, ...filtered]
       })
+      if (deptSwitchSeqRef.current !== seq || selectedDeptId !== targetDeptId) return
       const publishedDraft = recordToDraft(pub.employee)
-      setDraftState(publishedDraft)
+      const pubFp = JSON.stringify(publishedDraft)
+      const editorUnchanged =
+        currentDraftFingerprintRef.current === expectedFp ||
+        currentDraftFingerprintRef.current === pubFp
       setBaselineDraft(publishedDraft)
-      setPublishNote('')
-      const revList = await fetchDepartmentAiRevisions(pub.employee.department_id)
-      setRevisions(revList)
-      setStatusBanner(
-        `Published immutable revision v${pub.published_revision.revision_number} for ${saved.department_name}.`,
-      )
-    } catch (err) {
-      if (err instanceof DepartmentAiValidationError) {
-        setErrorMessage(err.message)
-        setValidationIssues(err.issues)
+      if (editorUnchanged) {
+        setDraftState(publishedDraft)
+        setValidatedFingerprint(pubFp)
       } else {
-        setErrorMessage(err instanceof Error ? err.message : 'Failed to publish revision.')
+        setValidatedFingerprint(null)
+      }
+      setPublishNote('')
+      try {
+        const revList = await fetchDepartmentAiRevisions(pub.employee.department_id)
+        if (deptSwitchSeqRef.current === seq) {
+          setRevisions(revList)
+        }
+        setStatusBanner(
+          `Published immutable revision v${pub.published_revision.revision_number} for ${savedDeptName}.`,
+        )
+      } catch {
+        setStatusBanner(
+          `Published immutable revision v${pub.published_revision.revision_number} for ${savedDeptName}, but revision history refresh failed. Reload to view latest history.`,
+        )
+      }
+    } catch (err) {
+      if (deptSwitchSeqRef.current !== seq) return
+      const detail =
+        err instanceof DepartmentAiValidationError
+          ? err.message
+          : err instanceof Error
+            ? err.message
+            : 'Failed to publish revision.'
+      if (err instanceof DepartmentAiValidationError) {
+        setValidationIssues(err.issues)
+      }
+      if (committedRevisionNumber !== null) {
+        setErrorMessage(
+          `Revision v${committedRevisionNumber} was published, but follow-up refresh failed: ${detail}`,
+        )
+      } else if (savedVersion !== null) {
+        setErrorMessage(
+          `Draft v${savedVersion} was saved for ${savedDeptName}, but publishing failed: ${detail}`,
+        )
+      } else {
+        setErrorMessage(detail)
       }
     } finally {
+      mutationBusyRef.current = false
       setIsPublishing(false)
     }
   }
@@ -624,13 +763,16 @@ export function AdminAiEmployeesPage({
   }
 
   const handleToggleLifecycle = async () => {
-    if (!selectedDept || !selectedPersistedEmployee) return
+    if (!selectedDept || !selectedPersistedEmployee || mutationBusyRef.current) return
+    const targetDeptId = selectedDept.id
+    const seq = deptSwitchSeqRef.current
     const nextAction = selectedPersistedEmployee.status === 'paused' ? 'resume' : 'pause'
+    mutationBusyRef.current = true
     setIsTogglingLifecycle(true)
     setErrorMessage(null)
     setStatusBanner(null)
     try {
-      const updated = await setEmployeeLifecycle(selectedDept.id, {
+      const updated = await setEmployeeLifecycle(targetDeptId, {
         action: nextAction,
         reason:
           nextAction === 'pause'
@@ -642,6 +784,7 @@ export function AdminAiEmployeesPage({
         const filtered = prev.filter((e) => e.department_id !== updated.department_id)
         return [updated, ...filtered]
       })
+      if (deptSwitchSeqRef.current !== seq || selectedDeptId !== targetDeptId) return
       const nextDraft = recordToDraft(updated)
       setDraftState(nextDraft)
       setBaselineDraft(nextDraft)
@@ -651,19 +794,25 @@ export function AdminAiEmployeesPage({
           : `Resumed ${updated.employee_name} to active status.`,
       )
     } catch (err) {
-      setErrorMessage(err instanceof Error ? err.message : 'Failed to change employee lifecycle.')
+      if (deptSwitchSeqRef.current === seq) {
+        setErrorMessage(err instanceof Error ? err.message : 'Failed to change employee lifecycle.')
+      }
     } finally {
+      mutationBusyRef.current = false
       setIsTogglingLifecycle(false)
     }
   }
 
   const handleRollbackRevision = async (revisionId: string) => {
-    if (!selectedDept || !selectedPersistedEmployee) return
+    if (!selectedDept || !selectedPersistedEmployee || mutationBusyRef.current) return
+    const targetDeptId = selectedDept.id
+    const seq = deptSwitchSeqRef.current
+    mutationBusyRef.current = true
     setRollingBackId(revisionId)
     setErrorMessage(null)
     setStatusBanner(null)
     try {
-      const updated = await rollbackEmployeeRevision(selectedDept.id, {
+      const updated = await rollbackEmployeeRevision(targetDeptId, {
         target_revision_id: revisionId,
         note: 'Rolled back via Platform Admin Console',
         expected_draft_version: selectedPersistedEmployee.draft_version,
@@ -672,17 +821,31 @@ export function AdminAiEmployeesPage({
         const filtered = prev.filter((e) => e.department_id !== updated.department_id)
         return [updated, ...filtered]
       })
+      if (deptSwitchSeqRef.current !== seq || selectedDeptId !== targetDeptId) return
       const rolledDraft = recordToDraft(updated)
       setDraftState(rolledDraft)
       setBaselineDraft(rolledDraft)
-      const revList = await fetchDepartmentAiRevisions(selectedDept.id)
-      setRevisions(revList)
-      setStatusBanner(
-        `Rolled back active published configuration of ${updated.department_name} to selected immutable revision (draft v${updated.draft_version}).`,
-      )
+      setPreview(null)
+      setValidatedFingerprint(null)
+      try {
+        const revList = await fetchDepartmentAiRevisions(targetDeptId)
+        if (deptSwitchSeqRef.current === seq) {
+          setRevisions(revList)
+        }
+        setStatusBanner(
+          `Rolled back active published configuration of ${updated.department_name} to selected immutable revision (draft v${updated.draft_version}).`,
+        )
+      } catch {
+        setStatusBanner(
+          `Rolled back active published configuration of ${updated.department_name} (draft v${updated.draft_version}), but revision history refresh failed. Reload to verify latest history.`,
+        )
+      }
     } catch (err) {
-      setErrorMessage(err instanceof Error ? err.message : 'Failed to roll back revision.')
+      if (deptSwitchSeqRef.current === seq) {
+        setErrorMessage(err instanceof Error ? err.message : 'Failed to roll back revision.')
+      }
     } finally {
+      mutationBusyRef.current = false
       setRollingBackId(null)
     }
   }
@@ -820,6 +983,7 @@ export function AdminAiEmployeesPage({
                         <button
                           key={dept.id}
                           type="button"
+                          disabled={mutationBusy}
                           onClick={() => handleSelectDepartment(dept)}
                           className={`w-full rounded-[var(--ls-radius-control)] border px-2.5 py-2 text-left transition-colors ${
                             isSel
@@ -972,7 +1136,13 @@ export function AdminAiEmployeesPage({
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div>
                       <h2 className="text-sm font-semibold text-[var(--ls-ink)]">
-                        Assigned Department Staff ({deptMembers.length})
+                        Assigned Department Staff (
+                        {membersLoading
+                          ? 'loading…'
+                          : deptMembersTotal !== null
+                            ? deptMembersTotal
+                            : deptMembers.length}
+                        )
                       </h2>
                       <p className="text-xs text-[var(--ls-muted)]">
                         Select any member to inspect scopes or manage role provisioning in People.
@@ -981,7 +1151,11 @@ export function AdminAiEmployeesPage({
                     <Button
                       variant="secondary"
                       size="sm"
-                      onClick={() => navigateSpa('/admin/people')}
+                      onClick={() =>
+                        navigateSpa(
+                          `/admin/people?department_id=${encodeURIComponent(selectedDept.id)}`,
+                        )
+                      }
                     >
                       Open People Directory
                     </Button>
@@ -1078,8 +1252,10 @@ export function AdminAiEmployeesPage({
                     selectedProviderMeta={selectedProviderMeta}
                     departmentJurisdictions={departmentJurisdictions}
                     preview={preview}
+                    isCurrentDraftValidated={isCurrentDraftValidated}
                     isValidating={isValidating}
                     isPublishing={isPublishing}
+                    mutationBusy={mutationBusy}
                     publishNote={publishNote}
                     setPublishNote={setPublishNote}
                     revisions={revisions}
