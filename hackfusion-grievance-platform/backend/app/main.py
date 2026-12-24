@@ -26,6 +26,7 @@ from app.features.ai_case.router import router as ai_case_router
 from app.features.ai_support.router import router as ai_support_router
 from app.features.assignments.router import router as assignments_router
 from app.features.audit.router import router as audit_router
+from app.features.browser_extension.router import router as browser_extension_router
 from app.features.bulk_assignment.router import router as bulk_assignment_router
 from app.features.consent.router import router as consent_router
 from app.features.department_ai.router import router as department_ai_router
@@ -62,6 +63,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     application.add_middleware(
         CORSMiddleware,
         allow_origins=app_settings.cors_origins,
+        allow_origin_regex=r"^chrome-extension://[a-z]{32}$",
         allow_credentials=True,
         allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
         allow_headers=[
@@ -115,6 +117,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     application.include_router(admin_router, prefix="/api/v1")
     application.include_router(ai_support_router, prefix="/api/v1")
     application.include_router(department_ai_router, prefix="/api/v1")
+    application.include_router(browser_extension_router, prefix="/api/v1")
 
     return application
 

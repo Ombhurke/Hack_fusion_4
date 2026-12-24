@@ -225,7 +225,8 @@ MIT License, Copyright (c) Afif13  - https://github.com/Afif13 , https://github.
   content: '';
   position: absolute;
   inset: 0;
-  background: rgba(15, 23, 42, 0.36);
+  /* Light frosted veil keeps dark headings & muted subtitles readable everywhere on the pattern */
+  background: rgba(248, 250, 252, 0.82);
   pointer-events: none;
   z-index: 0;
 }

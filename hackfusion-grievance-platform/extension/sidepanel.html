@@ -1,0 +1,190 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>LokSuno — Form Assistant</title>
+    <link rel="stylesheet" href="sidepanel.css" />
+  </head>
+  <body>
+    <header class="header">
+      <div class="brand">
+        <span class="brand-mark">LS</span>
+        <div>
+          <div class="brand-name">LokSuno</div>
+          <div class="brand-sub">Smart Form Assistant</div>
+        </div>
+      </div>
+      <div class="status-pill" id="privacy-pill" title="Encrypted locally with AES-GCM">
+        <svg class="icon-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect>
+          <path d="M7 11V7a5 5 0 0 1 10 0v4"></path>
+        </svg>
+        <span>Local AES-GCM</span>
+      </div>
+    </header>
+
+    <div class="guardrail-banner">
+      <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path>
+      </svg>
+      <span>Human-controlled · Never submits forms, bypasses CAPTCHAs, or reads OTPs</span>
+    </div>
+
+    <div class="tabs-wrap">
+      <nav class="tabs" role="tablist">
+        <button type="button" class="tab active" data-tab="fill" role="tab">
+          <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M3 7V5a2 2 0 0 1 2-2h2"></path>
+            <path d="M17 3h2a2 2 0 0 1 2 2v2"></path>
+            <path d="M21 17v2a2 2 0 0 1-2 2h-2"></path>
+            <path d="M7 21H5a2 2 0 0 1-2-2v-2"></path>
+            <line x1="7" y1="12" x2="17" y2="12"></line>
+          </svg>
+          <span>Scan Site</span>
+        </button>
+        <button type="button" class="tab" data-tab="vault" role="tab">
+          <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect>
+            <path d="M7 11V7a5 5 0 0 1 10 0v4"></path>
+          </svg>
+          <span>Vault (<span id="vault-count">0</span>)</span>
+        </button>
+      </nav>
+    </div>
+
+    <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+
+    <!-- SCAN SITE TAB (FIRST) -->
+    <section id="tab-fill" class="panel active">
+      <div class="hero-card">
+        <div class="hero-badge">Active Tab Only · Zero Cloud Storage</div>
+        <h2>Scan This Page</h2>
+        <p class="hero-desc">
+          Detects mandatory and optional fields, matches your local vault in EN / HI / MR, and places inline hints beside every field.
+        </p>
+        <div class="row-gap mt-10">
+          <button id="btn-scan" type="button" class="btn btn-primary flex-1">
+            <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <circle cx="11" cy="11" r="8"></circle>
+              <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
+            </svg>
+            <span>Scan This Page</span>
+          </button>
+          <button id="btn-clear-hints" type="button" class="btn btn-secondary" disabled>Clear</button>
+        </div>
+        <div id="scan-progress" class="scan-progress hidden" role="status" aria-live="polite">
+          <div class="scan-progress-top">
+            <span class="scan-dot"></span>
+            <span id="scan-progress-text">Scanning active webpage…</span>
+          </div>
+          <div class="scan-bar"><div class="scan-bar-fill"></div></div>
+        </div>
+      </div>
+
+      <div id="scan-summary" class="hidden">
+        <div class="card summary-card">
+          <div class="row-between">
+            <h3>Page Scan Results</h3>
+            <span class="pill-subtle">Mandatory first</span>
+          </div>
+          <div class="stats-grid">
+            <div class="stat"><strong id="stat-total">0</strong><span>Total</span></div>
+            <div class="stat stat-mandatory"><strong id="stat-mandatory">0</strong><span>Mandatory</span></div>
+            <div class="stat"><strong id="stat-optional">0</strong><span>Optional</span></div>
+            <div class="stat stat-uncertain"><strong id="stat-uncertain">0</strong><span>Uncertain</span></div>
+            <div class="stat stat-ok"><strong id="stat-matched">0</strong><span>Matched</span></div>
+            <div class="stat stat-missing"><strong id="stat-missing">0</strong><span>Missing</span></div>
+            <div class="stat stat-confirm"><strong id="stat-confirm">0</strong><span>Confirm</span></div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="row-between">
+            <h3>Matched Fields (<span id="matched-count">0</span>)</h3>
+            <label class="inline-check">
+              <input id="select-all-matched" type="checkbox" checked />
+              Select all
+            </label>
+          </div>
+          <p class="muted">Press <strong>Tab</strong> inside any empty field on the page to accept its suggestion.</p>
+          <div id="matched-list" class="field-list"></div>
+
+          <div id="sensitive-gate" class="sensitive-gate hidden">
+            <label class="inline-check">
+              <input id="confirm-sensitive" type="checkbox" />
+              <span>I explicitly approve filling <strong>sensitive ID/financial fields</strong> (Aadhaar, PAN, Bank, etc.).</span>
+            </label>
+          </div>
+
+          <div class="row-gap mt-10">
+            <button id="btn-fill" type="button" class="btn btn-primary flex-1">Fill Approved Fields</button>
+            <button id="btn-undo" type="button" class="btn btn-secondary" disabled>Undo</button>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="row-between">
+            <h3>Missing Fields (<span id="missing-count">0</span>)</h3>
+            <select id="voice-lang" class="voice-lang-select" title="Voice input language">
+              <option value="en-IN">Voice: EN</option>
+              <option value="hi-IN">Voice: हिंदी</option>
+              <option value="mr-IN">Voice: मराठी</option>
+            </select>
+          </div>
+          <div id="gap-summary" class="gap-summary hidden"></div>
+          <p class="muted">
+            Type or speak missing values below (local Web Speech API), or upload the suggested document in Vault.
+          </p>
+          <div id="missing-list" class="field-list"></div>
+          <button id="btn-upload-missing" type="button" class="btn btn-secondary btn-xs mt-10">
+            + Upload Document for Missing Fields
+          </button>
+        </div>
+      </div>
+    </section>
+
+    <!-- VAULT TAB (SECOND) -->
+    <section id="tab-vault" class="panel">
+      <div class="card">
+        <h3>Upload Document</h3>
+        <p class="muted">
+          PDF, JPG, PNG, WebP, or TXT (max 10 MB). Extracted in memory only — <strong>0 bytes</strong> saved on server.
+        </p>
+        <label class="upload-box" for="doc-input">
+          <input id="doc-input" type="file" accept=".pdf,.jpg,.jpeg,.png,.webp,.txt" />
+          <svg class="icon-md" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+            <polyline points="17 8 12 3 7 8"></polyline>
+            <line x1="12" y1="3" x2="12" y2="15"></line>
+          </svg>
+          <span id="upload-label">Choose a document to extract</span>
+        </label>
+        <button id="btn-extract" type="button" class="btn btn-primary" disabled>
+          Extract &amp; Save Locally
+        </button>
+      </div>
+
+      <div class="card">
+        <div class="row-between">
+          <h3>Local Encrypted Vault</h3>
+          <button id="btn-wipe" type="button" class="btn btn-danger-outline btn-xs">Wipe Data</button>
+        </div>
+        <div id="vault-list" class="vault-list">
+          <p class="muted empty">Your local vault is empty. Upload a document or add a field below.</p>
+        </div>
+      </div>
+
+      <div class="card">
+        <h3>Add / Update Field Manually</h3>
+        <div class="manual-grid">
+          <input id="manual-key" type="text" placeholder="Key (e.g. full_name, college_name)" />
+          <input id="manual-value" type="text" placeholder="Value" />
+          <button id="btn-manual-save" type="button" class="btn btn-secondary">Save to Vault</button>
+        </div>
+      </div>
+    </section>
+
+    <script type="module" src="sidepanel.js"></script>
+  </body>
+</html>
