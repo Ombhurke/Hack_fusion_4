@@ -37,6 +37,7 @@ export interface StaffProvisioningRequest {
   department_id?: string | null
   jurisdiction_id?: string | null
   action?: ProvisionAction
+  expires_at?: string | null
   reason: string
 }
 

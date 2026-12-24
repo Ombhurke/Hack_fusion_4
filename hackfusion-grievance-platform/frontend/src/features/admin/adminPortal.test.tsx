@@ -122,22 +122,29 @@ describe('Admin Portal (/admin/login and /admin)', () => {
     await waitFor(() => {
       expect(screen.getByText('Citizen One')).toBeInTheDocument()
     })
-    expect(screen.getByText('4')).toBeInTheDocument()
 
-    fireEvent.click(screen.getByRole('button', { name: '+ Add Officer' }))
-    fireEvent.change(screen.getByLabelText(/Registered User/i), { target: { value: 'u-2' } })
+    fireEvent.click(screen.getByRole('button', { name: '+ Add Staff Member' }))
+    await waitFor(() => {
+      expect(screen.getByLabelText(/Registered user/i)).toBeInTheDocument()
+    })
+    fireEvent.change(screen.getByLabelText(/Registered user/i), { target: { value: 'u-2' } })
+    fireEvent.change(screen.getByLabelText(/^Role/i), { target: { value: 'officer' } })
     fireEvent.change(screen.getByLabelText(/^Department/i), { target: { value: 'DEPT-01' } })
-    fireEvent.change(screen.getByLabelText(/Jurisdiction \(Required\)/i), {
+    fireEvent.change(screen.getByLabelText(/^Jurisdiction/i), {
       target: { value: 'NANDED' },
     })
-    fireEvent.click(screen.getByRole('button', { name: /Confirm Appointment/i }))
+    fireEvent.click(screen.getByRole('button', { name: /Review assignment/i }))
+    fireEvent.click(await screen.findByRole('button', { name: /Confirm assignment/i }))
 
     await waitFor(() => {
-      expect(adminApi.appointExistingOfficer).toHaveBeenCalledWith({
-        user_id: 'u-2',
-        source_department_id: 'DEPT-01',
-        jurisdiction_code: 'NANDED',
-      })
+      expect(adminApi.appointExistingOfficer).toHaveBeenCalledWith(
+        expect.objectContaining({
+          user_id: 'u-2',
+          source_department_id: 'DEPT-01',
+          jurisdiction_code: 'NANDED',
+          role: 'officer',
+        }),
+      )
     })
     expect(screen.getByText('Officer appointed successfully.')).toBeInTheDocument()
   })

@@ -20,7 +20,7 @@ import {
 import {
   appointExistingOfficer,
   fetchAdminOptions,
-  fetchAdminSummary,
+  fetchAdminUnstaffedScopes,
   fetchAdminUserById,
   fetchAdminUsers,
   inviteAndAppointOfficer,
@@ -28,31 +28,42 @@ import {
 import type {
   AdminDepartmentOption,
   AdminJurisdictionOption,
-  AdminSummary,
+  AdminStaffAssignmentItem,
+  AdminStaffRole,
+  AdminUnstaffedScopesResponse,
+  AdminUserDetailResponse,
   AdminUserListItem,
   AdminUserStatus,
-  AdminUserType,
 } from '../../types/admin'
 import { provisionStaffRole } from '../access-hierarchy/api'
 import type { ProvisionAction } from '../access-hierarchy/types'
 import { navigateSpa } from '../ai-support/tourEngine'
+import { formatIstDisplay, parseIstDateTimeLocalToIso } from '../department-ai/istDateTime'
 import { AdminAuthStateView } from './AdminAuthGate'
 import { getAdminNavItems } from './adminNav'
 import { useAdminSessionGate } from './useAdminSessionGate'
 
-type PeopleViewTab = 'all' | 'citizen' | 'officer' | 'admin'
-type OfficerStatusFilter = 'all' | 'active' | 'inactive'
+type PeopleViewTab = 'staff' | 'citizen' | 'admin'
+type StaffRoleFilter = 'all' | 'officer' | 'supervisor' | 'dept_admin'
+type StaffStatusFilter = 'all' | 'active' | 'expired' | 'inactive' | 'pending'
+type DrawerLifecycleAction = 'add_assignment' | 'change_role' | 'end_assignment'
 
 const PAGE_SIZE = 20
+const ROLE_RANK: Record<AdminStaffRole, number> = {
+  officer: 1,
+  supervisor: 2,
+  admin: 3,
+}
+const EMAIL_RE = /^[^@\s]+@[^@\s]+\.[^@\s]+$/
 
-function getRoleBadgeTone(userType: AdminUserType): BadgeTone {
-  switch (userType) {
-    case 'Admin':
-      return 'info'
-    case 'Officer':
-      return 'info'
+function getStaffRoleLabel(role: AdminStaffRole): string {
+  switch (role) {
+    case 'admin':
+      return 'Dept Admin'
+    case 'supervisor':
+      return 'Supervisor'
     default:
-      return 'neutral'
+      return 'Officer'
   }
 }
 
@@ -61,18 +72,42 @@ function getStatusBadgeTone(status: AdminUserStatus): BadgeTone {
     case 'Active':
       return 'success'
     case 'Pending':
+    case 'Expired':
       return 'warning'
     default:
       return 'neutral'
   }
 }
 
+function getAssignmentTone(status: AdminStaffAssignmentItem['effective_status']): BadgeTone {
+  switch (status) {
+    case 'active':
+      return 'success'
+    case 'expired':
+      return 'warning'
+    default:
+      return 'neutral'
+  }
+}
+
+function getHumanAuditAction(action: 'ASSIGN' | 'REVOKE' | 'PROMOTE' | 'DEMOTE'): string {
+  switch (action) {
+    case 'ASSIGN':
+      return 'Added assignment'
+    case 'PROMOTE':
+      return 'Promoted role'
+    case 'DEMOTE':
+      return 'Changed role (lower tier)'
+    case 'REVOKE':
+      return 'Ended assignment'
+  }
+}
+
 function normalizeViewTab(raw?: string | null): PeopleViewTab {
   const key = (raw ?? '').trim().toLowerCase()
   if (key === 'citizen' || key === 'citizens') return 'citizen'
-  if (key === 'officer' || key === 'officers') return 'officer'
-  if (key === 'admin' || key === 'admins') return 'admin'
-  return 'all'
+  if (key === 'admin' || key === 'admins' || key === 'platform_admins') return 'admin'
+  return 'staff'
 }
 
 export interface AdminPeoplePageProps {
@@ -82,27 +117,25 @@ export interface AdminPeoplePageProps {
 }
 
 export const AdminPeoplePage: React.FC<AdminPeoplePageProps> = ({
-  initialView = 'all',
+  initialView = 'staff',
   selectedMemberKey = null,
   activeNavPath = '/admin/people',
 }) => {
   const auth = useAdminSessionGate()
 
-  const [summary, setSummary] = useState<AdminSummary | null>(null)
-  const [summaryError, setSummaryError] = useState<string | null>(null)
-  const directoryReqSeqRef = useRef(0)
-  const directoryAbortRef = useRef<AbortController | null>(null)
-  const pickerReqSeqRef = useRef(0)
-  const modalSubmittingRef = useRef(false)
   const [users, setUsers] = useState<AdminUserListItem[]>([])
   const [totalUsersCount, setTotalUsersCount] = useState(0)
   const [departments, setDepartments] = useState<AdminDepartmentOption[]>([])
   const [jurisdictions, setJurisdictions] = useState<AdminJurisdictionOption[]>([])
+  const [unstaffed, setUnstaffed] = useState<AdminUnstaffedScopesResponse | null>(null)
+  const [showUnstaffedList, setShowUnstaffedList] = useState(false)
 
   const [viewTab, setViewTab] = useState<PeopleViewTab>(() => normalizeViewTab(initialView))
-  const [officerStatus, setOfficerStatus] = useState<OfficerStatusFilter>('all')
+  const [staffRoleFilter, setStaffRoleFilter] = useState<StaffRoleFilter>('all')
+  const [staffStatusFilter, setStaffStatusFilter] = useState<StaffStatusFilter>('all')
   const [departmentId, setDepartmentId] = useState('')
   const [jurisdictionId, setJurisdictionId] = useState('')
+  const [filtersExpanded, setFiltersExpanded] = useState(false)
   const [searchInput, setSearchInput] = useState('')
   const [debouncedSearch, setDebouncedSearch] = useState('')
   const [offset, setOffset] = useState(0)
@@ -124,26 +157,46 @@ export const AdminPeoplePage: React.FC<AdminPeoplePageProps> = ({
     }
     return undefined
   }, [])
+
   const [pageError, setPageError] = useState<string | null>(null)
   const [optionsError, setOptionsError] = useState<string | null>(null)
   const [bannerMessage, setBannerMessage] = useState<string | null>(null)
 
-  // Selected member inspection state (/admin/people/:memberKey)
-  const [inspectedMember, setInspectedMember] = useState<AdminUserListItem | null>(null)
+  const directoryReqSeqRef = useRef(0)
+  const directoryAbortRef = useRef<AbortController | null>(null)
+  const memberReqSeqRef = useRef(0)
+  const memberAbortRef = useRef<AbortController | null>(null)
+  const pickerReqSeqRef = useRef(0)
+  const modalSubmittingRef = useRef(false)
+  const drawerSubmittingRef = useRef(false)
+
+  // Member detail drawer (/admin/people/:memberKey)
+  const [inspectedMember, setInspectedMember] = useState<AdminUserDetailResponse | null>(null)
   const [memberLookupLoading, setMemberLookupLoading] = useState(false)
   const [memberLookupError, setMemberLookupError] = useState<string | null>(null)
 
-  // Staff role provisioning drawer controls (BL-07 verified)
-  const [provAction, setProvAction] = useState<ProvisionAction>('ASSIGN')
-  const [provRole, setProvRole] = useState<'officer' | 'supervisor' | 'admin'>('officer')
-  const [provDeptId, setProvDeptId] = useState('')
-  const [provJurId, setProvJurId] = useState('')
-  const [provReason, setProvReason] = useState('')
-  const [provConfirmOpen, setProvConfirmOpen] = useState(false)
-  const [provBusy, setProvBusy] = useState(false)
-  const [provError, setProvError] = useState<string | null>(null)
+  // Drawer lifecycle form state (resets on member switch / action / role / department change)
+  const [drawerAction, setDrawerAction] = useState<DrawerLifecycleAction>('add_assignment')
+  const [drawerRole, setDrawerRole] = useState<AdminStaffRole | ''>('')
+  const [drawerDeptId, setDrawerDeptId] = useState('')
+  const [drawerJurId, setDrawerJurId] = useState('')
+  const [drawerExpiresAtIst, setDrawerExpiresAtIst] = useState('')
+  const [drawerReason, setDrawerReason] = useState('')
+  const [drawerConfirmOpen, setDrawerConfirmOpen] = useState(false)
+  const [drawerConfirmSnapshot, setDrawerConfirmSnapshot] = useState<{
+    userId: string
+    action: ProvisionAction
+    role: AdminStaffRole
+    departmentId: string
+    jurisdictionId: string | null
+    expiresIso: string | null
+    reason: string
+    summary: string
+  } | null>(null)
+  const [drawerBusy, setDrawerBusy] = useState(false)
+  const [drawerError, setDrawerError] = useState<string | null>(null)
 
-  // Add Officer Modal + independent debounced backend user picker
+  // Add Staff Member modal
   const [isModalOpen, setIsModalOpen] = useState(false)
   const [modalMode, setModalMode] = useState<'existing' | 'invite'>('existing')
   const [pickerSearch, setPickerSearch] = useState('')
@@ -154,8 +207,12 @@ export const AdminPeoplePage: React.FC<AdminPeoplePageProps> = ({
   const [selectedUserId, setSelectedUserId] = useState('')
   const [inviteEmail, setInviteEmail] = useState('')
   const [inviteDisplayName, setInviteDisplayName] = useState('')
+  const [modalRole, setModalRole] = useState<AdminStaffRole | ''>('')
   const [selectedDeptCode, setSelectedDeptCode] = useState('')
   const [selectedJurCode, setSelectedJurCode] = useState('')
+  const [modalExpiresAtIst, setModalExpiresAtIst] = useState('')
+  const [modalReason, setModalReason] = useState('')
+  const [modalReviewOpen, setModalReviewOpen] = useState(false)
   const [modalSubmitting, setModalSubmitting] = useState(false)
   const [modalError, setModalError] = useState<string | null>(null)
 
@@ -164,6 +221,36 @@ export const AdminPeoplePage: React.FC<AdminPeoplePageProps> = ({
     setPrevInitialView(initialView)
     setViewTab(normalizeViewTab(initialView))
   }
+
+  const resetDrawerForm = useCallback(() => {
+    setDrawerAction('add_assignment')
+    setDrawerRole('')
+    setDrawerDeptId('')
+    setDrawerJurId('')
+    setDrawerExpiresAtIst('')
+    setDrawerReason('')
+    setDrawerConfirmOpen(false)
+    setDrawerConfirmSnapshot(null)
+    setDrawerError(null)
+  }, [])
+
+  const resetModalForm = useCallback(() => {
+    setModalMode('existing')
+    setPickerSearch('')
+    setPickerQuery('')
+    setPickerUsers([])
+    setPickerError(null)
+    setSelectedUserId('')
+    setInviteEmail('')
+    setInviteDisplayName('')
+    setModalRole('')
+    setSelectedDeptCode('')
+    setSelectedJurCode('')
+    setModalExpiresAtIst('')
+    setModalReason('')
+    setModalReviewOpen(false)
+    setModalError(null)
+  }, [])
 
   useEffect(() => {
     if (auth.status !== 'authorized') return
@@ -178,13 +265,41 @@ export const AdminPeoplePage: React.FC<AdminPeoplePageProps> = ({
       .catch((err) => {
         if (!active) return
         setOptionsError(
-          err instanceof Error ? err.message : 'Administrator catalog options could not be loaded.',
+          err instanceof Error ? err.message : 'Department and jurisdiction options unavailable.',
         )
       })
     return () => {
       active = false
     }
   }, [auth.status])
+
+  const loadUnstaffedScopes = useCallback(async () => {
+    if (auth.status !== 'authorized' || typeof fetchAdminUnstaffedScopes !== 'function') return
+    try {
+      const res = await fetchAdminUnstaffedScopes(25)
+      if (res && typeof res.total === 'number') {
+        setUnstaffed(res)
+      }
+    } catch {
+      // Optional readiness indicator: omit silently if endpoint/migration unavailable
+      setUnstaffed(null)
+    }
+  }, [auth.status])
+
+  useEffect(() => {
+    if (auth.status !== 'authorized') return
+    const timer = window.setTimeout(() => {
+      void loadUnstaffedScopes()
+    }, 0)
+    return () => window.clearTimeout(timer)
+  }, [auth.status, loadUnstaffedScopes])
+
+  const effectiveUserTypeQuery = useMemo(() => {
+    if (viewTab === 'staff') {
+      return staffRoleFilter === 'all' ? 'staff' : staffRoleFilter
+    }
+    return viewTab
+  }, [staffRoleFilter, viewTab])
 
   const loadDirectory = useCallback(async () => {
     if (auth.status !== 'authorized') return
@@ -194,54 +309,43 @@ export const AdminPeoplePage: React.FC<AdminPeoplePageProps> = ({
     const reqSeq = ++directoryReqSeqRef.current
     setLoading(true)
     setPageError(null)
-    setSummaryError(null)
     try {
-      const [sumRes, listRes] = await Promise.allSettled([
-        fetchAdminSummary(controller.signal),
-        fetchAdminUsers(
-          {
-            user_type: viewTab,
-            officer_status: viewTab === 'officer' ? officerStatus : 'all',
-            department_id: departmentId || undefined,
-            jurisdiction_id: jurisdictionId || undefined,
-            search: debouncedSearch || undefined,
-            limit: PAGE_SIZE,
-            offset,
-          },
-          controller.signal,
-        ),
-      ])
+      const listRes = await fetchAdminUsers(
+        {
+          user_type: effectiveUserTypeQuery,
+          officer_status: viewTab === 'staff' ? staffStatusFilter : 'all',
+          department_id: departmentId || undefined,
+          jurisdiction_id: jurisdictionId || undefined,
+          search: debouncedSearch || undefined,
+          limit: PAGE_SIZE,
+          offset,
+        },
+        controller.signal,
+      )
       if (directoryReqSeqRef.current !== reqSeq || controller.signal.aborted) return
-      if (sumRes.status === 'fulfilled') {
-        setSummary(sumRes.value)
-        setSummaryError(null)
-      } else {
-        setSummary(null)
-        setSummaryError(
-          sumRes.reason instanceof Error
-            ? sumRes.reason.message
-            : 'Failed to load directory summary counts.',
-        )
-      }
-      if (listRes.status === 'fulfilled') {
-        setUsers(listRes.value.items)
-        setTotalUsersCount(listRes.value.total)
-        setPageError(null)
-      } else {
-        setUsers([])
-        setTotalUsersCount(0)
-        setPageError(
-          listRes.reason instanceof Error
-            ? listRes.reason.message
-            : 'Failed to load people directory.',
-        )
-      }
+      setUsers(listRes.items)
+      setTotalUsersCount(listRes.total)
+      setPageError(null)
+    } catch (err) {
+      if (directoryReqSeqRef.current !== reqSeq || controller.signal.aborted) return
+      setUsers([])
+      setTotalUsersCount(0)
+      setPageError(err instanceof Error ? err.message : 'Unable to load directory.')
     } finally {
       if (directoryReqSeqRef.current === reqSeq && !controller.signal.aborted) {
         setLoading(false)
       }
     }
-  }, [auth.status, debouncedSearch, departmentId, jurisdictionId, officerStatus, offset, viewTab])
+  }, [
+    auth.status,
+    debouncedSearch,
+    departmentId,
+    effectiveUserTypeQuery,
+    jurisdictionId,
+    offset,
+    staffStatusFilter,
+    viewTab,
+  ])
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -253,59 +357,55 @@ export const AdminPeoplePage: React.FC<AdminPeoplePageProps> = ({
     }
   }, [loadDirectory])
 
-  // Resolve inspected member for /admin/people/:memberKey directly by authorized ID lookup (F10-09a)
-  useEffect(() => {
-    if (auth.status !== 'authorized' || !selectedMemberKey) {
-      const clearTimer = window.setTimeout(() => {
-        setMemberLookupLoading(false)
-        setInspectedMember(null)
-        setMemberLookupError(null)
-      }, 0)
-      return () => window.clearTimeout(clearTimer)
-    }
-    const inCurrentPage = users.find((u) => u.user_id === selectedMemberKey)
-    if (inCurrentPage) {
-      const setTimer = window.setTimeout(() => {
-        setMemberLookupLoading(false)
-        setInspectedMember(inCurrentPage)
-        setMemberLookupError(null)
-        setProvDeptId((prev) => prev || inCurrentPage.department_id || '')
-        setProvJurId((prev) => prev || inCurrentPage.jurisdiction_id || '')
-      }, 0)
-      return () => window.clearTimeout(setTimer)
-    }
-    let active = true
-    const controller = new AbortController()
-    const lookupTimer = window.setTimeout(() => {
-      if (!active) return
+  // Always fetch canonical direct member detail so all assignments, expiry, and audit history load
+  // reliably even beyond 100 users (zero list-scan fallback).
+  const loadMemberDetail = useCallback(
+    async (memberId: string) => {
+      if (auth.status !== 'authorized') return
+      memberAbortRef.current?.abort()
+      const controller = new AbortController()
+      memberAbortRef.current = controller
+      const reqSeq = ++memberReqSeqRef.current
       setMemberLookupLoading(true)
       setMemberLookupError(null)
-      void fetchAdminUserById(selectedMemberKey, controller.signal)
-        .then((found) => {
-          if (!active || controller.signal.aborted) return
-          setInspectedMember(found)
-          setProvDeptId((prev) => prev || found.department_id || '')
-          setProvJurId((prev) => prev || found.jurisdiction_id || '')
-        })
-        .catch((err) => {
-          if (!active || controller.signal.aborted) return
-          setInspectedMember(null)
-          setMemberLookupError(
-            err instanceof Error ? err.message : 'Unable to load member details.',
-          )
-        })
-        .finally(() => {
-          if (active && !controller.signal.aborted) setMemberLookupLoading(false)
-        })
+      try {
+        const detail = await fetchAdminUserById(memberId, controller.signal)
+        if (memberReqSeqRef.current !== reqSeq || controller.signal.aborted) return
+        setInspectedMember(detail)
+      } catch (err) {
+        if (memberReqSeqRef.current !== reqSeq || controller.signal.aborted) return
+        setInspectedMember(null)
+        setMemberLookupError(
+          err instanceof Error ? err.message : 'Unable to load member details.',
+        )
+      } finally {
+        if (memberReqSeqRef.current === reqSeq && !controller.signal.aborted) {
+          setMemberLookupLoading(false)
+        }
+      }
+    },
+    [auth.status],
+  )
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      resetDrawerForm()
+      if (!selectedMemberKey || auth.status !== 'authorized') {
+        memberAbortRef.current?.abort()
+        setInspectedMember(null)
+        setMemberLookupError(null)
+        setMemberLookupLoading(false)
+        return
+      }
+      void loadMemberDetail(selectedMemberKey)
     }, 0)
     return () => {
-      active = false
-      controller.abort()
-      window.clearTimeout(lookupTimer)
+      window.clearTimeout(timer)
+      memberAbortRef.current?.abort()
     }
-  }, [auth.status, selectedMemberKey, users])
+  }, [auth.status, loadMemberDetail, resetDrawerForm, selectedMemberKey])
 
-  // Independent debounced server-side user lookup inside Add Officer dialog (never locked to 20-row page)
+  // Debounced server-side user picker inside Add Staff Member dialog
   useEffect(() => {
     if (!isModalOpen || modalMode !== 'existing' || auth.status !== 'authorized') return
     let active = true
@@ -317,6 +417,7 @@ export const AdminPeoplePage: React.FC<AdminPeoplePageProps> = ({
       setPickerError(null)
       void fetchAdminUsers(
         {
+          user_type: 'all',
           search: pickerQuery.trim() || undefined,
           limit: 25,
           offset: 0,
@@ -325,12 +426,13 @@ export const AdminPeoplePage: React.FC<AdminPeoplePageProps> = ({
       )
         .then((res) => {
           if (!active || pickerReqSeqRef.current !== reqSeq || controller.signal.aborted) return
-          setPickerUsers(res.items)
+          // Exclude self from appointment picker
+          setPickerUsers(res.items.filter((u) => u.user_id !== auth.userId))
         })
         .catch((err) => {
           if (!active || pickerReqSeqRef.current !== reqSeq || controller.signal.aborted) return
           setPickerError(
-            err instanceof Error ? err.message : 'Unable to search registered users on server.',
+            err instanceof Error ? err.message : 'Unable to search registered accounts.',
           )
         })
         .finally(() => {
@@ -344,22 +446,11 @@ export const AdminPeoplePage: React.FC<AdminPeoplePageProps> = ({
       controller.abort()
       window.clearTimeout(timer)
     }
-  }, [auth.status, isModalOpen, modalMode, pickerQuery])
-
-  const selectablePickerUsers = useMemo(() => {
-    const merged = new Map<string, AdminUserListItem>()
-    for (const u of pickerUsers) merged.set(u.user_id, u)
-    if (!pickerQuery.trim()) {
-      for (const u of users) {
-        if (!merged.has(u.user_id)) merged.set(u.user_id, u)
-      }
-    }
-    return Array.from(merged.values())
-  }, [pickerQuery, pickerUsers, users])
+  }, [auth.status, auth.userId, isModalOpen, modalMode, pickerQuery])
 
   const selectedPickerUser = useMemo(
-    () => selectablePickerUsers.find((u) => u.user_id === selectedUserId) ?? null,
-    [selectablePickerUsers, selectedUserId],
+    () => pickerUsers.find((u) => u.user_id === selectedUserId) ?? null,
+    [pickerUsers, selectedUserId],
   )
 
   const selectedModalDept = useMemo(
@@ -382,51 +473,114 @@ export const AdminPeoplePage: React.FC<AdminPeoplePageProps> = ({
     [modalAllowedJurisdictions, selectedJurCode],
   )
 
-  const isInviteEmailValid = /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(inviteEmail.trim())
-  const isAppointReady =
-    Boolean(selectedModalDept && selectedModalJur) &&
-    (modalMode === 'existing' ? Boolean(selectedUserId) : isInviteEmailValid)
+  const drawerSelectedDept = useMemo(
+    () => departments.find((d) => d.id === drawerDeptId) ?? null,
+    [departments, drawerDeptId],
+  )
 
-  const openAddOfficerModal = () => {
-    setModalMode('existing')
-    setPickerSearch('')
-    setPickerQuery('')
-    setPickerUsers(users)
-    setPickerError(null)
-    setSelectedUserId('')
-    setInviteEmail('')
-    setInviteDisplayName('')
-    setSelectedDeptCode('')
-    setSelectedJurCode('')
-    setModalError(null)
+  const drawerAllowedJurisdictions = useMemo(() => {
+    if (!drawerSelectedDept) return []
+    const mapped = drawerSelectedDept.jurisdiction_ids
+    if (Array.isArray(mapped) && mapped.length > 0) {
+      const allowedSet = new Set(mapped)
+      return jurisdictions.filter((j) => allowedSet.has(j.id))
+    }
+    return jurisdictions
+  }, [drawerSelectedDept, jurisdictions])
+
+  const parsedModalExpiry = useMemo(() => {
+    if (!modalExpiresAtIst.trim()) return { iso: null as string | null, valid: true }
+    const iso = parseIstDateTimeLocalToIso(modalExpiresAtIst)
+    return { iso, valid: Boolean(iso) }
+  }, [modalExpiresAtIst])
+
+  const parsedDrawerExpiry = useMemo(() => {
+    if (!drawerExpiresAtIst.trim()) return { iso: null as string | null, valid: true }
+    const iso = parseIstDateTimeLocalToIso(drawerExpiresAtIst)
+    return { iso, valid: Boolean(iso) }
+  }, [drawerExpiresAtIst])
+
+  const isInviteEmailValid = EMAIL_RE.test(inviteEmail.trim())
+  const isModalSelfEmail =
+    modalMode === 'invite' &&
+    Boolean(auth.email) &&
+    inviteEmail.trim().toLowerCase() === (auth.email ?? '').trim().toLowerCase()
+
+  const modalValidationIssue = useMemo(() => {
+    if (modalMode === 'existing') {
+      if (!selectedUserId) return 'Select an existing registered user.'
+      if (selectedUserId === auth.userId) return 'You cannot appoint yourself.'
+    } else {
+      if (!isInviteEmailValid) return 'Enter a valid email address.'
+      if (isModalSelfEmail) return 'You cannot invite your own email account.'
+    }
+    if (!modalRole) return 'Select a staff role.'
+    if (!selectedModalDept) return 'Select a target department.'
+    if (modalRole === 'officer' && !selectedModalJur) {
+      return 'Officer role requires a mapped jurisdiction.'
+    }
+    if (!parsedModalExpiry.valid) {
+      return 'Expiration (IST) must be a valid future date and time.'
+    }
+    if (modalReason.trim().length > 0 && modalReason.trim().length < 3) {
+      return 'Audit reason must be at least 3 characters.'
+    }
+    return null
+  }, [
+    auth.userId,
+    isInviteEmailValid,
+    isModalSelfEmail,
+    modalMode,
+    modalReason,
+    modalRole,
+    parsedModalExpiry.valid,
+    selectedModalDept,
+    selectedModalJur,
+    selectedUserId,
+  ])
+
+  const openAddStaffModal = () => {
+    resetModalForm()
     setIsModalOpen(true)
   }
 
-  const handleAppointSubmit = async (e: React.FormEvent) => {
-    e.preventDefault()
+  const handleCloseModal = () => {
     if (modalSubmittingRef.current) return
-    setModalError(null)
-    if (!selectedModalDept || !selectedModalJur) {
-      setModalError('Select both an authorized department and a mapped jurisdiction.')
-      return
-    }
-    if (modalMode === 'existing' && !selectedUserId) {
-      setModalError('Please search for and select a registered user.')
-      return
-    }
-    if (modalMode === 'invite' && !isInviteEmailValid) {
-      setModalError('Please enter a valid email address to invite.')
-      return
-    }
+    setIsModalOpen(false)
+    resetModalForm()
+  }
 
+  const handleProceedModalReview = (e: React.FormEvent) => {
+    e.preventDefault()
+    setModalError(null)
+    if (modalValidationIssue) {
+      setModalError(modalValidationIssue)
+      return
+    }
+    if (parsedModalExpiry.iso && new Date(parsedModalExpiry.iso).getTime() <= Date.now()) {
+      setModalError('Expiration (IST) must be in the future.')
+      return
+    }
+    setModalReviewOpen(true)
+  }
+
+  const handleConfirmModalSubmit = async () => {
+    if (modalSubmittingRef.current || modalValidationIssue || !modalRole || !selectedModalDept) {
+      return
+    }
     modalSubmittingRef.current = true
     setModalSubmitting(true)
+    setModalError(null)
+    setBannerMessage(null)
     try {
       if (modalMode === 'existing') {
         const res = await appointExistingOfficer({
           user_id: selectedUserId,
           source_department_id: selectedModalDept.source_department_id,
-          jurisdiction_code: selectedModalJur.jurisdiction_code,
+          jurisdiction_code: selectedModalJur?.jurisdiction_code ?? null,
+          role: modalRole,
+          expires_at: parsedModalExpiry.iso,
+          reason: modalReason.trim() || null,
         })
         setBannerMessage(res.message)
       } else {
@@ -434,88 +588,216 @@ export const AdminPeoplePage: React.FC<AdminPeoplePageProps> = ({
           email: inviteEmail.trim(),
           display_name: inviteDisplayName.trim() || undefined,
           source_department_id: selectedModalDept.source_department_id,
-          jurisdiction_code: selectedModalJur.jurisdiction_code,
+          jurisdiction_code: selectedModalJur?.jurisdiction_code ?? null,
+          role: modalRole,
+          expires_at: parsedModalExpiry.iso,
+          reason: modalReason.trim() || null,
         })
         setBannerMessage(
           `${res.message} Recipient activates access via the invited password setup link.`,
         )
       }
       setIsModalOpen(false)
-      await loadDirectory()
+      resetModalForm()
+      await Promise.all([loadDirectory(), loadUnstaffedScopes()])
     } catch (err) {
-      setModalError(err instanceof Error ? err.message : 'Unable to complete officer appointment.')
+      setModalReviewOpen(false)
+      setModalError(err instanceof Error ? err.message : 'Unable to save staff assignment.')
     } finally {
       modalSubmittingRef.current = false
       setModalSubmitting(false)
     }
   }
 
-  const getProvisionConsequence = (): string => {
-    const deptName =
-      departments.find((d) => d.id === provDeptId)?.department_name || 'the selected department'
-    const jurName =
-      jurisdictions.find((j) => j.id === provJurId)?.name || 'the selected jurisdiction'
-    switch (provAction) {
-      case 'PROMOTE':
-        return `Promotes user to ${provRole.toUpperCase()} in ${deptName} and deactivates lower-tier active assignments in that department while preserving other departments.`
-      case 'DEMOTE':
-        return `Demotes user to ${provRole.toUpperCase()} in ${deptName} and deactivates all higher-tier active assignments in that department so elevated privileges end cleanly.`
-      case 'REVOKE':
-        return `Revokes active staff assignment(s) in ${deptName}${provJurId ? ` (${jurName})` : ''}. Does not delete the user account or affect other departments.`
-      case 'ASSIGN':
-      default:
-        return `Assigns ${provRole.toUpperCase()} scope in ${deptName}${provRole === 'officer' ? ` (${jurName})` : ''} and appends an immutable provisioning audit record.`
-    }
+  const computeProvisionAction = (
+    member: AdminUserDetailResponse,
+    targetDeptId: string,
+    targetRole: AdminStaffRole,
+    uiAction: DrawerLifecycleAction,
+  ): ProvisionAction => {
+    if (uiAction === 'end_assignment') return 'REVOKE'
+    if (uiAction === 'add_assignment') return 'ASSIGN'
+    const deptActive = (member.assignments ?? []).filter(
+      (a) => a.department_id === targetDeptId && a.effective_status === 'active',
+    )
+    const maxRank = deptActive.reduce((max, a) => Math.max(max, ROLE_RANK[a.role]), 0)
+    if (maxRank === 0) return 'ASSIGN'
+    return ROLE_RANK[targetRole] > maxRank ? 'PROMOTE' : 'DEMOTE'
   }
 
-  const handleRequestProvisionConfirm = (e: React.FormEvent) => {
+  const handleRequestDrawerConfirm = (e: React.FormEvent) => {
     e.preventDefault()
-    setProvError(null)
+    setDrawerError(null)
     if (!inspectedMember) return
     if (inspectedMember.user_id === auth.userId) {
-      setProvError('Administrators cannot modify their own role or escalate privileges.')
+      setDrawerError('You cannot modify your own staff assignments.')
       return
     }
-    if (!provDeptId) {
-      setProvError('Select a target department.')
+    if (!drawerDeptId) {
+      setDrawerError('Select a target department.')
       return
     }
-    if (provAction !== 'REVOKE' && provRole === 'officer' && !provJurId) {
-      setProvError('Officer role assignment requires a jurisdiction.')
+    const resolvedRole: AdminStaffRole =
+      drawerAction === 'end_assignment' ? (drawerRole || 'officer') : (drawerRole as AdminStaffRole)
+    if (drawerAction !== 'end_assignment' && !drawerRole) {
+      setDrawerError('Select a target staff role.')
       return
     }
-    if (provReason.trim().length < 3) {
-      setProvError('Enter a clear audit reason (minimum 3 characters).')
+    if (drawerAction !== 'end_assignment' && resolvedRole === 'officer' && !drawerJurId) {
+      setDrawerError('Officer role assignment requires a mapped jurisdiction.')
       return
     }
-    setProvConfirmOpen(true)
+    if (drawerAction !== 'end_assignment' && !parsedDrawerExpiry.valid) {
+      setDrawerError('Expiration (IST) must be a valid future date and time.')
+      return
+    }
+    if (
+      drawerAction !== 'end_assignment' &&
+      parsedDrawerExpiry.iso &&
+      new Date(parsedDrawerExpiry.iso).getTime() <= Date.now()
+    ) {
+      setDrawerError('Expiration (IST) must be in the future.')
+      return
+    }
+    if (drawerReason.trim().length < 3) {
+      setDrawerError('Enter an audit reason (minimum 3 characters).')
+      return
+    }
+
+    const mappedAction = computeProvisionAction(
+      inspectedMember,
+      drawerDeptId,
+      resolvedRole,
+      drawerAction,
+    )
+    const deptName =
+      departments.find((d) => d.id === drawerDeptId)?.department_name || 'selected department'
+    const jurName = drawerJurId
+      ? jurisdictions.find((j) => j.id === drawerJurId)?.name || 'selected jurisdiction'
+      : 'department-wide'
+    const expiryText = parsedDrawerExpiry.iso
+      ? ` Expires ${formatIstDisplay(parsedDrawerExpiry.iso)}.`
+      : ''
+
+    const summary =
+      mappedAction === 'REVOKE'
+        ? `Ends active staff assignment(s) for ${inspectedMember.display_name} in ${deptName}${drawerJurId ? ` (${jurName})` : ''}. The user account and assignments in other departments are preserved.`
+        : mappedAction === 'ASSIGN'
+          ? `Adds ${getStaffRoleLabel(resolvedRole)} assignment for ${inspectedMember.display_name} in ${deptName} (${jurName}).${expiryText}`
+          : `Changes ${inspectedMember.display_name}'s role in ${deptName} to ${getStaffRoleLabel(resolvedRole)} (${jurName}) and deactivates superseded tier rows in that department.${expiryText}`
+
+    setDrawerConfirmSnapshot({
+      userId: inspectedMember.user_id,
+      action: mappedAction,
+      role: resolvedRole,
+      departmentId: drawerDeptId,
+      jurisdictionId: drawerJurId || null,
+      expiresIso: drawerAction === 'end_assignment' ? null : parsedDrawerExpiry.iso,
+      reason: drawerReason.trim(),
+      summary,
+    })
+    setDrawerConfirmOpen(true)
   }
 
-  const handleConfirmProvision = async () => {
-    if (!inspectedMember) return
-    setProvBusy(true)
-    setProvError(null)
-    try {
-      const res = await provisionStaffRole({
-        target_user_id: inspectedMember.user_id,
-        assigned_role: provRole,
-        department_id: provDeptId,
-        jurisdiction_id: provRole === 'officer' || provJurId ? provJurId || null : null,
-        action: provAction,
-        reason: provReason.trim(),
-      })
-      setProvConfirmOpen(false)
-      setProvReason('')
-      setBannerMessage(
-        `Provisioning action ${res.action} completed (${res.new_role}, audit ${res.audit_storage_mode}).`,
-      )
-      await loadDirectory()
-    } catch (err) {
-      setProvConfirmOpen(false)
-      setProvError(err instanceof Error ? err.message : 'Unable to complete staff provisioning.')
-    } finally {
-      setProvBusy(false)
+  const handleConfirmDrawerAction = async () => {
+    if (drawerSubmittingRef.current || !drawerConfirmSnapshot || !inspectedMember) return
+    if (drawerConfirmSnapshot.userId !== inspectedMember.user_id) {
+      setDrawerConfirmOpen(false)
+      setDrawerConfirmSnapshot(null)
+      setDrawerError('Target member changed; please review the action again.')
+      return
     }
+    drawerSubmittingRef.current = true
+    setDrawerBusy(true)
+    setDrawerError(null)
+    setBannerMessage(null)
+    const snap = drawerConfirmSnapshot
+    try {
+      await provisionStaffRole({
+        target_user_id: snap.userId,
+        assigned_role: snap.role,
+        department_id: snap.departmentId,
+        jurisdiction_id: snap.jurisdictionId,
+        action: snap.action,
+        expires_at: snap.expiresIso,
+        reason: snap.reason,
+      })
+      setDrawerConfirmOpen(false)
+      setDrawerConfirmSnapshot(null)
+      setDrawerReason('')
+      setDrawerExpiresAtIst('')
+      setBannerMessage(
+        snap.action === 'REVOKE'
+          ? `Ended staff assignment for ${inspectedMember.display_name}.`
+          : `Updated staff assignment for ${inspectedMember.display_name} (${getStaffRoleLabel(snap.role)}).`,
+      )
+      await Promise.all([
+        loadMemberDetail(snap.userId),
+        loadDirectory(),
+        loadUnstaffedScopes(),
+      ])
+    } catch (err) {
+      setDrawerConfirmOpen(false)
+      setDrawerConfirmSnapshot(null)
+      setDrawerError(err instanceof Error ? err.message : 'Unable to apply staff change.')
+    } finally {
+      drawerSubmittingRef.current = false
+      setDrawerBusy(false)
+    }
+  }
+
+  const startEndAssignmentFromRow = (assignment: AdminStaffAssignmentItem) => {
+    setDrawerConfirmOpen(false)
+    setDrawerConfirmSnapshot(null)
+    setDrawerError(null)
+    setDrawerAction('end_assignment')
+    setDrawerRole(assignment.role)
+    setDrawerDeptId(assignment.department_id)
+    setDrawerJurId(assignment.jurisdiction_id ?? '')
+    setDrawerExpiresAtIst('')
+  }
+
+  const activeFilterCount =
+    (departmentId ? 1 : 0) +
+    (jurisdictionId ? 1 : 0) +
+    (viewTab === 'staff' && staffRoleFilter !== 'all' ? 1 : 0) +
+    (viewTab === 'staff' && staffStatusFilter !== 'all' ? 1 : 0)
+
+  const renderRoleBadges = (u: AdminUserListItem) => {
+    const badges: Array<{ label: string; tone: BadgeTone }> = []
+    if (u.is_platform_admin || u.user_type === 'Admin') {
+      badges.push({ label: 'Platform Admin', tone: 'info' })
+    }
+    const roles = u.staff_roles ?? []
+    if (roles.length > 0) {
+      for (const r of roles) {
+        badges.push({ label: getStaffRoleLabel(r), tone: r === 'admin' ? 'info' : 'neutral' })
+      }
+    } else if (u.user_type === 'Officer') {
+      badges.push({ label: 'Officer', tone: 'neutral' })
+    }
+    if (badges.length === 0) {
+      badges.push({ label: 'Citizen', tone: 'neutral' })
+    }
+    return (
+      <div className="flex flex-wrap gap-1">
+        {badges.map((b) => (
+          <StatusBadge key={b.label} label={b.label} tone={b.tone} />
+        ))}
+      </div>
+    )
+  }
+
+  const formatAssignedDepartments = (u: AdminUserListItem): string => {
+    const depts =
+      u.assigned_departments && u.assigned_departments.length > 0
+        ? u.assigned_departments
+        : u.department_name
+          ? [u.department_name]
+          : []
+    if (depts.length === 0) return '—'
+    if (depts.length <= 2) return depts.join(', ')
+    return `${depts[0]}, ${depts[1]} +${depts.length - 2}`
   }
 
   if (auth.status !== 'authorized') {
@@ -524,38 +806,31 @@ export const AdminPeoplePage: React.FC<AdminPeoplePageProps> = ({
 
   const columns: DataTableColumn<AdminUserListItem>[] = [
     {
-      id: 'name',
-      header: 'Name',
+      id: 'identity',
+      header: 'Identity',
       renderCell: (u) => (
-        <div className="min-w-[160px]">
+        <div className="min-w-[180px]">
           <div className="font-medium text-[var(--ls-ink)]">{u.display_name}</div>
           <div className="text-[11px] text-[var(--ls-muted)]">{u.email}</div>
         </div>
       ),
     },
     {
-      id: 'role',
-      header: 'Role',
-      renderCell: (u) => <StatusBadge label={u.user_type} tone={getRoleBadgeTone(u.user_type)} />,
+      id: 'roles',
+      header: 'Roles',
+      renderCell: (u) => renderRoleBadges(u),
     },
     {
-      id: 'department',
-      header: 'Department',
-      renderCell: (u) => <span className="text-[var(--ls-ink)]">{u.department_name || '—'}</span>,
-    },
-    {
-      id: 'jurisdiction',
-      header: 'Jurisdiction',
+      id: 'departments',
+      header: 'Assigned departments',
       renderCell: (u) => (
-        <span className="text-[var(--ls-muted)]">{u.jurisdiction_name || '—'}</span>
+        <span className="text-xs text-[var(--ls-ink)]">{formatAssignedDepartments(u)}</span>
       ),
     },
     {
       id: 'status',
       header: 'Status',
-      renderCell: (u) => (
-        <StatusBadge label={u.status} tone={getStatusBadgeTone(u.status)} />
-      ),
+      renderCell: (u) => <StatusBadge label={u.status} tone={getStatusBadgeTone(u.status)} />,
     },
   ]
 
@@ -570,10 +845,10 @@ export const AdminPeoplePage: React.FC<AdminPeoplePageProps> = ({
       navAriaLabel="Administration navigation"
       navItems={getAdminNavItems(activeNavPath)}
       title="People"
-      subtitle="Registered users, appointed staff scopes, and verified officer invitations."
+      subtitle="Manage staff roles, department assignments, and platform access."
       headerAction={
-        <Button variant="primary" size="sm" onClick={openAddOfficerModal}>
-          + Add Officer
+        <Button variant="primary" size="sm" onClick={openAddStaffModal}>
+          + Add Staff Member
         </Button>
       }
       userLabel={auth.email}
@@ -589,61 +864,86 @@ export const AdminPeoplePage: React.FC<AdminPeoplePageProps> = ({
           />
         )}
 
-        {(pageError || optionsError || summaryError) && (
+        {(pageError || optionsError) && (
           <InlineNotice
             tone="danger"
-            description={[pageError, summaryError, optionsError].filter(Boolean).join(' · ')}
+            description={[pageError, optionsError].filter(Boolean).join(' · ')}
+            actionLabel={pageError ? 'Retry' : undefined}
+            onAction={pageError ? () => void loadDirectory() : undefined}
           />
         )}
 
-        {/* Quiet hairline metric summary matching Linear Neutral baseline */}
-        <div className="grid grid-cols-1 divide-y divide-[var(--ls-divider)] rounded-[var(--ls-radius-panel)] border border-[var(--ls-divider)] bg-[var(--ls-surface)] sm:grid-cols-3 sm:divide-x sm:divide-y-0">
-          <div className="px-4 py-3">
-            <div className="text-xs font-medium text-[var(--ls-muted)]">Total Users</div>
-            <div className="mt-0.5 text-xl font-semibold ls-tabular text-[var(--ls-ink)]">
-              {summary ? summary.total_users : loading ? '…' : '—'}
-            </div>
-          </div>
-          <div className="px-4 py-3">
-            <div className="text-xs font-medium text-[var(--ls-muted)]">Appointed Officers</div>
-            <div className="mt-0.5 text-xl font-semibold ls-tabular text-[var(--ls-ink)]">
-              {summary ? summary.total_officers : loading ? '…' : '—'}
-            </div>
-          </div>
-          <div className="px-4 py-3">
-            <div className="text-xs font-medium text-[var(--ls-muted)]">Active Officers</div>
-            <div className="mt-0.5 text-xl font-semibold ls-tabular text-[var(--ls-ink)]">
-              {summary ? summary.active_officers : loading ? '…' : '—'}
-            </div>
-          </div>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <ContextualSelector
+            label="People views"
+            mode="segmented"
+            value={viewTab}
+            onChange={(next) => {
+              const normalized = next as PeopleViewTab
+              setViewTab(normalized)
+              setOffset(0)
+              if (normalized !== 'staff') {
+                setStaffRoleFilter('all')
+                setStaffStatusFilter('all')
+              }
+            }}
+            options={[
+              { value: 'staff', label: 'Staff' },
+              { value: 'citizen', label: 'Citizens' },
+              { value: 'admin', label: 'Platform Admins' },
+            ]}
+          />
+
+          {unstaffed && unstaffed.total > 0 && (
+            <button
+              type="button"
+              onClick={() => setShowUnstaffedList((prev) => !prev)}
+              className="rounded-[var(--ls-radius-control)] border border-[var(--ls-divider)] bg-[var(--ls-surface)] px-3 py-1.5 text-xs font-medium text-[var(--ls-ink)] transition-colors hover:bg-[var(--ls-hover)]"
+            >
+              <span className="ls-tabular">{unstaffed.total}</span> unstaffed department{' '}
+              {unstaffed.total === 1 ? 'scope' : 'scopes'}
+            </button>
+          )}
         </div>
 
-        <ContextualSelector
-          label="People views"
-          mode="segmented"
-          value={viewTab}
-          onChange={(next) => {
-            const normalized = next as PeopleViewTab
-            setViewTab(normalized)
-            setOffset(0)
-            if (normalized !== 'officer') {
-              setOfficerStatus('all')
-            }
-          }}
-          options={[
-            { value: 'all', label: 'All' },
-            { value: 'citizen', label: 'Citizens' },
-            { value: 'officer', label: 'Officers' },
-            { value: 'admin', label: 'Admins' },
-          ]}
-        />
+        {showUnstaffedList && unstaffed && unstaffed.items.length > 0 && (
+          <div className="rounded-[var(--ls-radius-panel)] border border-[var(--ls-divider)] bg-[var(--ls-surface)] p-4 text-xs">
+            <div className="flex items-center justify-between gap-2 pb-2">
+              <span className="font-medium text-[var(--ls-ink)]">
+                Department and jurisdiction scopes with no active staff
+              </span>
+              <button
+                type="button"
+                onClick={() => setShowUnstaffedList(false)}
+                className="text-[11px] text-[var(--ls-muted)] underline hover:text-[var(--ls-ink)]"
+              >
+                Hide
+              </button>
+            </div>
+            <div className="flex flex-wrap gap-1.5">
+              {unstaffed.items.slice(0, 18).map((s) => (
+                <span
+                  key={`${s.department_id}-${s.jurisdiction_id}`}
+                  className="rounded border border-[var(--ls-divider)] bg-[var(--ls-surface-subtle)] px-2 py-0.5 text-[11px] text-[var(--ls-ink)]"
+                >
+                  {s.department_name} · {s.jurisdiction_name}
+                </span>
+              ))}
+              {unstaffed.total > 18 && (
+                <span className="self-center text-[11px] text-[var(--ls-muted)]">
+                  +{unstaffed.total - 18} more
+                </span>
+              )}
+            </div>
+          </div>
+        )}
 
         <div className="overflow-hidden rounded-[var(--ls-radius-panel)] border border-[var(--ls-divider)] bg-[var(--ls-surface)]">
           <Toolbar
             leading={
               <SearchInput
                 ariaLabel="Search users by name or email"
-                placeholder="Search name or email…"
+                placeholder="Search name or email"
                 value={searchInput}
                 onChange={(next) => {
                   setSearchInput(next)
@@ -659,72 +959,119 @@ export const AdminPeoplePage: React.FC<AdminPeoplePageProps> = ({
               />
             }
             actions={
-              <>
-                {viewTab === 'officer' && (
-                  <Select
-                    aria-label="Filter by officer status"
-                    value={officerStatus}
-                    onChange={(e) => {
-                      setOfficerStatus(e.target.value as OfficerStatusFilter)
-                      setOffset(0)
-                    }}
-                    className="!w-auto min-w-[140px]"
-                  >
-                    <option value="all">All officer statuses</option>
-                    <option value="active">Active officers</option>
-                    <option value="inactive">Inactive officers</option>
-                  </Select>
-                )}
-
-                <Select
-                  aria-label="Filter by department"
-                  value={departmentId}
-                  onChange={(e) => {
-                    setDepartmentId(e.target.value)
-                    setOffset(0)
-                  }}
-                  className="sm:!w-auto min-w-[160px]"
-                >
-                  <option value="">All departments</option>
-                  {departments.map((d) => (
-                    <option key={d.id} value={d.id}>
-                      {d.department_name}
-                    </option>
-                  ))}
-                </Select>
-
-                <Select
-                  aria-label="Filter by jurisdiction"
-                  value={jurisdictionId}
-                  onChange={(e) => {
-                    setJurisdictionId(e.target.value)
-                    setOffset(0)
-                  }}
-                  className="sm:!w-auto min-w-[150px]"
-                >
-                  <option value="">All jurisdictions</option>
-                  {jurisdictions.map((j) => (
-                    <option key={j.id} value={j.id}>
-                      {j.name}
-                    </option>
-                  ))}
-                </Select>
-              </>
+              <Button
+                variant="secondary"
+                size="sm"
+                aria-expanded={filtersExpanded}
+                onClick={() => setFiltersExpanded((prev) => !prev)}
+              >
+                Filters{activeFilterCount > 0 ? ` (${activeFilterCount})` : ''}
+              </Button>
             }
           />
+
+          {filtersExpanded && (
+            <div className="grid grid-cols-1 gap-3 border-t border-[var(--ls-divider)] bg-[var(--ls-surface-subtle)] px-4 py-3 sm:grid-cols-2 lg:grid-cols-4">
+              {viewTab === 'staff' && (
+                <>
+                  <Select
+                    aria-label="Filter by staff role"
+                    value={staffRoleFilter}
+                    onChange={(e) => {
+                      setStaffRoleFilter(e.target.value as StaffRoleFilter)
+                      setOffset(0)
+                    }}
+                  >
+                    <option value="all">All staff roles</option>
+                    <option value="officer">Officers</option>
+                    <option value="supervisor">Supervisors</option>
+                    <option value="dept_admin">Department admins</option>
+                  </Select>
+
+                  <Select
+                    aria-label="Filter by staff status"
+                    value={staffStatusFilter}
+                    onChange={(e) => {
+                      setStaffStatusFilter(e.target.value as StaffStatusFilter)
+                      setOffset(0)
+                    }}
+                  >
+                    <option value="all">All statuses</option>
+                    <option value="active">Active</option>
+                    <option value="expired">Expired</option>
+                    <option value="inactive">Inactive</option>
+                    <option value="pending">Pending invite</option>
+                  </Select>
+                </>
+              )}
+
+              <Select
+                aria-label="Filter by department"
+                value={departmentId}
+                onChange={(e) => {
+                  setDepartmentId(e.target.value)
+                  setOffset(0)
+                }}
+              >
+                <option value="">All departments</option>
+                {departments.map((d) => (
+                  <option key={d.id} value={d.id}>
+                    {d.department_name}
+                  </option>
+                ))}
+              </Select>
+
+              <Select
+                aria-label="Filter by jurisdiction"
+                value={jurisdictionId}
+                onChange={(e) => {
+                  setJurisdictionId(e.target.value)
+                  setOffset(0)
+                }}
+              >
+                <option value="">All jurisdictions</option>
+                {jurisdictions.map((j) => (
+                  <option key={j.id} value={j.id}>
+                    {j.name}
+                  </option>
+                ))}
+              </Select>
+
+              {activeFilterCount > 0 && (
+                <div className="flex items-center sm:col-span-2 lg:col-span-4">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setStaffRoleFilter('all')
+                      setStaffStatusFilter('all')
+                      setDepartmentId('')
+                      setJurisdictionId('')
+                      setOffset(0)
+                    }}
+                    className="text-xs font-medium text-[var(--ls-muted)] underline hover:text-[var(--ls-ink)]"
+                  >
+                    Clear filters
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
 
           <div className="p-0">
             {isMobileDirectory ? (
               loading && users.length === 0 ? (
                 <p className="p-6 text-center text-xs text-[var(--ls-muted)]">
-                  Loading registered directory…
+                  Loading directory…
                 </p>
               ) : users.length === 0 ? (
                 <p className="p-6 text-center text-xs text-[var(--ls-muted)]">
-                  No matching registered accounts. Adjust filters or search query.
+                  No matching accounts. Adjust filters or search query.
                 </p>
               ) : (
-                <ul aria-label="People directory mobile cards" className="divide-y divide-[var(--ls-divider)]">
+                <ul
+                  aria-label="People directory mobile cards"
+                  className="divide-y divide-[var(--ls-divider)]"
+                >
                   {users.map((u) => (
                     <li key={u.user_id}>
                       <button
@@ -733,16 +1080,17 @@ export const AdminPeoplePage: React.FC<AdminPeoplePageProps> = ({
                         className="flex w-full flex-col gap-1.5 px-4 py-3 text-left transition-colors hover:bg-[var(--ls-hover)]"
                       >
                         <div className="flex flex-wrap items-center justify-between gap-2">
-                          <span className="text-sm font-medium text-[var(--ls-ink)]">{u.display_name}</span>
-                          <div className="flex items-center gap-1.5">
-                            <StatusBadge label={u.user_type} tone={getRoleBadgeTone(u.user_type)} />
-                            <StatusBadge label={u.status} tone={getStatusBadgeTone(u.status)} />
-                          </div>
+                          <span className="text-sm font-medium text-[var(--ls-ink)]">
+                            {u.display_name}
+                          </span>
+                          <StatusBadge label={u.status} tone={getStatusBadgeTone(u.status)} />
                         </div>
                         <div className="break-all text-xs text-[var(--ls-muted)]">{u.email}</div>
-                        <div className="flex flex-wrap gap-x-3 gap-y-1 text-[11px] text-[var(--ls-muted)]">
-                          <span>Dept: {u.department_name || '—'}</span>
-                          <span>Jurisdiction: {u.jurisdiction_name || '—'}</span>
+                        <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+                          {renderRoleBadges(u)}
+                          <span className="text-[11px] text-[var(--ls-muted)]">
+                            {formatAssignedDepartments(u)}
+                          </span>
                         </div>
                       </button>
                     </li>
@@ -760,12 +1108,12 @@ export const AdminPeoplePage: React.FC<AdminPeoplePageProps> = ({
                 loading={loading}
                 loadingState={
                   <p className="p-6 text-center text-xs text-[var(--ls-muted)]">
-                    Loading registered directory…
+                    Loading directory…
                   </p>
                 }
                 emptyState={
                   <p className="p-6 text-center text-xs text-[var(--ls-muted)]">
-                    No matching registered accounts. Adjust filters or search query.
+                    No matching accounts. Adjust filters or search query.
                   </p>
                 }
               />
@@ -775,7 +1123,7 @@ export const AdminPeoplePage: React.FC<AdminPeoplePageProps> = ({
 
         {/* Pagination footer */}
         <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[var(--ls-muted)]">
-          <span>
+          <span className="ls-tabular">
             Showing {showingFrom}–{showingTo} of {totalUsersCount} (Page {currentPage} of{' '}
             {totalPages})
           </span>
@@ -800,7 +1148,7 @@ export const AdminPeoplePage: React.FC<AdminPeoplePageProps> = ({
         </div>
       </div>
 
-      {/* Member Detail & Staff Role Provisioning Drawer (/admin/people/:memberKey) */}
+      {/* Member Detail & Staff Lifecycle Drawer */}
       <Drawer
         open={Boolean(selectedMemberKey)}
         onClose={() => navigateSpa('/admin/people')}
@@ -811,117 +1159,166 @@ export const AdminPeoplePage: React.FC<AdminPeoplePageProps> = ({
         {memberLookupLoading ? (
           <p className="text-xs text-[var(--ls-muted)]">Loading member details…</p>
         ) : memberLookupError ? (
-          <InlineNotice tone="danger" description={memberLookupError} />
+          <InlineNotice
+            tone="danger"
+            description={memberLookupError}
+            actionLabel={selectedMemberKey ? 'Retry' : undefined}
+            onAction={selectedMemberKey ? () => void loadMemberDetail(selectedMemberKey) : undefined}
+          />
         ) : inspectedMember ? (
           <div className="space-y-5">
-            <div className="grid grid-cols-2 gap-3 rounded-[var(--ls-radius-panel)] border border-[var(--ls-divider)] bg-[var(--ls-surface-subtle)] p-3 text-xs">
-              <div>
-                <div className="text-[11px] text-[var(--ls-muted)]">Account Classification</div>
-                <div className="mt-1">
-                  <StatusBadge
-                    label={inspectedMember.user_type}
-                    tone={getRoleBadgeTone(inspectedMember.user_type)}
-                  />
-                </div>
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-[var(--ls-radius-panel)] border border-[var(--ls-divider)] bg-[var(--ls-surface-subtle)] p-3 text-xs">
+              <div className="space-y-1">
+                <div className="text-[11px] text-[var(--ls-muted)]">Effective roles</div>
+                {renderRoleBadges(inspectedMember)}
               </div>
-              <div>
-                <div className="text-[11px] text-[var(--ls-muted)]">Account Status</div>
-                <div className="mt-1">
-                  <StatusBadge
-                    label={inspectedMember.status}
-                    tone={getStatusBadgeTone(inspectedMember.status)}
-                  />
-                </div>
-              </div>
-              <div>
-                <div className="text-[11px] text-[var(--ls-muted)]">Department Scope</div>
-                <div className="mt-0.5 font-medium text-[var(--ls-ink)]">
-                  {inspectedMember.department_name || 'No staff assignment'}
-                </div>
-              </div>
-              <div>
-                <div className="text-[11px] text-[var(--ls-muted)]">Jurisdiction Scope</div>
-                <div className="mt-0.5 font-medium text-[var(--ls-ink)]">
-                  {inspectedMember.jurisdiction_name || '—'}
-                </div>
+              <div className="space-y-1 text-right">
+                <div className="text-[11px] text-[var(--ls-muted)]">Status</div>
+                <StatusBadge
+                  label={inspectedMember.status}
+                  tone={getStatusBadgeTone(inspectedMember.status)}
+                />
               </div>
             </div>
 
-            {inspectedMember.user_type === 'Admin' && (
+            {(inspectedMember.is_platform_admin || inspectedMember.user_type === 'Admin') && (
               <InlineNotice
                 tone="info"
-                description="Platform administrator membership authorizes governance & system setup only. It does not automatically grant operational grievance-case access."
+                description="Platform administrator membership authorizes governance and configuration only. Operational grievance case access requires a separate active departmental staff assignment."
               />
             )}
 
             {inspectedMember.status === 'Pending' && (
               <InlineNotice
                 tone="warning"
-                description="Invitation is awaiting Supabase email password activation by the recipient. Direct deletion, resend, or cancellation actions are not supported."
+                description="This invitation is awaiting email password setup by the recipient. Resend and cancel actions are not supported in the app; duplicate invitations are blocked server-side."
               />
             )}
 
+            {/* All Staff Assignments */}
+            <div className="space-y-2 border-t border-[var(--ls-divider)] pt-4">
+              <h3 className="text-sm font-medium text-[var(--ls-ink)]">Staff assignments</h3>
+              {(inspectedMember.assignments ?? []).length === 0 ? (
+                <p className="text-xs text-[var(--ls-muted)]">
+                  No department or jurisdiction assignments recorded.
+                </p>
+              ) : (
+                <ul className="divide-y divide-[var(--ls-divider)] rounded-[var(--ls-radius-panel)] border border-[var(--ls-divider)]">
+                  {(inspectedMember.assignments ?? []).map((a) => (
+                    <li
+                      key={a.id}
+                      className="flex flex-wrap items-center justify-between gap-2 px-3 py-2.5 text-xs"
+                    >
+                      <div className="space-y-0.5">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="font-medium text-[var(--ls-ink)]">
+                            {a.department_name}
+                          </span>
+                          <StatusBadge label={getStaffRoleLabel(a.role)} tone="neutral" />
+                          <StatusBadge
+                            label={a.effective_status}
+                            tone={getAssignmentTone(a.effective_status)}
+                          />
+                        </div>
+                        <div className="text-[11px] text-[var(--ls-muted)]">
+                          {a.jurisdiction_name || 'Department-wide'}
+                          {a.expires_at ? ` · Expires ${formatIstDisplay(a.expires_at)}` : ''}
+                        </div>
+                      </div>
+                      {a.effective_status === 'active' &&
+                        inspectedMember.user_id !== auth.userId && (
+                          <Button
+                            variant="secondary"
+                            size="sm"
+                            onClick={() => startEndAssignmentFromRow(a)}
+                          >
+                            End assignment
+                          </Button>
+                        )}
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+
+            {/* Contextual Lifecycle Actions */}
             <div className="border-t border-[var(--ls-divider)] pt-4">
-              <h3 className="text-sm font-semibold text-[var(--ls-ink)]">
-                Staff Role Provisioning
-              </h3>
+              <h3 className="text-sm font-medium text-[var(--ls-ink)]">Manage access</h3>
               <p className="mt-1 text-xs text-[var(--ls-muted)]">
-                Applies audited role transitions (`ASSIGN`, `PROMOTE`, `DEMOTE`, `REVOKE`). Account
-                deletion is unsupported and never performed here.
+                Add assignments, change roles, or end access per department. User accounts are never
+                deleted here.
               </p>
 
               {inspectedMember.user_id === auth.userId ? (
                 <div className="mt-3">
                   <InlineNotice
                     tone="warning"
-                    description="You cannot modify your own role or escalate privileges from this view."
+                    description="You cannot modify your own role or escalate privileges."
                   />
                 </div>
               ) : (
-                <form className="mt-3 space-y-3" onSubmit={handleRequestProvisionConfirm}>
-                  <div className="grid grid-cols-2 gap-3">
-                    <FormField label="Operation" htmlFor="prov-action">
-                      {({ id }) => (
-                        <Select
-                          id={id}
-                          value={provAction}
-                          onChange={(e) => setProvAction(e.target.value as ProvisionAction)}
-                        >
-                          <option value="ASSIGN">Assign</option>
-                          <option value="PROMOTE">Promote</option>
-                          <option value="DEMOTE">Demote</option>
-                          <option value="REVOKE">Revoke scope</option>
-                        </Select>
-                      )}
-                    </FormField>
-
-                    <FormField label="Target Role" htmlFor="prov-role">
-                      {({ id }) => (
-                        <Select
-                          id={id}
-                          value={provRole}
-                          disabled={provAction === 'REVOKE'}
-                          onChange={(e) =>
-                            setProvRole(e.target.value as 'officer' | 'supervisor' | 'admin')
-                          }
-                        >
-                          <option value="officer">Officer</option>
-                          <option value="supervisor">Supervisor</option>
-                          <option value="admin">Staff Admin</option>
-                        </Select>
-                      )}
-                    </FormField>
-                  </div>
-
-                  <FormField label="Department" htmlFor="prov-dept" required>
+                <form className="mt-3 space-y-3" onSubmit={handleRequestDrawerConfirm}>
+                  <FormField label="Action" htmlFor="drawer-lifecycle-action">
                     {({ id }) => (
                       <Select
                         id={id}
-                        value={provDeptId}
-                        onChange={(e) => setProvDeptId(e.target.value)}
+                        value={drawerAction}
+                        onChange={(e) => {
+                          setDrawerAction(e.target.value as DrawerLifecycleAction)
+                          setDrawerRole('')
+                          setDrawerJurId('')
+                          setDrawerExpiresAtIst('')
+                          setDrawerConfirmOpen(false)
+                          setDrawerConfirmSnapshot(null)
+                          setDrawerError(null)
+                        }}
+                      >
+                        <option value="add_assignment">Add assignment</option>
+                        <option value="change_role">Change role</option>
+                        <option value="end_assignment">End assignment</option>
+                      </Select>
+                    )}
+                  </FormField>
+
+                  {drawerAction !== 'end_assignment' && (
+                    <FormField label="Role" htmlFor="drawer-role" required>
+                      {({ id }) => (
+                        <Select
+                          id={id}
+                          value={drawerRole}
+                          onChange={(e) => {
+                            setDrawerRole(e.target.value as AdminStaffRole | '')
+                            setDrawerJurId('')
+                            setDrawerConfirmOpen(false)
+                            setDrawerConfirmSnapshot(null)
+                            setDrawerError(null)
+                          }}
+                          required
+                        >
+                          <option value="">Select role</option>
+                          <option value="officer">Officer</option>
+                          <option value="supervisor">Supervisor</option>
+                          <option value="admin">Department Admin</option>
+                        </Select>
+                      )}
+                    </FormField>
+                  )}
+
+                  <FormField label="Department" htmlFor="drawer-dept" required>
+                    {({ id }) => (
+                      <Select
+                        id={id}
+                        value={drawerDeptId}
+                        onChange={(e) => {
+                          setDrawerDeptId(e.target.value)
+                          setDrawerJurId('')
+                          setDrawerConfirmOpen(false)
+                          setDrawerConfirmSnapshot(null)
+                          setDrawerError(null)
+                        }}
                         required
                       >
-                        <option value="">Select department…</option>
+                        <option value="">Select department</option>
                         {departments.map((d) => (
                           <option key={d.id} value={d.id}>
                             {d.department_name}
@@ -933,290 +1330,477 @@ export const AdminPeoplePage: React.FC<AdminPeoplePageProps> = ({
 
                   <FormField
                     label={
-                      provAction !== 'REVOKE' && provRole === 'officer'
-                        ? 'Jurisdiction (Required for Officer)'
-                        : 'Jurisdiction (Optional)'
+                      drawerAction === 'end_assignment'
+                        ? 'Jurisdiction (leave blank to end all scopes in department)'
+                        : drawerRole === 'officer'
+                          ? 'Jurisdiction'
+                          : 'Jurisdiction (optional for department-wide)'
                     }
-                    htmlFor="prov-jur"
+                    htmlFor="drawer-jur"
+                    required={drawerAction !== 'end_assignment' && drawerRole === 'officer'}
                   >
                     {({ id }) => (
                       <Select
                         id={id}
-                        value={provJurId}
-                        onChange={(e) => setProvJurId(e.target.value)}
+                        value={drawerJurId}
+                        disabled={!drawerDeptId}
+                        onChange={(e) => {
+                          setDrawerJurId(e.target.value)
+                          setDrawerConfirmOpen(false)
+                          setDrawerConfirmSnapshot(null)
+                          setDrawerError(null)
+                        }}
+                        required={drawerAction !== 'end_assignment' && drawerRole === 'officer'}
                       >
                         <option value="">
-                          {provAction === 'REVOKE' ? 'All jurisdictions in department' : 'Select…'}
+                          {drawerAction === 'end_assignment'
+                            ? 'All scopes in selected department'
+                            : drawerRole === 'officer'
+                              ? 'Select mapped jurisdiction'
+                              : 'Department-wide'}
                         </option>
-                        {jurisdictions.map((j) => (
+                        {drawerAllowedJurisdictions.map((j) => (
                           <option key={j.id} value={j.id}>
-                            {j.name}
+                            {j.name} ({j.jurisdiction_level})
                           </option>
                         ))}
                       </Select>
                     )}
                   </FormField>
 
-                  <FormField label="Audit Reason" htmlFor="prov-reason" required>
+                  {drawerAction !== 'end_assignment' && (
+                    <FormField
+                      label="Expiration (optional, IST)"
+                      htmlFor="drawer-expiry"
+                    >
+                      {({ id }) => (
+                        <Input
+                          id={id}
+                          type="datetime-local"
+                          value={drawerExpiresAtIst}
+                          onChange={(e) => {
+                            setDrawerExpiresAtIst(e.target.value)
+                            setDrawerConfirmOpen(false)
+                            setDrawerConfirmSnapshot(null)
+                            setDrawerError(null)
+                          }}
+                        />
+                      )}
+                    </FormField>
+                  )}
+
+                  <FormField label="Audit reason" htmlFor="drawer-reason" required>
                     {({ id }) => (
                       <Input
                         id={id}
-                        value={provReason}
-                        onChange={(e) => setProvReason(e.target.value)}
-                        placeholder="Document administrative justification (min 3 chars)"
+                        type="text"
                         required
+                        minLength={3}
+                        value={drawerReason}
+                        onChange={(e) => {
+                          setDrawerReason(e.target.value)
+                          setDrawerConfirmOpen(false)
+                          setDrawerConfirmSnapshot(null)
+                          setDrawerError(null)
+                        }}
+                        placeholder="State reason for this change"
                       />
                     )}
                   </FormField>
 
-                  {provError && <InlineNotice tone="danger" description={provError} />}
+                  {drawerError && <InlineNotice tone="danger" description={drawerError} />}
 
                   <div className="flex justify-end pt-1">
                     <Button
                       type="submit"
-                      variant={provAction === 'REVOKE' ? 'danger' : 'primary'}
+                      variant={drawerAction === 'end_assignment' ? 'danger' : 'primary'}
                       size="sm"
-                      disabled={provBusy}
+                      disabled={drawerBusy}
                     >
-                      Review Provisioning Change
+                      Review change
                     </Button>
                   </div>
                 </form>
               )}
             </div>
+
+            {/* Audit History */}
+            {(inspectedMember.audit_history ?? []).length > 0 && (
+              <div className="space-y-2 border-t border-[var(--ls-divider)] pt-4">
+                <h3 className="text-sm font-medium text-[var(--ls-ink)]">Recent access history</h3>
+                <ul className="divide-y divide-[var(--ls-divider)] rounded-[var(--ls-radius-panel)] border border-[var(--ls-divider)] text-xs">
+                  {(inspectedMember.audit_history ?? []).slice(0, 10).map((item) => (
+                    <li key={item.id} className="space-y-0.5 px-3 py-2">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-medium text-[var(--ls-ink)]">
+                          {getHumanAuditAction(item.action)} · {getStaffRoleLabel(item.assigned_role)}
+                        </span>
+                        <span className="ls-tabular text-[11px] text-[var(--ls-muted)]">
+                          {formatIstDisplay(item.created_at)}
+                        </span>
+                      </div>
+                      <div className="text-[11px] text-[var(--ls-muted)]">{item.reason}</div>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
           </div>
         ) : null}
       </Drawer>
 
       <ConfirmDialog
-        open={provConfirmOpen}
-        onClose={() => setProvConfirmOpen(false)}
-        onConfirm={() => void handleConfirmProvision()}
-        title="Confirm Staff Provisioning Change"
-        description={getProvisionConsequence()}
-        confirmLabel={provBusy ? 'Applying…' : `Confirm ${provAction}`}
-        confirmVariant={provAction === 'REVOKE' ? 'danger' : 'primary'}
-        loading={provBusy}
+        open={drawerConfirmOpen && Boolean(drawerConfirmSnapshot)}
+        onClose={() => {
+          if (drawerBusy) return
+          setDrawerConfirmOpen(false)
+          setDrawerConfirmSnapshot(null)
+        }}
+        onConfirm={() => void handleConfirmDrawerAction()}
+        title="Confirm staff access change"
+        description={drawerConfirmSnapshot?.summary ?? ''}
+        confirmLabel={
+          drawerBusy
+            ? 'Applying…'
+            : drawerConfirmSnapshot?.action === 'REVOKE'
+              ? 'Confirm end assignment'
+              : 'Confirm change'
+        }
+        confirmVariant={drawerConfirmSnapshot?.action === 'REVOKE' ? 'danger' : 'primary'}
+        loading={drawerBusy}
       />
 
-      {/* Appoint / Invite Officer Modal */}
+      {/* Add Staff Member Modal */}
       <ModalDialog
         open={isModalOpen}
-        onClose={() => setIsModalOpen(false)}
-        title="Appoint Officer"
-        description="Assign an existing account or send a Supabase officer activation invite."
+        onClose={handleCloseModal}
+        title="Add Staff Member"
+        description="Assign an existing account or invite a new staff member by email."
         size="md"
       >
-        <div className="space-y-4">
-          <div className="grid grid-cols-2 gap-1.5 rounded-[var(--ls-radius-control)] border border-[var(--ls-divider)] bg-[var(--ls-surface-subtle)] p-1">
-            <button
-              type="button"
-              onClick={() => {
-                setModalMode('existing')
-                setModalError(null)
-              }}
-              className={`rounded py-1.5 text-xs font-medium transition-colors ${
-                modalMode === 'existing'
-                  ? 'bg-[var(--ls-brand-800)] text-white'
-                  : 'text-[var(--ls-ink)] hover:bg-[var(--ls-surface)]'
-              }`}
-            >
-              Existing User
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setModalMode('invite')
-                setModalError(null)
-              }}
-              className={`rounded py-1.5 text-xs font-medium transition-colors ${
-                modalMode === 'invite'
-                  ? 'bg-[var(--ls-brand-800)] text-white'
-                  : 'text-[var(--ls-ink)] hover:bg-[var(--ls-surface)]'
-              }`}
-            >
-              Invite by Email
-            </button>
+        {modalReviewOpen ? (
+          <div className="space-y-4 text-xs">
+            <div className="space-y-2 rounded-[var(--ls-radius-panel)] border border-[var(--ls-divider)] bg-[var(--ls-surface-subtle)] p-4">
+              <div className="font-medium text-[var(--ls-ink)]">Review before saving</div>
+              <dl className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
+                <div>
+                  <dt className="text-[11px] text-[var(--ls-muted)]">Person</dt>
+                  <dd className="font-medium text-[var(--ls-ink)]">
+                    {modalMode === 'existing'
+                      ? selectedPickerUser
+                        ? `${selectedPickerUser.display_name} (${selectedPickerUser.email})`
+                        : selectedUserId
+                      : `${inviteDisplayName.trim() || inviteEmail.trim()} (${inviteEmail.trim()})`}
+                  </dd>
+                </div>
+                <div>
+                  <dt className="text-[11px] text-[var(--ls-muted)]">Role</dt>
+                  <dd className="font-medium text-[var(--ls-ink)]">
+                    {modalRole ? getStaffRoleLabel(modalRole) : '—'}
+                  </dd>
+                </div>
+                <div>
+                  <dt className="text-[11px] text-[var(--ls-muted)]">Department</dt>
+                  <dd className="font-medium text-[var(--ls-ink)]">
+                    {selectedModalDept?.department_name || '—'}
+                  </dd>
+                </div>
+                <div>
+                  <dt className="text-[11px] text-[var(--ls-muted)]">Jurisdiction</dt>
+                  <dd className="font-medium text-[var(--ls-ink)]">
+                    {selectedModalJur ? selectedModalJur.name : 'Department-wide'}
+                  </dd>
+                </div>
+                <div>
+                  <dt className="text-[11px] text-[var(--ls-muted)]">Expiration</dt>
+                  <dd className="font-medium text-[var(--ls-ink)]">
+                    {parsedModalExpiry.iso ? formatIstDisplay(parsedModalExpiry.iso) : 'No expiration'}
+                  </dd>
+                </div>
+                <div>
+                  <dt className="text-[11px] text-[var(--ls-muted)]">Audit reason</dt>
+                  <dd className="font-medium text-[var(--ls-ink)]">
+                    {modalReason.trim() || 'Not specified'}
+                  </dd>
+                </div>
+              </dl>
+            </div>
+
+            {modalError && <InlineNotice tone="danger" description={modalError} />}
+
+            <div className="flex justify-end gap-2">
+              <Button
+                variant="secondary"
+                size="sm"
+                disabled={modalSubmitting}
+                onClick={() => setModalReviewOpen(false)}
+              >
+                Back to edit
+              </Button>
+              <Button
+                variant="primary"
+                size="sm"
+                disabled={modalSubmitting || Boolean(modalValidationIssue)}
+                onClick={() => void handleConfirmModalSubmit()}
+              >
+                {modalSubmitting ? 'Saving…' : 'Confirm assignment'}
+              </Button>
+            </div>
           </div>
+        ) : (
+          <div className="space-y-4">
+            <div className="grid grid-cols-2 gap-1.5 rounded-[var(--ls-radius-control)] border border-[var(--ls-divider)] bg-[var(--ls-surface-subtle)] p-1">
+              <button
+                type="button"
+                onClick={() => {
+                  setModalMode('existing')
+                  setSelectedUserId('')
+                  setModalRole('')
+                  setSelectedDeptCode('')
+                  setSelectedJurCode('')
+                  setModalReviewOpen(false)
+                  setModalError(null)
+                }}
+                className={`rounded py-1.5 text-xs font-medium transition-colors ${
+                  modalMode === 'existing'
+                    ? 'bg-[var(--ls-brand-800)] text-white'
+                    : 'text-[var(--ls-ink)] hover:bg-[var(--ls-surface)]'
+                }`}
+              >
+                Existing user
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setModalMode('invite')
+                  setSelectedUserId('')
+                  setModalRole('')
+                  setSelectedDeptCode('')
+                  setSelectedJurCode('')
+                  setModalReviewOpen(false)
+                  setModalError(null)
+                }}
+                className={`rounded py-1.5 text-xs font-medium transition-colors ${
+                  modalMode === 'invite'
+                    ? 'bg-[var(--ls-brand-800)] text-white'
+                    : 'text-[var(--ls-ink)] hover:bg-[var(--ls-surface)]'
+                }`}
+              >
+                Invite by email
+              </button>
+            </div>
 
-          <form className="space-y-4" onSubmit={handleAppointSubmit}>
-            {modalMode === 'existing' ? (
-              <div className="space-y-2.5">
-                <FormField label="Filter Eligible Accounts">
-                  {() => (
-                    <SearchInput
-                      ariaLabel="Filter eligible accounts by name or email"
-                      placeholder="Type name or email to search across all pages…"
-                      value={pickerSearch}
-                      onChange={(next) => setPickerSearch(next)}
-                      onDebouncedChange={(debounced) => setPickerQuery(debounced)}
-                      debounceMs={220}
-                      loading={pickerLoading}
-                    />
-                  )}
-                </FormField>
+            <form className="space-y-3" onSubmit={handleProceedModalReview}>
+              {modalMode === 'existing' ? (
+                <div className="space-y-2.5">
+                  <FormField label="Search accounts">
+                    {() => (
+                      <SearchInput
+                        ariaLabel="Search accounts by name or email"
+                        placeholder="Type name or email"
+                        value={pickerSearch}
+                        onChange={(next) => setPickerSearch(next)}
+                        onDebouncedChange={(debounced) => setPickerQuery(debounced)}
+                        debounceMs={220}
+                        loading={pickerLoading}
+                      />
+                    )}
+                  </FormField>
 
-                {pickerError && <InlineNotice tone="danger" description={pickerError} />}
-                {!pickerLoading && !pickerError && selectablePickerUsers.length === 0 && (
-                  <p className="text-xs text-[var(--ls-muted)]">
-                    No registered users matched "{pickerQuery || pickerSearch}".
-                  </p>
-                )}
+                  {pickerError && <InlineNotice tone="danger" description={pickerError} />}
 
-                <FormField label="Registered User" htmlFor="select-existing-user" required>
+                  <FormField label="Registered user" htmlFor="modal-existing-user" required>
+                    {({ id }) => (
+                      <Select
+                        id={id}
+                        value={selectedUserId}
+                        onChange={(e) => {
+                          setSelectedUserId(e.target.value)
+                          setModalRole('')
+                          setSelectedDeptCode('')
+                          setSelectedJurCode('')
+                          setModalReviewOpen(false)
+                          setModalError(null)
+                        }}
+                        required
+                      >
+                        <option value="">Select a user</option>
+                        {pickerUsers.map((u) => (
+                          <option key={u.user_id} value={u.user_id}>
+                            {u.display_name} ({u.email})
+                          </option>
+                        ))}
+                      </Select>
+                    )}
+                  </FormField>
+                </div>
+              ) : (
+                <div className="space-y-3">
+                  <FormField label="Email address" htmlFor="modal-invite-email" required>
+                    {({ id }) => (
+                      <Input
+                        id={id}
+                        type="email"
+                        required
+                        value={inviteEmail}
+                        onChange={(e) => {
+                          setInviteEmail(e.target.value)
+                          setModalReviewOpen(false)
+                          setModalError(null)
+                        }}
+                        placeholder="name@department.gov.in"
+                      />
+                    )}
+                  </FormField>
+                  <FormField label="Display name (optional)" htmlFor="modal-invite-name">
+                    {({ id }) => (
+                      <Input
+                        id={id}
+                        type="text"
+                        value={inviteDisplayName}
+                        onChange={(e) => {
+                          setInviteDisplayName(e.target.value)
+                          setModalReviewOpen(false)
+                        }}
+                        placeholder="Full name"
+                      />
+                    )}
+                  </FormField>
+                </div>
+              )}
+
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <FormField label="Role" htmlFor="modal-staff-role" required>
                   {({ id }) => (
                     <Select
                       id={id}
-                      value={selectedUserId}
-                      onChange={(e) => setSelectedUserId(e.target.value)}
+                      value={modalRole}
+                      onChange={(e) => {
+                        setModalRole(e.target.value as AdminStaffRole | '')
+                        setSelectedJurCode('')
+                        setModalReviewOpen(false)
+                        setModalError(null)
+                      }}
                       required
                     >
-                      <option value="">Select a user…</option>
-                      {selectablePickerUsers.map((u) => (
-                        <option key={u.user_id} value={u.user_id}>
-                          {u.display_name} ({u.email})
+                      <option value="">Select role</option>
+                      <option value="officer">Officer</option>
+                      <option value="supervisor">Supervisor</option>
+                      <option value="admin">Department Admin</option>
+                    </Select>
+                  )}
+                </FormField>
+
+                <FormField label="Department" htmlFor="modal-department" required>
+                  {({ id }) => (
+                    <Select
+                      id={id}
+                      value={selectedDeptCode}
+                      onChange={(e) => {
+                        setSelectedDeptCode(e.target.value)
+                        setSelectedJurCode('')
+                        setModalReviewOpen(false)
+                        setModalError(null)
+                      }}
+                      required
+                    >
+                      <option value="">Select department</option>
+                      {departments.map((d) => (
+                        <option key={d.id} value={d.source_department_id}>
+                          {d.department_name}
                         </option>
                       ))}
                     </Select>
                   )}
                 </FormField>
-
-                {selectedPickerUser && (
-                  <div className="rounded-[var(--ls-radius-panel)] border border-[var(--ls-divider)] bg-[var(--ls-surface-subtle)] px-3 py-2 text-xs">
-                    <div className="font-medium text-[var(--ls-ink)]">
-                      {selectedPickerUser.display_name} ({selectedPickerUser.email})
-                    </div>
-                    <div className="text-[11px] text-[var(--ls-muted)]">
-                      Current type: {selectedPickerUser.user_type}
-                      {selectedPickerUser.department_name
-                        ? ` · Assigned to ${selectedPickerUser.department_name}`
-                        : ' · No active department scope'}
-                    </div>
-                  </div>
-                )}
               </div>
-            ) : (
-              <div className="space-y-3">
-                <FormField label="Email Address" htmlFor="invite-email" required>
-                  {({ id }) => (
-                    <Input
-                      id={id}
-                      type="email"
-                      required
-                      value={inviteEmail}
-                      onChange={(e) => setInviteEmail(e.target.value)}
-                      placeholder="officer@loksuno.gov.in"
-                    />
-                  )}
-                </FormField>
-                <FormField label="Display Name (optional)" htmlFor="invite-name">
-                  {({ id }) => (
-                    <Input
-                      id={id}
-                      type="text"
-                      value={inviteDisplayName}
-                      onChange={(e) => setInviteDisplayName(e.target.value)}
-                      placeholder="Officer Full Name"
-                    />
-                  )}
-                </FormField>
-              </div>
-            )}
 
-            <FormField label="Department" htmlFor="officer-department" required>
-              {({ id }) => (
-                <Select
-                  id={id}
-                  value={selectedDeptCode}
-                  onChange={(e) => {
-                    const nextCode = e.target.value
-                    setSelectedDeptCode(nextCode)
-                    const nextDept =
-                      departments.find((d) => d.source_department_id === nextCode) ?? null
-                    if (nextDept && Array.isArray(nextDept.jurisdiction_ids) && nextDept.jurisdiction_ids.length > 0) {
-                      const currentJur = jurisdictions.find((j) => j.jurisdiction_code === selectedJurCode)
-                      if (!currentJur || !nextDept.jurisdiction_ids.includes(currentJur.id)) {
-                        setSelectedJurCode('')
-                      }
-                    } else if (!nextCode) {
-                      setSelectedJurCode('')
-                    }
-                  }}
-                  required
-                >
-                  <option value="">Select department…</option>
-                  {departments.map((d) => (
-                    <option key={d.id} value={d.source_department_id}>
-                      {d.department_name} ({d.source_department_id})
-                    </option>
-                  ))}
-                </Select>
-              )}
-            </FormField>
-
-            <FormField label="Jurisdiction (Required)" htmlFor="officer-jurisdiction" required>
-              {({ id }) => (
-                <Select
-                  id={id}
-                  value={selectedJurCode}
-                  onChange={(e) => setSelectedJurCode(e.target.value)}
-                  disabled={!selectedModalDept}
-                  required
-                >
-                  <option value="">
-                    {selectedModalDept
-                      ? modalAllowedJurisdictions.length > 0
-                        ? 'Select mapped jurisdiction…'
-                        : 'No mapped jurisdictions available'
-                      : 'Select department first…'}
-                  </option>
-                  {modalAllowedJurisdictions.map((j) => (
-                    <option key={j.id} value={j.jurisdiction_code}>
-                      {j.name} ({j.jurisdiction_level})
-                    </option>
-                  ))}
-                </Select>
-              )}
-            </FormField>
-
-            <div className="rounded-[var(--ls-radius-panel)] border border-[var(--ls-divider)] bg-[var(--ls-surface-subtle)] px-3 py-2 text-xs text-[var(--ls-muted)]">
-              Final Review: Appoints scoped <strong className="text-[var(--ls-ink)]">Officer</strong>{' '}
-              for{' '}
-              <strong className="text-[var(--ls-ink)]">
-                {modalMode === 'existing'
-                  ? selectedPickerUser
-                    ? `${selectedPickerUser.display_name} (${selectedPickerUser.email})`
-                    : 'selected user'
-                  : inviteEmail.trim() || 'invited email'}
-              </strong>{' '}
-              in{' '}
-              <strong className="text-[var(--ls-ink)]">
-                {selectedModalDept ? selectedModalDept.department_name : 'selected department'}
-              </strong>{' '}
-              /{' '}
-              <strong className="text-[var(--ls-ink)]">
-                {selectedModalJur ? selectedModalJur.name : 'selected jurisdiction'}
-              </strong>
-              .
-            </div>
-
-            {modalError && <InlineNotice tone="danger" description={modalError} />}
-
-            <div className="flex justify-end gap-2 pt-1">
-              <Button variant="secondary" size="sm" onClick={() => setIsModalOpen(false)}>
-                Cancel
-              </Button>
-              <Button
-                type="submit"
-                variant="primary"
-                size="sm"
-                disabled={modalSubmitting || !isAppointReady}
+              <FormField
+                label={
+                  modalRole === 'officer'
+                    ? 'Jurisdiction'
+                    : 'Jurisdiction (optional for department-wide)'
+                }
+                htmlFor="modal-jurisdiction"
+                required={modalRole === 'officer'}
               >
-                {modalSubmitting ? 'Appointing…' : 'Confirm Appointment'}
-              </Button>
-            </div>
-          </form>
-        </div>
+                {({ id }) => (
+                  <Select
+                    id={id}
+                    value={selectedJurCode}
+                    disabled={!selectedModalDept}
+                    onChange={(e) => {
+                      setSelectedJurCode(e.target.value)
+                      setModalReviewOpen(false)
+                      setModalError(null)
+                    }}
+                    required={modalRole === 'officer'}
+                  >
+                    <option value="">
+                      {!selectedModalDept
+                        ? 'Select department first'
+                        : modalRole === 'officer'
+                          ? 'Select mapped jurisdiction'
+                          : 'Department-wide'}
+                    </option>
+                    {modalAllowedJurisdictions.map((j) => (
+                      <option key={j.id} value={j.jurisdiction_code}>
+                        {j.name} ({j.jurisdiction_level})
+                      </option>
+                    ))}
+                  </Select>
+                )}
+              </FormField>
+
+              <FormField label="Expiration (optional, IST)" htmlFor="modal-expiry">
+                {({ id }) => (
+                  <Input
+                    id={id}
+                    type="datetime-local"
+                    value={modalExpiresAtIst}
+                    onChange={(e) => {
+                      setModalExpiresAtIst(e.target.value)
+                      setModalReviewOpen(false)
+                      setModalError(null)
+                    }}
+                  />
+                )}
+              </FormField>
+
+              <FormField label="Audit reason (optional)" htmlFor="modal-reason">
+                {({ id }) => (
+                  <Input
+                    id={id}
+                    type="text"
+                    value={modalReason}
+                    onChange={(e) => {
+                      setModalReason(e.target.value)
+                      setModalReviewOpen(false)
+                      setModalError(null)
+                    }}
+                    placeholder="Reason recorded in audit log"
+                  />
+                )}
+              </FormField>
+
+              {modalError && <InlineNotice tone="danger" description={modalError} />}
+
+              <div className="flex justify-end gap-2 pt-1">
+                <Button variant="secondary" size="sm" onClick={handleCloseModal}>
+                  Cancel
+                </Button>
+                <Button
+                  type="submit"
+                  variant="primary"
+                  size="sm"
+                  disabled={Boolean(modalValidationIssue)}
+                >
+                  Review assignment
+                </Button>
+              </div>
+            </form>
+          </div>
+        )}
       </ModalDialog>
     </WorkspaceShell>
   )

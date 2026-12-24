@@ -5,7 +5,8 @@ import type {
   AdminOptionsResponse,
   AdminSessionStatus,
   AdminSummary,
-  AdminUserListItem,
+  AdminUnstaffedScopesResponse,
+  AdminUserDetailResponse,
   AdminUserListResponse,
 } from '../types/admin'
 import { getCurrentAccessToken } from './authService'
@@ -53,8 +54,8 @@ export async function fetchAdminSummary(signal?: AbortSignal): Promise<AdminSumm
 }
 
 export interface FetchAdminUsersParams {
-  user_type?: 'all' | 'citizen' | 'officer' | 'admin'
-  officer_status?: 'all' | 'active' | 'inactive'
+  user_type?: 'all' | 'staff' | 'citizen' | 'officer' | 'supervisor' | 'dept_admin' | 'admin'
+  officer_status?: 'all' | 'active' | 'expired' | 'inactive' | 'pending'
   department_id?: string
   jurisdiction_id?: string
   search?: string
@@ -82,14 +83,24 @@ export async function fetchAdminUsers(
 export async function fetchAdminUserById(
   userId: string,
   signal?: AbortSignal,
-): Promise<AdminUserListItem> {
-  return adminRequest<AdminUserListItem>(`/api/v1/admin/users/${encodeURIComponent(userId)}`, {
+): Promise<AdminUserDetailResponse> {
+  return adminRequest<AdminUserDetailResponse>(`/api/v1/admin/users/${encodeURIComponent(userId)}`, {
     signal,
   })
 }
 
 export async function fetchAdminOptions(): Promise<AdminOptionsResponse> {
   return adminRequest<AdminOptionsResponse>('/api/v1/admin/options')
+}
+
+export async function fetchAdminUnstaffedScopes(
+  limit = 20,
+  signal?: AbortSignal,
+): Promise<AdminUnstaffedScopesResponse> {
+  return adminRequest<AdminUnstaffedScopesResponse>(
+    `/api/v1/admin/unstaffed-scopes?limit=${encodeURIComponent(String(limit))}`,
+    { signal },
+  )
 }
 
 export async function appointExistingOfficer(

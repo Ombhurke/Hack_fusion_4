@@ -102,35 +102,52 @@ describe('Admin QA Follow-Up Regressions (AQA-04..AQA-12)', () => {
       ],
     })
 
-    render(<AdminPeoplePage initialView="officers" />)
-    fireEvent.click(await screen.findByRole('button', { name: /\+ Add Officer/i }))
+    render(<AdminPeoplePage initialView="staff" />)
+    fireEvent.click(await screen.findByRole('button', { name: /\+ Add Staff Member/i }))
 
     const dialog = await screen.findByRole('dialog')
+    const roleSelect = within(dialog).getByLabelText(/^Role/i)
     const deptSelect = within(dialog).getByLabelText(/^Department/i)
-    const jurSelect = within(dialog).getByLabelText(/Jurisdiction \(Required\)/i)
-    const confirmBtn = within(dialog).getByRole('button', { name: /Confirm Appointment/i })
+    const jurSelect = within(dialog).getByLabelText(/^Jurisdiction/i)
+    const reviewBtn = within(dialog).getByRole('button', { name: /Review assignment/i })
 
+    expect((roleSelect as HTMLSelectElement).value).toBe('')
     expect((deptSelect as HTMLSelectElement).value).toBe('')
     expect((jurSelect as HTMLSelectElement).value).toBe('')
-    expect(confirmBtn).toBeDisabled()
+    expect(reviewBtn).toBeDisabled()
 
+    fireEvent.change(roleSelect, { target: { value: 'officer' } })
     fireEvent.change(deptSelect, { target: { value: 'D001' } })
     expect(within(dialog).getByRole('option', { name: /Zone Alpha/i })).toBeInTheDocument()
     expect(within(dialog).queryByRole('option', { name: /Zone Beta/i })).not.toBeInTheDocument()
 
-    // Invalid invite email keeps Confirm disabled
-    fireEvent.click(within(dialog).getByRole('button', { name: /Invite by Email/i }))
-    fireEvent.change(jurSelect, { target: { value: 'JUR_A' } })
-    fireEvent.change(within(dialog).getByLabelText(/Email Address/i), {
+    // Invalid invite email keeps Review disabled
+    fireEvent.click(within(dialog).getByRole('button', { name: /Invite by email/i }))
+    fireEvent.change(within(dialog).getByLabelText(/^Role/i), { target: { value: 'officer' } })
+    fireEvent.change(within(dialog).getByLabelText(/^Department/i), { target: { value: 'D001' } })
+    fireEvent.change(within(dialog).getByLabelText(/^Jurisdiction/i), {
+      target: { value: 'JUR_A' },
+    })
+    fireEvent.change(within(dialog).getByLabelText(/Email address/i), {
       target: { value: 'not-an-email' },
     })
-    expect(confirmBtn).toBeDisabled()
+    expect(reviewBtn).toBeDisabled()
     expect(adminApi.inviteAndAppointOfficer).not.toHaveBeenCalled()
   })
 
-  it('AQA-05 & F10-09a: isolates summary failure, ignores stale directory responses, and uses direct ID lookup', async () => {
+  it('AQA-05 & F10-09a: ignores stale directory responses, renders multi-role/expired badges, and uses direct ID lookup', async () => {
     vi.mocked(adminApi.fetchAdminOptions).mockResolvedValue({ departments: [], jurisdictions: [] })
-    vi.mocked(adminApi.fetchAdminSummary).mockRejectedValue(new Error('summary 503'))
+    vi.mocked(adminApi.fetchAdminUnstaffedScopes).mockResolvedValue({
+      items: [
+        {
+          department_id: 'd-1',
+          department_name: 'Water Works',
+          jurisdiction_id: 'j-1',
+          jurisdiction_name: 'Zone East',
+        },
+      ],
+      total: 1,
+    })
     let resolveSlow!: (v: Awaited<ReturnType<typeof adminApi.fetchAdminUsers>>) => void
     const slowUsers = new Promise<Awaited<ReturnType<typeof adminApi.fetchAdminUsers>>>((r) => {
       resolveSlow = r
@@ -141,19 +158,40 @@ describe('Admin QA Follow-Up Regressions (AQA-04..AQA-12)', () => {
         items: [
           {
             user_id: 'u-fresh',
-            display_name: 'Fresh User',
+            display_name: 'Fresh Supervisor',
             email: 'fresh@example.com',
             user_type: 'Officer',
+            is_platform_admin: false,
+            staff_roles: ['supervisor', 'admin'],
             department_id: null,
             department_name: null,
             jurisdiction_id: null,
             jurisdiction_name: null,
+            assigned_departments: ['Water Works', 'Roads'],
+            assignment_count: 2,
             status: 'Active',
             assignment_id: null,
             created_at: '2026-12-20T00:00:00Z',
           },
+          {
+            user_id: 'u-exp',
+            display_name: 'Expired Staff',
+            email: 'exp@example.com',
+            user_type: 'Officer',
+            is_platform_admin: false,
+            staff_roles: [],
+            department_id: null,
+            department_name: null,
+            jurisdiction_id: null,
+            jurisdiction_name: null,
+            assigned_departments: [],
+            assignment_count: 0,
+            status: 'Expired',
+            assignment_id: null,
+            created_at: '2026-12-19T00:00:00Z',
+          },
         ],
-        total: 1,
+        total: 2,
         limit: 20,
         offset: 0,
       })
@@ -162,12 +200,18 @@ describe('Admin QA Follow-Up Regressions (AQA-04..AQA-12)', () => {
       display_name: 'Deep Linked User',
       email: 'deep@example.com',
       user_type: 'Citizen',
+      is_platform_admin: false,
+      staff_roles: [],
       department_id: null,
       department_name: null,
       jurisdiction_id: null,
       jurisdiction_name: null,
+      assigned_departments: [],
+      assignment_count: 0,
       status: 'Active',
       assignment_id: null,
+      assignments: [],
+      audit_history: [],
       created_at: '2026-12-20T00:00:00Z',
     })
 
@@ -177,13 +221,12 @@ describe('Admin QA Follow-Up Regressions (AQA-04..AQA-12)', () => {
     await waitFor(() => {
       expect(adminApi.fetchAdminUsers).toHaveBeenCalledTimes(1)
     })
-    const officersTab = await screen.findByRole('radio', { name: /^Officers$/i })
-    fireEvent.click(officersTab)
+    fireEvent.click(await screen.findByRole('radio', { name: /^Citizens$/i }))
 
     await waitFor(() => {
-      expect(screen.getAllByText(/Fresh User/i).length).toBeGreaterThanOrEqual(1)
+      expect(screen.getAllByText(/Fresh Supervisor/i).length).toBeGreaterThanOrEqual(1)
     })
-    // Now resolve stale first response -> must NOT replace Fresh User
+    // Now resolve stale first response -> must NOT replace Fresh Supervisor
     resolveSlow({
       items: [
         {
@@ -206,9 +249,14 @@ describe('Admin QA Follow-Up Regressions (AQA-04..AQA-12)', () => {
     })
     await new Promise((r) => setTimeout(r, 20))
     expect(screen.queryByText(/Stale User/i)).not.toBeInTheDocument()
+    expect(screen.getAllByText('Supervisor').length).toBeGreaterThanOrEqual(1)
+    expect(screen.getAllByText('Dept Admin').length).toBeGreaterThanOrEqual(1)
+    expect(screen.getAllByText('Expired').length).toBeGreaterThanOrEqual(1)
+    expect(
+      screen.getByRole('button', { name: /1 unstaffed department scope/i }),
+    ).toBeInTheDocument()
     expect(adminApi.fetchAdminUserById).toHaveBeenCalledWith('deep-999', expect.any(AbortSignal))
     expect(screen.getAllByText(/Deep Linked User/i).length).toBeGreaterThanOrEqual(1)
-    expect(screen.getAllByText(/summary 503/i).length).toBeGreaterThanOrEqual(1)
   })
 
   it('AQA-06 & AQA-07: blank Open311 defaults, coordinate validation, payload-bound idempotency, empty vs error lookup', async () => {
@@ -419,5 +467,75 @@ describe('Admin QA Follow-Up Regressions (AQA-04..AQA-12)', () => {
     expect(screen.getByText(/Selection is for reference only/i)).toBeInTheDocument()
     const officerBtn = screen.getByRole('button', { name: /Departmental Officer/i })
     expect(officerBtn).toHaveAttribute('aria-pressed', 'false')
+  })
+
+  it('People UX: resets dependent fields on user/role/dept change and blocks stale drawer confirm', async () => {
+    const D1 = '11111111-1111-4111-8111-111111111111'
+    const J1 = '33333333-3333-4333-8333-333333333333'
+    vi.mocked(adminApi.fetchAdminOptions).mockResolvedValue({
+      departments: [
+        { id: D1, source_department_id: 'D001', department_name: 'PWD', jurisdiction_ids: [J1] },
+      ],
+      jurisdictions: [
+        { id: J1, jurisdiction_code: 'JUR_A', name: 'Zone Alpha', jurisdiction_level: 'TALUKA' },
+      ],
+    })
+    vi.mocked(adminApi.fetchAdminUsers).mockResolvedValue({
+      items: [
+        {
+          user_id: 'u-1',
+          display_name: 'User One',
+          email: 'u1@example.com',
+          user_type: 'Citizen',
+          department_id: null,
+          department_name: null,
+          jurisdiction_id: null,
+          jurisdiction_name: null,
+          status: 'Active',
+          assignment_id: null,
+          created_at: '2026-12-20T00:00:00Z',
+        },
+        {
+          user_id: 'u-2',
+          display_name: 'User Two',
+          email: 'u2@example.com',
+          user_type: 'Citizen',
+          department_id: null,
+          department_name: null,
+          jurisdiction_id: null,
+          jurisdiction_name: null,
+          status: 'Active',
+          assignment_id: null,
+          created_at: '2026-12-21T00:00:00Z',
+        },
+      ],
+      total: 2,
+      limit: 20,
+      offset: 0,
+    })
+
+    render(<AdminPeoplePage />)
+    fireEvent.click(await screen.findByRole('button', { name: /\+ Add Staff Member/i }))
+    const dialog = await screen.findByRole('dialog')
+
+    // Pick user 1, role, department, jurisdiction -> switch user 2 -> resets dependent fields
+    await waitFor(() => {
+      expect(within(dialog).getByRole('option', { name: /User One/i })).toBeInTheDocument()
+    })
+    fireEvent.change(within(dialog).getByLabelText(/Registered user/i), {
+      target: { value: 'u-1' },
+    })
+    fireEvent.change(within(dialog).getByLabelText(/^Role/i), { target: { value: 'officer' } })
+    fireEvent.change(within(dialog).getByLabelText(/^Department/i), { target: { value: 'D001' } })
+    fireEvent.change(within(dialog).getByLabelText(/^Jurisdiction/i), {
+      target: { value: 'JUR_A' },
+    })
+
+    fireEvent.change(within(dialog).getByLabelText(/Registered user/i), {
+      target: { value: 'u-2' },
+    })
+    expect((within(dialog).getByLabelText(/^Role/i) as HTMLSelectElement).value).toBe('')
+    expect((within(dialog).getByLabelText(/^Department/i) as HTMLSelectElement).value).toBe('')
+    expect((within(dialog).getByLabelText(/^Jurisdiction/i) as HTMLSelectElement).value).toBe('')
   })
 })
