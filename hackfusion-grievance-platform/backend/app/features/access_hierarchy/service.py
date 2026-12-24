@@ -316,7 +316,9 @@ def provision_staff_role(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="Audit reason must be at least 3 characters.",
         )
-    if payload.department_id is None:
+    if payload.department_id is None and not (
+        payload.action == "REVOKE" and payload.assignment_id is not None
+    ):
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="department_id is required when provisioning or revoking staff assignments.",
@@ -355,7 +357,12 @@ def provision_staff_role(
 
         with conn.cursor() as cur:
             try:
-                if clean_expiry is not None:
+                if payload.action == "REVOKE" and payload.assignment_id is not None:
+                    cur.execute(
+                        "SELECT app.admin_revoke_staff_assignment(%s)",
+                        (payload.assignment_id,),
+                    )
+                elif clean_expiry is not None:
                     cur.execute(
                         "SELECT app.admin_provision_staff_role(%s, %s, %s, %s, %s, %s)",
                         (
@@ -403,11 +410,16 @@ def provision_staff_role(
                     detail="Concurrent provisioning conflict detected. Please retry.",
                 ) from exc
             except errors.UndefinedFunction as exc:
+                migration_hint = (
+                    "20261224000400_phase1_rls_legal_hold_and_lifecycle_fixes.sql"
+                    if (payload.action == "REVOKE" and payload.assignment_id is not None)
+                    else "20261224000300_people_security_classification_and_lifecycle.sql"
+                )
                 raise HTTPException(
                     status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
                     detail=(
-                        "Requested provisioning capability requires "
-                        "migration 20261224000300_people_security_classification_and_lifecycle.sql."
+                        "Requested provisioning capability requires migration "
+                        f"{migration_hint}."
                     ),
                 ) from exc
             except (

@@ -59,6 +59,7 @@ class StaffProvisioningRequest(BaseModel):
     assigned_role: Literal["officer", "supervisor", "admin"]
     department_id: uuid.UUID | None = None
     jurisdiction_id: uuid.UUID | None = None
+    assignment_id: uuid.UUID | None = None
     action: ProvisionAction = "ASSIGN"
     expires_at: datetime | None = None
     reason: str = Field(..., min_length=3, max_length=500)

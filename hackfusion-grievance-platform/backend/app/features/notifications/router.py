@@ -47,11 +47,20 @@ def dispatch_outbox(
 
 @router.get("/outbox", response_model=OutboxListResponse)
 def get_outbox(
+    limit: int = 50,
+    offset: int = 0,
+    status: str | None = None,
     actor: AuthenticatedCitizen = Depends(get_current_citizen),
     settings: Settings = Depends(get_settings),
 ) -> OutboxListResponse:
     """Retrieve recent outbox notifications with delivery status."""
-    return list_outbox_items(actor_id=actor.user_id, settings=settings)
+    return list_outbox_items(
+        actor_id=actor.user_id,
+        settings=settings,
+        limit=limit,
+        offset=offset,
+        status_filter=status,
+    )
 
 
 @router.post("/suppress", response_model=SuppressionResponse)

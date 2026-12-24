@@ -326,6 +326,7 @@ def dispatch_outbox_batch(
     suppressed = 0
     storage_mode = "persisted"
 
+    claimed_to_send: list[tuple[Any, Any, Any, Any, Any, Any, Any, Any]] = []
     with open_rls_transaction(actor_id, settings=settings) as conn:
         is_admin, active_dept_ids = require_staff_or_platform_admin(
             conn, actor_id, detail=_STAFF_OUTBOX_AUTH_DETAIL
@@ -365,6 +366,7 @@ def dispatch_outbox_batch(
                         """,
                         (list(active_dept_ids), batch_size),
                     )
+                pending_rows = cur.fetchall()
                 cur.execute("RELEASE SAVEPOINT i3_dispatch_sp;")
             except psycopg.errors.UndefinedTable:
                 cur.execute("ROLLBACK TO SAVEPOINT i3_dispatch_sp;")
@@ -381,7 +383,7 @@ def dispatch_outbox_batch(
                     detail=_STAFF_OUTBOX_AUTH_DETAIL,
                 ) from exc
 
-            pending_rows = cur.fetchall()
+            lease_until = datetime.now(UTC) + timedelta(minutes=5)
             for row in pending_rows:
                 m_id, email, subject, body_html, body_text, retries, max_retries, idem_key = row
                 cur.execute(
@@ -396,39 +398,63 @@ def dispatch_outbox_batch(
                     suppressed += 1
                     continue
 
-                try:
-                    active_transport.send_email(
-                        recipient_email=str(email),
-                        subject=str(subject),
-                        body_text=str(body_text),
-                        body_html=str(body_html or f"<p>{body_text}</p>"),
-                        idempotency_key=str(idem_key),
-                    )
-                    cur.execute(
-                        """
-                        UPDATE app.notification_outbox
-                        SET status = 'SENT', sent_at = now(), last_error = NULL
-                        WHERE id = %s
-                        """,
-                        (m_id,),
-                    )
-                    dispatched += 1
-                except Exception as exc:
-                    new_retries = int(retries) + 1
-                    new_status = "FAILED" if new_retries >= int(max_retries) else "PENDING"
-                    backoff_seconds = min(3600, (2**new_retries) * 60)
-                    next_retry = datetime.now(UTC) + timedelta(seconds=backoff_seconds)
-                    err_text = redact_secrets(str(exc))[:300]
-                    cur.execute(
-                        """
-                        UPDATE app.notification_outbox
-                        SET retry_count = %s, status = %s, next_retry_at = %s,
-                            last_error = %s
-                        WHERE id = %s
-                        """,
-                        (new_retries, new_status, next_retry, err_text, m_id),
-                    )
-                    failed += 1
+                # Push next_retry_at forward to lease row before releasing DB lock during SMTP I/O.
+                cur.execute(
+                    """
+                    UPDATE app.notification_outbox
+                    SET next_retry_at = %s
+                    WHERE id = %s AND status = 'PENDING'
+                    """,
+                    (lease_until, m_id),
+                )
+                claimed_to_send.append(row)
+
+    # F10-06: Perform external SMTP/transport I/O outside any DB row lock / transaction.
+    outcomes: list[tuple[str, Any, int, str | None, datetime | None, str | None]] = []
+    for row in claimed_to_send:
+        m_id, email, subject, body_html, body_text, retries, max_retries, idem_key = row
+        try:
+            active_transport.send_email(
+                recipient_email=str(email),
+                subject=str(subject),
+                body_text=str(body_text),
+                body_html=str(body_html or f"<p>{body_text}</p>"),
+                idempotency_key=str(idem_key),
+            )
+            outcomes.append(("SENT", m_id, int(retries), None, None, None))
+            dispatched += 1
+        except Exception as exc:
+            new_retries = int(retries) + 1
+            new_status = "FAILED" if new_retries >= int(max_retries) else "PENDING"
+            backoff_seconds = min(3600, (2**new_retries) * 60)
+            next_retry = datetime.now(UTC) + timedelta(seconds=backoff_seconds)
+            err_text = redact_secrets(str(exc))[:300]
+            outcomes.append((new_status, m_id, new_retries, err_text, next_retry, err_text))
+            failed += 1
+
+    if outcomes:
+        with open_rls_transaction(actor_id, settings=settings) as conn:
+            with conn.cursor() as cur:
+                for new_status, m_id, new_retries, _, next_retry, err_text in outcomes:
+                    if new_status == "SENT":
+                        cur.execute(
+                            """
+                            UPDATE app.notification_outbox
+                            SET status = 'SENT', sent_at = now(), last_error = NULL
+                            WHERE id = %s
+                            """,
+                            (m_id,),
+                        )
+                    else:
+                        cur.execute(
+                            """
+                            UPDATE app.notification_outbox
+                            SET retry_count = %s, status = %s, next_retry_at = %s,
+                                last_error = %s
+                            WHERE id = %s
+                            """,
+                            (new_retries, new_status, next_retry, err_text, m_id),
+                        )
 
     return OutboxDispatchResponse(
         dispatched_count=dispatched,
@@ -442,10 +468,22 @@ def list_outbox_items(
     actor_id: uuid.UUID,
     settings: Settings,
     limit: int = 50,
+    *,
+    offset: int = 0,
+    status_filter: str | None = None,
 ) -> OutboxListResponse:
-    """Retrieve recent notifications from the outbox within caller's authorized scope."""
+    """Retrieve recent notifications from the outbox with accurate SQL total."""
     items: list[OutboxNotificationItem] = []
+    total_count = 0
     storage_mode = "persisted"
+    clean_limit = max(1, min(200, int(limit)))
+    clean_offset = max(0, int(offset))
+    clean_status = status_filter.strip().upper() if status_filter else None
+    if clean_status and clean_status not in {"PENDING", "SENT", "FAILED", "SUPPRESSED"}:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="Invalid outbox status filter.",
+        )
 
     with open_rls_transaction(actor_id, settings=settings) as conn:
         is_admin, active_dept_ids = require_staff_or_platform_admin(
@@ -459,33 +497,42 @@ def list_outbox_items(
                         status_code=status.HTTP_403_FORBIDDEN,
                         detail=_STAFF_OUTBOX_AUTH_DETAIL,
                     )
-                if is_admin:
-                    cur.execute(
-                        """
-                        SELECT id, recipient_email, subject, body_text, status,
-                               retry_count, max_retries, last_error, idempotency_key,
-                               next_retry_at, sent_at, created_at
-                        FROM app.notification_outbox
-                        ORDER BY created_at DESC
-                        LIMIT %s
-                        """,
-                        (limit,),
-                    )
-                else:
-                    cur.execute(
-                        """
-                        SELECT id, recipient_email, subject, body_text, status,
-                               retry_count, max_retries, last_error, idempotency_key,
-                               next_retry_at, sent_at, created_at
-                        FROM app.notification_outbox
-                        WHERE department_id = ANY(%s)
-                        ORDER BY created_at DESC
-                        LIMIT %s
-                        """,
-                        (list(active_dept_ids), limit),
-                    )
-                for r in cur.fetchall():
+                clauses: list[str] = []
+                params: list[Any] = []
+                if not is_admin:
+                    clauses.append("department_id = ANY(%s)")
+                    params.append(list(active_dept_ids))
+                if clean_status:
+                    clauses.append("status = %s")
+                    params.append(clean_status)
+                where_sql = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+                cur.execute(
+                    f"""
+                    SELECT id, recipient_email, subject, body_text, status,
+                           retry_count, max_retries, last_error, idempotency_key,
+                           next_retry_at, sent_at, created_at,
+                           COUNT(*) OVER() AS total_count
+                    FROM app.notification_outbox
+                    {where_sql}
+                    ORDER BY created_at DESC
+                    LIMIT %s OFFSET %s
+                    """,
+                    (*params, clean_limit, clean_offset),
+                )
+                rows = cur.fetchall()
+                for r in rows:
                     items.append(_row_to_outbox_item(r))
+                    if len(r) > 12 and r[12] is not None:
+                        total_count = int(r[12])
+                if not rows and clean_offset > 0:
+                    cur.execute(
+                        f"SELECT COUNT(*) FROM app.notification_outbox {where_sql}",
+                        tuple(params),
+                    )
+                    cnt_row = cur.fetchone()
+                    total_count = int(cnt_row[0]) if cnt_row and cnt_row[0] is not None else 0
+                elif not total_count and items:
+                    total_count = len(items)
                 cur.execute("RELEASE SAVEPOINT i3_list_outbox_sp;")
             except psycopg.errors.UndefinedTable:
                 cur.execute("ROLLBACK TO SAVEPOINT i3_list_outbox_sp;")
@@ -497,7 +544,7 @@ def list_outbox_items(
                     detail=_STAFF_OUTBOX_AUTH_DETAIL,
                 ) from exc
 
-    return OutboxListResponse(items=items, total=len(items), storage_mode=storage_mode)  # type: ignore[arg-type]
+    return OutboxListResponse(items=items, total=total_count, storage_mode=storage_mode)  # type: ignore[arg-type]
 
 
 def add_suppression_entry(
@@ -525,9 +572,15 @@ def add_suppression_entry(
                     (clean_email, payload.reason),
                 )
                 cur.execute("RELEASE SAVEPOINT i3_suppress_sp;")
-            except psycopg.errors.UndefinedTable:
+            except psycopg.errors.UndefinedTable as exc:
                 cur.execute("ROLLBACK TO SAVEPOINT i3_suppress_sp;")
-                storage_mode = "migration_pending"
+                raise HTTPException(
+                    status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                    detail=(
+                        "Notification suppressions table is not provisioned on this database. "
+                        "Apply pending notification migrations before modifying suppressions."
+                    ),
+                ) from exc
             except errors.InsufficientPrivilege as exc:
                 cur.execute("ROLLBACK TO SAVEPOINT i3_suppress_sp;")
                 raise HTTPException(

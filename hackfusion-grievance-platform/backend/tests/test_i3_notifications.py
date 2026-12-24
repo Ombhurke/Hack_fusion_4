@@ -288,7 +288,7 @@ def test_i3_dispatch_outbox_uses_real_transport_and_fails_honestly_when_unconfig
         unconf = dispatch_outbox_batch(user_id, Settings(app_env="test", _env_file=None))
     assert unconf.dispatched_count == 0
     assert unconf.failed_count == 2
-    assert any("SMTP_UNCONFIGURED" in str(u[1][3]) for u in updates)
+    assert any(len(u[1]) > 3 and "SMTP_UNCONFIGURED" in str(u[1][3]) for u in updates)
 
     # 2. With a real/injected transport, only succeeded deliveries mark SENT; errors schedule
     # backoff

@@ -808,7 +808,6 @@ class _OperationsSplitMixin:
     def list_split_plans(
         self, actor_user_id: UUID, *, source_department_id: UUID | None = None
     ) -> list[DepartmentSplitPlanView]:
-        self._activate_due_splits_best_effort()
         with self._open_rls(actor_user_id, self._settings) as conn:
             self._require_admin(conn, actor_user_id)
             where = "WHERE p.source_department_id = %s" if source_department_id else ""

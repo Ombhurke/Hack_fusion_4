@@ -144,6 +144,7 @@ class _OperationsLifecycleMixin:
             SELECT department_id
             FROM app.staff_assignments
             WHERE user_id = %s AND is_active = true
+              AND (expires_at IS NULL OR expires_at > now())
               AND role IN ('officer', 'supervisor', 'admin')
               AND department_id IS NOT NULL
             """,
@@ -153,7 +154,7 @@ class _OperationsLifecycleMixin:
         if not assigned:
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
-                detail="Active department staff assignment required.",
+                detail="Active unexpired department staff assignment required.",
             )
         if requested_dept_id is not None:
             if requested_dept_id not in assigned:
@@ -163,6 +164,47 @@ class _OperationsLifecycleMixin:
                 )
             return False, [requested_dept_id]
         return False, assigned
+
+    def _resolve_privileged_staff_scope(
+        self, conn: Any, actor_user_id: UUID
+    ) -> tuple[bool, list[tuple[UUID, UUID | None]]]:
+        """Require platform admin or active unexpired supervisor/admin scope."""
+        row = conn.execute("SELECT app.is_platform_admin(%s)", (str(actor_user_id),)).fetchone()
+        if row and bool(row[0]):
+            return True, []
+        rows = conn.execute(
+            """
+            SELECT department_id, jurisdiction_id
+            FROM app.staff_assignments
+            WHERE user_id = %s AND is_active = true
+              AND (expires_at IS NULL OR expires_at > now())
+              AND role IN ('supervisor', 'admin')
+              AND department_id IS NOT NULL
+            """,
+            (str(actor_user_id),),
+        ).fetchall()
+        scopes = [(r[0], r[1] if len(r) > 1 else None) for r in rows]
+        if not scopes:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Active unexpired supervisor or administrator authority required.",
+            )
+        return False, scopes
+
+    @staticmethod
+    def _scope_matches_job(
+        scopes: list[tuple[UUID, UUID | None]],
+        job_dept_id: UUID | None,
+        job_jur_id: UUID | None,
+    ) -> bool:
+        if job_dept_id is None:
+            return False
+        for sa_dept, sa_jur in scopes:
+            if sa_dept != job_dept_id:
+                continue
+            if sa_jur is None or sa_jur == job_jur_id:
+                return True
+        return False
 
     def set_employee_status(
         self,
@@ -409,7 +451,7 @@ class _OperationsLifecycleMixin:
         self, actor_user_id: UUID, job_id: UUID, *, force: bool, reason: str
     ) -> WorkflowJobView:
         with self._open_rls(actor_user_id, self._settings) as conn:
-            is_admin, scoped_depts = self._resolve_staff_scope(conn, actor_user_id, None)
+            is_admin, scoped_pairs = self._resolve_privileged_staff_scope(conn, actor_user_id)
 
         allowed_retry_statuses = (
             ("PENDING", "FAILED", "LEASED", "CANCELLED", "DEAD_LETTER")
@@ -421,7 +463,7 @@ class _OperationsLifecycleMixin:
                 """
                 SELECT j.id, j.job_type, j.grievance_id, g.tracking_ref, g.department_id,
                        d.department_name, j.status, j.attempt_count, j.last_error_code,
-                       j.lease_until, j.updated_at
+                       j.lease_until, j.updated_at, g.jurisdiction_id
                 FROM app.workflow_jobs j
                 LEFT JOIN app.grievances g ON g.id = j.grievance_id
                 LEFT JOIN app.departments d ON d.id = g.department_id
@@ -431,8 +473,12 @@ class _OperationsLifecycleMixin:
             ).fetchone()
             if not j_row:
                 raise HTTPException(status_code=404, detail="Workflow job not found.")
-            if not is_admin and j_row[4] not in scoped_depts:
-                raise HTTPException(status_code=403, detail="Unauthorized workflow job scope.")
+            job_jur_id = j_row[11] if len(j_row) > 11 else None
+            if not is_admin and not self._scope_matches_job(scoped_pairs, j_row[4], job_jur_id):
+                raise HTTPException(
+                    status_code=403,
+                    detail="Unauthorized workflow job department or jurisdiction scope.",
+                )
             if j_row[6] == "COMPLETED":
                 raise HTTPException(
                     status_code=409, detail="Completed workflow job cannot be retried."
@@ -514,13 +560,14 @@ class _OperationsLifecycleMixin:
         self, actor_user_id: UUID, job_id: UUID, *, reason: str
     ) -> WorkflowJobView:
         with self._open_rls(actor_user_id, self._settings) as conn:
-            is_admin, scoped_depts = self._resolve_staff_scope(conn, actor_user_id, None)
+            is_admin, scoped_pairs = self._resolve_privileged_staff_scope(conn, actor_user_id)
 
         with self._open_svc(self._settings, actor_user_id=actor_user_id) as conn:
             j_row = conn.execute(
                 """
                 SELECT j.id, j.job_type, j.grievance_id, g.tracking_ref, g.department_id,
-                       d.department_name, j.status, j.attempt_count, j.updated_at
+                       d.department_name, j.status, j.attempt_count, j.updated_at,
+                       j.lease_until, g.jurisdiction_id
                 FROM app.workflow_jobs j
                 LEFT JOIN app.grievances g ON g.id = j.grievance_id
                 LEFT JOIN app.departments d ON d.id = g.department_id
@@ -530,12 +577,36 @@ class _OperationsLifecycleMixin:
             ).fetchone()
             if not j_row:
                 raise HTTPException(status_code=404, detail="Workflow job not found.")
-            if not is_admin and j_row[4] not in scoped_depts:
-                raise HTTPException(status_code=403, detail="Unauthorized workflow job scope.")
+            job_lease_until = j_row[9] if len(j_row) > 9 else None
+            job_jur_id = j_row[10] if len(j_row) > 10 else None
+            if not is_admin and not self._scope_matches_job(scoped_pairs, j_row[4], job_jur_id):
+                raise HTTPException(
+                    status_code=403,
+                    detail="Unauthorized workflow job department or jurisdiction scope.",
+                )
             if j_row[6] in ("COMPLETED", "DEAD_LETTER"):
                 raise HTTPException(
                     status_code=409,
                     detail="Workflow job is already completed or dead-lettered.",
+                )
+            if (
+                j_row[6] == "LEASED"
+                and isinstance(job_lease_until, datetime)
+                and (
+                    (
+                        job_lease_until
+                        if job_lease_until.tzinfo
+                        else job_lease_until.replace(tzinfo=UTC)
+                    )
+                    > datetime.now(UTC)
+                )
+            ):
+                raise HTTPException(
+                    status_code=409,
+                    detail=(
+                        "Workflow job currently holds an active lease; wait for lease expiry "
+                        "before moving to dead-letter."
+                    ),
                 )
 
             upd = conn.execute(
@@ -548,6 +619,7 @@ class _OperationsLifecycleMixin:
                     updated_at = now()
                 WHERE id = %s
                   AND status IN ('PENDING', 'FAILED', 'LEASED', 'CANCELLED')
+                  AND (status <> 'LEASED' OR lease_until IS NULL OR lease_until <= now())
                 RETURNING updated_at
                 """,
                 (redact_secrets(reason)[:80], str(job_id)),
@@ -555,7 +627,9 @@ class _OperationsLifecycleMixin:
             if upd is None:
                 raise HTTPException(
                     status_code=409,
-                    detail="Workflow job is already completed or dead-lettered.",
+                    detail=(
+                        "Workflow job state changed concurrently or holds an active lease."
+                    ),
                 )
             conn.execute(
                 """
@@ -588,7 +662,6 @@ class _OperationsLifecycleMixin:
     def get_operations_dashboard(
         self, actor_user_id: UUID, *, department_id: UUID | None = None
     ) -> OperationsDashboardResponse:
-        self._activate_due_splits_best_effort()
         with self._open_rls(actor_user_id, self._settings) as conn:
             is_admin, scoped_depts = self._resolve_staff_scope(conn, actor_user_id, department_id)
             dept_filter_sql = "" if is_admin and not scoped_depts else "AND d.id = ANY(%s::uuid[])"
