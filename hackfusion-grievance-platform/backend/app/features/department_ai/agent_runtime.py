@@ -159,14 +159,29 @@ class DepartmentEmployeeGraphRunner:
                     }
             elapsed_ms = _current_elapsed_ms()
             remaining_budget = state["timeout_seconds"] - (elapsed_ms / 1000.0)
-            if remaining_budget <= 0.2:
+            min_turn_budget_s = min(3.0, max(0.5, float(state["timeout_seconds"]) * 0.2))
+            if remaining_budget < min_turn_budget_s:
+                _emit(
+                    "department_ai.budget_exhausted",
+                    {
+                        "step": state["steps_used"],
+                        "remaining_budget_ms": max(0, int(remaining_budget * 1000)),
+                        "min_required_ms": int(min_turn_budget_s * 1000),
+                        "resumable": True,
+                    },
+                    steps=state["steps_used"],
+                    tools=state["tool_calls_used"],
+                )
                 return {
                     "elapsed_active_ms": elapsed_ms,
                     "run_status": "failed",
                     "error_code": "BUDGET_EXHAUSTED",
                     "error_detail": (
-                        f"Run duration budget ({state['timeout_seconds']:.0f}s) exhausted."
+                        f"Insufficient remaining run budget ({remaining_budget:.1f}s left "
+                        f"of {state['timeout_seconds']:.0f}s; minimum {min_turn_budget_s:.1f}s "
+                        "required to start next model turn)."
                     ),
+                    "resumable": True,
                     "pending_tool_calls": [],
                 }
             if state["steps_used"] >= state["max_steps"]:
@@ -206,9 +221,16 @@ class DepartmentEmployeeGraphRunner:
                 )
             except ModelRuntimeError as exc:
                 elapsed_after = _current_elapsed_ms()
+                is_resumable = exc.code in {"PROVIDER_TIMEOUT", "PROVIDER_UNAVAILABLE"} and bool(
+                    exc.retryable
+                )
                 _emit(
                     "department_ai.model_failed",
-                    {"step": next_step, "error_code": exc.code},
+                    {
+                        "step": next_step,
+                        "error_code": exc.code,
+                        "resumable": is_resumable,
+                    },
                     steps=next_step,
                     tools=state["tool_calls_used"],
                 )
@@ -218,6 +240,7 @@ class DepartmentEmployeeGraphRunner:
                     "run_status": "failed",
                     "error_code": exc.code,
                     "error_detail": exc.detail,
+                    "resumable": is_resumable,
                     "pending_tool_calls": [],
                 }
 

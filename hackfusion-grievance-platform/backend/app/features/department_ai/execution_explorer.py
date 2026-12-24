@@ -325,104 +325,169 @@ def list_executions(
     _require_platform_admin(actor, ops_svc)
 
     where: list[str] = ["1=1"]
-    params: list[Any] = []
+    unified_params: list[Any] = []
 
     if execution_type == "grievance":
-        where.append("wr.grievance_id IS NOT NULL")
+        where.append("grievance_id IS NOT NULL")
     elif execution_type == "standalone":
-        where.append("wr.grievance_id IS NULL")
+        where.append("grievance_id IS NULL")
 
     if department_id is not None:
-        where.append("(g.department_id = %s OR latest_dar.department_id = %s)")
-        params.extend([str(department_id), str(department_id)])
+        where.append("dept_id = %s")
+        unified_params.append(str(department_id))
 
     if employee_id is not None:
-        where.append("latest_dar.department_agent_id = %s")
-        params.append(str(employee_id))
+        where.append("emp_id = %s")
+        unified_params.append(str(employee_id))
 
     if grievance_ref and grievance_ref.strip():
-        where.append("UPPER(g.tracking_ref) LIKE %s")
-        params.append(f"%{grievance_ref.strip().upper()}%")
+        where.append("UPPER(COALESCE(tracking_ref,'')) LIKE %s")
+        unified_params.append(f"%{grievance_ref.strip().upper()}%")
 
     if status_filter and status_filter.strip() and status_filter.lower() != "all":
-        where.append("UPPER(COALESCE(latest_dar.status, wr.status)) = %s")
-        params.append(status_filter.strip().upper())
+        where.append("UPPER(eff_status) = %s")
+        unified_params.append(status_filter.strip().upper())
 
     if outcome_filter and outcome_filter.strip() and outcome_filter.lower() != "all":
         of = outcome_filter.strip().lower()
         if of == "completed":
-            where.append(
-                "UPPER(COALESCE(latest_dar.status, wr.status)) IN ('COMPLETED','SUCCEEDED','DONE')"
-            )
+            where.append("UPPER(eff_status) IN ('COMPLETED','SUCCEEDED','DONE')")
         elif of == "failed":
-            where.append(
-                "UPPER(COALESCE(latest_dar.status, wr.status)) IN ('FAILED','DEAD_LETTER','ERROR')"
-            )
+            where.append("UPPER(eff_status) IN ('FAILED','DEAD_LETTER','ERROR')")
         elif of == "waiting":
             where.append(
-                "UPPER(COALESCE(latest_dar.status, wr.status)) IN ('INTERRUPTED','WAITING_FOR_INPUT','WAITING_APPROVAL')"
+                "UPPER(eff_status) IN ('INTERRUPTED','WAITING_FOR_INPUT','WAITING_APPROVAL','WAITING_HUMAN')"
             )
         elif of == "running":
-            where.append("UPPER(COALESCE(latest_dar.status, wr.status)) IN ('RUNNING','LEASED')")
+            where.append("UPPER(eff_status) IN ('RUNNING','LEASED')")
         elif of == "queued":
-            where.append("UPPER(COALESCE(latest_dar.status, wr.status)) IN ('PENDING','QUEUED')")
+            where.append("UPPER(eff_status) IN ('PENDING','QUEUED')")
         elif of == "cancelled":
-            where.append("UPPER(COALESCE(latest_dar.status, wr.status)) = 'CANCELLED'")
+            where.append("UPPER(eff_status) = 'CANCELLED'")
 
     if since is not None:
-        where.append("wr.created_at >= %s")
-        params.append(since)
+        where.append("created_at >= %s")
+        unified_params.append(since)
     if until is not None:
-        where.append("wr.created_at <= %s")
-        params.append(until)
+        where.append("created_at <= %s")
+        unified_params.append(until)
 
     if search and search.strip():
         like = f"%{search.strip()}%"
         where.append(
-            "(wr.id::text ILIKE %s OR wr.workflow_name ILIKE %s OR "
-            "COALESCE(g.tracking_ref,'') ILIKE %s OR COALESCE(d.department_name,'') ILIKE %s OR "
-            "COALESCE(da.employee_name,'') ILIKE %s)"
+            "(run_id::text ILIKE %s OR COALESCE(dar_id::text,'') ILIKE %s OR workflow_name ILIKE %s OR "
+            "COALESCE(tracking_ref,'') ILIKE %s OR COALESCE(department_name,'') ILIKE %s OR "
+            "COALESCE(employee_name,'') ILIKE %s)"
         )
-        params.extend([like, like, like, like, like])
+        unified_params.extend([like, like, like, like, like, like])
 
     where_sql = " AND ".join(where)
 
-    base_joins = """
-        FROM app.workflow_runs wr
-        LEFT JOIN app.grievances g ON g.id = wr.grievance_id
-        LEFT JOIN LATERAL (
-            SELECT dar.*
+    unified_cte = """
+        WITH unified_runs AS (
+            SELECT
+                wr.id AS run_id,
+                'workflow_run'::text AS run_source,
+                latest_dar.id AS dar_id,
+                wr.workflow_name,
+                COALESCE(latest_dar.status, wr.status) AS eff_status,
+                wr.grievance_id,
+                COALESCE(latest_dar.started_at, wr.started_at) AS started_at,
+                COALESCE(latest_dar.completed_at, wr.completed_at) AS completed_at,
+                wr.created_at,
+                g.tracking_ref,
+                COALESCE(g.is_sensitive, false) AS is_sensitive,
+                COALESCE(g.identity_hiding, false) AS identity_hiding,
+                d.id AS dept_id,
+                d.source_department_id,
+                d.department_name,
+                da.id AS emp_id,
+                da.employee_name,
+                latest_dar.run_kind,
+                latest_dar.published_revision_number,
+                latest_dar.model_provider,
+                latest_dar.model_name,
+                latest_dar.steps_used,
+                latest_dar.tool_calls_used,
+                latest_dar.duration_ms,
+                latest_dar.error_code AS error_code,
+                COALESCE(latest_wi.attempt_count, 0) AS attempt_count,
+                COALESCE(ev_counts.cnt, 0) AS event_count,
+                COALESCE(dar_counts.cnt, 0) AS child_runs_count,
+                COALESCE(ap_counts.cnt, 0) AS pending_approvals
+            FROM app.workflow_runs wr
+            LEFT JOIN app.grievances g ON g.id = wr.grievance_id
+            LEFT JOIN LATERAL (
+                SELECT dar.*
+                FROM app.department_ai_runs dar
+                WHERE dar.workflow_run_id = wr.id
+                ORDER BY dar.created_at DESC
+                LIMIT 1
+            ) latest_dar ON true
+            LEFT JOIN app.departments d ON d.id = COALESCE(latest_dar.department_id, g.department_id)
+            LEFT JOIN app.department_agents da ON da.id = latest_dar.department_agent_id
+            LEFT JOIN LATERAL (
+                SELECT wi.attempt_count
+                FROM app.department_ai_work_items wi
+                WHERE wi.workflow_run_id = wr.id
+                ORDER BY wi.updated_at DESC
+                LIMIT 1
+            ) latest_wi ON true
+            LEFT JOIN LATERAL (
+                SELECT COUNT(*)::int AS cnt
+                FROM app.department_ai_runs dar2
+                WHERE dar2.workflow_run_id = wr.id
+            ) dar_counts ON true
+            LEFT JOIN LATERAL (
+                SELECT COUNT(*)::int AS cnt
+                FROM app.execution_events ee
+                WHERE ee.workflow_run_id = wr.id
+            ) ev_counts ON true
+            LEFT JOIN LATERAL (
+                SELECT COUNT(*)::int AS cnt
+                FROM app.ai_action_approvals ap
+                WHERE wr.grievance_id IS NOT NULL
+                  AND ap.grievance_id = wr.grievance_id
+                  AND ap.status = 'PENDING'
+            ) ap_counts ON true
+
+            UNION ALL
+
+            SELECT
+                dar.id AS run_id,
+                'department_ai_run'::text AS run_source,
+                dar.id AS dar_id,
+                dar.run_kind AS workflow_name,
+                dar.status AS eff_status,
+                NULL::uuid AS grievance_id,
+                dar.started_at,
+                dar.completed_at,
+                dar.created_at,
+                NULL::text AS tracking_ref,
+                false AS is_sensitive,
+                false AS identity_hiding,
+                d.id AS dept_id,
+                d.source_department_id,
+                d.department_name,
+                da.id AS emp_id,
+                da.employee_name,
+                dar.run_kind,
+                dar.published_revision_number,
+                dar.model_provider,
+                dar.model_name,
+                dar.steps_used,
+                dar.tool_calls_used,
+                dar.duration_ms,
+                dar.error_code,
+                1 AS attempt_count,
+                0 AS event_count,
+                1 AS child_runs_count,
+                0 AS pending_approvals
             FROM app.department_ai_runs dar
-            WHERE dar.workflow_run_id = wr.id
-            ORDER BY dar.created_at DESC
-            LIMIT 1
-        ) latest_dar ON true
-        LEFT JOIN app.departments d ON d.id = COALESCE(latest_dar.department_id, g.department_id)
-        LEFT JOIN app.department_agents da ON da.id = latest_dar.department_agent_id
-        LEFT JOIN LATERAL (
-            SELECT wi.attempt_count, NULL::text AS last_error_code
-            FROM app.department_ai_work_items wi
-            WHERE wi.workflow_run_id = wr.id
-            ORDER BY wi.updated_at DESC
-            LIMIT 1
-        ) latest_job ON true
-        LEFT JOIN LATERAL (
-            SELECT COUNT(*)::int AS cnt
-            FROM app.department_ai_runs dar2
-            WHERE dar2.workflow_run_id = wr.id
-        ) dar_counts ON true
-        LEFT JOIN LATERAL (
-            SELECT COUNT(*)::int AS cnt
-            FROM app.execution_events ee
-            WHERE ee.workflow_run_id = wr.id
-        ) ev_counts ON true
-        LEFT JOIN LATERAL (
-            SELECT COUNT(*)::int AS cnt
-            FROM app.ai_action_approvals ap
-            WHERE wr.grievance_id IS NOT NULL
-              AND ap.grievance_id = wr.grievance_id
-              AND ap.status = 'PENDING'
-        ) ap_counts ON true
+            LEFT JOIN app.departments d ON d.id = dar.department_id
+            LEFT JOIN app.department_agents da ON da.id = dar.department_agent_id
+            WHERE dar.workflow_run_id IS NULL
+        )
     """
 
     try:
@@ -431,56 +496,34 @@ def list_executions(
                 _apply_actor_context(conn, actor.user_id)
                 cur.execute(
                     f"""
+                    {unified_cte}
                     SELECT COUNT(*)::int,
-                           COUNT(*) FILTER (WHERE wr.grievance_id IS NOT NULL)::int,
-                           COUNT(*) FILTER (WHERE wr.grievance_id IS NULL)::int
-                    {base_joins}
+                           COUNT(*) FILTER (WHERE grievance_id IS NOT NULL)::int,
+                           COUNT(*) FILTER (WHERE grievance_id IS NULL)::int
+                    FROM unified_runs
                     WHERE {where_sql}
                     """,
-                    params,
+                    unified_params,
                 )
                 total_count, grievance_count, standalone_count = cur.fetchone()
 
                 cur.execute(
                     f"""
+                    {unified_cte}
                     SELECT
-                        wr.id,
-                        wr.workflow_name,
-                        wr.status AS wr_status,
-                        wr.grievance_id,
-                        wr.started_at AS wr_started_at,
-                        wr.completed_at AS wr_completed_at,
-                        wr.created_at AS wr_created_at,
-                        g.tracking_ref,
-                        COALESCE(g.is_sensitive, false) AS is_sensitive,
-                        COALESCE(g.identity_hiding, false) AS identity_hiding,
-                        d.id AS dept_id,
-                        d.source_department_id,
-                        d.department_name,
-                        da.id AS emp_id,
-                        da.employee_name,
-                        latest_dar.run_kind,
-                        latest_dar.status AS dar_status,
-                        latest_dar.published_revision_number,
-                        latest_dar.model_provider,
-                        latest_dar.model_name,
-                        latest_dar.steps_used,
-                        latest_dar.tool_calls_used,
-                        latest_dar.duration_ms,
-                        latest_dar.error_code AS dar_error_code,
-                        latest_dar.started_at AS dar_started_at,
-                        latest_dar.completed_at AS dar_completed_at,
-                        COALESCE(latest_job.attempt_count, 0) AS attempt_count,
-                        latest_job.last_error_code,
-                        COALESCE(ev_counts.cnt, 0) AS event_count,
-                        COALESCE(dar_counts.cnt, 0) AS child_runs_count,
-                        COALESCE(ap_counts.cnt, 0) AS pending_approvals
-                    {base_joins}
+                        run_id, run_source, workflow_name, eff_status, grievance_id,
+                        started_at, completed_at, created_at, tracking_ref,
+                        is_sensitive, identity_hiding, dept_id, source_department_id,
+                        department_name, emp_id, employee_name, run_kind,
+                        published_revision_number, model_provider, model_name,
+                        steps_used, tool_calls_used, duration_ms, error_code,
+                        attempt_count, event_count, child_runs_count, pending_approvals
+                    FROM unified_runs
                     WHERE {where_sql}
-                    ORDER BY wr.created_at DESC
+                    ORDER BY created_at DESC
                     LIMIT %s OFFSET %s
                     """,
-                    [*params, limit, offset],
+                    [*unified_params, limit, offset],
                 )
                 rows = cur.fetchall()
     except HTTPException:
@@ -494,43 +537,43 @@ def list_executions(
 
     items: list[ExecutionListItem] = []
     for r in rows:
-        eff_status = str(r[16] or r[2] or "QUEUED")
+        eff_status = str(r[3] or "QUEUED")
         exec_type: Literal["grievance", "standalone"] = (
-            "grievance" if r[3] is not None else "standalone"
+            "grievance" if r[4] is not None else "standalone"
         )
         items.append(
             ExecutionListItem(
                 run_id=str(r[0]),
-                run_source="workflow_run",
+                run_source="department_ai_run" if r[1] == "department_ai_run" else "workflow_run",
                 execution_type=exec_type,
-                workflow_name=str(r[1]),
-                run_kind=str(r[15] or r[1]),
+                workflow_name=str(r[2]),
+                run_kind=str(r[16] or r[2]),
                 status=eff_status,
                 outcome=_derive_outcome(eff_status),
-                department_id=str(r[10]) if r[10] else None,
-                department_code=str(r[11]) if r[11] else None,
-                department_name=str(r[12]) if r[12] else None,
-                employee_id=str(r[13]) if r[13] else None,
-                employee_name=str(r[14]) if r[14] else None,
+                department_id=str(r[11]) if r[11] else None,
+                department_code=str(r[12]) if r[12] else None,
+                department_name=str(r[13]) if r[13] else None,
+                employee_id=str(r[14]) if r[14] else None,
+                employee_name=str(r[15]) if r[15] else None,
                 revision_number=int(r[17]) if r[17] is not None else None,
-                grievance_id=str(r[3]) if r[3] else None,
-                tracking_ref=str(r[7]) if r[7] else None,
-                is_sensitive=bool(r[8]),
-                identity_hiding=bool(r[9]),
-                is_synthetic=_is_synthetic_marker(tracking_ref=r[7], workflow_name=r[1]),
+                grievance_id=str(r[4]) if r[4] else None,
+                tracking_ref=str(r[8]) if r[8] else None,
+                is_sensitive=bool(r[9]),
+                identity_hiding=bool(r[10]),
+                is_synthetic=_is_synthetic_marker(tracking_ref=r[8], workflow_name=r[2]),
                 model_provider=str(r[18]) if r[18] else None,
                 model_name=str(r[19]) if r[19] else None,
                 steps_used=int(r[20]) if r[20] is not None else None,
                 tool_calls_used=int(r[21]) if r[21] is not None else None,
                 duration_ms=int(r[22]) if r[22] is not None else None,
-                error_code=str(r[23] or r[27]) if (r[23] or r[27]) else None,
-                started_at=r[24] or r[4],
-                completed_at=r[25] or r[5],
-                created_at=r[6],
-                attempt_count=int(r[26] or 0),
-                event_count=int(r[28] or 0),
-                child_runs_count=int(r[29] or 0),
-                pending_approvals=int(r[30] or 0),
+                error_code=str(r[23]) if r[23] else None,
+                started_at=r[5],
+                completed_at=r[6],
+                created_at=r[7],
+                attempt_count=int(r[24] or 0),
+                event_count=int(r[25] or 0),
+                child_runs_count=int(r[26] or 0),
+                pending_approvals=int(r[27] or 0),
             )
         )
 

@@ -209,14 +209,18 @@ class HttpxDepartmentModelTransport:
             )
 
         max_attempts = max(1, min(self._settings.llm_max_retries, 2) + 1)
-        deadline = time.monotonic() + max(1.0, timeout_seconds)
+        effective_budget = max(0.5, float(timeout_seconds))
+        min_attempt_budget = min(3.0, effective_budget)
+        deadline = time.monotonic() + effective_budget
         last_err: ModelRuntimeError | None = None
 
         for attempt in range(1, max_attempts + 1):
             remaining = deadline - time.monotonic()
+            if attempt > 1 and remaining < min_attempt_budget:
+                break
             if remaining <= 0.25:
                 break
-            call_timeout = min(timeout_seconds, remaining)
+            call_timeout = min(effective_budget, remaining)
             try:
                 if cleaned_provider == "google_gemini":
                     return self._call_gemini(
@@ -264,8 +268,21 @@ class HttpxDepartmentModelTransport:
                 if not exc.retryable or attempt >= max_attempts:
                     raise
                 is_rate_limit = "429" in exc.detail or "rate limit" in exc.detail.lower()
-                delay = min(2.0 * attempt, 5.0) if is_rate_limit else min(0.25 * attempt, 0.75)
-                time.sleep(min(delay, max(0.0, deadline - time.monotonic())))
+                if is_rate_limit:
+                    import re
+
+                    ra_match = re.search(r"Retry-After:\s*(\d+)s", exc.detail)
+                    if ra_match:
+                        delay = min(float(ra_match.group(1)), 12.0)
+                    else:
+                        delay = min(2.0 * attempt, 6.0)
+                else:
+                    delay = min(0.5 * attempt, 1.5)
+                remaining_after_sleep = deadline - time.monotonic() - delay
+                if remaining_after_sleep < min_attempt_budget:
+                    # Do not burn the last second on a doomed retry; surface retryable error cleanly.
+                    raise
+                time.sleep(delay)
 
         if last_err is not None:
             raise last_err

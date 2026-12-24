@@ -298,7 +298,8 @@ export const AdminExecutionExplorerPage: React.FC<AdminExecutionExplorerPageProp
       header: 'Activity',
       renderCell: (row) => (
         <div className="font-mono text-[11px] ls-tabular text-[var(--ls-ink-secondary)]">
-          {row.event_count} events · {row.tool_calls_used ?? 0} tools
+          {row.event_count} events ·{' '}
+          {row.tool_calls_used !== null ? `${row.tool_calls_used} tools` : 'tools n/a'}
           {row.attempt_count > 1 ? ` · ${row.attempt_count} attempts` : ''}
         </div>
       ),
@@ -360,7 +361,8 @@ export const AdminExecutionExplorerPage: React.FC<AdminExecutionExplorerPageProp
               <div className="px-4 py-3">
                 <div className="text-[11px] text-[var(--ls-muted)]">Tool Calls / Attempts</div>
                 <div className="mt-1 font-mono text-sm font-semibold ls-tabular text-[var(--ls-ink)]">
-                  {detail.run.tool_calls_used ?? 0} / {detail.run.attempt_count || 1}
+                  {detail.run.tool_calls_used !== null ? detail.run.tool_calls_used : '—'} /{' '}
+                  {detail.run.attempt_count || 1}
                 </div>
               </div>
               <div className="px-4 py-3">

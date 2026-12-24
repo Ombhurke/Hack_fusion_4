@@ -95,9 +95,7 @@ class PostgresWorkflowWorker:
         host = socket.gethostname()[:32] or "worker"
         self._worker_id = worker_id or f"loksuno-worker:{host}:{os.getpid()}:{uuid4().hex[:8]}"
         resolved_lease = (
-            self._settings.workflow_worker_lease_seconds
-            if lease_seconds is None
-            else lease_seconds
+            self._settings.workflow_worker_lease_seconds if lease_seconds is None else lease_seconds
         )
         self._lease_seconds = max(1, int(resolved_lease))
         raw_hb = (
@@ -492,43 +490,52 @@ class PostgresWorkflowWorker:
             ).fetchone()
             if upd is None:
                 return "skipped"
-            try:
-                tx_ctx = (
-                    conn.transaction()
-                    if callable(getattr(conn, "transaction", None))
-                    else contextlib.nullcontext()
-                )
-                with tx_ctx:
-                    conn.execute(
-                        """
-                        SELECT app.append_audit_event(
-                            %s::uuid, 'system', %s, 'app.workflow_jobs', %s,
-                            'workflow-worker-v1', 'FAILED', %s::jsonb
-                        )
-                        """,
-                        (
-                            str(job.grievance_id) if job.grievance_id else None,
-                            "workflow_job.dead_lettered"
-                            if new_status == "DEAD_LETTER"
-                            else "workflow_job.retry_scheduled",
-                            str(job.id),
-                            json.dumps(
-                                {
-                                    "job_type": job.job_type,
-                                    "attempt_count": job.attempt_count,
-                                    "error_code": safe_code,
-                                    "detail": safe_detail,
-                                }
-                            ),
-                        ),
-                    )
-            except psycopg.errors.InsufficientPrivilege as audit_exc:
-                logger.warning(
-                    "Audit event skipped for workflow job %s (%s): %s",
+            if self._active_job_actors.get(job.id) is None and job.grievance_id is None:
+                logger.info(
+                    "Skipping append_audit_event for unattributed workflow job %s (%s, %s); "
+                    "authoritative status persisted on app.workflow_jobs.",
                     job.id,
+                    job.job_type,
                     new_status,
-                    redact_secrets(str(audit_exc))[:200],
                 )
+            else:
+                try:
+                    tx_ctx = (
+                        conn.transaction()
+                        if callable(getattr(conn, "transaction", None))
+                        else contextlib.nullcontext()
+                    )
+                    with tx_ctx:
+                        conn.execute(
+                            """
+                            SELECT app.append_audit_event(
+                                %s::uuid, 'system', %s, 'app.workflow_jobs', %s,
+                                'workflow-worker-v1', 'FAILED', %s::jsonb
+                            )
+                            """,
+                            (
+                                str(job.grievance_id) if job.grievance_id else None,
+                                "workflow_job.dead_lettered"
+                                if new_status == "DEAD_LETTER"
+                                else "workflow_job.retry_scheduled",
+                                str(job.id),
+                                json.dumps(
+                                    {
+                                        "job_type": job.job_type,
+                                        "attempt_count": job.attempt_count,
+                                        "error_code": safe_code,
+                                        "detail": safe_detail,
+                                    }
+                                ),
+                            ),
+                        )
+                except psycopg.errors.InsufficientPrivilege as audit_exc:
+                    logger.warning(
+                        "Audit event skipped for workflow job %s (%s): %s",
+                        job.id,
+                        new_status,
+                        redact_secrets(str(audit_exc))[:200],
+                    )
         return "dead_lettered" if new_status == "DEAD_LETTER" else "failed_retry_scheduled"
 
     def _run_classification_job(self, job: ClaimedWorkflowJob) -> None:
