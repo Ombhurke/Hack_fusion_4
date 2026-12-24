@@ -749,12 +749,14 @@ export function AdminEmployeeEditorSections({
             Integrations, Mailbox &amp; External Connector Metadata
           </h3>
           <DepartmentMailboxAdminPanel
+            key={`mailbox-${draft.department_id}-${selectedPersistedEmployee?.id ?? 'none'}`}
             departmentId={draft.department_id}
             departmentAgentId={selectedPersistedEmployee?.id}
             refreshKey={mailboxRefreshKey}
           />
           <div className="border-t border-[var(--ls-divider)] pt-3">
             <ConnectorBindingsPanel
+              key={`connectors-${draft.department_id}`}
               bindings={draft.connector_bindings}
               persistedBindings={selectedPersistedEmployee?.connector_bindings}
               onChange={(nextBindings) => setDraft({ ...draft, connector_bindings: nextBindings })}
@@ -764,7 +766,11 @@ export function AdminEmployeeEditorSections({
       ) : null}
 
       {activeSection === 'knowledge' ? (
-        <AdminKnowledgePanel departmentId={draft.department_id} jurisdictions={departmentJurisdictions} />
+        <AdminKnowledgePanel
+          key={`knowledge-${draft.department_id}`}
+          departmentId={draft.department_id}
+          jurisdictions={departmentJurisdictions}
+        />
       ) : null}
 
       {showVersions ? (

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { verifyAdminMe } from '../../services/adminApi'
 import {
   getCurrentCitizenSession,
@@ -105,11 +105,18 @@ export function useAdminSessionGate(): AdminSessionState {
   const [errorMessage, setErrorMessage] = useState<string | null>(null)
   const [retryNonce, setRetryNonce] = useState(0)
 
+  // A05: Track mounted identity & epoch independently from module cache so sign-out/switch
+  // always clears privileged UI regardless of subscription firing order.
+  const mountedUserIdRef = useRef<string | null>(initialCached?.userId ?? null)
+  const mountedEpochRef = useRef(0)
+
   // Mounted hook subscribes directly to auth transitions so privileged UI clears immediately
-  // on sign-out or account switch even if no route remount occurs (AQA-10).
+  // on sign-out or account switch even if no route remount occurs (AQA-10 / A05).
   useEffect(() => {
     const unsubscribe = subscribeCitizenAuthState((nextSession) => {
       if (!nextSession || !nextSession.isAuthenticated || !nextSession.userId) {
+        mountedEpochRef.current += 1
+        mountedUserIdRef.current = null
         invalidateAdminSessionCache()
         setUserId(null)
         setEmail(null)
@@ -117,7 +124,12 @@ export function useAdminSessionGate(): AdminSessionState {
         setStatus('unauthenticated')
         return
       }
-      if (cachedAdminSession && nextSession.userId !== cachedAdminSession.userId) {
+      if (
+        (mountedUserIdRef.current && nextSession.userId !== mountedUserIdRef.current) ||
+        (cachedAdminSession && nextSession.userId !== cachedAdminSession.userId)
+      ) {
+        mountedEpochRef.current += 1
+        mountedUserIdRef.current = nextSession.userId
         invalidateAdminSessionCache()
         setUserId(null)
         setEmail(null)
@@ -131,13 +143,18 @@ export function useAdminSessionGate(): AdminSessionState {
 
   useEffect(() => {
     let active = true
+    const runMountedEpoch = mountedEpochRef.current
     const runVerify = async () => {
       try {
         const currentSession = await getCurrentCitizenSession()
-        if (!active) return
+        if (!active || mountedEpochRef.current !== runMountedEpoch) return
         const sessionUserId = currentSession?.userId ?? null
-        if (cachedAdminSession && sessionUserId && cachedAdminSession.userId !== sessionUserId) {
+        if (
+          (cachedAdminSession && sessionUserId && cachedAdminSession.userId !== sessionUserId) ||
+          (mountedUserIdRef.current && sessionUserId && mountedUserIdRef.current !== sessionUserId)
+        ) {
           invalidateAdminSessionCache()
+          mountedUserIdRef.current = sessionUserId
           setStatus('checking')
           setUserId(null)
           setEmail(null)
@@ -153,6 +170,7 @@ export function useAdminSessionGate(): AdminSessionState {
           cachedAdminSession.epoch === runEpoch &&
           Date.now() - cachedAdminSession.verifiedAt < ADMIN_VERIFY_TTL_MS
         ) {
+          mountedUserIdRef.current = cachedAdminSession.userId
           setUserId(cachedAdminSession.userId)
           setEmail(cachedAdminSession.email)
           setStatus('authorized')
@@ -160,20 +178,23 @@ export function useAdminSessionGate(): AdminSessionState {
         }
 
         const me = await verifyAdminMeForIdentity(sessionUserId, runEpoch)
-        if (!active || authEpoch !== runEpoch) return
+        if (!active || authEpoch !== runEpoch || mountedEpochRef.current !== runMountedEpoch) return
         if (sessionUserId !== null && me.user_id !== sessionUserId) return
+        mountedUserIdRef.current = me.user_id
         setUserId(me.user_id)
         setEmail(me.email)
         setErrorMessage(null)
         setStatus('authorized')
       } catch (err) {
-        if (!active) return
+        if (!active || mountedEpochRef.current !== runMountedEpoch) return
         if (err instanceof LokSunoApiError && err.status === 401) {
+          mountedUserIdRef.current = null
           invalidateAdminSessionCache()
           setUserId(null)
           setEmail(null)
           setStatus('unauthenticated')
         } else if (err instanceof LokSunoApiError && err.status === 403) {
+          mountedUserIdRef.current = null
           invalidateAdminSessionCache()
           setUserId(null)
           setEmail(null)

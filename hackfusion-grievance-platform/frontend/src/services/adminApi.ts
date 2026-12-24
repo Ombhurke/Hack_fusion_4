@@ -9,6 +9,7 @@ import type {
   AdminUserDetailResponse,
   AdminUserListResponse,
 } from '../types/admin'
+import { extractApiErrorDetail } from '../utils/apiError'
 import { getCurrentAccessToken } from './authService'
 import { LokSunoApiError } from './loksunoApi'
 
@@ -34,8 +35,8 @@ async function adminRequest<T>(path: string, init: RequestInit = {}): Promise<T>
   if (!response.ok) {
     let detail = `Request failed (${response.status})`
     try {
-      const errBody = (await response.json()) as { detail?: string }
-      if (errBody?.detail) detail = errBody.detail
+      const errBody = await response.json()
+      detail = extractApiErrorDetail(errBody, detail)
     } catch {
       // ignore non-json error bodies
     }

@@ -1,5 +1,6 @@
 import type { HistoricalStateReconstruction, OperationalReplayResponse } from './types'
 
+import { extractApiErrorDetail } from '../../utils/apiError'
 import { API_V1_BASE, featureAuthFetch as authFetch } from '../sharedAuthFetch'
 
 const API_BASE = API_V1_BASE
@@ -10,7 +11,7 @@ export async function fetchOperationalTimeline(
   const res = await authFetch(`${API_BASE}/replay/timeline/${grievanceId}`)
   if (!res.ok) {
     const errorData = await res.json().catch(() => ({}))
-    throw new Error(errorData.detail || `Failed to fetch timeline (${res.status})`)
+    throw new Error(extractApiErrorDetail(errorData, `Failed to fetch timeline (${res.status})`))
   }
   return res.json()
 }
@@ -24,7 +25,7 @@ export async function fetchHistoricalState(
   )
   if (!res.ok) {
     const errorData = await res.json().catch(() => ({}))
-    throw new Error(errorData.detail || `Failed to reconstruct state (${res.status})`)
+    throw new Error(extractApiErrorDetail(errorData, `Failed to reconstruct state (${res.status})`))
   }
   return res.json()
 }

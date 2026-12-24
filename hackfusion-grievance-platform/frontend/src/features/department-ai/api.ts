@@ -1,5 +1,6 @@
 import { getCurrentAccessToken } from '../../services/authService'
 import { LokSunoApiError } from '../../services/loksunoApi'
+import { extractApiErrorDetail } from '../../utils/apiError'
 import type {
   ActiveRunOperationsView,
   AdminAiCatalogResponse,
@@ -785,7 +786,7 @@ export async function previewKnowledgeUpload(file: File): Promise<KnowledgeUploa
   })
   if (!res.ok) {
     const errBody = await res.json().catch(() => ({}))
-    throw new Error(errBody.detail || `Upload preview failed (${res.status}).`)
+    throw new Error(extractApiErrorDetail(errBody, `Upload preview failed (${res.status}).`))
   }
   return (await res.json()) as KnowledgeUploadPreviewResponse
 }
@@ -801,7 +802,7 @@ export async function ingestKnowledgeUpload(
   })
   if (!res.ok) {
     const errBody = await res.json().catch(() => ({}))
-    throw new Error(errBody.detail || `Document ingestion failed (${res.status}).`)
+    throw new Error(extractApiErrorDetail(errBody, `Document ingestion failed (${res.status}).`))
   }
   return (await res.json()) as DepartmentKnowledgeSourceRecord
 }

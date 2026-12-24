@@ -133,9 +133,15 @@ export const AdminPeoplePage: React.FC<AdminPeoplePageProps> = ({
   const [viewTab, setViewTab] = useState<PeopleViewTab>(() => normalizeViewTab(initialView))
   const [staffRoleFilter, setStaffRoleFilter] = useState<StaffRoleFilter>('all')
   const [staffStatusFilter, setStaffStatusFilter] = useState<StaffStatusFilter>('all')
-  const [departmentId, setDepartmentId] = useState('')
+  const [departmentId, setDepartmentId] = useState(() => {
+    if (typeof window === 'undefined') return ''
+    return new URLSearchParams(window.location.search).get('department_id')?.trim() ?? ''
+  })
   const [jurisdictionId, setJurisdictionId] = useState('')
-  const [filtersExpanded, setFiltersExpanded] = useState(false)
+  const [filtersExpanded, setFiltersExpanded] = useState(() => {
+    if (typeof window === 'undefined') return false
+    return Boolean(new URLSearchParams(window.location.search).get('department_id')?.trim())
+  })
   const [searchInput, setSearchInput] = useState('')
   const [debouncedSearch, setDebouncedSearch] = useState('')
   const [offset, setOffset] = useState(0)

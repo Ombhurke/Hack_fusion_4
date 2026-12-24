@@ -461,7 +461,7 @@ class _OperationsSplitMixin:
                         ),
                     )
             elif dec.action == "cancel":
-                conn.execute(
+                canc_row = conn.execute(
                     """
                     UPDATE app.department_ai_work_items
                     SET status = 'HANDLED',
@@ -469,9 +469,14 @@ class _OperationsSplitMixin:
                         updated_at = now()
                     WHERE id = %s AND department_id = %s
                       AND status IN ('QUEUED_FOR_EMPLOYEE', 'BLOCKED_EMPLOYEE_UNAVAILABLE')
+                    RETURNING id
                     """,
                     (str(dec.work_item_id), str(src_dept_id)),
-                )
+                ).fetchone()
+                if canc_row is None:
+                    # Item already completed, running, or moved — record honestly instead of
+                    # claiming cancellation succeeded.
+                    pinned_kept_cnt += 1
             else:
                 pinned_kept_cnt += 1
 

@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react'
+import React, { useEffect, useRef, useState } from 'react'
 import {
   createAdminKnowledgeSource,
   deleteAdminKnowledgeSource,
@@ -57,6 +57,7 @@ export const AdminKnowledgePanel: React.FC<AdminKnowledgePanelProps> = ({
   const [uploadPreview, setUploadPreview] = useState<KnowledgeUploadPreviewResponse | null>(null)
   const [uploadEdited, setUploadEdited] = useState(false)
   const [dragging, setDragging] = useState(false)
+  const uploadSeqRef = useRef(0)
 
   const handleSelectUploadFile = async (file: File | null) => {
     if (!file) return
@@ -70,6 +71,7 @@ export const AdminKnowledgePanel: React.FC<AdminKnowledgePanelProps> = ({
       setError('File exceeds 5 MB upload limit.')
       return
     }
+    const reqSeq = ++uploadSeqRef.current
     setBusy(true)
     setError(null)
     setNotice(null)
@@ -77,6 +79,7 @@ export const AdminKnowledgePanel: React.FC<AdminKnowledgePanelProps> = ({
     setUploadEdited(false)
     try {
       const preview = await previewKnowledgeUpload(file)
+      if (uploadSeqRef.current !== reqSeq) return
       setUploadPreview(preview)
       const baseName = file.name.replace(/\.[^.]+$/, '')
       if (!sourceKey.trim()) {
@@ -98,17 +101,26 @@ export const AdminKnowledgePanel: React.FC<AdminKnowledgePanelProps> = ({
           : `Extracted ${preview.char_count} characters from ${preview.filename}. Review metadata and click "Upload & Index Full Document".`,
       )
     } catch (err) {
+      if (uploadSeqRef.current !== reqSeq) return
       setUploadFile(null)
       setUploadPreview(null)
       setError(err instanceof Error ? err.message : 'Unable to extract document preview.')
     } finally {
-      setBusy(false)
+      if (uploadSeqRef.current === reqSeq) {
+        setBusy(false)
+      }
     }
   }
 
   const handleIngestUpload = async () => {
     if (!uploadFile || !sourceKey.trim() || !title.trim()) {
       setError('Select a file and provide both source key and title before indexing.')
+      return
+    }
+    if (uploadEdited && !contentBody.trim()) {
+      setError(
+        'Corrected document text cannot be blank. Restore extracted text or cancel the edit before indexing.',
+      )
       return
     }
     setBusy(true)
@@ -124,7 +136,7 @@ export const AdminKnowledgePanel: React.FC<AdminKnowledgePanelProps> = ({
       form.append('access_classification', accessClass)
       if (jurisdictionId) form.append('jurisdiction_id', jurisdictionId)
       form.append('cross_department_readable', String(crossDeptReadable))
-      if (uploadEdited && contentBody.trim()) {
+      if (uploadEdited) {
         form.append('corrected_text', contentBody.trim())
       }
       const created = await ingestKnowledgeUpload(form)

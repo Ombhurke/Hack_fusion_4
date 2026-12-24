@@ -10,6 +10,7 @@ import type {
   StagedCleanupExecutionResponse,
 } from './types'
 
+import { extractApiErrorDetail } from '../../utils/apiError'
 import { API_V1_BASE, featureAuthFetch as authFetch } from '../sharedAuthFetch'
 
 const API_BASE = API_V1_BASE
@@ -18,7 +19,7 @@ export async function fetchRetentionPolicies(): Promise<RetentionPoliciesListRes
   const res = await authFetch(`${API_BASE}/retention/policies`)
   if (!res.ok) {
     const errorData = await res.json().catch(() => ({}))
-    throw new Error(errorData.detail || `Failed to fetch retention policies (${res.status})`)
+    throw new Error(extractApiErrorDetail(errorData, `Failed to fetch retention policies (${res.status})`))
   }
   return res.json()
 }
@@ -33,7 +34,7 @@ export async function simulateRetentionRun(
   })
   if (!res.ok) {
     const errorData = await res.json().catch(() => ({}))
-    throw new Error(errorData.detail || `Simulation failed (${res.status})`)
+    throw new Error(extractApiErrorDetail(errorData, `Simulation failed (${res.status})`))
   }
   return res.json()
 }
@@ -48,7 +49,7 @@ export async function executeRetentionRun(
   })
   if (!res.ok) {
     const errorData = await res.json().catch(() => ({}))
-    throw new Error(errorData.detail || `Execution failed (${res.status})`)
+    throw new Error(extractApiErrorDetail(errorData, `Execution failed (${res.status})`))
   }
   return res.json()
 }
@@ -63,7 +64,7 @@ export async function placeLegalHold(
   })
   if (!res.ok) {
     const errorData = await res.json().catch(() => ({}))
-    throw new Error(errorData.detail || `Legal hold failed (${res.status})`)
+    throw new Error(extractApiErrorDetail(errorData, `Legal hold failed (${res.status})`))
   }
   return res.json()
 }
@@ -75,7 +76,7 @@ export async function fetchLegalHolds(
   const res = await authFetch(`${API_BASE}/retention/legal-holds${qs}`)
   if (!res.ok) {
     const errorData = await res.json().catch(() => ({}))
-    throw new Error(errorData.detail || `Failed to load legal holds (${res.status})`)
+    throw new Error(extractApiErrorDetail(errorData, `Failed to load legal holds (${res.status})`))
   }
   return res.json()
 }
@@ -86,7 +87,7 @@ export async function triggerStagedEvidenceCleanup(): Promise<StagedCleanupExecu
   })
   if (!res.ok) {
     const errorData = await res.json().catch(() => ({}))
-    throw new Error(errorData.detail || `Staged cleanup failed (${res.status})`)
+    throw new Error(extractApiErrorDetail(errorData, `Staged cleanup failed (${res.status})`))
   }
   return res.json()
 }

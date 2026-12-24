@@ -139,6 +139,7 @@ export const DepartmentProvisioningAndSplitPanel: React.FC<
 
   const invalidateSplitPreview = () => {
     previewSeqRef.current += 1
+    setIsPreviewing(false)
     setActivePlan(null)
     setDecisionsByWorkItem({})
     setConfirmApplyOpen(false)
@@ -375,7 +376,7 @@ export const DepartmentProvisioningAndSplitPanel: React.FC<
         initialDecisions[item.work_item_id] = {
           work_item_id: item.work_item_id,
           action: item.is_running ? 'keep_pinned_on_source' : 'migrate_to_successor',
-          target_source_department_id: item.is_running ? null : codeA,
+          target_source_department_id: item.is_running ? null : null,
         }
       }
       setDecisionsByWorkItem(initialDecisions)

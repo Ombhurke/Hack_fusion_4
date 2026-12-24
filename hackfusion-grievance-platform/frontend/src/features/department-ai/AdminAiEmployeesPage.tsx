@@ -120,6 +120,7 @@ export function AdminAiEmployeesPage({
 
   // Department Members sub-view state
   const [deptMembers, setDeptMembers] = useState<AdminUserListItem[]>([])
+  const [deptMembersTotal, setDeptMembersTotal] = useState<number | null>(null)
   const [membersLoading, setMembersLoading] = useState(false)
   const [membersError, setMembersError] = useState<string | null>(null)
 
@@ -379,6 +380,7 @@ export function AdminAiEmployeesPage({
         .then((res) => {
           if (!active) return
           setDeptMembers(res.items)
+          setDeptMembersTotal(typeof res.total === 'number' ? res.total : res.items.length)
         })
         .catch((err) => {
           if (!active) return
@@ -1134,7 +1136,13 @@ export function AdminAiEmployeesPage({
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div>
                       <h2 className="text-sm font-semibold text-[var(--ls-ink)]">
-                        Assigned Department Staff ({deptMembers.length})
+                        Assigned Department Staff (
+                        {membersLoading
+                          ? 'loading…'
+                          : deptMembersTotal !== null
+                            ? deptMembersTotal
+                            : deptMembers.length}
+                        )
                       </h2>
                       <p className="text-xs text-[var(--ls-muted)]">
                         Select any member to inspect scopes or manage role provisioning in People.
@@ -1143,7 +1151,11 @@ export function AdminAiEmployeesPage({
                     <Button
                       variant="secondary"
                       size="sm"
-                      onClick={() => navigateSpa('/admin/people')}
+                      onClick={() =>
+                        navigateSpa(
+                          `/admin/people?department_id=${encodeURIComponent(selectedDept.id)}`,
+                        )
+                      }
                     >
                       Open People Directory
                     </Button>
