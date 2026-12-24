@@ -114,12 +114,12 @@ def _load_staff_scope(conn, user_id: UUID) -> StaffScope:
 def _validate_date_range(grain: TimeGrain, date_from: date, date_to: date) -> None:
     if date_from > date_to:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="date_from must be on or before date_to.",
         )
     if grain == "daily" and (date_to - date_from) > timedelta(days=MAX_DAILY_SPAN_DAYS):
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail=f"Daily grain cannot exceed {MAX_DAILY_SPAN_DAYS} days.",
         )
 
