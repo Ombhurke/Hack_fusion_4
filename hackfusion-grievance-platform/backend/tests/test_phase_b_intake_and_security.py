@@ -349,4 +349,4 @@ def test_admin_invite_prevalidates_department_and_reports_step2_recovery(monkeyp
     assert r_partial.status_code == 422
     assert invite_called["count"] == 1
     assert str(invited_id) in r_partial.json()["detail"]
-    assert "Appoint Existing Officer" in r_partial.json()["detail"]
+    assert "Add assignment" in r_partial.json()["detail"]

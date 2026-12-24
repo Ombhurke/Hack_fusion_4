@@ -1,4 +1,4 @@
-"""Protected FastAPI routes for Platform Admin user & officer management."""
+"""Protected FastAPI routes for Platform Admin user & staff management."""
 
 from __future__ import annotations
 
@@ -16,13 +16,15 @@ from app.schemas.admin import (
     AdminOptionsResponse,
     AdminSessionStatusResponse,
     AdminSummaryResponse,
-    AdminUserListItem,
+    AdminUnstaffedScopesResponse,
+    AdminUserDetailResponse,
     AdminUserListResponse,
 )
 from app.services.admin_service import (
     appoint_existing_officer,
     get_admin_options,
     get_admin_summary,
+    get_admin_unstaffed_scopes,
     get_admin_user_by_id,
     invite_and_appoint_officer,
     list_admin_users,
@@ -46,14 +48,18 @@ def get_summary(
     actor: AuthenticatedCitizen = Depends(get_current_citizen),
     settings: Settings = Depends(get_settings),
 ) -> AdminSummaryResponse:
-    """Return total users, total officers, and active officers."""
+    """Return effective user, staff, officer, platform admin, and unstaffed scope counts."""
     return get_admin_summary(actor, settings)
 
 
 @router.get("/users", response_model=AdminUserListResponse)
 def list_users(
-    user_type: Literal["all", "citizen", "officer", "admin"] = Query(default="all"),
-    officer_status: Literal["all", "active", "inactive"] = Query(default="all"),
+    user_type: Literal[
+        "all", "staff", "citizen", "officer", "supervisor", "dept_admin", "admin"
+    ] = Query(default="all"),
+    officer_status: Literal["all", "active", "expired", "inactive", "pending"] = Query(
+        default="all"
+    ),
     department_id: UUID | None = Query(default=None),
     jurisdiction_id: UUID | None = Query(default=None),
     search: str | None = Query(default=None, max_length=120),
@@ -62,7 +68,7 @@ def list_users(
     actor: AuthenticatedCitizen = Depends(get_current_citizen),
     settings: Settings = Depends(get_settings),
 ) -> AdminUserListResponse:
-    """List and filter registered users and officers."""
+    """List and filter deduplicated users and staff with intersecting scope filters."""
     return list_admin_users(
         actor,
         settings,
@@ -76,13 +82,13 @@ def list_users(
     )
 
 
-@router.get("/users/{user_id}", response_model=AdminUserListItem)
+@router.get("/users/{user_id}", response_model=AdminUserDetailResponse)
 def get_user_by_id(
     user_id: UUID,
     actor: AuthenticatedCitizen = Depends(get_current_citizen),
     settings: Settings = Depends(get_settings),
-) -> AdminUserListItem:
-    """Return a single registered user by exact ID for authorized platform admins (F10-09a)."""
+) -> AdminUserDetailResponse:
+    """Return a single registered user with all assignments & audit history (no 100-row scan)."""
     return get_admin_user_by_id(actor, user_id, settings)
 
 
@@ -91,8 +97,18 @@ def list_options(
     actor: AuthenticatedCitizen = Depends(get_current_citizen),
     settings: Settings = Depends(get_settings),
 ) -> AdminOptionsResponse:
-    """Return department and jurisdiction dropdown options."""
+    """Return department and jurisdiction dropdown options with authoritative mappings."""
     return get_admin_options(actor, settings)
+
+
+@router.get("/unstaffed-scopes", response_model=AdminUnstaffedScopesResponse)
+def list_unstaffed_scopes(
+    limit: int = Query(default=50, ge=1, le=200),
+    actor: AuthenticatedCitizen = Depends(get_current_citizen),
+    settings: Settings = Depends(get_settings),
+) -> AdminUnstaffedScopesResponse:
+    """Return mapped department/jurisdiction pairs without any effective active staff member."""
+    return get_admin_unstaffed_scopes(actor, settings, limit=limit)
 
 
 @router.post("/officers/appoint", response_model=AdminOfficerActionResponse)
@@ -101,7 +117,7 @@ def appoint_officer(
     actor: AuthenticatedCitizen = Depends(get_current_citizen),
     settings: Settings = Depends(get_settings),
 ) -> AdminOfficerActionResponse:
-    """Appoint an existing registered user as an officer."""
+    """Assign an existing registered user to a department/jurisdiction staff role."""
     return appoint_existing_officer(actor, payload, settings)
 
 
@@ -111,5 +127,5 @@ def invite_officer(
     actor: AuthenticatedCitizen = Depends(get_current_citizen),
     settings: Settings = Depends(get_settings),
 ) -> AdminOfficerActionResponse:
-    """Invite a new user by email via Supabase Auth Admin API and appoint as officer."""
+    """Invite a new user by email via Supabase Auth Admin API and assign a staff role."""
     return invite_and_appoint_officer(actor, payload, settings)

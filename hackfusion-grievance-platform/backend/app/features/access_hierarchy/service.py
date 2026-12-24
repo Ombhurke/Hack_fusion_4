@@ -247,11 +247,54 @@ def evaluate_access(
     )
 
 
-def _is_provisioning_admin(conn: Connection[Any], user_id: uuid.UUID) -> bool:
-    """Authorize either active platform_admins or active staff_assignments admin role."""
+def _is_provisioning_admin(
+    conn: Connection[Any], user_id: uuid.UUID, department_id: uuid.UUID | None = None
+) -> bool:
+    """Authorize active platform_admins globally or unexpired staff admin for target department."""
     if is_active_platform_admin(conn, user_id):
         return True
-    return resolve_actor_tier(conn, user_id) == "admin"
+    if department_id is None:
+        return False
+    now = datetime.now(UTC)
+    with conn.cursor() as cur:
+        try:
+            cur.execute("SAVEPOINT p6_dept_admin_chk")
+            cur.execute(
+                """
+                SELECT expires_at
+                FROM app.staff_assignments
+                WHERE user_id = %s
+                  AND department_id = %s
+                  AND is_active = true
+                  AND role = 'admin'
+                """,
+                (user_id, department_id),
+            )
+            rows = cur.fetchall()
+            cur.execute("RELEASE SAVEPOINT p6_dept_admin_chk")
+        except errors.UndefinedColumn:
+            cur.execute("ROLLBACK TO SAVEPOINT p6_dept_admin_chk")
+            cur.execute(
+                """
+                SELECT 1
+                FROM app.staff_assignments
+                WHERE user_id = %s
+                  AND department_id = %s
+                  AND is_active = true
+                  AND role = 'admin'
+                """,
+                (user_id, department_id),
+            )
+            return bool(cur.fetchall())
+    for row in rows:
+        exp = row[0] if row else None
+        if exp is None:
+            return True
+        if isinstance(exp, datetime):
+            aware = exp if exp.tzinfo else exp.replace(tzinfo=UTC)
+            if aware > now:
+                return True
+    return False
 
 
 def provision_staff_role(
@@ -267,6 +310,12 @@ def provision_staff_role(
                 "Administrators cannot modify their own staff assignments or escalate privileges."
             ),
         )
+    clean_reason = payload.reason.strip()
+    if len(clean_reason) < 3:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="Audit reason must be at least 3 characters.",
+        )
     if payload.department_id is None:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
@@ -281,26 +330,54 @@ def provision_staff_role(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="Officer role assignment requires a valid jurisdiction_id.",
         )
+    clean_expiry: datetime | None = None
+    if payload.expires_at is not None and payload.action != "REVOKE":
+        if payload.expires_at.tzinfo is None or payload.expires_at.utcoffset() is None:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail="Expiration timestamp must include an explicit timezone offset.",
+            )
+        clean_expiry = payload.expires_at.astimezone(UTC)
+        if clean_expiry <= datetime.now(UTC):
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail="Expiration timestamp must be in the future.",
+            )
 
     with open_rls_transaction(admin_id, settings=settings) as conn:
-        if not _is_provisioning_admin(conn, admin_id):
+        if not _is_provisioning_admin(conn, admin_id, payload.department_id):
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
-                detail="Only system or platform administrators may provision staff roles.",
+                detail=(
+                    "Active platform administrator or target-department admin access required."
+                ),
             )
 
         with conn.cursor() as cur:
             try:
-                cur.execute(
-                    "SELECT app.admin_provision_staff_role(%s, %s, %s, %s, %s)",
-                    (
-                        payload.target_user_id,
-                        payload.department_id,
-                        payload.jurisdiction_id,
-                        payload.assigned_role,
-                        payload.action,
-                    ),
-                )
+                if clean_expiry is not None:
+                    cur.execute(
+                        "SELECT app.admin_provision_staff_role(%s, %s, %s, %s, %s, %s)",
+                        (
+                            payload.target_user_id,
+                            payload.department_id,
+                            payload.jurisdiction_id,
+                            payload.assigned_role,
+                            payload.action,
+                            clean_expiry,
+                        ),
+                    )
+                else:
+                    cur.execute(
+                        "SELECT app.admin_provision_staff_role(%s, %s, %s, %s, %s)",
+                        (
+                            payload.target_user_id,
+                            payload.department_id,
+                            payload.jurisdiction_id,
+                            payload.assigned_role,
+                            payload.action,
+                        ),
+                    )
                 row = cur.fetchone()
                 assignment_id = row[0] if row and row[0] is not None else None
             except errors.InsufficientPrivilege as exc:
@@ -320,10 +397,24 @@ def provision_staff_role(
                     status_code=status.HTTP_409_CONFLICT,
                     detail="Target user already holds an active assignment for this scope.",
                 ) from exc
+            except (errors.SerializationFailure, errors.DeadlockDetected) as exc:
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail="Concurrent provisioning conflict detected. Please retry.",
+                ) from exc
+            except errors.UndefinedFunction as exc:
+                raise HTTPException(
+                    status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                    detail=(
+                        "Requested provisioning capability requires "
+                        "migration 20261224000300_people_security_classification_and_lifecycle.sql."
+                    ),
+                ) from exc
             except (
                 errors.RaiseException,
                 errors.CheckViolation,
                 errors.ForeignKeyViolation,
+                errors.InvalidParameterValue,
             ) as exc:
                 raise HTTPException(
                     status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
@@ -353,7 +444,7 @@ def provision_staff_role(
                         payload.assigned_role,
                         payload.department_id,
                         payload.action,
-                        payload.reason,
+                        clean_reason,
                     ),
                 )
                 cur.execute("RELEASE SAVEPOINT p6_prov_sp;")
@@ -392,6 +483,7 @@ def provision_staff_role(
                     "jurisdiction_id": str(payload.jurisdiction_id)
                     if payload.jurisdiction_id
                     else None,
+                    "expires_at": clean_expiry.isoformat() if clean_expiry else None,
                     "action": payload.action,
                 },
             ),
