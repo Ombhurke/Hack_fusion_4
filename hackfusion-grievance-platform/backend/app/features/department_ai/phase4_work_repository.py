@@ -14,6 +14,7 @@ from app.features.ai_case.guardrails import redact_secrets
 from app.features.department_ai.action_policy_and_execution import (
     ClaimedWorkItemExecution,
 )
+from app.features.department_ai.ai_status import derive_officer_ai_status
 from app.features.department_ai.classification_schemas import (
     DepartmentWorkItemRecord,
     TriageExecutionEventSummary,
@@ -22,7 +23,9 @@ from app.features.department_ai.conversation_repository import PostgresCheckpoin
 from app.features.department_ai.phase4_schemas import (
     AiTaskAssignmentRecord,
     DepartmentWorkExecutionRecord,
+    PaginatedWorkItemsResponse,
     StaffSupervisorOverviewResponse,
+    WorkItemBucketCounts,
 )
 from app.features.department_ai.tools import PinnedToolExecutionContext
 
@@ -100,7 +103,9 @@ class _Phase4WorkRepoMixin:
         return str(row[0])
 
     @staticmethod
-    def _row_to_work_execution(row: tuple[Any, ...]) -> DepartmentWorkExecutionRecord:
+    def _row_to_work_execution(
+        row: tuple[Any, ...], *, has_pending_approval: bool = False
+    ) -> DepartmentWorkExecutionRecord:
         wi = DepartmentWorkItemRecord(
             id=row[0],
             grievance_id=row[1],
@@ -117,6 +122,11 @@ class _Phase4WorkRepoMixin:
             safe_summary=str(row[12] or ""),
             created_at=row[13],
             updated_at=row[14],
+        )
+        ai_summary = derive_officer_ai_status(
+            str(row[10]),
+            has_pending_approval=has_pending_approval,
+            grievance_status=str(row[17]) if row[17] is not None else None,
         )
         return DepartmentWorkExecutionRecord(
             work_item=wi,
@@ -135,6 +145,9 @@ class _Phase4WorkRepoMixin:
             started_at=row[27],
             completed_at=row[28],
             tool_receipts=list(row[29] or []),
+            officer_ai_status=ai_summary.label,
+            human_action_needed=ai_summary.human_action_needed,
+            actor_hint=ai_summary.actor_hint,
         )
 
     @staticmethod
@@ -234,6 +247,158 @@ class _Phase4WorkRepoMixin:
                 params,
             ).fetchall()
             return [self._row_to_work_execution(r) for r in rows]
+
+    def list_work_items_paged(
+        self,
+        actor_user_id: UUID,
+        *,
+        bucket: str = "all",
+        department_id: UUID | None = None,
+        search: str | None = None,
+        limit: int = 25,
+        offset: int = 0,
+    ) -> PaginatedWorkItemsResponse:
+        """Server-filtered, paginated, true-count query replacing the recent-60 cap."""
+        clean_limit = max(1, min(100, int(limit)))
+        clean_offset = max(0, int(offset))
+        clean_bucket = (bucket or "all").strip().lower()
+        allowed_buckets = {
+            "all",
+            "active_ai",
+            "needs_my_action",
+            "pending_approvals",
+            "blocked_or_failed",
+            "completed_ai",
+        }
+        if clean_bucket not in allowed_buckets:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail=f"Unsupported work-item filter bucket: {clean_bucket}",
+            )
+
+        with self._open_rls(actor_user_id, self._settings) as conn:
+            role = self._require_staff(conn, actor_user_id)
+            is_supervisor_or_admin = role in {"supervisor", "admin"}
+            if clean_bucket == "pending_approvals" and not is_supervisor_or_admin:
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="Pending approvals queue requires supervisor or administrator access.",
+                )
+
+            base_clauses: list[str] = []
+            base_params: list[Any] = []
+            if department_id is not None:
+                base_clauses.append("wi.department_id = %s")
+                base_params.append(str(department_id))
+            if search and search.strip():
+                like = f"%{search.strip()}%"
+                base_clauses.append(
+                    "(g.tracking_ref ILIKE %s OR g.title ILIKE %s "
+                    "OR COALESCE(wi.blocked_reason, '') ILIKE %s)"
+                )
+                base_params.extend([like, like, like])
+            base_where = f"WHERE {' AND '.join(base_clauses)}" if base_clauses else ""
+
+            pending_exists = (
+                "EXISTS ("
+                "SELECT 1 FROM app.ai_action_approvals ap "
+                "WHERE ap.work_item_id = wi.id AND ap.status = 'PENDING'"
+                ")"
+            )
+
+            counts_row = conn.execute(
+                f"""
+                SELECT
+                    COUNT(*) FILTER (
+                        WHERE wi.status IN ('QUEUED_FOR_EMPLOYEE', 'RUNNING')
+                    )::int AS active_ai,
+                    COUNT(*) FILTER (
+                        WHERE wi.status IN (
+                            'WAITING_FOR_REVIEW',
+                            'ACKNOWLEDGED_BY_STAFF',
+                            'BLOCKED_EMPLOYEE_UNAVAILABLE',
+                            'FAILED'
+                        )
+                    )::int AS needs_my_action,
+                    COUNT(*) FILTER (WHERE {pending_exists})::int AS pending_approvals,
+                    COUNT(*) FILTER (
+                        WHERE wi.status IN ('BLOCKED_EMPLOYEE_UNAVAILABLE', 'FAILED')
+                    )::int AS blocked_or_failed,
+                    COUNT(*) FILTER (
+                        WHERE wi.status IN ('COMPLETED', 'HANDLED')
+                    )::int AS completed_ai,
+                    COUNT(*)::int AS total
+                FROM app.department_ai_work_items wi
+                JOIN app.grievances g ON g.id = wi.grievance_id
+                {base_where}
+                """,
+                tuple(base_params),
+            ).fetchone()
+
+            counts = WorkItemBucketCounts(
+                active_ai=int(counts_row[0] or 0) if counts_row else 0,
+                needs_my_action=int(counts_row[1] or 0) if counts_row else 0,
+                pending_approvals=(
+                    int(counts_row[2] or 0) if (counts_row and is_supervisor_or_admin) else 0
+                ),
+                blocked_or_failed=int(counts_row[3] or 0) if counts_row else 0,
+                completed_ai=int(counts_row[4] or 0) if counts_row else 0,
+                total=int(counts_row[5] or 0) if counts_row else 0,
+            )
+
+            item_clauses = list(base_clauses)
+            item_params = list(base_params)
+            if clean_bucket == "active_ai":
+                item_clauses.append("wi.status IN ('QUEUED_FOR_EMPLOYEE', 'RUNNING')")
+            elif clean_bucket == "needs_my_action":
+                item_clauses.append(
+                    "wi.status IN ('WAITING_FOR_REVIEW', 'ACKNOWLEDGED_BY_STAFF', "
+                    "'BLOCKED_EMPLOYEE_UNAVAILABLE', 'FAILED')"
+                )
+            elif clean_bucket == "pending_approvals":
+                item_clauses.append(pending_exists)
+            elif clean_bucket == "blocked_or_failed":
+                item_clauses.append("wi.status IN ('BLOCKED_EMPLOYEE_UNAVAILABLE', 'FAILED')")
+            elif clean_bucket == "completed_ai":
+                item_clauses.append("wi.status IN ('COMPLETED', 'HANDLED')")
+            item_where = f"WHERE {' AND '.join(item_clauses)}" if item_clauses else ""
+
+            paged_select_sql = self._WORK_ITEM_SELECT_SQL.replace(
+                "COALESCE(r.tool_summary, '[]'::jsonb)",
+                f"COALESCE(r.tool_summary, '[]'::jsonb), "
+                f"({pending_exists}) AS has_pending_approval, "
+                "COUNT(*) OVER() AS total_count",
+                1,
+            )
+            rows = conn.execute(
+                f"""
+                {paged_select_sql}
+                {item_where}
+                ORDER BY wi.updated_at DESC
+                LIMIT %s OFFSET %s
+                """,
+                (*item_params, clean_limit, clean_offset),
+            ).fetchall()
+
+            # Because _WORK_ITEM_SELECT_SQL ends with aliased tables, map cleanly by position.
+            items: list[DepartmentWorkExecutionRecord] = []
+            total = 0
+            for r in rows:
+                has_pend = bool(r[30]) if len(r) > 30 else False
+                if len(r) > 31 and r[31] is not None:
+                    total = int(r[31])
+                items.append(self._row_to_work_execution(r[:30], has_pending_approval=has_pend))
+            if not rows and clean_offset == 0:
+                total = 0
+            elif not rows:
+                total = counts.total
+            return PaginatedWorkItemsResponse(
+                items=items,
+                total=total,
+                limit=clean_limit,
+                offset=clean_offset,
+                counts=counts,
+            )
 
     def get_work_item_detail(
         self, actor_user_id: UUID, work_item_id: UUID

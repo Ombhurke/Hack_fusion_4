@@ -445,6 +445,7 @@ def test_workflow_worker_claims_executes_retries_and_dead_letters(
 
     claim_conn = _ScriptedConn(
         [
+            _FakeResult(),  # pg_advisory_xact_lock
             _FakeResult(
                 one=(
                     job_id,
@@ -456,7 +457,7 @@ def test_workflow_worker_claims_executes_retries_and_dead_letters(
                     "worker-unit-1",
                     datetime.now(UTC) + timedelta(seconds=90),
                 )
-            )
+            ),
         ]
     )
     monkeypatch.setattr(
@@ -465,7 +466,8 @@ def test_workflow_worker_claims_executes_retries_and_dead_letters(
     )
     claimed = worker.claim_next_job()
     assert claimed is not None
-    assert "FOR UPDATE SKIP LOCKED" in claim_conn.calls[0][0]
+    assert "pg_advisory_xact_lock" in claim_conn.calls[0][0]
+    assert "FOR UPDATE OF j SKIP LOCKED" in claim_conn.calls[1][0]
     assert claimed.attempt_count == 1
 
     # Complete path respects active lease & completes atomically
@@ -1111,14 +1113,15 @@ def test_worker_priority_order_and_burst_pacing(
         ),
         worker_id="worker-prio-1",
     )
-    claim_conn = _ScriptedConn([_FakeResult(one=None)])
+    claim_conn = _ScriptedConn([_FakeResult(), _FakeResult(one=None)])
     monkeypatch.setattr(
         "app.jobs.workflow_worker.open_backend_service_transaction",
         lambda _s, actor_user_id=None: contextlib.nullcontext(claim_conn),
     )
     assert worker.claim_next_job() is None
-    claim_sql = claim_conn.calls[0][0]
-    assert "FOR UPDATE SKIP LOCKED" in claim_sql
+    assert "pg_advisory_xact_lock" in claim_conn.calls[0][0]
+    claim_sql = claim_conn.calls[1][0]
+    assert "FOR UPDATE OF j SKIP LOCKED" in claim_sql
     assert "g.is_sensitive" in claim_sql
     assert "WHEN 'CRITICAL' THEN 0" in claim_sql
 

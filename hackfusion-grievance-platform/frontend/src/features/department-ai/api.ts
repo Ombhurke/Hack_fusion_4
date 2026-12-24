@@ -44,6 +44,8 @@ import type {
   OfficerConvertIntakeResponse,
   OperationsDashboardResponse,
   OutboundEmailView,
+  PaginatedApprovalsResponse,
+  PaginatedWorkItemsResponse,
   PreviewDepartmentSplitRequest,
   PublishEmployeeResponse,
   ReindexKnowledgeResponse,
@@ -301,6 +303,54 @@ export async function fetchStaffAiOverview(
     ? `?grievance_ref_or_id=${encodeURIComponent(grievanceRefOrId)}`
     : ''
   return requestDepartmentAi<StaffSupervisorOverviewResponse>(`/officer/ai/overview${qs}`)
+}
+
+export type WorkItemFilterBucket =
+  | 'all'
+  | 'active_ai'
+  | 'needs_my_action'
+  | 'pending_approvals'
+  | 'blocked_or_failed'
+  | 'completed_ai'
+
+export async function fetchWorkItemsPaged(params: {
+  bucket?: WorkItemFilterBucket
+  departmentId?: string
+  search?: string
+  limit?: number
+  offset?: number
+  signal?: AbortSignal
+} = {}): Promise<PaginatedWorkItemsResponse> {
+  const query = new URLSearchParams()
+  if (params.bucket) query.set('bucket', params.bucket)
+  if (params.departmentId) query.set('department_id', params.departmentId)
+  if (params.search?.trim()) query.set('search', params.search.trim())
+  if (params.limit !== undefined) query.set('limit', String(params.limit))
+  if (params.offset !== undefined) query.set('offset', String(params.offset))
+  const qs = query.toString()
+  return requestDepartmentAi<PaginatedWorkItemsResponse>(
+    `/officer/ai/work-items/paged${qs ? `?${qs}` : ''}`,
+    { signal: params.signal },
+  )
+}
+
+export async function fetchApprovalsPaged(params: {
+  statusFilter?: string
+  grievanceRefOrId?: string
+  limit?: number
+  offset?: number
+  signal?: AbortSignal
+} = {}): Promise<PaginatedApprovalsResponse> {
+  const query = new URLSearchParams()
+  if (params.statusFilter) query.set('status_filter', params.statusFilter)
+  if (params.grievanceRefOrId) query.set('grievance_ref_or_id', params.grievanceRefOrId)
+  if (params.limit !== undefined) query.set('limit', String(params.limit))
+  if (params.offset !== undefined) query.set('offset', String(params.offset))
+  const qs = query.toString()
+  return requestDepartmentAi<PaginatedApprovalsResponse>(
+    `/officer/ai/approvals/paged${qs ? `?${qs}` : ''}`,
+    { signal: params.signal },
+  )
 }
 
 export async function executeDepartmentWorkItem(

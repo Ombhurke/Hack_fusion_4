@@ -139,6 +139,12 @@ class Settings(BaseSettings):
     speech_provider: str = ""
     speech_api_key: str | None = None
     workflow_worker_min_job_interval_seconds: float = 0.0
+    workflow_worker_max_concurrency: int = 4
+    workflow_worker_per_department_concurrency: int = 1
+    workflow_worker_per_provider_concurrency: int = 4
+    workflow_worker_lease_seconds: int = 120
+    workflow_worker_heartbeat_interval_seconds: float = 30.0
+    workflow_worker_aging_priority_boost_seconds: float = 300.0
     enable_deterministic_intake_fast_path: bool = False
 
     # D1 Batch B: Explicit proactive monitoring controls (disabled by default)

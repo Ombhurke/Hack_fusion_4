@@ -18,6 +18,7 @@ import {
 } from '../ai-case'
 import { AssignmentControlPanel } from '../assignments'
 import { fetchDepartmentStaff } from '../assignments/api'
+import { deriveOfficerAiStatusMeta } from '../department-ai/aiStatus'
 import { CaseApprovalsAndDelegationPanel } from '../department-ai/components/CaseApprovalsAndDelegationPanel'
 import { RelatedIncidentsReviewPanel } from '../department-ai/components/RelatedIncidentsReviewPanel'
 import { RunActivityPanel } from '../department-ai/components/RunActivityPanel'
@@ -431,6 +432,49 @@ export const OfficerCaseWorkspace: React.FC<OfficerCaseWorkspaceProps> = ({
           </button>
         </div>
       </div>
+
+      {/* Concise Officer AI Status Strip — who is doing what & whether a human must act */}
+      {(() => {
+        const latestRun = effectiveAiRuns[0] ?? null
+        const mappedStatus =
+          latestRun?.status === 'running'
+            ? 'RUNNING'
+            : latestRun?.status === 'waiting_for_input'
+              ? 'WAITING_FOR_REVIEW'
+              : latestRun?.status === 'failed'
+                ? 'FAILED'
+                : latestRun?.status === 'completed'
+                  ? 'COMPLETED'
+                  : null
+        if (!latestRun && !liveAi.error) return null
+        const meta = deriveOfficerAiStatusMeta(mappedStatus, {
+          grievanceStatus: item.canonical_status,
+        })
+        const lastUpdated =
+          latestRun?.completed_at ?? latestRun?.started_at ?? latestRun?.created_at ?? null
+        return (
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-[var(--ls-radius-control)] border border-[var(--ls-divider)] bg-[var(--ls-surface-subtle)] px-3 py-2 text-xs">
+            <div className="flex flex-wrap items-center gap-2">
+              <StatusBadge label={meta.label} tone={meta.tone} />
+              <span className="text-[var(--ls-ink-secondary)]">
+                {liveAi.error ? 'AI status unavailable — manual handling active' : meta.description}
+              </span>
+              {lastUpdated ? (
+                <span className="text-[11px] text-[var(--ls-muted)] tabular-nums">
+                  Updated {formatDateTime(lastUpdated)}
+                </span>
+              ) : null}
+            </div>
+            <button
+              type="button"
+              onClick={() => setActiveTab('replay_ai')}
+              className="font-medium text-[var(--ls-brand-800)] hover:underline"
+            >
+              View AI brief &amp; timeline
+            </button>
+          </div>
+        )
+      })()}
 
       {/* Unified Officer Case Tabs */}
       <div className="flex flex-wrap gap-1.5 border-b border-[var(--ls-border)] pb-2" role="tablist">

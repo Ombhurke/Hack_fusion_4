@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import secrets
 import uuid
 from collections.abc import Callable
@@ -568,8 +569,14 @@ def create_grievance_record_in_tx(
             (str(grievance_id), classification_job_key),
         )
         conn.execute("RELEASE SAVEPOINT sp_enqueue_classification")
-    except psycopg.errors.UndefinedFunction, psycopg.errors.InsufficientPrivilege:
+    except (psycopg.errors.UndefinedFunction, psycopg.errors.InsufficientPrivilege) as exc:
         conn.execute("ROLLBACK TO SAVEPOINT sp_enqueue_classification")
+        logging.getLogger("loksuno.intake").warning(
+            "Classification job enqueue skipped for grievance %s (%s): %s",
+            grievance_id,
+            classification_job_key,
+            type(exc).__name__,
+        )
 
     return CreatedGrievanceRecord(
         grievance_id=grievance_id,

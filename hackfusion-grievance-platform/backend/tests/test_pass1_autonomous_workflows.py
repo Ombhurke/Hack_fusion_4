@@ -447,13 +447,14 @@ def test_pass2_worker_targeted_claim_binds_grievance_and_job_uuids(
     )
     g_id = uuid4()
     j_id = uuid4()
-    conn = _RecordingConn([_FakeCursorResult(one=None)])
+    conn = _RecordingConn([_FakeCursorResult(), _FakeCursorResult(one=None)])
     monkeypatch.setattr(
         "app.jobs.workflow_worker.open_backend_service_transaction",
         lambda _s, actor_user_id=None: contextlib.nullcontext(conn),
     )
     assert worker.claim_next_job(target_grievance_id=g_id, target_job_id=j_id) is None
-    sql, params = conn.calls[0]
+    assert "pg_advisory_xact_lock" in conn.calls[0][0]
+    sql, params = conn.calls[1]
     assert "j.grievance_id = %s::uuid" in sql
     assert "j.id = %s::uuid" in sql
     assert str(g_id) in params

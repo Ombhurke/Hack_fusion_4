@@ -14,6 +14,7 @@ from app.features.department_ai.phase4_schemas import (
     AiActionApprovalRecord,
     ApprovalDecisionRequest,
     ApprovalDecisionResponse,
+    PaginatedApprovalsResponse,
 )
 
 
@@ -39,6 +40,23 @@ class AiApprovalService:
             actor.user_id,
             status_filter=status_filter,
             grievance_ref_or_id=grievance_ref_or_id,
+        )
+
+    def list_approvals_paged(
+        self,
+        actor: AuthenticatedCitizen,
+        *,
+        status_filter: str = "all",
+        grievance_ref_or_id: str | None = None,
+        limit: int = 25,
+        offset: int = 0,
+    ) -> PaginatedApprovalsResponse:
+        return self._repo.list_approvals_paged(
+            actor.user_id,
+            status_filter=status_filter,
+            grievance_ref_or_id=grievance_ref_or_id,
+            limit=limit,
+            offset=offset,
         )
 
     def get_approval(

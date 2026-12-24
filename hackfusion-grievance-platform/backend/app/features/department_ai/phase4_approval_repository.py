@@ -21,6 +21,7 @@ from app.features.department_ai.phase4_schemas import (
     ApprovalActionType,
     ApprovalDecisionRequest,
     DepartmentWorkExecutionRecord,
+    PaginatedApprovalsResponse,
 )
 from app.features.status_transitions.schemas import ALLOWED_TRANSITIONS, TransitionRequest
 from app.features.status_transitions.service import (
@@ -204,6 +205,78 @@ class _Phase4ApprovalRepoMixin:
                 tuple(params),
             ).fetchall()
             return [self._row_to_approval(r) for r in rows]
+
+    def list_approvals_paged(
+        self,
+        actor_user_id: UUID,
+        *,
+        status_filter: str = "all",
+        grievance_ref_or_id: str | None = None,
+        limit: int = 25,
+        offset: int = 0,
+    ) -> PaginatedApprovalsResponse:
+        """Paginated, server-filtered approval queue with true SQL total & pending count."""
+        clean_limit = max(1, min(100, int(limit)))
+        clean_offset = max(0, int(offset))
+        with self._open_rls(actor_user_id, self._settings) as conn:
+            self._require_staff(conn, actor_user_id)
+            base_clauses: list[str] = []
+            base_params: list[Any] = []
+            if grievance_ref_or_id:
+                cleaned = grievance_ref_or_id.strip()
+                try:
+                    base_params.append(str(UUID(cleaned)))
+                    base_clauses.append("ap.grievance_id = %s")
+                except ValueError:
+                    base_clauses.append("UPPER(g.tracking_ref) = UPPER(%s)")
+                    base_params.append(cleaned)
+
+            base_where = f"WHERE {' AND '.join(base_clauses)}" if base_clauses else ""
+            pending_row = conn.execute(
+                f"""
+                SELECT COUNT(*) FILTER (WHERE ap.status = 'PENDING')::int
+                FROM app.ai_action_approvals ap
+                LEFT JOIN app.grievances g ON g.id = ap.grievance_id
+                {base_where}
+                """,
+                tuple(base_params),
+            ).fetchone()
+            pending_count = int(pending_row[0] or 0) if pending_row else 0
+
+            clauses = list(base_clauses)
+            params = list(base_params)
+            if status_filter != "all":
+                clauses.append("ap.status = %s")
+                params.append(status_filter.upper())
+            where_sql = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+
+            paged_select_sql = self._APPROVAL_SELECT_SQL.replace(
+                "FROM app.ai_action_approvals ap",
+                ", COUNT(*) OVER() AS total_count FROM app.ai_action_approvals ap",
+                1,
+            )
+            rows = conn.execute(
+                f"""
+                {paged_select_sql}
+                {where_sql}
+                ORDER BY ap.created_at DESC
+                LIMIT %s OFFSET %s
+                """,
+                (*params, clean_limit, clean_offset),
+            ).fetchall()
+            total = 0
+            items: list[AiActionApprovalRecord] = []
+            for r in rows:
+                if r and r[-1] is not None:
+                    total = int(r[-1])
+                items.append(self._row_to_approval(r[:-1]))
+            return PaginatedApprovalsResponse(
+                items=items,
+                total=total,
+                pending_count=pending_count,
+                limit=clean_limit,
+                offset=clean_offset,
+            )
 
     def get_approval(self, actor_user_id: UUID, approval_id: UUID) -> AiActionApprovalRecord:
         with self._open_rls(actor_user_id, self._settings) as conn:

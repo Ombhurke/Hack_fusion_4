@@ -667,6 +667,34 @@ export interface DepartmentWorkExecutionRecord {
   started_at: string | null
   completed_at: string | null
   tool_receipts: Array<Record<string, unknown>>
+  officer_ai_status?: string | null
+  human_action_needed?: boolean | null
+  actor_hint?: string | null
+}
+
+export interface WorkItemBucketCounts {
+  active_ai: number
+  needs_my_action: number
+  pending_approvals: number
+  blocked_or_failed: number
+  completed_ai: number
+  total: number
+}
+
+export interface PaginatedWorkItemsResponse {
+  items: DepartmentWorkExecutionRecord[]
+  total: number
+  limit: number
+  offset: number
+  counts: WorkItemBucketCounts
+}
+
+export interface PaginatedApprovalsResponse {
+  items: AiActionApprovalRecord[]
+  total: number
+  pending_count: number
+  limit: number
+  offset: number
 }
 
 export interface AiTaskAssignmentRecord {

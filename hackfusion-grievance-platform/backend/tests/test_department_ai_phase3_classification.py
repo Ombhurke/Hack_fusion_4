@@ -1212,7 +1212,20 @@ def test_staff_api_authorization_review_confirm_correct_and_citizen_intake_end_t
     )
     assert intake_resp.status_code == 201
     assert intake_resp.json()["tracking_ref"] == "LS-2026-CITIZEN99"
-    # Verify post-intake classifier ran & queued work item for Parks AI employee
+    # Phase 1: POST /api/v1/grievances no longer launches a competing BackgroundTasks callback;
+    # classification runs via the durable workflow_jobs queue (executed by PostgresWorkflowWorker).
+    assert not any(w.grievance_id == new_gid for w in repo.work_items)
+    svc.classify_grievance_after_intake(
+        actor=AuthenticatedCitizen(user_id=_CITIZEN_ID, email="cit@example.com"),
+        grievance_id=new_gid,
+        tracking_ref="LS-2026-CITIZEN99",
+        title="Broken slide in Nehru Park",
+        description="Sharp edge on metal slide in Nehru Park.",
+        broad_taluka="Nanded",
+        broad_locality="Central Park",
+        submitted_category_id="CAT-PARKS-01",
+        submitted_jurisdiction_id=_JUR_CENTRAL,
+    )
     assert any(
         w.grievance_id == new_gid and w.status == "QUEUED_FOR_EMPLOYEE" for w in repo.work_items
     )
