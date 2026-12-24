@@ -396,8 +396,14 @@ def list_executions(
                 COALESCE(latest_dar.completed_at, wr.completed_at) AS completed_at,
                 wr.created_at,
                 g.tracking_ref,
-                COALESCE(g.is_sensitive, false) AS is_sensitive,
-                COALESCE(g.identity_hiding, false) AS identity_hiding,
+                CASE
+                    WHEN wr.grievance_id IS NULL THEN false
+                    ELSE COALESCE(g.is_sensitive, true)
+                END AS is_sensitive,
+                CASE
+                    WHEN wr.grievance_id IS NULL THEN false
+                    ELSE COALESCE(g.identity_hiding, true)
+                END AS identity_hiding,
                 d.id AS dept_id,
                 d.source_department_id,
                 d.department_name,
@@ -416,7 +422,13 @@ def list_executions(
                 COALESCE(dar_counts.cnt, 0) AS child_runs_count,
                 COALESCE(ap_counts.cnt, 0) AS pending_approvals
             FROM app.workflow_runs wr
-            LEFT JOIN app.grievances g ON g.id = wr.grievance_id
+            LEFT JOIN LATERAL (
+                SELECT gm.tracking_ref, gm.department_id, gm.is_sensitive, gm.identity_hiding
+                FROM app.admin_get_grievance_trace_meta(
+                    CASE WHEN wr.grievance_id IS NULL THEN ARRAY[]::uuid[] ELSE ARRAY[wr.grievance_id] END
+                ) gm
+                LIMIT 1
+            ) g ON wr.grievance_id IS NOT NULL
             LEFT JOIN LATERAL (
                 SELECT dar.*
                 FROM app.department_ai_runs dar
@@ -621,10 +633,16 @@ def get_execution_detail(
                     SELECT
                         wr.id, wr.workflow_name, wr.status, wr.grievance_id,
                         wr.started_at, wr.completed_at, wr.created_at,
-                        g.tracking_ref, COALESCE(g.is_sensitive, false), COALESCE(g.identity_hiding, false),
+                        g.tracking_ref, g.is_sensitive, g.identity_hiding,
                         d.id, d.source_department_id, d.department_name
                     FROM app.workflow_runs wr
-                    LEFT JOIN app.grievances g ON g.id = wr.grievance_id
+                    LEFT JOIN LATERAL (
+                        SELECT gm.tracking_ref, gm.department_id, gm.is_sensitive, gm.identity_hiding
+                        FROM app.admin_get_grievance_trace_meta(
+                            CASE WHEN wr.grievance_id IS NULL THEN ARRAY[]::uuid[] ELSE ARRAY[wr.grievance_id] END
+                        ) gm
+                        LIMIT 1
+                    ) g ON wr.grievance_id IS NOT NULL
                     LEFT JOIN app.departments d ON d.id = g.department_id
                     WHERE wr.id = %s
                     """,
@@ -711,8 +729,11 @@ def get_execution_detail(
             detail="Unable to load execution detail from the database.",
         ) from exc
 
-    is_sensitive = bool(wr[8])
-    identity_hiding = bool(wr[9])
+    # Fail closed: if a run references a grievance whose safety flags could not be
+    # verified, treat it as restricted/unshareable rather than defaulting to False.
+    flags_unknown = wr[3] is not None and (wr[8] is None or wr[9] is None)
+    is_sensitive = bool(wr[8]) if wr[8] is not None else flags_unknown
+    identity_hiding = bool(wr[9]) if wr[9] is not None else flags_unknown
     latest_child = child_rows[-1] if child_rows else None
     eff_status = str(latest_child[6] if latest_child else wr[2] or "QUEUED")
     is_synth = _is_synthetic_marker(tracking_ref=wr[7], workflow_name=wr[1])

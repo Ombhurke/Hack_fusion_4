@@ -612,12 +612,17 @@ class DepartmentWorkExecutionService:
                 }
             elapsed = _elapsed_ms()
             remaining = state["timeout_seconds"] - (elapsed / 1000.0)
-            if remaining <= 0.25:
+            min_turn_budget_s = min(3.0, max(0.5, float(state["timeout_seconds"]) * 0.2))
+            if remaining < min_turn_budget_s:
                 return {
                     "elapsed_active_ms": elapsed,
                     "run_status": "failed",
                     "error_code": "BUDGET_EXHAUSTED",
-                    "error_detail": "Execution time budget exhausted.",
+                    "error_detail": (
+                        f"Insufficient remaining run budget ({remaining:.1f}s left "
+                        f"of {state['timeout_seconds']:.0f}s; minimum {min_turn_budget_s:.1f}s "
+                        "required to start next model turn)."
+                    ),
                     "pending_tool_calls": [],
                 }
 

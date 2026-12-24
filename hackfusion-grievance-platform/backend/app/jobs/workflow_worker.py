@@ -447,6 +447,7 @@ class PostgresWorkflowWorker:
             "429" in safe_detail
             or "rate_limit" in safe_code.lower()
             or "rate limit" in safe_detail.lower()
+            or safe_code in {"PROVIDER_UNAVAILABLE", "CLASSIFICATION_RATE_LIMITED"}
         )
         effective_base = (
             max(15.0, self._base_backoff_seconds) if is_rate_limit else self._base_backoff_seconds
@@ -806,6 +807,12 @@ class PostgresWorkflowWorker:
             resume_from_checkpoint=should_resume,
         )
         final_wi_status = out.work_item.status
+        if final_wi_status in {"RUNNING", "QUEUED_FOR_EMPLOYEE"}:
+            raise WorkflowJobExecutionError(
+                "WORK_ITEM_INCOMPLETE",
+                f"Work item {work_item_id} remained {final_wi_status} after execution attempt.",
+                retryable=True,
+            )
         if strict_link and final_wi_status not in {
             "COMPLETED",
             "HANDLED",
@@ -1146,8 +1153,21 @@ class PostgresWorkflowWorker:
         """Poll for jobs until stopped via SIGINT/SIGTERM or `max_idle_cycles` reached."""
         total_processed = 0
         idle_cycles = 0
+        db_error_backoff_s = 0.0
         while not self._stop_event.is_set():
-            batch = self.run_once(max_jobs=10)
+            try:
+                batch = self.run_once(max_jobs=10)
+            except (psycopg.OperationalError, psycopg.InterfaceError) as exc:
+                db_error_backoff_s = min(30.0, max(2.0, db_error_backoff_s * 2.0))
+                logger.warning(
+                    "Transient DB connection error in workflow_worker poll loop; "
+                    "retrying in %.1fs: %s",
+                    db_error_backoff_s,
+                    redact_secrets(str(exc))[:200],
+                )
+                self._stop_event.wait(db_error_backoff_s)
+                continue
+            db_error_backoff_s = 0.0
             total_processed += batch
             if batch > 0:
                 idle_cycles = 0

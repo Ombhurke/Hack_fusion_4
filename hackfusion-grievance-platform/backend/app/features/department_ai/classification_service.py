@@ -630,9 +630,14 @@ class GrievanceClassificationService:
                     error_code=exc.code,
                     error_detail=safe_err,
                 )
-                return self._load_recorded_triage(
-                    actor_user_id, grievance.grievance_id, idempotency_key
-                )
+                rec = self._repo.get_existing_triage_by_idempotency(actor_user_id, idempotency_key)
+                if rec is not None:
+                    return rec
+                err_code = getattr(exc, "code", "INVALID_MODEL_OUTPUT")
+                raise HTTPException(
+                    status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                    detail=f"{err_code}: {safe_err}",
+                ) from exc
             except (ValueError, TypeError) as exc:
                 safe_err = sanitize_safe_summary(str(exc), max_len=400)
                 self._repo.save_triage_and_dispatch(
@@ -667,9 +672,14 @@ class GrievanceClassificationService:
                     error_code="MALFORMED_MODEL_RESPONSE",
                     error_detail=safe_err,
                 )
-                return self._load_recorded_triage(
-                    actor_user_id, grievance.grievance_id, idempotency_key
-                )
+                rec = self._repo.get_existing_triage_by_idempotency(actor_user_id, idempotency_key)
+                if rec is not None:
+                    return rec
+                err_code = getattr(exc, "code", "INVALID_MODEL_OUTPUT")
+                raise HTTPException(
+                    status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                    detail=f"{err_code}: {safe_err}",
+                ) from exc
 
         validation = validate_classifier_output(
             model_output=model_output,
@@ -781,9 +791,17 @@ class GrievanceClassificationService:
                 catalogue=catalogue,
                 idempotency_key=idempotency_key,
             )
-        except Exception:
+        except Exception as exc:
             # Intake persistence already succeeded atomically (workflow_job enqueued);
-            # avoid breaking citizen creation if inline classification fails unexpectedly.
+            # log safely so worker failures remain diagnosable without breaking citizen creation.
+            import logging
+
+            logging.getLogger("loksuno.classification").exception(
+                "Classification failed for grievance %s (%s): %s",
+                grievance_id,
+                idempotency_key,
+                type(exc).__name__,
+            )
             return None
 
     def classify_grievance_for_staff(

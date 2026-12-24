@@ -519,6 +519,19 @@ class PostgresClassificationRepository:
                 _TRIAGE_SELECT_SQL + " WHERE tr.idempotency_key = %s LIMIT 1",
                 (idempotency_key,),
             ).fetchone()
+            if row is not None:
+                return _row_to_triage_run(row)
+        # Citizens intentionally cannot SELECT app.grievance_triage_runs directly; when the
+        # intake/worker pipeline reads back its own just-recorded triage row by exact
+        # idempotency_key, verify ownership (citizen_user_id == actor_user_id) via worker tx.
+        from app.core.database import open_backend_service_transaction
+
+        with open_backend_service_transaction(self._settings, actor_user_id=actor_user_id) as conn:
+            row = conn.execute(
+                _TRIAGE_SELECT_SQL
+                + " WHERE tr.idempotency_key = %s AND g.citizen_user_id = %s LIMIT 1",
+                (idempotency_key, str(actor_user_id)),
+            ).fetchone()
             return _row_to_triage_run(row) if row else None
 
     def save_triage_and_dispatch(
@@ -558,9 +571,10 @@ class PostgresClassificationRepository:
                     """
                     SELECT triage_run_id, dispatch_status, work_item_id, deduplicated
                     FROM app.record_grievance_triage_result(
-                        %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,
-                        %s, %s, %s, %s::jsonb, %s::jsonb, %s, %s::jsonb, %s, %s::jsonb,
-                        %s, %s, %s
+                        %s::uuid, %s::text, %s::text, %s::text, %s::text, %s::text, %s::text,
+                        %s::text, %s::text, %s::uuid, %s::text, %s::uuid, %s::text, %s::text,
+                        %s::numeric, %s::text, %s::text, %s::jsonb, %s::jsonb, %s::text,
+                        %s::jsonb, %s::boolean, %s::jsonb, %s::boolean, %s::text, %s::text
                     )
                     """,
                     (

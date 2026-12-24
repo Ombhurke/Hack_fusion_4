@@ -152,14 +152,15 @@ class PostgresIncidentRepository:
     _CAND_SELECT = """
         SELECT g.id, g.tracking_ref, g.citizen_user_id, g.department_id,
                g.jurisdiction_id, j.name, g.category_id, g.status, g.priority,
-               g.title, COALESCE(gpd.detailed_description, g.public_summary), g.broad_locality,
-               extensions.ST_Y(gpd.exact_location::extensions.geometry),
-               extensions.ST_X(gpd.exact_location::extensions.geometry),
+               g.title, COALESCE(gpd.raw_complaint_text, g.public_summary), g.broad_locality,
+               extensions.ST_Y(gl.exact_point::extensions.geometry),
+               extensions.ST_X(gl.exact_point::extensions.geometry),
                g.is_sensitive, g.sla_due_at, g.created_at,
                sf.text_embedding, sf.embedding_model, sf.embedding_version, sf.embedding_dimensions
         FROM app.grievances g
         LEFT JOIN app.jurisdictions j ON j.id = g.jurisdiction_id
         LEFT JOIN app.grievance_private_details gpd ON gpd.grievance_id = g.id
+        LEFT JOIN app.grievance_locations gl ON gl.grievance_id = g.id
         LEFT JOIN app.grievance_similarity_features sf ON sf.grievance_id = g.id
     """
 
@@ -498,9 +499,7 @@ class PostgresIncidentRepository:
             "unlink": "UNLINKED",
         }[decision]
 
-        with open_backend_service_transaction(
-            self._settings, actor_user_id=actor_user_id
-        ) as conn:
+        with open_backend_service_transaction(self._settings, actor_user_id=actor_user_id) as conn:
             conn.execute(
                 """
                 UPDATE app.incident_grievance_links

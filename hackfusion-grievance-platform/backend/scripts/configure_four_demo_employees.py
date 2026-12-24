@@ -328,8 +328,8 @@ def main() -> int:
             max_steps_per_run=8,
             max_tool_calls_per_run=12,
             max_daily_runs=200,
-            max_tokens_per_run=8192,
-            timeout_seconds=45,
+            max_tokens_per_run=24576,
+            timeout_seconds=90,
         )
         escalation = EscalationPolicy(
             approval_mode="strict_human_approval",

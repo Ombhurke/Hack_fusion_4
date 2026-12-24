@@ -488,7 +488,7 @@ class PostgresDepartmentCaseDataReader:
 
             history_rows = conn.execute(
                 """
-                SELECT h.to_status, h.change_reason, h.created_at
+                SELECT h.to_status, COALESCE(NULLIF(h.safe_note, ''), h.reason_code), h.created_at
                 FROM app.grievance_status_history h
                 WHERE h.grievance_id = %s
                 ORDER BY h.created_at DESC
