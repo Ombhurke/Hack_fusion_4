@@ -176,15 +176,20 @@ export const OfficerCaseWorkspace: React.FC<OfficerCaseWorkspaceProps> = ({
       void featureAuthFetch(`/officer/grievances/${encodeURIComponent(item.tracking_ref)}/messages`)
         .then(async (r) => (r.ok ? ((await r.json()) as ConversationPageResponse) : null))
         .then((data) => {
-          if (active && data) setMessagesPage(data)
+          if (active) setMessagesPage(data)
         })
-        .catch(() => undefined)
+        .catch(() => {
+          if (active) setMessagesPage(null)
+        })
     } else if (activeTab === 'privacy_evidence') {
       void fetchAnonymisedGrievance(item.tracking_ref, audience)
         .then((proj) => {
           if (active) setProjection(proj)
         })
-        .catch(() => undefined)
+        .catch(() => {
+          // O08: Always clear stale projection on error/403 so prior audience view cannot linger.
+          if (active) setProjection(null)
+        })
       void featureAuthFetch(`/officer/grievances/${encodeURIComponent(item.tracking_ref)}/attachments`)
         .then(async (r) => (r.ok ? ((await r.json()) as GrievanceAttachmentItem[]) : []))
         .then((atts) => {
@@ -213,7 +218,9 @@ export const OfficerCaseWorkspace: React.FC<OfficerCaseWorkspaceProps> = ({
         .then((tl) => {
           if (active) setReplayTimeline(tl)
         })
-        .catch(() => undefined)
+        .catch(() => {
+          if (active) setReplayTimeline(null)
+        })
     }
     return () => {
       active = false

@@ -261,11 +261,17 @@ export const OfficerWorkQueueContent: React.FC<OfficerWorkQueueContentProps> = (
         setQueueData(response)
       } catch (err) {
         if (seq !== queueRequestSeqRef.current) return
-        if (!silent) {
-          if (err instanceof LokSunoApiError && err.status === 403) {
-            setAccessDenied(true)
-            setQueueData(null)
-          } else if (err instanceof LokSunoApiError && err.message) {
+        // O05: Always clear privileged case data on auth loss (401/403), even during silent polling.
+        if (err instanceof LokSunoApiError && (err.status === 401 || err.status === 403)) {
+          setAccessDenied(true)
+          setQueueData(null)
+          setLoadError(
+            err.status === 401
+              ? 'Your session has expired. Please sign in again.'
+              : err.message || t('officerQueue.loadError'),
+          )
+        } else if (!silent) {
+          if (err instanceof LokSunoApiError && err.message) {
             setLoadError(err.message)
           } else {
             setLoadError(t('officerQueue.loadError'))

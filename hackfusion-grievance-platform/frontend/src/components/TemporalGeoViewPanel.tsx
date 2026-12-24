@@ -1,4 +1,4 @@
-import { type ComponentProps, useCallback, useEffect, useId, useState } from 'react'
+import { type ComponentProps, useCallback, useEffect, useId, useRef, useState } from 'react'
 import { GeoJSON, MapContainer, Popup, TileLayer } from 'react-leaflet'
 import { ACTIVE_TILE_PROVIDER, DEFAULT_MAP_VIEWPORT } from '../features/location/map-config'
 import { useLocale } from '../i18n/localeContextState'
@@ -26,14 +26,26 @@ function colorForAggregate(agg: TemporalJurisdictionAggregate): string {
   return '#93c5fd'
 }
 
+function defaultDateRangeIso(): { from: string; to: string } {
+  const end = new Date()
+  const start = new Date(end.getTime() - 60 * 24 * 60 * 60 * 1000)
+  return {
+    from: start.toISOString().slice(0, 10),
+    to: end.toISOString().slice(0, 10),
+  }
+}
+
 export const TemporalGeoViewPanel: React.FC<TemporalGeoViewPanelProps> = ({
-  initialDateFrom = '2026-10-01',
-  initialDateTo = '2026-11-30',
+  initialDateFrom,
+  initialDateTo,
   initialGrain = 'monthly',
   initialDataSource = 'LIVE_OPERATIONAL',
   departmentId = null,
   jurisdictionId = null,
 }) => {
+  const [fallbackRange] = useState(defaultDateRangeIso)
+  const effectiveInitialFrom = initialDateFrom ?? fallbackRange.from
+  const effectiveInitialTo = initialDateTo ?? fallbackRange.to
   const { t } = useLocale()
   const fromId = useId()
   const toId = useId()
@@ -42,8 +54,8 @@ export const TemporalGeoViewPanel: React.FC<TemporalGeoViewPanelProps> = ({
   const activePeriodId = useId()
   const comparePeriodId = useId()
 
-  const [dateFrom, setDateFrom] = useState(initialDateFrom)
-  const [dateTo, setDateTo] = useState(initialDateTo)
+  const [dateFrom, setDateFrom] = useState(effectiveInitialFrom)
+  const [dateTo, setDateTo] = useState(effectiveInitialTo)
   const [grain, setGrain] = useState<TimeGrain>(initialGrain)
   const [dataSource, setDataSource] = useState<TemporalDataSource>(initialDataSource)
   const [activePeriod, setActivePeriod] = useState<string | null>(null)
@@ -52,9 +64,11 @@ export const TemporalGeoViewPanel: React.FC<TemporalGeoViewPanelProps> = ({
   const [data, setData] = useState<TemporalGeoViewResponse | null>(null)
   const [isLoading, setIsLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
+  const reqSeqRef = useRef(0)
 
   const loadTemporalViews = useCallback(
     async (opts?: { nextActive?: string | null; nextCompare?: string }) => {
+      const seq = ++reqSeqRef.current
       setIsLoading(true)
       setError(null)
       try {
@@ -68,15 +82,19 @@ export const TemporalGeoViewPanel: React.FC<TemporalGeoViewPanelProps> = ({
           activePeriod: opts?.nextActive !== undefined ? opts.nextActive : activePeriod,
           comparePeriod: (opts?.nextCompare !== undefined ? opts.nextCompare : comparePeriod) || null,
         })
+        if (reqSeqRef.current !== seq) return
         setData(res)
         if (res.active_period) {
           setActivePeriod(res.active_period)
         }
       } catch {
+        if (reqSeqRef.current !== seq) return
         setData(null)
         setError(t('newGrievance.mapLayers.temporalGeo.loadError'))
       } finally {
-        setIsLoading(false)
+        if (reqSeqRef.current === seq) {
+          setIsLoading(false)
+        }
       }
     },
     [grain, dataSource, dateFrom, dateTo, departmentId, jurisdictionId, activePeriod, comparePeriod, t],
@@ -84,19 +102,20 @@ export const TemporalGeoViewPanel: React.FC<TemporalGeoViewPanelProps> = ({
 
   useEffect(() => {
     let cancelled = false
+    const seq = ++reqSeqRef.current
     const init = async () => {
       try {
         const res = await fetchTemporalGeoViews({
           grain: initialGrain,
           dataSource: initialDataSource,
-          dateFrom: initialDateFrom,
-          dateTo: initialDateTo,
+          dateFrom: effectiveInitialFrom,
+          dateTo: effectiveInitialTo,
           departmentId,
           jurisdictionId,
           activePeriod: null,
           comparePeriod: null,
         })
-        if (!cancelled) {
+        if (!cancelled && reqSeqRef.current === seq) {
           setData(res)
           if (res.active_period) {
             setActivePeriod(res.active_period)
@@ -104,12 +123,12 @@ export const TemporalGeoViewPanel: React.FC<TemporalGeoViewPanelProps> = ({
           setError(null)
         }
       } catch {
-        if (!cancelled) {
+        if (!cancelled && reqSeqRef.current === seq) {
           setData(null)
           setError(t('newGrievance.mapLayers.temporalGeo.loadError'))
         }
       } finally {
-        if (!cancelled) {
+        if (!cancelled && reqSeqRef.current === seq) {
           setIsLoading(false)
         }
       }
@@ -118,7 +137,15 @@ export const TemporalGeoViewPanel: React.FC<TemporalGeoViewPanelProps> = ({
     return () => {
       cancelled = true
     }
-  }, [initialGrain, initialDataSource, initialDateFrom, initialDateTo, departmentId, jurisdictionId, t])
+  }, [
+    initialGrain,
+    initialDataSource,
+    effectiveInitialFrom,
+    effectiveInitialTo,
+    departmentId,
+    jurisdictionId,
+    t,
+  ])
 
   const periods = data?.periods ?? []
   const currentPeriod = activePeriod ?? data?.active_period ?? null

@@ -122,15 +122,18 @@ export const AdminOperationsPage: React.FC<AdminOperationsPageProps> = ({
           <Button
             variant="secondary"
             size="sm"
-            onClick={() => navigateSpa('/officer/ai/operations')}
+            onClick={() => navigateSpa('/admin/departments')}
           >
-            Agent Ops
+            Departments
           </Button>
           <Button
             variant="secondary"
             size="sm"
             onClick={() => {
               if (activeView === 'delivery') {
+                void loadOutboxData()
+              } else if (activeView === 'overview') {
+                void loadOverviewData()
                 void loadOutboxData()
               } else {
                 void loadOverviewData()

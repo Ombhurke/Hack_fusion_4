@@ -34,11 +34,12 @@ export function loadOfficerWorkspacePrefs(userId?: string | null): OfficerWorksp
 export function saveOfficerWorkspacePrefs(
   userId: string | null | undefined,
   prefs: OfficerWorkspacePrefs,
-): void {
-  if (typeof window === 'undefined') return
+): boolean {
+  if (typeof window === 'undefined') return false
   try {
     window.localStorage.setItem(prefsStorageKey(userId), JSON.stringify(prefs))
+    return true
   } catch {
-    // ignore quota errors
+    return false
   }
 }

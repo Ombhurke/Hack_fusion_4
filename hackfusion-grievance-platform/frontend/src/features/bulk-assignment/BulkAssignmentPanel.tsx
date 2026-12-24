@@ -1,4 +1,4 @@
-import React, { useId, useState } from 'react'
+import React, { useId, useRef, useState } from 'react'
 import { useLocale } from '../../i18n/localeContextState'
 import { executeBulkAssignment, previewBulkAssignment } from './api'
 import type { BulkExecuteResponse, BulkPreviewResponse } from './types'
@@ -35,10 +35,17 @@ export const BulkAssignmentPanel: React.FC<BulkAssignmentPanelProps> = ({
   const [result, setResult] = useState<BulkExecuteResponse | null>(null)
   const [busy, setBusy] = useState(false)
   const [errorMsg, setErrorMsg] = useState<string | null>(null)
+  const previewSeqRef = useRef(0)
+
+  function invalidatePreview() {
+    previewSeqRef.current += 1
+    setPreview(null)
+    setResult(null)
+  }
 
   function toggleSelection(id: string) {
     setSelectedIds((prev) => (prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]))
-    setPreview(null)
+    invalidatePreview()
   }
 
   async function handlePreview() {
@@ -46,6 +53,7 @@ export const BulkAssignmentPanel: React.FC<BulkAssignmentPanelProps> = ({
       setErrorMsg(t('bulkAssignment.validationError'))
       return
     }
+    const seq = ++previewSeqRef.current
     setBusy(true)
     setErrorMsg(null)
     setResult(null)
@@ -55,16 +63,20 @@ export const BulkAssignmentPanel: React.FC<BulkAssignmentPanelProps> = ({
         assigned_officer_id: officerId,
         assignment_reason: reason.trim(),
       })
+      if (previewSeqRef.current !== seq) return
       setPreview(res)
     } catch (err) {
+      if (previewSeqRef.current !== seq) return
       setErrorMsg(err instanceof Error ? err.message : t('bulkAssignment.previewError'))
     } finally {
-      setBusy(false)
+      if (previewSeqRef.current === seq) {
+        setBusy(false)
+      }
     }
   }
 
   async function handleExecute() {
-    if (selectedIds.length === 0 || !officerId || reason.trim().length < 3) return
+    if (selectedIds.length === 0 || !officerId || reason.trim().length < 3 || !preview) return
     setBusy(true)
     setErrorMsg(null)
     try {
@@ -72,8 +84,10 @@ export const BulkAssignmentPanel: React.FC<BulkAssignmentPanelProps> = ({
         grievance_ids: selectedIds,
         assigned_officer_id: officerId,
         assignment_reason: reason.trim(),
+        preview_hash: preview.preview_hash,
       })
       setResult(res)
+      previewSeqRef.current += 1
       setPreview(null)
       onCompleted?.(res)
     } catch (err) {
@@ -126,7 +140,10 @@ export const BulkAssignmentPanel: React.FC<BulkAssignmentPanelProps> = ({
           <select
             id={officerFieldId}
             value={officerId}
-            onChange={(event) => setOfficerId(event.target.value)}
+            onChange={(event) => {
+              setOfficerId(event.target.value)
+              invalidatePreview()
+            }}
             className="mt-1 w-full rounded-md border border-[var(--ls-border)] bg-white px-3 py-2 text-sm text-[var(--ls-ink)]"
           >
             {officers.map((off) => (
@@ -145,7 +162,10 @@ export const BulkAssignmentPanel: React.FC<BulkAssignmentPanelProps> = ({
             id={reasonFieldId}
             type="text"
             value={reason}
-            onChange={(event) => setReason(event.target.value)}
+            onChange={(event) => {
+              setReason(event.target.value)
+              invalidatePreview()
+            }}
             placeholder={t('bulkAssignment.reasonPlaceholder')}
             className="mt-1 w-full rounded-md border border-[var(--ls-border)] px-3 py-2 text-sm text-[var(--ls-ink)]"
           />

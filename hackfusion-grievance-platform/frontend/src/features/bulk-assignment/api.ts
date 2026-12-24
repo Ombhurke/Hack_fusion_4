@@ -1,3 +1,4 @@
+import { extractApiErrorDetail } from '../../utils/apiError'
 import { getCurrentAccessToken } from '../../services/authService'
 import { LokSunoApiError } from '../../services/loksunoApi'
 import type { BulkExecuteResponse, BulkPreviewResponse } from './types'
@@ -21,8 +22,8 @@ async function bulkFetch<T>(path: string, body: object): Promise<T> {
   if (!response.ok) {
     let detail = 'Bulk assignment request failed'
     try {
-      const payload = (await response.json()) as { detail?: string }
-      if (typeof payload.detail === 'string' && payload.detail.trim()) detail = payload.detail
+      const payload = await response.json()
+      detail = extractApiErrorDetail(payload, detail)
     } catch {
       // ignore non-json
     }
@@ -46,6 +47,7 @@ export function executeBulkAssignment(payload: {
   grievance_ids: string[]
   assigned_officer_id: string
   assignment_reason: string
+  preview_hash?: string
 }): Promise<BulkExecuteResponse> {
   return bulkFetch<BulkExecuteResponse>(
     '/api/v1/officer/grievances/bulk-assign/execute',
