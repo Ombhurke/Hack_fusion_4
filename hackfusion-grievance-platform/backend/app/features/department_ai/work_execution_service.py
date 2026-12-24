@@ -612,33 +612,85 @@ class DepartmentWorkExecutionService:
                 }
             elapsed = _elapsed_ms()
             remaining = state["timeout_seconds"] - (elapsed / 1000.0)
+            synthesis_reserve_s = min(18.0, max(8.0, float(state["timeout_seconds"]) * 0.25))
             min_turn_budget_s = min(3.0, max(0.5, float(state["timeout_seconds"]) * 0.2))
-            if remaining < min_turn_budget_s:
+            has_tool_evidence = len(state.get("tool_receipts") or []) > 0
+
+            def _build_partial_briefing(reason: str) -> dict[str, Any]:
+                receipts_list = list(state.get("tool_receipts") or [])
+                bullets: list[str] = []
+                for rec in receipts_list[:8]:
+                    tn = str(rec.get("tool_name") or "tool")
+                    st = str(rec.get("policy_outcome") or "RECORDED")
+                    sm = str(rec.get("safe_summary") or "").strip()[:180]
+                    bullets.append(f"- {tn} ({st}): {sm}" if sm else f"- {tn} ({st})")
+                partial_text = redact_secrets(
+                    f"Partial investigation briefing ({reason}). Completed "
+                    f"{len(receipts_list)} tool call(s) before reaching execution budget:\n"
+                    + "\n".join(bullets)
+                    + "\nHuman officer review is recommended to decide next steps."
+                )[:1000]
                 return {
-                    "elapsed_active_ms": elapsed,
+                    "elapsed_active_ms": _elapsed_ms(),
                     "run_status": "failed",
                     "error_code": "BUDGET_EXHAUSTED",
-                    "error_detail": (
-                        f"Insufficient remaining run budget ({remaining:.1f}s left "
-                        f"of {state['timeout_seconds']:.0f}s; minimum {min_turn_budget_s:.1f}s "
-                        "required to start next model turn)."
-                    ),
+                    "error_detail": reason,
+                    "result_summary": partial_text,
                     "pending_tool_calls": [],
                 }
 
+            if remaining < min_turn_budget_s:
+                return _build_partial_briefing(
+                    f"Insufficient remaining run budget ({remaining:.1f}s left "
+                    f"of {state['timeout_seconds']:.0f}s; minimum {min_turn_budget_s:.1f}s "
+                    "required to start next model turn)."
+                )
+
+            # Reserve time for tool-free final synthesis once we already gathered evidence.
+            in_synthesis_mode = has_tool_evidence and remaining <= synthesis_reserve_s
             next_step = state["steps_used"] + 1
             msgs = _deserialize_msgs(state["messages"])
+            if in_synthesis_mode:
+                msgs = [
+                    *msgs,
+                    ModelTurnMessage(
+                        role="user",
+                        content=(
+                            "Time budget reserve reached. Do NOT request any more tools. "
+                            "Synthesize a concise, honest officer briefing strictly from the "
+                            "tool findings already returned, clearly listing any incomplete checks."
+                        ),
+                    ),
+                ]
+            turn_timeout = (
+                remaining
+                if in_synthesis_mode
+                else max(min_turn_budget_s, min(remaining - synthesis_reserve_s, 25.0))
+                if (has_tool_evidence and remaining > synthesis_reserve_s + min_turn_budget_s)
+                else min(remaining, 25.0)
+            )
+            turn_tools = [] if in_synthesis_mode else all_tools
+            turn_max_tokens = (
+                min(remaining_tokens, 1024) if in_synthesis_mode else remaining_tokens
+            )
             try:
                 resp = self._transport.complete_turn(
                     provider=state["model_provider"],
                     model=state["model_name"],
                     temperature=state["temperature"],
                     messages=msgs,
-                    tools=all_tools,
-                    timeout_seconds=remaining,
-                    max_tokens=remaining_tokens,
+                    tools=turn_tools,
+                    timeout_seconds=turn_timeout,
+                    max_tokens=turn_max_tokens,
                 )
             except ModelRuntimeError as exc:
+                if has_tool_evidence:
+                    out_partial = _build_partial_briefing(
+                        f"Final synthesis failed ({exc.code}: {exc.detail})"
+                    )
+                    out_partial["steps_used"] = next_step
+                    out_partial["error_code"] = exc.code
+                    return out_partial
                 return {
                     "steps_used": next_step,
                     "elapsed_active_ms": _elapsed_ms(),

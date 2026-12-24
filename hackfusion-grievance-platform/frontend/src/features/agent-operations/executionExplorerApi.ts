@@ -72,7 +72,16 @@ export interface ExecutionTimelineEvent {
 
 export interface ExecutionGraphNode {
   id: string
-  kind: 'workflow' | 'agent' | 'tool' | 'approval' | 'job' | 'retry' | 'checkpoint'
+  kind:
+    | 'workflow'
+    | 'agent'
+    | 'tool'
+    | 'approval'
+    | 'job'
+    | 'retry'
+    | 'checkpoint'
+    | 'field_task'
+    | 'communication'
   label: string
   subtitle: string | null
   status: string
@@ -136,6 +145,27 @@ export interface ExecutionDetailResponse {
   graph_nodes: ExecutionGraphNode[]
   graph_edges: ExecutionGraphEdge[]
   approvals: ExecutionApprovalSummary[]
+  field_tasks?: Array<{
+    id: string
+    workflow_state: string
+    priority: string
+    action_required: string
+    owner_role: string
+    needs_recipient_review: boolean
+    continuation_job_id: string | null
+    created_at: string | null
+    completed_at: string | null
+    communications: Array<{
+      id: string
+      direction: string
+      delivery_status: string
+      interpretation: string | null
+      quarantine_reason: string | null
+      contact_provenance: string | null
+      created_at: string | null
+      sent_at: string | null
+    }>
+  }>
   decision_summaries: Array<{
     event_type: string
     occurred_at: string | null

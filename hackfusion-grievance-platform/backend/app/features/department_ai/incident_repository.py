@@ -34,6 +34,7 @@ class IncidentMatchingRepository(Protocol):
         pinned_department_id: UUID | None = None,
         allowed_jurisdiction_ids: tuple[UUID, ...] | None = None,
         scope_mode: str = "department_all",
+        is_system_worker: bool = False,
     ) -> tuple[ServerIncidentCandidate, list[ServerIncidentCandidate]]: ...
 
     def upsert_grievance_embedding(
@@ -173,6 +174,7 @@ class PostgresIncidentRepository:
         pinned_department_id: UUID | None = None,
         allowed_jurisdiction_ids: tuple[UUID, ...] | None = None,
         scope_mode: str = "department_all",
+        is_system_worker: bool = False,
     ) -> tuple[ServerIncidentCandidate, list[ServerIncidentCandidate]]:
         cleaned = ref_or_id.strip()
         try:
@@ -183,7 +185,20 @@ class PostgresIncidentRepository:
             where_ref = "UPPER(g.tracking_ref) = UPPER(%s)"
             ref_param = cleaned
 
-        with open_rls_transaction(actor_user_id, self._settings) as conn:
+        # Autonomous employee execution MUST stay pinned to one explicit department
+        # and never impersonates staff or broadens authenticated RLS.
+        if is_system_worker and pinned_department_id is None:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Autonomous related-incident lookup requires a pinned department scope.",
+            )
+
+        tx_ctx = (
+            open_backend_service_transaction(self._settings, actor_user_id=actor_user_id)
+            if is_system_worker
+            else open_rls_transaction(actor_user_id, self._settings)
+        )
+        with tx_ctx as conn:
             src_row = conn.execute(
                 self._CAND_SELECT + f" WHERE {where_ref} LIMIT 1", (ref_param,)
             ).fetchone()
@@ -193,7 +208,8 @@ class PostgresIncidentRepository:
                     detail="Source grievance not found within authorized scope.",
                 )
             src = self._row_to_candidate(src_row)
-            self._require_staff(conn, actor_user_id, src.department_id)
+            if not is_system_worker:
+                self._require_staff(conn, actor_user_id, src.department_id)
             if pinned_department_id is not None and src.department_id != pinned_department_id:
                 raise HTTPException(
                     status_code=status.HTTP_403_FORBIDDEN,
@@ -204,6 +220,11 @@ class PostgresIncidentRepository:
                 )
             jur_filter = ""
             params: list[Any] = [str(src.grievance_id), str(src.department_id)]
+            if is_system_worker:
+                # Never expose sensitive or identity-hiding peer cases to autonomous matching.
+                if src.is_sensitive:
+                    return src, []
+                jur_filter += " AND g.is_sensitive = false AND g.identity_hiding = false"
             if scope_mode == "selected_jurisdictions":
                 allowed_list = [str(j) for j in (allowed_jurisdiction_ids or ())]
                 if src.jurisdiction_id is None or str(src.jurisdiction_id) not in allowed_list:
@@ -214,7 +235,7 @@ class PostgresIncidentRepository:
                             "scope."
                         ),
                     )
-                jur_filter = " AND g.jurisdiction_id = ANY(%s::uuid[])"
+                jur_filter += " AND g.jurisdiction_id = ANY(%s::uuid[])"
                 params.append(allowed_list)
             params.append(limit)
 

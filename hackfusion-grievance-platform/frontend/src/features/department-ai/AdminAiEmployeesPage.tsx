@@ -11,6 +11,7 @@ import {
 } from '../../components/ui'
 import { fetchAdminUsers } from '../../services/adminApi'
 import { SafePlaygroundPanel } from '../agent-operations/components/SafePlaygroundPanel'
+import { FieldContactsPanel } from './components/FieldContactsPanel'
 import type { AdminUserListItem } from '../../types/admin'
 import { AdminAuthStateView } from '../admin/AdminAuthGate'
 import { useAdminSessionGate } from '../admin/useAdminSessionGate'
@@ -1276,6 +1277,14 @@ export function AdminAiEmployeesPage({
                     onCatalogChanged={reloadCatalogAndEmployees}
                     mailboxRefreshKey={mailboxRefreshKey}
                   />
+                  {deptSection === 'integrations' && selectedDept ? (
+                    <div className="mt-4">
+                      <FieldContactsPanel
+                        departmentId={selectedDept.id}
+                        departmentName={selectedDept.department_name}
+                      />
+                    </div>
+                  ) : null}
                   {deptSection === 'employee' ? (
                     <details className="mt-4 rounded-[var(--ls-radius-panel)] border border-[var(--ls-divider)] bg-[var(--ls-surface)] p-4">
                       <summary className="cursor-pointer text-xs font-semibold text-[var(--ls-ink)]">

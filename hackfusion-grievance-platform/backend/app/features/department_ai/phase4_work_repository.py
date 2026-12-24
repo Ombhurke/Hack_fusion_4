@@ -721,33 +721,67 @@ class _Phase4WorkRepoMixin:
                 "UPDATE app.workflow_runs SET status = %s, updated_at = now() WHERE id = %s",
                 (wf_status, str(wf_run_id)),
             )
-            if wf_job_id is not None and not is_system_worker:
-                # Leased jobs are finalized by the worker with owner and attempt fencing.
+            if wf_job_id is not None and (
+                not is_system_worker or status in ("failed", "completed", "waiting_for_approval")
+            ):
+                # Always release stale lease metadata on terminal/failed runs (never hold a slot
+                # while waiting for human approval or after exhaustion).
                 job_st = (
                     "COMPLETED" if status in ("completed", "waiting_for_approval") else "FAILED"
                 )
                 conn.execute(
                     "UPDATE app.workflow_jobs SET status = %s, lease_owner = NULL, "
-                    "lease_until = NULL, updated_at = now() WHERE id = %s",
+                    "lease_until = NULL, updated_at = now() WHERE id = %s "
+                    "AND (lease_owner IS NULL OR lease_owner = 'dept-employee-runtime')",
                     (job_st, str(wf_job_id)),
                 )
-            conn.execute(
-                """
-                SELECT app.append_audit_event(
-                    %s::uuid, 'agent', %s, 'app.department_ai_work_items',
-                    %s, 'department-ai-v4', %s, %s::jsonb
-                )
-                """,
-                (
-                    str(grievance_id),
-                    f"department_employee.work_{status}",
-                    str(work_item_id),
-                    "SUCCEEDED" if status != "failed" else "FAILED",
-                    json.dumps(
-                        {"run_id": str(run_id), "status": wi_status, "error_code": error_code}
+            if not is_system_worker:
+                conn.execute(
+                    """
+                    SELECT app.append_audit_event(
+                        %s::uuid, 'agent', %s, 'app.department_ai_work_items',
+                        %s, 'department-ai-v4', %s, %s::jsonb
+                    )
+                    """,
+                    (
+                        str(grievance_id),
+                        f"department_employee.work_{status}",
+                        str(work_item_id),
+                        "SUCCEEDED" if status != "failed" else "FAILED",
+                        json.dumps(
+                            {"run_id": str(run_id), "status": wi_status, "error_code": error_code}
+                        ),
                     ),
-                ),
-            )
+                )
+            else:
+                try:
+                    with conn.transaction():
+                        conn.execute(
+                            """
+                            SELECT app.append_audit_event(
+                                %s::uuid, 'agent', %s, 'app.department_ai_work_items',
+                                %s, 'department-ai-v4', %s, %s::jsonb
+                            )
+                            """,
+                            (
+                                str(grievance_id),
+                                f"department_employee.work_{status}",
+                                str(work_item_id),
+                                "SUCCEEDED" if status != "failed" else "FAILED",
+                                json.dumps(
+                                    {
+                                        "run_id": str(run_id),
+                                        "status": wi_status,
+                                        "error_code": error_code,
+                                    }
+                                ),
+                            ),
+                        )
+                except psycopg.errors.InsufficientPrivilege:
+                    # System worker runs may execute without an authenticated department actor;
+                    # the completion telemetry is already persisted in app.execution_events and
+                    # app.department_ai_runs.
+                    pass
             out_row = conn.execute(
                 self._WORK_ITEM_SELECT_SQL + " WHERE wi.id = %s LIMIT 1",
                 (str(work_item_id),),

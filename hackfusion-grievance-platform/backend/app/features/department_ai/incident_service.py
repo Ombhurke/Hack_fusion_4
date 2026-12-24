@@ -106,7 +106,9 @@ class DepartmentIncidentMatchingService:
         pinned_department_id: UUID | None = None,
         allowed_jurisdiction_ids: tuple[UUID, ...] | None = None,
         scope_mode: str = "department_all",
+        is_system_worker: bool = False,
     ) -> ServerRelatedIncidentSearchResult:
+        extra_kwargs = {"is_system_worker": True} if is_system_worker else {}
         src, candidates = self._repo.load_source_and_candidates(
             actor.user_id,
             ref_or_id=grievance_ref_or_id,
@@ -114,6 +116,7 @@ class DepartmentIncidentMatchingService:
             pinned_department_id=pinned_department_id,
             allowed_jurisdiction_ids=allowed_jurisdiction_ids,
             scope_mode=scope_mode,
+            **extra_kwargs,
         )
         all_items = [src, *candidates]
         vectors, embed_error = self._resolve_vectors(all_items)

@@ -77,9 +77,10 @@ class SearchGrievancesArgs(BaseModel):
         default=None,
         max_length=40,
         description=(
-            "Optional canonical status filter: SUBMITTED, TRIAGED, ASSIGNED, "
-            "IN_PROGRESS, NEEDS_CLARIFICATION, RESOLVED, CLOSED, or ESCALATED. "
-            "Use OPEN/PENDING/ACTIVE for all non-closed cases, or omit/pass null for all."
+            "Optional canonical status filter: SUBMITTED, TRIAGE_PENDING, "
+            "NEEDS_CLARIFICATION, ASSIGNED, IN_PROGRESS, RESOLUTION_PENDING_REVIEW, "
+            "RESOLVED, REOPENED, or CLOSED. Use OPEN/PENDING/ACTIVE for all non-closed "
+            "cases, or omit/pass null for all."
         ),
     )
     priority: str | None = Field(
@@ -210,10 +211,10 @@ PHASE2_READ_TOOLS: dict[str, Phase2ReadToolSpec] = {
         tool_name="case.search",
         description=(
             "Search grievances within this department and authorized jurisdictions. "
-            "Canonical statuses are SUBMITTED, TRIAGED, ASSIGNED, IN_PROGRESS, "
-            "NEEDS_CLARIFICATION, RESOLVED, CLOSED, and ESCALATED (or OPEN/PENDING for "
-            "all active non-closed cases); omit status to list recent grievances regardless "
-            "of status."
+            "Canonical statuses are SUBMITTED, TRIAGE_PENDING, NEEDS_CLARIFICATION, "
+            "ASSIGNED, IN_PROGRESS, RESOLUTION_PENDING_REVIEW, RESOLVED, REOPENED, "
+            "and CLOSED (or OPEN/PENDING for all active non-closed cases); omit status "
+            "to list recent grievances regardless of status."
         ),
         args_model=SearchGrievancesArgs,
     ),
@@ -1577,6 +1578,7 @@ class Phase2ToolExecutor:
                     pinned_department_id=ctx.department_id,
                     allowed_jurisdiction_ids=ctx.allowed_jurisdiction_ids,
                     scope_mode=ctx.scope_mode,
+                    is_system_worker=ctx.is_system_worker,
                 )
                 return ToolGateOutcome(
                     allowed=True,

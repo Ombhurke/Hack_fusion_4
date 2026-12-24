@@ -77,6 +77,8 @@ const NODE_KIND_LABEL: Record<ExecutionGraphNode['kind'], string> = {
   tool: 'Tool Call',
   approval: 'Approval Gate',
   checkpoint: 'Checkpoint',
+  field_task: 'Field Task',
+  communication: 'Communication',
 }
 
 export const AdminExecutionExplorerPage: React.FC<AdminExecutionExplorerPageProps> = ({
@@ -603,6 +605,39 @@ export const AdminExecutionExplorerPage: React.FC<AdminExecutionExplorerPageProp
                         {detail.policy_checks.map((pc, i) => (
                           <li key={i}>
                             <span className="font-mono">{pc.event_type}</span>: {pc.detail}
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  ) : null}
+                  {detail.field_tasks && detail.field_tasks.length > 0 ? (
+                    <div className="border-t border-[var(--ls-divider)] pt-3">
+                      <div className="mb-2 text-xs font-medium text-[var(--ls-ink)]">
+                        Field Work &amp; Communications
+                      </div>
+                      <ul className="space-y-2 text-[11px]">
+                        {detail.field_tasks.map((ft) => (
+                          <li
+                            key={ft.id}
+                            className="rounded border border-[var(--ls-divider)] bg-[var(--ls-surface-paper)] p-2"
+                          >
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="font-medium text-[var(--ls-ink)]">
+                                {ft.action_required}
+                              </span>
+                              <StatusBadge label={ft.workflow_state} tone={statusTone(ft.workflow_state)} />
+                            </div>
+                            {ft.communications.length > 0 ? (
+                              <div className="mt-1 space-y-0.5 text-[var(--ls-muted)]">
+                                {ft.communications.map((c) => (
+                                  <div key={c.id}>
+                                    {c.direction}: {c.delivery_status}
+                                    {c.interpretation ? ` · ${c.interpretation}` : ''}
+                                    {c.contact_provenance ? ` · ${c.contact_provenance}` : ''}
+                                  </div>
+                                ))}
+                              </div>
+                            ) : null}
                           </li>
                         ))}
                       </ul>

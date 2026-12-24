@@ -31,6 +31,7 @@ from app.features.department_ai.dependencies import (
     get_work_execution_service,
 )
 from app.features.department_ai.email_routes import email_router
+from app.features.department_ai.fieldwork_routes import fieldwork_router
 from app.features.department_ai.knowledge_incident_routes import ki_router
 from app.features.department_ai.operations_routes import ops_router
 from app.features.department_ai.phase4_schemas import (
@@ -71,6 +72,7 @@ from app.features.department_ai.work_execution_service import DepartmentWorkExec
 
 router = APIRouter(tags=["department-ai"])
 router.include_router(email_router)
+router.include_router(fieldwork_router)
 router.include_router(ki_router)
 router.include_router(ops_router)
 router.include_router(agent_ops_router)

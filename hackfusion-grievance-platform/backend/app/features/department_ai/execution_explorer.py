@@ -208,7 +208,17 @@ class ExecutionGraphNode(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     id: str
-    kind: Literal["workflow", "agent", "tool", "approval", "job", "retry", "checkpoint"]
+    kind: Literal[
+        "workflow",
+        "agent",
+        "tool",
+        "approval",
+        "job",
+        "retry",
+        "checkpoint",
+        "field_task",
+        "communication",
+    ]
     label: str
     subtitle: str | None = None
     status: str
@@ -282,6 +292,7 @@ class ExecutionDetailResponse(BaseModel):
     graph_nodes: list[ExecutionGraphNode] = Field(default_factory=list)
     graph_edges: list[ExecutionGraphEdge] = Field(default_factory=list)
     approvals: list[ExecutionApprovalSummary] = Field(default_factory=list)
+    field_tasks: list[dict[str, Any]] = Field(default_factory=list)
     decision_summaries: list[dict[str, Any]] = Field(default_factory=list)
     policy_checks: list[dict[str, Any]] = Field(default_factory=list)
     missing_telemetry: list[str] = Field(default_factory=list)
@@ -696,6 +707,7 @@ def get_execution_detail(
                 event_rows = cur.fetchall()
 
                 approvals: list[ExecutionApprovalSummary] = []
+                field_tasks_out: list[dict[str, Any]] = []
                 if wr[3] is not None:
                     cur.execute(
                         """
@@ -720,6 +732,75 @@ def get_execution_detail(
                                 decided_at=ap[6],
                             )
                         )
+                    # Optional Phase 2-5 fieldwork lifecycle records (fail-safe if absent)
+                    try:
+                        with conn.transaction():
+                            cur.execute(
+                                """
+                                SELECT id, workflow_state, priority, action_required,
+                                       owner_role, needs_recipient_review, continuation_job_id,
+                                       created_at, completed_at
+                                FROM app.field_work_tasks
+                                WHERE grievance_id = %s
+                                ORDER BY created_at ASC
+                                """,
+                                (str(wr[3]),),
+                            )
+                            ft_rows = cur.fetchall()
+                            ft_ids = [str(ft[0]) for ft in ft_rows]
+                            comms_by_ft: dict[str, list[dict[str, Any]]] = {}
+                            if ft_ids:
+                                cur.execute(
+                                    """
+                                    SELECT id, field_work_task_id, direction, delivery_status,
+                                           interpretation, quarantine_reason, contact_sheet,
+                                           contact_row_number, created_at, sent_at
+                                    FROM app.field_work_communications
+                                    WHERE field_work_task_id = ANY(%s::uuid[])
+                                    ORDER BY created_at ASC
+                                    """,
+                                    (ft_ids,),
+                                )
+                                for fc in cur.fetchall():
+                                    comms_by_ft.setdefault(str(fc[1]), []).append(
+                                        {
+                                            "id": str(fc[0]),
+                                            "direction": str(fc[2]),
+                                            "delivery_status": str(fc[3]),
+                                            "interpretation": fc[4],
+                                            "quarantine_reason": fc[5],
+                                            "contact_provenance": (
+                                                f"{fc[6]} row {fc[7]}"
+                                                if fc[6] and fc[7] is not None
+                                                else None
+                                            ),
+                                            "created_at": fc[8].isoformat() if fc[8] else None,
+                                            "sent_at": fc[9].isoformat() if fc[9] else None,
+                                        }
+                                    )
+                            for ft in ft_rows:
+                                ft_id = str(ft[0])
+                                field_tasks_out.append(
+                                    {
+                                        "id": ft_id,
+                                        "workflow_state": str(ft[1]),
+                                        "priority": str(ft[2]),
+                                        "action_required": sanitize_safe_summary(
+                                            str(ft[3] or ""), max_len=200
+                                        ),
+                                        "owner_role": str(ft[4]),
+                                        "needs_recipient_review": bool(ft[5]),
+                                        "continuation_job_id": str(ft[6]) if ft[6] else None,
+                                        "created_at": ft[7].isoformat() if ft[7] else None,
+                                        "completed_at": ft[8].isoformat() if ft[8] else None,
+                                        "communications": comms_by_ft.get(ft_id, []),
+                                    }
+                                )
+                    except (
+                        psycopg.errors.UndefinedTable,
+                        psycopg.errors.InsufficientPrivilege,
+                    ):
+                        field_tasks_out = []
     except HTTPException:
         raise
     except Exception as exc:
@@ -1026,6 +1107,56 @@ def get_execution_detail(
             )
         )
 
+    for ft in field_tasks_out:
+        ft_nid = f"ft:{ft['id']}"
+        ft_created = (
+            datetime.fromisoformat(ft["created_at"]) if ft.get("created_at") else None
+        )
+        graph_nodes.append(
+            ExecutionGraphNode(
+                id=ft_nid,
+                kind="field_task",
+                label=f"Field task ({ft['owner_role']})",
+                subtitle=ft["workflow_state"],
+                status=ft["workflow_state"],
+                actor_kind="human",
+                timestamp=ft_created,
+                detail=ft["action_required"],
+            )
+        )
+        target_parent = f"dar:{child_rows[-1][0]}" if child_rows else root_node_id
+        graph_edges.append(
+            ExecutionGraphEdge(
+                source=target_parent,
+                target=ft_nid,
+                label="human/field handoff",
+                edge_kind="delegation",
+            )
+        )
+        for comm in ft.get("communications", []):
+            cid_n = f"fc:{comm['id']}"
+            c_ts = datetime.fromisoformat(comm["created_at"]) if comm.get("created_at") else None
+            graph_nodes.append(
+                ExecutionGraphNode(
+                    id=cid_n,
+                    kind="communication",
+                    label=f"{comm['direction']}: {comm['delivery_status']}",
+                    subtitle=comm.get("interpretation") or comm.get("contact_provenance"),
+                    status=comm["delivery_status"],
+                    actor_kind="external" if comm["direction"] != "outbound" else "officer",
+                    timestamp=c_ts,
+                    detail=comm.get("quarantine_reason"),
+                )
+            )
+            graph_edges.append(
+                ExecutionGraphEdge(
+                    source=ft_nid,
+                    target=cid_n,
+                    label=comm["direction"],
+                    edge_kind="causal",
+                )
+            )
+
     if not event_rows:
         missing_telemetry.append("No persisted execution_events recorded for this workflow run.")
     if not child_rows:
@@ -1086,6 +1217,7 @@ def get_execution_detail(
         graph_nodes=graph_nodes,
         graph_edges=graph_edges,
         approvals=approvals,
+        field_tasks=field_tasks_out,
         decision_summaries=decision_summaries,
         policy_checks=policy_checks,
         missing_telemetry=missing_telemetry,

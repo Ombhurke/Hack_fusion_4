@@ -20,6 +20,7 @@ import { AssignmentControlPanel } from '../assignments'
 import { fetchDepartmentStaff } from '../assignments/api'
 import { deriveOfficerAiStatusMeta } from '../department-ai/aiStatus'
 import { CaseApprovalsAndDelegationPanel } from '../department-ai/components/CaseApprovalsAndDelegationPanel'
+import { FieldWorkTasksPanel } from '../department-ai/components/FieldWorkTasksPanel'
 import { RelatedIncidentsReviewPanel } from '../department-ai/components/RelatedIncidentsReviewPanel'
 import { RunActivityPanel } from '../department-ai/components/RunActivityPanel'
 import { TriageRoutingReviewCard } from '../department-ai/components/TriageRoutingReviewCard'
@@ -553,6 +554,12 @@ export const OfficerCaseWorkspace: React.FC<OfficerCaseWorkspaceProps> = ({
               />
             </>
           )}
+          <FieldWorkTasksPanel
+            grievanceId={item.id}
+            departmentId={item.department_id}
+            trackingRef={item.tracking_ref}
+            onCaseUpdated={onCaseUpdated}
+          />
         </div>
       )}
 

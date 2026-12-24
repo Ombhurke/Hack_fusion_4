@@ -92,9 +92,11 @@ PHASE4_TOOL_SCHEMAS: dict[str, ToolSchemaSpec] = {
     "status.propose": ToolSchemaSpec(
         name="status.propose",
         description=(
-            "Propose a canonical grievance status transition (requires human approval for "
-            "resolution, closure, or clarification). Never auto-closes sensitive cases or "
-            "rejects grievances."
+            "Propose a canonical grievance status transition using ONLY valid statuses "
+            "(SUBMITTED, TRIAGE_PENDING, NEEDS_CLARIFICATION, ASSIGNED, IN_PROGRESS, "
+            "RESOLUTION_PENDING_REVIEW, RESOLVED, REOPENED, CLOSED — never TRIAGED or "
+            "REJECTED). From TRIAGE_PENDING only NEEDS_CLARIFICATION or ASSIGNED are allowed. "
+            "Never auto-closes sensitive cases."
         ),
         parameters_schema=ProposeStatusArgs.model_json_schema(),
     ),
