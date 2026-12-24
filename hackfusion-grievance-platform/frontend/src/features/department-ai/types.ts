@@ -88,6 +88,11 @@ export interface ProviderCatalogItem {
   display_name: string
   supported_models: string[]
   allows_custom_model_id: boolean
+  is_configured?: boolean
+  is_runtime_default?: boolean
+  default_model?: string
+  health_status?: 'unverified' | 'unconfigured' | 'healthy' | 'degraded'
+  health_note?: string
 }
 
 export interface CapabilityCatalogItem {

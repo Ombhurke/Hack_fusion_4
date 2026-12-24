@@ -15,23 +15,32 @@ export function getAdminNavItems(activePath: string): WorkspaceNavItem[] {
   const isDepartments = activePath.startsWith('/admin/departments')
   const isGovernance = activePath.startsWith('/admin/governance')
   const isSettings = activePath.startsWith('/admin/settings')
+  const isExecutions = activePath.startsWith('/admin/executions')
   const isOperations =
     !isPeople &&
     !isAiStudio &&
     !isDepartments &&
     !isGovernance &&
     !isSettings &&
+    !isExecutions &&
     (activePath === '/admin' ||
       activePath === '/admin/' ||
       activePath.startsWith('/admin/operations'))
 
   return [
     {
-      id: 'people',
-      label: 'People',
-      href: '/admin/people',
-      active: isPeople,
-      icon: React.createElement(NavIconUsers),
+      id: 'operations',
+      label: 'Operations',
+      href: '/admin/operations',
+      active: isOperations,
+      icon: React.createElement(NavIconActivity),
+    },
+    {
+      id: 'executions',
+      label: 'Execution Explorer',
+      href: '/admin/executions',
+      active: isExecutions,
+      icon: React.createElement(NavIconActivity),
     },
     {
       id: 'departments',
@@ -48,11 +57,11 @@ export function getAdminNavItems(activePath: string): WorkspaceNavItem[] {
       icon: React.createElement(NavIconScorecard),
     },
     {
-      id: 'operations',
-      label: 'Operations',
-      href: '/admin/operations',
-      active: isOperations,
-      icon: React.createElement(NavIconActivity),
+      id: 'people',
+      label: 'People',
+      href: '/admin/people',
+      active: isPeople,
+      icon: React.createElement(NavIconUsers),
     },
     {
       id: 'governance',

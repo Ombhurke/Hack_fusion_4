@@ -34,6 +34,11 @@ const AgentOperationsCenterPage = lazy(() =>
     default: m.AgentOperationsCenterPage,
   })),
 )
+const AdminExecutionExplorerPage = lazy(() =>
+  import('./features/agent-operations/AdminExecutionExplorerPage').then((m) => ({
+    default: m.AdminExecutionExplorerPage,
+  })),
+)
 const PublicTraceViewerPage = lazy(() =>
   import('./features/agent-operations/PublicTraceViewerPage').then((m) => ({
     default: m.PublicTraceViewerPage,
@@ -433,6 +438,18 @@ export function App() {
     }
     if (pathname.startsWith('/admin/settings')) {
       return <AdminSettingsPage key="admin-settings" />
+    }
+    if (pathname.startsWith('/admin/executions/')) {
+      const rawRunId = pathname.slice('/admin/executions/'.length).split('/')[0]
+      return (
+        <AdminExecutionExplorerPage
+          key={`admin-exec-${rawRunId}`}
+          selectedRunId={rawRunId ? decodeURIComponent(rawRunId) : null}
+        />
+      )
+    }
+    if (pathname === '/admin/executions') {
+      return <AdminExecutionExplorerPage key="admin-exec-list" />
     }
     if (pathname.startsWith('/admin/operations')) {
       return (

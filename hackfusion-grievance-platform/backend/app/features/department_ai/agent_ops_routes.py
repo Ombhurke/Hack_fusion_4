@@ -21,6 +21,13 @@ from app.features.department_ai.dependencies import (
     get_department_operations_service,
     get_supervisor_coordination_service,
 )
+from app.features.department_ai.execution_explorer import (
+    explorer_router,
+    fetch_public_trace_share_durable,
+    list_trace_shares_durable,
+    revoke_trace_share_durable,
+    save_trace_share_durable,
+)
 from app.features.department_ai.operations_service import DepartmentOperationsService
 from app.features.department_ai.supervisor_coordination_service import (
     SupervisorCoordinationService,
@@ -28,6 +35,7 @@ from app.features.department_ai.supervisor_coordination_service import (
 from app.features.department_ai.work_execution_service import project_public_trace_events
 
 agent_ops_router = APIRouter()
+agent_ops_router.include_router(explorer_router)
 
 InterventionKind = Literal[
     "pending_approval",
@@ -770,18 +778,39 @@ def publish_execution_trace(
     token = secrets.token_urlsafe(18)
     now = datetime.now(UTC)
     expires_at = now + timedelta(minutes=payload.expires_in_minutes)
-    _PUBLISHED_TRACE_SHARES[token] = {
-        "title": sanitize_safe_summary(payload.title, max_len=120),
-        "department_code": target.department_code,
-        "department_name": target.department_name,
-        "status": target.work_item.status,
-        "events": safe_events,
-        "omitted_restricted_count": max(0, len(raw_receipts) - len(safe_events)),
-        "published_at": now.isoformat(),
-        "expires_at": expires_at.isoformat(),
-        "expires_ts": expires_at.timestamp(),
-        "revoked": False,
-    }
+    safe_title = sanitize_safe_summary(payload.title, max_len=120)
+    is_synth = bool(
+        target.tracking_ref
+        and ("SYNTH" in target.tracking_ref.upper() or "TEST-" in target.tracking_ref.upper())
+    )
+    persisted = save_trace_share_durable(
+        share_token=token,
+        run_id=target.employee_run_id or target.work_item.id,
+        work_item_id=target.work_item.id,
+        grievance_id=target.work_item.grievance_id,
+        title=safe_title,
+        department_code=target.department_code,
+        department_name=target.department_name,
+        status=target.work_item.status,
+        events=safe_events,
+        omitted_restricted_count=max(0, len(raw_receipts) - len(safe_events)),
+        is_synthetic=is_synth,
+        published_by=actor.user_id,
+        expires_at=expires_at,
+    )
+    if not persisted:
+        _PUBLISHED_TRACE_SHARES[token] = {
+            "title": safe_title,
+            "department_code": target.department_code,
+            "department_name": target.department_name,
+            "status": target.work_item.status,
+            "events": safe_events,
+            "omitted_restricted_count": max(0, len(raw_receipts) - len(safe_events)),
+            "published_at": now.isoformat(),
+            "expires_at": expires_at.isoformat(),
+            "expires_ts": expires_at.timestamp(),
+            "revoked": False,
+        }
     return {
         "share_token": token,
         "public_path": f"/api/v1/public/execution-trace/{token}",
@@ -789,6 +818,7 @@ def publish_execution_trace(
         "expires_at": expires_at.isoformat(),
         "included_events": len(safe_events),
         "omitted_restricted_count": max(0, len(raw_receipts) - len(safe_events)),
+        "storage": "postgres_durable" if persisted else "process_local_fallback",
     }
 
 
@@ -805,6 +835,9 @@ def list_published_traces(
     dashboard = ops_svc.get_dashboard(actor)
     if dashboard.scope != "platform_admin":
         raise HTTPException(status_code=403, detail="Administrator authority required.")
+    durable_shares = list_trace_shares_durable(actor.user_id)
+    if durable_shares is not None:
+        return {"shares": durable_shares, "storage": "postgres_durable"}
     now_ts = datetime.now(UTC).timestamp()
     shares = []
     for token, entry in _PUBLISHED_TRACE_SHARES.items():
@@ -823,7 +856,7 @@ def list_published_traces(
                 "omitted_restricted_count": entry.get("omitted_restricted_count", 0),
             }
         )
-    return {"shares": shares}
+    return {"shares": shares, "storage": "process_local_fallback"}
 
 
 @agent_ops_router.delete("/admin/traces/{share_token}")
@@ -838,11 +871,14 @@ def revoke_published_trace(
     dashboard = ops_svc.get_dashboard(actor)
     if dashboard.scope != "platform_admin":
         raise HTTPException(status_code=403, detail="Administrator authority required.")
+    durable_found = revoke_trace_share_durable(actor.user_id, share_token)
+    if durable_found is True:
+        return {"share_token": share_token, "revoked": True, "storage": "postgres_durable"}
     entry = _PUBLISHED_TRACE_SHARES.get(share_token)
     if entry is None:
         raise HTTPException(status_code=404, detail="Published trace share not found.")
     entry["revoked"] = True
-    return {"share_token": share_token, "revoked": True}
+    return {"share_token": share_token, "revoked": True, "storage": "process_local_fallback"}
 
 
 @agent_ops_router.get("/public/execution-trace/{share_token}")
@@ -853,6 +889,15 @@ def get_public_execution_trace(share_token: str) -> Any:
     from fastapi import HTTPException
     from fastapi.responses import JSONResponse
 
+    durable = fetch_public_trace_share_durable(share_token)
+    if durable is not None and not durable.get("_not_found"):
+        return JSONResponse(
+            content=durable,
+            headers={
+                "X-Robots-Tag": "noindex, nofollow",
+                "Cache-Control": "no-store",
+            },
+        )
     entry = _PUBLISHED_TRACE_SHARES.get(share_token)
     if entry is None or entry.get("revoked"):
         raise HTTPException(status_code=404, detail="Execution trace not found or revoked.")

@@ -49,10 +49,40 @@ class DepartmentAiService:
         self._repo = repo
 
     def get_admin_catalog(self, actor: AuthenticatedCitizen) -> AdminAiCatalogResponse:
+        from app.core.config import get_settings
+        from app.features.department_ai.model_client import (
+            _resolve_provider_api_key,
+            resolve_runtime_provider_and_model,
+        )
+
         self._repo.verify_platform_admin(actor.user_id)
         departments, jurisdictions, categories = self._repo.list_reference_data(actor.user_id)
+        settings = get_settings()
+        default_provider, default_model = resolve_runtime_provider_and_model(settings)
+        providers_payload: list[dict] = []
+        for entry in PROVIDER_CATALOG.values():
+            raw = asdict(entry)
+            if entry.provider_id == "local_vllm":
+                is_configured = bool((settings.local_vllm_base_url or "").strip())
+            else:
+                is_configured = bool(_resolve_provider_api_key(settings, entry.provider_id))
+            raw["is_configured"] = is_configured
+            raw["is_runtime_default"] = entry.provider_id == default_provider
+            raw["default_model"] = (
+                default_model
+                if entry.provider_id == default_provider
+                else entry.supported_models[0]
+            )
+            # Never claim configured == healthy; health requires an active probe or observed run.
+            raw["health_status"] = "unverified" if is_configured else "unconfigured"
+            raw["health_note"] = (
+                "Credentials present; live health is not implied until verified by a run."
+                if is_configured
+                else "No runtime credentials configured for this provider."
+            )
+            providers_payload.append(raw)
         return AdminAiCatalogResponse(
-            providers=[asdict(entry) for entry in PROVIDER_CATALOG.values()],
+            providers=providers_payload,
             capabilities=[asdict(entry) for entry in CAPABILITY_CATALOG.values()],
             tools=[asdict(entry) for entry in TOOL_CATALOG.values()],
             departments=departments,

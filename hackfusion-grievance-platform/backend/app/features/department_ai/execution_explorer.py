@@ -1,0 +1,1277 @@
+"""Admin AI Activity / Execution Explorer & durable trace-share persistence.
+
+Reuses existing PostgreSQL execution tables:
+- app.workflow_runs / app.workflow_jobs
+- app.department_ai_runs / app.department_ai_work_items
+- app.execution_events
+- app.ai_action_approvals
+- app.execution_trace_shares (migration 20261224000600)
+
+Never fabricates telemetry, hidden chain-of-thought, or unrecorded tool steps.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import secrets
+from datetime import UTC, datetime, timedelta
+from typing import Any, Literal
+from uuid import UUID
+
+import psycopg
+from fastapi import APIRouter, Depends, HTTPException, Query
+from pydantic import BaseModel, ConfigDict, Field
+
+from app.core.auth import AuthenticatedCitizen, get_current_citizen
+from app.core.config import get_settings
+from app.features.department_ai.classification_service import sanitize_safe_summary
+from app.features.department_ai.dependencies import (
+    get_department_operations_service,
+)
+from app.features.department_ai.operations_service import DepartmentOperationsService
+
+logger = logging.getLogger("loksuno.execution_explorer")
+
+explorer_router = APIRouter()
+
+_REDACTED_KEYS = {
+    "api_key",
+    "secret",
+    "password",
+    "token",
+    "authorization",
+    "raw_prompt",
+    "system_prompt",
+    "chain_of_thought",
+    "thought",
+    "thinking",
+    "reasoning_content",
+    "email_body",
+    "citizen_email",
+    "citizen_phone",
+    "phone",
+    "address",
+    "signed_url",
+    "storage_path",
+    "credential",
+    "access_token",
+    "refresh_token",
+}
+
+
+def _sanitize_value(value: Any, *, depth: int = 0) -> Any:
+    if depth > 4:
+        return "[truncated]"
+    if value is None or isinstance(value, (bool, int, float)):
+        return value
+    if isinstance(value, str):
+        return sanitize_safe_summary(value, max_len=400)
+    if isinstance(value, list):
+        return [_sanitize_value(v, depth=depth + 1) for v in value[:20]]
+    if isinstance(value, dict):
+        cleaned: dict[str, Any] = {}
+        for k, v in list(value.items())[:30]:
+            lk = str(k).lower()
+            if lk in _REDACTED_KEYS or any(
+                s in lk for s in ("secret", "password", "token", "thought", "private_note")
+            ):
+                cleaned[str(k)] = "[redacted]"
+            else:
+                cleaned[str(k)] = _sanitize_value(v, depth=depth + 1)
+        return cleaned
+    return sanitize_safe_summary(str(value), max_len=240)
+
+
+def _is_synthetic_marker(
+    *,
+    tracking_ref: str | None = None,
+    workflow_name: str | None = None,
+    safe_payload: dict[str, Any] | None = None,
+) -> bool:
+    if tracking_ref and ("SYNTH" in tracking_ref.upper() or "TEST-" in tracking_ref.upper()):
+        return True
+    if workflow_name and ("synth" in workflow_name.lower() or "test" in workflow_name.lower()):
+        return True
+    if isinstance(safe_payload, dict) and safe_payload.get("is_synthetic") is True:
+        return True
+    return False
+
+
+def _connect_db() -> psycopg.Connection[Any]:
+    settings = get_settings()
+    dsn = settings.database_url or settings.supabase_migration_database_url
+    if not dsn:
+        raise HTTPException(
+            status_code=503,
+            detail="Execution Explorer database connection is unavailable.",
+        )
+    return psycopg.connect(dsn, connect_timeout=8)
+
+
+def _apply_actor_context(conn: psycopg.Connection[Any], actor_user_id: UUID) -> None:
+    conn.execute("SET LOCAL ROLE authenticated")
+    conn.execute(
+        "SELECT set_config('request.jwt.claim.sub', %s, true), "
+        "set_config('request.jwt.claim.role', 'authenticated', true)",
+        (str(actor_user_id),),
+    )
+
+
+def _apply_anon_context(conn: psycopg.Connection[Any]) -> None:
+    # anon intentionally has no USAGE on schema app; execute the narrow SECURITY DEFINER
+    # public trace RPC under authenticated with empty jwt.claim.sub so RLS blocks all direct table reads.
+    conn.execute("SET LOCAL ROLE authenticated")
+    conn.execute(
+        "SELECT set_config('request.jwt.claim.sub', '', true), "
+        "set_config('request.jwt.claim.role', 'anon', true)"
+    )
+
+
+def _require_platform_admin(
+    actor: AuthenticatedCitizen,
+    ops_svc: DepartmentOperationsService,
+) -> None:
+    dashboard = ops_svc.get_dashboard(actor)
+    if dashboard.scope != "platform_admin":
+        raise HTTPException(
+            status_code=403,
+            detail="Platform administrator authority is required to access Execution Explorer.",
+        )
+
+
+class ExecutionListItem(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    run_id: str
+    run_source: Literal["workflow_run", "department_ai_run"]
+    execution_type: Literal["grievance", "standalone"]
+    workflow_name: str
+    run_kind: str
+    status: str
+    outcome: str
+    department_id: str | None = None
+    department_code: str | None = None
+    department_name: str | None = None
+    employee_id: str | None = None
+    employee_name: str | None = None
+    revision_number: int | None = None
+    grievance_id: str | None = None
+    tracking_ref: str | None = None
+    is_sensitive: bool = False
+    identity_hiding: bool = False
+    is_synthetic: bool = False
+    model_provider: str | None = None
+    model_name: str | None = None
+    steps_used: int | None = None
+    tool_calls_used: int | None = None
+    duration_ms: int | None = None
+    attempt_count: int = 0
+    event_count: int = 0
+    pending_approvals: int = 0
+    error_code: str | None = None
+    started_at: datetime | None = None
+    completed_at: datetime | None = None
+    created_at: datetime
+    child_runs_count: int = 0
+
+
+class ExecutionListResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    items: list[ExecutionListItem] = Field(default_factory=list)
+    total_count: int = 0
+    grievance_runs_count: int = 0
+    standalone_runs_count: int = 0
+    limit: int = 25
+    offset: int = 0
+
+
+class ExecutionTimelineEvent(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    seq_id: int
+    event_id: str
+    event_type: str
+    actor_kind: str
+    actor_id: str
+    correlation_id: str
+    causation_id: str | None = None
+    occurred_at: datetime
+    duration_ms: int | None = None
+    status: str | None = None
+    is_retry: bool = False
+    safe_payload: dict[str, Any] = Field(default_factory=dict)
+
+
+class ExecutionGraphNode(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    id: str
+    kind: Literal["workflow", "agent", "tool", "approval", "job", "retry", "checkpoint"]
+    label: str
+    subtitle: str | None = None
+    status: str
+    actor_kind: str | None = None
+    timestamp: datetime | None = None
+    duration_ms: int | None = None
+    detail: str | None = None
+
+
+class ExecutionGraphEdge(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    source: str
+    target: str
+    label: str | None = None
+    edge_kind: Literal["causal", "retry", "delegation", "approval"] = "causal"
+
+
+class ExecutionApprovalSummary(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    approval_id: str
+    action_type: str
+    tool_name: str
+    status: str
+    rationale: str | None = None
+    created_at: datetime
+    decided_at: datetime | None = None
+
+
+class ExecutionChildRunSummary(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    run_id: str
+    run_kind: str
+    department_code: str | None = None
+    department_name: str | None = None
+    employee_name: str | None = None
+    revision_number: int | None = None
+    status: str
+    model_provider: str | None = None
+    model_name: str | None = None
+    steps_used: int = 0
+    tool_calls_used: int = 0
+    duration_ms: int | None = None
+    error_code: str | None = None
+    started_at: datetime | None = None
+    completed_at: datetime | None = None
+
+
+class ExecutionReportSummary(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    objective: str
+    findings: list[str] = Field(default_factory=list)
+    evidence_refs: list[str] = Field(default_factory=list)
+    proposed_actions: list[str] = Field(default_factory=list)
+    executed_actions: list[str] = Field(default_factory=list)
+    approvals_summary: list[str] = Field(default_factory=list)
+    result: str
+    elapsed_ms: int | None = None
+    limitations: list[str] = Field(default_factory=list)
+
+
+class ExecutionDetailResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    run: ExecutionListItem
+    child_runs: list[ExecutionChildRunSummary] = Field(default_factory=list)
+    timeline: list[ExecutionTimelineEvent] = Field(default_factory=list)
+    graph_nodes: list[ExecutionGraphNode] = Field(default_factory=list)
+    graph_edges: list[ExecutionGraphEdge] = Field(default_factory=list)
+    approvals: list[ExecutionApprovalSummary] = Field(default_factory=list)
+    decision_summaries: list[dict[str, Any]] = Field(default_factory=list)
+    policy_checks: list[dict[str, Any]] = Field(default_factory=list)
+    missing_telemetry: list[str] = Field(default_factory=list)
+    report: ExecutionReportSummary
+    share_eligible: bool = False
+    share_block_reason: str | None = None
+
+
+def _derive_outcome(status_val: str | None) -> str:
+    s = (status_val or "").upper()
+    if s in {"COMPLETED", "SUCCEEDED", "DONE"}:
+        return "completed"
+    if s in {"FAILED", "DEAD_LETTER", "ERROR"}:
+        return "failed"
+    if s in {"CANCELLED"}:
+        return "cancelled"
+    if s in {"INTERRUPTED", "WAITING_FOR_INPUT", "WAITING_APPROVAL"}:
+        return "waiting"
+    if s in {"RUNNING", "LEASED"}:
+        return "running"
+    return "queued"
+
+
+@explorer_router.get("/admin/ai/executions", response_model=ExecutionListResponse)
+def list_executions(
+    department_id: UUID | None = Query(default=None),
+    employee_id: UUID | None = Query(default=None),
+    grievance_ref: str | None = Query(default=None, max_length=64),
+    execution_type: Literal["all", "grievance", "standalone"] = Query(default="all"),
+    status_filter: str | None = Query(default=None, alias="status", max_length=40),
+    outcome_filter: str | None = Query(default=None, alias="outcome", max_length=40),
+    since: datetime | None = Query(default=None),
+    until: datetime | None = Query(default=None),
+    search: str | None = Query(default=None, max_length=120),
+    limit: int = Query(default=25, ge=1, le=100),
+    offset: int = Query(default=0, ge=0),
+    actor: AuthenticatedCitizen = Depends(get_current_citizen),
+    ops_svc: DepartmentOperationsService = Depends(get_department_operations_service),
+) -> ExecutionListResponse:
+    """Server-side paginated Execution Explorer list with true counts from persisted tables."""
+    _require_platform_admin(actor, ops_svc)
+
+    where: list[str] = ["1=1"]
+    params: list[Any] = []
+
+    if execution_type == "grievance":
+        where.append("wr.grievance_id IS NOT NULL")
+    elif execution_type == "standalone":
+        where.append("wr.grievance_id IS NULL")
+
+    if department_id is not None:
+        where.append("(g.department_id = %s OR latest_dar.department_id = %s)")
+        params.extend([str(department_id), str(department_id)])
+
+    if employee_id is not None:
+        where.append("latest_dar.department_agent_id = %s")
+        params.append(str(employee_id))
+
+    if grievance_ref and grievance_ref.strip():
+        where.append("UPPER(g.tracking_ref) LIKE %s")
+        params.append(f"%{grievance_ref.strip().upper()}%")
+
+    if status_filter and status_filter.strip() and status_filter.lower() != "all":
+        where.append("UPPER(COALESCE(latest_dar.status, wr.status)) = %s")
+        params.append(status_filter.strip().upper())
+
+    if outcome_filter and outcome_filter.strip() and outcome_filter.lower() != "all":
+        of = outcome_filter.strip().lower()
+        if of == "completed":
+            where.append(
+                "UPPER(COALESCE(latest_dar.status, wr.status)) IN ('COMPLETED','SUCCEEDED','DONE')"
+            )
+        elif of == "failed":
+            where.append(
+                "UPPER(COALESCE(latest_dar.status, wr.status)) IN ('FAILED','DEAD_LETTER','ERROR')"
+            )
+        elif of == "waiting":
+            where.append(
+                "UPPER(COALESCE(latest_dar.status, wr.status)) IN ('INTERRUPTED','WAITING_FOR_INPUT','WAITING_APPROVAL')"
+            )
+        elif of == "running":
+            where.append("UPPER(COALESCE(latest_dar.status, wr.status)) IN ('RUNNING','LEASED')")
+        elif of == "queued":
+            where.append("UPPER(COALESCE(latest_dar.status, wr.status)) IN ('PENDING','QUEUED')")
+        elif of == "cancelled":
+            where.append("UPPER(COALESCE(latest_dar.status, wr.status)) = 'CANCELLED'")
+
+    if since is not None:
+        where.append("wr.created_at >= %s")
+        params.append(since)
+    if until is not None:
+        where.append("wr.created_at <= %s")
+        params.append(until)
+
+    if search and search.strip():
+        like = f"%{search.strip()}%"
+        where.append(
+            "(wr.id::text ILIKE %s OR wr.workflow_name ILIKE %s OR "
+            "COALESCE(g.tracking_ref,'') ILIKE %s OR COALESCE(d.department_name,'') ILIKE %s OR "
+            "COALESCE(da.employee_name,'') ILIKE %s)"
+        )
+        params.extend([like, like, like, like, like])
+
+    where_sql = " AND ".join(where)
+
+    base_joins = """
+        FROM app.workflow_runs wr
+        LEFT JOIN app.grievances g ON g.id = wr.grievance_id
+        LEFT JOIN LATERAL (
+            SELECT dar.*
+            FROM app.department_ai_runs dar
+            WHERE dar.workflow_run_id = wr.id
+            ORDER BY dar.created_at DESC
+            LIMIT 1
+        ) latest_dar ON true
+        LEFT JOIN app.departments d ON d.id = COALESCE(latest_dar.department_id, g.department_id)
+        LEFT JOIN app.department_agents da ON da.id = latest_dar.department_agent_id
+        LEFT JOIN LATERAL (
+            SELECT wi.attempt_count, NULL::text AS last_error_code
+            FROM app.department_ai_work_items wi
+            WHERE wi.workflow_run_id = wr.id
+            ORDER BY wi.updated_at DESC
+            LIMIT 1
+        ) latest_job ON true
+        LEFT JOIN LATERAL (
+            SELECT COUNT(*)::int AS cnt
+            FROM app.department_ai_runs dar2
+            WHERE dar2.workflow_run_id = wr.id
+        ) dar_counts ON true
+        LEFT JOIN LATERAL (
+            SELECT COUNT(*)::int AS cnt
+            FROM app.execution_events ee
+            WHERE ee.workflow_run_id = wr.id
+        ) ev_counts ON true
+        LEFT JOIN LATERAL (
+            SELECT COUNT(*)::int AS cnt
+            FROM app.ai_action_approvals ap
+            WHERE wr.grievance_id IS NOT NULL
+              AND ap.grievance_id = wr.grievance_id
+              AND ap.status = 'PENDING'
+        ) ap_counts ON true
+    """
+
+    try:
+        with _connect_db() as conn:
+            with conn.cursor() as cur:
+                _apply_actor_context(conn, actor.user_id)
+                cur.execute(
+                    f"""
+                    SELECT COUNT(*)::int,
+                           COUNT(*) FILTER (WHERE wr.grievance_id IS NOT NULL)::int,
+                           COUNT(*) FILTER (WHERE wr.grievance_id IS NULL)::int
+                    {base_joins}
+                    WHERE {where_sql}
+                    """,
+                    params,
+                )
+                total_count, grievance_count, standalone_count = cur.fetchone()
+
+                cur.execute(
+                    f"""
+                    SELECT
+                        wr.id,
+                        wr.workflow_name,
+                        wr.status AS wr_status,
+                        wr.grievance_id,
+                        wr.started_at AS wr_started_at,
+                        wr.completed_at AS wr_completed_at,
+                        wr.created_at AS wr_created_at,
+                        g.tracking_ref,
+                        COALESCE(g.is_sensitive, false) AS is_sensitive,
+                        COALESCE(g.identity_hiding, false) AS identity_hiding,
+                        d.id AS dept_id,
+                        d.source_department_id,
+                        d.department_name,
+                        da.id AS emp_id,
+                        da.employee_name,
+                        latest_dar.run_kind,
+                        latest_dar.status AS dar_status,
+                        latest_dar.published_revision_number,
+                        latest_dar.model_provider,
+                        latest_dar.model_name,
+                        latest_dar.steps_used,
+                        latest_dar.tool_calls_used,
+                        latest_dar.duration_ms,
+                        latest_dar.error_code AS dar_error_code,
+                        latest_dar.started_at AS dar_started_at,
+                        latest_dar.completed_at AS dar_completed_at,
+                        COALESCE(latest_job.attempt_count, 0) AS attempt_count,
+                        latest_job.last_error_code,
+                        COALESCE(ev_counts.cnt, 0) AS event_count,
+                        COALESCE(dar_counts.cnt, 0) AS child_runs_count,
+                        COALESCE(ap_counts.cnt, 0) AS pending_approvals
+                    {base_joins}
+                    WHERE {where_sql}
+                    ORDER BY wr.created_at DESC
+                    LIMIT %s OFFSET %s
+                    """,
+                    [*params, limit, offset],
+                )
+                rows = cur.fetchall()
+    except HTTPException:
+        raise
+    except Exception as exc:
+        logger.exception("Execution explorer list failed: %s", type(exc).__name__)
+        raise HTTPException(
+            status_code=503,
+            detail="Unable to query execution history from the database.",
+        ) from exc
+
+    items: list[ExecutionListItem] = []
+    for r in rows:
+        eff_status = str(r[16] or r[2] or "QUEUED")
+        exec_type: Literal["grievance", "standalone"] = (
+            "grievance" if r[3] is not None else "standalone"
+        )
+        items.append(
+            ExecutionListItem(
+                run_id=str(r[0]),
+                run_source="workflow_run",
+                execution_type=exec_type,
+                workflow_name=str(r[1]),
+                run_kind=str(r[15] or r[1]),
+                status=eff_status,
+                outcome=_derive_outcome(eff_status),
+                department_id=str(r[10]) if r[10] else None,
+                department_code=str(r[11]) if r[11] else None,
+                department_name=str(r[12]) if r[12] else None,
+                employee_id=str(r[13]) if r[13] else None,
+                employee_name=str(r[14]) if r[14] else None,
+                revision_number=int(r[17]) if r[17] is not None else None,
+                grievance_id=str(r[3]) if r[3] else None,
+                tracking_ref=str(r[7]) if r[7] else None,
+                is_sensitive=bool(r[8]),
+                identity_hiding=bool(r[9]),
+                is_synthetic=_is_synthetic_marker(tracking_ref=r[7], workflow_name=r[1]),
+                model_provider=str(r[18]) if r[18] else None,
+                model_name=str(r[19]) if r[19] else None,
+                steps_used=int(r[20]) if r[20] is not None else None,
+                tool_calls_used=int(r[21]) if r[21] is not None else None,
+                duration_ms=int(r[22]) if r[22] is not None else None,
+                error_code=str(r[23] or r[27]) if (r[23] or r[27]) else None,
+                started_at=r[24] or r[4],
+                completed_at=r[25] or r[5],
+                created_at=r[6],
+                attempt_count=int(r[26] or 0),
+                event_count=int(r[28] or 0),
+                child_runs_count=int(r[29] or 0),
+                pending_approvals=int(r[30] or 0),
+            )
+        )
+
+    return ExecutionListResponse(
+        items=items,
+        total_count=int(total_count or 0),
+        grievance_runs_count=int(grievance_count or 0),
+        standalone_runs_count=int(standalone_count or 0),
+        limit=limit,
+        offset=offset,
+    )
+
+
+@explorer_router.get("/admin/ai/executions/{run_id}", response_model=ExecutionDetailResponse)
+def get_execution_detail(
+    run_id: UUID,
+    actor: AuthenticatedCitizen = Depends(get_current_citizen),
+    ops_svc: DepartmentOperationsService = Depends(get_department_operations_service),
+) -> ExecutionDetailResponse:
+    """Detailed observed execution trace, causal graph, explainability, and redacted report."""
+    _require_platform_admin(actor, ops_svc)
+
+    try:
+        with _connect_db() as conn:
+            with conn.cursor() as cur:
+                _apply_actor_context(conn, actor.user_id)
+
+                # Resolve either workflow_run.id or department_ai_run.id
+                cur.execute("SELECT id FROM app.workflow_runs WHERE id = %s", (str(run_id),))
+                wr_row = cur.fetchone()
+                resolved_wr_id: str | None = str(wr_row[0]) if wr_row else None
+                if resolved_wr_id is None:
+                    cur.execute(
+                        "SELECT workflow_run_id FROM app.department_ai_runs WHERE id = %s",
+                        (str(run_id),),
+                    )
+                    dar_row = cur.fetchone()
+                    if dar_row:
+                        resolved_wr_id = str(dar_row[0])
+                if resolved_wr_id is None:
+                    raise HTTPException(status_code=404, detail="Execution run not found.")
+
+                cur.execute(
+                    """
+                    SELECT
+                        wr.id, wr.workflow_name, wr.status, wr.grievance_id,
+                        wr.started_at, wr.completed_at, wr.created_at,
+                        g.tracking_ref, COALESCE(g.is_sensitive, false), COALESCE(g.identity_hiding, false),
+                        d.id, d.source_department_id, d.department_name
+                    FROM app.workflow_runs wr
+                    LEFT JOIN app.grievances g ON g.id = wr.grievance_id
+                    LEFT JOIN app.departments d ON d.id = g.department_id
+                    WHERE wr.id = %s
+                    """,
+                    (resolved_wr_id,),
+                )
+                wr = cur.fetchone()
+                if wr is None:
+                    raise HTTPException(status_code=404, detail="Execution run not found.")
+
+                cur.execute(
+                    """
+                    SELECT
+                        dar.id, dar.run_kind, d.source_department_id, d.department_name,
+                        da.employee_name, dar.published_revision_number, dar.status,
+                        dar.model_provider, dar.model_name, dar.steps_used, dar.tool_calls_used,
+                        dar.duration_ms, dar.error_code, dar.started_at, dar.completed_at,
+                        dar.department_id, dar.department_agent_id, dar.tool_summary
+                    FROM app.department_ai_runs dar
+                    LEFT JOIN app.departments d ON d.id = dar.department_id
+                    LEFT JOIN app.department_agents da ON da.id = dar.department_agent_id
+                    WHERE dar.workflow_run_id = %s
+                    ORDER BY dar.created_at ASC
+                    """,
+                    (resolved_wr_id,),
+                )
+                child_rows = cur.fetchall()
+
+                cur.execute(
+                    """
+                    SELECT id, 'work_item_execution'::text AS job_type, status,
+                           attempt_count, NULL::text AS last_error_code, updated_at
+                    FROM app.department_ai_work_items
+                    WHERE workflow_run_id = %s
+                    ORDER BY created_at ASC
+                    """,
+                    (resolved_wr_id,),
+                )
+                job_rows = cur.fetchall()
+
+                cur.execute(
+                    """
+                    SELECT seq_id, event_id, event_type, actor_kind, actor_id,
+                           correlation_id, causation_id, safe_payload, occurred_at
+                    FROM app.execution_events
+                    WHERE workflow_run_id = %s
+                    ORDER BY seq_id ASC
+                    LIMIT 300
+                    """,
+                    (resolved_wr_id,),
+                )
+                event_rows = cur.fetchall()
+
+                approvals: list[ExecutionApprovalSummary] = []
+                if wr[3] is not None:
+                    cur.execute(
+                        """
+                        SELECT id, action_type, tool_name, status, rationale, created_at, decided_at
+                        FROM app.ai_action_approvals
+                        WHERE grievance_id = %s
+                        ORDER BY created_at ASC
+                        """,
+                        (str(wr[3]),),
+                    )
+                    for ap in cur.fetchall():
+                        approvals.append(
+                            ExecutionApprovalSummary(
+                                approval_id=str(ap[0]),
+                                action_type=str(ap[1]),
+                                tool_name=str(ap[2]),
+                                status=str(ap[3]),
+                                rationale=sanitize_safe_summary(ap[4], max_len=240)
+                                if ap[4]
+                                else None,
+                                created_at=ap[5],
+                                decided_at=ap[6],
+                            )
+                        )
+    except HTTPException:
+        raise
+    except Exception as exc:
+        logger.exception("Execution detail fetch failed: %s", type(exc).__name__)
+        raise HTTPException(
+            status_code=503,
+            detail="Unable to load execution detail from the database.",
+        ) from exc
+
+    is_sensitive = bool(wr[8])
+    identity_hiding = bool(wr[9])
+    latest_child = child_rows[-1] if child_rows else None
+    eff_status = str(latest_child[6] if latest_child else wr[2] or "QUEUED")
+    is_synth = _is_synthetic_marker(tracking_ref=wr[7], workflow_name=wr[1])
+
+    run_item = ExecutionListItem(
+        run_id=resolved_wr_id,
+        run_source="workflow_run",
+        execution_type="grievance" if wr[3] is not None else "standalone",
+        workflow_name=str(wr[1]),
+        run_kind=str(latest_child[1] if latest_child else wr[1]),
+        status=eff_status,
+        outcome=_derive_outcome(eff_status),
+        department_id=str(latest_child[15] if latest_child else wr[10])
+        if (latest_child or wr[10])
+        else None,
+        department_code=str(latest_child[2] if latest_child else wr[11])
+        if ((latest_child and latest_child[2]) or wr[11])
+        else None,
+        department_name=str(latest_child[3] if latest_child else wr[12])
+        if ((latest_child and latest_child[3]) or wr[12])
+        else None,
+        employee_id=str(latest_child[16]) if latest_child and latest_child[16] else None,
+        employee_name=str(latest_child[4]) if latest_child and latest_child[4] else None,
+        revision_number=int(latest_child[5])
+        if latest_child and latest_child[5] is not None
+        else None,
+        grievance_id=str(wr[3]) if wr[3] else None,
+        tracking_ref=str(wr[7]) if wr[7] else None,
+        is_sensitive=is_sensitive,
+        identity_hiding=identity_hiding,
+        is_synthetic=is_synth,
+        model_provider=str(latest_child[7]) if latest_child and latest_child[7] else None,
+        model_name=str(latest_child[8]) if latest_child and latest_child[8] else None,
+        steps_used=int(latest_child[9]) if latest_child else None,
+        tool_calls_used=int(latest_child[10]) if latest_child else None,
+        duration_ms=int(latest_child[11])
+        if latest_child and latest_child[11] is not None
+        else None,
+        attempt_count=sum(int(j[3] or 0) for j in job_rows),
+        event_count=len(event_rows),
+        pending_approvals=sum(1 for a in approvals if a.status.upper() == "PENDING"),
+        error_code=str(latest_child[12]) if latest_child and latest_child[12] else None,
+        started_at=(latest_child[13] if latest_child else None) or wr[4],
+        completed_at=(latest_child[14] if latest_child else None) or wr[5],
+        created_at=wr[6],
+        child_runs_count=len(child_rows),
+    )
+
+    child_runs = [
+        ExecutionChildRunSummary(
+            run_id=str(c[0]),
+            run_kind=str(c[1]),
+            department_code=str(c[2]) if c[2] else None,
+            department_name=str(c[3]) if c[3] else None,
+            employee_name=str(c[4]) if c[4] else None,
+            revision_number=int(c[5]) if c[5] is not None else None,
+            status=str(c[6]),
+            model_provider=str(c[7]) if c[7] else None,
+            model_name=str(c[8]) if c[8] else None,
+            steps_used=int(c[9] or 0),
+            tool_calls_used=int(c[10] or 0),
+            duration_ms=int(c[11]) if c[11] is not None else None,
+            error_code=str(c[12]) if c[12] else None,
+            started_at=c[13],
+            completed_at=c[14],
+        )
+        for c in child_rows
+    ]
+
+    # Build chronological timeline + observed graph (NO fabricated edges or nodes)
+    timeline: list[ExecutionTimelineEvent] = []
+    graph_nodes: list[ExecutionGraphNode] = []
+    graph_edges: list[ExecutionGraphEdge] = []
+    decision_summaries: list[dict[str, Any]] = []
+    policy_checks: list[dict[str, Any]] = []
+    findings: list[str] = []
+    evidence_refs: list[str] = []
+    proposed_actions: list[str] = []
+    executed_actions: list[str] = []
+    missing_telemetry: list[str] = []
+
+    root_node_id = f"wr:{resolved_wr_id}"
+    graph_nodes.append(
+        ExecutionGraphNode(
+            id=root_node_id,
+            kind="workflow",
+            label=str(wr[1]).replace("_", " "),
+            subtitle=run_item.tracking_ref or "Standalone run",
+            status=str(wr[2] or "QUEUED"),
+            actor_kind="system",
+            timestamp=wr[4] or wr[6],
+        )
+    )
+
+    for j in job_rows:
+        jid = f"job:{j[0]}"
+        attempts = int(j[3] or 0)
+        graph_nodes.append(
+            ExecutionGraphNode(
+                id=jid,
+                kind="retry" if attempts > 1 else "job",
+                label=str(j[1]).replace("_", " "),
+                subtitle=f"Attempt {attempts}" if attempts else "Queued job",
+                status=str(j[2]),
+                actor_kind="system",
+                timestamp=j[5],
+                detail=str(j[4]) if j[4] else None,
+            )
+        )
+        graph_edges.append(
+            ExecutionGraphEdge(
+                source=root_node_id,
+                target=jid,
+                label=f"retry x{attempts}" if attempts > 1 else "enqueued",
+                edge_kind="retry" if attempts > 1 else "causal",
+            )
+        )
+
+    for c in child_rows:
+        cid = f"dar:{c[0]}"
+        graph_nodes.append(
+            ExecutionGraphNode(
+                id=cid,
+                kind="agent",
+                label=str(c[4] or c[1]),
+                subtitle=f"{c[2] or ''} · v{c[5]}" if c[5] is not None else str(c[2] or ""),
+                status=str(c[6]),
+                actor_kind="agent",
+                timestamp=c[13],
+                duration_ms=int(c[11]) if c[11] is not None else None,
+                detail=f"{c[7]}/{c[8]}" if c[7] and c[8] else None,
+            )
+        )
+        graph_edges.append(
+            ExecutionGraphEdge(
+                source=root_node_id,
+                target=cid,
+                label=str(c[1]).replace("_", " "),
+                edge_kind="delegation",
+            )
+        )
+        if isinstance(c[17], list):
+            for idx, entry in enumerate(c[17][:25]):
+                if isinstance(entry, dict):
+                    t_name = str(entry.get("tool_name") or entry.get("name") or f"tool_{idx + 1}")
+                    t_status = str(entry.get("status") or entry.get("outcome") or "recorded")
+                    tid = f"tool:{c[0]}:{idx}"
+                    graph_nodes.append(
+                        ExecutionGraphNode(
+                            id=tid,
+                            kind="tool",
+                            label=t_name,
+                            subtitle=str(entry.get("permission_mode") or "authorized"),
+                            status=t_status,
+                            actor_kind="agent",
+                            duration_ms=int(entry["duration_ms"])
+                            if isinstance(entry.get("duration_ms"), (int, float))
+                            else None,
+                            detail=sanitize_safe_summary(
+                                str(entry.get("safe_summary") or entry.get("summary") or ""),
+                                max_len=160,
+                            )
+                            or None,
+                        )
+                    )
+                    graph_edges.append(
+                        ExecutionGraphEdge(
+                            source=cid, target=tid, label="invoked", edge_kind="causal"
+                        )
+                    )
+
+    seen_event_types: dict[str, int] = {}
+    event_id_to_node: dict[str, str] = {}
+    for ev in event_rows:
+        seq_id, ev_id, ev_type, actor_kind, actor_id, corr_id, caus_id, raw_payload, occ = ev
+        payload_dict = _sanitize_value(raw_payload) if isinstance(raw_payload, dict) else {}
+        if not isinstance(payload_dict, dict):
+            payload_dict = {}
+        ev_type_s = str(ev_type)
+        seen_event_types[ev_type_s] = seen_event_types.get(ev_type_s, 0) + 1
+        is_retry = "retry" in ev_type_s.lower() or (
+            isinstance(payload_dict.get("attempt"), int) and payload_dict["attempt"] > 1
+        )
+        ev_dur = (
+            int(payload_dict["duration_ms"])
+            if isinstance(payload_dict.get("duration_ms"), (int, float))
+            else None
+        )
+        ev_status = str(payload_dict.get("status") or payload_dict.get("outcome") or "") or None
+        timeline.append(
+            ExecutionTimelineEvent(
+                seq_id=int(seq_id),
+                event_id=str(ev_id),
+                event_type=ev_type_s,
+                actor_kind=str(actor_kind),
+                actor_id=str(actor_id),
+                correlation_id=str(corr_id),
+                causation_id=str(caus_id) if caus_id else None,
+                occurred_at=occ,
+                duration_ms=ev_dur,
+                status=ev_status,
+                is_retry=is_retry,
+                safe_payload=payload_dict,
+            )
+        )
+        event_id_to_node[str(ev_id)] = root_node_id
+        summary_text = (
+            payload_dict.get("safe_summary")
+            or payload_dict.get("summary")
+            or payload_dict.get("rationale")
+        )
+        if summary_text and isinstance(summary_text, str):
+            decision_summaries.append(
+                {
+                    "event_type": ev_type_s,
+                    "occurred_at": occ.isoformat() if occ else None,
+                    "actor_kind": str(actor_kind),
+                    "summary": summary_text,
+                }
+            )
+            if len(findings) < 8:
+                findings.append(summary_text)
+        if any(
+            k in ev_type_s.lower()
+            for k in ("policy", "permission", "guard", "approval", "sensitive")
+        ):
+            policy_checks.append(
+                {
+                    "event_type": ev_type_s,
+                    "status": ev_status or "recorded",
+                    "detail": sanitize_safe_summary(str(summary_text or ev_type_s), max_len=200),
+                }
+            )
+        if "propos" in ev_type_s.lower():
+            proposed_actions.append(f"{ev_type_s}: {summary_text or ev_status or 'staged'}")
+        elif "executed" in ev_type_s.lower() or "completed" in ev_type_s.lower():
+            executed_actions.append(f"{ev_type_s}: {summary_text or ev_status or 'done'}")
+        ref_val = payload_dict.get("source_ref") or payload_dict.get("citation")
+        if ref_val and isinstance(ref_val, str) and ref_val not in evidence_refs:
+            evidence_refs.append(ref_val)
+        # Render observed tool nodes directly from persisted tool.* events when no child tool_summary node exists.
+        if ev_type_s.startswith("tool.") and not any(
+            n.kind == "tool" and n.label == ev_type_s[5:] for n in graph_nodes
+        ):
+            tid = f"evtool:{ev_id}"
+            graph_nodes.append(
+                ExecutionGraphNode(
+                    id=tid,
+                    kind="approval" if ev_type_s == "tool.assignment.propose" else "tool",
+                    label=ev_type_s[5:],
+                    subtitle=str(payload_dict.get("permission_mode") or "authorized"),
+                    status=ev_status or "succeeded",
+                    actor_kind=str(actor_kind),
+                    timestamp=occ,
+                    duration_ms=ev_dur,
+                    detail=sanitize_safe_summary(str(summary_text or ""), max_len=160) or None,
+                )
+            )
+            parent_nid = f"dar:{child_rows[-1][0]}" if child_rows else root_node_id
+            graph_edges.append(
+                ExecutionGraphEdge(
+                    source=parent_nid,
+                    target=tid,
+                    label="approval gate" if ev_type_s == "tool.assignment.propose" else "invoked",
+                    edge_kind="approval" if ev_type_s == "tool.assignment.propose" else "causal",
+                )
+            )
+
+    for ap in approvals:
+        aid = f"ap:{ap.approval_id}"
+        graph_nodes.append(
+            ExecutionGraphNode(
+                id=aid,
+                kind="approval",
+                label=f"Approval: {ap.tool_name}",
+                subtitle=ap.action_type,
+                status=ap.status,
+                actor_kind="supervisor",
+                timestamp=ap.decided_at or ap.created_at,
+                detail=ap.rationale,
+            )
+        )
+        target_parent = f"dar:{child_rows[-1][0]}" if child_rows else root_node_id
+        graph_edges.append(
+            ExecutionGraphEdge(
+                source=target_parent,
+                target=aid,
+                label="approval gate",
+                edge_kind="approval",
+            )
+        )
+
+    if not event_rows:
+        missing_telemetry.append("No persisted execution_events recorded for this workflow run.")
+    if not child_rows:
+        missing_telemetry.append("No department_ai_runs execution record attached yet.")
+    if child_rows and not any(c[17] for c in child_rows):
+        missing_telemetry.append(
+            "Tool invocation summary receipts were not persisted on the AI run."
+        )
+    if not decision_summaries:
+        missing_telemetry.append(
+            "No structured decision rationale summaries found in safe_payload."
+        )
+
+    elapsed_ms = run_item.duration_ms
+    if elapsed_ms is None and run_item.started_at and run_item.completed_at:
+        elapsed_ms = max(
+            0, int((run_item.completed_at - run_item.started_at).total_seconds() * 1000)
+        )
+
+    limitations = list(missing_telemetry)
+    if is_synth:
+        limitations.append(
+            "Synthetic test trace generated for controlled verification; not a real citizen grievance."
+        )
+    if is_sensitive or identity_hiding:
+        limitations.append(
+            "Restricted/sensitive case: public trace publication is permanently blocked."
+        )
+
+    share_eligible = not is_sensitive and not identity_hiding and len(event_rows) > 0
+    share_block_reason: str | None = None
+    if is_sensitive or identity_hiding:
+        share_block_reason = "Sensitive or identity-hiding runs cannot be publicly shared."
+    elif len(event_rows) == 0:
+        share_block_reason = "No persisted execution events available to project publicly."
+
+    report = ExecutionReportSummary(
+        objective=(
+            f"Workflow {wr[1]} for grievance {wr[7]}"
+            if wr[7]
+            else f"Standalone workflow execution: {wr[1]}"
+        ),
+        findings=findings or ["No textual findings were persisted in execution event summaries."],
+        evidence_refs=evidence_refs,
+        proposed_actions=proposed_actions
+        + [f"Approval ({a.status}): {a.tool_name}" for a in approvals if a.status == "PENDING"],
+        executed_actions=executed_actions,
+        approvals_summary=[f"{a.tool_name} — {a.status}" for a in approvals],
+        result=f"Status: {eff_status} ({run_item.outcome})",
+        elapsed_ms=elapsed_ms,
+        limitations=limitations,
+    )
+
+    return ExecutionDetailResponse(
+        run=run_item,
+        child_runs=child_runs,
+        timeline=timeline,
+        graph_nodes=graph_nodes,
+        graph_edges=graph_edges,
+        approvals=approvals,
+        decision_summaries=decision_summaries,
+        policy_checks=policy_checks,
+        missing_telemetry=missing_telemetry,
+        report=report,
+        share_eligible=share_eligible,
+        share_block_reason=share_block_reason,
+    )
+
+
+# ---------------------------------------------------------------------------
+# Durable Trace Share Helpers (used by agent_ops_routes.py)
+# ---------------------------------------------------------------------------
+
+
+def save_trace_share_durable(
+    *,
+    share_token: str,
+    run_id: UUID | None,
+    work_item_id: UUID | None,
+    grievance_id: UUID | None,
+    title: str,
+    department_code: str | None,
+    department_name: str | None,
+    status: str | None,
+    events: list[dict[str, Any]],
+    omitted_restricted_count: int,
+    is_synthetic: bool,
+    published_by: UUID,
+    expires_at: datetime,
+) -> bool:
+    """Persist a sanitized trace share to app.execution_trace_shares. Returns False if table unavailable."""
+    settings = get_settings()
+    dsn = settings.database_url or settings.supabase_migration_database_url
+    if not dsn:
+        return False
+    try:
+        with psycopg.connect(dsn, connect_timeout=6) as conn:
+            _apply_actor_context(conn, published_by)
+            conn.execute(
+                """
+                INSERT INTO app.execution_trace_shares (
+                    share_token, run_id, work_item_id, grievance_id,
+                    title, department_code, department_name, status,
+                    events_json, omitted_restricted_count, is_synthetic,
+                    published_by, expires_at
+                )
+                VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s::jsonb,%s,%s,%s,%s)
+                """,
+                (
+                    share_token,
+                    str(run_id) if run_id else None,
+                    str(work_item_id) if work_item_id else None,
+                    str(grievance_id) if grievance_id else None,
+                    title,
+                    department_code,
+                    department_name,
+                    status,
+                    json.dumps(events, default=str),
+                    omitted_restricted_count,
+                    is_synthetic,
+                    str(published_by),
+                    expires_at,
+                ),
+            )
+            conn.commit()
+        return True
+    except (
+        psycopg.errors.UndefinedTable,
+        psycopg.errors.UndefinedFunction,
+        psycopg.errors.InsufficientPrivilege,
+        psycopg.errors.ForeignKeyViolation,
+        psycopg.OperationalError,
+    ):
+        return False
+
+
+def list_trace_shares_durable(actor_user_id: UUID) -> list[dict[str, Any]] | None:
+    settings = get_settings()
+    dsn = settings.database_url or settings.supabase_migration_database_url
+    if not dsn:
+        return None
+    try:
+        now = datetime.now(UTC)
+        with psycopg.connect(dsn, connect_timeout=6) as conn:
+            _apply_actor_context(conn, actor_user_id)
+            cur = conn.execute(
+                """
+                SELECT share_token, title, department_name, published_at, expires_at,
+                       revoked_at, events_json, omitted_restricted_count, is_synthetic
+                FROM app.execution_trace_shares
+                ORDER BY published_at DESC
+                LIMIT 100
+                """
+            )
+            rows = cur.fetchall()
+        out = []
+        for r in rows:
+            ev_list = r[6] if isinstance(r[6], list) else []
+            out.append(
+                {
+                    "share_token": r[0],
+                    "viewer_path": f"/trace/{r[0]}",
+                    "title": r[1],
+                    "department_name": r[2],
+                    "published_at": r[3].isoformat() if r[3] else None,
+                    "expires_at": r[4].isoformat() if r[4] else None,
+                    "revoked": r[5] is not None,
+                    "expired": bool(r[4] and now >= r[4]),
+                    "included_events": len(ev_list),
+                    "omitted_restricted_count": int(r[7] or 0),
+                    "is_synthetic": bool(r[8]),
+                }
+            )
+        return out
+    except (
+        psycopg.errors.UndefinedTable,
+        psycopg.errors.InsufficientPrivilege,
+        psycopg.OperationalError,
+    ):
+        return None
+
+
+def revoke_trace_share_durable(actor_user_id: UUID, share_token: str) -> bool | None:
+    settings = get_settings()
+    dsn = settings.database_url or settings.supabase_migration_database_url
+    if not dsn:
+        return None
+    try:
+        with psycopg.connect(dsn, connect_timeout=6) as conn:
+            _apply_actor_context(conn, actor_user_id)
+            cur = conn.execute(
+                """
+                UPDATE app.execution_trace_shares
+                SET revoked_at = COALESCE(revoked_at, now()),
+                    revoked_by = COALESCE(revoked_by, %s)
+                WHERE share_token = %s
+                RETURNING share_token
+                """,
+                (str(actor_user_id), share_token),
+            )
+            found = cur.fetchone() is not None
+            conn.commit()
+        return found
+    except (
+        psycopg.errors.UndefinedTable,
+        psycopg.errors.InsufficientPrivilege,
+        psycopg.OperationalError,
+    ):
+        return None
+
+
+def fetch_public_trace_share_durable(share_token: str) -> dict[str, Any] | None:
+    settings = get_settings()
+    dsn = settings.database_url or settings.supabase_migration_database_url
+    if not dsn:
+        return None
+    try:
+        with psycopg.connect(dsn, connect_timeout=6) as conn:
+            _apply_anon_context(conn)
+            cur = conn.execute(
+                "SELECT * FROM app.get_public_execution_trace(%s)",
+                (share_token,),
+            )
+            row = cur.fetchone()
+            if row is None:
+                return {"_not_found": True}
+            return {
+                "visibility": "public_redacted_trace",
+                "title": row[1],
+                "department_code": row[2],
+                "department_name": row[3],
+                "status": row[4],
+                "events": row[5] if isinstance(row[5], list) else [],
+                "omitted_restricted_count": int(row[6] or 0),
+                "is_synthetic": bool(row[7]),
+                "published_at": row[8].isoformat() if row[8] else None,
+                "expires_at": row[9].isoformat() if row[9] else None,
+            }
+    except (
+        psycopg.errors.UndefinedFunction,
+        psycopg.errors.UndefinedTable,
+        psycopg.errors.InsufficientPrivilege,
+        psycopg.OperationalError,
+    ):
+        return None
+
+
+class ExplorerShareRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    title: str = Field(min_length=3, max_length=120)
+    expires_in_minutes: int = Field(default=60, ge=5, le=1440)
+
+
+@explorer_router.post("/admin/ai/executions/{run_id}/share")
+def create_direct_explorer_share(
+    run_id: UUID,
+    payload: ExplorerShareRequest,
+    actor: AuthenticatedCitizen = Depends(get_current_citizen),
+    ops_svc: DepartmentOperationsService = Depends(get_department_operations_service),
+) -> dict[str, Any]:
+    """Publish a verified sanitized share directly from an Execution Explorer run."""
+    detail = get_execution_detail(run_id, actor=actor, ops_svc=ops_svc)
+    if not detail.share_eligible:
+        raise HTTPException(
+            status_code=403,
+            detail=detail.share_block_reason or "Run is not eligible for public sharing.",
+        )
+    safe_events = [
+        {
+            "event_id": ev.event_id,
+            "event_type": ev.event_type,
+            "actor_kind": ev.actor_kind,
+            "occurred_at": ev.occurred_at.isoformat(),
+            "status": ev.status,
+            "is_retry": ev.is_retry,
+            "summary": ev.safe_payload.get("safe_summary")
+            or ev.safe_payload.get("summary")
+            or ev.event_type.replace(".", " "),
+        }
+        for ev in detail.timeline[:100]
+    ]
+    token = secrets.token_urlsafe(18)
+    expires_at = datetime.now(UTC) + timedelta(minutes=payload.expires_in_minutes)
+    persisted = save_trace_share_durable(
+        share_token=token,
+        run_id=run_id,
+        work_item_id=None,
+        grievance_id=UUID(detail.run.grievance_id) if detail.run.grievance_id else None,
+        title=sanitize_safe_summary(payload.title, max_len=120),
+        department_code=detail.run.department_code,
+        department_name=detail.run.department_name,
+        status=detail.run.status,
+        events=safe_events,
+        omitted_restricted_count=0,
+        is_synthetic=detail.run.is_synthetic,
+        published_by=actor.user_id,
+        expires_at=expires_at,
+    )
+    if not persisted:
+        raise HTTPException(
+            status_code=503,
+            detail="Durable trace-share storage unavailable (ensure migration 20261224000600 is applied).",
+        )
+    return {
+        "share_token": token,
+        "viewer_path": f"/trace/{token}",
+        "public_path": f"/api/v1/public/execution-trace/{token}",
+        "expires_at": expires_at.isoformat(),
+        "included_events": len(safe_events),
+        "is_synthetic": detail.run.is_synthetic,
+        "storage": "postgres_durable",
+    }

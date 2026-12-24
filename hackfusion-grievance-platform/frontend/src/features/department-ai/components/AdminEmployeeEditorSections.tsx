@@ -167,10 +167,109 @@ export function AdminEmployeeEditorSections({
   mailboxRefreshKey = 0,
 }: AdminEmployeeEditorSectionsProps) {
   const [showInlineInstructionsPreview, setShowInlineInstructionsPreview] = useState(false)
+  const [showCustomModelInput, setShowCustomModelInput] = useState(false)
   const [pendingRollbackRev, setPendingRollbackRev] = useState<DepartmentAgentRevisionRecord | null>(
     null,
   )
   const [confirmPublishOpen, setConfirmPublishOpen] = useState(false)
+
+  const applyPreset = (preset: 'coordinator' | 'readonly' | 'safety') => {
+    if (preset === 'readonly') {
+      setDraft({
+        ...draft,
+        temperature: 0.1,
+        enabled_capabilities: ['grievance_triage', 'policy_lookup', 'knowledge_retrieval', 'evidence_review', 'sla_monitoring'],
+        tool_grants: [
+          { tool_name: 'case.get', permission_mode: 'allow', scope_patterns: [], constraints: {} },
+          { tool_name: 'case.search', permission_mode: 'allow', scope_patterns: [], constraints: {} },
+          { tool_name: 'copilot_retrieve_sop', permission_mode: 'allow', scope_patterns: [], constraints: {} },
+          { tool_name: 'copilot_summarise_case', permission_mode: 'allow', scope_patterns: [], constraints: {} },
+          { tool_name: 'knowledge.retrieve', permission_mode: 'allow', scope_patterns: [], constraints: {} },
+          { tool_name: 'history.search', permission_mode: 'allow', scope_patterns: [], constraints: {} },
+          { tool_name: 'analyse_evidence', permission_mode: 'allow', scope_patterns: [], constraints: {} },
+          { tool_name: 'evaluate_sla_followup', permission_mode: 'allow', scope_patterns: [], constraints: {} },
+        ],
+        escalation_policy: {
+          ...draft.escalation_policy,
+          approval_mode: 'strict_human_approval',
+          escalation_role: 'supervisor',
+          allow_auto_close_sensitive: false,
+          allow_auto_reject: false,
+          bypass_human_review_on_sensitive: false,
+        },
+      })
+      return
+    }
+    if (preset === 'safety') {
+      setDraft({
+        ...draft,
+        temperature: 0.1,
+        enabled_capabilities: ['grievance_triage', 'policy_lookup', 'knowledge_retrieval', 'evidence_review', 'sla_monitoring', 'escalation_routing'],
+        tool_grants: [
+          { tool_name: 'case.get', permission_mode: 'allow', scope_patterns: [], constraints: {} },
+          { tool_name: 'case.search', permission_mode: 'allow', scope_patterns: [], constraints: {} },
+          { tool_name: 'copilot_retrieve_sop', permission_mode: 'allow', scope_patterns: [], constraints: {} },
+          { tool_name: 'knowledge.retrieve', permission_mode: 'allow', scope_patterns: [], constraints: {} },
+          { tool_name: 'analyse_evidence', permission_mode: 'allow', scope_patterns: [], constraints: {} },
+          { tool_name: 'detect_related_incidents', permission_mode: 'allow', scope_patterns: [], constraints: {} },
+          { tool_name: 'evaluate_sla_followup', permission_mode: 'allow', scope_patterns: [], constraints: {} },
+          { tool_name: 'supervisor.delegate', permission_mode: 'allow', scope_patterns: [], constraints: {} },
+          { tool_name: 'assignment.propose', permission_mode: 'require_approval', scope_patterns: [], constraints: {} },
+          { tool_name: 'status.propose', permission_mode: 'require_approval', scope_patterns: [], constraints: {} },
+          { tool_name: 'copilot_draft_reply', permission_mode: 'require_approval', scope_patterns: [], constraints: {} },
+          { tool_name: 'verify_resolution', permission_mode: 'require_approval', scope_patterns: [], constraints: {} },
+        ],
+        operational_limits: {
+          ...draft.operational_limits,
+          max_steps_per_run: 6,
+          max_tool_calls_per_run: 10,
+          timeout_seconds: 40,
+        },
+        escalation_policy: {
+          approval_mode: 'strict_human_approval',
+          require_human_approval_for: ['status.propose', 'assignment.propose', 'copilot_draft_reply', 'verify_resolution'],
+          escalation_role: 'supervisor',
+          sla_breach_escalate_minutes: 30,
+          allow_auto_close_sensitive: false,
+          allow_auto_reject: false,
+          bypass_human_review_on_sensitive: false,
+        },
+      })
+      return
+    }
+    setDraft({
+      ...draft,
+      temperature: 0.2,
+      enabled_capabilities: ['grievance_triage', 'policy_lookup', 'knowledge_retrieval', 'evidence_review', 'sla_monitoring', 'escalation_routing', 'communication_drafting'],
+      tool_grants: [
+        { tool_name: 'case.get', permission_mode: 'allow', scope_patterns: [], constraints: {} },
+        { tool_name: 'case.search', permission_mode: 'allow', scope_patterns: [], constraints: {} },
+        { tool_name: 'copilot_retrieve_sop', permission_mode: 'allow', scope_patterns: [], constraints: {} },
+        { tool_name: 'copilot_summarise_case', permission_mode: 'allow', scope_patterns: [], constraints: {} },
+        { tool_name: 'knowledge.retrieve', permission_mode: 'allow', scope_patterns: [], constraints: {} },
+        { tool_name: 'history.search', permission_mode: 'allow', scope_patterns: [], constraints: {} },
+        { tool_name: 'analyse_evidence', permission_mode: 'allow', scope_patterns: [], constraints: {} },
+        { tool_name: 'recommend_triage', permission_mode: 'allow', scope_patterns: [], constraints: {} },
+        { tool_name: 'detect_related_incidents', permission_mode: 'allow', scope_patterns: [], constraints: {} },
+        { tool_name: 'evaluate_sla_followup', permission_mode: 'allow', scope_patterns: [], constraints: {} },
+        { tool_name: 'supervisor.delegate', permission_mode: 'allow', scope_patterns: [], constraints: {} },
+        { tool_name: 'assignment.propose', permission_mode: 'require_approval', scope_patterns: [], constraints: {} },
+        { tool_name: 'status.propose', permission_mode: 'require_approval', scope_patterns: [], constraints: {} },
+        { tool_name: 'copilot_draft_reply', permission_mode: 'require_approval', scope_patterns: [], constraints: {} },
+        { tool_name: 'incident.propose_link', permission_mode: 'allow', scope_patterns: [], constraints: {} },
+        { tool_name: 'verify_resolution', permission_mode: 'require_approval', scope_patterns: [], constraints: {} },
+      ],
+      escalation_policy: {
+        approval_mode: 'strict_human_approval',
+        require_human_approval_for: ['status.propose', 'assignment.propose', 'copilot_draft_reply', 'incident.propose_link', 'verify_resolution'],
+        escalation_role: 'supervisor',
+        sla_breach_escalate_minutes: 120,
+        allow_auto_close_sensitive: false,
+        allow_auto_reject: false,
+        bypass_human_review_on_sensitive: false,
+      },
+    })
+  }
 
   const diffs = useMemo(
     () =>
@@ -349,8 +448,20 @@ export function AdminEmployeeEditorSections({
                 Model Selection &amp; Operational Limits
               </h3>
               <p className="text-xs text-[var(--ls-muted)]">
-                Listing a provider indicates supported integration schema; live credential readiness is verified separately under Operations.
+                Configured credentials indicate setup presence only — live model health is verified through actual runs.
               </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="text-[11px] text-[var(--ls-muted)]">Presets:</span>
+              <Button variant="secondary" size="sm" onClick={() => applyPreset('coordinator')}>
+                Standard Coordinator
+              </Button>
+              <Button variant="secondary" size="sm" onClick={() => applyPreset('readonly')}>
+                Read-Only Investigator
+              </Button>
+              <Button variant="secondary" size="sm" onClick={() => applyPreset('safety')}>
+                Safety-Critical
+              </Button>
             </div>
           </div>
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
@@ -364,38 +475,116 @@ export function AdminEmployeeEditorSections({
                 onChange={(e) => {
                   const nextProvider = e.target.value as ModelProviderId
                   const nextMeta = catalog.providers.find((p) => p.provider_id === nextProvider)
+                  setShowCustomModelInput(false)
                   setDraft({
                     ...draft,
                     model_provider: nextProvider,
-                    model_name: nextMeta?.supported_models[0] ?? draft.model_name,
+                    model_name:
+                      nextMeta?.default_model ??
+                      nextMeta?.supported_models[0] ??
+                      draft.model_name,
                   })
                 }}
                 className="mt-1 w-full rounded-[var(--ls-radius-control)] border border-[var(--ls-border-strong)] bg-[var(--ls-surface)] px-3 py-2 text-xs text-[var(--ls-ink)]"
               >
-                {catalog.providers.map((p) => (
-                  <option key={p.provider_id} value={p.provider_id}>
-                    {p.display_name}
-                  </option>
-                ))}
+                {catalog.providers.map((p) => {
+                  const tag =
+                    p.is_configured === true
+                      ? ' (Configured · unverified)'
+                      : p.is_configured === false
+                        ? ' (Not configured)'
+                        : ''
+                  return (
+                    <option key={p.provider_id} value={p.provider_id}>
+                      {p.display_name}
+                      {tag}
+                    </option>
+                  )
+                })}
               </select>
+              {selectedProviderMeta?.health_note ? (
+                <p className="mt-1 text-[11px] text-[var(--ls-muted)]">
+                  {selectedProviderMeta.health_note}
+                </p>
+              ) : null}
             </div>
             <div>
               <label htmlFor="model-name" className="block text-xs font-medium text-[var(--ls-ink)]">
                 Model Name
               </label>
-              <input
-                id="model-name"
-                list="provider-model-options"
-                type="text"
-                value={draft.model_name}
-                onChange={(e) => setDraft({ ...draft, model_name: e.target.value })}
-                className="mt-1 w-full rounded-[var(--ls-radius-control)] border border-[var(--ls-border-strong)] bg-[var(--ls-surface)] px-3 py-2 font-mono text-xs text-[var(--ls-ink)]"
-              />
-              <datalist id="provider-model-options">
-                {(selectedProviderMeta?.supported_models ?? []).map((m) => (
-                  <option key={m} value={m} />
-                ))}
-              </datalist>
+              {!showCustomModelInput && (selectedProviderMeta?.supported_models?.length ?? 0) > 0 ? (
+                <select
+                  id="model-name"
+                  value={
+                    selectedProviderMeta?.supported_models.includes(draft.model_name)
+                      ? draft.model_name
+                      : '__custom__'
+                  }
+                  onChange={(e) => {
+                    if (e.target.value === '__custom__') {
+                      setShowCustomModelInput(true)
+                      return
+                    }
+                    setDraft({ ...draft, model_name: e.target.value })
+                  }}
+                  className="mt-1 w-full rounded-[var(--ls-radius-control)] border border-[var(--ls-border-strong)] bg-[var(--ls-surface)] px-3 py-2 font-mono text-xs text-[var(--ls-ink)]"
+                >
+                  {(selectedProviderMeta?.supported_models ?? []).map((m) => (
+                    <option key={m} value={m}>
+                      {m}
+                      {selectedProviderMeta?.default_model === m &&
+                      selectedProviderMeta?.is_runtime_default
+                        ? ' (runtime default)'
+                        : ''}
+                    </option>
+                  ))}
+                  {!selectedProviderMeta?.supported_models.includes(draft.model_name) &&
+                  draft.model_name ? (
+                    <option value="__custom__">{draft.model_name} (custom)</option>
+                  ) : null}
+                  {selectedProviderMeta?.allows_custom_model_id ? (
+                    <option value="__custom__">Custom model ID (Advanced)…</option>
+                  ) : null}
+                </select>
+              ) : (
+                <div className="mt-1 flex gap-1.5">
+                  <input
+                    id="model-name"
+                    type="text"
+                    value={draft.model_name}
+                    placeholder="Validated custom model ID"
+                    onChange={(e) => setDraft({ ...draft, model_name: e.target.value })}
+                    className="min-w-0 flex-1 rounded-[var(--ls-radius-control)] border border-[var(--ls-border-strong)] bg-[var(--ls-surface)] px-3 py-2 font-mono text-xs text-[var(--ls-ink)]"
+                  />
+                  {(selectedProviderMeta?.supported_models?.length ?? 0) > 0 ? (
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      onClick={() => {
+                        setShowCustomModelInput(false)
+                        if (!selectedProviderMeta?.supported_models.includes(draft.model_name)) {
+                          setDraft({
+                            ...draft,
+                            model_name:
+                              selectedProviderMeta?.supported_models[0] ?? draft.model_name,
+                          })
+                        }
+                      }}
+                    >
+                      List
+                    </Button>
+                  ) : null}
+                </div>
+              )}
+              {selectedProviderMeta?.allows_custom_model_id && !showCustomModelInput ? (
+                <button
+                  type="button"
+                  onClick={() => setShowCustomModelInput(true)}
+                  className="mt-1 text-[11px] font-medium text-[var(--ls-ink-secondary)] underline hover:text-[var(--ls-ink)]"
+                >
+                  Advanced: enter custom model ID
+                </button>
+              ) : null}
             </div>
             <div>
               <label htmlFor="model-temp" className="block text-xs font-medium text-[var(--ls-ink)]">

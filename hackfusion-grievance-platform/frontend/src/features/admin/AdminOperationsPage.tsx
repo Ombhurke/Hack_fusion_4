@@ -100,6 +100,13 @@ export const AdminOperationsPage: React.FC<AdminOperationsPageProps> = ({
   }
 
   const configuredProviders = opsData?.providers?.filter((p) => p.configured) ?? []
+  const employeesList = opsData?.employees ?? []
+  const publishedEmployeesCount = employeesList.filter(
+    (e) => e.active_published_revision_id && e.status === 'active',
+  ).length
+  const unconfiguredEmployeesCount = employeesList.filter(
+    (e) => e.status === 'unconfigured' || !e.employee_id,
+  ).length
   const failedOrDlqJobs = opsData?.failed_or_dead_letter_jobs ?? []
   const activeOrBlockedRuns = opsData?.active_or_blocked_runs ?? []
   const failedOutboxItems = outbox?.items?.filter((i) => i.status === 'FAILED') ?? []
@@ -110,9 +117,16 @@ export const AdminOperationsPage: React.FC<AdminOperationsPageProps> = ({
       navAriaLabel="Administration navigation"
       navItems={getAdminNavItems(activeNavPath)}
       title="Operations"
-      subtitle="Runtime readiness, AI job recovery, SMTP notification outbox, and Open311 interoperability."
+      subtitle="Control center for AI readiness, active work, approvals, job recovery, and delivery health."
       headerAction={
         <div className="flex flex-wrap items-center gap-2">
+          <Button
+            variant="primary"
+            size="sm"
+            onClick={() => navigateSpa('/admin/executions')}
+          >
+            Execution Explorer
+          </Button>
           <Button
             variant="secondary"
             size="sm"
@@ -330,12 +344,26 @@ export const AdminOperationsPage: React.FC<AdminOperationsPageProps> = ({
                 </div>
                 <div className="divide-y divide-[var(--ls-divider)] text-xs">
                   <div className="flex items-center justify-between py-2.5">
+                    <span className="text-[var(--ls-muted)]">Active AI employees</span>
+                    <button
+                      type="button"
+                      onClick={() => navigateSpa('/admin/ai-employees')}
+                      className="font-medium ls-tabular text-[var(--ls-ink)] underline-offset-2 hover:underline"
+                    >
+                      {opsData
+                        ? `${publishedEmployeesCount} published (${unconfiguredEmployeesCount} need setup)`
+                        : opsError
+                          ? 'Unavailable'
+                          : 'Loading…'}
+                    </button>
+                  </div>
+                  <div className="flex items-center justify-between py-2.5">
                     <span className="text-[var(--ls-muted)]">Department AI providers</span>
                     <StatusBadge
                       label={
                         opsData
                           ? configuredProviders.length > 0
-                            ? `${configuredProviders.length} configured`
+                            ? `${configuredProviders.length} configured · unverified`
                             : 'Unconfigured'
                           : opsError
                             ? 'Unavailable'
@@ -344,11 +372,21 @@ export const AdminOperationsPage: React.FC<AdminOperationsPageProps> = ({
                       tone={
                         opsData
                           ? configuredProviders.length > 0
-                            ? 'success'
+                            ? 'info'
                             : 'warning'
                           : 'neutral'
                       }
                     />
+                  </div>
+                  <div className="flex items-center justify-between py-2.5">
+                    <span className="text-[var(--ls-muted)]">Execution traces</span>
+                    <button
+                      type="button"
+                      onClick={() => navigateSpa('/admin/executions')}
+                      className="font-medium text-[var(--ls-ink)] underline-offset-2 hover:underline"
+                    >
+                      Open Explorer →
+                    </button>
                   </div>
                   <div className="flex items-center justify-between py-2.5">
                     <span className="text-[var(--ls-muted)]">Workflow worker process</span>
