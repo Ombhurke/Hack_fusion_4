@@ -977,8 +977,8 @@ def test_operations_repository_retry_and_dead_letter_state_fencing(
 
     monkeypatch.setattr(
         repo,
-        "_resolve_staff_scope",
-        lambda _conn, _uid, _dept: (True, []),
+        "_resolve_privileged_staff_scope",
+        lambda _conn, _uid: (True, []),
     )
     job_row = (
         job_id,
@@ -1087,8 +1087,8 @@ def test_operations_repository_retry_and_dead_letter_state_fencing(
 
     monkeypatch.setattr(
         repo,
-        "_resolve_staff_scope",
-        lambda _conn, _uid, _dept: (False, [other_dept]),
+        "_resolve_privileged_staff_scope",
+        lambda _conn, _uid: (False, [(other_dept, None)]),
     )
     monkeypatch.setattr(
         "app.features.department_ai.operations_repository.open_backend_service_transaction",
