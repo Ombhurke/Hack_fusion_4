@@ -189,10 +189,11 @@ def draft_fieldwork_email(
 )
 def dispatch_fieldwork_email(
     comm_id: UUID,
+    outbound_email_id: UUID | None = Query(default=None),
     actor: AuthenticatedCitizen = Depends(get_current_citizen),
     service: FieldworkService = Depends(get_fieldwork_service),
 ) -> FieldWorkCommunicationRecord:
-    return service.dispatch_fieldwork_email(actor, comm_id)
+    return service.dispatch_fieldwork_email(actor, comm_id, outbound_email_id=outbound_email_id)
 
 
 @fieldwork_router.post(

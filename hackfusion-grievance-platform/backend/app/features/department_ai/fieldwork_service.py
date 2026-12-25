@@ -1242,9 +1242,14 @@ class FieldworkService:
         return self._row_to_comm(comm_row)
 
     def dispatch_fieldwork_email(
-        self, actor: AuthenticatedCitizen, comm_id: UUID
+        self,
+        actor: AuthenticatedCitizen,
+        comm_id: UUID,
+        *,
+        outbound_email_id: UUID | None = None,
+        outbound_service: Any | None = None,
     ) -> FieldWorkCommunicationRecord:
-        """Honest send gate: NEVER claims SENT when provider credentials are unconfigured."""
+        """Honest send gate: delegates to approved outbound send or stays MANUAL_COPY."""
         readiness = self.get_mailbox_readiness()
         with self._connect() as conn:
             self._apply_actor(conn, actor.user_id)
@@ -1316,11 +1321,57 @@ class FieldworkService:
                 assert updated is not None
                 return self._row_to_comm(updated)
 
-            # When mailbox is connected, leave in FAILED/UNCERTAIN unless Gmail client confirms SENT.
-            raise HTTPException(
-                status_code=501,
-                detail="Use /officer/ai/email-outbound/{outbound_id}/send for connected Gmail OAuth delivery.",
+            if outbound_email_id is None:
+                raise HTTPException(
+                    status_code=501,
+                    detail="Bind an approved outbound_email_id to send via execute_approved_email_send.",
+                )
+
+            email_svc = outbound_service
+            if email_svc is None:
+                from app.features.department_ai.email_service import build_email_service
+
+                email_svc = build_email_service(self._settings)
+
+            conn.execute(
+                "UPDATE app.field_work_communications SET outbound_email_id = %s, "
+                "updated_at = now() WHERE id = %s",
+                (str(outbound_email_id), str(comm_id)),
             )
+            conn.commit()
+
+        from app.features.department_ai.v4_dispatch_adapter import execute_bound_outbound_send
+
+        outbound_view = execute_bound_outbound_send(email_svc, actor, outbound_email_id)
+        mapped_status = (
+            "SENT"
+            if outbound_view.send_status in {"SENT", "RECONCILED_ALREADY_SENT"}
+            else outbound_view.send_status
+        )
+        with self._connect() as conn:
+            self._apply_actor(conn, actor.user_id)
+            updated = conn.execute(
+                f"""
+                UPDATE app.field_work_communications
+                SET delivery_status = %s,
+                    provider_message_id = %s,
+                    provider_thread_id = %s,
+                    sent_at = CASE WHEN %s = 'SENT' THEN COALESCE(sent_at, now()) ELSE sent_at END,
+                    updated_at = now()
+                WHERE id = %s
+                RETURNING {self._COMM_SELECT_COLS}
+                """,
+                (
+                    mapped_status,
+                    outbound_view.provider_message_id,
+                    outbound_view.provider_thread_id,
+                    mapped_status,
+                    str(comm_id),
+                ),
+            ).fetchone()
+            conn.commit()
+        assert updated is not None
+        return self._row_to_comm(updated)
 
     def ingest_inbound_reply(
         self, actor: AuthenticatedCitizen, payload: IngestFieldReplyRequest
