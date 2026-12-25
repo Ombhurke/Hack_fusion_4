@@ -260,7 +260,7 @@ describe('DepartmentPerformanceDashboard (O15)', () => {
     // Drill-in links to O7 work queue preserve department_id
     const drillLinks = screen.getAllByRole('link', { name: 'Open queue' })
     expect(drillLinks[0].getAttribute('href')).toContain(
-      '/officer?department_id=00000000-0000-4000-8000-00000000d002',
+      '/officer/grievances?department_id=00000000-0000-4000-8000-00000000d002',
     )
 
     // Expand contextual filters and trigger new API request

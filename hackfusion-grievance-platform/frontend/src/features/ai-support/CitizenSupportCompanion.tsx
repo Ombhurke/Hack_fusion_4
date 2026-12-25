@@ -284,6 +284,39 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
           ) {
             setGuidanceState(savedGuidance)
           }
+          // Hydrate authoritative drafts, active draft ID/version, and location provenance on reload
+          const resumedSummaries = (
+            res as unknown as { draft_summaries?: import('./supportTypes').GrievanceDraftSummary[] }
+          ).draft_summaries
+          if (Array.isArray(resumedSummaries)) {
+            setDraftSummaries(resumedSummaries)
+          }
+          const convState = res.conversation_state as
+            | (Record<string, unknown> & {
+                active_draft_id?: string | null
+                draft_version?: number | null
+                draft_state?: import('./supportTypes').GrievanceDraftProgressState | null
+              })
+            | null
+            | undefined
+          if (convState?.active_draft_id) {
+            setActiveDraftId(String(convState.active_draft_id))
+          }
+          if (typeof convState?.draft_version === 'number') {
+            setActiveDraftVersion(convState.draft_version)
+          }
+          if (convState?.draft_state && typeof convState.draft_state === 'object') {
+            const ds = convState.draft_state as unknown as Record<string, unknown>
+            setDraftFlow((prev) => ({
+              ...prev,
+              ...(typeof ds.locality === 'string' && ds.locality.trim()
+                ? { locality: ds.locality.trim() }
+                : {}),
+              ...(typeof ds.taluka === 'string' && ds.taluka.trim()
+                ? { taluka: ds.taluka.trim() }
+                : {}),
+            }))
+          }
           setMessages(
             res.messages.map((m) => ({
               id: m.message_id,

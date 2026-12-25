@@ -358,7 +358,7 @@ export interface ExecutionEventItem {
 
 export interface DepartmentAiRunRecord {
   id: string
-  thread_id: string
+  thread_id: string | null
   department_id: string
   published_revision_id: string
   published_revision_number: number

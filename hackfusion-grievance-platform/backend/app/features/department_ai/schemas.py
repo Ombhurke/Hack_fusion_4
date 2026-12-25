@@ -412,6 +412,9 @@ class ToolExecutionSummaryItem(BaseModel):
     policy_outcome: str
     summary: str
     output_preview: dict[str, Any] = Field(default_factory=dict)
+    step: int | None = None
+    visibility: str | None = None
+    duration_ms: int | None = None
 
 
 class ExecutionEventItem(BaseModel):
@@ -427,7 +430,7 @@ class DepartmentAiRunRecord(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     id: UUID
-    thread_id: UUID
+    thread_id: UUID | None = None
     department_id: UUID
     published_revision_id: UUID
     published_revision_number: int

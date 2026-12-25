@@ -94,7 +94,9 @@ export const OperationalPolicySummaryCard: React.FC<{
           </div>
 
           <div className="rounded border border-[var(--ls-border)] bg-white p-2.5">
-            <dt className="font-medium text-[var(--ls-muted)]">SLA Risk (Statistical, not ML)</dt>
+            <dt className="font-medium text-[var(--ls-muted)]">
+              Predicted SLA Risk (Historical Forecast)
+            </dt>
             <dd className="mt-1">
               {data.slaRiskLevel ? (
                 <StatusBadge label={data.slaRiskLevel} tone={riskTone(data.slaRiskLevel)} />
@@ -102,11 +104,20 @@ export const OperationalPolicySummaryCard: React.FC<{
                 <span className="text-[var(--ls-muted)]">Unavailable</span>
               )}
             </dd>
-            {data.slaRiskExplanation ? (
-              <dd className="mt-1 text-[11px] leading-snug text-[var(--ls-muted)]">
-                {data.slaRiskExplanation}
+            {data.slaRiskBasis ? (
+              <dd className="mt-0.5 font-mono text-[10px] text-[var(--ls-muted)]">
+                basis: {data.slaRiskBasis}
               </dd>
             ) : null}
+            {data.slaRiskExplanation ? (
+              <dd className="mt-1 text-[11px] leading-snug text-[var(--ls-muted)]">
+                {data.slaRiskExplanation} (Separate from live deadline health in SLA Breakdown.)
+              </dd>
+            ) : (
+              <dd className="mt-1 text-[11px] leading-snug text-[var(--ls-muted)]">
+                Statistical estimate; see SLA Breakdown for actual deadline status.
+              </dd>
+            )}
           </div>
 
           <div className="rounded border border-[var(--ls-border)] bg-white p-2.5">

@@ -57,7 +57,7 @@ function buildDrillInUrl(
   if (filters.jurisdiction_id) qs.set('jurisdiction_id', filters.jurisdiction_id)
   if (filters.date_from) qs.set('date_from', filters.date_from)
   if (filters.date_to) qs.set('date_to', filters.date_to)
-  return `/officer?${qs.toString()}`
+  return `/officer/grievances?${qs.toString()}`
 }
 
 interface FilterFormState {
@@ -532,26 +532,27 @@ export const DepartmentPerformanceSection: React.FC<DepartmentPerformanceSection
                   </div>
                 </section>
 
-                {/* Unavailable SLA Metrics Banner (O5 Dependency) */}
-                <section
-                  aria-label={t('officerPerformance.slaHeading')}
-                  className="rounded-lg border border-amber-200 bg-amber-50 p-5 shadow-xs"
-                >
-                  <div className="flex flex-wrap items-start justify-between gap-3">
-                    <div>
-                      <h2 className="text-sm font-semibold text-amber-950">
-                        {t('officerPerformance.slaHeading')}
-                      </h2>
-                      <p className="mt-1 text-xs text-amber-900">
-                        {data.unavailable_metrics?.[0]?.reason ??
-                          t('officerPerformance.slaUnavailableFallback')}
-                      </p>
+                {/* Unavailable SLA Metrics Banner (only shown when metrics are actually unavailable) */}
+                {(data.unavailable_metrics?.length ?? 0) > 0 ? (
+                  <section
+                    aria-label={t('officerPerformance.slaHeading')}
+                    className="rounded-lg border border-amber-200 bg-amber-50 p-5 shadow-xs"
+                  >
+                    <div className="flex flex-wrap items-start justify-between gap-3">
+                      <div>
+                        <h2 className="text-sm font-semibold text-amber-950">
+                          {t('officerPerformance.slaHeading')}
+                        </h2>
+                        <p className="mt-1 text-xs text-amber-900">
+                          {data.unavailable_metrics[0].reason}
+                        </p>
+                      </div>
+                      <span className="rounded-full border border-amber-300 bg-white px-2.5 py-0.5 text-xs font-medium text-amber-900">
+                        {t('officerPerformance.unavailableBadge')}
+                      </span>
                     </div>
-                    <span className="rounded-full border border-amber-300 bg-white px-2.5 py-0.5 text-xs font-medium text-amber-900">
-                      {t('officerPerformance.unavailableBadge')}
-                    </span>
-                  </div>
-                </section>
+                  </section>
+                ) : null}
 
                 {/* Empty State or Comparison Charts & Table */}
                 {data.is_empty ? (

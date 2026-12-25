@@ -684,7 +684,8 @@ def get_execution_detail(
                 cur.execute(
                     """
                     SELECT id, 'work_item_execution'::text AS job_type, status,
-                           attempt_count, NULL::text AS last_error_code, updated_at
+                           attempt_count, NULL::text AS last_error_code, updated_at,
+                           result_summary, employee_run_id, pinned_revision_id
                     FROM app.department_ai_work_items
                     WHERE workflow_run_id = %s
                     ORDER BY created_at ASC
@@ -1192,6 +1193,24 @@ def get_execution_detail(
         share_block_reason = "Sensitive or identity-hiding runs cannot be publicly shared."
     elif len(event_rows) == 0:
         share_block_reason = "No persisted execution events available to project publicly."
+
+    for j in job_rows:
+        if len(j) > 6 and j[6] and str(j[6]).strip():
+            # Project persisted observable work-item findings with exact run/revision provenance.
+            wi_id_s = str(j[0])
+            emp_run_id_s = str(j[7]) if len(j) > 7 and j[7] else None
+            matched_child = next((c for c in child_rows if str(c[0]) == emp_run_id_s), None)
+            rev_label = (
+                f"v{matched_child[5]}"
+                if matched_child and matched_child[5] is not None
+                else "n/a"
+            )
+            prov = (
+                f"[Work item {wi_id_s[:8]} · Run {(emp_run_id_s or 'n/a')[:8]} · Rev {rev_label}]"
+            )
+            raw_brief = sanitize_safe_summary(str(j[6]), max_len=900)
+            if raw_brief:
+                findings.append(f"{prov} {raw_brief}")
 
     report = ExecutionReportSummary(
         objective=(

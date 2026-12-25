@@ -86,6 +86,7 @@ export const OfficerQueueCard: React.FC<OfficerQueueCardProps> = ({
             ) : null}
             {item.sla_risk_level ? (
               <span
+                title="Statistical risk forecast based on historical cohort (distinct from actual live deadline health shown in SLA Breakdown)."
                 className={`inline-flex items-center rounded border px-2 py-0.5 text-xs font-medium ${
                   item.sla_risk_level === 'OVERDUE'
                     ? 'border-red-300 bg-red-50 text-red-900'

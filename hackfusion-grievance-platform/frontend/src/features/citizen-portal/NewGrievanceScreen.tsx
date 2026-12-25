@@ -806,7 +806,36 @@ export const NewGrievanceScreen: React.FC<NewGrievanceScreenProps> = ({
     return true
   }
 
+  const isStepValid = (step: 1 | 2 | 3): boolean => {
+    if (step === 1) {
+      return (
+        title.trim().length >= 5 &&
+        Boolean(selectedCategoryName) &&
+        Boolean(selectedEntry) &&
+        description.trim().length >= 15
+      )
+    }
+    if (step === 2) {
+      return (
+        Boolean(jurisdictionId) &&
+        locality.trim().length >= 2 &&
+        geolocation.state.status !== 'pin_unconfirmed'
+      )
+    }
+    return !incidentDate || (incidentDate >= '1950-01-01' && incidentDate <= todayIst)
+  }
+
   const jumpToStep = (step: 1 | 2 | 3 | 4) => {
+    // Allow free back-navigation; validate prerequisites sequentially when advancing forward.
+    if (step > activeStep) {
+      for (let s = 1; s < step; s++) {
+        const prereq = s as 1 | 2 | 3
+        if (!validateStep(prereq)) {
+          setActiveStep(prereq)
+          return
+        }
+      }
+    }
     if (
       step === 3 &&
       (incidentDate || incidentDuration || referenceNumber.trim() || desiredOutcome.trim())
@@ -1250,7 +1279,8 @@ export const NewGrievanceScreen: React.FC<NewGrievanceScreenProps> = ({
               ] as const
             ).map(([stepNum, label]) => {
               const isCurrent = activeStep === stepNum
-              const isCompleted = activeStep > stepNum
+              const isCompleted =
+                activeStep > stepNum && (stepNum === 4 ? false : isStepValid(stepNum))
               return (
                 <button
                   key={stepNum}

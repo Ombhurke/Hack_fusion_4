@@ -177,6 +177,12 @@ export const TriageRoutingReviewCard: React.FC<TriageRoutingReviewCardProps> = (
 
   const run = detail?.triage_run ?? null
   const workItem = detail?.work_item ?? null
+  const dispatchLocked = Boolean(
+    workItem &&
+      ['COMPLETED', 'HANDLED', 'RUNNING', 'QUEUED_FOR_EMPLOYEE', 'WAITING_FOR_REVIEW'].includes(
+        workItem.status,
+      ),
+  )
 
   return (
     <section
@@ -203,7 +209,12 @@ export const TriageRoutingReviewCard: React.FC<TriageRoutingReviewCardProps> = (
           </button>
           <button
             type="button"
-            disabled={busyAction !== null || !run}
+            disabled={busyAction !== null || !run || dispatchLocked}
+            title={
+              dispatchLocked && workItem
+                ? `Dispatch already ${workItem.status.toLowerCase().replaceAll('_', ' ')}; redundant retry disabled.`
+                : undefined
+            }
             onClick={() => void handleRetryDispatch()}
             className="rounded-md border border-[#14213d] bg-white px-3 py-1.5 text-xs font-semibold text-[#14213d] hover:bg-slate-50 disabled:opacity-50"
           >
@@ -287,6 +298,9 @@ export const TriageRoutingReviewCard: React.FC<TriageRoutingReviewCardProps> = (
               <div className="mt-0.5 text-[11px] text-[var(--ls-ink-muted)]">
                 Human Review: {run.human_review_status}
                 {workItem ? ` | Work item: ${workItem.status}` : ''}
+              </div>
+              <div className="mt-0.5 text-[11px] text-[var(--ls-ink-muted)]">
+                Routed to department queue; individual officer assignment is managed separately.
               </div>
             </div>
           </div>

@@ -107,13 +107,19 @@ export function useCaseAiActivity(
             })
           } else {
             const ordered = Array.from(mergedBySeq.values()).sort((a, b) => a.seq_id - b.seq_id)
+            const partialErr =
+              ovRes.status === 'rejected'
+                ? 'AI runs & approvals could not be loaded (showing triage events only).'
+                : triageRes.status === 'rejected'
+                  ? 'Triage execution events could not be loaded (showing AI overview only).'
+                  : null
             setSnapshot({
               ref: target,
               aiRuns: nextRuns,
               aiExecutionEvents: toExecutionEventItems(ordered),
               pendingApprovals: nextApprovals,
               hasLoadedLive: true,
-              error: null,
+              error: partialErr,
             })
           }
         })

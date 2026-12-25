@@ -241,7 +241,14 @@ class PostgresCheckpointStore:
 
 def _parse_tool_summary(raw: Any) -> list[ToolExecutionSummaryItem]:
     items = raw if isinstance(raw, list) else json.loads(raw or "[]")
-    return [ToolExecutionSummaryItem(**item) for item in items]
+    allowed_keys = set(ToolExecutionSummaryItem.model_fields.keys())
+    parsed: list[ToolExecutionSummaryItem] = []
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        filtered = {k: v for k, v in item.items() if k in allowed_keys}
+        parsed.append(ToolExecutionSummaryItem(**filtered))
+    return parsed
 
 
 def _row_to_run(row: tuple[Any, ...]) -> DepartmentAiRunRecord:
