@@ -17,6 +17,7 @@ import io
 import re
 import zipfile
 from dataclasses import dataclass, field
+from datetime import date, timedelta
 from typing import Any
 from xml.etree import ElementTree as ET
 
@@ -247,6 +248,8 @@ class ParsedSheet:
     name: str
     headers: list[str]
     rows: list[tuple[int, dict[str, str]]]  # (1-based source row number, {header: value})
+    date1904: bool = False
+    formula_cells: dict[int, set[str]] = field(default_factory=dict)
 
 
 @dataclass
@@ -372,6 +375,10 @@ def _parse_xlsx(data: bytes) -> list[ParsedSheet]:
                 rid_to_target[rid] = target
 
         wb_root = _safe_xml_from_bytes(zf.read("xl/workbook.xml"))
+        wb_pr = wb_root.find(".//main:workbookPr", _XLSX_NS)
+        is_date1904 = bool(
+            wb_pr is not None and wb_pr.attrib.get("date1904", "").lower() in {"1", "true"}
+        )
         sheets_out: list[ParsedSheet] = []
         for idx, sh in enumerate(wb_root.findall(".//main:sheets/main:sheet", _XLSX_NS), start=1):
             sh_name = (sh.attrib.get("name") or f"Sheet{idx}").strip()
@@ -383,6 +390,7 @@ def _parse_xlsx(data: bytes) -> list[ParsedSheet]:
                 continue
             ws_root = _safe_xml_from_bytes(zf.read(target))
             row_tuples: list[tuple[int, dict[int, str]]] = []
+            row_formula_cols: dict[int, set[int]] = {}
             max_col = 0
             for row_el in ws_root.findall(".//main:sheetData/main:row", _XLSX_NS):
                 row_num = int(row_el.attrib.get("r", len(row_tuples) + 1))
@@ -391,6 +399,8 @@ def _parse_xlsx(data: bytes) -> list[ParsedSheet]:
                     c_ref = c_el.attrib.get("r", "")
                     col_i = _col_ref_to_index(c_ref) if c_ref else len(cells)
                     c_type = c_el.attrib.get("t", "")
+                    if c_el.find("main:f", _XLSX_NS) is not None:
+                        row_formula_cols.setdefault(row_num, set()).add(col_i)
                     val = ""
                     if c_type == "inlineStr":
                         val = "".join(t.text or "" for t in c_el.iterfind(".//main:t", _XLSX_NS))
@@ -430,13 +440,26 @@ def _parse_xlsx(data: bytes) -> list[ParsedSheet]:
                 headers.append(f"{lbl}_{cnt + 1}" if cnt else lbl)
 
             parsed_rows: list[tuple[int, dict[str, str]]] = []
+            formula_headers_by_row: dict[int, set[str]] = {}
             for row_num, cells in row_tuples[header_pos + 1 :]:
                 if len(parsed_rows) >= MAX_ROWS_PER_SHEET:
                     break
                 row_dict = {headers[c_i]: cells.get(c_i, "") for c_i in range(col_count)}
                 if any(row_dict.values()):
                     parsed_rows.append((row_num, row_dict))
-            sheets_out.append(ParsedSheet(name=sh_name, headers=headers, rows=parsed_rows))
+                    if row_num in row_formula_cols:
+                        formula_headers_by_row[row_num] = {
+                            headers[ci] for ci in row_formula_cols[row_num] if ci < len(headers)
+                        }
+            sheets_out.append(
+                ParsedSheet(
+                    name=sh_name,
+                    headers=headers,
+                    rows=parsed_rows,
+                    date1904=is_date1904,
+                    formula_cells=formula_headers_by_row,
+                )
+            )
         return sheets_out
 
 
@@ -776,3 +799,59 @@ def interpret_field_reply(
     ):
         return "work_in_progress", "Field team confirmed work is scheduled or in progress."
     return "acknowledgment", "Field team acknowledged receipt of the request."
+
+
+CONTRACTOR_22_FIELDS: tuple[str, ...] = (
+    "full_name",
+    "email",
+    "designation",
+    "field_team",
+    "responsibilities",
+    "jurisdiction_label",
+    "zone_or_ward",
+    "contractor_id",
+    "department_id",
+    "contract_id",
+    "valid_from",
+    "valid_to",
+    "status",
+    "availability",
+    "max_jobs",
+    "active_jobs",
+    "equipment",
+    "owner_id",
+    "authority_ref",
+    "contact_version",
+    "source_ref",
+    "workload_as_of",
+)
+
+
+def parse_workbook_date(raw_value: str, *, date1904: bool = False) -> date:
+    """Parse YYYY-MM-DD CSV string or Excel serial number using the workbook date system."""
+    txt = (raw_value or "").strip()
+    if not txt:
+        raise ValueError("Missing required date value.")
+    if re.fullmatch(r"\d{4}-\d{2}-\d{2}", txt):
+        return date.fromisoformat(txt)
+    if re.fullmatch(r"\d+(?:\.\d+)?", txt):
+        serial = int(float(txt))
+        if date1904:
+            return date(1904, 1, 1) + timedelta(days=serial)
+        # Excel 1900 date system includes fictitious 1900-02-29 at serial 60.
+        base = date(1899, 12, 31) if serial < 60 else date(1899, 12, 30)
+        return base + timedelta(days=serial)
+    raise ValueError(f"Unsupported date format '{txt}'; expected YYYY-MM-DD or Excel serial.")
+
+
+def mask_email_for_display(email: str) -> str:
+    """Mask contact mailbox outside dispatch views per A05.6."""
+    cleaned = (email or "").strip()
+    if "@" not in cleaned:
+        return "***"
+    local, domain = cleaned.split("@", 1)
+    if len(local) <= 2:
+        masked_local = local[:1] + "*" * max(1, len(local) - 1)
+    else:
+        masked_local = local[:2] + "*" * min(6, len(local) - 2)
+    return f"{masked_local}@{domain}"
