@@ -762,10 +762,23 @@ class GrievanceClassificationService:
         is_sensitive: bool = False,
         identity_hiding: bool = False,
         preferred_language: str = "en",
+        attempt_number: int = 1,
     ) -> GrievanceTriageRunRecord | None:
         """Classify newly submitted citizen grievance safely alongside intake persistence."""
-        idempotency_key = f"classify:{grievance_id}:v1"
+        base_key = f"classify:{grievance_id}:v1"
+        idempotency_key = base_key
         try:
+            # On worker retries after a transient failure, preserve the original FAILED
+            # triage record as audit history and run the retry under an attempt-scoped key.
+            if attempt_number > 1:
+                prior = self._repo.get_existing_triage_by_idempotency(actor.user_id, base_key)
+                if prior is not None:
+                    if prior.classification_status != "FAILED":
+                        return prior
+                    prior_err = str(getattr(prior, "error_code", "") or "")
+                    if prior_err in {"INPUT_GUARDRAIL_BLOCKED"}:
+                        return prior
+                    idempotency_key = f"{base_key}:attempt:{attempt_number}"
             catalogue = self._repo.load_catalogue(actor.user_id)
             resolved_dept_id = submitted_department_id or catalogue.resolve_department_id(
                 submitted_category_id, submitted_jurisdiction_id

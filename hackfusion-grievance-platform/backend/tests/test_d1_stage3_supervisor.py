@@ -504,5 +504,5 @@ def test_d1_08_09_11_public_summary_synthesis_revision_persistence_and_legacy_jo
         lease_until=datetime.now(UTC),
     )
     assert worker.process_job(legacy_job) == "dead_lettered"
-    assert captured["error_code"] == "LEGACY_JOB_TYPE_UNSUPPORTED"
+    assert captured["error_code"] == "INLINE_TURN_INTERRUPTED"
     assert captured["retryable"] is False

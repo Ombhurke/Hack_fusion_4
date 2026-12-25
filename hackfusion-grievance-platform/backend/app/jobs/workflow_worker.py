@@ -297,6 +297,8 @@ class PostgresWorkflowWorker:
                             AND j.lease_until <= now()
                         )
                     )
+                      AND j.job_type <> 'department_ai_turn'
+                      AND (g.id IS NULL OR g.status NOT IN ('CLOSED', 'REJECTED'))
                       AND (SELECT COUNT(*) FROM active_leases) < %s
                       AND (
                           g.department_id IS NULL
@@ -491,6 +493,17 @@ class PostgresWorkflowWorker:
             ).fetchone()
             if upd is None:
                 return "skipped"
+            if new_status == "DEAD_LETTER":
+                self._reconcile_terminal_linked_rows(
+                    conn,
+                    job_id=job.id,
+                    workflow_run_id=job.workflow_run_id,
+                    terminal_run_status="failed",
+                    terminal_wf_status="FAILED",
+                    terminal_wi_status="FAILED",
+                    error_code=safe_code,
+                    error_detail=safe_detail,
+                )
             if self._active_job_actors.get(job.id) is None and job.grievance_id is None:
                 logger.info(
                     "Skipping append_audit_event for unattributed workflow job %s (%s, %s); "
@@ -538,6 +551,139 @@ class PostgresWorkflowWorker:
                         redact_secrets(str(audit_exc))[:200],
                     )
         return "dead_lettered" if new_status == "DEAD_LETTER" else "failed_retry_scheduled"
+
+    @staticmethod
+    def _reconcile_terminal_linked_rows(
+        conn: Any,
+        *,
+        job_id: UUID,
+        workflow_run_id: UUID | None,
+        terminal_run_status: str,
+        terminal_wf_status: str,
+        terminal_wi_status: str,
+        error_code: str,
+        error_detail: str,
+    ) -> None:
+        """Transactionally align linked AI runs, work items, and workflow runs on terminal job."""
+        conn.execute(
+            """
+            UPDATE app.department_ai_runs
+            SET status = %s,
+                error_code = COALESCE(error_code, %s),
+                error_detail = COALESCE(error_detail, %s),
+                completed_at = COALESCE(completed_at, now())
+            WHERE status IN ('queued', 'running')
+              AND (workflow_job_id = %s OR (%s::uuid IS NOT NULL AND workflow_run_id = %s::uuid))
+            """,
+            (
+                terminal_run_status,
+                error_code,
+                error_detail[:400],
+                str(job_id),
+                str(workflow_run_id) if workflow_run_id else None,
+                str(workflow_run_id) if workflow_run_id else None,
+            ),
+        )
+        if workflow_run_id is not None:
+            conn.execute(
+                """
+                UPDATE app.workflow_runs
+                SET status = %s,
+                    completed_at = COALESCE(completed_at, now()),
+                    updated_at = now()
+                WHERE id = %s AND status IN ('QUEUED', 'RUNNING')
+                """,
+                (terminal_wf_status, str(workflow_run_id)),
+            )
+        conn.execute(
+            """
+            UPDATE app.department_ai_work_items
+            SET status = %s,
+                error_code = COALESCE(error_code, %s),
+                error_detail = COALESCE(error_detail, %s),
+                updated_at = now()
+            WHERE workflow_job_id = %s
+              AND status IN ('QUEUED_FOR_EMPLOYEE', 'RUNNING')
+            """,
+            (terminal_wi_status, error_code, error_detail[:400], str(job_id)),
+        )
+
+    def reconcile_stale_inline_turn_jobs(self) -> int:
+        """Expire orphaned inline `department_ai_turn` leases without retrying them.
+
+        `department_ai_turn` jobs are created and executed synchronously by
+        `app.start_department_ai_run` / `app.finish_department_ai_run`. If a request
+        process crashes and the lease expires, reconcile the job and linked run/workflow
+        to terminal failure transparently without claiming the job is unsupported.
+        """
+        reconciled = 0
+        with open_backend_service_transaction(self._settings) as conn:
+            rows = conn.execute(
+                """
+                UPDATE app.workflow_jobs
+                SET status = 'DEAD_LETTER',
+                    lease_owner = NULL,
+                    lease_until = NULL,
+                    last_error_code = 'INLINE_TURN_INTERRUPTED',
+                    updated_at = now()
+                WHERE job_type = 'department_ai_turn'
+                  AND status = 'LEASED'
+                  AND lease_until IS NOT NULL
+                  AND lease_until <= now()
+                RETURNING id, workflow_run_id
+                """
+            ).fetchall()
+            for jid, wr_id in rows:
+                self._reconcile_terminal_linked_rows(
+                    conn,
+                    job_id=jid,
+                    workflow_run_id=wr_id,
+                    terminal_run_status="failed",
+                    terminal_wf_status="FAILED",
+                    terminal_wi_status="FAILED",
+                    error_code="INLINE_TURN_INTERRUPTED",
+                    error_detail="Inline conversation turn lease expired before completion.",
+                )
+                reconciled += 1
+        if reconciled:
+            logger.info("Reconciled %d expired inline department_ai_turn lease(s).", reconciled)
+        return reconciled
+
+    def reconcile_obsolete_closed_case_jobs(self) -> int:
+        """Cancel queued/failed jobs on CLOSED or REJECTED grievances without rerunning them."""
+        cancelled = 0
+        with open_backend_service_transaction(self._settings) as conn:
+            rows = conn.execute(
+                """
+                UPDATE app.workflow_jobs j
+                SET status = 'CANCELLED',
+                    lease_owner = NULL,
+                    lease_until = NULL,
+                    last_error_code = 'GRIEVANCE_ALREADY_CLOSED',
+                    updated_at = now()
+                FROM app.grievances g
+                WHERE j.grievance_id = g.id
+                  AND g.status IN ('CLOSED', 'REJECTED')
+                  AND j.status IN ('PENDING', 'FAILED')
+                  AND j.job_type <> 'department_ai_turn'
+                RETURNING j.id, j.workflow_run_id
+                """
+            ).fetchall()
+            for jid, wr_id in rows:
+                self._reconcile_terminal_linked_rows(
+                    conn,
+                    job_id=jid,
+                    workflow_run_id=wr_id,
+                    terminal_run_status="cancelled",
+                    terminal_wf_status="CANCELLED",
+                    terminal_wi_status="HANDLED",
+                    error_code="GRIEVANCE_ALREADY_CLOSED",
+                    error_detail="Skipped obsolete queued job because grievance is already closed.",
+                )
+                cancelled += 1
+        if cancelled:
+            logger.info("Cancelled %d obsolete job(s) on closed/rejected grievances.", cancelled)
+        return cancelled
 
     def _run_classification_job(self, job: ClaimedWorkflowJob) -> None:
         if self._classification_runner is not None:
@@ -592,6 +738,7 @@ class PostgresWorkflowWorker:
             is_sensitive=bool(row[9]),
             identity_hiding=bool(row[10]),
             preferred_language=str(row[11] or "en"),
+            attempt_number=job.attempt_count,
         )
         if triage is None:
             raise WorkflowJobExecutionError(
@@ -600,14 +747,20 @@ class PostgresWorkflowWorker:
                 retryable=True,
             )
         if triage.classification_status == "FAILED":
+            err_code = str(getattr(triage, "error_code", "") or "")
             err_text = " ".join(str(v) for v in (triage.validation_errors or ()))
+            permanent = err_code in {"INPUT_GUARDRAIL_BLOCKED"}
             is_rate_limit = "429" in err_text or "rate limit" in err_text.lower()
             raise WorkflowJobExecutionError(
-                "CLASSIFICATION_RATE_LIMITED"
-                if is_rate_limit
-                else "CLASSIFICATION_PROVIDER_FAILURE",
+                "INPUT_GUARDRAIL_BLOCKED"
+                if permanent
+                else (
+                    "CLASSIFICATION_RATE_LIMITED"
+                    if is_rate_limit
+                    else "CLASSIFICATION_PROVIDER_FAILURE"
+                ),
                 err_text[:400] or f"Classification failed for grievance {job.grievance_id}.",
-                retryable=True,
+                retryable=not permanent,
             )
         self._maybe_trigger_supervisor_coordination(actor, job, triage)
 
@@ -907,11 +1060,13 @@ class PostgresWorkflowWorker:
             elif job.job_type in WORK_ITEM_JOB_TYPES:
                 self._run_work_item_job(job)
             elif job.job_type == "department_ai_turn":
-                # Legacy turn-execution job type with no active producer in backend/app/.
-                # Fail non-retryably so operators can triage orphaned rows without retry storms.
+                # Inline conversation-turn lease owned by app.start_department_ai_run /
+                # app.finish_department_ai_run. Never blindly retry in the background worker;
+                # reconcile expired leases via reconcile_stale_inline_turn_jobs().
                 raise WorkflowJobExecutionError(
-                    "LEGACY_JOB_TYPE_UNSUPPORTED",
-                    "Legacy workflow job_type 'department_ai_turn' has no active worker handler.",
+                    "INLINE_TURN_INTERRUPTED",
+                    "Inline conversation turn 'department_ai_turn' is owned by the synchronous "
+                    "conversation API and cannot be retried by the background worker.",
                     retryable=False,
                 )
             else:
@@ -1030,6 +1185,14 @@ class PostgresWorkflowWorker:
         """Activate due scheduled splits, sweep due staged uploads, then drain ready jobs."""
         skip_sweeps = target_grievance_id is not None or target_job_id is not None
         if not skip_sweeps:
+            try:
+                self.reconcile_stale_inline_turn_jobs()
+            except Exception as exc:  # pragma: no cover - non-fatal during isolated mocks
+                logger.debug("Skipping stale inline turn reconciliation: %s", exc)
+            try:
+                self.reconcile_obsolete_closed_case_jobs()
+            except Exception as exc:  # pragma: no cover - non-fatal during isolated mocks
+                logger.debug("Skipping obsolete closed-case job sweep: %s", exc)
             try:
                 from app.features.department_ai.operations_repository import (
                     PostgresOperationsRepository,

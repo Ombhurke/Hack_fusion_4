@@ -463,7 +463,7 @@ class _OperationsLifecycleMixin:
                 """
                 SELECT j.id, j.job_type, j.grievance_id, g.tracking_ref, g.department_id,
                        d.department_name, j.status, j.attempt_count, j.last_error_code,
-                       j.lease_until, j.updated_at, g.jurisdiction_id
+                       j.lease_until, j.updated_at, g.jurisdiction_id, g.status
                 FROM app.workflow_jobs j
                 LEFT JOIN app.grievances g ON g.id = j.grievance_id
                 LEFT JOIN app.departments d ON d.id = g.department_id
@@ -474,6 +474,7 @@ class _OperationsLifecycleMixin:
             if not j_row:
                 raise HTTPException(status_code=404, detail="Workflow job not found.")
             job_jur_id = j_row[11] if len(j_row) > 11 else None
+            g_status = str(j_row[12] or "") if len(j_row) > 12 else ""
             if not is_admin and not self._scope_matches_job(scoped_pairs, j_row[4], job_jur_id):
                 raise HTTPException(
                     status_code=403,
@@ -482,6 +483,19 @@ class _OperationsLifecycleMixin:
             if j_row[6] == "COMPLETED":
                 raise HTTPException(
                     status_code=409, detail="Completed workflow job cannot be retried."
+                )
+            if g_status in ("CLOSED", "REJECTED"):
+                raise HTTPException(
+                    status_code=409,
+                    detail=f"Cannot retry job on terminal grievance ({g_status}).",
+                )
+            if str(j_row[1]) == "department_ai_turn":
+                raise HTTPException(
+                    status_code=409,
+                    detail=(
+                        "Inline conversation turn 'department_ai_turn' cannot be retried "
+                        "by the background worker; start a new officer message instead."
+                    ),
                 )
             if j_row[6] == "DEAD_LETTER" and not force:
                 raise HTTPException(
@@ -627,10 +641,45 @@ class _OperationsLifecycleMixin:
             if upd is None:
                 raise HTTPException(
                     status_code=409,
-                    detail=(
-                        "Workflow job state changed concurrently or holds an active lease."
-                    ),
+                    detail=("Workflow job state changed concurrently or holds an active lease."),
                 )
+            safe_reason = redact_secrets(reason)[:80]
+            conn.execute(
+                """
+                UPDATE app.department_ai_runs
+                SET status = 'failed',
+                    error_code = COALESCE(error_code, %s),
+                    error_detail = COALESCE(error_detail, 'Job moved to DEAD_LETTER by operator.'),
+                    completed_at = COALESCE(completed_at, now())
+                WHERE status IN ('queued', 'running')
+                  AND workflow_job_id = %s
+                """,
+                (safe_reason, str(job_id)),
+            )
+            conn.execute(
+                """
+                UPDATE app.workflow_runs wr
+                SET status = 'FAILED',
+                    completed_at = COALESCE(wr.completed_at, now()),
+                    updated_at = now()
+                FROM app.workflow_jobs j
+                WHERE j.id = %s
+                  AND wr.id = j.workflow_run_id
+                  AND wr.status IN ('QUEUED', 'RUNNING')
+                """,
+                (str(job_id),),
+            )
+            conn.execute(
+                """
+                UPDATE app.department_ai_work_items
+                SET status = 'FAILED',
+                    error_code = COALESCE(error_code, %s),
+                    updated_at = now()
+                WHERE workflow_job_id = %s
+                  AND status IN ('QUEUED_FOR_EMPLOYEE', 'RUNNING')
+                """,
+                (safe_reason, str(job_id)),
+            )
             conn.execute(
                 """
                 SELECT app.append_audit_event(
@@ -715,6 +764,8 @@ class _OperationsLifecycleMixin:
             run_where = (
                 "" if (is_admin and not scoped_depts) else "AND r.department_id = ANY(%s::uuid[])"
             )
+            # Separate actionable unresolved runs from historical failed attempts that were
+            # already superseded by a completed work item or newer completed run.
             active_run_rows = conn.execute(
                 f"""
                 SELECT r.id, r.run_kind, r.department_id, d.department_name,
@@ -722,20 +773,77 @@ class _OperationsLifecycleMixin:
                        g.tracking_ref, r.status, r.published_revision_id,
                        r.published_revision_number,
                        r.steps_used, r.tool_calls_used, r.error_code, r.error_detail,
-                       r.started_at, r.created_at
+                       r.started_at, r.created_at, g.status AS g_status,
+                       COALESCE(g.status, '') AS g_status_rls
                 FROM app.department_ai_runs r
                 JOIN app.departments d ON d.id = r.department_id
                 LEFT JOIN app.department_ai_work_items wi ON wi.id = r.work_item_id
                 LEFT JOIN app.department_ai_threads th ON th.id = r.thread_id
                 LEFT JOIN app.grievances g ON g.id = COALESCE(wi.grievance_id, th.grievance_id)
-                WHERE r.status IN ('queued', 'running', 'waiting_for_input', 'interrupted',
-                    'failed')
+                WHERE (
+                    r.status IN ('queued', 'running', 'waiting_for_input', 'interrupted')
+                    OR (
+                        r.status = 'failed'
+                        AND COALESCE(wi.status, '') NOT IN ('COMPLETED', 'HANDLED')
+                        AND NOT EXISTS (
+                            SELECT 1 FROM app.department_ai_runs r2
+                            WHERE r2.id <> r.id
+                              AND r2.status = 'completed'
+                              AND (
+                                  (r.work_item_id IS NOT NULL AND r2.work_item_id = r.work_item_id)
+                                  OR (
+                                      r.work_item_id IS NULL
+                                      AND r.workflow_run_id IS NOT NULL
+                                      AND r2.workflow_run_id = r.workflow_run_id
+                                  )
+                              )
+                              AND r2.created_at >= r.created_at
+                        )
+                        AND NOT EXISTS (
+                            SELECT 1 FROM app.department_ai_runs r3
+                            WHERE r3.id <> r.id
+                              AND r3.status = 'failed'
+                              AND r.work_item_id IS NOT NULL
+                              AND r3.work_item_id = r.work_item_id
+                              AND r3.created_at > r.created_at
+                        )
+                    )
+                )
+                  AND COALESCE(g.status, '') NOT IN ('CLOSED', 'REJECTED')
                   {run_where}
                 ORDER BY r.created_at DESC
-                LIMIT 25
+                LIMIT 50
                 """,
                 dept_param,
             ).fetchall()
+            rec_cnt_row = conn.execute(
+                f"""
+                SELECT COUNT(*)::int
+                FROM app.department_ai_runs r
+                LEFT JOIN app.department_ai_work_items wi ON wi.id = r.work_item_id
+                WHERE r.status = 'failed'
+                  AND (
+                      wi.status IN ('COMPLETED', 'HANDLED')
+                      OR EXISTS (
+                          SELECT 1 FROM app.department_ai_runs r2
+                          WHERE r2.id <> r.id
+                            AND r2.status = 'completed'
+                            AND (
+                                (r.work_item_id IS NOT NULL AND r2.work_item_id = r.work_item_id)
+                                OR (
+                                    r.work_item_id IS NULL
+                                    AND r.workflow_run_id IS NOT NULL
+                                    AND r2.workflow_run_id = r.workflow_run_id
+                                )
+                            )
+                            AND r2.created_at >= r.created_at
+                      )
+                  )
+                  {run_where}
+                """,
+                dept_param,
+            ).fetchone()
+            recovered_failed_runs_count = int(rec_cnt_row[0] or 0) if rec_cnt_row else 0
             active_runs = [
                 ActiveRunOperationsView(
                     run_id=r[0],
@@ -844,12 +952,38 @@ class _OperationsLifecycleMixin:
             q_row = svc_conn.execute(
                 f"""
                 SELECT
-                    count(*) FILTER (WHERE j.status = 'PENDING'),
-                    count(*) FILTER (WHERE j.status = 'LEASED'),
-                    count(*) FILTER (WHERE j.status = 'LEASED' AND j.lease_until < now()),
-                    count(*) FILTER (WHERE j.status = 'FAILED'),
-                    count(*) FILTER (WHERE j.status = 'DEAD_LETTER'),
-                    count(*) FILTER (WHERE j.status = 'COMPLETED')
+                    count(*) FILTER (
+                        WHERE j.status = 'PENDING'
+                          AND COALESCE(g.status, '') NOT IN ('CLOSED', 'REJECTED')
+                    ),
+                    count(*) FILTER (
+                        WHERE j.status = 'LEASED'
+                          AND j.lease_until > now()
+                    ),
+                    count(*) FILTER (
+                        WHERE j.status = 'LEASED'
+                          AND j.lease_until <= now()
+                    ),
+                    count(*) FILTER (
+                        WHERE j.status = 'FAILED'
+                          AND COALESCE(g.status, '') NOT IN ('CLOSED', 'REJECTED')
+                    ),
+                    count(*) FILTER (
+                        WHERE j.status = 'DEAD_LETTER'
+                          AND COALESCE(g.status, '') NOT IN ('CLOSED', 'REJECTED')
+                    ),
+                    count(*) FILTER (WHERE j.status = 'COMPLETED'),
+                    count(*) FILTER (
+                        WHERE j.status = 'CANCELLED'
+                           OR (
+                               j.status IN ('PENDING', 'FAILED', 'DEAD_LETTER')
+                               AND g.status IN ('CLOSED', 'REJECTED')
+                           )
+                    ),
+                    count(*) FILTER (
+                        WHERE j.status = 'COMPLETED'
+                          AND j.updated_at >= now() - interval '10 minutes'
+                    )
                 FROM app.workflow_jobs j
                 LEFT JOIN app.grievances g ON g.id = j.grievance_id
                 WHERE TRUE {job_where}
@@ -857,10 +991,22 @@ class _OperationsLifecycleMixin:
                 dept_param,
             ).fetchone()
             assert q_row is not None
-            stale_leased, failed_j, dlq_j = int(q_row[2]), int(q_row[3]), int(q_row[4])
+            active_leased, stale_leased, failed_j, dlq_j = (
+                int(q_row[1]),
+                int(q_row[2]),
+                int(q_row[3]),
+                int(q_row[4]),
+            )
+            obsolete_cnt = int(q_row[6])
+            recent_completed = int(q_row[7])
+            worker_status = (
+                "active"
+                if active_leased > 0
+                else ("idle" if recent_completed > 0 else "unavailable")
+            )
             queue_health = QueueHealthSummary(
                 pending_jobs=int(q_row[0]),
-                leased_jobs=int(q_row[1]),
+                leased_jobs=active_leased,
                 stale_leased_jobs=stale_leased,
                 failed_jobs=failed_j,
                 dead_letter_jobs=dlq_j,
@@ -872,38 +1018,84 @@ class _OperationsLifecycleMixin:
                 f"""
                 SELECT j.id, j.job_type, j.grievance_id, g.tracking_ref, g.department_id,
                        d.department_name, j.status, j.attempt_count, j.last_error_code,
-                       j.lease_until, (j.status = 'LEASED' AND j.lease_until < now()) AS is_stale,
-                       j.updated_at
+                       j.lease_until, (j.status = 'LEASED' AND j.lease_until <= now()) AS is_stale,
+                       j.updated_at, j.created_at, g.status AS grievance_status
                 FROM app.workflow_jobs j
                 LEFT JOIN app.grievances g ON g.id = j.grievance_id
                 LEFT JOIN app.departments d ON d.id = g.department_id
                 WHERE (
                     j.status IN ('FAILED', 'DEAD_LETTER')
-                    OR (j.status = 'LEASED' AND j.lease_until < now())
+                    OR (j.status = 'LEASED' AND j.lease_until <= now())
                 )
                   {job_where}
-                ORDER BY j.updated_at DESC
+                ORDER BY
+                    CASE WHEN COALESCE(g.status, '') IN ('CLOSED', 'REJECTED') THEN 1 ELSE 0 END,
+                    j.updated_at DESC
                 LIMIT 25
                 """,
                 dept_param,
             ).fetchall()
-            bad_jobs = [
-                WorkflowJobView(
-                    id=r[0],
-                    job_type=r[1],
-                    grievance_id=r[2],
-                    tracking_ref=r[3],
-                    department_id=r[4],
-                    department_name=r[5],
-                    status=r[6],
-                    attempt_count=int(r[7]),
-                    last_error_code=r[8],
-                    lease_until=r[9],
-                    is_stale_lease=bool(r[10]),
-                    updated_at=r[11],
+            bad_jobs: list[WorkflowJobView] = []
+            for r in bad_jobs_rows:
+                j_type = str(r[1])
+                j_status = str(r[6])
+                err_c = str(r[8] or "")
+                g_st = str(r[13]) if r[13] else None
+                is_obs = bool(g_st in {"CLOSED", "REJECTED"})
+                if is_obs:
+                    cause = f"Grievance is already {g_st}; job is obsolete."
+                    conseq = "No citizen impact; kept for historical audit only."
+                    rec_act = "Do not retry closed cases; inspect in Execution Explorer if needed."
+                elif j_type == "department_ai_turn":
+                    cause = (
+                        "Inline officer chat turn ended unexpectedly or lease expired "
+                        f"({err_c or j_status})."
+                    )
+                    conseq = "That chat reply did not complete; case data was not modified."
+                    rec_act = (
+                        "Ask a follow-up message in the officer AI thread instead of retrying."
+                    )
+                elif err_c in {"CLASSIFICATION_RUN_FAILED", "CLASSIFICATION_RATE_LIMITED"}:
+                    cause = (
+                        "Automated classifier exhausted retries due to provider failure or "
+                        "rate limiting (HTTP 429)."
+                    )
+                    conseq = "Grievance remains in TRIAGE_PENDING awaiting routing."
+                    rec_act = (
+                        "Review & route manually in Triage, or force-retry after rate limit clears."
+                    )
+                elif bool(r[10]):
+                    cause = "Worker lease expired before completion."
+                    conseq = "Job may be stalled; check whether worker process is running."
+                    rec_act = (
+                        "Verify worker status; expired jobs are reclaimed or dead-lettered safely."
+                    )
+                else:
+                    cause = err_c or "Workflow job failed during processing."
+                    conseq = "Linked workflow step has not completed."
+                    rec_act = "Inspect execution trace before deciding to retry or dead-letter."
+                bad_jobs.append(
+                    WorkflowJobView(
+                        id=r[0],
+                        job_type=j_type,
+                        grievance_id=r[2],
+                        tracking_ref=r[3],
+                        department_id=r[4],
+                        department_name=r[5],
+                        status=j_status,
+                        attempt_count=int(r[7]),
+                        last_error_code=r[8],
+                        lease_until=r[9],
+                        is_stale_lease=bool(r[10]),
+                        updated_at=r[11],
+                        created_at=r[12],
+                        grievance_status=g_st,
+                        is_obsolete=is_obs,
+                        plain_cause=cause,
+                        consequence=conseq,
+                        recommended_action=rec_act,
+                    )
                 )
-                for r in bad_jobs_rows
-            ]
 
             audit_rows = (
                 svc_conn.execute(
@@ -943,6 +1135,48 @@ class _OperationsLifecycleMixin:
                 for a in audit_rows
             ]
 
+            # Platform admins lack per-department staff_assignments under RLS, so resolve
+            # grievance tracking_ref/status authoritatively via workflow_jobs/grievances here
+            # and exclude CLOSED/REJECTED cases from actionable active/blocked runs
+            # (preserving all historical records in Execution Explorer).
+            run_ids = [str(ar.run_id) for ar in active_runs]
+            if run_ids:
+                g_meta_rows = svc_conn.execute(
+                    """
+                    SELECT r.id, g.id, g.tracking_ref, g.status
+                    FROM app.department_ai_runs r
+                    LEFT JOIN app.workflow_jobs j ON j.workflow_run_id = r.workflow_run_id
+                    LEFT JOIN app.department_ai_threads th ON th.id = r.thread_id
+                    LEFT JOIN app.department_ai_work_items wi ON wi.id = r.work_item_id
+                    LEFT JOIN app.grievances g
+                      ON g.id = COALESCE(wi.grievance_id, th.grievance_id, j.grievance_id)
+                    WHERE r.id = ANY(%s::uuid[])
+                    """,
+                    (list(set(run_ids)),),
+                ).fetchall()
+                r_meta = {
+                    str(gr[0]): (gr[1], str(gr[2]) if gr[2] else None, str(gr[3]) if gr[3] else None)
+                    for gr in g_meta_rows
+                }
+                filtered_runs: list[ActiveRunOperationsView] = []
+                for ar in active_runs:
+                    meta = r_meta.get(str(ar.run_id))
+                    if meta is not None:
+                        g_uuid, t_ref, g_st = meta
+                        if g_st in {"CLOSED", "REJECTED"}:
+                            continue
+                        updates: dict[str, Any] = {}
+                        if ar.grievance_id is None and g_uuid is not None:
+                            updates["grievance_id"] = g_uuid
+                        if not ar.tracking_ref and t_ref:
+                            updates["tracking_ref"] = t_ref
+                        if updates:
+                            ar = ar.model_copy(update=updates)
+                    filtered_runs.append(ar)
+                active_runs = filtered_runs[:25]
+            else:
+                active_runs = active_runs[:25]
+
         return OperationsDashboardResponse(
             scope="platform_admin" if is_admin else "department_staff",
             providers=_compute_provider_health(self._settings),
@@ -953,5 +1187,8 @@ class _OperationsLifecycleMixin:
             failed_or_dead_letter_jobs=bad_jobs,
             active_or_blocked_runs=active_runs,
             pending_approvals_count=int(ap_cnt[0] or 0) if ap_cnt else 0,
+            recovered_failed_runs_count=recovered_failed_runs_count,
+            cancelled_or_obsolete_jobs_count=obsolete_cnt,
+            worker_status=worker_status,
             recent_audit_events=audits,
         )

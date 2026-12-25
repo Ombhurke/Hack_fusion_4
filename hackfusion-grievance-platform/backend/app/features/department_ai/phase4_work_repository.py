@@ -721,11 +721,8 @@ class _Phase4WorkRepoMixin:
                 "UPDATE app.workflow_runs SET status = %s, updated_at = now() WHERE id = %s",
                 (wf_status, str(wf_run_id)),
             )
-            if wf_job_id is not None and (
-                not is_system_worker or status in ("failed", "completed", "waiting_for_approval")
-            ):
-                # Always release stale lease metadata on terminal/failed runs (never hold a slot
-                # while waiting for human approval or after exhaustion).
+            if wf_job_id is not None and not is_system_worker:
+                # Worker owns fenced lease finalization for is_system_worker=True runs.
                 job_st = (
                     "COMPLETED" if status in ("completed", "waiting_for_approval") else "FAILED"
                 )
@@ -754,8 +751,15 @@ class _Phase4WorkRepoMixin:
                     ),
                 )
             else:
+                import contextlib
+
                 try:
-                    with conn.transaction():
+                    tx_ctx = (
+                        conn.transaction()
+                        if callable(getattr(conn, "transaction", None))
+                        else contextlib.nullcontext()
+                    )
+                    with tx_ctx:
                         conn.execute(
                             """
                             SELECT app.append_audit_event(

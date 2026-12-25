@@ -108,7 +108,11 @@ export const AdminOperationsPage: React.FC<AdminOperationsPageProps> = ({
     (e) => e.status === 'unconfigured' || !e.employee_id,
   ).length
   const failedOrDlqJobs = opsData?.failed_or_dead_letter_jobs ?? []
+  const actionableJobs = failedOrDlqJobs.filter((j) => !j.is_obsolete)
+  const obsoleteJobs = failedOrDlqJobs.filter((j) => Boolean(j.is_obsolete))
   const activeOrBlockedRuns = opsData?.active_or_blocked_runs ?? []
+  const recoveredRunsCount = opsData?.recovered_failed_runs_count ?? 0
+  const cancelledObsoleteCount = opsData?.cancelled_or_obsolete_jobs_count ?? 0
   const failedOutboxItems = outbox?.items?.filter((i) => i.status === 'FAILED') ?? []
 
   return (
@@ -272,27 +276,44 @@ export const AdminOperationsPage: React.FC<AdminOperationsPageProps> = ({
                   <p className="py-4 text-xs text-[var(--ls-muted)]">
                     Waiting for operational telemetry and outbox data…
                   </p>
-                ) : failedOrDlqJobs.length === 0 &&
+                ) : actionableJobs.length === 0 &&
                   activeOrBlockedRuns.length === 0 &&
                   failedOutboxItems.length === 0 ? (
                   <p className="py-4 text-xs text-[var(--ls-muted)]">
-                    No failed jobs, blocked AI runs, or failed notifications currently need operator attention.
+                    No unresolved jobs, blocked AI runs, or failed notifications currently need operator attention.
+                    {recoveredRunsCount > 0 || cancelledObsoleteCount > 0 ? (
+                      <>
+                        {' '}
+                        ({recoveredRunsCount} recovered historical attempts, {cancelledObsoleteCount}{' '}
+                        cancelled/obsolete jobs preserved in Execution Explorer.)
+                      </>
+                    ) : null}
                   </p>
                 ) : (
                   <div className="divide-y divide-[var(--ls-divider)] text-xs">
-                    {failedOrDlqJobs.slice(0, 5).map((job) => (
+                    {actionableJobs.slice(0, 5).map((job) => (
                       <div
                         key={job.id}
-                        className="flex flex-wrap items-center justify-between gap-2 py-2.5"
+                        className="flex flex-wrap items-start justify-between gap-2 py-2.5"
                       >
-                        <div>
+                        <div className="min-w-0 flex-1 space-y-0.5">
                           <div className="font-medium text-[var(--ls-ink)]">
                             {job.job_type} · {job.department_name || 'Platform'}
+                            {job.tracking_ref ? ` · ${job.tracking_ref}` : ''}
                           </div>
                           <div className="text-[11px] text-[var(--ls-muted)]">
-                            {job.last_error_code || 'Job requires operator inspection'}
-                            {job.tracking_ref ? ` · Ref ${job.tracking_ref}` : ''}
+                            {job.plain_cause || job.last_error_code || 'Job requires operator inspection'}
                           </div>
+                          {job.consequence ? (
+                            <div className="text-[11px] text-[var(--ls-ink-secondary)]">
+                              Impact: {job.consequence}
+                            </div>
+                          ) : null}
+                          {job.recommended_action ? (
+                            <div className="text-[11px] text-[var(--ls-muted)]">
+                              Next: {job.recommended_action}
+                            </div>
+                          ) : null}
                         </div>
                         <StatusBadge
                           label={job.status}
@@ -312,9 +333,10 @@ export const AdminOperationsPage: React.FC<AdminOperationsPageProps> = ({
                           <div className="text-[11px] text-[var(--ls-muted)]">
                             Pinned Rev v{run.pinned_revision_number}
                             {run.tracking_ref ? ` · Ref ${run.tracking_ref}` : ''}
+                            {run.error_code ? ` · ${run.error_code}` : ''}
                           </div>
                         </div>
-                        <StatusBadge label={run.status} tone="info" />
+                        <StatusBadge label={run.status} tone={run.status === 'failed' ? 'danger' : 'info'} />
                       </div>
                     ))}
                     {failedOutboxItems.slice(0, 2).map((item) => (
@@ -333,6 +355,19 @@ export const AdminOperationsPage: React.FC<AdminOperationsPageProps> = ({
                         <StatusBadge label="FAILED" tone="danger" />
                       </div>
                     ))}
+                    {obsoleteJobs.length > 0 || recoveredRunsCount > 0 ? (
+                      <div className="pt-2.5 text-[11px] text-[var(--ls-muted)]">
+                        Historical audit only (not active failures): {recoveredRunsCount} recovered
+                        AI attempt(s), {cancelledObsoleteCount} cancelled/obsolete job(s).{' '}
+                        <button
+                          type="button"
+                          onClick={() => navigateSpa('/admin/executions')}
+                          className="underline underline-offset-2 hover:text-[var(--ls-ink)]"
+                        >
+                          Inspect all attempts in Execution Explorer
+                        </button>
+                      </div>
+                    ) : null}
                   </div>
                 )}
               </section>
@@ -390,7 +425,22 @@ export const AdminOperationsPage: React.FC<AdminOperationsPageProps> = ({
                   </div>
                   <div className="flex items-center justify-between py-2.5">
                     <span className="text-[var(--ls-muted)]">Workflow worker process</span>
-                    <StatusBadge label="Unknown (no heartbeat telemetry)" tone="neutral" />
+                    <StatusBadge
+                      label={
+                        opsData?.worker_status === 'active'
+                          ? 'Active (holding lease)'
+                          : opsData?.worker_status === 'idle'
+                            ? 'Recently active (idle)'
+                            : 'Unknown (no heartbeat telemetry)'
+                      }
+                      tone={
+                        opsData?.worker_status === 'active'
+                          ? 'success'
+                          : opsData?.worker_status === 'idle'
+                            ? 'info'
+                            : 'neutral'
+                      }
+                    />
                   </div>
                   <div className="flex items-center justify-between py-2.5">
                     <span className="text-[var(--ls-muted)]">Gmail mailboxes</span>

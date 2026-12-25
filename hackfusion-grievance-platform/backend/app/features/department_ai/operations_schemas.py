@@ -111,6 +111,12 @@ class WorkflowJobView(BaseModel):
     lease_until: datetime | None = None
     is_stale_lease: bool = False
     updated_at: datetime
+    created_at: datetime | None = None
+    grievance_status: str | None = None
+    is_obsolete: bool = False
+    plain_cause: str | None = None
+    consequence: str | None = None
+    recommended_action: str | None = None
 
 
 class ActiveRunOperationsView(BaseModel):
@@ -181,6 +187,9 @@ class OperationsDashboardResponse(BaseModel):
     failed_or_dead_letter_jobs: list[WorkflowJobView] = Field(default_factory=list)
     active_or_blocked_runs: list[ActiveRunOperationsView] = Field(default_factory=list)
     pending_approvals_count: int = 0
+    recovered_failed_runs_count: int = 0
+    cancelled_or_obsolete_jobs_count: int = 0
+    worker_status: Literal["active", "idle", "unavailable"] = "unavailable"
     recent_audit_events: list[RecentAuditItem] = Field(default_factory=list)
 
 

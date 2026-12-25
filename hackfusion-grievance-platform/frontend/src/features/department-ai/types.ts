@@ -1233,6 +1233,12 @@ export interface WorkflowJobView {
   lease_until: string | null
   is_stale_lease: boolean
   updated_at: string
+  created_at?: string | null
+  grievance_status?: string | null
+  is_obsolete?: boolean
+  plain_cause?: string | null
+  consequence?: string | null
+  recommended_action?: string | null
 }
 
 export interface ActiveRunOperationsView {
@@ -1292,6 +1298,9 @@ export interface OperationsDashboardResponse {
   failed_or_dead_letter_jobs: WorkflowJobView[]
   active_or_blocked_runs: ActiveRunOperationsView[]
   pending_approvals_count: number
+  recovered_failed_runs_count?: number
+  cancelled_or_obsolete_jobs_count?: number
+  worker_status?: 'active' | 'idle' | 'unavailable'
   recent_audit_events: RecentAuditItem[]
 }
 
