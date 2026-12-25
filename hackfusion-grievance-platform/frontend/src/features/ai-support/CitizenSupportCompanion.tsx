@@ -4,7 +4,11 @@ import {
   getCurrentCitizenSession,
 } from '../../services/authService'
 import { fetchCategoryCatalog, fetchJurisdictionCatalog } from '../../services/loksunoApi'
-import type { CategoryMasterItem, JurisdictionItem } from '../../types/citizen'
+import type {
+  CategoryMasterItem,
+  IncidentDurationCode,
+  JurisdictionItem,
+} from '../../types/citizen'
 import {
   EVIDENCE_INPUT_ACCEPT,
   MAX_EVIDENCE_FILES_PER_GRIEVANCE,
@@ -78,6 +82,73 @@ import type {
   SupportClientAction,
   SupportedLocale,
 } from './supportTypes'
+
+const VALID_INCIDENT_DURATIONS = new Set<IncidentDurationCode>([
+  'today_new',
+  'days_1_7',
+  'weeks_1_4',
+  'months_1_6',
+  'months_6_plus',
+  'ongoing',
+  'unknown',
+])
+
+function buildHydratedDraftFlow(
+  base: AgentDraftFlowState,
+  draftState: GrievanceDraftProgressState,
+): { flow: AgentDraftFlowState; confirmedGps: AgentGpsPayload | null } {
+  const hasConfirmedLiveGps =
+    draftState.location_source === 'live_gps_confirmed' &&
+    draftState.location_confirmed === true &&
+    typeof draftState.latitude === 'number' &&
+    typeof draftState.longitude === 'number' &&
+    Number.isFinite(draftState.latitude) &&
+    Number.isFinite(draftState.longitude)
+
+  const confirmedGps: AgentGpsPayload | null = hasConfirmedLiveGps
+    ? {
+        latitude: draftState.latitude as number,
+        longitude: draftState.longitude as number,
+        accuracyMetres:
+          typeof draftState.accuracy_metres === 'number' && Number.isFinite(draftState.accuracy_metres)
+            ? draftState.accuracy_metres
+            : null,
+        capturedAt: draftState.location_captured_at ?? '',
+        displayAddress: draftState.locality?.trim() || null,
+      }
+    : null
+
+  const rawDuration = draftState.incident_duration ?? ''
+  const incidentDuration = VALID_INCIDENT_DURATIONS.has(rawDuration as IncidentDurationCode)
+    ? (rawDuration as IncidentDurationCode)
+    : undefined
+
+  return {
+    confirmedGps,
+    flow: {
+      ...base,
+      categoryId: draftState.category_id?.trim() || base.categoryId,
+      categoryName: draftState.category_name?.trim() || base.categoryName,
+      ...(draftState.department_name?.trim()
+        ? { departmentHint: draftState.department_name.trim() }
+        : {}),
+      jurisdictionId: draftState.jurisdiction_id?.trim() || base.jurisdictionId,
+      talukaName: draftState.taluka_name?.trim() || base.talukaName,
+      locality: draftState.locality?.trim() || base.locality,
+      ...(draftState.incident_date?.trim()
+        ? { incidentDate: draftState.incident_date.trim() }
+        : {}),
+      ...(incidentDuration ? { incidentDuration } : {}),
+      ...(draftState.reference_number?.trim()
+        ? { referenceNumber: draftState.reference_number.trim() }
+        : {}),
+      ...(draftState.desired_outcome?.trim()
+        ? { desiredOutcome: draftState.desired_outcome.trim() }
+        : {}),
+      gpsLocation: confirmedGps,
+    },
+  }
+}
 
 export interface CitizenSupportCompanionProps {
   authToken?: string | null
@@ -285,36 +356,52 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
             setGuidanceState(savedGuidance)
           }
           // Hydrate authoritative drafts, active draft ID/version, and location provenance on reload
-          const resumedSummaries = (
-            res as unknown as { draft_summaries?: import('./supportTypes').GrievanceDraftSummary[] }
-          ).draft_summaries
-          if (Array.isArray(resumedSummaries)) {
-            setDraftSummaries(resumedSummaries)
-          }
-          const convState = res.conversation_state as
-            | (Record<string, unknown> & {
-                active_draft_id?: string | null
-                draft_version?: number | null
-                draft_state?: import('./supportTypes').GrievanceDraftProgressState | null
-              })
-            | null
-            | undefined
-          if (convState?.active_draft_id) {
-            setActiveDraftId(String(convState.active_draft_id))
-          }
-          if (typeof convState?.draft_version === 'number') {
-            setActiveDraftVersion(convState.draft_version)
-          }
-          if (convState?.draft_state && typeof convState.draft_state === 'object') {
-            const ds = convState.draft_state as unknown as Record<string, unknown>
+          const convState = res.conversation_state ?? null
+          const resumedSummaries = Array.isArray(res.draft_summaries)
+            ? res.draft_summaries
+            : []
+          setDraftSummaries(resumedSummaries)
+
+          const resolvedActiveDraftId =
+            res.active_draft_id !== undefined
+              ? res.active_draft_id
+              : (convState?.active_draft_id ?? null)
+          setActiveDraftId(resolvedActiveDraftId)
+
+          const activeDraftState =
+            (resolvedActiveDraftId && convState?.drafts?.[resolvedActiveDraftId]) ||
+            convState?.draft_state ||
+            null
+          const activeSummary = resolvedActiveDraftId
+            ? resumedSummaries.find((s) => s.draft_id === resolvedActiveDraftId)
+            : undefined
+          const hasActiveOrNonIdleDraft = Boolean(
+            resolvedActiveDraftId ||
+              activeDraftState?.active ||
+              (activeDraftState?.stage && activeDraftState.stage !== 'idle'),
+          )
+          const resolvedDraftVersion =
+            res.draft_version !== undefined
+              ? res.draft_version
+              : hasActiveOrNonIdleDraft
+                ? (activeDraftState?.version ?? activeSummary?.version ?? null)
+                : null
+          setActiveDraftVersion(
+            typeof resolvedDraftVersion === 'number' && resolvedDraftVersion >= 1
+              ? resolvedDraftVersion
+              : null,
+          )
+
+          if (activeDraftState && hasActiveOrNonIdleDraft) {
+            const { flow, confirmedGps } = buildHydratedDraftFlow(
+              INITIAL_DRAFT_FLOW,
+              activeDraftState,
+            )
+            latestGpsRef.current = confirmedGps
             setDraftFlow((prev) => ({
-              ...prev,
-              ...(typeof ds.locality === 'string' && ds.locality.trim()
-                ? { locality: ds.locality.trim() }
-                : {}),
-              ...(typeof ds.taluka === 'string' && ds.taluka.trim()
-                ? { taluka: ds.taluka.trim() }
-                : {}),
+              ...flow,
+              categories: prev.categories,
+              jurisdictions: prev.jurisdictions,
             }))
           }
           setMessages(
@@ -1946,7 +2033,20 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
         transition === 'cancel_current' ||
         transition === 'switch_draft'
       ) {
-        setDraftFlow(INITIAL_DRAFT_FLOW)
+        if (transition === 'switch_draft' && resp.draft_state) {
+          const { flow, confirmedGps } = buildHydratedDraftFlow(
+            INITIAL_DRAFT_FLOW,
+            resp.draft_state,
+          )
+          latestGpsRef.current = confirmedGps
+          setDraftFlow((prev) => ({
+            ...flow,
+            categories: prev.categories,
+            jurisdictions: prev.jurisdictions,
+          }))
+        } else {
+          setDraftFlow(INITIAL_DRAFT_FLOW)
+        }
         sessionAttachableFilesRef.current = []
         setPendingAttachments([])
       }
@@ -2481,7 +2581,8 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
   }, [sessionId, guidanceStatus, resolveActiveAuthToken, anonToken, pathname, search, speakStepHint])
 
   if (variant === 'inline') {
-    const hasConversation = messages.length > 0 || showHandoff || recording
+    const hasConversation =
+      messages.length > 0 || draftSummaries.length > 0 || showHandoff || recording
     return (
       <div
         data-support-companion-root="true"

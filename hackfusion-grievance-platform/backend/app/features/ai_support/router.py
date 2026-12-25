@@ -46,6 +46,7 @@ from app.features.ai_support.handoff import (
     UpdateTicketStatusRequest,
 )
 from app.features.ai_support.langgraph_agent import GuidanceLoopLangGraphRunner
+from app.features.ai_support.memory import build_draft_summaries
 from app.features.ai_support.metrics import (
     SupportMetricsSummary,
     TourTelemetryRequest,
@@ -163,6 +164,25 @@ def get_support_session(
     except SupportRuntimeError as exc:
         raise _raise_http_for_runtime_error(exc, trace_id) from exc
 
+    conv_state = rec.conversation_state
+    draft_summaries = build_draft_summaries(conv_state) if conv_state is not None else []
+    active_draft_id = conv_state.active_draft_id if conv_state is not None else None
+    active_draft = (
+        conv_state.drafts.get(active_draft_id)
+        if conv_state is not None and active_draft_id and active_draft_id in conv_state.drafts
+        else None
+    )
+    if active_draft is not None:
+        draft_version: int | None = active_draft.version
+    elif conv_state is not None and (
+        active_draft_id is not None
+        or conv_state.draft_state.active
+        or conv_state.draft_state.stage != "idle"
+    ):
+        draft_version = conv_state.draft_state.version
+    else:
+        draft_version = None
+
     return SupportSessionResponse(
         session_id=rec.session_id,
         owner_type=rec.owner_type,
@@ -170,7 +190,10 @@ def get_support_session(
         preferred_language=rec.preferred_language,
         expires_at=rec.expires_at,
         messages=rec.messages,
-        conversation_state=rec.conversation_state,
+        conversation_state=conv_state,
+        active_draft_id=active_draft_id,
+        draft_version=draft_version,
+        draft_summaries=draft_summaries,
     )
 
 

@@ -333,6 +333,9 @@ class SupportSessionResponse(StrictSupportModel):
     expires_at: datetime
     anonymous_session_token: str | None = None
     conversation_state: ConversationState | None = None
+    active_draft_id: str | None = None
+    draft_version: int | None = None
+    draft_summaries: list[GrievanceDraftSummary] = Field(default_factory=list)
     messages: list[SupportMessageRecord] = Field(default_factory=list)
 
 

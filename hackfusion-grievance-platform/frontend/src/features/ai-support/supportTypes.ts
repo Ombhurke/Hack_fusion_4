@@ -167,6 +167,10 @@ export interface GrievanceDraftProgressState {
   location_captured_at?: string | null
   location_source?: LocationSource
   location_confirmed?: boolean
+  incident_date?: string | null
+  incident_duration?: string | null
+  reference_number?: string
+  desired_outcome?: string
   sensitive?: boolean
   identity_hiding?: boolean
   attachment_ids?: string[]
@@ -219,6 +223,9 @@ export interface SupportSessionResponse {
   anonymous_session_token?: string | null
   expires_at: string
   conversation_state?: SupportSessionState | null
+  active_draft_id?: string | null
+  draft_version?: number | null
+  draft_summaries?: GrievanceDraftSummary[]
   messages: SupportMessageRecord[]
 }
 
