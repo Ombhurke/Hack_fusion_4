@@ -76,6 +76,68 @@ class PendingO3TransitionAdapter:
 DEFAULT_O3_TRANSITION_PORT: CanonicalTransitionPort = PendingO3TransitionAdapter()
 
 
+class ContestO3TransitionAdapter:
+    """Explicit A09 policy adapter enabling canonical contest reopen without supervisor spoofing."""
+
+    integration_status: O3IntegrationStatus = "CONNECTED"
+    policy_profile: str = "contest"
+
+    def request_reopen_from_dispute(
+        self,
+        conn: Connection,
+        *,
+        grievance_id: uuid.UUID,
+        dispute_id: uuid.UUID,
+        actor_user_id: uuid.UUID,
+        dispute_reason: str,
+    ) -> TransitionHookResult:
+        """Apply canonical RESOLVED->REOPENED via O3 as system policy (never spoofs supervisor)."""
+        from app.features.status_transitions.schemas import TransitionRequest
+        from app.features.status_transitions.service import apply_status_transition_in_tx
+
+        row = conn.execute(
+            "SELECT status FROM app.grievances WHERE id = %s;",
+            (grievance_id,),
+        ).fetchone()
+        if row is None or str(row[0]) != "RESOLVED":
+            # CLOSED cases preserve supervisor review under real policy without role impersonation.
+            return TransitionHookResult(
+                integration_status=self.integration_status,
+                transition_applied=False,
+                related_status_history_id=None,
+            )
+
+        res = apply_status_transition_in_tx(
+            conn,
+            grievance_lookup_sql="g.id = %s",
+            grievance_lookup_val=grievance_id,
+            actor_user_id=actor_user_id,
+            actor_role="officer",
+            actor_kind="system",
+            allow_dispute_reopen=True,
+            payload=TransitionRequest(
+                to_status="REOPENED",
+                reason_code="CONTEST_POLICY_DISPUTE",
+                safe_note=f"Contest dispute {dispute_id}: {dispute_reason}"[:500],
+            ),
+        )
+        return TransitionHookResult(
+            integration_status=self.integration_status,
+            transition_applied=True,
+            related_status_history_id=res.status_history_id,
+        )
+
+
+def get_dispute_transition_port(settings: Settings | None = None) -> CanonicalTransitionPort:
+    """Resolve explicit dispute policy adapter without altering municipality default."""
+    if (
+        settings is not None
+        and getattr(settings, "dispute_policy_profile", "municipality") == "contest"
+    ):
+        return ContestO3TransitionAdapter()
+    return DEFAULT_O3_TRANSITION_PORT
+
+
 def _parse_lookup_ref(ref_or_id: str) -> tuple[uuid.UUID | None, str]:
     """Parse path parameter as UUID or tracking_ref."""
     lookup = ref_or_id.strip()
@@ -153,7 +215,7 @@ def get_resolution_feedback_overview(
     transition_port: CanonicalTransitionPort | None = None,
 ) -> ResolutionFeedbackOverviewResponse:
     """Return resolution eligibility, existing feedback, and disputes for owned grievance."""
-    port = transition_port or DEFAULT_O3_TRANSITION_PORT
+    port = transition_port or get_dispute_transition_port(settings)
     with open_rls_transaction(citizen.user_id, settings) as conn:
         grievance_id, tracking_ref, canonical_status = _resolve_owned_grievance(
             conn, citizen.user_id, ref_or_id
@@ -367,7 +429,7 @@ def submit_resolution_dispute(
     transition_port: CanonicalTransitionPort | None = None,
 ) -> GrievanceDisputeItem:
     """Create a pending dispute review request without directly altering grievance status."""
-    port = transition_port or DEFAULT_O3_TRANSITION_PORT
+    port = transition_port or get_dispute_transition_port(settings)
     with open_rls_transaction(citizen.user_id, settings) as conn:
         grievance_id, tracking_ref, canonical_status = _resolve_owned_grievance(
             conn, citizen.user_id, ref_or_id

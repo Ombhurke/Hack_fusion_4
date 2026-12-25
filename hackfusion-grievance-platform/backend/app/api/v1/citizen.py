@@ -415,9 +415,10 @@ def submit_my_grievance_dispute(
     citizen: AuthenticatedCitizen = Depends(get_current_citizen),
     settings: Settings = Depends(get_settings),
 ) -> GrievanceDisputeItem:
-    """Submit a resolution dispute review request (does not directly change status)."""
+    """Submit a resolution dispute evaluated via explicit policy profile adapter."""
+    port = feedback_dispute_service.get_dispute_transition_port(settings)
     return feedback_dispute_service.submit_resolution_dispute(
-        citizen, ref_or_id, payload, settings=settings
+        citizen, ref_or_id, payload, settings=settings, transition_port=port
     )
 
 
