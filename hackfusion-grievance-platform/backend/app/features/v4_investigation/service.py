@@ -1,0 +1,349 @@
+"""A03 Investigation & Ownership Orchestrator (CP01-CP05 / G01, G03, G14)."""
+
+from __future__ import annotations
+
+import threading
+from datetime import UTC, datetime, timedelta
+from typing import TYPE_CHECKING
+
+from ._contracts_bridge import (
+    C2CaseTaskPacket,
+    C2RequiredTaskSpec,
+    RiskLevel,
+    VirtualClock,
+)
+from .fanout import InvestigationReadProviders, execute_bounded_fanout
+from .location import resolve_permitted_location
+from .privacy import (
+    MultilingualSignalSummary,
+    extract_mixed_language_signals,
+    sanitize_external_investigation_query,
+)
+from .schemas import (
+    CivicImpactCandidate,
+    ContradictionRecord,
+    DelayRiskAssessment,
+    InvestigationIntakeInput,
+    InvestigationResult,
+    PermittedGeoResolution,
+    UnknownRecord,
+)
+
+if TYPE_CHECKING:
+    from app.features.v4_runtime import DurableExecutionContext, StepOutcome
+
+_RISK_ORDER: dict[RiskLevel, int] = {
+    "LOW": 1,
+    "MEDIUM": 2,
+    "HIGH": 3,
+    "CRITICAL": 4,
+}
+
+
+def evaluate_civic_impact_candidate(
+    intake: InvestigationIntakeInput,
+    signals: MultilingualSignalSummary,
+    geo: PermittedGeoResolution,
+) -> CivicImpactCandidate:
+    """Evaluate civic_impact strictly as a non-binding candidate (never auto-promoted)."""
+    score = signals.severity_score
+    if geo.asset_id:
+        score = min(1.0, score + 0.05)
+    # Raw complaint count adds at most a small bounded tie-breaker, never overriding severity.
+    if intake.reported_complaint_count >= 5:
+        score = min(1.0, score + 0.04)
+
+    if score >= 0.85:
+        band = "SEVERE"
+    elif score >= 0.65:
+        band = "ELEVATED"
+    elif score >= 0.40:
+        band = "MODERATE"
+    else:
+        band = "LOW"
+
+    return CivicImpactCandidate(
+        evaluated_as_candidate_only=True,
+        promoted=False,
+        candidate_score=round(score, 3),
+        candidate_band=band,
+        severity_signals=list(signals.detected_signals),
+        impact_basis=(
+            f"Candidate civic_impact score={score:.3f} driven by hazard severity signals "
+            f"{list(signals.detected_signals) or ['ROUTINE']} "
+            f"(complaint_count={intake.reported_complaint_count} advisory only)."
+        ),
+    )
+
+
+def _compute_severity_weighted_risk(
+    intake: InvestigationIntakeInput,
+    signals: MultilingualSignalSummary,
+) -> tuple[RiskLevel, str]:
+    """Compute final risk level based on severity and life/service impact, not complaint count."""
+    risk = intake.category_priority
+    reasons: list[str] = [f"category_master_default={intake.category_priority}"]
+
+    if signals.urgent_hazard_detected:
+        risk = "CRITICAL"
+        reasons.append("critical_hazard_or_urgent_flag")
+    elif signals.sensitive_cue_detected or intake.is_sensitive or intake.identity_hiding:
+        if _RISK_ORDER[risk] < _RISK_ORDER["HIGH"]:
+            risk = "HIGH"
+        reasons.append("sensitive_or_identity_protected")
+    elif signals.severity_score >= 0.70 and _RISK_ORDER[risk] < _RISK_ORDER["HIGH"]:
+        risk = "HIGH"
+        reasons.append("high_service_disruption_cues")
+
+    return risk, "; ".join(reasons)
+
+
+class InvestigationOrchestrator:
+    """Durable, privacy-preserving post-intake investigation & ownership planner."""
+
+    def __init__(
+        self,
+        providers: InvestigationReadProviders | None = None,
+        *,
+        clock: VirtualClock | None = None,
+        per_branch_timeout_seconds: float = 0.5,
+    ) -> None:
+        self._providers = providers or InvestigationReadProviders()
+        self._clock = clock
+        self._per_branch_timeout_seconds = per_branch_timeout_seconds
+        self._lock = threading.RLock()
+        self._idempotency_cache: dict[tuple[str, int, str], InvestigationResult] = {}
+
+    def _now(self) -> datetime:
+        return self._clock.now() if self._clock is not None else datetime.now(UTC)
+
+    def investigate(self, intake: InvestigationIntakeInput) -> InvestigationResult:
+        cache_key = (intake.case_id, intake.epoch, intake.idempotency_key)
+        with self._lock:
+            cached = self._idempotency_cache.get(cache_key)
+            if cached is not None:
+                return cached.model_copy(update={"idempotent_reused": True})
+
+        now = self._now()
+
+        # Step 01: Check urgency, sensitive, and identity-hiding flags BEFORE enrichment.
+        signals = extract_mixed_language_signals(
+            title=intake.title,
+            description=intake.description,
+            is_urgent_flag=intake.is_urgent,
+            is_sensitive_flag=intake.is_sensitive,
+        )
+        restricted = bool(
+            intake.is_sensitive or intake.identity_hiding or signals.sensitive_cue_detected
+        )
+        urgent = bool(intake.is_urgent or signals.urgent_hazard_detected)
+
+        # Keep private details out of external queries (None blocks external reads entirely).
+        sanitized_query = sanitize_external_investigation_query(
+            category_id=intake.category_id,
+            department_code=intake.department_code,
+            broad_taluka=intake.taluka,
+            query_topic=f"{intake.title} {intake.description[:120]}",
+            is_sensitive=restricted,
+            identity_hiding=intake.identity_hiding,
+        )
+        external_queries = [sanitized_query] if sanitized_query is not None else []
+
+        # Step 02: Permitted coordinates, landmarks, asset, jurisdiction & candidate civic_impact.
+        geo, geo_contradictions, geo_unknowns = resolve_permitted_location(
+            intake,
+            service_zones=self._providers.service_zones,
+        )
+        civic_impact = evaluate_civic_impact_candidate(intake, signals, geo)
+
+        # Step 03: Bounded concurrent fan-out reads with explicit partial join.
+        branch_results, fanout_contradictions, fanout_unknowns = execute_bounded_fanout(
+            intake,
+            geo,
+            sanitized_query,
+            self._providers,
+            now=now,
+            per_branch_timeout_seconds=self._per_branch_timeout_seconds,
+        )
+
+        contradictions: list[ContradictionRecord] = [
+            *geo_contradictions,
+            *fanout_contradictions,
+        ]
+        unknowns: list[UnknownRecord] = [*geo_unknowns, *fanout_unknowns]
+
+        # Ensure schedule alone never infers service restoration.
+        if intake.supply_schedule_active:
+            unknowns.append(
+                UnknownRecord(
+                    code="SCHEDULE_NOT_RESTORATION_PROOF",
+                    field="service_restoration",
+                    summary=(
+                        "Active supply/repair schedule cannot verify service restoration without "
+                        "authorized proof or direct verification."
+                    ),
+                    blocking=False,
+                )
+            )
+
+        risk_level, risk_basis = _compute_severity_weighted_risk(intake, signals)
+
+        # Delay assessment combining Category Master SLA days + historical duration evidence.
+        hist_branch = next((b for b in branch_results if b.branch == "historical_outcomes"), None)
+        hist_days = hist_branch.facts.get("avg_resolution_days") if hist_branch else None
+        hist_samples = int(hist_branch.facts.get("sample_count", 0)) if hist_branch else 0
+        sla_due_at = now + timedelta(days=intake.sla_days)
+        potential_delay = bool(
+            hist_days is not None
+            and hist_samples >= 3
+            and float(hist_days) >= (0.85 * float(intake.sla_days))
+        )
+        delay_reason = None
+        if potential_delay and hist_days is not None:
+            delay_reason = (
+                f"Historical average resolution ({float(hist_days):.1f}d across "
+                f"n={hist_samples}) approaches/exceeds verified SLA ({intake.sla_days}d)."
+            )
+        delay_risk = DelayRiskAssessment(
+            verified_priority=risk_level,
+            sla_days=intake.sla_days,
+            sla_due_at=sla_due_at,
+            historical_avg_days=float(hist_days) if hist_days is not None else None,
+            historical_sample_count=hist_samples,
+            potential_delay_flagged=potential_delay,
+            delay_reason=delay_reason,
+            schedule_only_restoration_inferred=False,
+        )
+
+        # Step 04: Determine permitted next action & human vs clarification vs ready routing.
+        ownership_branch = next((b for b in branch_results if b.branch == "ownership"), None)
+        owner_id = (
+            str(ownership_branch.facts.get("owner_id") or "")
+            if ownership_branch and ownership_branch.status == "SUCCEEDED"
+            else (
+                geo.matched_owner_ids[0]
+                if len(geo.matched_owner_ids) == 1
+                else "UNASSIGNED_REVIEW_QUEUE"
+            )
+        )
+
+        human_queue_reason: str | None = None
+        missing_prompt = geo.missing_context_prompt
+        if restricted:
+            intake_routing = "IMMEDIATE_HUMAN_QUEUE"
+            human_queue_reason = "SENSITIVE_OR_IDENTITY_PROTECTED_CASE"
+            next_action = "ROUTE_TO_AUTHORIZED_HUMAN_RESTRICTED_QUEUE"
+        elif urgent:
+            intake_routing = "IMMEDIATE_HUMAN_QUEUE"
+            human_queue_reason = "URGENT_HAZARD_PRIORITY"
+            next_action = "DISPATCH_IMMEDIATE_HUMAN_EMERGENCY_REVIEW"
+        elif any(c.blocking for c in contradictions) or geo.status in {"MISSING", "CONTRADICTORY"}:
+            intake_routing = "NEEDS_CLARIFICATION"
+            next_action = "REQUEST_LOCATION_OR_RESOLVE_OWNER_CONFLICT"
+            if missing_prompt is None and contradictions:
+                missing_prompt = contradictions[0].summary
+        else:
+            intake_routing = "INVESTIGATED_READY"
+            next_action = (
+                "PRE_BREACH_SUPERVISOR_ATTENTION"
+                if potential_delay
+                else "PROCEED_TO_INCIDENT_AND_ELIGIBILITY"
+            )
+
+        required_task = C2RequiredTaskSpec(
+            task_id=f"inv-task-{intake.case_id}",
+            title=f"Investigation follow-up: {intake.title[:120]}",
+            work_code=intake.category_id,
+            owning_officer_id=owner_id if len(owner_id) >= 2 else "UNASSIGNED_REVIEW_QUEUE",
+            responsible_party_id=None,
+            rubric_id=f"rubric:{intake.department_code.lower()}:v1",
+            due_at=sla_due_at,
+            mandatory=True,
+        )
+
+        exclusions: list[str] = []
+        if not intake.has_photo:
+            exclusions.append("NO_PHOTO_AT_INTAKE")
+        for b in branch_results:
+            if b.status in {"TIMED_OUT", "UNAVAILABLE", "STALE", "CONFLICT", "REDACTED_SKIPPED"}:
+                exclusions.append(f"{b.branch.upper()}:{b.status}")
+
+        c2_packet = C2CaseTaskPacket(
+            packet_id=f"c2pkt-{intake.case_id}-e{intake.epoch}",
+            case_id=intake.case_id,
+            tracking_ref=intake.tracking_ref,
+            epoch=intake.epoch,
+            department_id=intake.department_code,
+            asset_or_zone=geo.asset_id or geo.ward_or_zone or geo.locality or "UNRESOLVED_LOCATION",
+            scope_jurisdiction=geo.jurisdiction_code
+            or intake.jurisdiction_code
+            or "UNRESOLVED_JURISDICTION",
+            risk_level=risk_level,
+            owner_id=owner_id if len(owner_id) >= 2 else "UNASSIGNED_REVIEW_QUEUE",
+            required_tasks=[required_task],
+            due_at=sla_due_at,
+            proof_requirements=["verified_field_proof_or_authorized_inspection"],
+            exclusions=exclusions,
+            is_sensitive=restricted,
+            identity_hiding=intake.identity_hiding,
+            eligible_contractors=[],
+            eligibility_outcome="NO_MATCH_MANUAL_TASK"
+            if intake_routing != "INVESTIGATED_READY"
+            else "ELIGIBLE",
+            rejection_reasons=[c.code for c in contradictions],
+        )
+
+        result = InvestigationResult(
+            case_id=intake.case_id,
+            epoch=intake.epoch,
+            idempotency_key=intake.idempotency_key,
+            intake_routing=intake_routing,
+            human_queue_reason=human_queue_reason,
+            next_permitted_action=next_action,
+            recommended_due_at=sla_due_at,
+            risk_level=risk_level,
+            risk_basis=risk_basis,
+            geo_resolution=geo,
+            civic_impact_candidate=civic_impact,
+            delay_risk=delay_risk,
+            fanout_results=branch_results,
+            contradictions=contradictions,
+            unknowns=unknowns,
+            missing_context_prompt=missing_prompt,
+            sanitized_external_queries=external_queries,
+            c2_packet=c2_packet,
+            idempotent_reused=False,
+        )
+        with self._lock:
+            self._idempotency_cache[cache_key] = result
+        return result
+
+
+def register_a03_v4_handler(
+    orchestrator: InvestigationOrchestrator,
+    *,
+    graph_revision: str = "v4-a03-investigation-v1",
+) -> None:
+    """Register the A03 investigation step onto the A02 durable runtime registry."""
+    from app.features.v4_runtime import StepOutcome, register_v4_worker_handler
+
+    def _handler(ctx: DurableExecutionContext) -> StepOutcome:
+        raw_intake = ctx.job.payload.get("intake")
+        if not isinstance(raw_intake, dict):
+            return StepOutcome(
+                outcome_kind="COMPLETED",
+                next_cursor="a03-no-intake-payload",
+            )
+        intake = InvestigationIntakeInput.model_validate(raw_intake)
+        out = orchestrator.investigate(intake)
+        return StepOutcome(
+            outcome_kind="COMPLETED",
+            next_cursor=f"a03:{out.intake_routing}",
+            checkpoint_payload={
+                "c2_packet_id": out.c2_packet.packet_id,
+                "intake_routing": out.intake_routing,
+                "risk_level": out.risk_level,
+            },
+        )
+
+    register_v4_worker_handler(graph_revision, _handler)
