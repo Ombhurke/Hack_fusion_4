@@ -1110,9 +1110,7 @@ def get_execution_detail(
 
     for ft in field_tasks_out:
         ft_nid = f"ft:{ft['id']}"
-        ft_created = (
-            datetime.fromisoformat(ft["created_at"]) if ft.get("created_at") else None
-        )
+        ft_created = datetime.fromisoformat(ft["created_at"]) if ft.get("created_at") else None
         graph_nodes.append(
             ExecutionGraphNode(
                 id=ft_nid,
@@ -1201,9 +1199,7 @@ def get_execution_detail(
             emp_run_id_s = str(j[7]) if len(j) > 7 and j[7] else None
             matched_child = next((c for c in child_rows if str(c[0]) == emp_run_id_s), None)
             rev_label = (
-                f"v{matched_child[5]}"
-                if matched_child and matched_child[5] is not None
-                else "n/a"
+                f"v{matched_child[5]}" if matched_child and matched_child[5] is not None else "n/a"
             )
             prov = (
                 f"[Work item {wi_id_s[:8]} · Run {(emp_run_id_s or 'n/a')[:8]} · Rev {rev_label}]"
@@ -1490,3 +1486,66 @@ def create_direct_explorer_share(
         "is_synthetic": detail.run.is_synthetic,
         "storage": "postgres_durable",
     }
+
+
+def build_unified_v4_trace_view(
+    detail: ExecutionDetailResponse,
+    *,
+    case_id: str,
+    incident_id: str | None = None,
+    epoch: int = 1,
+    decision_rule_id: str | None = None,
+    role_scope: Literal["citizen_owner", "staff_scoped", "public_synthetic_sanitized"] = (
+        "staff_scoped"
+    ),
+) -> dict[str, Any]:
+    """Unify case, incident, epoch, workflow, run, event, and action refs in Explorer."""
+    from app.features.v4_telemetry import (
+        TraceCorrelationChain,
+        UnifiedExecutionTraceRecord,
+        redact_trace_for_role,
+    )
+
+    event_ids = [ev.event_id for ev in detail.timeline]
+    action_ids = [apr.approval_id for apr in detail.approvals]
+    waiting_ms = sum(
+        int(ev.duration_ms or 0) for ev in detail.timeline if "wait" in ev.event_type.lower()
+    )
+    total_ms = int(detail.run.duration_ms or 0)
+    active_ms = max(0, total_ms - waiting_ms)
+    skipped = [
+        ev.event_type for ev in detail.timeline if (ev.status or "").lower() in {"skipped", "na"}
+    ]
+    recoveries = [
+        ev.event_type for ev in detail.timeline if ev.is_retry or "recover" in ev.event_type.lower()
+    ]
+
+    record = UnifiedExecutionTraceRecord(
+        correlation=TraceCorrelationChain(
+            case_id=case_id,
+            incident_id=incident_id,
+            epoch=max(1, epoch),
+            workflow_id=detail.run.workflow_name,
+            run_id=detail.run.run_id,
+            event_ids=event_ids,
+            action_ids=action_ids,
+        ),
+        is_synthetic=detail.run.is_synthetic,
+        approved_for_external_export=bool(detail.share_eligible and detail.run.is_synthetic),
+        decision_rule_id=decision_rule_id,  # type: ignore[arg-type]
+        decision_sequence=[f"{ev.seq_id}:{ev.event_type}" for ev in detail.timeline[:30]],
+        tool_receipts=[
+            {"tool": ev.event_type, "status": str(ev.status or "unknown")} for ev in detail.timeline
+        ],
+        skipped_steps=skipped,
+        recovery_events=recoveries,
+        active_duration_ms=active_ms,
+        waiting_duration_ms=waiting_ms,
+        source_limitations=list(detail.report.limitations),
+        evidence_coverage_ratio=1.0 if detail.report.evidence_refs else None,
+        private_summary_redacted=sanitize_safe_summary(detail.report.result, max_len=320),
+        executed_tools=list(detail.report.executed_actions),
+        recorded_at=detail.run.completed_at or detail.run.created_at,
+    )
+    redacted = redact_trace_for_role(record, role_scope=role_scope)
+    return redacted.model_dump(mode="json")
