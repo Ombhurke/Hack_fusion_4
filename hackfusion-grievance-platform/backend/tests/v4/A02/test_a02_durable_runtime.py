@@ -10,7 +10,6 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import pytest
-from contracts.v4 import PILOT_FREEZE_INSTANT, C1EventEnvelope, VirtualClock
 
 from app.core.config import Settings
 from app.features.v4_runtime import (
@@ -33,6 +32,7 @@ from app.jobs.workflow_worker import (
     ClaimedWorkflowJob,
     PostgresWorkflowWorker,
 )
+from contracts.v4 import PILOT_FREEZE_INSTANT, C1EventEnvelope, VirtualClock
 
 
 @pytest.fixture(autouse=True)

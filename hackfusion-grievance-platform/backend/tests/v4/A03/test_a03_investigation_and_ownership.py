@@ -6,14 +6,6 @@ import time
 import uuid
 from datetime import timedelta
 
-from contracts.v4 import (
-    PILOT_FREEZE_INSTANT,
-    C2CaseTaskPacket,
-    C3EvidenceRef,
-    C3ProofAssessmentPacket,
-    VirtualClock,
-)
-
 from app.features.department_ai.classification_schemas import (
     CatalogueCategoryEntry,
     CatalogueDepartmentEntry,
@@ -41,6 +33,13 @@ from app.features.v4_runtime import (
     DurableWorkflowRunner,
     InMemoryV4RuntimeStore,
     clear_v4_worker_handlers,
+)
+from contracts.v4 import (
+    PILOT_FREEZE_INSTANT,
+    C2CaseTaskPacket,
+    C3EvidenceRef,
+    C3ProofAssessmentPacket,
+    VirtualClock,
 )
 
 

@@ -5,8 +5,9 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Literal
 
-from contracts.v4.common import V4_CONTRACT_VERSION, ForwardCompatibleV4Model, StrictV4Model
 from pydantic import Field
+
+from contracts.v4.common import V4_CONTRACT_VERSION, ForwardCompatibleV4Model, StrictV4Model
 
 ReopenOutcomeKind = Literal[
     "REOPENED_NEW_EPOCH",

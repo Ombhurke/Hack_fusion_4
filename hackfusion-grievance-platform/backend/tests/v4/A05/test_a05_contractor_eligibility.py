@@ -6,13 +6,13 @@ from datetime import date
 from pathlib import Path
 
 import pytest
-from contracts.v4 import PILOT_FREEZE_INSTANT, C2CaseTaskPacket, C2ContractorRecord, VirtualClock
 
 from app.features.v4_eligibility import (
     ContractorEligibilityRegistry,
     DispatchBlockedError,
     parse_and_stage_contractor_batch,
 )
+from contracts.v4 import PILOT_FREEZE_INSTANT, C2CaseTaskPacket, C2ContractorRecord, VirtualClock
 
 REPO_ROOT = Path(__file__).resolve().parents[4]
 SYNTHETIC_XLSX = REPO_ROOT / "LokSuno_Contractors_Synthetic.xlsx"

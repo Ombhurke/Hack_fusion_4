@@ -9,8 +9,6 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
-from contracts.v4 import PILOT_FREEZE_INSTANT, VirtualClock
-
 from app.core.auth import AuthenticatedCitizen
 from app.core.config import Settings
 from app.features.department_ai.fieldwork_service import (
@@ -26,6 +24,7 @@ from app.features.v4_dispatch import (
 )
 from app.features.v4_eligibility import ContractorEligibilityRegistry
 from app.features.v4_task_plan import WorkOrderPlanService, WorkOrderTaskSpecInput
+from contracts.v4 import PILOT_FREEZE_INSTANT, VirtualClock
 
 REPO_ROOT = Path(__file__).resolve().parents[4]
 SYNTHETIC_XLSX = REPO_ROOT / "LokSuno_Contractors_Synthetic.xlsx"

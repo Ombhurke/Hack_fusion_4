@@ -6,12 +6,6 @@ import uuid
 from datetime import datetime, timedelta
 
 import pytest
-from contracts.v4 import (
-    PILOT_FREEZE_INSTANT,
-    C2CaseTaskPacket,
-    ContractRejectionError,
-    VirtualClock,
-)
 
 from app.features.department_ai.fieldwork_service import FieldWorkTaskRecord
 from app.features.department_ai.v4_task_adapter import plan_from_fieldwork_records
@@ -20,6 +14,12 @@ from app.features.v4_task_plan import (
     PrerequisiteBlockedError,
     WorkOrderPlanService,
     WorkOrderTaskSpecInput,
+)
+from contracts.v4 import (
+    PILOT_FREEZE_INSTANT,
+    C2CaseTaskPacket,
+    ContractRejectionError,
+    VirtualClock,
 )
 
 

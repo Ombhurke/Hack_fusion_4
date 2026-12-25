@@ -7,6 +7,8 @@ import json
 from datetime import datetime
 from typing import Literal
 
+from pydantic import Field
+
 from contracts.v4.common import (
     V4_CONTRACT_VERSION,
     ContractRejectionError,
@@ -14,7 +16,6 @@ from contracts.v4.common import (
     ForwardCompatibleV4Model,
     StrictV4Model,
 )
-from pydantic import Field
 
 ReviewDecisionKind = Literal[
     "accept",

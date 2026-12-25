@@ -5,8 +5,9 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Literal
 
-from contracts.v4.common import V4_CONTRACT_VERSION, ForwardCompatibleV4Model, StrictV4Model
 from pydantic import Field, model_validator
+
+from contracts.v4.common import V4_CONTRACT_VERSION, ForwardCompatibleV4Model, StrictV4Model
 
 DeliveryChannel = Literal["in_app", "email", "sms", "webhook_disabled"]
 ReceiptStatus = Literal["queued", "sent", "delivered", "failed", "uncertain", "suppressed"]

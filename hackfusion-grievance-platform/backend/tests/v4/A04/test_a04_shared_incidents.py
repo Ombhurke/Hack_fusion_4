@@ -7,12 +7,6 @@ import uuid
 from datetime import timedelta
 
 import pytest
-from contracts.v4 import (
-    PILOT_FREEZE_INSTANT,
-    C4ConsultationCoverageSnapshot,
-    C4ParticipantResponse,
-    VirtualClock,
-)
 
 from app.features.department_ai.knowledge_and_incident_schemas import ServerIncidentCandidate
 from app.features.department_ai.v4_incident_adapter import coordinate_server_candidates
@@ -22,6 +16,12 @@ from app.features.v4_incidents import (
     IncidentReportCandidate,
     SharedIncidentCoordinator,
     evaluate_candidate_match,
+)
+from contracts.v4 import (
+    PILOT_FREEZE_INSTANT,
+    C4ConsultationCoverageSnapshot,
+    C4ParticipantResponse,
+    VirtualClock,
 )
 
 
