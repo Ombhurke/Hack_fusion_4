@@ -1,0 +1,96 @@
+{
+  "contract_package": "loksuno-v4-c1-c7",
+  "contract_version": "1.0.0",
+  "playbook_version": "V4.1",
+  "base_branch": "master",
+  "base_sha": "d118e706b002bfb697cc3c8a487193e556ffa55e",
+  "working_branch": "jk-verified",
+  "publisher": "A01 (Developer A - Jaykrishna)",
+  "status": "PROPOSED_LOCAL_V1",
+  "ports": [
+    {
+      "id": "C1",
+      "producer": "A02",
+      "consumers": ["All modules", "B04", "B05", "A03", "B08"],
+      "python_model": "contracts.v4.c1_events.C1EventEnvelope",
+      "compat_model": "contracts.v4.c1_events.C1EventConsumerCompat",
+      "invariants": [
+        "Deduplicate by event_id and idempotency_key",
+        "Reject stale epoch or lower revision",
+        "Enforce case_id and department_code scope match"
+      ]
+    },
+    {
+      "id": "C2",
+      "producer": "A03-A06",
+      "consumers": ["B02", "B05", "A06", "A07"],
+      "python_model": "contracts.v4.c2_cases_and_tasks.C2CaseTaskPacket",
+      "compat_model": "contracts.v4.c2_cases_and_tasks.C2PacketConsumerCompat",
+      "invariants": [
+        "Include 22-column contractor identity/validity/capacity tuple",
+        "Validate directed acyclic dependency graph before dispatch",
+        "Never infer ownership by physical proximity alone"
+      ]
+    },
+    {
+      "id": "C3",
+      "producer": "B02-B03",
+      "consumers": ["A08", "B05", "B07"],
+      "python_model": "contracts.v4.c3_proof_and_assessment.C3ProofAssessmentPacket",
+      "compat_model": "contracts.v4.c3_proof_and_assessment.C3ProofConsumerCompat",
+      "invariants": [
+        "Store rubric_version, model_version, prompt_version",
+        "Expose only authorized derivative refs to public/consultation views",
+        "A08 fails closed on unknown or contradictory verdicts"
+      ]
+    },
+    {
+      "id": "C4",
+      "producer": "B04-B06",
+      "consumers": ["A08", "B07", "A04"],
+      "python_model": "contracts.v4.c4_consultation_and_coverage.C4ConsultationCoverageSnapshot",
+      "compat_model": "contracts.v4.c4_consultation_and_coverage.C4CoverageConsumerCompat",
+      "invariants": [
+        "Freeze eligible cohort denominator per cycle",
+        "Counters never mutate grievance status directly (read_only_counters=true)",
+        "Silence never counts as confirmation"
+      ]
+    },
+    {
+      "id": "C5",
+      "producer": "A08 / B07",
+      "consumers": ["A08", "B07", "B09"],
+      "python_model": "contracts.v4.c5_decisions_and_reviews.C5DecisionPacket",
+      "compat_model": "contracts.v4.c5_decisions_and_reviews.C5PacketConsumerCompat",
+      "invariants": [
+        "Decision receipt must match packet_id, version, and SHA-256 digest",
+        "Reject expired review receipts and conflicted original owners",
+        "Evaluate ordered R00-R10 and R99 rules deterministically"
+      ]
+    },
+    {
+      "id": "C6",
+      "producer": "A09 / B08",
+      "consumers": ["A09", "B08", "B04", "A10"],
+      "python_model": "contracts.v4.c6_recurrence_and_reopen.C6RecurrenceOrDisputeEvent",
+      "compat_model": "contracts.v4.c6_recurrence_and_reopen.C6ConsumerCompat",
+      "invariants": [
+        "New epoch cancels obsolete work and timers",
+        "No fan-out automatic reopening across unrelated cases",
+        "Prefer alternate eligible active officer when repair fails"
+      ]
+    },
+    {
+      "id": "C7",
+      "producer": "A10 / B04",
+      "consumers": ["B04", "B05", "A08", "B09", "B10"],
+      "python_model": "contracts.v4.c7_notices_and_traces.C7NotificationReceipt",
+      "compat_model": "contracts.v4.c7_notices_and_traces.C7ConsumerCompat",
+      "invariants": [
+        "Distinguish 'sent' from 'delivered' with delivered_at guard",
+        "External sanitized trace contains zero complainant PII or secrets"
+      ]
+    }
+  ],
+  "decision_rules": ["R00", "R01", "R02", "R03", "R04", "R05", "R06", "R07", "R08", "R09", "R10", "R99"]
+}

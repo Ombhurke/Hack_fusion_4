@@ -30,10 +30,10 @@ jobs:
           pip install -r requirements.lock
 
       - name: Ruff lint
-        run: ruff check app tests
+        run: ruff check app tests ../contracts/v4
 
       - name: Ruff format check
-        run: ruff format --check app tests
+        run: ruff format --check app tests ../contracts/v4
 
       - name: Run pytest
         run: pytest

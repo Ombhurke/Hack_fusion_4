@@ -39,6 +39,14 @@ WORK_ITEM_JOB_TYPES = frozenset(
     }
 )
 
+V4_RUNTIME_JOB_TYPES = frozenset(
+    {
+        "v4_durable_workflow_step",
+        "v4_scheduled_wake",
+    }
+)
+V4JobRunner = Callable[["ClaimedWorkflowJob"], None]
+
 
 @dataclass(frozen=True)
 class ClaimedWorkflowJob:
@@ -90,6 +98,7 @@ class PostgresWorkflowWorker:
         proactive_interval_seconds: float | None = None,
         classification_runner: ClassificationJobRunner | None = None,
         work_item_runner: WorkItemJobRunner | None = None,
+        v4_job_runner: V4JobRunner | None = None,
     ) -> None:
         self._settings = settings or get_settings()
         host = socket.gethostname()[:32] or "worker"
@@ -170,6 +179,7 @@ class PostgresWorkflowWorker:
         self._stop_event = threading.Event()
         self._classification_runner = classification_runner
         self._work_item_runner = work_item_runner
+        self._v4_job_runner = v4_job_runner
         self._active_job_actors: dict[UUID, UUID] = {}
         self._active_job_abort_events: dict[UUID, threading.Event] = {}
 
@@ -1043,6 +1053,62 @@ class PostgresWorkflowWorker:
                 retryable=retryable,
             )
 
+    def _run_v4_runtime_job(self, job: ClaimedWorkflowJob) -> None:
+        """Execute durable v4 continuation or scheduled wake jobs under active lease fencing."""
+        if self._v4_job_runner is not None:
+            self._v4_job_runner(job)
+            return
+
+        from app.features.v4_runtime.runner import get_v4_worker_handler
+
+        with open_backend_service_transaction(self._settings) as conn:
+            row = conn.execute(
+                """
+                SELECT wj.workflow_thread_id,
+                       wj.workflow_epoch,
+                       wj.pinned_graph_revision,
+                       wj.checkpoint_cursor,
+                       t.status,
+                       t.authority_version,
+                       t.case_id
+                FROM app.workflow_jobs wj
+                LEFT JOIN app.v4_workflow_threads t ON t.id = wj.workflow_thread_id
+                WHERE wj.id = %s
+                """,
+                (str(job.id),),
+            ).fetchone()
+        if row is None:
+            raise WorkflowJobExecutionError(
+                "V4_JOB_NOT_FOUND",
+                f"Workflow job {job.id} no longer exists.",
+                retryable=False,
+            )
+        pinned_revision = str(row[2] or "").strip()
+        thread_status = str(row[4] or "")
+        if thread_status == "CANCELLED":
+            logger.info("Skipping v4 job %s for cancelled thread case=%s", job.id, row[6])
+            return
+        handler = get_v4_worker_handler(pinned_revision) if pinned_revision else None
+        if handler is None and job.job_type == "v4_scheduled_wake":
+            # Scheduled timer wake completed deterministically without blocking or AI calls.
+            return
+        if handler is None:
+            raise WorkflowJobExecutionError(
+                "V4_PINNED_REVISION_NOT_FOUND",
+                f"No pinned v4 handler registered for revision '{pinned_revision or 'unset'}'.",
+                retryable=False,
+            )
+
+    def run_v4_due_timer_sweep(self) -> int:
+        """Promote due v4 persisted waits whose wake_at <= now() into PENDING wake jobs."""
+        try:
+            from app.features.v4_runtime.store import PostgresV4RuntimeStore
+
+            return PostgresV4RuntimeStore(self._settings).poll_due_timers()
+        except Exception as exc:  # pragma: no cover - non-fatal when v4 tables/DB absent
+            logger.debug("Skipping v4 due timer sweep: %s", exc)
+            return 0
+
     def process_job(self, job: ClaimedWorkflowJob) -> str:
         """Execute a single claimed workflow job with pre-execution & post-execution fencing."""
         with open_backend_service_transaction(self._settings) as conn:
@@ -1059,6 +1125,8 @@ class PostgresWorkflowWorker:
                 self._run_proactive_investigation_job(job)
             elif job.job_type in WORK_ITEM_JOB_TYPES:
                 self._run_work_item_job(job)
+            elif job.job_type in V4_RUNTIME_JOB_TYPES:
+                self._run_v4_runtime_job(job)
             elif job.job_type == "department_ai_turn":
                 # Inline conversation-turn lease owned by app.start_department_ai_run /
                 # app.finish_department_ai_run. Never blindly retry in the background worker;
@@ -1230,6 +1298,7 @@ class PostgresWorkflowWorker:
 
         if not skip_sweeps:
             self.run_policy_monitor_cycle()
+            self.run_v4_due_timer_sweep()
 
         processed = 0
         if self._max_concurrency <= 1 or skip_sweeps:

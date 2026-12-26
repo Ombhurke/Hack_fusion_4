@@ -2,7 +2,7 @@
 
 from functools import lru_cache
 from pathlib import Path
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
 from pydantic import field_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
@@ -186,6 +186,9 @@ class Settings(BaseSettings):
     enable_cnn_image_similarity: bool = False
     image_embedding_provider: str = ""
     image_embedding_model: str = ""
+
+    # Phase 4/A09 Explicit Dispute Policy Profile (default keeps municipality supervisor review)
+    dispute_policy_profile: Literal["municipality", "contest"] = "municipality"
 
     @field_validator("cors_origins", mode="before")
     @classmethod
