@@ -103,7 +103,7 @@ export const OfficerCaseWorkspace: React.FC<OfficerCaseWorkspaceProps> = ({
   b6IsFixturePreview = false,
   onRefreshAiRuns,
 }) => {
-  const { t, formatDateTime } = useLocale()
+  const { t, nativeLanguage, formatDateTime } = useLocale()
   const staffScope = useContext(StaffScopeContext)
   const isSupervisor = Boolean(staffScope?.isSupervisor)
   const hasParentAiEvents = aiExecutionEvents.length > 0 || (b6Events !== undefined && b6Events.length > 0)
@@ -949,6 +949,7 @@ export const OfficerCaseWorkspace: React.FC<OfficerCaseWorkspaceProps> = ({
             accountId={v4Auth.userId}
             serverRole={isSupervisor ? 'supervisor' : 'officer'}
             authToken={v4Auth.token}
+            locale={nativeLanguage}
           />
         </div>
       ) : null}

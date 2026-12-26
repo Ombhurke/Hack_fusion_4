@@ -3,7 +3,7 @@
  * Zero hardcoded LS-SIM fixtures; zero client-side role toggles; stale-response protected.
  */
 
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 
 export type ServerVerifiedV4Role = 'citizen' | 'officer' | 'supervisor' | 'admin'
 
@@ -16,6 +16,16 @@ export type V4WorkspaceFetchStatus =
   | 'unavailable'
   | 'stale'
   | 'failed'
+
+export interface V4WorkspaceCapabilities {
+  canUploadProof: boolean
+  canSubmitConsultation: boolean
+  canViewNotices: boolean
+  canViewCoverage: boolean
+  canSubmitReview: boolean
+  canViewRecurrence: boolean
+  disabledReason?: string | null
+}
 
 export interface V4WorkspaceCasePayload {
   caseId: string
@@ -39,8 +49,12 @@ export interface V4WorkspaceCasePayload {
   proofPackage?: {
     packageId: string
     version: number
+    attemptNumber?: number
+    cycleId?: string | null
+    requiresPhoto?: boolean
     consultationDueIso?: string | null
   } | null
+  capabilities?: V4WorkspaceCapabilities | null
 }
 
 export interface V4CaseWorkspaceState {
@@ -48,6 +62,7 @@ export interface V4CaseWorkspaceState {
   data: V4WorkspaceCasePayload | null
   errorMessage: string | null
   httpStatus: number | null
+  reload: () => void
 }
 
 export function useV4CaseWorkspace(params: {
@@ -58,16 +73,21 @@ export function useV4CaseWorkspace(params: {
   apiBaseUrl?: string
 }): V4CaseWorkspaceState {
   const { caseId, accountId, serverRole, authToken, apiBaseUrl = '/api/v1' } = params
+  const [refreshTick, setRefreshTick] = useState(0)
   const scopeKey = `${accountId ?? ''}|${serverRole ?? ''}|${caseId ?? ''}`
   const epochRef = useRef(0)
 
   const [entry, setEntry] = useState<{
     scopeKey: string
-    state: V4CaseWorkspaceState
+    state: Omit<V4CaseWorkspaceState, 'reload'>
   }>({
     scopeKey: '',
     state: { status: 'idle', data: null, errorMessage: null, httpStatus: null },
   })
+
+  const reload = useCallback(() => {
+    setRefreshTick((t) => t + 1)
+  }, [])
 
   useEffect(() => {
     if (!caseId || !accountId || !serverRole || !authToken) {
@@ -183,7 +203,7 @@ export function useV4CaseWorkspace(params: {
     return () => {
       controller.abort()
     }
-  }, [apiBaseUrl, authToken, caseId, accountId, serverRole, scopeKey])
+  }, [apiBaseUrl, authToken, caseId, accountId, serverRole, scopeKey, refreshTick])
 
   // Never flash previous case/account data while a new scope is loading or unauthenticated.
   if (!caseId || !accountId || !serverRole || !authToken) {
@@ -192,6 +212,7 @@ export function useV4CaseWorkspace(params: {
       data: null,
       errorMessage: 'Sign in and select an authorized case to view v4 workflow details.',
       httpStatus: null,
+      reload,
     }
   }
   if (entry.scopeKey !== scopeKey) {
@@ -200,7 +221,8 @@ export function useV4CaseWorkspace(params: {
       data: null,
       errorMessage: null,
       httpStatus: null,
+      reload,
     }
   }
-  return entry.state
+  return { ...entry.state, reload }
 }

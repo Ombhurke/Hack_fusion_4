@@ -713,6 +713,7 @@ export const GrievanceDetailScreen: React.FC<GrievanceDetailScreenProps> = ({
               accountId={v4Auth.userId}
               serverRole="citizen"
               authToken={v4Auth.token}
+              locale={nativeLanguage}
             />
           ) : null}
         </div>
