@@ -1490,103 +1490,111 @@ class PostgresV4LifecycleCoordinator:
                 updatedAtIso=out_row[2].isoformat(),
             )
 
-    def approve_and_send_draft(
+    def _verify_active_contact_for_draft(
         self,
-        actor: AuthenticatedCitizen,
-        case_id: str,
-        req: ApproveAndSendDraftRequest,
-    ) -> ApproveAndSendDraftResponse:
-        """Officer approves & dispatches an editable draft through existing Gmail integration."""
-        g = self._authorize_staff_case(actor, case_id, require_write=True)
-        gid = g["id"]
-        dept_id = g["department_id"]
-        now = datetime.now(UTC)
-        ack_due_at = now + timedelta(hours=req.ackDueHours)
-        commitment_due_at = now + timedelta(hours=req.commitmentDueHours)
-
-        # Pre-check & persist any final edits BEFORE calling Gmail send.
-        with open_backend_service_transaction(self._settings) as conn:
-            mailbox = self._mailbox_health(conn, dept_id)
-            if not mailbox.canSendLive:
+        conn: Any,
+        *,
+        department_id: str,
+        recipient_email: str,
+        contact_doc_ver_id: str | None,
+        contact_sheet: str | None,
+        contact_row_number: int | None,
+        contact_id_hint: str | None,
+    ) -> tuple[str, str]:
+        """Verify the draft targets an active, valid-email directory contact in this department."""
+        email_norm = (recipient_email or "").strip().lower()
+        if not is_valid_email(email_norm):
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Draft recipient email is invalid; select an active directory contact.",
+            )
+        if contact_doc_ver_id and contact_sheet is not None and contact_row_number is not None:
+            row = conn.execute(
+                """
+                SELECT fc.id::text, fc.email, fc.is_active, fc.email_valid,
+                       COALESCE(fc.extra_attributes->>'contact_id', ''), fc.document_version_id::text
+                FROM app.field_contacts fc
+                WHERE fc.department_id = %s::uuid
+                  AND fc.document_version_id = %s::uuid
+                  AND fc.sheet_name = %s
+                  AND fc.row_number = %s
+                LIMIT 1
+                """,
+                (department_id, contact_doc_ver_id, contact_sheet, int(contact_row_number)),
+            ).fetchone()
+            if row is None or not row[2] or not row[3]:
                 raise HTTPException(
                     status_code=status.HTTP_409_CONFLICT,
-                    detail=mailbox.disabledReason or "Outbound email delivery is disabled.",
+                    detail=(
+                        "The selected directory contact is no longer active or its directory "
+                        "version was superseded. Select an active contact and save before sending."
+                    ),
                 )
-            out_row = conn.execute(
-                """
-                SELECT o.id::text, o.send_status, o.recipient_email, o.subject, o.body_text,
-                       o.rfc822_message_id, o.provider_message_id, o.provider_thread_id,
-                       c.id::text, c.field_work_task_id::text, c.contact_document_version_id::text,
-                       c.interpretation_summary
-                FROM app.department_email_outbound o
-                LEFT JOIN app.field_work_communications c ON c.outbound_email_id = o.id
-                WHERE o.id = %s::uuid AND o.grievance_id = %s::uuid
-                FOR UPDATE
-                """,
-                (req.outboundEmailId, gid),
-            ).fetchone()
-            if out_row is None:
-                raise HTTPException(status_code=404, detail="Draft not found for this case.")
-
-            cur_status = str(out_row[1])
-            comm_id = str(out_row[8]) if out_row[8] else ""
-            fwt_id = str(out_row[9]) if out_row[9] else None
-            contact_ver = str(out_row[10]) if out_row[10] else "v2"
-            if cur_status in {"SENT", "RECONCILED_ALREADY_SENT"}:
-                return ApproveAndSendDraftResponse(
-                    caseId=gid,
-                    outboundEmailId=str(out_row[0]),
-                    commId=comm_id,
-                    sendStatus=cur_status,
-                    providerMessageId=str(out_row[6]) if out_row[6] else None,
-                    providerThreadId=str(out_row[7]) if out_row[7] else None,
-                    rfc822MessageId=str(out_row[5]),
-                    threadStatus="WAITING",
-                    checkpointCursor="a07:AWAITING_FIELD_RESPONSE",
+            if str(row[1] or "").strip().lower() != email_norm:
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail=(
+                        "Draft recipient email no longer matches the active directory contact "
+                        "entry. Review and re-save the draft before sending."
+                    ),
                 )
+            resolved_contact_id = str(row[4] or contact_id_hint or f"ROW-{contact_row_number}")
+            return resolved_contact_id, str(row[5])
 
-            final_subject = (
-                neutralize_csv_cell(req.subject.strip())[:220]
-                if req.subject and req.subject.strip()
-                else str(out_row[3])
+        fallback = conn.execute(
+            """
+            SELECT COALESCE(fc.extra_attributes->>'contact_id', 'ROW-' || fc.row_number::text),
+                   fc.document_version_id::text
+            FROM app.field_contacts fc
+            WHERE fc.department_id = %s::uuid
+              AND fc.is_active = true
+              AND fc.email_valid = true
+              AND lower(fc.email) = %s
+            ORDER BY fc.row_number ASC
+            LIMIT 1
+            """,
+            (department_id, email_norm),
+        ).fetchone()
+        if fallback is None:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=(
+                    "No active valid-email directory contact matches this recipient email in "
+                    "the case department."
+                ),
             )
-            final_body = (
-                req.bodyText.strip()[:8000]
-                if req.bodyText and req.bodyText.strip()
-                else str(out_row[4])
-            )
-            conn.execute(
-                """
-                UPDATE app.department_email_outbound
-                SET subject = %s, body_text = %s, updated_at = now()
-                WHERE id = %s::uuid
-                """,
-                (final_subject, final_body, req.outboundEmailId),
-            )
-            if comm_id:
-                conn.execute(
-                    """
-                    UPDATE app.field_work_communications
-                    SET subject = %s, body_text = %s, updated_at = now()
-                    WHERE id = %s::uuid
-                    """,
-                    (final_subject, final_body, comm_id),
-                )
-            recipient_email = str(out_row[2])
-            rfc822_id = str(out_row[5])
-            meta_txt = str(out_row[11] or "")
-            contact_id = "UNKNOWN"
-            if meta_txt.startswith("{"):
-                try:
-                    contact_id = str(json.loads(meta_txt).get("contact_id") or "UNKNOWN")
-                except Exception:
-                    pass
+        return str(contact_id_hint or fallback[0]), str(fallback[1])
 
-        # Send exclusively through existing DepartmentEmailService (enforces delivery policy!)
-        email_svc = build_department_email_service(self._settings)
-        sent_view = email_svc.execute_approved_email_send(actor, UUID(req.outboundEmailId))
-        send_ok = sent_view.send_status in {"SENT", "RECONCILED_ALREADY_SENT"}
-        send_mode = "SANDBOX" if mailbox.deliveryMode == "sandbox" else "GMAIL_OAUTH"
+    def _persist_post_send_state(
+        self,
+        *,
+        gid: str,
+        dept_id: str,
+        actor_user_id: UUID,
+        outbound_email_id: str,
+        comm_id: str,
+        fwt_id: str | None,
+        contact_id: str,
+        contact_ver: str,
+        recipient_email: str,
+        rfc822_id: str,
+        final_subject: str,
+        final_body: str,
+        send_mode: str,
+        send_status: str,
+        provider_message_id: str | None,
+        provider_thread_id: str | None,
+        error_code: str | None,
+        error_detail: str | None,
+        ack_due_at: datetime,
+        commitment_due_at: datetime,
+        officer_confirmation_note: str,
+    ) -> tuple[str | None, str, str]:
+        """Idempotently persist post-send receipts, work-order state & V4 wait transition."""
+        send_ok = send_status in {"SENT", "RECONCILED_ALREADY_SENT"}
+        thread_status = "WAITING"
+        cursor = "a07:AWAITING_FIELD_RESPONSE" if send_ok else "a07:DISPATCH_FAILED"
+        dispatch_id: str | None = None
 
         with open_backend_service_transaction(self._settings) as conn:
             if comm_id:
@@ -1594,16 +1602,16 @@ class PostgresV4LifecycleCoordinator:
                     """
                     UPDATE app.field_work_communications
                     SET delivery_status = %s,
-                        provider_message_id = %s,
-                        provider_thread_id = %s,
+                        provider_message_id = COALESCE(%s, provider_message_id),
+                        provider_thread_id = COALESCE(%s, provider_thread_id),
                         sent_at = CASE WHEN %s THEN COALESCE(sent_at, now()) ELSE sent_at END,
                         updated_at = now()
                     WHERE id = %s::uuid
                     """,
                     (
-                        "SENT" if send_ok else sent_view.send_status,
-                        sent_view.provider_message_id,
-                        sent_view.provider_thread_id,
+                        "SENT" if send_ok else send_status,
+                        provider_message_id,
+                        provider_thread_id,
                         send_ok,
                         comm_id,
                     ),
@@ -1612,14 +1620,24 @@ class PostgresV4LifecycleCoordinator:
                 conn.execute(
                     """
                     UPDATE app.field_work_tasks
-                    SET workflow_state = 'WAITING_FIELD_RESPONSE',
-                        provider_thread_id = %s,
-                        due_at = %s,
-                        reminder_next_at = %s,
+                    SET workflow_state = CASE
+                            WHEN workflow_state IN (
+                                'READY_FOR_VERIFICATION', 'COMPLETED', 'CANCELLED'
+                            ) THEN workflow_state
+                            ELSE 'WAITING_FIELD_RESPONSE'
+                        END,
+                        provider_thread_id = COALESCE(%s, provider_thread_id),
+                        due_at = COALESCE(due_at, %s),
+                        reminder_next_at = CASE
+                            WHEN workflow_state IN (
+                                'READY_FOR_VERIFICATION', 'COMPLETED', 'CANCELLED'
+                            ) THEN reminder_next_at
+                            ELSE COALESCE(reminder_next_at, %s)
+                        END,
                         updated_at = now()
                     WHERE id = %s::uuid
                     """,
-                    (sent_view.provider_thread_id, commitment_due_at, ack_due_at, fwt_id),
+                    (provider_thread_id, commitment_due_at, ack_due_at, fwt_id),
                 )
 
             wo_row = conn.execute(
@@ -1636,11 +1654,12 @@ class PostgresV4LifecycleCoordinator:
             wo_pk = str(wo_row[0]) if wo_row else None
             wo_task_id = str(wo_row[1]) if wo_row else f"wo-coord-{gid[:8]}"
             inc_id = str(wo_row[2]) if (wo_row and wo_row[2]) else None
+            wo_status = str(wo_row[3]) if wo_row else ""
 
             digest = hashlib.sha256(
                 f"{wo_task_id}|{recipient_email}|{contact_ver}|v1|{final_subject}|{final_body}".encode()
             ).hexdigest()
-            dedup_key = f"disp:{gid}:{req.outboundEmailId}"
+            dedup_key = f"disp:{gid}:{outbound_email_id}"
             d_row = conn.execute(
                 """
                 INSERT INTO app.v4_dispatch_records (
@@ -1660,8 +1679,22 @@ class PostgresV4LifecycleCoordinator:
                 )
                 ON CONFLICT (dispatch_dedup_key) DO UPDATE
                 SET send_status = EXCLUDED.send_status,
-                    provider_message_id = COALESCE(EXCLUDED.provider_message_id, app.v4_dispatch_records.provider_message_id),
-                    provider_thread_id = COALESCE(EXCLUDED.provider_thread_id, app.v4_dispatch_records.provider_thread_id),
+                    provider_message_id = COALESCE(
+                        EXCLUDED.provider_message_id,
+                        app.v4_dispatch_records.provider_message_id
+                    ),
+                    provider_thread_id = COALESCE(
+                        EXCLUDED.provider_thread_id,
+                        app.v4_dispatch_records.provider_thread_id
+                    ),
+                    ack_due_at = COALESCE(
+                        app.v4_dispatch_records.ack_due_at,
+                        EXCLUDED.ack_due_at
+                    ),
+                    commitment_due_at = COALESCE(
+                        app.v4_dispatch_records.commitment_due_at,
+                        EXCLUDED.commitment_due_at
+                    ),
                     error_code = EXCLUDED.error_code,
                     error_detail = EXCLUDED.error_detail,
                     updated_at = now()
@@ -1679,62 +1712,76 @@ class PostgresV4LifecycleCoordinator:
                     contact_ver,
                     digest,
                     send_mode,
-                    sent_view.send_status,
+                    send_status,
                     rfc822_id,
-                    sent_view.provider_message_id,
-                    sent_view.provider_thread_id,
+                    provider_message_id,
+                    provider_thread_id,
                     ack_due_at if send_ok else None,
                     commitment_due_at if send_ok else None,
-                    sent_view.error_code,
-                    sent_view.error_detail,
+                    error_code,
+                    error_detail,
                 ),
             ).fetchone()
             dispatch_id = str(d_row[0]) if d_row else None
 
             if send_ok and wo_pk:
-                conn.execute(
+                if wo_status in {"PLANNED", "READY", "APPROVED_FOR_DISPATCH", "REWORK_REQUIRED"}:
+                    conn.execute(
+                        """
+                        UPDATE app.v4_work_order_tasks
+                        SET status = 'DISPATCHED',
+                            responsible_party_id = %s,
+                            dispatch_dedup_key = %s,
+                            task_revision = task_revision + 1,
+                            updated_at = now()
+                        WHERE id = %s::uuid
+                        """,
+                        (contact_id, dedup_key, wo_pk),
+                    )
+                existing_ev = conn.execute(
                     """
-                    UPDATE app.v4_work_order_tasks
-                    SET status = 'DISPATCHED',
-                        responsible_party_id = %s,
-                        dispatch_dedup_key = %s,
-                        task_revision = task_revision + 1,
-                        updated_at = now()
-                    WHERE id = %s::uuid
+                    SELECT 1
+                    FROM app.v4_work_order_events
+                    WHERE work_order_task_pk = %s::uuid
+                      AND event_kind = 'dispatch.sent'
+                      AND event_payload->>'outbound_email_id' = %s
+                    LIMIT 1
                     """,
-                    (contact_id, dedup_key, wo_pk),
-                )
-                conn.execute(
-                    """
-                    INSERT INTO app.v4_work_order_events (
-                        work_order_task_pk, event_kind, actor_id, note, event_payload
-                    ) VALUES (%s::uuid, 'dispatch.sent', %s, %s, %s::jsonb)
-                    """,
-                    (
-                        wo_pk,
-                        str(actor.user_id),
-                        req.officerConfirmationNote.strip()
-                        or f"Officer approved and dispatched email to {contact_id} ({recipient_email}).",
-                        json.dumps(
-                            {
-                                "dispatch_id": dispatch_id,
-                                "outbound_email_id": req.outboundEmailId,
-                                "provider_message_id": sent_view.provider_message_id,
-                                "provider_thread_id": sent_view.provider_thread_id,
-                                "send_mode": send_mode,
-                                "ack_due_at": ack_due_at.isoformat(),
-                                "commitment_due_at": commitment_due_at.isoformat(),
-                            }
+                    (wo_pk, outbound_email_id),
+                ).fetchone()
+                if existing_ev is None:
+                    conn.execute(
+                        """
+                        INSERT INTO app.v4_work_order_events (
+                            work_order_task_pk, event_kind, actor_id, note, event_payload
+                        ) VALUES (%s::uuid, 'dispatch.sent', %s, %s, %s::jsonb)
+                        """,
+                        (
+                            wo_pk,
+                            str(actor_user_id),
+                            officer_confirmation_note.strip()
+                            or (
+                                f"Officer approved and dispatched email to "
+                                f"{contact_id} ({recipient_email})."
+                            ),
+                            json.dumps(
+                                {
+                                    "dispatch_id": dispatch_id,
+                                    "outbound_email_id": outbound_email_id,
+                                    "provider_message_id": provider_message_id,
+                                    "provider_thread_id": provider_thread_id,
+                                    "send_mode": send_mode,
+                                    "ack_due_at": ack_due_at.isoformat(),
+                                    "commitment_due_at": commitment_due_at.isoformat(),
+                                }
+                            ),
                         ),
-                    ),
-                )
+                    )
 
-            thread_status = "WAITING"
-            cursor = "a07:AWAITING_FIELD_RESPONSE" if send_ok else "a07:DISPATCH_FAILED"
             if send_ok:
                 t_row = conn.execute(
                     """
-                    SELECT id::text, epoch, checkpoint_payload
+                    SELECT id::text, epoch, status, checkpoint_cursor, checkpoint_payload
                     FROM app.v4_workflow_threads
                     WHERE grievance_id = %s::uuid OR case_id = %s
                     FOR UPDATE
@@ -1742,60 +1789,351 @@ class PostgresV4LifecycleCoordinator:
                     (gid, gid),
                 ).fetchone()
                 if t_row:
-                    tid, epoch, raw_cp = str(t_row[0]), int(t_row[1]), t_row[2]
-                    cp = (
-                        json.loads(raw_cp)
-                        if isinstance(raw_cp, str)
-                        else (dict(raw_cp) if raw_cp else {})
+                    tid, epoch, cur_t_status, cur_cursor, raw_cp = (
+                        str(t_row[0]),
+                        int(t_row[1]),
+                        str(t_row[2]),
+                        str(t_row[3] or ""),
+                        t_row[4],
                     )
-                    cp.update(
-                        {
-                            "dispatch_id": dispatch_id,
-                            "provider_thread_id": sent_view.provider_thread_id,
-                            "responsible_party_id": contact_id,
-                            "ack_due_at": ack_due_at.isoformat(),
-                            "commitment_due_at": commitment_due_at.isoformat(),
-                            "next_permitted_action": "SYNC_REPLIES_OR_SUBMIT_FIELD_PROOF",
-                        }
-                    )
-                    conn.execute(
-                        """
-                        UPDATE app.v4_workflow_waits
-                        SET status = 'CANCELLED', woken_at = now()
-                        WHERE thread_id = %s::uuid
-                          AND status = 'WAITING'
-                          AND resume_event_kind IN ('FIELD_PROOF_OR_DISPATCH_RESULT','contractor.reply_correlated')
-                        """,
-                        (tid,),
-                    )
-                    conn.execute(
-                        """
-                        INSERT INTO app.v4_workflow_waits (
-                            thread_id, case_id, incident_id, cycle_id,
-                            wait_kind, resume_event_kind, pinned_epoch,
-                            pinned_graph_revision, wake_at, status
-                        ) VALUES (
-                            %s::uuid, %s, %s, %s,
-                            'EVENT_OR_TIMER', 'contractor.reply_correlated', %s,
-                            'v4-a07-dispatch-prep-v1', %s, 'WAITING'
+                    # Do not rewind a thread that already progressed past dispatch
+                    if cur_cursor in {
+                        "a07:AWAITING_FIELD_RESPONSE",
+                        "a07:FIELD_TEAM_ACKNOWLEDGED",
+                        "a07:REPLY_CLAIMS_COMPLETION",
+                        "a07:REPLY_NEEDS_OFFICER_ACTION",
+                        "a07:PROOF_READY_FOR_VERIFICATION",
+                        "b05:AWAITING_CITIZEN_VERIFICATION",
+                        "a08:OFFICER_RESOLVED",
+                        "b07:ESCALATED_FOR_INDEPENDENT_REVIEW",
+                    }:
+                        thread_status = cur_t_status
+                        cursor = cur_cursor
+                    else:
+                        cp = (
+                            json.loads(raw_cp)
+                            if isinstance(raw_cp, str)
+                            else (dict(raw_cp) if raw_cp else {})
                         )
-                        """,
-                        (tid, gid, inc_id, f"ack:{wo_task_id}", epoch, ack_due_at),
+                        cp.update(
+                            {
+                                "dispatch_id": dispatch_id,
+                                "provider_thread_id": provider_thread_id,
+                                "responsible_party_id": contact_id,
+                                "ack_due_at": ack_due_at.isoformat(),
+                                "commitment_due_at": commitment_due_at.isoformat(),
+                                "next_permitted_action": "SYNC_REPLIES_OR_SUBMIT_FIELD_PROOF",
+                            }
+                        )
+                        conn.execute(
+                            """
+                            UPDATE app.v4_workflow_waits
+                            SET status = 'CANCELLED', woken_at = now()
+                            WHERE thread_id = %s::uuid
+                              AND status = 'WAITING'
+                              AND resume_event_kind IN (
+                                  'FIELD_PROOF_OR_DISPATCH_RESULT',
+                                  'contractor.reply_correlated'
+                              )
+                            """,
+                            (tid,),
+                        )
+                        conn.execute(
+                            """
+                            INSERT INTO app.v4_workflow_waits (
+                                thread_id, case_id, incident_id, cycle_id,
+                                wait_kind, resume_event_kind, pinned_epoch,
+                                pinned_graph_revision, wake_at, status
+                            ) VALUES (
+                                %s::uuid, %s, %s, %s,
+                                'EVENT_OR_TIMER', 'contractor.reply_correlated', %s,
+                                'v4-a07-dispatch-prep-v1', %s, 'WAITING'
+                            )
+                            """,
+                            (tid, gid, inc_id, f"ack:{wo_task_id}", epoch, ack_due_at),
+                        )
+                        conn.execute(
+                            """
+                            UPDATE app.v4_workflow_threads
+                            SET status = 'WAITING',
+                                checkpoint_cursor = %s,
+                                checkpoint_payload = %s::jsonb,
+                                revision = revision + 1,
+                                active_lease_owner = NULL,
+                                lease_until = NULL,
+                                updated_at = now()
+                            WHERE id = %s::uuid
+                            """,
+                            (cursor, json.dumps(cp), tid),
+                        )
+
+        return dispatch_id, thread_status, cursor
+
+    def approve_and_send_draft(
+        self,
+        actor: AuthenticatedCitizen,
+        case_id: str,
+        req: ApproveAndSendDraftRequest,
+    ) -> ApproveAndSendDraftResponse:
+        """Officer approves & dispatches an editable draft through existing Gmail integration."""
+        g = self._authorize_staff_case(actor, case_id, require_write=True)
+        gid = g["id"]
+        dept_id = g["department_id"]
+        now = datetime.now(UTC)
+        ack_due_at = now + timedelta(hours=req.ackDueHours)
+        commitment_due_at = now + timedelta(hours=req.commitmentDueHours)
+
+        reconcile_only_view: dict[str, Any] | None = None
+        needs_uncertain_reconcile = False
+
+        # Pre-check & lock rows explicitly (NEVER FOR UPDATE on nullable side of an outer join!)
+        with open_backend_service_transaction(self._settings) as conn:
+            mailbox = self._mailbox_health(conn, dept_id)
+            out_row = conn.execute(
+                """
+                SELECT id::text, department_id::text, send_status, recipient_email,
+                       subject, body_text, rfc822_message_id,
+                       provider_message_id, provider_thread_id, updated_at
+                FROM app.department_email_outbound
+                WHERE id = %s::uuid AND grievance_id = %s::uuid
+                FOR UPDATE
+                """,
+                (req.outboundEmailId, gid),
+            ).fetchone()
+            if out_row is None:
+                raise HTTPException(
+                    status_code=status.HTTP_404_NOT_FOUND,
+                    detail="Draft not found for this case.",
+                )
+            if str(out_row[1]) != dept_id:
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="Draft department does not match the authorized grievance department.",
+                )
+
+            comm_row = conn.execute(
+                """
+                SELECT id::text, field_work_task_id::text, contact_document_version_id::text,
+                       contact_sheet, contact_row_number, interpretation_summary
+                FROM app.field_work_communications
+                WHERE outbound_email_id = %s::uuid
+                ORDER BY created_at DESC
+                LIMIT 1
+                FOR UPDATE
+                """,
+                (req.outboundEmailId,),
+            ).fetchone()
+
+            cur_status = str(out_row[2])
+            recipient_email = str(out_row[3])
+            rfc822_id = str(out_row[6])
+            existing_provider_msg_id = str(out_row[7]) if out_row[7] else None
+            existing_provider_thr_id = str(out_row[8]) if out_row[8] else None
+            comm_id = str(comm_row[0]) if comm_row else ""
+            fwt_id = str(comm_row[1]) if (comm_row and comm_row[1]) else None
+            contact_doc_ver_id = str(comm_row[2]) if (comm_row and comm_row[2]) else None
+            contact_sheet = str(comm_row[3]) if (comm_row and comm_row[3] is not None) else None
+            contact_row_num = int(comm_row[4]) if (comm_row and comm_row[4] is not None) else None
+            meta_txt = str(comm_row[5] or "") if comm_row else ""
+            contact_id_hint: str | None = None
+            if meta_txt.startswith("{"):
+                try:
+                    raw_cid = json.loads(meta_txt).get("contact_id")
+                    contact_id_hint = str(raw_cid) if raw_cid else None
+                except Exception:
+                    contact_id_hint = None
+
+            final_subject = (
+                neutralize_csv_cell(req.subject.strip())[:220]
+                if req.subject and req.subject.strip()
+                else str(out_row[4])
+            )
+            final_body = (
+                req.bodyText.strip()[:8000]
+                if req.bodyText and req.bodyText.strip()
+                else str(out_row[5])
+            )
+            send_mode = "SANDBOX" if mailbox.deliveryMode == "sandbox" else "GMAIL_OAUTH"
+
+            # Already accepted by Gmail: NEVER resend — reconcile receipts & wait idempotently!
+            if cur_status in {"SENT", "RECONCILED_ALREADY_SENT"}:
+                reconcile_only_view = {
+                    "send_status": cur_status,
+                    "provider_message_id": existing_provider_msg_id,
+                    "provider_thread_id": existing_provider_thr_id,
+                    "contact_id": contact_id_hint or "UNKNOWN",
+                    "contact_ver": contact_doc_ver_id or "v2",
+                    "subject": str(out_row[4]),
+                    "body": str(out_row[5]),
+                }
+            elif cur_status == "SENDING":
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail=(
+                        "This email draft is currently being dispatched by another request. "
+                        "Wait a moment and refresh before retrying."
+                    ),
+                )
+            elif cur_status == "REJECTED":
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail="Rejected email drafts cannot be sent.",
+                )
+            elif cur_status == "UNCERTAIN":
+                needs_uncertain_reconcile = True
+                contact_id = contact_id_hint or "UNKNOWN"
+                contact_ver = contact_doc_ver_id or "v2"
+            else:
+                if not mailbox.canSendLive:
+                    raise HTTPException(
+                        status_code=status.HTTP_409_CONFLICT,
+                        detail=mailbox.disabledReason or "Outbound email delivery is disabled.",
                     )
+                if cur_status not in {"DRAFT", "PENDING_APPROVAL", "APPROVED", "FAILED"}:
+                    raise HTTPException(
+                        status_code=status.HTTP_409_CONFLICT,
+                        detail=f"Draft in status '{cur_status}' cannot be approved and sent.",
+                    )
+                contact_id, contact_ver = self._verify_active_contact_for_draft(
+                    conn,
+                    department_id=dept_id,
+                    recipient_email=recipient_email,
+                    contact_doc_ver_id=contact_doc_ver_id,
+                    contact_sheet=contact_sheet,
+                    contact_row_number=contact_row_num,
+                    contact_id_hint=contact_id_hint,
+                )
+                # Persist edits & explicitly mark APPROVED if previously PENDING_APPROVAL.
+                next_pre_status = "APPROVED" if cur_status == "PENDING_APPROVAL" else cur_status
+                conn.execute(
+                    """
+                    UPDATE app.department_email_outbound
+                    SET subject = %s,
+                        body_text = %s,
+                        send_status = %s,
+                        updated_at = now()
+                    WHERE id = %s::uuid
+                    """,
+                    (final_subject, final_body, next_pre_status, req.outboundEmailId),
+                )
+                if comm_id:
                     conn.execute(
                         """
-                        UPDATE app.v4_workflow_threads
-                        SET status = 'WAITING',
-                            checkpoint_cursor = %s,
-                            checkpoint_payload = %s::jsonb,
-                            revision = revision + 1,
-                            active_lease_owner = NULL,
-                            lease_until = NULL,
-                            updated_at = now()
+                        UPDATE app.field_work_communications
+                        SET subject = %s, body_text = %s, updated_at = now()
                         WHERE id = %s::uuid
                         """,
-                        (cursor, json.dumps(cp), tid),
+                        (final_subject, final_body, comm_id),
                     )
+
+        # Path A: already SENT/RECONCILED_ALREADY_SENT — reconcile post-send state only!
+        if reconcile_only_view is not None:
+            dispatch_id, thread_status, cursor = self._persist_post_send_state(
+                gid=gid,
+                dept_id=dept_id,
+                actor_user_id=actor.user_id,
+                outbound_email_id=req.outboundEmailId,
+                comm_id=comm_id,
+                fwt_id=fwt_id,
+                contact_id=reconcile_only_view["contact_id"],
+                contact_ver=reconcile_only_view["contact_ver"],
+                recipient_email=recipient_email,
+                rfc822_id=rfc822_id,
+                final_subject=reconcile_only_view["subject"],
+                final_body=reconcile_only_view["body"],
+                send_mode=send_mode,
+                send_status=reconcile_only_view["send_status"],
+                provider_message_id=reconcile_only_view["provider_message_id"],
+                provider_thread_id=reconcile_only_view["provider_thread_id"],
+                error_code=None,
+                error_detail=None,
+                ack_due_at=ack_due_at,
+                commitment_due_at=commitment_due_at,
+                officer_confirmation_note=req.officerConfirmationNote,
+            )
+            return ApproveAndSendDraftResponse(
+                caseId=gid,
+                outboundEmailId=req.outboundEmailId,
+                commId=comm_id,
+                dispatchId=dispatch_id,
+                sendStatus=reconcile_only_view["send_status"],
+                providerMessageId=reconcile_only_view["provider_message_id"],
+                providerThreadId=reconcile_only_view["provider_thread_id"],
+                rfc822MessageId=rfc822_id,
+                threadStatus=thread_status,
+                checkpointCursor=cursor,
+                ackDueIso=ack_due_at.isoformat(),
+                commitmentDueIso=commitment_due_at.isoformat(),
+            )
+
+        # Send/reconcile exclusively through existing DepartmentEmailService (enforces policy
+        # AND atomic DRAFT/APPROVED/FAILED -> SENDING fencing under row lock!).
+        email_svc = build_department_email_service(self._settings)
+        if needs_uncertain_reconcile:
+            sent_view = email_svc.reconcile_uncertain_outbound(actor, UUID(req.outboundEmailId))
+            if sent_view.send_status == "UNCERTAIN":
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail=(
+                        "Previous Gmail send outcome is still uncertain; reconciliation did not "
+                        "confirm delivery or absence. Do not resend blindly."
+                    ),
+                )
+        else:
+            sent_view = email_svc.execute_approved_email_send(actor, UUID(req.outboundEmailId))
+
+        send_ok = sent_view.send_status in {"SENT", "RECONCILED_ALREADY_SENT"}
+
+        try:
+            dispatch_id, thread_status, cursor = self._persist_post_send_state(
+                gid=gid,
+                dept_id=dept_id,
+                actor_user_id=actor.user_id,
+                outbound_email_id=req.outboundEmailId,
+                comm_id=comm_id,
+                fwt_id=fwt_id,
+                contact_id=contact_id,
+                contact_ver=contact_ver,
+                recipient_email=recipient_email,
+                rfc822_id=rfc822_id,
+                final_subject=final_subject,
+                final_body=final_body,
+                send_mode=send_mode,
+                send_status=sent_view.send_status,
+                provider_message_id=sent_view.provider_message_id,
+                provider_thread_id=sent_view.provider_thread_id,
+                error_code=sent_view.error_code,
+                error_detail=sent_view.error_detail,
+                ack_due_at=ack_due_at,
+                commitment_due_at=commitment_due_at,
+                officer_confirmation_note=req.officerConfirmationNote,
+            )
+        except Exception as exc:
+            if send_ok:
+                logger.exception(
+                    "Post-send persistence failed AFTER Gmail accepted outbound=%s "
+                    "provider_message_id=%s rfc822=%s",
+                    req.outboundEmailId,
+                    sent_view.provider_message_id,
+                    rfc822_id,
+                )
+                raise HTTPException(
+                    status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                    detail={
+                        "error_code": "DISPATCH_ACCEPTED_PERSISTENCE_FAILED",
+                        "message": (
+                            f"Gmail accepted the email (message {sent_view.provider_message_id}), "
+                            "but saving workflow state failed. Do not resend blindly; click "
+                            "Refresh or retry Approve & Send to reconcile persisted receipts."
+                        ),
+                        "outbound_email_id": req.outboundEmailId,
+                        "provider_message_id": sent_view.provider_message_id,
+                        "provider_thread_id": sent_view.provider_thread_id,
+                        "rfc822_message_id": rfc822_id,
+                        "safe_to_retry_reconcile": True,
+                    },
+                ) from exc
+            raise
 
         # Advance canonical grievance ASSIGNED -> IN_PROGRESS only after real send succeeded.
         if send_ok and g["status"] == "ASSIGNED":

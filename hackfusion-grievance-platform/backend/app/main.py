@@ -1,7 +1,10 @@
 """FastAPI application entrypoint for HackFusion."""
 
-from fastapi import FastAPI
+import logging
+
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 
 from app.api.v1.admin import router as admin_router
 from app.api.v1.citizen import router as citizen_router
@@ -76,6 +79,44 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         ],
         expose_headers=["Content-Disposition"],
     )
+
+    @application.exception_handler(Exception)
+    async def _unhandled_exception_handler(request: Request, exc: Exception) -> JSONResponse:
+        # ServerErrorMiddleware wraps outside CORSMiddleware in Starlette; mirror allowed
+        # Origin CORS headers explicitly so browsers display the structured JSON error
+        # instead of an opaque "Failed to fetch".
+        log = logging.getLogger("loksuno.api")
+        log.exception("Unhandled error on %s %s", request.method, request.url.path)
+        headers: dict[str, str] = {}
+        origin = request.headers.get("origin")
+        if origin and origin in app_settings.cors_origins:
+            headers["Access-Control-Allow-Origin"] = origin
+            headers["Access-Control-Allow-Credentials"] = "true"
+            headers["Vary"] = "Origin"
+        sqlstate = getattr(exc, "sqlstate", None)
+        if sqlstate:
+            return JSONResponse(
+                status_code=500,
+                headers=headers,
+                content={
+                    "error_code": f"DATABASE_ERROR_{sqlstate}",
+                    "detail": (
+                        f"Database operation failed (SQLSTATE {sqlstate}). "
+                        "No blind retry was executed; inspect backend logs."
+                    ),
+                },
+            )
+        return JSONResponse(
+            status_code=500,
+            headers=headers,
+            content={
+                "error_code": "INTERNAL_SERVER_ERROR",
+                "detail": (
+                    "Unexpected server error while processing the request. "
+                    "Inspect backend logs before retrying."
+                ),
+            },
+        )
 
     application.include_router(health_router, prefix="/api/v1")
     application.include_router(health_router)

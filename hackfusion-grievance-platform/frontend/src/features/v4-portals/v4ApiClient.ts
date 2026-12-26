@@ -51,8 +51,20 @@ function classifyHttpError(status: number, fallback: string): V4ApiErrorKind {
 
 async function readErrorDetail(res: Response): Promise<string> {
   try {
-    const body = (await res.json()) as { detail?: unknown; message?: unknown }
+    const body = (await res.json()) as {
+      detail?: unknown
+      message?: unknown
+      error_code?: unknown
+    }
     if (typeof body.detail === 'string' && body.detail.trim()) return body.detail
+    if (body.detail && typeof body.detail === 'object') {
+      const obj = body.detail as { message?: unknown; error_code?: unknown }
+      if (typeof obj.message === 'string' && obj.message.trim()) {
+        return typeof obj.error_code === 'string' && obj.error_code.trim()
+          ? `${obj.message} (${obj.error_code})`
+          : obj.message
+      }
+    }
     if (typeof body.message === 'string' && body.message.trim()) return body.message
   } catch {
     // Response may be empty or non-JSON; fall through to HTTP status text.
