@@ -245,9 +245,9 @@ class _EmailIntakeRepoMixin:
                     INSERT INTO app.department_email_intake_attachments (
                         intake_item_id, provider_attachment_id, filename, declared_mime_type,
                         verified_mime_type, size_bytes, sha256, exif_stripped, storage_object_key,
-                        validation_status, rejection_reason
+                        storage_bucket, validation_status, rejection_reason
                     )
-                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
                     """,
                     (
                         str(item_id),
@@ -259,6 +259,7 @@ class _EmailIntakeRepoMixin:
                         att.get("sha256"),
                         bool(att.get("exif_stripped", False)),
                         att.get("storage_object_key"),
+                        att.get("storage_bucket"),
                         att["validation_status"],
                         att.get("rejection_reason"),
                     ),

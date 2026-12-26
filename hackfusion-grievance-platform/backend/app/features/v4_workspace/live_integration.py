@@ -585,6 +585,12 @@ class PostgresWorkspaceDataProvider(WorkspaceCaseDataProvider):
                     if is_staff
                     else "Field team reported completion; officer verification in progress"
                 )
+            elif t_cursor == "a07:REPLY_WITH_EVIDENCE_READY_FOR_VERIFICATION" and t_status == "WAITING":
+                next_action = (
+                    "Validated evidence received — start citizen verification or inspect before resolving"
+                    if is_staff
+                    else "Department submitted evidence; citizen verification pending"
+                )
             elif t_cursor == "a07:REPLY_CLAIMS_COMPLETION_NO_PROOF" and t_status == "WAITING":
                 next_action = (
                     "Completion claimed without proof attachment — request proof or verify before resolving"

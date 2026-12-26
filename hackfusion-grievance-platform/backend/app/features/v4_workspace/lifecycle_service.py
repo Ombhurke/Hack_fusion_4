@@ -227,6 +227,19 @@ class CoordinationDraftView(BaseModel):
     updatedAtIso: str
 
 
+class CoordinationAttachmentDetailView(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    filename: str
+    mimeType: str | None = None
+    sizeBytes: int = 0
+    validationStatus: str
+    evidenceKind: str
+    sha256Prefix: str | None = None
+    exifStripped: bool = False
+    rejectionReason: str | None = None
+
+
 class CoordinationCommunicationView(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -245,6 +258,11 @@ class CoordinationCommunicationView(BaseModel):
     recommendedNextAction: str | None = None
     claimsCompletion: bool = False
     hasCompletionProof: bool = False
+    rubricVersion: str | None = None
+    evidenceProfile: str | None = None
+    photoRequired: bool | None = None
+    evidenceAdequacy: str | None = None
+    attachmentDetails: list[CoordinationAttachmentDetailView] = Field(default_factory=list)
     receivedAtIso: str | None = None
     quarantineReason: str | None = None
     providerThreadId: str | None = None
@@ -1020,6 +1038,48 @@ class PostgresV4LifecycleCoordinator:
                         ),
                         claimsCompletion=bool(parsed_meta.get("claims_completion", False)),
                         hasCompletionProof=bool(parsed_meta.get("has_completion_proof", False)),
+                        rubricVersion=(
+                            str(parsed_meta.get("rubric_version"))
+                            if parsed_meta.get("rubric_version")
+                            else None
+                        ),
+                        evidenceProfile=(
+                            str(parsed_meta.get("evidence_profile"))
+                            if parsed_meta.get("evidence_profile")
+                            else None
+                        ),
+                        photoRequired=(
+                            bool(parsed_meta.get("photo_required"))
+                            if "photo_required" in parsed_meta
+                            else None
+                        ),
+                        evidenceAdequacy=(
+                            str(parsed_meta.get("evidence_adequacy"))
+                            if parsed_meta.get("evidence_adequacy")
+                            else None
+                        ),
+                        attachmentDetails=[
+                            CoordinationAttachmentDetailView(
+                                filename=str(ad.get("filename") or "attachment"),
+                                mimeType=str(ad.get("mime_type")) if ad.get("mime_type") else None,
+                                sizeBytes=int(ad.get("size_bytes") or 0),
+                                validationStatus=str(ad.get("validation_status") or "REJECTED"),
+                                evidenceKind=str(ad.get("evidence_kind") or "other"),
+                                sha256Prefix=(
+                                    str(ad.get("sha256_prefix"))
+                                    if ad.get("sha256_prefix")
+                                    else None
+                                ),
+                                exifStripped=bool(ad.get("exif_stripped", False)),
+                                rejectionReason=(
+                                    str(ad.get("rejection_reason"))
+                                    if ad.get("rejection_reason")
+                                    else None
+                                ),
+                            )
+                            for ad in (parsed_meta.get("attachment_details") or [])
+                            if isinstance(ad, dict)
+                        ],
                         receivedAtIso=(
                             str(parsed_meta.get("received_at_iso"))
                             if parsed_meta.get("received_at_iso")

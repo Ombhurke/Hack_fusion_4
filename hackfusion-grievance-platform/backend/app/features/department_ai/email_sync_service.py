@@ -6,7 +6,6 @@ import base64
 import json
 import secrets
 from datetime import UTC, datetime
-from typing import Any
 from uuid import UUID
 
 from fastapi import HTTPException, status
@@ -41,14 +40,11 @@ from app.features.department_ai.gmail_client import (
     detect_auto_reply_or_loop,
     hash_opaque_token,
     inspect_sender_authentication,
-    safe_attachment_name,
 )
 from app.features.department_ai.model_client import (
     ModelRuntimeError,
     ModelTurnMessage,
 )
-from app.services.evidence_service import SupabaseStorageGateway
-from app.services.evidence_validation import EvidenceValidationError, validate_evidence_payload
 
 _INBOX_SYSTEM_PLACEHOLDER_GRIEVANCE = UUID("00000000-0000-0000-0000-000000000005")
 
@@ -331,116 +327,19 @@ class _EmailSyncMixin:
             reply_to_email=detail.reply_to_email,
         )
 
-        validated_attachments: list[dict[str, Any]] = []
-        for att in detail.attachments:
-            raw_bytes: bytes | None = att.inline_bytes
-            if raw_bytes is None and att.provider_attachment_id:
-                try:
-                    raw_bytes = self._gmail.get_attachment(
-                        access_token=access_token,
-                        message_id=detail.provider_message_id,
-                        attachment_id=att.provider_attachment_id,
-                    )
-                except EmailError as exc:
-                    validated_attachments.append(
-                        {
-                            "provider_attachment_id": att.provider_attachment_id,
-                            "filename": safe_attachment_name(att.filename),
-                            "declared_mime_type": att.declared_mime_type,
-                            "size_bytes": att.size_bytes,
-                            "validation_status": "FAILED_FETCH",
-                            "rejection_reason": str(exc),
-                        }
-                    )
-                    continue
+        from app.features.department_ai.email_attachment_ingest import (
+            fetch_validate_and_store_gmail_attachments,
+        )
 
-            if raw_bytes is None:
-                validated_attachments.append(
-                    {
-                        "provider_attachment_id": att.provider_attachment_id,
-                        "filename": safe_attachment_name(att.filename),
-                        "declared_mime_type": att.declared_mime_type,
-                        "size_bytes": att.size_bytes,
-                        "validation_status": "FAILED_FETCH",
-                        "rejection_reason": "Attachment bytes were unavailable from Gmail.",
-                    }
-                )
-                continue
-
-            try:
-                res = validate_evidence_payload(
-                    raw_bytes=raw_bytes,
-                    raw_filename=att.filename,
-                    declared_mime_type=att.declared_mime_type,
-                    user_id=mailbox.department_id,
-                    grievance_id=_INBOX_SYSTEM_PLACEHOLDER_GRIEVANCE,
-                    allowed_mime_types=self._settings.evidence_allowed_mime_types,
-                    max_file_size_mb=self._settings.evidence_max_file_size_mb,
-                )
-                storage_key: str | None = (
-                    f"email-intake/{mailbox.department_id}/{res.storage_object_key}"
-                )
-                upload_status = "VALIDATED"
-                upload_err: str | None = None
-                service_token = (self._settings.supabase_secret_key or "").strip()
-                if self._storage_gateway is not None:
-                    token_to_use = service_token or "worker-storage-token"
-                    if (
-                        isinstance(self._storage_gateway, SupabaseStorageGateway)
-                        and not service_token
-                    ):
-                        upload_status = "FAILED_UPLOAD"
-                        storage_key = None
-                        upload_err = (
-                            "Evidence storage secret token is unavailable for email worker upload."
-                        )
-                    else:
-                        try:
-                            assert storage_key is not None
-                            self._storage_gateway.upload_object(
-                                bucket=self._settings.evidence_storage_bucket,
-                                object_key=storage_key,
-                                data=res.sanitized_bytes,
-                                content_type=res.verified_mime_type,
-                                citizen_token=token_to_use,
-                            )
-                        except Exception as up_exc:
-                            upload_status = "FAILED_UPLOAD"
-                            storage_key = None
-                            upload_err = f"Evidence upload failed: {up_exc}"
-                elif self._settings.app_env == "production":
-                    upload_status = "FAILED_UPLOAD"
-                    storage_key = None
-                    upload_err = "Evidence storage gateway is not configured."
-                else:
-                    # Only record storage_object_key when bytes were actually stored by a gateway.
-                    storage_key = None
-
-                validated_attachments.append(
-                    {
-                        "provider_attachment_id": att.provider_attachment_id,
-                        "filename": res.original_filename,
-                        "declared_mime_type": res.declared_mime_type,
-                        "verified_mime_type": res.verified_mime_type,
-                        "size_bytes": res.file_size_bytes,
-                        "sha256": res.sha256,
-                        "exif_stripped": res.exif_stripped,
-                        "storage_object_key": storage_key,
-                        "validation_status": upload_status,
-                        "rejection_reason": upload_err,
-                    }
-                )
-            except EvidenceValidationError as exc:
-                validated_attachments.append(
-                    {
-                        "provider_attachment_id": att.provider_attachment_id,
-                        "filename": safe_attachment_name(att.filename),
-                        "declared_mime_type": att.declared_mime_type,
-                        "size_bytes": len(raw_bytes),
-                        "validation_status": "REJECTED",
-                        "rejection_reason": str(exc),
-                    }
-                )
+        validated_attachments = fetch_validate_and_store_gmail_attachments(
+            attachments=detail.attachments,
+            provider_message_id=detail.provider_message_id,
+            department_id=mailbox.department_id,
+            gmail=self._gmail,
+            access_token=access_token,
+            storage_gateway=self._storage_gateway,
+            settings=self._settings,
+        )
 
         sanitized_body = redact_secrets(detail.body_text)[:MAX_TEXT_CHARS]
         staged, inserted = self._repo.upsert_staged_intake_system(

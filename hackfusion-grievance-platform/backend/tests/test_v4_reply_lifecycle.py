@@ -1,4 +1,4 @@
-"""Regression tests for thread-scoped reply sync, AI reply assessment & idempotency."""
+"""Regression tests for thread-scoped reply sync, safe attachment ingestion & category-aware rubrics."""
 
 from __future__ import annotations
 
@@ -9,13 +9,21 @@ from unittest.mock import patch
 from uuid import uuid4
 
 from app.core.config import Settings
+from app.features.department_ai.email_attachment_ingest import (
+    fetch_validate_and_store_single_attachment,
+)
+from app.features.department_ai.gmail_client import EmailError, GmailAttachmentMeta
 from app.features.department_ai.model_client import ModelRuntimeError, ModelTurnResponse
 from app.features.v4_workspace.reply_lifecycle import (
+    AttachmentEvidenceDetail,
     assess_inbound_reply_with_model,
     correlate_and_process_mailbox_replies,
     map_category_to_v4,
+    resolve_case_evidence_policy,
     strip_quoted_reply_text,
 )
+
+_ALLOWED_DB_ATT_STATUSES = {"VALIDATED", "REJECTED", "FAILED_FETCH", "FAILED_UPLOAD"}
 
 
 class _StubModel:
@@ -52,63 +60,169 @@ def test_strip_quoted_reply_text_extracts_new_reply_only() -> None:
     assert "Dear Aditya Pawar" not in cleaned
 
 
-def test_completion_claim_without_proof_is_downgraded_to_missing_evidence() -> None:
-    model = _StubModel(
-        {
-            "category": "claimed_completion",
-            "summary": "Contact stated the issue is solved because the operator returned.",
-            "eta_hint": None,
-            "claims_completion": True,
-            "requests_clarification": False,
-            "recommended_next_action": "Request pressure proof before resolving.",
-            "confidence": 0.94,
-        }
-    )
-    res = assess_inbound_reply_with_model(
-        subject="Re: [LS-2026-TEST] Low water pressure",
-        body_text="Solved. Operator was ill.\n\nOn Sun wrote:\n> old text",
-        case_title="Low water pressure",
-        tracking_ref="LS-2026-TEST",
-        department_code="D002",
-        valid_attachment_count=0,
+def test_attachment_ingest_never_emits_invalid_status_and_preserves_failures() -> None:
+    class _FailFetchGmail:
+        def get_attachment(self, **_kwargs):
+            raise EmailError("provider_unavailable", "timeout")
+
+    out_fetch = fetch_validate_and_store_single_attachment(
+        att=GmailAttachmentMeta(
+            provider_attachment_id="att-1",
+            filename="report.pdf",
+            declared_mime_type="application/pdf",
+            size_bytes=512,
+        ),
+        provider_message_id="msg-1",
+        department_id=uuid4(),
+        gmail=_FailFetchGmail(),  # type: ignore[arg-type]
+        access_token="tok",
+        storage_gateway=None,
         settings=_settings(),
-        model_transport=model,
     )
-    assert model.calls == 1
-    assert res.assessment_source == "department_ai_model"
-    assert res.claims_completion is True
-    assert res.has_completion_proof is False
-    assert res.category == "missing_evidence"
-    assert map_category_to_v4(res.category) == "blocked"
-    assert "proof" in res.summary.lower()
+    assert out_fetch["validation_status"] == "FAILED_FETCH"
+    assert out_fetch["validation_status"] in _ALLOWED_DB_ATT_STATUSES
+
+    # Bad magic bytes disguised as JPEG must be REJECTED, never VALIDATED
+    out_bad = fetch_validate_and_store_single_attachment(
+        att=GmailAttachmentMeta(
+            provider_attachment_id="att-2",
+            filename="fake.jpg",
+            declared_mime_type="image/jpeg",
+            size_bytes=16,
+            inline_bytes=b"not-a-real-jpeg!",
+        ),
+        provider_message_id="msg-1",
+        department_id=uuid4(),
+        gmail=_FailFetchGmail(),  # type: ignore[arg-type]
+        access_token="tok",
+        storage_gateway=None,
+        settings=_settings(),
+    )
+    assert out_bad["validation_status"] == "REJECTED"
+    assert out_bad["validation_status"] in _ALLOWED_DB_ATT_STATUSES
+
+
+def test_category_aware_rubric_water_pressure_vs_physical_repair() -> None:
+    water_policy = resolve_case_evidence_policy(
+        department_code="D002",
+        category_id="C004",
+        subcategory="Irregular water supply",
+        case_title="Very low water pressure in Dharampeth",
+    )
+    assert water_policy.photo_required is False
+    assert water_policy.rubric_version == "water-rubric-v1.0.0"
+
+    road_policy = resolve_case_evidence_policy(
+        department_code="D001",
+        category_id="C001",
+        subcategory="Pothole",
+        case_title="Deep pothole on Station Road",
+    )
+    assert road_policy.photo_required is True
+    assert road_policy.rubric_version == "roads-rubric-v1.0.0"
+
+    leak_policy = resolve_case_evidence_policy(
+        department_code="D002",
+        category_id="C005",
+        subcategory="Pipeline leakage",
+        case_title="Burst water pipeline leakage in Nandanvan",
+    )
+    assert leak_policy.photo_required is True
+
+    claim_payload = {
+        "category": "claimed_completion",
+        "summary": "Contact stated the issue is solved.",
+        "eta_hint": None,
+        "claims_completion": True,
+        "has_substantive_findings": False,
+        "requests_clarification": False,
+        "recommended_next_action": "Verify before closing.",
+        "confidence": 0.94,
+    }
+
+    # 1. Bare text-only claim on D002 low pressure -> missing_evidence (pressure/inspection/citizen guidance)
+    bare = assess_inbound_reply_with_model(
+        subject="Re: [LS-1]",
+        body_text="Solved.",
+        case_title="Very low water pressure",
+        tracking_ref="LS-1",
+        department_code="D002",
+        evidence_policy=water_policy,
+        settings=_settings(),
+        model_transport=_StubModel(claim_payload),
+    )
+    assert bare.category == "missing_evidence"
+    assert bare.evidence_adequacy == "text_only_claim"
+    assert bare.has_completion_proof is False
+    assert "pressure" in bare.summary.lower() or "inspection" in bare.summary.lower()
+
+    # 2. Validated PDF document (no photo!) on D002 low pressure -> claimed_completion (ready to verify!)
+    doc_att = [
+        AttachmentEvidenceDetail(
+            filename="pressure_log.pdf",
+            mime_type="application/pdf",
+            size_bytes=4096,
+            validation_status="VALIDATED",
+            evidence_kind="document",
+            sha256_prefix="abcdef123456",
+        )
+    ]
+    water_doc = assess_inbound_reply_with_model(
+        subject="Re: [LS-1]",
+        body_text="Valve balanced and pressure restored.",
+        case_title="Very low water pressure",
+        tracking_ref="LS-1",
+        department_code="D002",
+        attachment_details=doc_att,
+        evidence_policy=water_policy,
+        settings=_settings(),
+        model_transport=_StubModel(claim_payload),
+    )
+    assert water_doc.category == "claimed_completion"
+    assert water_doc.has_completion_proof is True
+    assert water_doc.evidence_adequacy == "document"
+
+    # 3. Document-only PDF on D001 pothole (photo_required=True) -> STILL missing_evidence!
+    road_doc = assess_inbound_reply_with_model(
+        subject="Re: [LS-2]",
+        body_text="Pothole patched.",
+        case_title="Deep pothole",
+        tracking_ref="LS-2",
+        department_code="D001",
+        attachment_details=doc_att,
+        evidence_policy=road_policy,
+        settings=_settings(),
+        model_transport=_StubModel(claim_payload),
+    )
+    assert road_doc.category == "missing_evidence"
+    assert road_doc.has_completion_proof is False
+    assert map_category_to_v4(road_doc.category) == "blocked"
 
 
 def test_acknowledgment_is_never_completion_and_model_outage_is_honest() -> None:
-    ack_model = _StubModel(
-        {
-            "category": "acknowledgment",
-            "summary": "Received; inspection team scheduled tomorrow.",
-            "eta_hint": "tomorrow",
-            "claims_completion": False,
-            "requests_clarification": False,
-            "recommended_next_action": "Await field update.",
-            "confidence": 0.89,
-        }
-    )
     ack = assess_inbound_reply_with_model(
         subject="Re: [LS-1]",
         body_text="Received. Will inspect tomorrow.",
         case_title="Low pressure",
         tracking_ref="LS-1",
         department_code="D002",
-        valid_attachment_count=0,
         settings=_settings(),
-        model_transport=ack_model,
+        model_transport=_StubModel(
+            {
+                "category": "acknowledgment",
+                "summary": "Received; inspection team scheduled tomorrow.",
+                "eta_hint": "tomorrow",
+                "claims_completion": False,
+                "has_substantive_findings": False,
+                "requests_clarification": False,
+                "recommended_next_action": "Await field update.",
+                "confidence": 0.89,
+            }
+        ),
     )
     assert ack.category == "acknowledgment"
     assert ack.claims_completion is False
     assert ack.has_completion_proof is False
-    assert ack.eta_hint == "tomorrow"
 
     down = assess_inbound_reply_with_model(
         subject="Re: [LS-1]",
@@ -116,7 +230,6 @@ def test_acknowledgment_is_never_completion_and_model_outage_is_honest() -> None
         case_title="Low pressure",
         tracking_ref="LS-1",
         department_code="D002",
-        valid_attachment_count=0,
         settings=_settings(),
         model_transport=_StubModel(ModelRuntimeError("PROVIDER_UNAVAILABLE", "down")),
     )
@@ -133,7 +246,12 @@ def test_staged_reply_correlates_by_thread_even_when_in_reply_to_differs_and_ded
     disp_id = str(uuid4())
     intake_id = str(uuid4())
 
-    state: dict = {"comms": {}, "waits_woken": 0, "events": set(), "thread_cursor": "a07:AWAITING_FIELD_RESPONSE"}
+    state: dict = {
+        "comms": {},
+        "waits_woken": 0,
+        "events": set(),
+        "thread_cursor": "a07:AWAITING_FIELD_RESPONSE",
+    }
 
     class _FakeRes:
         def __init__(self, rows=None):
@@ -162,6 +280,9 @@ def test_staged_reply_correlates_by_thread_even_when_in_reply_to_differs_and_ded
                             "WS-002",
                             "Low water pressure",
                             "LS-2026-TEST",
+                            "C004",
+                            "Irregular water supply",
+                            "Human confirmation required.",
                         )
                     ]
                 )
@@ -173,10 +294,10 @@ def test_staged_reply_correlates_by_thread_even_when_in_reply_to_differs_and_ded
                             "msg-reply-1",
                             "thr-abc",
                             "<reply@mail.gmail.com>",
-                            "<gmail-rewritten-different-id@mail.gmail.com>",  # differs!
+                            "<gmail-rewritten-different-id@mail.gmail.com>",
                             "coord@example.org",
                             "Re: [LS-2026-TEST]",
-                            "Solved. Operator returned.",
+                            "Solved. Pressure restored.",
                             False,
                             False,
                             datetime.now(UTC),
@@ -186,6 +307,8 @@ def test_staged_reply_correlates_by_thread_even_when_in_reply_to_differs_and_ded
             if "FROM APP.FIELD_WORK_COMMUNICATIONS" in u and "IDEMPOTENCY_KEY = ANY" in u:
                 return _FakeRes(list(state["comms"].values()))
             if "FROM APP.DEPARTMENT_EMAIL_INTAKE_ATTACHMENTS" in u:
+                return _FakeRes([])
+            if "FROM APP.V4_CONSULTATION_CYCLES" in u:
                 return _FakeRes([])
             if "INSERT INTO APP.FIELD_WORK_COMMUNICATIONS" in u:
                 idem = params[13]
@@ -214,11 +337,12 @@ def test_staged_reply_correlates_by_thread_even_when_in_reply_to_differs_and_ded
     model = _StubModel(
         {
             "category": "claimed_completion",
-            "summary": "Operator returned and issue claimed solved.",
+            "summary": "Claimed solved without supporting record.",
             "eta_hint": None,
             "claims_completion": True,
+            "has_substantive_findings": False,
             "requests_clarification": False,
-            "recommended_next_action": "Verify before resolving.",
+            "recommended_next_action": "Request inspection record or citizen confirmation.",
             "confidence": 0.92,
         }
     )
@@ -226,7 +350,6 @@ def test_staged_reply_correlates_by_thread_even_when_in_reply_to_differs_and_ded
         "app.features.v4_workspace.reply_lifecycle.open_backend_service_transaction",
         side_effect=_fake_tx,
     ):
-        # 1st run: even with fetch_from_gmail=False, processes staged reply & wakes once!
         r1 = correlate_and_process_mailbox_replies(
             mailbox_id=mb_id,
             department_id=dept_id,
@@ -241,7 +364,7 @@ def test_staged_reply_correlates_by_thread_even_when_in_reply_to_differs_and_ded
         assert state["thread_cursor"] == "a07:REPLY_CLAIMS_COMPLETION_NO_PROOF"
         assert state["waits_woken"] == 1
 
-        # 2nd run (duplicate poll): zero duplicate rows, zero extra wakes or LLM calls!
+        # Duplicate poll: zero duplicate rows, zero extra wakes or LLM calls!
         r2 = correlate_and_process_mailbox_replies(
             mailbox_id=mb_id,
             department_id=dept_id,

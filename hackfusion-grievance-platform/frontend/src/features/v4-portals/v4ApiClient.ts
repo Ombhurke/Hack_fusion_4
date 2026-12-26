@@ -723,6 +723,17 @@ export interface CoordinationDispatchDto {
   createdAtIso: string
 }
 
+export interface CoordinationAttachmentDetailDto {
+  filename: string
+  mimeType?: string | null
+  sizeBytes: number
+  validationStatus: string
+  evidenceKind: string
+  sha256Prefix?: string | null
+  exifStripped: boolean
+  rejectionReason?: string | null
+}
+
 export interface CoordinationCommunicationDto {
   commId: string
   direction: string
@@ -739,6 +750,11 @@ export interface CoordinationCommunicationDto {
   recommendedNextAction?: string | null
   claimsCompletion?: boolean
   hasCompletionProof?: boolean
+  rubricVersion?: string | null
+  evidenceProfile?: string | null
+  photoRequired?: boolean | null
+  evidenceAdequacy?: string | null
+  attachmentDetails?: CoordinationAttachmentDetailDto[]
   receivedAtIso?: string | null
   quarantineReason?: string | null
   providerThreadId?: string | null

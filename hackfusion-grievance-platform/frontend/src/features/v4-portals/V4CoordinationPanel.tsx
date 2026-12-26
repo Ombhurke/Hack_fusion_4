@@ -635,7 +635,41 @@ export function V4CoordinationPanel({
                     {c.etaHint ? (
                       <p className="font-mono text-[10px] text-slate-700">ETA hint: {c.etaHint}</p>
                     ) : null}
-                    {c.attachments.length > 0 ? (
+                    {c.rubricVersion || c.evidenceAdequacy ? (
+                      <p className="font-mono text-[10px] text-slate-500">
+                        {c.rubricVersion ? `Rubric: ${c.rubricVersion}` : ''}
+                        {c.evidenceProfile ? ` · ${c.evidenceProfile}` : ''}
+                        {c.photoRequired === false ? ' (photo optional)' : ''}
+                        {c.evidenceAdequacy ? ` · evidence: ${c.evidenceAdequacy}` : ''}
+                      </p>
+                    ) : null}
+                    {c.attachmentDetails && c.attachmentDetails.length > 0 ? (
+                      <ul className="space-y-1 pt-0.5">
+                        {c.attachmentDetails.map((ad, idx) => (
+                          <li
+                            key={`${c.commId}-att-${idx}`}
+                            className={`rounded border px-2 py-1 text-[10px] ${
+                              ad.validationStatus === 'VALIDATED'
+                                ? 'border-slate-200 bg-slate-50 text-slate-800'
+                                : 'border-red-200 bg-red-50 text-red-900'
+                            }`}
+                          >
+                            <span className="font-medium">{ad.filename}</span>{' '}
+                            <span className="font-mono">
+                              · {ad.evidenceKind} · {ad.validationStatus}
+                              {ad.sizeBytes ? ` · ${ad.sizeBytes} B` : ''}
+                              {ad.sha256Prefix ? ` · sha256:${ad.sha256Prefix}` : ''}
+                              {ad.exifStripped ? ' · EXIF stripped' : ''}
+                            </span>
+                            {ad.rejectionReason ? (
+                              <span className="block text-[10px] text-red-800">
+                                {ad.rejectionReason}
+                              </span>
+                            ) : null}
+                          </li>
+                        ))}
+                      </ul>
+                    ) : c.attachments.length > 0 ? (
                       <p className="text-[10px] text-slate-500">
                         Validated attachments: {c.attachments.join(', ')}
                       </p>
