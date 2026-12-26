@@ -578,21 +578,26 @@ def create_grievance_record_in_tx(
             type(exc).__name__,
         )
 
+    v4_job_key = f"v4:intake:{grievance_id}:e1"
     try:
-        from app.features.v4_runtime.store import PostgresV4RuntimeStore
-
         conn.execute("SAVEPOINT sp_enqueue_v4_thread")
-        PostgresV4RuntimeStore.enqueue_durable_step_in_tx(
-            conn,
-            case_id=str(grievance_id),
-            grievance_id=grievance_id,
-            pinned_graph_revision="v4-a03-investigation-v1",
-            department_code=str(
-                getattr(category, "source_department_id", None) or category.department_id
-            ),
-            idempotency_key=f"v4:intake:{grievance_id}:e1",
-        )
+        v4_row = conn.execute(
+            """
+            SELECT thread_id, workflow_job_id, workflow_epoch, department_code,
+                   pinned_graph_revision, published_revision_id, was_enqueued
+            FROM app.enqueue_v4_workflow_step(%s::uuid, %s)
+            """,
+            (str(grievance_id), v4_job_key),
+        ).fetchone()
         conn.execute("RELEASE SAVEPOINT sp_enqueue_v4_thread")
+        if v4_row is not None:
+            logging.getLogger("loksuno.intake").info(
+                "v4 durable workflow step ready for grievance %s: thread=%s job=%s enqueued=%s",
+                grievance_id,
+                v4_row[0],
+                v4_row[1],
+                v4_row[6],
+            )
     except (
         psycopg.errors.UndefinedTable,
         psycopg.errors.UndefinedFunction,
@@ -600,10 +605,35 @@ def create_grievance_record_in_tx(
         psycopg.errors.InsufficientPrivilege,
     ) as exc:
         conn.execute("ROLLBACK TO SAVEPOINT sp_enqueue_v4_thread")
-        logging.getLogger("loksuno.intake").warning(
-            "v4 durable thread enqueue skipped for grievance %s: %s",
+        err_code = getattr(exc, "sqlstate", None) or type(exc).__name__
+        logging.getLogger("loksuno.intake").error(
+            "v4 durable workflow enqueue FAILED for grievance %s (key=%s): %s [%s]",
             grievance_id,
+            v4_job_key,
             type(exc).__name__,
+            err_code,
+        )
+        # Keep the valid citizen complaint accepted, but record a visible, recoverable failure
+        # state so reconciliation and monitoring never see silent success.
+        record_audit_event(
+            conn,
+            AuditEventInput(
+                grievance_id=grievance_id,
+                actor_user_id=actor_user_id,
+                actor_kind=actor_kind,
+                action="V4_WORKFLOW_ENQUEUE_PENDING_RECONCILE",
+                target_table="app.v4_workflow_threads",
+                target_id=str(grievance_id),
+                policy_version="V4_DURABLE_ENQUEUE_V1",
+                outcome="FAILED",
+                safe_metadata={
+                    "error_type": type(exc).__name__,
+                    "sqlstate": err_code,
+                    "idempotency_key": v4_job_key,
+                    "reconcilable": True,
+                },
+            ),
+            allow_unprovisioned_fallback=True,
         )
 
     return CreatedGrievanceRecord(

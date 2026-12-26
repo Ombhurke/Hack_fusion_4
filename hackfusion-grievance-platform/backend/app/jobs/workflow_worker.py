@@ -773,6 +773,34 @@ class PostgresWorkflowWorker:
                 retryable=not permanent,
             )
         self._maybe_trigger_supervisor_coordination(actor, job, triage)
+        self._reconcile_v4_workflow_step(job)
+
+    def _reconcile_v4_workflow_step(self, job: ClaimedWorkflowJob) -> None:
+        """Idempotently ensure the classified grievance has its V4 thread & durable job."""
+        if job.grievance_id is None:
+            return
+        try:
+            from app.features.v4_runtime.store import PostgresV4RuntimeStore
+
+            res = PostgresV4RuntimeStore(self._settings).reconcile_missing_v4_workflow_step(
+                grievance_id=job.grievance_id
+            )
+            if res is not None:
+                logger.info(
+                    "V4 workflow step reconciled after classification for grievance %s: "
+                    "thread=%s job=%s enqueued=%s dept=%s",
+                    job.grievance_id,
+                    res["thread_id"],
+                    res["workflow_job_id"],
+                    res["was_enqueued"],
+                    res["department_code"],
+                )
+        except Exception as exc:
+            logger.warning(
+                "V4 workflow reconciliation skipped after classification for grievance %s: %s",
+                job.grievance_id,
+                type(exc).__name__,
+            )
 
     def _maybe_trigger_supervisor_coordination(
         self, actor: AuthenticatedCitizen, job: ClaimedWorkflowJob, triage: Any
@@ -1053,7 +1081,7 @@ class PostgresWorkflowWorker:
                 retryable=retryable,
             )
 
-    def _run_v4_runtime_job(self, job: ClaimedWorkflowJob) -> None:
+    def _run_v4_runtime_job(self, job: ClaimedWorkflowJob) -> str | None:
         """Execute durable v4 continuation or scheduled wake jobs under active lease fencing."""
         if self._v4_job_runner is not None:
             self._v4_job_runner(job)
@@ -1094,6 +1122,43 @@ class PostgresWorkflowWorker:
             )
 
         pinned_revision = dur_job.pinned_graph_revision.strip()
+        if pinned_revision == "v4-a03-investigation-v1" and thread.grievance_id is not None:
+            # Coordinate with classification: wait cleanly without burning retry budget while
+            # `classify_and_route_grievance` for this grievance is still PENDING or LEASED.
+            with open_backend_service_transaction(self._settings) as conn:
+                pending_cls = conn.execute(
+                    """
+                    SELECT 1
+                    FROM app.workflow_jobs
+                    WHERE grievance_id = %s::uuid
+                      AND job_type = 'classify_and_route_grievance'
+                      AND status IN ('PENDING', 'LEASED')
+                    LIMIT 1
+                    """,
+                    (str(thread.grievance_id),),
+                ).fetchone()
+                if pending_cls is not None:
+                    conn.execute(
+                        """
+                        UPDATE app.workflow_jobs
+                        SET status = 'PENDING',
+                            attempt_count = GREATEST(attempt_count - 1, 0),
+                            lease_owner = NULL,
+                            lease_until = NULL,
+                            heartbeat_at = NULL,
+                            next_retry_at = now() + interval '5 seconds',
+                            last_error_code = 'V4_AWAITING_CLASSIFICATION',
+                            updated_at = now()
+                        WHERE id = %s
+                        """,
+                        (str(job.id),),
+                    )
+                    logger.info(
+                        "Deferring v4 job %s for grievance %s until classification completes.",
+                        job.id,
+                        thread.grievance_id,
+                    )
+                    return "deferred"
         if pinned_revision == "v4-a03-investigation-v1":
             from app.features.v4_investigation.service import (
                 register_default_v4_a03_postgres_handler,
@@ -1213,7 +1278,9 @@ class PostgresWorkflowWorker:
             elif job.job_type in WORK_ITEM_JOB_TYPES:
                 self._run_work_item_job(job)
             elif job.job_type in V4_RUNTIME_JOB_TYPES:
-                self._run_v4_runtime_job(job)
+                v4_res = self._run_v4_runtime_job(job)
+                if v4_res == "deferred":
+                    return "deferred"
             elif job.job_type == "department_ai_turn":
                 # Inline conversation-turn lease owned by app.start_department_ai_run /
                 # app.finish_department_ai_run. Never blindly retry in the background worker;

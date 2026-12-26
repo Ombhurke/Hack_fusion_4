@@ -1809,6 +1809,35 @@ class PostgresV4RuntimeStore:
         ).fetchone()
         return thread_id, UUID(str(j_row[0]))
 
+    def reconcile_missing_v4_workflow_step(
+        self,
+        *,
+        grievance_id: UUID,
+        idempotency_key: str | None = None,
+    ) -> dict[str, Any] | None:
+        """Idempotently ensure a canonical grievance has a V4 thread & durable workflow step."""
+        key = idempotency_key or f"v4:intake:{grievance_id}:e1"
+        with open_backend_service_transaction(self._settings) as conn:
+            row = conn.execute(
+                """
+                SELECT thread_id, workflow_job_id, workflow_epoch, department_code,
+                       pinned_graph_revision, published_revision_id, was_enqueued
+                FROM app.enqueue_v4_workflow_step(%s::uuid, %s)
+                """,
+                (str(grievance_id), key),
+            ).fetchone()
+        if row is None:
+            return None
+        return {
+            "thread_id": UUID(str(row[0])),
+            "workflow_job_id": UUID(str(row[1])),
+            "workflow_epoch": int(row[2]),
+            "department_code": str(row[3]),
+            "pinned_graph_revision": str(row[4]),
+            "published_revision_id": str(row[5]) if row[5] is not None else None,
+            "was_enqueued": bool(row[6]),
+        }
+
     def load_thread_and_job(
         self,
         job_id: UUID,

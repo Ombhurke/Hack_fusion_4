@@ -422,6 +422,19 @@ def register_default_v4_a03_postgres_handler(
             lang_raw = str(row[13] or "en")
             lang = lang_raw if lang_raw in {"en", "hi", "mr"} else "en"
             prio = str(row[9] or "MEDIUM").upper()
+            photo_row = conn.execute(
+                """
+                SELECT EXISTS (
+                    SELECT 1
+                    FROM app.grievance_attachments ga
+                    WHERE ga.grievance_id = %s::uuid
+                      AND ga.deleted_at IS NULL
+                      AND COALESCE(ga.verified_mime_type, ga.declared_mime_type, '') LIKE 'image/%%'
+                )
+                """,
+                (str(row[0]),),
+            ).fetchone()
+            has_photo = bool(photo_row[0]) if photo_row else False
             intake = InvestigationIntakeInput(
                 case_id=str(row[0]),
                 tracking_ref=str(row[1]),
@@ -441,7 +454,7 @@ def register_default_v4_a03_postgres_handler(
                 jurisdiction_code=str(row[14]) if row[14] is not None else None,
                 taluka=str(row[15]) if row[15] is not None else None,
                 locality=str(row[16]) if row[16] is not None else None,
-                has_photo=False,
+                has_photo=has_photo,
             )
             out = InvestigationOrchestrator().investigate(intake)
             import json as _json
@@ -449,16 +462,26 @@ def register_default_v4_a03_postgres_handler(
             asset_or_zone = str(
                 out.c2_packet.asset_or_zone or intake.locality or intake.department_code
             )
-            conn.execute(
+            inv_row = conn.execute(
                 """
                 INSERT INTO app.v4_investigation_runs (
                     case_id, grievance_id, epoch, idempotency_key,
                     intake_routing, department_code, jurisdiction_code,
                     asset_or_zone, risk_level, is_urgent, is_sensitive,
-                    identity_hiding, c2_packet
+                    identity_hiding, civic_impact_candidate, geo_resolution,
+                    contradictions, unknowns, delay_risk, c2_packet,
+                    sanitized_external_queries
                 )
-                VALUES (%s, %s::uuid, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s::jsonb)
+                VALUES (
+                    %s, %s::uuid, %s, %s,
+                    %s, %s, %s,
+                    %s, %s, %s, %s,
+                    %s, %s::jsonb, %s::jsonb,
+                    %s::jsonb, %s::jsonb, %s::jsonb, %s::jsonb,
+                    %s::jsonb
+                )
                 ON CONFLICT (idempotency_key) DO NOTHING
+                RETURNING id
                 """,
                 (
                     str(row[0]),
@@ -473,21 +496,92 @@ def register_default_v4_a03_postgres_handler(
                     bool(intake.is_urgent),
                     bool(intake.is_sensitive),
                     bool(intake.identity_hiding),
+                    _json.dumps(out.civic_impact_candidate.model_dump(mode="json")),
+                    _json.dumps(out.geo_resolution.model_dump(mode="json")),
+                    _json.dumps([c.model_dump(mode="json") for c in out.contradictions]),
+                    _json.dumps([u.model_dump(mode="json") for u in out.unknowns]),
+                    _json.dumps(out.delay_risk.model_dump(mode="json")),
                     _json.dumps(out.c2_packet.model_dump(mode="json")),
+                    _json.dumps(list(out.sanitized_external_queries)),
                 ),
+            ).fetchone()
+            if inv_row is None:
+                inv_row = conn.execute(
+                    "SELECT id FROM app.v4_investigation_runs WHERE idempotency_key = %s",
+                    (intake.idempotency_key,),
+                ).fetchone()
+            inv_run_id = str(inv_row[0]) if inv_row is not None else None
+            if inv_run_id is not None:
+                for br in out.fanout_results:
+                    conn.execute(
+                        """
+                        INSERT INTO app.v4_investigation_read_results (
+                            investigation_run_id, branch_name, read_status,
+                            facts, source_references, conflicts, missing_proof,
+                            latency_ms, cost_units
+                        )
+                        VALUES (
+                            %s::uuid, %s, %s,
+                            %s::jsonb, %s::jsonb, %s::jsonb, %s::jsonb,
+                            %s, %s
+                        )
+                        ON CONFLICT (investigation_run_id, branch_name) DO NOTHING
+                        """,
+                        (
+                            inv_run_id,
+                            br.branch,
+                            br.status,
+                            _json.dumps(br.facts),
+                            _json.dumps(list(br.source_references)),
+                            _json.dumps([c.model_dump(mode="json") for c in br.conflicts]),
+                            _json.dumps(list(br.missing_proof)),
+                            float(br.latency_ms),
+                            float(br.cost_units),
+                        ),
+                    )
+            # Keep thread department_code aligned with the authoritative post-classification dept.
+            conn.execute(
+                """
+                UPDATE app.v4_workflow_threads
+                SET department_code = %s,
+                    updated_at = now()
+                WHERE id = %s
+                """,
+                (str(row[6]), str(ctx.thread.thread_id)),
+            )
+        checkpoint_payload = {
+            "investigation_run_id": inv_run_id,
+            "c2_packet_id": out.c2_packet.packet_id,
+            "intake_routing": out.intake_routing,
+            "next_permitted_action": out.next_permitted_action,
+            "missing_context_prompt": out.missing_context_prompt,
+            "branch_count": len(out.fanout_results),
+            "risk_level": out.risk_level,
+            "department_code": str(row[6]),
+            "pinned_revision_id": active_rev_id,
+            "pinned_revision_sha256": str(row[18] or ""),
+            "pinned_revision_number": int(row[19] or 1),
+        }
+        if out.intake_routing == "NEEDS_CLARIFICATION":
+            return StepOutcome(
+                outcome_kind="WAIT",
+                wait_kind="EVENT",
+                resume_event_kind="CITIZEN_CLARIFICATION_SUBMITTED",
+                next_cursor="a03:NEEDS_CLARIFICATION",
+                checkpoint_payload=checkpoint_payload,
+            )
+        if out.intake_routing == "IMMEDIATE_HUMAN_QUEUE":
+            return StepOutcome(
+                outcome_kind="WAIT",
+                wait_kind="EVENT",
+                resume_event_kind="OFFICER_REVIEW_ACTION",
+                next_cursor="a03:IMMEDIATE_HUMAN_QUEUE",
+                checkpoint_payload=checkpoint_payload,
             )
         return StepOutcome(
             outcome_kind="COMPLETED",
             next_cursor=f"a03:{out.intake_routing}",
-            checkpoint_payload={
-                "c2_packet_id": out.c2_packet.packet_id,
-                "intake_routing": out.intake_routing,
-                "risk_level": out.risk_level,
-                "department_code": str(row[6]),
-                "pinned_revision_id": active_rev_id,
-                "pinned_revision_sha256": str(row[18] or ""),
-                "pinned_revision_number": int(row[19] or 1),
-            },
+            checkpoint_payload=checkpoint_payload,
         )
 
     register_v4_worker_handler(graph_revision, _pg_handler)
