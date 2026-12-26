@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
 from collections.abc import Iterator
 from datetime import UTC, datetime
 from typing import Any, Literal, cast
+from uuid import UUID
 
 from fastapi import Depends, FastAPI, HTTPException, status
 
@@ -115,7 +118,7 @@ def _resolve_actor_scope_from_db(
     with open_rls_transaction(citizen.user_id, settings) as conn:
         role_rows = conn.execute(
             """
-            SELECT sa.role, sa.department_id, COALESCE(d.code, '')
+            SELECT sa.role, sa.department_id, COALESCE(d.source_department_id, '')
             FROM app.staff_assignments sa
             LEFT JOIN app.departments d ON d.id = sa.department_id
             WHERE sa.user_id = %s
@@ -142,7 +145,6 @@ def _resolve_actor_scope_from_db(
             """
             SELECT id::text, citizen_user_id::text
             FROM app.grievances
-            LIMIT 500
             """
         ).fetchall()
         authorized_cases = {str(r[0]) for r in g_rows}
@@ -222,7 +224,13 @@ def _resolve_coverage_scope(
     if cases:
         with open_rls_transaction(citizen.user_id, settings) as conn:
             rows = conn.execute(
-                "SELECT cycle_id FROM app.v4_consultation_cycles LIMIT 500"
+                """
+                SELECT c.cycle_id
+                FROM app.v4_consultation_cycles c
+                JOIN app.grievances g ON g.id = c.grievance_id
+                WHERE g.id::text = ANY(%s)
+                """,
+                (sorted(cases),),
             ).fetchall()
             cycle_ids = {str(r[0]) for r in rows}
     return CoverageCallerScope(
@@ -315,7 +323,20 @@ class SupabasePrivateProofStorageAdapter(PrivateProofStoragePort):
         )
 
     def exists(self, key: str) -> bool:
-        return key in self._known_keys
+        if key in self._known_keys:
+            return True
+        try:
+            self._gateway.download_object(
+                bucket=self._bucket,
+                object_key=key,
+                citizen_token=self._token,
+            )
+            self._known_keys.add(key)
+            return True
+        except HTTPException as exc:
+            if exc.status_code == status.HTTP_404_NOT_FOUND:
+                return False
+            raise
 
     def delete_staged(self, key: str) -> bool:
         self._gateway.delete_object(
@@ -372,17 +393,21 @@ class PostgresWorkspaceDataProvider(WorkspaceCaseDataProvider):
 
         d_row = self._conn.execute(
             """
-            SELECT rule_id, blocker_codes
+            SELECT controlling_rule_id, all_blockers
             FROM app.v4_decision_packets
             WHERE case_id = %s
-            ORDER BY packet_version DESC, created_at DESC
+            ORDER BY version DESC, created_at DESC
             LIMIT 1
             """,
             (case_id,),
         ).fetchone()
         blocker_summary = None
         if d_row is not None and d_row[1]:
-            blocker_summary = f"{d_row[0]}: {', '.join(str(b) for b in d_row[1])}"
+            raw_blockers = d_row[1]
+            if isinstance(raw_blockers, str):
+                raw_blockers = json.loads(raw_blockers)
+            if isinstance(raw_blockers, list) and raw_blockers:
+                blocker_summary = f"{d_row[0]}: {', '.join(str(b) for b in raw_blockers)}"
 
         c_row = self._conn.execute(
             """
@@ -448,7 +473,7 @@ class PostgresWorkspaceDataProvider(WorkspaceCaseDataProvider):
             consultation=consultation_view,
             proofPackage=proof_view,
             capabilities=WorkspaceCapabilities(
-                canUploadProof=True,
+                canUploadProof=(role in {"citizen", "officer", "supervisor"}),
                 canSubmitConsultation=(role == "citizen" and consultation_view is not None),
                 canViewNotices=True,
                 canViewCoverage=is_staff and consultation_view is not None,
@@ -459,47 +484,128 @@ class PostgresWorkspaceDataProvider(WorkspaceCaseDataProvider):
 
 
 class DepartmentAiEmployeeRevisionBackend(EmployeeRevisionBackendPort):
-    """Bridges v4_studio onto canonical department_ai revision storage & studio validator."""
+    """Bridges v4_studio directly onto canonical app.department_agents & revisions SQL.
 
-    def __init__(self, conn: Any) -> None:
+    Zero in-memory fallbacks or preset substitutions: reads real `config_snapshot` JSON,
+    writes immutable `app.department_agent_revisions` rows with SHA-256 checksums, and
+    atomically updates `active_published_revision_id` for publish and rollback.
+    """
+
+    def __init__(
+        self,
+        conn: Any,
+        *,
+        actor_user_id: UUID | None = None,
+        actor_email: str | None = None,
+    ) -> None:
         self._conn = conn
+        self._actor_user_id = actor_user_id
+        self._actor_email = actor_email
         self._policy = EmployeePolicyStudioService()
+
+    @staticmethod
+    def _snapshot_to_policy(
+        department_code: DeptCode,
+        snapshot_raw: Any,
+    ) -> EmployeePolicyDraft:
+        snap = json.loads(snapshot_raw) if isinstance(snapshot_raw, str) else snapshot_raw
+        if not isinstance(snap, dict):
+            raise ContractRejectionError(
+                "SCOPE_MISMATCH",
+                f"Persisted revision snapshot for {department_code} is missing or malformed.",
+            )
+        limits = snap.get("operational_limits")
+        limits_dict = limits if isinstance(limits, dict) else {}
+        v4_policy = snap.get("v4_policy")
+        v4_dict = v4_policy if isinstance(v4_policy, dict) else {}
+        raw_tools = snap.get("allowed_tools") or v4_dict.get("allowed_tools") or []
+        if not raw_tools and isinstance(snap.get("tool_grants"), list):
+            raw_tools = [
+                str(g.get("tool_name"))
+                for g in snap["tool_grants"]
+                if isinstance(g, dict)
+                and g.get("permission_mode") != "deny"
+                and g.get("tool_name")
+            ]
+        raw_sources = snap.get("allowed_sources") or v4_dict.get("allowed_sources") or []
+        emp_name = str(snap.get("employee_name") or "").strip()
+        model_name = str(snap.get("model_name") or "").strip()
+        rubric_ver = str(
+            v4_dict.get("rubric_version") or snap.get("rubric_version") or "legacy-unversioned"
+        ).strip()
+        if len(emp_name) < 3 or len(model_name) < 3:
+            raise ContractRejectionError(
+                "SCOPE_MISMATCH",
+                (
+                    f"Persisted snapshot for {department_code} lacks required "
+                    "employee_name/model_name."
+                ),
+            )
+        return EmployeePolicyDraft(
+            department_code=department_code,
+            employee_name=emp_name[:120],
+            model_name=model_name[:80],
+            rubric_version=rubric_ver[:64],
+            photo_required=bool(v4_dict.get("photo_required", department_code != "D002")),
+            consultation_days=max(1, min(30, int(v4_dict.get("consultation_days", 7)))),
+            max_tool_calls=max(
+                1,
+                min(12, int(v4_dict.get("max_tool_calls", limits_dict.get("max_tool_calls", 6)))),
+            ),
+            allowed_sources=[str(s) for s in raw_sources if s],
+            allowed_tools=[str(t) for t in raw_tools if t],
+            sensitive_auto_close=False,
+        )
+
+    def _row_to_published(
+        self,
+        department_code: DeptCode,
+        row: tuple[Any, ...],
+        *,
+        active_revision_id: str | None,
+    ) -> PublishedPolicyRevision:
+        rev_id = str(row[0])
+        policy = self._snapshot_to_policy(department_code, row[2])
+        mapped_status: Literal["ACTIVE", "SUPERSEDED", "ROLLED_BACK"] = (
+            "ACTIVE" if active_revision_id and rev_id == active_revision_id else "SUPERSEDED"
+        )
+        return PublishedPolicyRevision(
+            revision_id=rev_id,
+            version=max(1, int(row[1] or 1)),
+            department_code=department_code,
+            policy=policy,
+            published_by=str(row[3] or row[4] or "unknown"),
+            published_at=row[5] or datetime.now(UTC),
+            status=mapped_status,
+        )
 
     def list_revisions(self, department_code: DeptCode) -> list[PublishedPolicyRevision]:
         rows = self._conn.execute(
             """
-            SELECT dar.id::text, dar.revision_number, da.prompt_template_version,
-                   dar.status, dar.created_at
+            SELECT dar.id::text,
+                   dar.revision_number,
+                   dar.config_snapshot,
+                   dar.published_by_email,
+                   dar.published_by::text,
+                   dar.published_at,
+                   da.active_published_revision_id::text
             FROM app.department_agent_revisions dar
             JOIN app.department_agents da ON da.id = dar.department_agent_id
             JOIN app.departments d ON d.id = da.department_id
-            WHERE d.code = %s
+            WHERE d.source_department_id = %s
             ORDER BY dar.revision_number DESC
             LIMIT 25
             """,
             (department_code,),
         ).fetchall()
-        preset_draft = self._policy.get_preset(department_code)
-        out: list[PublishedPolicyRevision] = []
-        for row in rows:
-            raw_status = str(row[3] or "PUBLISHED").upper()
-            mapped_status: Literal["ACTIVE", "SUPERSEDED", "ROLLED_BACK"] = (
-                "ACTIVE"
-                if raw_status in {"ACTIVE", "PUBLISHED"}
-                else ("ROLLED_BACK" if raw_status == "ROLLED_BACK" else "SUPERSEDED")
+        return [
+            self._row_to_published(
+                department_code,
+                r,
+                active_revision_id=str(r[6]) if r[6] is not None else None,
             )
-            out.append(
-                PublishedPolicyRevision(
-                    revision_id=str(row[0]),
-                    version=max(1, int(row[1] or 1)),
-                    department_code=department_code,
-                    policy=preset_draft,
-                    published_by="department_ai_store",
-                    published_at=row[4] or datetime.now(UTC),
-                    status=mapped_status,
-                )
-            )
-        return out
+            for r in rows
+        ]
 
     def validate_draft(self, draft: EmployeePolicyDraft) -> PolicyValidationReport:
         return self._policy.validate(draft)
@@ -514,10 +620,142 @@ class DepartmentAiEmployeeRevisionBackend(EmployeeRevisionBackendPort):
         actor_id: str,
         actor_role: str,
     ) -> PublishedPolicyRevision:
+        if actor_role not in {"platform_admin", "department_admin", "admin"}:
+            raise ContractRejectionError(
+                "POLICY_RESTRICTED",
+                "Only platform or department administrators may publish policy revisions.",
+            )
         report = self._policy.validate(draft)
         if not report.valid:
             raise ContractRejectionError("POLICY_RESTRICTED", "; ".join(report.errors))
-        return self._policy.publish(draft, actor_id=actor_id, actor_role=actor_role)
+
+        ag_row = self._conn.execute(
+            """
+            SELECT da.id, da.department_id, da.draft_version, da.employee_name,
+                   da.purpose, da.instructions, da.model_provider, da.model_name,
+                   da.scope_mode, da.jurisdiction_ids, da.temperature,
+                   da.enabled_capabilities, da.operational_limits, da.escalation_policy
+            FROM app.department_agents da
+            JOIN app.departments d ON d.id = da.department_id
+            WHERE d.source_department_id = %s
+            FOR UPDATE OF da
+            """,
+            (draft.department_code,),
+        ).fetchone()
+        if ag_row is None:
+            raise ContractRejectionError(
+                "PREREQUISITE_NOT_MET",
+                (
+                    f"No canonical department_agents record exists for {draft.department_code}. "
+                    "Create and save the employee draft in AI Studio first."
+                ),
+            )
+
+        agent_id = ag_row[0]
+        dept_id = ag_row[1]
+        draft_version = int(ag_row[2] or 1)
+        next_rev = int(
+            self._conn.execute(
+                """
+                SELECT COALESCE(MAX(revision_number), 0) + 1
+                FROM app.department_agent_revisions
+                WHERE department_agent_id = %s
+                """,
+                (str(agent_id),),
+            ).fetchone()[0]
+        )
+
+        base_limits = ag_row[12] if isinstance(ag_row[12], dict) else {}
+        base_esc = ag_row[13] if isinstance(ag_row[13], dict) else {}
+        safe_limits = {**base_limits, "max_tool_calls": draft.max_tool_calls}
+        safe_esc = {
+            **base_esc,
+            "allow_auto_close_sensitive": False,
+            "allow_auto_reject": False,
+            "bypass_human_review_on_sensitive": False,
+        }
+        snapshot: dict[str, Any] = {
+            "department_code": draft.department_code,
+            "employee_name": draft.employee_name,
+            "purpose": str(ag_row[4] or ""),
+            "instructions": str(ag_row[5] or ""),
+            "model_provider": str(ag_row[6] or "google_gemini"),
+            "model_name": draft.model_name,
+            "scope_mode": str(ag_row[8] or "department_all"),
+            "jurisdiction_ids": [str(j) for j in (ag_row[9] or [])],
+            "temperature": float(ag_row[10] if ag_row[10] is not None else 0.2),
+            "enabled_capabilities": list(ag_row[11] or []),
+            "operational_limits": safe_limits,
+            "escalation_policy": safe_esc,
+            "allowed_tools": list(draft.allowed_tools),
+            "allowed_sources": list(draft.allowed_sources),
+            "v4_policy": {
+                "rubric_version": draft.rubric_version,
+                "photo_required": draft.photo_required,
+                "consultation_days": draft.consultation_days,
+                "max_tool_calls": draft.max_tool_calls,
+                "allowed_tools": list(draft.allowed_tools),
+                "allowed_sources": list(draft.allowed_sources),
+                "sensitive_auto_close": False,
+            },
+        }
+        snap_json = json.dumps(snapshot, sort_keys=True, default=str)
+        content_sha = hashlib.sha256(snap_json.encode("utf-8")).hexdigest()
+        publisher_uid = str(self._actor_user_id) if self._actor_user_id else actor_id
+
+        rev_row = self._conn.execute(
+            """
+            INSERT INTO app.department_agent_revisions (
+                department_agent_id, department_id, revision_number,
+                source_draft_version, config_snapshot, content_sha256,
+                publish_note, published_by, published_by_email
+            )
+            VALUES (%s, %s, %s, %s, %s::jsonb, %s, %s, %s, %s)
+            RETURNING id::text, revision_number, config_snapshot,
+                      published_by_email, published_by::text, published_at
+            """,
+            (
+                str(agent_id),
+                str(dept_id),
+                next_rev,
+                draft_version,
+                snap_json,
+                content_sha,
+                f"v4 studio publish ({draft.rubric_version})",
+                publisher_uid,
+                self._actor_email,
+            ),
+        ).fetchone()
+
+        self._conn.execute(
+            """
+            UPDATE app.department_agents
+            SET active_published_revision_id = %s,
+                employee_name = %s,
+                model_name = %s,
+                operational_limits = %s::jsonb,
+                escalation_policy = %s::jsonb,
+                status = CASE WHEN status = 'draft' THEN 'active' ELSE status END,
+                draft_version = draft_version + 1,
+                updated_by = %s,
+                updated_at = now()
+            WHERE id = %s
+            """,
+            (
+                str(rev_row[0]),
+                draft.employee_name,
+                draft.model_name,
+                json.dumps(safe_limits),
+                json.dumps(safe_esc),
+                publisher_uid,
+                str(agent_id),
+            ),
+        )
+        return self._row_to_published(
+            draft.department_code,
+            rev_row,
+            active_revision_id=str(rev_row[0]),
+        )
 
     def rollback_revision(
         self,
@@ -526,10 +764,59 @@ class DepartmentAiEmployeeRevisionBackend(EmployeeRevisionBackendPort):
         target_revision_id: str,
         actor_role: str,
     ) -> PublishedPolicyRevision:
-        return self._policy.rollback(
-            department_code=department_code,
-            target_revision_id=target_revision_id,
-            actor_role=actor_role,
+        if actor_role not in {"platform_admin", "department_admin", "admin"}:
+            raise ContractRejectionError(
+                "POLICY_RESTRICTED",
+                "Only administrators may roll back a published policy revision.",
+            )
+        ag_row = self._conn.execute(
+            """
+            SELECT da.id, da.department_id
+            FROM app.department_agents da
+            JOIN app.departments d ON d.id = da.department_id
+            WHERE d.source_department_id = %s
+            FOR UPDATE OF da
+            """,
+            (department_code,),
+        ).fetchone()
+        if ag_row is None:
+            raise ContractRejectionError(
+                "SCOPE_MISMATCH",
+                f"Department AI employee not found for {department_code}.",
+            )
+        rev_row = self._conn.execute(
+            """
+            SELECT id::text, revision_number, config_snapshot,
+                   published_by_email, published_by::text, published_at
+            FROM app.department_agent_revisions
+            WHERE id = %s AND department_id = %s
+            """,
+            (target_revision_id, str(ag_row[1])),
+        ).fetchone()
+        if rev_row is None:
+            raise ContractRejectionError(
+                "SCOPE_MISMATCH",
+                f"Revision {target_revision_id} not found for {department_code}.",
+            )
+        self._conn.execute(
+            """
+            UPDATE app.department_agents
+            SET active_published_revision_id = %s,
+                draft_version = draft_version + 1,
+                updated_by = %s,
+                updated_at = now()
+            WHERE id = %s
+            """,
+            (
+                target_revision_id,
+                str(self._actor_user_id) if self._actor_user_id else None,
+                str(ag_row[0]),
+            ),
+        )
+        return self._row_to_published(
+            department_code,
+            rev_row,
+            active_revision_id=str(rev_row[0]),
         )
 
 
@@ -606,8 +893,12 @@ def _live_studio_backend(
     settings: Settings = Depends(get_settings),
 ) -> Iterator[EmployeeRevisionBackendPort]:
     _require_database_url(settings)
-    with open_backend_service_transaction(settings, actor_user_id=citizen.user_id) as conn:
-        yield DepartmentAiEmployeeRevisionBackend(conn)
+    with open_rls_transaction(citizen.user_id, settings) as conn:
+        yield DepartmentAiEmployeeRevisionBackend(
+            conn,
+            actor_user_id=citizen.user_id,
+            actor_email=getattr(citizen, "email", None),
+        )
 
 
 V4_B_ROUTERS = (

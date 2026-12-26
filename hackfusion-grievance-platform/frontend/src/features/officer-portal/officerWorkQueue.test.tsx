@@ -310,4 +310,51 @@ describe('LokSuno O7 Department Work Queue UI', () => {
     })
     expect(screen.queryByText('Loading requested grievance case')).not.toBeInTheDocument()
   })
+
+  it('distinguishes HTTP 500 from unreachable server and clears stale search rows', async () => {
+    window.history.replaceState({}, '', '/officer/grievances')
+    mockSignedInOfficer()
+    let mode: 'ok' | 'http500' | 'offline' = 'ok'
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = typeof input === 'string' ? input : input.toString()
+      if (url.includes('/staff')) {
+        return new Response(JSON.stringify({ staff: [] }), { status: 200 })
+      }
+      if (mode === 'http500') {
+        return new Response('Internal Server Error', { status: 500 })
+      }
+      if (mode === 'offline') {
+        throw new TypeError('Failed to fetch')
+      }
+      return new Response(JSON.stringify(sampleQueueResponse()), { status: 200 })
+    })
+
+    render(<OfficerWorkQueuePage />)
+
+    await waitFor(() => {
+      expect(screen.getByText('LS-2026-W001')).toBeInTheDocument()
+    })
+
+    // Search triggers HTTP 500 -> stale row MUST disappear and title shows Server error (HTTP 500)
+    mode = 'http500'
+    fireEvent.change(screen.getByLabelText('Search cases'), { target: { value: 'LS-2026-248C9703' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Search' }))
+
+    await waitFor(() => {
+      expect(screen.getByText('Server error (HTTP 500)')).toBeInTheDocument()
+    })
+    expect(screen.getByText(/internal error \(HTTP 500\)/i)).toBeInTheDocument()
+    expect(screen.queryByText('LS-2026-W001')).not.toBeInTheDocument()
+    expect(screen.queryByText('No matching cases in your department queue')).not.toBeInTheDocument()
+
+    // Retry while API unreachable -> distinct "Server unreachable" error, zero stale rows
+    mode = 'offline'
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
+
+    await waitFor(() => {
+      expect(screen.getByText('Server unreachable')).toBeInTheDocument()
+    })
+    expect(screen.queryByText('LS-2026-W001')).not.toBeInTheDocument()
+  })
 })

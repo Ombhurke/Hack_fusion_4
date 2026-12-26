@@ -49,7 +49,7 @@ CREATE INDEX IF NOT EXISTS idx_v4_incidents_scope
 
 ALTER TABLE app.v4_incidents ENABLE ROW LEVEL SECURITY;
 ALTER TABLE app.v4_incidents FORCE ROW LEVEL SECURITY;
-REVOKE ALL ON TABLE app.v4_incidents FROM PUBLIC;
+REVOKE ALL ON TABLE app.v4_incidents FROM PUBLIC, anon;
 GRANT SELECT ON TABLE app.v4_incidents TO authenticated;
 
 DO $$
@@ -122,7 +122,7 @@ CREATE INDEX IF NOT EXISTS idx_v4_incident_case_links_case
 
 ALTER TABLE app.v4_incident_case_links ENABLE ROW LEVEL SECURITY;
 ALTER TABLE app.v4_incident_case_links FORCE ROW LEVEL SECURITY;
-REVOKE ALL ON TABLE app.v4_incident_case_links FROM PUBLIC;
+REVOKE ALL ON TABLE app.v4_incident_case_links FROM PUBLIC, anon;
 GRANT SELECT ON TABLE app.v4_incident_case_links TO authenticated;
 
 DO $$
@@ -196,7 +196,7 @@ CREATE INDEX IF NOT EXISTS idx_v4_incident_tasks_incident_dept
 
 ALTER TABLE app.v4_incident_tasks ENABLE ROW LEVEL SECURITY;
 ALTER TABLE app.v4_incident_tasks FORCE ROW LEVEL SECURITY;
-REVOKE ALL ON TABLE app.v4_incident_tasks FROM PUBLIC;
+REVOKE ALL ON TABLE app.v4_incident_tasks FROM PUBLIC, anon;
 GRANT SELECT ON TABLE app.v4_incident_tasks TO authenticated;
 
 DO $$

@@ -123,7 +123,7 @@ CREATE INDEX IF NOT EXISTS idx_v4_threads_status_updated
 
 ALTER TABLE app.v4_workflow_threads ENABLE ROW LEVEL SECURITY;
 ALTER TABLE app.v4_workflow_threads FORCE ROW LEVEL SECURITY;
-REVOKE ALL ON TABLE app.v4_workflow_threads FROM PUBLIC;
+REVOKE ALL ON TABLE app.v4_workflow_threads FROM PUBLIC, anon;
 GRANT SELECT ON TABLE app.v4_workflow_threads TO authenticated;
 
 DO $$
@@ -147,18 +147,33 @@ DROP POLICY IF EXISTS v4_threads_staff_select ON app.v4_workflow_threads;
 CREATE POLICY v4_threads_staff_select ON app.v4_workflow_threads
     FOR SELECT TO authenticated
     USING (
-        EXISTS (
-            SELECT 1 FROM app.staff_assignments sa
-            WHERE sa.user_id = app.current_actor_id()
-              AND sa.is_active = true
-              AND (sa.expires_at IS NULL OR sa.expires_at > now())
-        )
-        OR (
+        (
             grievance_id IS NOT NULL
             AND EXISTS (
                 SELECT 1 FROM app.grievances g
                 WHERE g.id = app.v4_workflow_threads.grievance_id
+                  AND (
+                      g.citizen_user_id = app.current_actor_id()
+                      OR EXISTS (
+                          SELECT 1 FROM app.staff_assignments sa
+                          WHERE sa.user_id = app.current_actor_id()
+                            AND sa.is_active = true
+                            AND (sa.expires_at IS NULL OR sa.expires_at > now())
+                            AND (
+                                sa.role = 'admin'
+                                OR (sa.role = 'supervisor' AND sa.department_id = g.department_id)
+                                OR (sa.role = 'officer' AND sa.department_id = g.department_id AND (sa.jurisdiction_id IS NULL OR sa.jurisdiction_id = g.jurisdiction_id))
+                            )
+                      )
+                  )
             )
+        )
+        OR EXISTS (
+            SELECT 1 FROM app.staff_assignments sa
+            WHERE sa.user_id = app.current_actor_id()
+              AND sa.is_active = true
+              AND (sa.expires_at IS NULL OR sa.expires_at > now())
+              AND sa.role = 'admin'
         )
     );
 
@@ -193,7 +208,7 @@ CREATE INDEX IF NOT EXISTS idx_v4_event_inbox_case_status
 
 ALTER TABLE app.v4_event_inbox ENABLE ROW LEVEL SECURITY;
 ALTER TABLE app.v4_event_inbox FORCE ROW LEVEL SECURITY;
-REVOKE ALL ON TABLE app.v4_event_inbox FROM PUBLIC;
+REVOKE ALL ON TABLE app.v4_event_inbox FROM PUBLIC, anon;
 GRANT SELECT ON TABLE app.v4_event_inbox TO authenticated;
 
 DO $$
@@ -257,7 +272,7 @@ CREATE INDEX IF NOT EXISTS idx_v4_waits_due_timers
 
 ALTER TABLE app.v4_workflow_waits ENABLE ROW LEVEL SECURITY;
 ALTER TABLE app.v4_workflow_waits FORCE ROW LEVEL SECURITY;
-REVOKE ALL ON TABLE app.v4_workflow_waits FROM PUBLIC;
+REVOKE ALL ON TABLE app.v4_workflow_waits FROM PUBLIC, anon;
 GRANT SELECT ON TABLE app.v4_workflow_waits TO authenticated;
 
 DO $$
@@ -328,7 +343,7 @@ CREATE INDEX IF NOT EXISTS idx_v4_action_intents_case_status
 
 ALTER TABLE app.v4_action_intents ENABLE ROW LEVEL SECURITY;
 ALTER TABLE app.v4_action_intents FORCE ROW LEVEL SECURITY;
-REVOKE ALL ON TABLE app.v4_action_intents FROM PUBLIC;
+REVOKE ALL ON TABLE app.v4_action_intents FROM PUBLIC, anon;
 GRANT SELECT ON TABLE app.v4_action_intents TO authenticated;
 
 DO $$

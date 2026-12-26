@@ -77,17 +77,17 @@ CREATE TABLE IF NOT EXISTS app.v4_digital_corrections (
 
 ALTER TABLE app.v4_decision_packets ENABLE ROW LEVEL SECURITY;
 ALTER TABLE app.v4_decision_packets FORCE ROW LEVEL SECURITY;
-REVOKE ALL ON TABLE app.v4_decision_packets FROM PUBLIC;
+REVOKE ALL ON TABLE app.v4_decision_packets FROM PUBLIC, anon;
 GRANT SELECT ON TABLE app.v4_decision_packets TO authenticated;
 
 ALTER TABLE app.v4_decision_commits ENABLE ROW LEVEL SECURITY;
 ALTER TABLE app.v4_decision_commits FORCE ROW LEVEL SECURITY;
-REVOKE ALL ON TABLE app.v4_decision_commits FROM PUBLIC;
+REVOKE ALL ON TABLE app.v4_decision_commits FROM PUBLIC, anon;
 GRANT SELECT ON TABLE app.v4_decision_commits TO authenticated;
 
 ALTER TABLE app.v4_digital_corrections ENABLE ROW LEVEL SECURITY;
 ALTER TABLE app.v4_digital_corrections FORCE ROW LEVEL SECURITY;
-REVOKE ALL ON TABLE app.v4_digital_corrections FROM PUBLIC;
+REVOKE ALL ON TABLE app.v4_digital_corrections FROM PUBLIC, anon;
 GRANT SELECT ON TABLE app.v4_digital_corrections TO authenticated;
 
 DO $$
@@ -118,8 +118,13 @@ CREATE POLICY v4_decision_packets_staff_select ON app.v4_decision_packets
     FOR SELECT TO authenticated
     USING (
         EXISTS (
-            SELECT 1 FROM app.staff_assignments sa
-            WHERE sa.user_id = app.current_actor_id()
+            SELECT 1 FROM app.grievances g
+            JOIN app.staff_assignments sa
+              ON sa.role = 'admin'
+              OR (sa.role = 'supervisor' AND sa.department_id = g.department_id)
+              OR (sa.role = 'officer' AND sa.department_id = g.department_id AND (sa.jurisdiction_id IS NULL OR sa.jurisdiction_id = g.jurisdiction_id))
+            WHERE g.id::text = app.v4_decision_packets.case_id
+              AND sa.user_id = app.current_actor_id()
               AND sa.is_active = true
               AND (sa.expires_at IS NULL OR sa.expires_at > now())
         )
@@ -130,8 +135,13 @@ CREATE POLICY v4_decision_commits_staff_select ON app.v4_decision_commits
     FOR SELECT TO authenticated
     USING (
         EXISTS (
-            SELECT 1 FROM app.staff_assignments sa
-            WHERE sa.user_id = app.current_actor_id()
+            SELECT 1 FROM app.grievances g
+            JOIN app.staff_assignments sa
+              ON sa.role = 'admin'
+              OR (sa.role = 'supervisor' AND sa.department_id = g.department_id)
+              OR (sa.role = 'officer' AND sa.department_id = g.department_id AND (sa.jurisdiction_id IS NULL OR sa.jurisdiction_id = g.jurisdiction_id))
+            WHERE g.id::text = app.v4_decision_commits.case_id
+              AND sa.user_id = app.current_actor_id()
               AND sa.is_active = true
               AND (sa.expires_at IS NULL OR sa.expires_at > now())
         )
@@ -142,8 +152,13 @@ CREATE POLICY v4_digital_corrections_staff_select ON app.v4_digital_corrections
     FOR SELECT TO authenticated
     USING (
         EXISTS (
-            SELECT 1 FROM app.staff_assignments sa
-            WHERE sa.user_id = app.current_actor_id()
+            SELECT 1 FROM app.grievances g
+            JOIN app.staff_assignments sa
+              ON sa.role = 'admin'
+              OR (sa.role = 'supervisor' AND sa.department_id = g.department_id)
+              OR (sa.role = 'officer' AND sa.department_id = g.department_id AND (sa.jurisdiction_id IS NULL OR sa.jurisdiction_id = g.jurisdiction_id))
+            WHERE g.id::text = app.v4_digital_corrections.case_id
+              AND sa.user_id = app.current_actor_id()
               AND sa.is_active = true
               AND (sa.expires_at IS NULL OR sa.expires_at > now())
         )

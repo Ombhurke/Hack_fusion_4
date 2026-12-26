@@ -65,6 +65,11 @@ export interface V4CaseWorkspaceState {
   reload: () => void
 }
 
+const _DEFAULT_ORIGIN = (
+  (import.meta.env.VITE_API_BASE_URL as string | undefined)?.trim() || 'http://127.0.0.1:8000'
+).replace(/\/+$/, '')
+const DEFAULT_V4_API_BASE_URL = `${_DEFAULT_ORIGIN}/api/v1`
+
 export function useV4CaseWorkspace(params: {
   caseId: string | null
   accountId: string | null
@@ -72,7 +77,7 @@ export function useV4CaseWorkspace(params: {
   authToken: string | null
   apiBaseUrl?: string
 }): V4CaseWorkspaceState {
-  const { caseId, accountId, serverRole, authToken, apiBaseUrl = '/api/v1' } = params
+  const { caseId, accountId, serverRole, authToken, apiBaseUrl = DEFAULT_V4_API_BASE_URL } = params
   const [refreshTick, setRefreshTick] = useState(0)
   const scopeKey = `${accountId ?? ''}|${serverRole ?? ''}|${caseId ?? ''}`
   const epochRef = useRef(0)
@@ -133,32 +138,82 @@ export function useV4CaseWorkspace(params: {
           })
           return
         }
-        if (res.status === 404 || res.status === 501 || res.status === 503) {
+        if (res.status === 404) {
+          let detail = ''
+          try {
+            const errJson = (await res.json()) as { detail?: unknown }
+            if (typeof errJson?.detail === 'string') detail = errJson.detail.trim()
+          } catch {
+            // Non-JSON 404 (e.g., proxy miss or unregistered route)
+          }
+          const isCaseMissing = detail.toLowerCase().includes('case')
+          setEntry({
+            scopeKey,
+            state: {
+              status: isCaseMissing ? 'empty' : 'unavailable',
+              data: null,
+              errorMessage: detail || 'Requested v4 workspace route was not found on the API server.',
+              httpStatus: res.status,
+            },
+          })
+          return
+        }
+        if (res.status === 501 || res.status === 503) {
+          let detail = ''
+          try {
+            const errJson = (await res.json()) as { detail?: unknown }
+            if (typeof errJson?.detail === 'string') detail = errJson.detail.trim()
+          } catch {
+            // Empty or non-JSON body
+          }
           setEntry({
             scopeKey,
             state: {
               status: 'unavailable',
               data: null,
-              errorMessage: 'This v4 workspace API is not yet registered on the backend.',
+              errorMessage:
+                detail || `v4 workspace backend is temporarily unavailable (HTTP ${res.status}).`,
               httpStatus: res.status,
             },
           })
           return
         }
         if (!res.ok) {
+          let detail = ''
+          try {
+            const errJson = (await res.json()) as { detail?: unknown }
+            if (typeof errJson?.detail === 'string') detail = errJson.detail.trim()
+          } catch {
+            // Empty or non-JSON body
+          }
           setEntry({
             scopeKey,
             state: {
               status: 'failed',
               data: null,
-              errorMessage: `Backend request failed (HTTP ${res.status}).`,
+              errorMessage: detail || `Backend request failed (HTTP ${res.status}).`,
               httpStatus: res.status,
             },
           })
           return
         }
 
-        const body = (await res.json()) as V4WorkspaceCasePayload | null
+        let body: V4WorkspaceCasePayload | null = null
+        try {
+          body = (await res.json()) as V4WorkspaceCasePayload | null
+        } catch {
+          if (controller.signal.aborted || epochRef.current !== requestEpoch) return
+          setEntry({
+            scopeKey,
+            state: {
+              status: 'failed',
+              data: null,
+              errorMessage: 'Malformed JSON response received from v4 workspace API.',
+              httpStatus: res.status,
+            },
+          })
+          return
+        }
         if (controller.signal.aborted || epochRef.current !== requestEpoch) return
 
         if (!body || body.caseId !== caseId || body.role !== serverRole) {

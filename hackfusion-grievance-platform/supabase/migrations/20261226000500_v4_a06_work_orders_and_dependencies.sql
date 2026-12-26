@@ -44,7 +44,7 @@ CREATE INDEX IF NOT EXISTS idx_v4_task_plans_case_incident
 
 ALTER TABLE app.v4_task_plans ENABLE ROW LEVEL SECURITY;
 ALTER TABLE app.v4_task_plans FORCE ROW LEVEL SECURITY;
-REVOKE ALL ON TABLE app.v4_task_plans FROM PUBLIC;
+REVOKE ALL ON TABLE app.v4_task_plans FROM PUBLIC, anon;
 GRANT SELECT ON TABLE app.v4_task_plans TO authenticated;
 
 DO $$
@@ -130,7 +130,7 @@ CREATE INDEX IF NOT EXISTS idx_v4_work_order_tasks_incident
 
 ALTER TABLE app.v4_work_order_tasks ENABLE ROW LEVEL SECURITY;
 ALTER TABLE app.v4_work_order_tasks FORCE ROW LEVEL SECURITY;
-REVOKE ALL ON TABLE app.v4_work_order_tasks FROM PUBLIC;
+REVOKE ALL ON TABLE app.v4_work_order_tasks FROM PUBLIC, anon;
 GRANT SELECT ON TABLE app.v4_work_order_tasks TO authenticated;
 
 DO $$
@@ -190,12 +190,12 @@ CREATE TABLE IF NOT EXISTS app.v4_work_order_exceptions (
 
 ALTER TABLE app.v4_work_order_events ENABLE ROW LEVEL SECURITY;
 ALTER TABLE app.v4_work_order_events FORCE ROW LEVEL SECURITY;
-REVOKE ALL ON TABLE app.v4_work_order_events FROM PUBLIC;
+REVOKE ALL ON TABLE app.v4_work_order_events FROM PUBLIC, anon;
 GRANT SELECT ON TABLE app.v4_work_order_events TO authenticated;
 
 ALTER TABLE app.v4_work_order_exceptions ENABLE ROW LEVEL SECURITY;
 ALTER TABLE app.v4_work_order_exceptions FORCE ROW LEVEL SECURITY;
-REVOKE ALL ON TABLE app.v4_work_order_exceptions FROM PUBLIC;
+REVOKE ALL ON TABLE app.v4_work_order_exceptions FROM PUBLIC, anon;
 GRANT SELECT ON TABLE app.v4_work_order_exceptions TO authenticated;
 
 DO $$

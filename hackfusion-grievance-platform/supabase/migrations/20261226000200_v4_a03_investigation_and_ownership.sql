@@ -45,7 +45,7 @@ CREATE INDEX IF NOT EXISTS idx_v4_investigation_runs_case_epoch
 
 ALTER TABLE app.v4_investigation_runs ENABLE ROW LEVEL SECURITY;
 ALTER TABLE app.v4_investigation_runs FORCE ROW LEVEL SECURITY;
-REVOKE ALL ON TABLE app.v4_investigation_runs FROM PUBLIC;
+REVOKE ALL ON TABLE app.v4_investigation_runs FROM PUBLIC, anon;
 GRANT SELECT ON TABLE app.v4_investigation_runs TO authenticated;
 
 DO $$
@@ -125,7 +125,7 @@ CREATE UNIQUE INDEX IF NOT EXISTS uq_v4_investigation_branch_per_run
 
 ALTER TABLE app.v4_investigation_read_results ENABLE ROW LEVEL SECURITY;
 ALTER TABLE app.v4_investigation_read_results FORCE ROW LEVEL SECURITY;
-REVOKE ALL ON TABLE app.v4_investigation_read_results FROM PUBLIC;
+REVOKE ALL ON TABLE app.v4_investigation_read_results FROM PUBLIC, anon;
 GRANT SELECT ON TABLE app.v4_investigation_read_results TO authenticated;
 
 DO $$

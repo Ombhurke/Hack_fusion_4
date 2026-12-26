@@ -68,18 +68,33 @@ DROP POLICY IF EXISTS v4_review_receipts_service_all ON app.v4_independent_revie
 CREATE POLICY v4_review_receipts_service_all ON app.v4_independent_review_receipts
     FOR ALL TO service_role USING (true) WITH CHECK (true);
 
+DO $$
+BEGIN
+    IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'loksuno_service_worker') THEN
+        EXECUTE 'GRANT SELECT, INSERT, UPDATE ON TABLE app.v4_independent_review_entries TO loksuno_service_worker';
+        EXECUTE 'GRANT SELECT, INSERT ON TABLE app.v4_independent_review_receipts TO loksuno_service_worker';
+        EXECUTE 'DROP POLICY IF EXISTS v4_review_entries_worker_all ON app.v4_independent_review_entries';
+        EXECUTE 'CREATE POLICY v4_review_entries_worker_all ON app.v4_independent_review_entries FOR ALL TO loksuno_service_worker USING (true) WITH CHECK (true)';
+        EXECUTE 'DROP POLICY IF EXISTS v4_review_receipts_worker_all ON app.v4_independent_review_receipts';
+        EXECUTE 'CREATE POLICY v4_review_receipts_worker_all ON app.v4_independent_review_receipts FOR ALL TO loksuno_service_worker USING (true) WITH CHECK (true)';
+    END IF;
+END
+$$;
+
 DROP POLICY IF EXISTS v4_review_entries_staff_select ON app.v4_independent_review_entries;
 CREATE POLICY v4_review_entries_staff_select ON app.v4_independent_review_entries
     FOR SELECT TO authenticated
     USING (
         EXISTS (
             SELECT 1 FROM app.grievances g
-            JOIN app.staff_assignments sa ON sa.department_id = g.department_id OR sa.role = 'admin'
+            JOIN app.staff_assignments sa
+              ON sa.role = 'admin'
+              OR (sa.role = 'supervisor' AND sa.department_id = g.department_id)
+              OR (sa.role = 'officer' AND sa.department_id = g.department_id AND (sa.jurisdiction_id IS NULL OR sa.jurisdiction_id = g.jurisdiction_id))
             WHERE g.id = grievance_id
-              AND sa.user_id = auth.uid()
+              AND sa.user_id = app.current_actor_id()
               AND sa.is_active = true
               AND (sa.expires_at IS NULL OR sa.expires_at > now())
-              AND sa.role IN ('officer', 'supervisor', 'admin')
         )
     );
 
@@ -90,12 +105,14 @@ CREATE POLICY v4_review_receipts_staff_select ON app.v4_independent_review_recei
         EXISTS (
             SELECT 1 FROM app.v4_independent_review_entries e
             JOIN app.grievances g ON g.id = e.grievance_id
-            JOIN app.staff_assignments sa ON sa.department_id = g.department_id OR sa.role = 'admin'
+            JOIN app.staff_assignments sa
+              ON sa.role = 'admin'
+              OR (sa.role = 'supervisor' AND sa.department_id = g.department_id)
+              OR (sa.role = 'officer' AND sa.department_id = g.department_id AND (sa.jurisdiction_id IS NULL OR sa.jurisdiction_id = g.jurisdiction_id))
             WHERE e.packet_id = v4_independent_review_receipts.packet_id
-              AND sa.user_id = auth.uid()
+              AND sa.user_id = app.current_actor_id()
               AND sa.is_active = true
               AND (sa.expires_at IS NULL OR sa.expires_at > now())
-              AND sa.role IN ('officer', 'supervisor', 'admin')
         )
     );
 

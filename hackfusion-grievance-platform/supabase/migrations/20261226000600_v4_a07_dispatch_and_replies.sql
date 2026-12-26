@@ -10,7 +10,7 @@
 -- 1. Link app.field_work_communications cleanly to approved outbound records & digest
 -- =============================================================================
 ALTER TABLE app.field_work_communications
-    ADD COLUMN IF NOT EXISTS outbound_email_id uuid NULL REFERENCES app.department_ai_outbound_emails(id) ON DELETE SET NULL,
+    ADD COLUMN IF NOT EXISTS outbound_email_id uuid NULL REFERENCES app.department_email_outbound(id) ON DELETE SET NULL,
     ADD COLUMN IF NOT EXISTS message_digest text NULL;
 
 -- =============================================================================
@@ -62,7 +62,7 @@ CREATE INDEX IF NOT EXISTS idx_v4_dispatch_case_status
 
 ALTER TABLE app.v4_dispatch_records ENABLE ROW LEVEL SECURITY;
 ALTER TABLE app.v4_dispatch_records FORCE ROW LEVEL SECURITY;
-REVOKE ALL ON TABLE app.v4_dispatch_records FROM PUBLIC;
+REVOKE ALL ON TABLE app.v4_dispatch_records FROM PUBLIC, anon;
 GRANT SELECT ON TABLE app.v4_dispatch_records TO authenticated;
 
 DO $$
@@ -127,12 +127,12 @@ CREATE TABLE IF NOT EXISTS app.v4_dispatch_escalations (
 
 ALTER TABLE app.v4_reply_classifications ENABLE ROW LEVEL SECURITY;
 ALTER TABLE app.v4_reply_classifications FORCE ROW LEVEL SECURITY;
-REVOKE ALL ON TABLE app.v4_reply_classifications FROM PUBLIC;
+REVOKE ALL ON TABLE app.v4_reply_classifications FROM PUBLIC, anon;
 GRANT SELECT ON TABLE app.v4_reply_classifications TO authenticated;
 
 ALTER TABLE app.v4_dispatch_escalations ENABLE ROW LEVEL SECURITY;
 ALTER TABLE app.v4_dispatch_escalations FORCE ROW LEVEL SECURITY;
-REVOKE ALL ON TABLE app.v4_dispatch_escalations FROM PUBLIC;
+REVOKE ALL ON TABLE app.v4_dispatch_escalations FROM PUBLIC, anon;
 GRANT SELECT ON TABLE app.v4_dispatch_escalations TO authenticated;
 
 DO $$

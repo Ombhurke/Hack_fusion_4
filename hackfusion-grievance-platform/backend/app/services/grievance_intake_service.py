@@ -578,6 +578,34 @@ def create_grievance_record_in_tx(
             type(exc).__name__,
         )
 
+    try:
+        from app.features.v4_runtime.store import PostgresV4RuntimeStore
+
+        conn.execute("SAVEPOINT sp_enqueue_v4_thread")
+        PostgresV4RuntimeStore.enqueue_durable_step_in_tx(
+            conn,
+            case_id=str(grievance_id),
+            grievance_id=grievance_id,
+            pinned_graph_revision="v4-a03-investigation-v1",
+            department_code=str(
+                getattr(category, "source_department_id", None) or category.department_id
+            ),
+            idempotency_key=f"v4:intake:{grievance_id}:e1",
+        )
+        conn.execute("RELEASE SAVEPOINT sp_enqueue_v4_thread")
+    except (
+        psycopg.errors.UndefinedTable,
+        psycopg.errors.UndefinedFunction,
+        psycopg.errors.UndefinedColumn,
+        psycopg.errors.InsufficientPrivilege,
+    ) as exc:
+        conn.execute("ROLLBACK TO SAVEPOINT sp_enqueue_v4_thread")
+        logging.getLogger("loksuno.intake").warning(
+            "v4 durable thread enqueue skipped for grievance %s: %s",
+            grievance_id,
+            type(exc).__name__,
+        )
+
     return CreatedGrievanceRecord(
         grievance_id=grievance_id,
         tracking_ref=tracking_ref,

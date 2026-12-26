@@ -37,7 +37,7 @@ CREATE INDEX IF NOT EXISTS idx_v4_dir_batches_dept_env
 
 ALTER TABLE app.v4_directory_import_batches ENABLE ROW LEVEL SECURITY;
 ALTER TABLE app.v4_directory_import_batches FORCE ROW LEVEL SECURITY;
-REVOKE ALL ON TABLE app.v4_directory_import_batches FROM PUBLIC;
+REVOKE ALL ON TABLE app.v4_directory_import_batches FROM PUBLIC, anon;
 GRANT SELECT ON TABLE app.v4_directory_import_batches TO authenticated;
 
 DO $$
@@ -98,7 +98,7 @@ CREATE TABLE IF NOT EXISTS app.v4_contractor_providers (
 
 ALTER TABLE app.v4_contractor_providers ENABLE ROW LEVEL SECURITY;
 ALTER TABLE app.v4_contractor_providers FORCE ROW LEVEL SECURITY;
-REVOKE ALL ON TABLE app.v4_contractor_providers FROM PUBLIC;
+REVOKE ALL ON TABLE app.v4_contractor_providers FROM PUBLIC, anon;
 GRANT SELECT ON TABLE app.v4_contractor_providers TO authenticated;
 
 DO $$
@@ -176,7 +176,7 @@ CREATE INDEX IF NOT EXISTS idx_v4_contracts_lookup
 
 ALTER TABLE app.v4_contractor_contracts ENABLE ROW LEVEL SECURITY;
 ALTER TABLE app.v4_contractor_contracts FORCE ROW LEVEL SECURITY;
-REVOKE ALL ON TABLE app.v4_contractor_contracts FROM PUBLIC;
+REVOKE ALL ON TABLE app.v4_contractor_contracts FROM PUBLIC, anon;
 GRANT SELECT ON TABLE app.v4_contractor_contracts TO authenticated;
 
 DO $$
@@ -232,7 +232,7 @@ CREATE TABLE IF NOT EXISTS app.v4_eligibility_decisions (
 
 ALTER TABLE app.v4_eligibility_decisions ENABLE ROW LEVEL SECURITY;
 ALTER TABLE app.v4_eligibility_decisions FORCE ROW LEVEL SECURITY;
-REVOKE ALL ON TABLE app.v4_eligibility_decisions FROM PUBLIC;
+REVOKE ALL ON TABLE app.v4_eligibility_decisions FROM PUBLIC, anon;
 GRANT SELECT ON TABLE app.v4_eligibility_decisions TO authenticated;
 
 DO $$

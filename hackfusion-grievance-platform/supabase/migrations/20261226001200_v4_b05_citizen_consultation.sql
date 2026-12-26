@@ -75,6 +75,19 @@ DROP POLICY IF EXISTS v4_consultation_replies_service_all ON app.v4_consultation
 CREATE POLICY v4_consultation_replies_service_all ON app.v4_consultation_replies
     FOR ALL TO service_role USING (true) WITH CHECK (true);
 
+DO $$
+BEGIN
+    IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'loksuno_service_worker') THEN
+        EXECUTE 'GRANT SELECT, INSERT, UPDATE ON TABLE app.v4_consultation_cycles TO loksuno_service_worker';
+        EXECUTE 'GRANT SELECT, INSERT, UPDATE ON TABLE app.v4_consultation_replies TO loksuno_service_worker';
+        EXECUTE 'DROP POLICY IF EXISTS v4_consultation_cycles_worker_all ON app.v4_consultation_cycles';
+        EXECUTE 'CREATE POLICY v4_consultation_cycles_worker_all ON app.v4_consultation_cycles FOR ALL TO loksuno_service_worker USING (true) WITH CHECK (true)';
+        EXECUTE 'DROP POLICY IF EXISTS v4_consultation_replies_worker_all ON app.v4_consultation_replies';
+        EXECUTE 'CREATE POLICY v4_consultation_replies_worker_all ON app.v4_consultation_replies FOR ALL TO loksuno_service_worker USING (true) WITH CHECK (true)';
+    END IF;
+END
+$$;
+
 DROP POLICY IF EXISTS v4_consultation_cycles_scoped_select ON app.v4_consultation_cycles;
 CREATE POLICY v4_consultation_cycles_scoped_select ON app.v4_consultation_cycles
     FOR SELECT TO authenticated
@@ -83,15 +96,16 @@ CREATE POLICY v4_consultation_cycles_scoped_select ON app.v4_consultation_cycles
             SELECT 1 FROM app.grievances g
             WHERE g.id = grievance_id
               AND (
-                  g.citizen_user_id = auth.uid()
+                  g.citizen_user_id = app.current_actor_id()
                   OR EXISTS (
                       SELECT 1 FROM app.staff_assignments sa
-                      WHERE sa.user_id = auth.uid()
+                      WHERE sa.user_id = app.current_actor_id()
                         AND sa.is_active = true
                         AND (sa.expires_at IS NULL OR sa.expires_at > now())
                         AND (
                             sa.role = 'admin'
-                            OR (sa.role IN ('officer', 'supervisor') AND sa.department_id = g.department_id)
+                            OR (sa.role = 'supervisor' AND sa.department_id = g.department_id)
+                            OR (sa.role = 'officer' AND sa.department_id = g.department_id AND (sa.jurisdiction_id IS NULL OR sa.jurisdiction_id = g.jurisdiction_id))
                         )
                   )
               )
@@ -102,15 +116,17 @@ DROP POLICY IF EXISTS v4_consultation_replies_scoped_select ON app.v4_consultati
 CREATE POLICY v4_consultation_replies_scoped_select ON app.v4_consultation_replies
     FOR SELECT TO authenticated
     USING (
-        owner_user_id = auth.uid()
+        owner_user_id = app.current_actor_id()
         OR EXISTS (
             SELECT 1 FROM app.grievances g
-            JOIN app.staff_assignments sa ON sa.department_id = g.department_id OR sa.role = 'admin'
+            JOIN app.staff_assignments sa
+              ON sa.role = 'admin'
+              OR (sa.role = 'supervisor' AND sa.department_id = g.department_id)
+              OR (sa.role = 'officer' AND sa.department_id = g.department_id AND (sa.jurisdiction_id IS NULL OR sa.jurisdiction_id = g.jurisdiction_id))
             WHERE g.id = grievance_id
-              AND sa.user_id = auth.uid()
+              AND sa.user_id = app.current_actor_id()
               AND sa.is_active = true
               AND (sa.expires_at IS NULL OR sa.expires_at > now())
-              AND sa.role IN ('officer', 'supervisor', 'admin')
         )
     );
 

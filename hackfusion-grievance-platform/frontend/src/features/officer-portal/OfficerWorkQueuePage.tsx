@@ -165,6 +165,7 @@ export const OfficerWorkQueueContent: React.FC<OfficerWorkQueueContentProps> = (
   const [isLoading, setIsLoading] = useState<boolean>(false)
   const [accessDenied, setAccessDenied] = useState<boolean>(false)
   const [loadError, setLoadError] = useState<string | null>(null)
+  const [loadErrorStatus, setLoadErrorStatus] = useState<number | null>(null)
   const [selectedCase, setSelectedCase] = useState<OfficerQueueCaseCardItem | null>(null)
   const [targetTrackingRef, setTargetTrackingRef] = useState<string | null>(() => {
     if (initialTrackingRef) return initialTrackingRef
@@ -173,6 +174,8 @@ export const OfficerWorkQueueContent: React.FC<OfficerWorkQueueContentProps> = (
   })
   const [directCaseLoading, setDirectCaseLoading] = useState(false)
   const [directCaseError, setDirectCaseError] = useState<string | null>(null)
+  const [directLoadedForRef, setDirectLoadedForRef] = useState<string | null>(null)
+  const directCaseSeqRef = useRef(0)
   const [showBulkAssign, setShowBulkAssign] = useState(false)
   const [bulkOfficers, setBulkOfficers] = useState<BulkOfficerOption[]>([])
 
@@ -199,6 +202,7 @@ export const OfficerWorkQueueContent: React.FC<OfficerWorkQueueContentProps> = (
         setQueueData(null)
         setAccessDenied(false)
         setLoadError(null)
+        setLoadErrorStatus(null)
         setSelectedCase(null)
       } else if (nextSession.userId) {
         const userPrefs = loadOfficerWorkspacePrefs(nextSession.userId)
@@ -253,6 +257,7 @@ export const OfficerWorkQueueContent: React.FC<OfficerWorkQueueContentProps> = (
       if (!silent) {
         setIsLoading(true)
         setLoadError(null)
+        setLoadErrorStatus(null)
         setAccessDenied(false)
       }
       try {
@@ -265,15 +270,20 @@ export const OfficerWorkQueueContent: React.FC<OfficerWorkQueueContentProps> = (
         if (err instanceof LokSunoApiError && (err.status === 401 || err.status === 403)) {
           setAccessDenied(true)
           setQueueData(null)
+          setLoadErrorStatus(err.status)
           setLoadError(
             err.status === 401
               ? 'Your session has expired. Please sign in again.'
               : err.message || t('officerQueue.loadError'),
           )
         } else if (!silent) {
-          if (err instanceof LokSunoApiError && err.message) {
-            setLoadError(err.message)
+          // Never leave stale rows visible as matching results after a failed search/filter fetch.
+          setQueueData(null)
+          if (err instanceof LokSunoApiError) {
+            setLoadErrorStatus(err.status)
+            setLoadError(err.message || t('officerQueue.loadError'))
           } else {
+            setLoadErrorStatus(null)
             setLoadError(t('officerQueue.loadError'))
           }
         }
@@ -380,7 +390,9 @@ export const OfficerWorkQueueContent: React.FC<OfficerWorkQueueContentProps> = (
       const nextRef = resolveOfficerTrackingRef(window.location.pathname, window.location.search)
       setTargetTrackingRef(nextRef)
       if (!nextRef) {
+        directCaseSeqRef.current += 1
         setDirectCaseLoading(false)
+        setDirectLoadedForRef(null)
         setSelectedCase(null)
         setDirectCaseError(null)
       }
@@ -392,47 +404,64 @@ export const OfficerWorkQueueContent: React.FC<OfficerWorkQueueContentProps> = (
   useEffect(() => {
     if (!authSession?.isAuthenticated || !targetTrackingRef) return
     if (
+      directLoadedForRef === targetTrackingRef &&
+      selectedCase !== null
+    ) {
+      return
+    }
+    if (
       selectedCase &&
       (selectedCase.tracking_ref === targetTrackingRef || selectedCase.id === targetTrackingRef)
     ) {
       return
     }
     let active = true
+    const reqRef = targetTrackingRef
+    const seq = ++directCaseSeqRef.current
     const timer = window.setTimeout(() => {
-      if (!active) return
+      if (!active || seq !== directCaseSeqRef.current) return
       const existing = queueData?.items.find(
-        (item) => item.tracking_ref === targetTrackingRef || item.id === targetTrackingRef,
+        (item) => item.tracking_ref === reqRef || item.id === reqRef,
       )
       if (existing) {
         setDirectCaseLoading(false)
         setDirectCaseError(null)
+        setDirectLoadedForRef(reqRef)
         setSelectedCase(existing)
         return
       }
       setDirectCaseLoading(true)
       setDirectCaseError(null)
-      void fetchOfficerGrievanceDetail(targetTrackingRef, authSession.userId ?? undefined)
+      void fetchOfficerGrievanceDetail(reqRef, authSession.userId ?? undefined)
         .then((loadedCase) => {
-          if (!active) return
+          if (!active || seq !== directCaseSeqRef.current) return
           setSelectedCase(loadedCase)
+          setDirectLoadedForRef(reqRef)
+          setDirectCaseLoading(false)
         })
         .catch((err) => {
-          if (!active) return
+          if (!active || seq !== directCaseSeqRef.current) return
+          setDirectLoadedForRef(reqRef)
+          setDirectCaseLoading(false)
           if (err instanceof LokSunoApiError) {
             setDirectCaseError(err.message)
           } else {
             setDirectCaseError('Unable to load the requested grievance case.')
           }
         })
-        .finally(() => {
-          if (active) setDirectCaseLoading(false)
-        })
     }, 0)
     return () => {
       active = false
       window.clearTimeout(timer)
     }
-  }, [authSession?.isAuthenticated, authSession?.userId, queueData?.items, selectedCase, targetTrackingRef])
+  }, [
+    authSession?.isAuthenticated,
+    authSession?.userId,
+    directLoadedForRef,
+    queueData?.items,
+    selectedCase,
+    targetTrackingRef,
+  ])
 
   const handleOpenCase = (item: OfficerQueueCaseCardItem) => {
     if (onOpenCase) {
@@ -458,7 +487,9 @@ export const OfficerWorkQueueContent: React.FC<OfficerWorkQueueContentProps> = (
   }
 
   const handleCloseCaseWorkspace = () => {
+    directCaseSeqRef.current += 1
     setDirectCaseLoading(false)
+    setDirectLoadedForRef(null)
     setSelectedCase(null)
     setTargetTrackingRef(null)
     setDirectCaseError(null)
@@ -990,7 +1021,13 @@ export const OfficerWorkQueueContent: React.FC<OfficerWorkQueueContentProps> = (
           {loadError && (
             <InlineNotice
               tone="danger"
-              title="Unable to load grievances"
+              title={
+                loadErrorStatus === 0
+                  ? 'Server unreachable'
+                  : loadErrorStatus !== null && loadErrorStatus >= 500
+                    ? `Server error (HTTP ${loadErrorStatus})`
+                    : 'Unable to load grievances'
+              }
               description={loadError}
               actionLabel={t('common.retry')}
               onAction={() => void loadQueue()}
@@ -1009,6 +1046,7 @@ export const OfficerWorkQueueContent: React.FC<OfficerWorkQueueContentProps> = (
             />
           )}
 
+          {!loadError && (
           <DataTable
             ariaLabel={t('officerQueue.heading')}
             columns={columns}
@@ -1036,6 +1074,7 @@ export const OfficerWorkQueueContent: React.FC<OfficerWorkQueueContentProps> = (
               </div>
             }
           />
+          )}
 
           {queueData && queueData.total_count > 0 && (
             <div className="flex flex-wrap items-center justify-between gap-3 rounded-[var(--ls-radius-panel)] border border-[var(--ls-divider)] bg-[var(--ls-surface)] px-4 py-2.5 text-xs text-[var(--ls-ink)]">
@@ -1102,6 +1141,7 @@ export const OfficerWorkQueueContent: React.FC<OfficerWorkQueueContentProps> = (
       >
         <div className="space-y-4">
           {directCaseLoading &&
+            directLoadedForRef !== targetTrackingRef &&
             !(
               selectedCase &&
               (selectedCase.tracking_ref === targetTrackingRef || selectedCase.id === targetTrackingRef)

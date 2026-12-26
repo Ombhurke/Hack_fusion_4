@@ -77,6 +77,19 @@ CREATE POLICY v4_trace_exports_service_all
     USING (true)
     WITH CHECK (true);
 
+DO $$
+BEGIN
+    IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'loksuno_service_worker') THEN
+        EXECUTE 'GRANT SELECT, INSERT, UPDATE ON TABLE app.v4_sanitized_trace_exports TO loksuno_service_worker';
+        EXECUTE 'GRANT SELECT, INSERT ON TABLE app.v4_telemetry_samples TO loksuno_service_worker';
+        EXECUTE 'DROP POLICY IF EXISTS v4_trace_exports_worker_all ON app.v4_sanitized_trace_exports';
+        EXECUTE 'CREATE POLICY v4_trace_exports_worker_all ON app.v4_sanitized_trace_exports FOR ALL TO loksuno_service_worker USING (true) WITH CHECK (true)';
+        EXECUTE 'DROP POLICY IF EXISTS v4_telemetry_samples_worker_all ON app.v4_telemetry_samples';
+        EXECUTE 'CREATE POLICY v4_telemetry_samples_worker_all ON app.v4_telemetry_samples FOR ALL TO loksuno_service_worker USING (true) WITH CHECK (true)';
+    END IF;
+END
+$$;
+
 DROP POLICY IF EXISTS v4_trace_exports_admin_select ON app.v4_sanitized_trace_exports;
 CREATE POLICY v4_trace_exports_admin_select
     ON app.v4_sanitized_trace_exports
@@ -86,7 +99,7 @@ CREATE POLICY v4_trace_exports_admin_select
         EXISTS (
             SELECT 1
             FROM app.staff_assignments sa
-            WHERE sa.user_id = auth.uid()
+            WHERE sa.user_id = app.current_actor_id()
               AND sa.is_active = true
               AND (sa.expires_at IS NULL OR sa.expires_at > now())
               AND sa.role IN ('supervisor', 'admin')
@@ -110,7 +123,7 @@ CREATE POLICY v4_telemetry_samples_admin_select
         EXISTS (
             SELECT 1
             FROM app.staff_assignments sa
-            WHERE sa.user_id = auth.uid()
+            WHERE sa.user_id = app.current_actor_id()
               AND sa.is_active = true
               AND (sa.expires_at IS NULL OR sa.expires_at > now())
               AND sa.role IN ('supervisor', 'admin')

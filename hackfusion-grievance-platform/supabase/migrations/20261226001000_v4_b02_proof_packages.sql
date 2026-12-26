@@ -109,15 +109,47 @@ ALTER TABLE app.v4_proof_derivatives FORCE ROW LEVEL SECURITY;
 REVOKE ALL ON TABLE app.v4_proof_packages FROM PUBLIC, anon;
 REVOKE ALL ON TABLE app.v4_proof_evidence FROM PUBLIC, anon;
 REVOKE ALL ON TABLE app.v4_proof_derivatives FROM PUBLIC, anon;
+REVOKE SELECT ON TABLE app.v4_proof_evidence FROM authenticated;
+REVOKE SELECT ON TABLE app.v4_proof_derivatives FROM authenticated;
 
 GRANT SELECT ON TABLE app.v4_proof_packages TO authenticated;
 GRANT ALL ON TABLE app.v4_proof_packages TO service_role;
-GRANT SELECT ON TABLE app.v4_proof_evidence TO authenticated;
+-- Column-level SELECT strictly omits raw storage_key, actor_id, scoped_idempotency_key,
+-- and payload_fingerprint so internal paths/identity cannot bypass safe DTOs.
+GRANT SELECT (
+    evidence_id, package_id, package_version, case_id, incident_id, task_id,
+    attempt_number, cycle_id, source_role, original_filename, verified_mime_type,
+    file_size_bytes, sanitized_content_sha256, upload_state, quarantine_reason,
+    received_at, claimed_capture_at, location_source, location_accuracy_m,
+    image_width, image_height, exif_stripped, metadata_sanitized, flagged_reuse,
+    reuse_reason, legal_hold
+) ON TABLE app.v4_proof_evidence TO authenticated;
 GRANT ALL ON TABLE app.v4_proof_evidence TO service_role;
-GRANT SELECT ON TABLE app.v4_proof_derivatives TO authenticated;
+GRANT SELECT (
+    derivative_id, evidence_id, case_id, role_scope, verified_mime_type,
+    content_sha256, file_size_bytes, metadata_stripped, contains_exif,
+    contains_precise_gps, contains_personal_contacts, contains_internal_storage_key,
+    captured_or_received_at
+) ON TABLE app.v4_proof_derivatives TO authenticated;
 GRANT ALL ON TABLE app.v4_proof_derivatives TO service_role;
 
--- Service role policies (backend repositories run under service_role with caller-scoped auth checks).
+DO $$
+BEGIN
+    IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'loksuno_service_worker') THEN
+        EXECUTE 'GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE app.v4_proof_packages TO loksuno_service_worker';
+        EXECUTE 'GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE app.v4_proof_evidence TO loksuno_service_worker';
+        EXECUTE 'GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE app.v4_proof_derivatives TO loksuno_service_worker';
+        EXECUTE 'DROP POLICY IF EXISTS v4_proof_packages_worker_all ON app.v4_proof_packages';
+        EXECUTE 'CREATE POLICY v4_proof_packages_worker_all ON app.v4_proof_packages FOR ALL TO loksuno_service_worker USING (true) WITH CHECK (true)';
+        EXECUTE 'DROP POLICY IF EXISTS v4_proof_evidence_worker_all ON app.v4_proof_evidence';
+        EXECUTE 'CREATE POLICY v4_proof_evidence_worker_all ON app.v4_proof_evidence FOR ALL TO loksuno_service_worker USING (true) WITH CHECK (true)';
+        EXECUTE 'DROP POLICY IF EXISTS v4_proof_derivatives_worker_all ON app.v4_proof_derivatives';
+        EXECUTE 'CREATE POLICY v4_proof_derivatives_worker_all ON app.v4_proof_derivatives FOR ALL TO loksuno_service_worker USING (true) WITH CHECK (true)';
+    END IF;
+END
+$$;
+
+-- Service role policies (backend repositories run under service_role / loksuno_service_worker).
 DROP POLICY IF EXISTS v4_proof_packages_service_all ON app.v4_proof_packages;
 CREATE POLICY v4_proof_packages_service_all ON app.v4_proof_packages
     FOR ALL TO service_role USING (true) WITH CHECK (true);
@@ -130,7 +162,7 @@ DROP POLICY IF EXISTS v4_proof_derivatives_service_all ON app.v4_proof_derivativ
 CREATE POLICY v4_proof_derivatives_service_all ON app.v4_proof_derivatives
     FOR ALL TO service_role USING (true) WITH CHECK (true);
 
--- Authenticated SELECT policies (writes go exclusively through authorized backend endpoints).
+-- Authenticated SELECT policies enforce department, jurisdiction (officers), and ownership.
 DROP POLICY IF EXISTS v4_proof_packages_scoped_select ON app.v4_proof_packages;
 CREATE POLICY v4_proof_packages_scoped_select ON app.v4_proof_packages
     FOR SELECT TO authenticated
@@ -139,15 +171,23 @@ CREATE POLICY v4_proof_packages_scoped_select ON app.v4_proof_packages
             SELECT 1 FROM app.grievances g
             WHERE g.id = case_id
               AND (
-                  g.citizen_user_id = auth.uid()
+                  g.citizen_user_id = app.current_actor_id()
                   OR EXISTS (
                       SELECT 1 FROM app.staff_assignments sa
-                      WHERE sa.user_id = auth.uid()
+                      WHERE sa.user_id = app.current_actor_id()
                         AND sa.is_active = true
                         AND (sa.expires_at IS NULL OR sa.expires_at > now())
                         AND (
                             sa.role = 'admin'
-                            OR (sa.role IN ('officer', 'supervisor') AND sa.department_id = g.department_id)
+                            OR (
+                                sa.role = 'supervisor'
+                                AND sa.department_id = g.department_id
+                            )
+                            OR (
+                                sa.role = 'officer'
+                                AND sa.department_id = g.department_id
+                                AND (sa.jurisdiction_id IS NULL OR sa.jurisdiction_id = g.jurisdiction_id)
+                            )
                         )
                   )
               )
@@ -162,15 +202,23 @@ CREATE POLICY v4_proof_evidence_scoped_select ON app.v4_proof_evidence
             SELECT 1 FROM app.grievances g
             WHERE g.id = case_id
               AND (
-                  (upload_state = 'FINALIZED' AND g.citizen_user_id = auth.uid())
+                  (upload_state = 'FINALIZED' AND g.citizen_user_id = app.current_actor_id())
                   OR EXISTS (
                       SELECT 1 FROM app.staff_assignments sa
-                      WHERE sa.user_id = auth.uid()
+                      WHERE sa.user_id = app.current_actor_id()
                         AND sa.is_active = true
                         AND (sa.expires_at IS NULL OR sa.expires_at > now())
                         AND (
                             sa.role = 'admin'
-                            OR (sa.role IN ('officer', 'supervisor') AND sa.department_id = g.department_id)
+                            OR (
+                                sa.role = 'supervisor'
+                                AND sa.department_id = g.department_id
+                            )
+                            OR (
+                                sa.role = 'officer'
+                                AND sa.department_id = g.department_id
+                                AND (sa.jurisdiction_id IS NULL OR sa.jurisdiction_id = g.jurisdiction_id)
+                            )
                         )
                   )
               )
@@ -183,16 +231,25 @@ CREATE POLICY v4_proof_derivatives_scoped_select ON app.v4_proof_derivatives
     USING (
         (role_scope IN ('officer', 'supervisor') AND EXISTS (
             SELECT 1 FROM app.grievances g
-            JOIN app.staff_assignments sa ON sa.department_id = g.department_id OR sa.role = 'admin'
+            JOIN app.staff_assignments sa
+              ON sa.role = 'admin'
+              OR (
+                  sa.role = 'supervisor'
+                  AND sa.department_id = g.department_id
+              )
+              OR (
+                  sa.role = 'officer'
+                  AND sa.department_id = g.department_id
+                  AND (sa.jurisdiction_id IS NULL OR sa.jurisdiction_id = g.jurisdiction_id)
+              )
             WHERE g.id = case_id
-              AND sa.user_id = auth.uid()
+              AND sa.user_id = app.current_actor_id()
               AND sa.is_active = true
               AND (sa.expires_at IS NULL OR sa.expires_at > now())
-              AND sa.role IN ('officer', 'supervisor', 'admin')
         ))
         OR (role_scope = 'citizen_owner' AND EXISTS (
             SELECT 1 FROM app.grievances g
-            WHERE g.id = case_id AND g.citizen_user_id = auth.uid()
+            WHERE g.id = case_id AND g.citizen_user_id = app.current_actor_id()
         ))
     );
 

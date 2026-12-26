@@ -9,7 +9,7 @@ from collections.abc import Iterator
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any, Protocol
-from uuid import UUID
+from uuid import NAMESPACE_URL, UUID, uuid5
 
 from app.core.config import Settings, get_settings
 from app.core.database import open_backend_service_transaction
@@ -1748,3 +1748,372 @@ class PostgresV4RuntimeStore:
                 (checkpoint_cursor, str(outbox_id), stable_action_key),
             ).fetchone()
             return upd is not None
+
+    @staticmethod
+    def enqueue_durable_step_in_tx(
+        conn: Any,
+        *,
+        case_id: str,
+        grievance_id: UUID | None,
+        pinned_graph_revision: str,
+        department_code: str,
+        idempotency_key: str,
+        incident_id: str | None = None,
+        checkpoint_cursor: str | None = "intake_submitted",
+    ) -> tuple[UUID, UUID]:
+        """Idempotently create a v4 thread and enqueue its durable workflow step in tx."""
+        PostgresV4RuntimeStore._acquire_pg_locks(
+            conn, case_id=case_id, incident_id=incident_id
+        )
+        t_row = conn.execute(
+            """
+            INSERT INTO app.v4_workflow_threads (
+                case_id, grievance_id, incident_id, department_code,
+                pinned_graph_revision, checkpoint_cursor, status
+            )
+            VALUES (%s, %s, %s, %s, %s, %s, 'READY')
+            ON CONFLICT (case_id) DO UPDATE
+            SET updated_at = now()
+            RETURNING id, epoch
+            """,
+            (
+                case_id,
+                str(grievance_id) if grievance_id else None,
+                incident_id,
+                department_code or "UNASSIGNED",
+                pinned_graph_revision,
+                checkpoint_cursor,
+            ),
+        ).fetchone()
+        thread_id = UUID(str(t_row[0]))
+        epoch = int(t_row[1])
+        j_row = conn.execute(
+            """
+            INSERT INTO app.workflow_jobs (
+                job_type, grievance_id, workflow_thread_id, workflow_epoch,
+                pinned_graph_revision, checkpoint_cursor, idempotency_key, status
+            )
+            VALUES ('v4_durable_workflow_step', %s, %s, %s, %s, %s, %s, 'PENDING')
+            ON CONFLICT (idempotency_key) DO UPDATE
+            SET updated_at = now()
+            RETURNING id
+            """,
+            (
+                str(grievance_id) if grievance_id else None,
+                str(thread_id),
+                epoch,
+                pinned_graph_revision,
+                checkpoint_cursor,
+                idempotency_key,
+            ),
+        ).fetchone()
+        return thread_id, UUID(str(j_row[0]))
+
+    def load_thread_and_job(
+        self,
+        job_id: UUID,
+    ) -> tuple[DurableJobRecord, WorkflowThreadState, dict[str, Any] | None] | None:
+        """Load persisted job, thread state, and latest buffered inbound event if any."""
+        with open_backend_service_transaction(self._settings) as conn:
+            row = conn.execute(
+                """
+                SELECT wj.id, wj.job_type, wj.workflow_thread_id, wj.workflow_epoch,
+                       wj.pinned_graph_revision, wj.checkpoint_cursor, wj.incident_id,
+                       wj.idempotency_key, wj.status, wj.attempt_count, wj.lease_owner,
+                       wj.lease_until, wj.wake_at, wj.next_retry_at,
+                       t.case_id, t.grievance_id, t.department_code, t.epoch, t.revision,
+                       t.authority_version, t.checkpoint_cursor, t.checkpoint_payload,
+                       t.status, t.active_lease_owner, t.active_lease_epoch,
+                       t.lease_until, t.created_at, t.updated_at
+                FROM app.workflow_jobs wj
+                JOIN app.v4_workflow_threads t ON t.id = wj.workflow_thread_id
+                WHERE wj.id = %s
+                """,
+                (str(job_id),),
+            ).fetchone()
+            if row is None:
+                return None
+
+            thread_id = UUID(str(row[2]))
+            case_id = str(row[14])
+            ev_row = conn.execute(
+                """
+                SELECT event_id, payload
+                FROM app.v4_event_inbox
+                WHERE case_id = %s AND processing_status = 'BUFFERED'
+                ORDER BY received_at ASC
+                LIMIT 1
+                """,
+                (case_id,),
+            ).fetchone()
+            buffered_event: dict[str, Any] | None = None
+            if ev_row is not None:
+                raw_ev = ev_row[1]
+                if isinstance(raw_ev, str):
+                    raw_ev = json.loads(raw_ev)
+                buffered_event = {
+                    "event_id": str(ev_row[0]),
+                    "payload": raw_ev if isinstance(raw_ev, dict) else {},
+                }
+
+            checkpoint_payload = row[21]
+            if isinstance(checkpoint_payload, str):
+                checkpoint_payload = json.loads(checkpoint_payload)
+            if not isinstance(checkpoint_payload, dict):
+                checkpoint_payload = {}
+
+            job_payload: dict[str, Any] = dict(checkpoint_payload)
+            if buffered_event is not None:
+                job_payload["inbound_event"] = buffered_event["payload"]
+                job_payload["inbound_event_id"] = buffered_event["event_id"]
+
+            now_utc = datetime.now(UTC)
+            job_rec = DurableJobRecord(
+                job_id=UUID(str(row[0])),
+                job_type=str(row[1]),  # type: ignore[arg-type]
+                case_id=case_id,
+                thread_id=thread_id,
+                incident_id=str(row[6]) if row[6] is not None else None,
+                department_code=str(row[16] or "UNASSIGNED"),
+                provider_name="gemini",
+                workflow_epoch=int(row[3] or 1),
+                pinned_graph_revision=str(row[4] or ""),
+                checkpoint_cursor=str(row[5]) if row[5] is not None else None,
+                idempotency_key=str(row[7]),
+                payload=job_payload,
+                status=str(row[8]),  # type: ignore[arg-type]
+                attempt_count=int(row[9] or 0),
+                max_attempts=5,
+                lease_owner=str(row[10]) if row[10] is not None else None,
+                lease_until=row[11],
+                heartbeat_at=None,
+                wake_at=row[12],
+                next_retry_at=row[13] or now_utc,
+            )
+            thread_state = WorkflowThreadState(
+                thread_id=thread_id,
+                case_id=case_id,
+                grievance_id=UUID(str(row[15])) if row[15] is not None else None,
+                incident_id=str(row[6]) if row[6] is not None else None,
+                department_code=str(row[16] or "UNASSIGNED"),
+                epoch=int(row[17] or 1),
+                revision=int(row[18] or 0),
+                pinned_graph_revision=str(row[4] or ""),
+                authority_version=int(row[19] or 1),
+                checkpoint_cursor=str(row[20]) if row[20] is not None else None,
+                checkpoint_payload=checkpoint_payload,
+                active_lease_owner=str(row[23]) if row[23] is not None else None,
+                active_lease_epoch=int(row[24] or 0),
+                lease_until=row[25],
+                status=str(row[22] or "READY"),  # type: ignore[arg-type]
+                created_at=row[26] or now_utc,
+                updated_at=row[27] or now_utc,
+            )
+            return job_rec, thread_state, buffered_event
+
+    def persist_wait_and_release_lease(
+        self,
+        *,
+        thread_id: UUID,
+        case_id: str,
+        incident_id: str | None,
+        epoch: int,
+        pinned_graph_revision: str,
+        wait_kind: str,
+        resume_event_kind: str | None,
+        wake_at: datetime | None,
+        cycle_id: str | None,
+        checkpoint_cursor: str,
+        checkpoint_payload: dict[str, Any] | None = None,
+        consumed_event_id: str | None = None,
+    ) -> None:
+        """Persist wait row, update thread checkpoint, release lease, and mark event consumed."""
+        with open_backend_service_transaction(self._settings) as conn:
+            self._acquire_pg_locks(conn, case_id=case_id, incident_id=incident_id)
+            conn.execute(
+                """
+                INSERT INTO app.v4_workflow_waits (
+                    thread_id, case_id, incident_id, cycle_id, wait_kind,
+                    resume_event_kind, pinned_epoch, pinned_graph_revision,
+                    wake_at, status
+                )
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, 'WAITING')
+                ON CONFLICT DO NOTHING
+                """,
+                (
+                    str(thread_id),
+                    case_id,
+                    incident_id,
+                    cycle_id,
+                    wait_kind,
+                    resume_event_kind,
+                    epoch,
+                    pinned_graph_revision,
+                    wake_at,
+                ),
+            )
+            conn.execute(
+                """
+                UPDATE app.v4_workflow_threads
+                SET status = 'WAITING',
+                    checkpoint_cursor = %s,
+                    checkpoint_payload = COALESCE(%s::jsonb, checkpoint_payload),
+                    revision = revision + 1,
+                    active_lease_owner = NULL,
+                    lease_until = NULL,
+                    updated_at = now()
+                WHERE id = %s AND status <> 'CANCELLED'
+                """,
+                (
+                    checkpoint_cursor,
+                    json.dumps(checkpoint_payload) if checkpoint_payload is not None else None,
+                    str(thread_id),
+                ),
+            )
+            if consumed_event_id:
+                conn.execute(
+                    """
+                    UPDATE app.v4_event_inbox
+                    SET processing_status = 'CONSUMED', consumed_at = now()
+                    WHERE event_id = %s AND processing_status = 'BUFFERED'
+                    """,
+                    (consumed_event_id,),
+                )
+
+    def complete_thread_step(
+        self,
+        *,
+        thread_id: UUID,
+        case_id: str,
+        incident_id: str | None,
+        checkpoint_cursor: str,
+        checkpoint_payload: dict[str, Any] | None = None,
+        consumed_event_id: str | None = None,
+    ) -> None:
+        """Persist completed step checkpoint on thread and mark buffered event consumed."""
+        with open_backend_service_transaction(self._settings) as conn:
+            self._acquire_pg_locks(conn, case_id=case_id, incident_id=incident_id)
+            conn.execute(
+                """
+                UPDATE app.v4_workflow_threads
+                SET status = 'COMPLETED',
+                    checkpoint_cursor = %s,
+                    checkpoint_payload = COALESCE(%s::jsonb, checkpoint_payload),
+                    revision = revision + 1,
+                    active_lease_owner = NULL,
+                    lease_until = NULL,
+                    updated_at = now()
+                WHERE id = %s AND status <> 'CANCELLED'
+                """,
+                (
+                    checkpoint_cursor,
+                    json.dumps(checkpoint_payload) if checkpoint_payload is not None else None,
+                    str(thread_id),
+                ),
+            )
+            if consumed_event_id:
+                conn.execute(
+                    """
+                    UPDATE app.v4_event_inbox
+                    SET processing_status = 'CONSUMED', consumed_at = now()
+                    WHERE event_id = %s AND processing_status = 'BUFFERED'
+                    """,
+                    (consumed_event_id,),
+                )
+
+    def fail_thread_step(
+        self,
+        *,
+        thread_id: UUID,
+        case_id: str,
+        dead_letter: bool,
+    ) -> None:
+        """Persist failed or terminal DEAD_LETTER state on thread cleanly."""
+        next_status = "DEAD_LETTER" if dead_letter else "FAILED"
+        with open_backend_service_transaction(self._settings) as conn:
+            self._acquire_pg_locks(conn, case_id=case_id)
+            conn.execute(
+                """
+                UPDATE app.v4_workflow_threads
+                SET status = %s,
+                    active_lease_owner = NULL,
+                    lease_until = NULL,
+                    updated_at = now()
+                WHERE id = %s AND status <> 'CANCELLED'
+                """,
+                (next_status, str(thread_id)),
+            )
+
+    def record_verified_timer_wake(
+        self,
+        *,
+        thread_id: UUID,
+        case_id: str,
+        wake_job_id: UUID,
+        epoch: int,
+    ) -> str | None:
+        """Confirm a persisted woken timer row exists and emit idempotent outbox audit."""
+        with open_backend_service_transaction(self._settings) as conn:
+            self._acquire_pg_locks(conn, case_id=case_id)
+            w_row = conn.execute(
+                """
+                SELECT id::text, cycle_id, wait_kind
+                FROM app.v4_workflow_waits
+                WHERE thread_id = %s
+                  AND status IN ('WOKEN_BY_TIMER', 'WOKEN_BY_EVENT')
+                ORDER BY woken_at DESC NULLS LAST, created_at DESC
+                LIMIT 1
+                """,
+                (str(thread_id),),
+            ).fetchone()
+            if w_row is None:
+                return None
+            wait_id = str(w_row[0])
+            cursor = f"woken:{w_row[1] or wait_id}"
+            corr_uuid = str(uuid5(NAMESPACE_URL, f"v4-wake:{wake_job_id}"))
+            agg_uuid = (
+                case_id
+                if len(case_id) == 36
+                else str(uuid5(NAMESPACE_URL, f"v4-case:{case_id}"))
+            )
+            conn.execute(
+                """
+                INSERT INTO app.outbox_events (
+                    aggregate_type, aggregate_id, event_type, schema_version,
+                    correlation_id, actor_kind, actor_id, safe_payload,
+                    idempotency_key, delivery_status
+                )
+                VALUES (
+                    'v4_case', %s::uuid, 'v4.timer_wake_processed', 1,
+                    %s::uuid, 'system', 'v4-durable-worker', %s::jsonb, %s, 'PENDING'
+                )
+                ON CONFLICT (idempotency_key) DO NOTHING
+                """,
+                (
+                    agg_uuid,
+                    corr_uuid,
+                    json.dumps(
+                        {
+                            "wait_id": wait_id,
+                            "cycle_id": w_row[1],
+                            "wait_kind": str(w_row[2]),
+                            "epoch": epoch,
+                        }
+                    ),
+                    f"v4-wake-outbox:{wake_job_id}",
+                ),
+            )
+            conn.execute(
+                """
+                UPDATE app.v4_workflow_threads
+                SET status = 'READY',
+                    checkpoint_cursor = %s,
+                    revision = revision + 1,
+                    active_lease_owner = NULL,
+                    lease_until = NULL,
+                    updated_at = now()
+                WHERE id = %s AND status <> 'CANCELLED'
+                """,
+                (cursor, str(thread_id)),
+            )
+            return cursor

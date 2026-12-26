@@ -100,7 +100,10 @@ async function authorizedFetch(path: string, init: RequestInit = {}): Promise<Re
   }
 
   if (!response.ok) {
-    let message = 'Request failed. Please review your input and try again.'
+    let message =
+      response.status >= 500
+        ? `The LokSuno server encountered an internal error (HTTP ${response.status}). Please try again or check the server logs.`
+        : 'Request failed. Please review your input and try again.'
     try {
       const errBody = (await response.json()) as { detail?: unknown }
       if (typeof errBody.detail === 'string' && errBody.detail.trim()) {

@@ -71,8 +71,8 @@ export function V4StudioPolicyAdapter({
         return
       }
       setApiAvailable(true)
-      const active = res.data.find((r) => r.active) ?? null
-      const prior = res.data.find((r) => !r.active) ?? null
+      const active = res.data.find((r) => r.status === 'ACTIVE') ?? null
+      const prior = res.data.find((r) => r.status !== 'ACTIVE') ?? null
       setActiveRevisionId(active?.revision_id ?? null)
       setPriorRevisionId(prior?.revision_id ?? null)
       setFeedback({
@@ -154,7 +154,7 @@ export function V4StudioPolicyAdapter({
         ok: res.data.valid,
         text: res.data.valid
           ? 'Draft validated cleanly by server policy rules.'
-          : `Validation issues: ${res.data.issues.join('; ')}`,
+          : `Validation issues: ${res.data.errors.join('; ')}`,
       }
     })
   }

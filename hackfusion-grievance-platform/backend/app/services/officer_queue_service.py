@@ -42,6 +42,30 @@ PRIORITY_RANK_CASE_SQL = (
 
 VALID_PRIORITIES: frozenset[str] = frozenset({"CRITICAL", "HIGH", "MEDIUM", "LOW"})
 
+ILIKE_ESCAPE_CHAR = "!"
+
+
+def build_ilike_contains_pattern(
+    value: str,
+    *,
+    escape_char: str = ILIKE_ESCAPE_CHAR,
+) -> str:
+    """Build a parameterized case-insensitive substring ILIKE pattern.
+
+    Escapes the escape character itself first, then '%' and '_', ensuring
+    PostgreSQL interprets all user-supplied characters literally under
+    standard_conforming_strings = on with a single-character ESCAPE clause.
+    """
+    if len(escape_char) != 1:
+        raise ValueError("ILIKE escape_char must be a single character.")
+    escaped = (
+        value.replace(escape_char, escape_char + escape_char)
+        .replace("%", escape_char + "%")
+        .replace("_", escape_char + "_")
+    )
+    return f"%{escaped}%"
+
+
 SORT_ORDER_SQL: dict[QueueSortOption, str] = {
     "newest": "g.created_at DESC, g.id DESC",
     "oldest": "g.created_at ASC, g.id ASC",
@@ -271,16 +295,15 @@ def list_department_work_queue(
             where_params.append(datetime.combine(query.date_to, time.max, tzinfo=UTC))
 
         if clean_search is not None:
-            escaped = clean_search.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
-            pattern = f"%{escaped}%"
+            pattern = build_ilike_contains_pattern(clean_search)
             where_clauses.append(
                 "("
-                "g.tracking_ref ILIKE %s ESCAPE '\\\\' "
-                "OR g.title ILIKE %s ESCAPE '\\\\' "
-                "OR g.public_summary ILIKE %s ESCAPE '\\\\' "
-                "OR cm.category_name ILIKE %s ESCAPE '\\\\' "
-                "OR cm.subcategory ILIKE %s ESCAPE '\\\\' "
-                "OR COALESCE(g.broad_locality, '') ILIKE %s ESCAPE '\\\\'"
+                f"g.tracking_ref ILIKE %s ESCAPE '{ILIKE_ESCAPE_CHAR}' "
+                f"OR g.title ILIKE %s ESCAPE '{ILIKE_ESCAPE_CHAR}' "
+                f"OR g.public_summary ILIKE %s ESCAPE '{ILIKE_ESCAPE_CHAR}' "
+                f"OR cm.category_name ILIKE %s ESCAPE '{ILIKE_ESCAPE_CHAR}' "
+                f"OR cm.subcategory ILIKE %s ESCAPE '{ILIKE_ESCAPE_CHAR}' "
+                f"OR COALESCE(g.broad_locality, '') ILIKE %s ESCAPE '{ILIKE_ESCAPE_CHAR}'"
                 ")"
             )
             where_params.extend([pattern] * 6)

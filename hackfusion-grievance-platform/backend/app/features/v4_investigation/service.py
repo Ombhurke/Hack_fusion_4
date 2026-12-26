@@ -325,14 +325,18 @@ def register_a03_v4_handler(
     graph_revision: str = "v4-a03-investigation-v1",
 ) -> None:
     """Register the A03 investigation step onto the A02 durable runtime registry."""
-    from app.features.v4_runtime import StepOutcome, register_v4_worker_handler
+    from app.features.v4_runtime import StepOutcome, V4RuntimeError, register_v4_worker_handler
 
     def _handler(ctx: DurableExecutionContext) -> StepOutcome:
         raw_intake = ctx.job.payload.get("intake")
         if not isinstance(raw_intake, dict):
-            return StepOutcome(
-                outcome_kind="COMPLETED",
-                next_cursor="a03-no-intake-payload",
+            raise V4RuntimeError(
+                "V4_MISSING_INTAKE_PAYLOAD",
+                (
+                    f"Durable investigation job {ctx.job.job_id} for case {ctx.thread.case_id} "
+                    "is missing its canonical intake payload."
+                ),
+                retryable=False,
             )
         intake = InvestigationIntakeInput.model_validate(raw_intake)
         out = orchestrator.investigate(intake)
@@ -347,3 +351,143 @@ def register_a03_v4_handler(
         )
 
     register_v4_worker_handler(graph_revision, _handler)
+
+
+def register_default_v4_a03_postgres_handler(
+    settings: object,
+    *,
+    graph_revision: str = "v4-a03-investigation-v1",
+) -> None:
+    """Register the real PostgreSQL-backed A03 investigation handler if unset.
+
+    Reads canonical case fields and the active published employee revision directly
+    from PostgreSQL — never substitutes preset snapshots or returns false success on
+    missing case data or unpublished employees.
+    """
+    from app.core.database import open_backend_service_transaction
+    from app.features.v4_runtime import (
+        StepOutcome,
+        V4RuntimeError,
+        get_v4_worker_handler,
+        register_v4_worker_handler,
+    )
+
+    if get_v4_worker_handler(graph_revision) is not None:
+        return
+
+    def _pg_handler(ctx: DurableExecutionContext) -> StepOutcome:
+        case_key = ctx.thread.grievance_id or ctx.thread.case_id
+        with open_backend_service_transaction(settings) as conn:  # type: ignore[arg-type]
+            row = conn.execute(
+                """
+                SELECT g.id::text, g.tracking_ref, g.title, g.public_summary,
+                       COALESCE(pd.raw_complaint_text, g.public_summary),
+                       g.category_id, d.source_department_id, g.department_id::text,
+                       cm.sla_days, g.priority, g.auto_resolution_allowed,
+                       g.is_sensitive, g.identity_hiding, g.preferred_language,
+                       j.jurisdiction_code, g.broad_taluka, g.broad_locality,
+                       da.active_published_revision_id::text,
+                       dar.content_sha256,
+                       dar.revision_number
+                FROM app.grievances g
+                JOIN app.category_master cm ON cm.category_id = g.category_id
+                JOIN app.departments d ON d.id = g.department_id
+                LEFT JOIN app.jurisdictions j ON j.id = g.jurisdiction_id
+                LEFT JOIN app.grievance_private_details pd ON pd.grievance_id = g.id
+                LEFT JOIN app.department_agents da
+                  ON da.department_id = g.department_id AND da.status = 'active'
+                LEFT JOIN app.department_agent_revisions dar
+                  ON dar.id = da.active_published_revision_id
+                WHERE g.id::text = %s OR g.tracking_ref = %s
+                LIMIT 1
+                """,
+                (str(case_key), str(case_key)),
+            ).fetchone()
+            if row is None:
+                raise V4RuntimeError(
+                    "V4_CASE_NOT_FOUND",
+                    f"Canonical grievance '{case_key}' was not found for v4 investigation.",
+                    retryable=False,
+                )
+            active_rev_id = str(row[17]) if row[17] is not None else None
+            if not active_rev_id:
+                raise V4RuntimeError(
+                    "V4_EMPLOYEE_NOT_PUBLISHED",
+                    (
+                        f"Department {row[6]} has no active published AI employee revision "
+                        f"for case {row[1]}."
+                    ),
+                    retryable=False,
+                )
+            lang_raw = str(row[13] or "en")
+            lang = lang_raw if lang_raw in {"en", "hi", "mr"} else "en"
+            prio = str(row[9] or "MEDIUM").upper()
+            intake = InvestigationIntakeInput(
+                case_id=str(row[0]),
+                tracking_ref=str(row[1]),
+                epoch=ctx.thread.epoch,
+                idempotency_key=f"v4-a03:{row[0]}:e{ctx.thread.epoch}:r{active_rev_id}",
+                title=str(row[2]),
+                description=str(row[4] or row[3] or row[2]),
+                category_id=str(row[5]),
+                department_code=str(row[6]),
+                sla_days=max(1, int(row[8] or 5)),
+                category_priority=prio,  # type: ignore[arg-type]
+                auto_resolution_allowed=bool(row[10]),
+                is_urgent=(prio == "CRITICAL"),
+                is_sensitive=bool(row[11]),
+                identity_hiding=bool(row[12]),
+                preferred_language=lang,  # type: ignore[arg-type]
+                jurisdiction_code=str(row[14]) if row[14] is not None else None,
+                taluka=str(row[15]) if row[15] is not None else None,
+                locality=str(row[16]) if row[16] is not None else None,
+                has_photo=False,
+            )
+            out = InvestigationOrchestrator().investigate(intake)
+            import json as _json
+
+            asset_or_zone = str(
+                out.c2_packet.asset_or_zone or intake.locality or intake.department_code
+            )
+            conn.execute(
+                """
+                INSERT INTO app.v4_investigation_runs (
+                    case_id, grievance_id, epoch, idempotency_key,
+                    intake_routing, department_code, jurisdiction_code,
+                    asset_or_zone, risk_level, is_urgent, is_sensitive,
+                    identity_hiding, c2_packet
+                )
+                VALUES (%s, %s::uuid, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s::jsonb)
+                ON CONFLICT (idempotency_key) DO NOTHING
+                """,
+                (
+                    str(row[0]),
+                    str(row[0]),
+                    ctx.thread.epoch,
+                    intake.idempotency_key,
+                    out.intake_routing,
+                    str(row[6]),
+                    intake.jurisdiction_code,
+                    asset_or_zone,
+                    out.risk_level,
+                    bool(intake.is_urgent),
+                    bool(intake.is_sensitive),
+                    bool(intake.identity_hiding),
+                    _json.dumps(out.c2_packet.model_dump(mode="json")),
+                ),
+            )
+        return StepOutcome(
+            outcome_kind="COMPLETED",
+            next_cursor=f"a03:{out.intake_routing}",
+            checkpoint_payload={
+                "c2_packet_id": out.c2_packet.packet_id,
+                "intake_routing": out.intake_routing,
+                "risk_level": out.risk_level,
+                "department_code": str(row[6]),
+                "pinned_revision_id": active_rev_id,
+                "pinned_revision_sha256": str(row[18] or ""),
+                "pinned_revision_number": int(row[19] or 1),
+            },
+        )
+
+    register_v4_worker_handler(graph_revision, _pg_handler)

@@ -42,6 +42,16 @@ DROP POLICY IF EXISTS v4_coverage_snapshots_service_all ON app.v4_coverage_snaps
 CREATE POLICY v4_coverage_snapshots_service_all ON app.v4_coverage_snapshots
     FOR ALL TO service_role USING (true) WITH CHECK (true);
 
+DO $$
+BEGIN
+    IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'loksuno_service_worker') THEN
+        EXECUTE 'GRANT SELECT, INSERT ON TABLE app.v4_coverage_snapshots TO loksuno_service_worker';
+        EXECUTE 'DROP POLICY IF EXISTS v4_coverage_snapshots_worker_all ON app.v4_coverage_snapshots';
+        EXECUTE 'CREATE POLICY v4_coverage_snapshots_worker_all ON app.v4_coverage_snapshots FOR ALL TO loksuno_service_worker USING (true) WITH CHECK (true)';
+    END IF;
+END
+$$;
+
 -- Cohort response coverage counters are staff-only (citizens never see other citizens' tallies).
 DROP POLICY IF EXISTS v4_coverage_snapshots_staff_select ON app.v4_coverage_snapshots;
 CREATE POLICY v4_coverage_snapshots_staff_select ON app.v4_coverage_snapshots
@@ -50,12 +60,14 @@ CREATE POLICY v4_coverage_snapshots_staff_select ON app.v4_coverage_snapshots
         EXISTS (
             SELECT 1 FROM app.v4_consultation_cycles c
             JOIN app.grievances g ON g.id = c.grievance_id
-            JOIN app.staff_assignments sa ON sa.department_id = g.department_id OR sa.role = 'admin'
+            JOIN app.staff_assignments sa
+              ON sa.role = 'admin'
+              OR (sa.role = 'supervisor' AND sa.department_id = g.department_id)
+              OR (sa.role = 'officer' AND sa.department_id = g.department_id AND (sa.jurisdiction_id IS NULL OR sa.jurisdiction_id = g.jurisdiction_id))
             WHERE c.cycle_id = v4_coverage_snapshots.cycle_id
-              AND sa.user_id = auth.uid()
+              AND sa.user_id = app.current_actor_id()
               AND sa.is_active = true
               AND (sa.expires_at IS NULL OR sa.expires_at > now())
-              AND sa.role IN ('officer', 'supervisor', 'admin')
         )
     );
 

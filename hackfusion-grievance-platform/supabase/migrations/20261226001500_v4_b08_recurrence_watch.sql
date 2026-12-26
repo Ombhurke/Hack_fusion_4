@@ -65,18 +65,33 @@ DROP POLICY IF EXISTS v4_recurrence_candidates_service_all ON app.v4_recurrence_
 CREATE POLICY v4_recurrence_candidates_service_all ON app.v4_recurrence_candidates
     FOR ALL TO service_role USING (true) WITH CHECK (true);
 
+DO $$
+BEGIN
+    IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'loksuno_service_worker') THEN
+        EXECUTE 'GRANT SELECT, INSERT, UPDATE ON TABLE app.v4_recurrence_watches TO loksuno_service_worker';
+        EXECUTE 'GRANT SELECT, INSERT ON TABLE app.v4_recurrence_candidates TO loksuno_service_worker';
+        EXECUTE 'DROP POLICY IF EXISTS v4_recurrence_watches_worker_all ON app.v4_recurrence_watches';
+        EXECUTE 'CREATE POLICY v4_recurrence_watches_worker_all ON app.v4_recurrence_watches FOR ALL TO loksuno_service_worker USING (true) WITH CHECK (true)';
+        EXECUTE 'DROP POLICY IF EXISTS v4_recurrence_candidates_worker_all ON app.v4_recurrence_candidates';
+        EXECUTE 'CREATE POLICY v4_recurrence_candidates_worker_all ON app.v4_recurrence_candidates FOR ALL TO loksuno_service_worker USING (true) WITH CHECK (true)';
+    END IF;
+END
+$$;
+
 DROP POLICY IF EXISTS v4_recurrence_watches_staff_select ON app.v4_recurrence_watches;
 CREATE POLICY v4_recurrence_watches_staff_select ON app.v4_recurrence_watches
     FOR SELECT TO authenticated
     USING (
         EXISTS (
             SELECT 1 FROM app.grievances g
-            JOIN app.staff_assignments sa ON sa.department_id = g.department_id OR sa.role = 'admin'
+            JOIN app.staff_assignments sa
+              ON sa.role = 'admin'
+              OR (sa.role = 'supervisor' AND sa.department_id = g.department_id)
+              OR (sa.role = 'officer' AND sa.department_id = g.department_id AND (sa.jurisdiction_id IS NULL OR sa.jurisdiction_id = g.jurisdiction_id))
             WHERE g.id = grievance_id
-              AND sa.user_id = auth.uid()
+              AND sa.user_id = app.current_actor_id()
               AND sa.is_active = true
               AND (sa.expires_at IS NULL OR sa.expires_at > now())
-              AND sa.role IN ('officer', 'supervisor', 'admin')
         )
     );
 
@@ -87,12 +102,14 @@ CREATE POLICY v4_recurrence_candidates_staff_select ON app.v4_recurrence_candida
         EXISTS (
             SELECT 1 FROM app.v4_recurrence_watches w
             JOIN app.grievances g ON g.id = w.grievance_id
-            JOIN app.staff_assignments sa ON sa.department_id = g.department_id OR sa.role = 'admin'
+            JOIN app.staff_assignments sa
+              ON sa.role = 'admin'
+              OR (sa.role = 'supervisor' AND sa.department_id = g.department_id)
+              OR (sa.role = 'officer' AND sa.department_id = g.department_id AND (sa.jurisdiction_id IS NULL OR sa.jurisdiction_id = g.jurisdiction_id))
             WHERE w.watch_id = v4_recurrence_candidates.watch_id
-              AND sa.user_id = auth.uid()
+              AND sa.user_id = app.current_actor_id()
               AND sa.is_active = true
               AND (sa.expires_at IS NULL OR sa.expires_at > now())
-              AND sa.role IN ('officer', 'supervisor', 'admin')
         )
     );
 

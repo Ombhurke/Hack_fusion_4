@@ -1059,45 +1059,132 @@ class PostgresWorkflowWorker:
             self._v4_job_runner(job)
             return
 
-        from app.features.v4_runtime.runner import get_v4_worker_handler
+        from app.features.v4_runtime.adapters import C1RuntimeAdapters
+        from app.features.v4_runtime.runner import (
+            DurableExecutionContext,
+            get_v4_worker_handler,
+        )
+        from app.features.v4_runtime.schemas import AuthorityCheckContext, V4RuntimeError
+        from app.features.v4_runtime.store import PostgresV4RuntimeStore
 
-        with open_backend_service_transaction(self._settings) as conn:
-            row = conn.execute(
-                """
-                SELECT wj.workflow_thread_id,
-                       wj.workflow_epoch,
-                       wj.pinned_graph_revision,
-                       wj.checkpoint_cursor,
-                       t.status,
-                       t.authority_version,
-                       t.case_id
-                FROM app.workflow_jobs wj
-                LEFT JOIN app.v4_workflow_threads t ON t.id = wj.workflow_thread_id
-                WHERE wj.id = %s
-                """,
-                (str(job.id),),
-            ).fetchone()
-        if row is None:
+        pg_store = PostgresV4RuntimeStore(self._settings)
+        loaded = pg_store.load_thread_and_job(job.id)
+        if loaded is None:
             raise WorkflowJobExecutionError(
                 "V4_JOB_NOT_FOUND",
-                f"Workflow job {job.id} no longer exists.",
+                f"Workflow job {job.id} or linked v4 thread no longer exists.",
                 retryable=False,
             )
-        pinned_revision = str(row[2] or "").strip()
-        thread_status = str(row[4] or "")
-        if thread_status == "CANCELLED":
-            logger.info("Skipping v4 job %s for cancelled thread case=%s", job.id, row[6])
+
+        dur_job, thread, buffered_event = loaded
+        if thread.status == "CANCELLED":
+            logger.info("Skipping v4 job %s for cancelled thread case=%s", job.id, thread.case_id)
             return
+        if dur_job.workflow_epoch != thread.epoch:
+            pg_store.fail_thread_step(
+                thread_id=thread.thread_id, case_id=thread.case_id, dead_letter=True
+            )
+            raise WorkflowJobExecutionError(
+                "V4_EPOCH_MISMATCH",
+                (
+                    f"Job epoch {dur_job.workflow_epoch} does not match live thread epoch "
+                    f"{thread.epoch}."
+                ),
+                retryable=False,
+            )
+
+        pinned_revision = dur_job.pinned_graph_revision.strip()
+        if pinned_revision == "v4-a03-investigation-v1":
+            from app.features.v4_investigation.service import (
+                register_default_v4_a03_postgres_handler,
+            )
+
+            register_default_v4_a03_postgres_handler(self._settings)
         handler = get_v4_worker_handler(pinned_revision) if pinned_revision else None
+
+        # Never silently acknowledge an unregistered scheduled wake as success.
         if handler is None and job.job_type == "v4_scheduled_wake":
-            # Scheduled timer wake completed deterministically without blocking or AI calls.
+            cursor = pg_store.record_verified_timer_wake(
+                thread_id=thread.thread_id,
+                case_id=thread.case_id,
+                wake_job_id=job.id,
+                epoch=thread.epoch,
+            )
+            if cursor is None:
+                pg_store.fail_thread_step(
+                    thread_id=thread.thread_id, case_id=thread.case_id, dead_letter=True
+                )
+                raise WorkflowJobExecutionError(
+                    "V4_UNREGISTERED_WAKE_WITHOUT_WAIT",
+                    (
+                        f"Scheduled wake job {job.id} has no registered handler for "
+                        f"'{pinned_revision or 'unset'}' and no woken persisted wait row."
+                    ),
+                    retryable=False,
+                )
             return
+
         if handler is None:
+            pg_store.fail_thread_step(
+                thread_id=thread.thread_id, case_id=thread.case_id, dead_letter=True
+            )
             raise WorkflowJobExecutionError(
                 "V4_PINNED_REVISION_NOT_FOUND",
                 f"No pinned v4 handler registered for revision '{pinned_revision or 'unset'}'.",
                 retryable=False,
             )
+
+        ctx = DurableExecutionContext(
+            store=pg_store,  # type: ignore[arg-type]
+            adapters=C1RuntimeAdapters(pg_store),  # type: ignore[arg-type]
+            job=dur_job,
+            thread=thread,
+            worker_id=self._worker_id,
+            lease_seconds=self._lease_seconds,
+            authority_context=AuthorityCheckContext(
+                expected_epoch=thread.epoch,
+                required_authority_version=thread.authority_version,
+            ),
+        )
+        try:
+            outcome = handler(ctx)
+        except V4RuntimeError as exc:
+            is_dead = (not exc.retryable) or (job.attempt_count >= self._max_attempts)
+            pg_store.fail_thread_step(
+                thread_id=thread.thread_id, case_id=thread.case_id, dead_letter=is_dead
+            )
+            raise WorkflowJobExecutionError(
+                exc.error_code,
+                exc.detail,
+                retryable=exc.retryable,
+            ) from exc
+
+        consumed_event_id = buffered_event["event_id"] if buffered_event is not None else None
+        if outcome.outcome_kind == "WAIT":
+            pg_store.persist_wait_and_release_lease(
+                thread_id=thread.thread_id,
+                case_id=thread.case_id,
+                incident_id=thread.incident_id,
+                epoch=thread.epoch,
+                pinned_graph_revision=pinned_revision,
+                wait_kind=outcome.wait_kind or "EVENT_OR_TIMER",
+                resume_event_kind=outcome.resume_event_kind,
+                wake_at=outcome.wake_at,
+                cycle_id=outcome.cycle_id,
+                checkpoint_cursor=outcome.next_cursor,
+                checkpoint_payload=outcome.checkpoint_payload,
+                consumed_event_id=consumed_event_id,
+            )
+            return
+
+        pg_store.complete_thread_step(
+            thread_id=thread.thread_id,
+            case_id=thread.case_id,
+            incident_id=thread.incident_id,
+            checkpoint_cursor=outcome.next_cursor,
+            checkpoint_payload=outcome.checkpoint_payload,
+            consumed_event_id=consumed_event_id,
+        )
 
     def run_v4_due_timer_sweep(self) -> int:
         """Promote due v4 persisted waits whose wake_at <= now() into PENDING wake jobs."""

@@ -23,6 +23,11 @@ import type { StudioDeptCode, StudioPolicyPreset } from '../v4-studio'
 
 export const MAX_PROOF_UPLOAD_BYTES = 10 * 1024 * 1024
 
+const _DEFAULT_ORIGIN = (
+  (import.meta.env.VITE_API_BASE_URL as string | undefined)?.trim() || 'http://127.0.0.1:8000'
+).replace(/\/+$/, '')
+export const DEFAULT_V4_API_BASE_URL = `${_DEFAULT_ORIGIN}/api/v1`
+
 export type V4ApiErrorKind =
   | 'forbidden'
   | 'stale'
@@ -156,7 +161,7 @@ export async function fetchProofPackageEvidence(params: {
   apiBaseUrl?: string
   signal?: AbortSignal
 }): Promise<V4ApiResult<ProofEvidenceItemView[]>> {
-  const base = params.apiBaseUrl ?? '/api/v1'
+  const base = params.apiBaseUrl ?? DEFAULT_V4_API_BASE_URL
   const res = await v4FetchJson<ProofEvidenceApiDto[]>(
     `${base}/v4/proof/packages/${encodeURIComponent(params.packageId)}/evidence`,
     params.authToken,
@@ -185,7 +190,7 @@ export async function uploadProofEvidenceFile(params: {
       httpStatus: 413,
     }
   }
-  const base = params.apiBaseUrl ?? '/api/v1'
+  const base = params.apiBaseUrl ?? DEFAULT_V4_API_BASE_URL
   const form = new FormData()
   form.append('file', params.file)
   form.append('case_id', params.caseId)
@@ -212,7 +217,7 @@ export async function refreshSignedProofLink(params: {
   authToken: string
   apiBaseUrl?: string
 }): Promise<V4ApiResult<SignedProofLinkDto>> {
-  const base = params.apiBaseUrl ?? '/api/v1'
+  const base = params.apiBaseUrl ?? DEFAULT_V4_API_BASE_URL
   return v4FetchJson<SignedProofLinkDto>(
     `${base}/v4/proof/evidence/${encodeURIComponent(params.evidenceId)}/signed-link`,
     params.authToken,
@@ -241,7 +246,7 @@ export async function fetchCaseNoticeReceipts(params: {
   apiBaseUrl?: string
   signal?: AbortSignal
 }): Promise<V4ApiResult<NoticeReceiptItemView[]>> {
-  const base = params.apiBaseUrl ?? '/api/v1'
+  const base = params.apiBaseUrl ?? DEFAULT_V4_API_BASE_URL
   const res = await v4FetchJson<NoticeReceiptApiDto[]>(
     `${base}/v4/notices/cases/${encodeURIComponent(params.caseId)}/receipts`,
     params.authToken,
@@ -296,7 +301,7 @@ export async function submitConsultationReply(params: {
   authToken: string
   apiBaseUrl?: string
 }): Promise<V4ApiResult<ConsultationReplyOutcomeDto>> {
-  const base = params.apiBaseUrl ?? '/api/v1'
+  const base = params.apiBaseUrl ?? DEFAULT_V4_API_BASE_URL
   return v4FetchJson<ConsultationReplyOutcomeDto>(
     `${base}/v4/consultation/cycles/${encodeURIComponent(params.cycleId)}/replies`,
     params.authToken,
@@ -341,7 +346,7 @@ export async function fetchLatestCycleCoverage(params: {
   apiBaseUrl?: string
   signal?: AbortSignal
 }): Promise<V4ApiResult<CoverageEvaluationApiDto | null>> {
-  const base = params.apiBaseUrl ?? '/api/v1'
+  const base = params.apiBaseUrl ?? DEFAULT_V4_API_BASE_URL
   return v4FetchJson<CoverageEvaluationApiDto | null>(
     `${base}/v4/coverage/cycles/${encodeURIComponent(params.cycleId)}/latest`,
     params.authToken,
@@ -376,7 +381,7 @@ export async function fetchCaseReviewEntries(params: {
   apiBaseUrl?: string
   signal?: AbortSignal
 }): Promise<V4ApiResult<ReviewQueueEntryApiDto[]>> {
-  const base = params.apiBaseUrl ?? '/api/v1'
+  const base = params.apiBaseUrl ?? DEFAULT_V4_API_BASE_URL
   return v4FetchJson<ReviewQueueEntryApiDto[]>(
     `${base}/v4/review/cases/${encodeURIComponent(params.caseId)}/entries`,
     params.authToken,
@@ -393,7 +398,7 @@ export async function submitIndependentReviewDecision(params: {
   authToken: string
   apiBaseUrl?: string
 }): Promise<V4ApiResult<Record<string, unknown>>> {
-  const base = params.apiBaseUrl ?? '/api/v1'
+  const base = params.apiBaseUrl ?? DEFAULT_V4_API_BASE_URL
   return v4FetchJson<Record<string, unknown>>(
     `${base}/v4/review/packets/${encodeURIComponent(params.packetId)}/decisions`,
     params.authToken,
@@ -437,7 +442,7 @@ export async function fetchCaseRecurrenceWatches(params: {
   apiBaseUrl?: string
   signal?: AbortSignal
 }): Promise<V4ApiResult<RecurrenceWatchApiDto[]>> {
-  const base = params.apiBaseUrl ?? '/api/v1'
+  const base = params.apiBaseUrl ?? DEFAULT_V4_API_BASE_URL
   return v4FetchJson<RecurrenceWatchApiDto[]>(
     `${base}/v4/recurrence/cases/${encodeURIComponent(params.caseId)}/watches`,
     params.authToken,
@@ -453,7 +458,7 @@ export async function fetchWatchCandidates(params: {
   apiBaseUrl?: string
   signal?: AbortSignal
 }): Promise<V4ApiResult<RecurrenceCandidateView[]>> {
-  const base = params.apiBaseUrl ?? '/api/v1'
+  const base = params.apiBaseUrl ?? DEFAULT_V4_API_BASE_URL
   const res = await v4FetchJson<RecurrenceMatchApiDto[]>(
     `${base}/v4/recurrence/watches/${encodeURIComponent(params.watchId)}/candidates`,
     params.authToken,
@@ -479,28 +484,43 @@ export async function fetchWatchCandidates(params: {
 
 export interface StudioRevisionApiDto {
   revision_id: string
+  version: number
   department_code: StudioDeptCode
-  version_number: number
-  model_name: string
-  consultation_days: number
-  photo_required: boolean
-  active: boolean
+  policy: {
+    department_code: StudioDeptCode
+    employee_name: string
+    model_name: string
+    rubric_version: string
+    photo_required: boolean
+    consultation_days: number
+    max_tool_calls: number
+    allowed_sources: string[]
+    allowed_tools: string[]
+    sensitive_auto_close: false
+  }
+  published_by: string
+  published_at: string
+  status: 'ACTIVE' | 'ROLLED_BACK' | 'SUPERSEDED'
 }
 
 export interface StudioValidationReportDto {
   valid: boolean
-  issues: string[]
+  errors: string[]
+  warnings: string[]
 }
 
 function toStudioDraftBody(draft: StudioPolicyPreset & { modelName: string }) {
   return {
     department_code: draft.departmentCode,
-    department_name: draft.departmentName,
-    rubric_version: draft.rubricVersion,
+    employee_name: `${draft.departmentName} Coordinator`,
     model_name: draft.modelName,
+    rubric_version: draft.rubricVersion,
     photo_required: draft.photoRequired,
     consultation_days: draft.consultationDays,
-    allow_sensitive_auto_close: false,
+    max_tool_calls: 6,
+    allowed_sources: ['department_sop', 'case_history'],
+    allowed_tools: ['case.get', 'knowledge.retrieve', 'detect_related_incidents'],
+    sensitive_auto_close: false,
   }
 }
 
@@ -510,7 +530,7 @@ export async function fetchStudioRevisions(params: {
   apiBaseUrl?: string
   signal?: AbortSignal
 }): Promise<V4ApiResult<StudioRevisionApiDto[]>> {
-  const base = params.apiBaseUrl ?? '/api/v1'
+  const base = params.apiBaseUrl ?? DEFAULT_V4_API_BASE_URL
   return v4FetchJson<StudioRevisionApiDto[]>(
     `${base}/v4/studio/${encodeURIComponent(params.departmentCode)}/revisions`,
     params.authToken,
@@ -523,7 +543,7 @@ export async function validateStudioPolicyDraft(params: {
   authToken: string
   apiBaseUrl?: string
 }): Promise<V4ApiResult<StudioValidationReportDto>> {
-  const base = params.apiBaseUrl ?? '/api/v1'
+  const base = params.apiBaseUrl ?? DEFAULT_V4_API_BASE_URL
   return v4FetchJson<StudioValidationReportDto>(`${base}/v4/studio/validate`, params.authToken, {
     method: 'POST',
     body: JSON.stringify(toStudioDraftBody(params.draft)),
@@ -535,7 +555,7 @@ export async function simulateStudioPolicyDraft(params: {
   authToken: string
   apiBaseUrl?: string
 }): Promise<V4ApiResult<Record<string, unknown>>> {
-  const base = params.apiBaseUrl ?? '/api/v1'
+  const base = params.apiBaseUrl ?? DEFAULT_V4_API_BASE_URL
   return v4FetchJson<Record<string, unknown>>(`${base}/v4/studio/simulate`, params.authToken, {
     method: 'POST',
     body: JSON.stringify(toStudioDraftBody(params.draft)),
@@ -547,7 +567,7 @@ export async function publishStudioPolicyDraft(params: {
   authToken: string
   apiBaseUrl?: string
 }): Promise<V4ApiResult<StudioRevisionApiDto>> {
-  const base = params.apiBaseUrl ?? '/api/v1'
+  const base = params.apiBaseUrl ?? DEFAULT_V4_API_BASE_URL
   return v4FetchJson<StudioRevisionApiDto>(`${base}/v4/studio/publish`, params.authToken, {
     method: 'POST',
     body: JSON.stringify(toStudioDraftBody(params.draft)),
@@ -560,7 +580,7 @@ export async function rollbackStudioPolicyRevision(params: {
   authToken: string
   apiBaseUrl?: string
 }): Promise<V4ApiResult<StudioRevisionApiDto>> {
-  const base = params.apiBaseUrl ?? '/api/v1'
+  const base = params.apiBaseUrl ?? DEFAULT_V4_API_BASE_URL
   return v4FetchJson<StudioRevisionApiDto>(
     `${base}/v4/studio/${encodeURIComponent(params.departmentCode)}/rollback/${encodeURIComponent(params.targetRevisionId)}`,
     params.authToken,
