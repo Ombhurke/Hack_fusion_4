@@ -101,7 +101,7 @@ def test_relapse_check_endpoint_returns_relapse_context() -> None:
     ]
 
     @contextmanager
-    def _fake_rls(_user_id, _settings):
+    def _fake_rls(*_args, **_kwargs):
         yield mock_conn
 
     settings = Settings(supabase_url="https://example.supabase.co")
@@ -129,7 +129,7 @@ def test_create_legacy_closed_record_persists_and_rejects_future_date() -> None:
     mock_conn.execute.return_value.fetchone.return_value = ("officer",)
 
     @contextmanager
-    def _fake_rls(_user_id, _settings):
+    def _fake_rls(*_args, **_kwargs):
         yield mock_conn
 
     settings = Settings(supabase_url="https://example.supabase.co")
@@ -140,7 +140,10 @@ def test_create_legacy_closed_record_persists_and_rejects_future_date() -> None:
     client = TestClient(app)
 
     past_closed = (datetime.now(UTC) - timedelta(days=15)).isoformat()
-    with patch("app.services.relapse_radar_service.open_rls_transaction", _fake_rls):
+    with (
+        patch("app.services.relapse_radar_service.open_rls_transaction", _fake_rls),
+        patch("app.services.relapse_radar_service.open_backend_service_transaction", _fake_rls),
+    ):
         resp = client.post(
             "/api/v1/officer/grievances/legacy-closed",
             json={

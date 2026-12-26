@@ -16,7 +16,7 @@ from pydantic import BaseModel, Field
 
 from app.core.auth import AuthenticatedCitizen
 from app.core.config import Settings
-from app.core.database import open_rls_transaction
+from app.core.database import open_backend_service_transaction, open_rls_transaction
 from app.features.audit.schemas import AuditEventInput
 from app.features.audit.service import record_audit_event, staff_actor_kind
 
@@ -237,15 +237,16 @@ def create_legacy_closed_record(
             )
         actor_role = str(role_row[0])
 
-        grievance_id = uuid.uuid4()
-        suffix = str(grievance_id).split("-")[0].upper()
-        tracking_ref = f"LEGACY-{closed_utc.strftime('%Y%m%d')}-{suffix}"
-        summary_note = (
-            f"Legacy closed record (prior ref: {payload.prior_reference.strip()})"
-            if payload.prior_reference and payload.prior_reference.strip()
-            else "Legacy closed municipal record imported via Officer Portal"
-        )
+    grievance_id = uuid.uuid4()
+    suffix = str(grievance_id).split("-")[0].upper()
+    tracking_ref = f"LEGACY-{closed_utc.strftime('%Y%m%d')}-{suffix}"
+    summary_note = (
+        f"Legacy closed record (prior ref: {payload.prior_reference.strip()})"
+        if payload.prior_reference and payload.prior_reference.strip()
+        else "Legacy closed municipal record imported via Officer Portal"
+    )
 
+    with open_backend_service_transaction(settings, actor_user_id=actor.user_id) as conn:
         conn.execute(
             """
             INSERT INTO app.grievances (
