@@ -333,6 +333,26 @@ class CoordinationConsultationSummaryView(BaseModel):
     recoveredExisting: bool = False
 
 
+class CoordinationResolutionGateView(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    canResolve: bool
+    blockingReasons: list[str] = Field(default_factory=list)
+    currentEpoch: int = 1
+    currentCycleId: str | None = None
+    currentCycleStatus: str | None = None
+    effectiveCitizenOutcome: str | None = None
+    hasLateOrConflictingReply: bool = False
+    finalizedEvidenceCount: int = 0
+    adequateInboundEvidenceCount: int = 0
+    proofPackageId: str | None = None
+    proofPackageVersion: int | None = None
+    photoRequired: bool = False
+    isSensitive: bool = False
+    rubricVersion: str | None = None
+    requiresVerifiedEvidence: bool = False
+
+
 class CoordinationProofSummaryView(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -341,6 +361,7 @@ class CoordinationProofSummaryView(BaseModel):
     requiresPhoto: bool
     noPhotoNote: str | None = None
     evidenceCount: int = 0
+    finalizedEvidenceCount: int = 0
     consultationDueIso: str | None = None
 
 
@@ -353,8 +374,12 @@ class V4CoordinationSnapshot(BaseModel):
     departmentCode: str
     departmentId: str
     workOrderTaskId: str | None = None
+    workOrderTitle: str | None = None
     workOrderStatus: str | None = None
     workOrderRevision: int = 1
+    workOrderOfficerReviewed: bool = False
+    workOrderOwningOfficerId: str | None = None
+    workOrderBlockerReasons: list[str] = Field(default_factory=list)
     epoch: int = 1
     threadStatus: str | None = None
     checkpointCursor: str | None = None
@@ -370,9 +395,149 @@ class V4CoordinationSnapshot(BaseModel):
     communications: list[CoordinationCommunicationView] = Field(default_factory=list)
     timers: CoordinationTimersView = Field(default_factory=CoordinationTimersView)
     evidencePolicy: CoordinationEvidencePolicyView | None = None
+    resolutionGate: CoordinationResolutionGateView | None = None
     proofSummary: CoordinationProofSummaryView | None = None
     consultationSummary: CoordinationConsultationSummaryView | None = None
     nextRequiredAction: str
+
+
+_ADEQUATE_EVIDENCE_LABELS = frozenset({"adequate", "sufficient", "verified"})
+
+
+def evaluate_final_resolution_gate(
+    *,
+    official_status: str,
+    photo_required: bool,
+    is_sensitive: bool,
+    rubric_version: str,
+    current_epoch: int,
+    current_cycle_id: str | None,
+    current_cycle_status: str | None,
+    effective_citizen_outcome: str | None,
+    has_late_or_conflicting_reply: bool,
+    finalized_evidence_count: int,
+    adequate_inbound_evidence_count: int,
+    proof_package_id: str | None = None,
+    proof_package_version: int | None = None,
+    override_dispute: bool = False,
+    top_role: str = "officer",
+) -> CoordinationResolutionGateView:
+    """Single authoritative final-resolution safety gate.
+
+    Rules enforced identically for snapshot UI readiness and server-side RESOLVE:
+    - A 10-character non-photo justification, an empty proof package row, or a merely
+      VALIDATED file format attachment NEVER suffices for closure.
+    - Effective feedback and evidence are scoped to the current epoch / active cycle / version.
+    - Physical-repair (`photo_required=True`) and sensitive (`is_sensitive=True`) cases always
+      require current verified relevant evidence (citizen `confirm` alone cannot bypass).
+    - Non-photo categories allow closure only on current verified relevant evidence OR timely
+      effective citizen `confirm` for the current epoch & cycle with zero conflict.
+    - Missing, uncertain (`unsure`), expired, late, or conflicting replies fail closed and
+      direct the officer to rework or independent review.
+    """
+    reasons: list[str] = []
+    verified_total = finalized_evidence_count + adequate_inbound_evidence_count
+    requires_verified_ev = bool(photo_required or is_sensitive)
+    outcome_l = effective_citizen_outcome.lower() if effective_citizen_outcome else None
+
+    if official_status in {"RESOLVED", "CLOSED"}:
+        reasons.append(f"Grievance is already {official_status}.")
+
+    if outcome_l in {"partial", "unresolved"} and not (
+        override_dispute and top_role in {"supervisor", "admin"}
+    ):
+        reasons.append(
+            f"Citizen reported '{outcome_l}' in the current verification cycle. "
+            "Request rework, escalate for review, or obtain supervisor override."
+        )
+
+    if outcome_l == "unsure" and verified_total == 0:
+        reasons.append(
+            "Citizen response is 'unsure' with no current verified relevant evidence. "
+            "Collect verified inspection proof, request rework, or escalate for review."
+        )
+
+    if has_late_or_conflicting_reply and verified_total == 0:
+        reasons.append(
+            "A late or conflicting citizen reply exists for the current cycle without verified "
+            "evidence. Review manually before resolution."
+        )
+
+    if (current_cycle_status or "").upper() == "EXPIRED" and outcome_l is None and verified_total == 0:
+        reasons.append(
+            "Citizen verification expired without reply or verified evidence. "
+            "Escalate for independent review; silence never permits closure."
+        )
+
+    if requires_verified_ev:
+        if verified_total == 0:
+            reasons.append(
+                f"Policy rubric {rubric_version} "
+                f"({'sensitive case' if is_sensitive else 'physical repair'}) requires current "
+                "finalized, relevant evidence or an adequate verified inspection record. "
+                "Empty proof packages, merely format-validated attachments, 10-character notes, "
+                "or citizen confirmation alone do not qualify."
+            )
+    else:
+        has_timely_confirm = outcome_l == "confirm" and not has_late_or_conflicting_reply
+        if verified_total == 0 and not has_timely_confirm:
+            reasons.append(
+                "Closure requires current verified relevant evidence or a timely effective "
+                f"citizen confirmation for rubric {rubric_version}. Non-photo notes, empty proof "
+                "packages, or merely format-validated attachments alone do not qualify."
+            )
+
+    return CoordinationResolutionGateView(
+        canResolve=len(reasons) == 0,
+        blockingReasons=reasons,
+        currentEpoch=current_epoch,
+        currentCycleId=current_cycle_id,
+        currentCycleStatus=current_cycle_status,
+        effectiveCitizenOutcome=outcome_l,
+        hasLateOrConflictingReply=has_late_or_conflicting_reply,
+        finalizedEvidenceCount=finalized_evidence_count,
+        adequateInboundEvidenceCount=adequate_inbound_evidence_count,
+        proofPackageId=proof_package_id,
+        proofPackageVersion=proof_package_version,
+        photoRequired=photo_required,
+        isSensitive=is_sensitive,
+        rubricVersion=rubric_version,
+        requiresVerifiedEvidence=requires_verified_ev,
+    )
+
+
+def _count_adequate_inbound_evidence(
+    comms: list[tuple[Any, ...]],
+    *,
+    epoch_since: datetime | None = None,
+) -> int:
+    """Count current-epoch correlated inbound replies whose rubric assessment confirms adequate proof.
+
+    A merely VALIDATED attachment or text-only claim does NOT count!
+    """
+    count = 0
+    for row in comms:
+        direction = str(row[0] or "")
+        delivery_status = str(row[1] or "")
+        quarantine_reason = row[2]
+        raw_summary = str(row[3] or "")
+        created_at = row[4]
+        if direction != "inbound" or quarantine_reason or delivery_status == "QUARANTINED":
+            continue
+        if epoch_since is not None and created_at is not None and created_at < epoch_since:
+            continue
+        if not raw_summary.startswith("{"):
+            continue
+        try:
+            meta = json.loads(raw_summary)
+        except Exception:
+            continue
+        if not isinstance(meta, dict):
+            continue
+        adequacy = str(meta.get("evidence_adequacy") or "").strip().lower()
+        if bool(meta.get("has_completion_proof")) and adequacy in _ADEQUATE_EVIDENCE_LABELS:
+            count += 1
+    return count
 
 
 class CreateCoordinationDraftRequest(BaseModel):
@@ -851,7 +1016,7 @@ class PostgresV4LifecycleCoordinator:
         with open_backend_service_transaction(self._settings) as conn:
             t_row = conn.execute(
                 """
-                SELECT status, epoch, checkpoint_cursor
+                SELECT status, epoch, checkpoint_cursor, created_at
                 FROM app.v4_workflow_threads
                 WHERE grievance_id = %s::uuid OR case_id = %s
                 ORDER BY updated_at DESC
@@ -859,9 +1024,11 @@ class PostgresV4LifecycleCoordinator:
                 """,
                 (gid, gid),
             ).fetchone()
+            cur_epoch = int(t_row[1]) if t_row else 1
             wo_row = conn.execute(
                 """
-                SELECT task_id, status, task_revision, responsible_party_id, due_at
+                SELECT task_id, status, task_revision, responsible_party_id, due_at,
+                       title, officer_reviewed, owning_officer_id::text, blocker_reasons
                 FROM app.v4_work_order_tasks
                 WHERE case_id = %s
                 ORDER BY updated_at DESC
@@ -1119,17 +1286,40 @@ class PostgresV4LifecycleCoordinator:
                     )
                 )
 
+            c_row = conn.execute(
+                """
+                SELECT c.cycle_id, c.status, c.evidence_version, c.citizen_due_at,
+                       c.official_sla_due_at,
+                       (SELECT count(*) FROM app.v4_consultation_replies r
+                        WHERE r.cycle_id = c.cycle_id AND r.epoch = c.epoch)
+                FROM app.v4_consultation_cycles c
+                WHERE c.grievance_id = %s::uuid AND c.epoch = %s
+                ORDER BY CASE WHEN c.status = 'ACTIVE' THEN 0 ELSE 1 END, c.created_at DESC
+                LIMIT 1
+                """,
+                (gid, cur_epoch),
+            ).fetchone()
+            cur_cycle_id = str(c_row[0]) if c_row else None
+
             p_row = conn.execute(
                 """
                 SELECT p.package_id, p.version, p.requires_photo, p.no_photo_intake_note,
                        p.consultation_due_at,
-                       (SELECT count(*) FROM app.v4_proof_evidence e WHERE e.package_id = p.package_id)
+                       (SELECT count(*) FROM app.v4_proof_evidence e
+                        WHERE e.package_id = p.package_id AND e.package_version = p.version),
+                       (SELECT count(*) FROM app.v4_proof_evidence e
+                        WHERE e.package_id = p.package_id
+                          AND e.package_version = p.version
+                          AND e.upload_state = 'FINALIZED'
+                          AND COALESCE(e.flagged_reuse, false) = false
+                          AND (%s::text IS NULL OR e.cycle_id IS NULL OR e.cycle_id = %s))
                 FROM app.v4_proof_packages p
                 WHERE p.case_id = %s::uuid
+                  AND (%s::text IS NULL OR p.cycle_id IS NULL OR p.cycle_id = %s)
                 ORDER BY p.version DESC, p.created_at DESC
                 LIMIT 1
                 """,
-                (gid,),
+                (cur_cycle_id, cur_cycle_id, gid, cur_cycle_id, cur_cycle_id),
             ).fetchone()
             proof_summary = (
                 CoordinationProofSummaryView(
@@ -1138,36 +1328,40 @@ class PostgresV4LifecycleCoordinator:
                     requiresPhoto=bool(p_row[2]),
                     noPhotoNote=str(p_row[3]) if p_row[3] else None,
                     evidenceCount=int(p_row[5] or 0),
+                    finalizedEvidenceCount=int(p_row[6] or 0),
                     consultationDueIso=p_row[4].isoformat() if p_row[4] else None,
                 )
                 if p_row
                 else None
             )
-
-            c_row = conn.execute(
-                """
-                SELECT c.cycle_id, c.status, c.evidence_version, c.citizen_due_at,
-                       c.official_sla_due_at,
-                       (SELECT count(*) FROM app.v4_consultation_replies r WHERE r.cycle_id = c.cycle_id)
-                FROM app.v4_consultation_cycles c
-                WHERE c.grievance_id = %s::uuid
-                ORDER BY c.created_at DESC
-                LIMIT 1
-                """,
-                (gid,),
-            ).fetchone()
             consult_summary: CoordinationConsultationSummaryView | None = None
+            eff_outcome: str | None = None
+            has_late_or_conflict = False
             if c_row:
                 lr = conn.execute(
                     """
                     SELECT outcome, note, server_received_at
                     FROM app.v4_consultation_replies
-                    WHERE cycle_id = %s
+                    WHERE cycle_id = %s AND epoch = %s
+                      AND is_effective = true AND is_late = false
                     ORDER BY server_received_at DESC
                     LIMIT 1
                     """,
-                    (str(c_row[0]),),
+                    (str(c_row[0]), cur_epoch),
                 ).fetchone()
+                if lr:
+                    eff_outcome = str(lr[0]).lower()
+                any_conflict = conn.execute(
+                    """
+                    SELECT 1
+                    FROM app.v4_consultation_replies
+                    WHERE cycle_id = %s AND epoch = %s
+                      AND (is_late = true OR (is_effective = true AND outcome IN ('partial', 'unresolved', 'unsure')))
+                    LIMIT 1
+                    """,
+                    (str(c_row[0]), cur_epoch),
+                ).fetchone()
+                has_late_or_conflict = any_conflict is not None
                 wr = conn.execute(
                     """
                     SELECT wake_at
@@ -1185,12 +1379,20 @@ class PostgresV4LifecycleCoordinator:
                     citizenDueIso=c_row[3].isoformat(),
                     officialSlaDueIso=c_row[4].isoformat(),
                     replyCount=int(c_row[5] or 0),
-                    latestOutcome=str(lr[0]) if lr else None,
+                    latestOutcome=eff_outcome,
                     latestNote=str(lr[1]) if (lr and lr[1]) else None,
                     latestReceivedAtIso=lr[2].isoformat() if lr else None,
                     waitActive=wr is not None,
                     waitWakeAtIso=(wr[0].isoformat() if (wr and wr[0]) else None),
                 )
+
+            adequate_inbound_count = _count_adequate_inbound_evidence(
+                [
+                    (cr[1], cr[2], cr[9], cr[8], cr[15])
+                    for cr in comm_rows
+                ],
+                epoch_since=(t_row[3] if (t_row and cur_epoch > 1) else None),
+            )
 
             ack_due = disp_rows[0][10] if disp_rows else None
             comm_due = disp_rows[0][11] if disp_rows else (wo_row[4] if wo_row else None)
@@ -1252,6 +1454,30 @@ class PostgresV4LifecycleCoordinator:
             policyNote=raw_pol.policy_note,
         )
 
+        resolution_gate = evaluate_final_resolution_gate(
+            official_status=g["status"],
+            photo_required=bool(raw_pol.photo_required),
+            is_sensitive=bool(g.get("is_sensitive", False)),
+            rubric_version=raw_pol.rubric_version,
+            current_epoch=cur_epoch,
+            current_cycle_id=consult_summary.cycleId if consult_summary else None,
+            current_cycle_status=consult_summary.status if consult_summary else None,
+            effective_citizen_outcome=eff_outcome,
+            has_late_or_conflicting_reply=has_late_or_conflict,
+            finalized_evidence_count=proof_summary.finalizedEvidenceCount if proof_summary else 0,
+            adequate_inbound_evidence_count=adequate_inbound_count,
+            proof_package_id=proof_summary.packageId if proof_summary else None,
+            proof_package_version=proof_summary.version if proof_summary else None,
+            top_role=g.get("top_role", "officer"),
+        )
+
+        raw_blockers = wo_row[8] if (wo_row and len(wo_row) > 8) else None
+        wo_blockers = (
+            [str(b) for b in (json.loads(raw_blockers) if isinstance(raw_blockers, str) else raw_blockers)]
+            if raw_blockers
+            else []
+        )
+
         return V4CoordinationSnapshot(
             caseId=gid,
             trackingRef=g["tracking_ref"],
@@ -1259,9 +1485,13 @@ class PostgresV4LifecycleCoordinator:
             departmentCode=g["department_code"],
             departmentId=dept_id,
             workOrderTaskId=str(wo_row[0]) if wo_row else None,
+            workOrderTitle=str(wo_row[5]) if (wo_row and wo_row[5]) else None,
             workOrderStatus=str(wo_row[1]) if wo_row else None,
             workOrderRevision=int(wo_row[2] or 1) if wo_row else 1,
-            epoch=int(t_row[1]) if t_row else 1,
+            workOrderOfficerReviewed=bool(wo_row[6]) if wo_row else False,
+            workOrderOwningOfficerId=str(wo_row[7]) if (wo_row and wo_row[7]) else None,
+            workOrderBlockerReasons=wo_blockers,
+            epoch=cur_epoch,
             threadStatus=str(t_row[0]) if t_row else None,
             checkpointCursor=str(t_row[2]) if t_row else None,
             selectedContactId=selected_contact_id,
@@ -1275,6 +1505,7 @@ class PostgresV4LifecycleCoordinator:
             communications=communications,
             timers=timers,
             evidencePolicy=evidence_policy,
+            resolutionGate=resolution_gate,
             proofSummary=proof_summary,
             consultationSummary=consult_summary,
             nextRequiredAction=next_req,
@@ -2754,43 +2985,95 @@ class PostgresV4LifecycleCoordinator:
                 """,
                 (gid,),
             ).fetchone()
+            t_row = conn.execute(
+                """
+                SELECT epoch, created_at
+                FROM app.v4_workflow_threads
+                WHERE grievance_id = %s::uuid OR case_id = %s
+                ORDER BY updated_at DESC
+                LIMIT 1
+                """,
+                (gid, gid),
+            ).fetchone()
+            cur_epoch = int(t_row[0]) if t_row else 1
+            epoch_since = t_row[1] if (t_row and cur_epoch > 1) else None
+
+            c_row = conn.execute(
+                """
+                SELECT cycle_id, status, evidence_version
+                FROM app.v4_consultation_cycles
+                WHERE grievance_id = %s::uuid AND epoch = %s
+                ORDER BY CASE WHEN status = 'ACTIVE' THEN 0 ELSE 1 END, created_at DESC
+                LIMIT 1
+                """,
+                (gid, cur_epoch),
+            ).fetchone()
+            cur_cycle_id = str(c_row[0]) if c_row else None
+            cur_cycle_status = str(c_row[1]) if c_row else None
+
             p_row = conn.execute(
                 """
-                SELECT package_id, version, requires_photo, no_photo_intake_note,
-                       (SELECT count(*) FROM app.v4_proof_evidence e WHERE e.package_id = p.package_id)
+                SELECT p.package_id, p.version, p.requires_photo, p.no_photo_intake_note,
+                       (SELECT count(*) FROM app.v4_proof_evidence e
+                        WHERE e.package_id = p.package_id
+                          AND e.package_version = p.version
+                          AND e.upload_state = 'FINALIZED'
+                          AND COALESCE(e.flagged_reuse, false) = false
+                          AND (%s::text IS NULL OR e.cycle_id IS NULL OR e.cycle_id = %s))
                 FROM app.v4_proof_packages p
                 WHERE p.case_id = %s::uuid
+                  AND (%s::text IS NULL OR p.cycle_id IS NULL OR p.cycle_id = %s)
                 ORDER BY p.version DESC, p.created_at DESC
                 LIMIT 1
                 """,
-                (gid,),
+                (cur_cycle_id, cur_cycle_id, gid, cur_cycle_id, cur_cycle_id),
             ).fetchone()
-            val_att_row = conn.execute(
+            inbound_rows = conn.execute(
                 """
-                SELECT 1
-                FROM app.department_email_intake_attachments a
-                JOIN app.department_email_intake_items i ON i.id = a.intake_item_id
-                JOIN app.field_work_communications c ON c.provider_message_id = i.provider_message_id
-                WHERE c.grievance_id = %s::uuid
-                  AND c.direction = 'inbound'
-                  AND a.validation_status = 'VALIDATED'
-                LIMIT 1
+                SELECT direction, delivery_status, quarantine_reason,
+                       interpretation_summary, created_at
+                FROM app.field_work_communications
+                WHERE grievance_id = %s::uuid
+                  AND direction = 'inbound'
+                  AND quarantine_reason IS NULL
+                ORDER BY created_at DESC
+                LIMIT 40
                 """,
                 (gid,),
-            ).fetchone()
-            lr = conn.execute(
-                """
-                SELECT r.outcome, r.is_effective, r.is_late
-                FROM app.v4_consultation_replies r
-                JOIN app.v4_consultation_cycles c ON c.cycle_id = r.cycle_id
-                WHERE c.grievance_id = %s::uuid
-                ORDER BY r.server_received_at DESC
-                LIMIT 1
-                """,
-                (gid,),
-            ).fetchone()
-            latest_citizen_outcome = str(lr[0]).lower() if lr else None
-            timely_effective = bool(lr and lr[1] and not lr[2])
+            ).fetchall()
+            adequate_inbound_count = _count_adequate_inbound_evidence(
+                inbound_rows, epoch_since=epoch_since
+            )
+
+            latest_citizen_outcome: str | None = None
+            has_late_or_conflict = False
+            if cur_cycle_id:
+                lr = conn.execute(
+                    """
+                    SELECT r.outcome
+                    FROM app.v4_consultation_replies r
+                    WHERE r.cycle_id = %s
+                      AND r.epoch = %s
+                      AND r.is_effective = true
+                      AND r.is_late = false
+                    ORDER BY r.server_received_at DESC
+                    LIMIT 1
+                    """,
+                    (cur_cycle_id, cur_epoch),
+                ).fetchone()
+                latest_citizen_outcome = str(lr[0]).lower() if lr else None
+                any_conflict = conn.execute(
+                    """
+                    SELECT 1
+                    FROM app.v4_consultation_replies r
+                    WHERE r.cycle_id = %s
+                      AND r.epoch = %s
+                      AND (r.is_late = true OR (r.is_effective = true AND r.outcome IN ('partial', 'unresolved', 'unsure')))
+                    LIMIT 1
+                    """,
+                    (cur_cycle_id, cur_epoch),
+                ).fetchone()
+                has_late_or_conflict = any_conflict is not None
 
             if req.decision == "RESOLVE":
                 from app.features.v4_workspace.reply_lifecycle import resolve_case_evidence_policy
@@ -2802,51 +3085,28 @@ class PostgresV4LifecycleCoordinator:
                     case_title=g["title"],
                     policy_note=g.get("policy_note"),
                 )
-                is_sensitive = bool(g.get("is_sensitive", False))
-                has_proof = p_row is not None
-                has_proof_evidence = bool(p_row and int(p_row[4] or 0) > 0)
-                has_validated_att = val_att_row is not None
-                has_non_photo_just = bool(
-                    req.nonPhotoJustification and len(req.nonPhotoJustification.strip()) >= 10
+                gate = evaluate_final_resolution_gate(
+                    official_status=g["status"],
+                    photo_required=bool(ev_pol.photo_required),
+                    is_sensitive=bool(g.get("is_sensitive", False)),
+                    rubric_version=ev_pol.rubric_version,
+                    current_epoch=cur_epoch,
+                    current_cycle_id=cur_cycle_id,
+                    current_cycle_status=cur_cycle_status,
+                    effective_citizen_outcome=latest_citizen_outcome,
+                    has_late_or_conflicting_reply=has_late_or_conflict,
+                    finalized_evidence_count=int(p_row[4] or 0) if p_row else 0,
+                    adequate_inbound_evidence_count=adequate_inbound_count,
+                    proof_package_id=str(p_row[0]) if p_row else None,
+                    proof_package_version=int(p_row[1]) if p_row else None,
+                    override_dispute=bool(req.overrideDispute),
+                    top_role=g["top_role"],
                 )
-                has_timely_confirm = timely_effective and latest_citizen_outcome == "confirm"
-
-                if timely_effective and latest_citizen_outcome in {"partial", "unresolved"} and not (
-                    req.overrideDispute and g["top_role"] in {"supervisor", "admin"}
-                ):
+                if not gate.canResolve:
                     raise HTTPException(
                         status_code=status.HTTP_409_CONFLICT,
-                        detail=(
-                            f"Citizen reported '{latest_citizen_outcome}'. "
-                            "Request rework, escalate, or obtain supervisor override."
-                        ),
+                        detail=" ".join(gate.blockingReasons),
                     )
-                if ev_pol.photo_required or is_sensitive:
-                    # Physical repair / sensitive categories: citizen 'confirm' alone cannot bypass proof!
-                    if not has_proof or not (
-                        has_proof_evidence
-                        or has_validated_att
-                        or (g["top_role"] in {"supervisor", "admin"} and has_non_photo_just)
-                    ):
-                        raise HTTPException(
-                            status_code=status.HTTP_409_CONFLICT,
-                            detail=(
-                                "This category requires validated evidence or documented inspection "
-                                "proof before resolution (citizen confirmation alone cannot bypass "
-                                f"policy rubric {ev_pol.rubric_version})."
-                            ),
-                        )
-                else:
-                    # Non-photo categories (e.g. D002/C004 low water pressure) allow proof,
-                    # timely citizen confirmation, or explicit documented justification.
-                    if not has_proof and not has_timely_confirm and not has_non_photo_just:
-                        raise HTTPException(
-                            status_code=status.HTTP_409_CONFLICT,
-                            detail=(
-                                "Cannot resolve without submitted proof, timely citizen confirmation, "
-                                "or an explicit non-photo justification (minimum 10 characters)."
-                            ),
-                        )
 
         new_official_status = g["status"]
         new_wo_status: str | None = str(wo_row[2]) if wo_row else None

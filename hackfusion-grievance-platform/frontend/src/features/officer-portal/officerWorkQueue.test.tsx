@@ -153,6 +153,7 @@ describe('LokSuno O7 Department Work Queue UI', () => {
     vi.useRealTimers()
     cleanup()
     window.localStorage.clear()
+    window.sessionStorage.clear()
     setAuthClientForTests(null)
     vi.restoreAllMocks()
   })
@@ -253,15 +254,16 @@ describe('LokSuno O7 Department Work Queue UI', () => {
       expect(screen.getByText('LS-2026-W021')).toBeInTheDocument()
     })
 
-    // Open integrated case workspace cleanly without dev-code labels
+    // Open integrated case workspace cleanly with five focused tabs
     fireEvent.click(screen.getByRole('button', { name: 'Open case' }))
     expect(
       screen.getByRole('region', { name: 'Authorized queue case summary' }),
     ).toBeInTheDocument()
-    expect(screen.getByRole('tab', { name: 'Overview & Actions' })).toBeInTheDocument()
-    expect(screen.getByRole('tab', { name: 'Communication' })).toBeInTheDocument()
-    expect(screen.getByRole('tab', { name: 'Evidence & Privacy' })).toBeInTheDocument()
-    expect(screen.getByRole('tab', { name: 'Activity & Copilot' })).toBeInTheDocument()
+    expect(screen.getByRole('tab', { name: 'Overview' })).toBeInTheDocument()
+    expect(screen.getByRole('tab', { name: 'Conversation' })).toBeInTheDocument()
+    expect(screen.getByRole('tab', { name: 'Evidence & Verification' })).toBeInTheDocument()
+    expect(screen.getByRole('tab', { name: 'Activity Timeline' })).toBeInTheDocument()
+    expect(screen.getByRole('tab', { name: 'Final Review' })).toBeInTheDocument()
 
     const results = await axe.run(container, {
       rules: { 'color-contrast': { enabled: false } },

@@ -776,12 +776,31 @@ export interface CoordinationTimersDto {
   commitmentOverdue: boolean
 }
 
+export interface CoordinationResolutionGateDto {
+  canResolve: boolean
+  blockingReasons: string[]
+  currentEpoch: number
+  currentCycleId?: string | null
+  currentCycleStatus?: string | null
+  effectiveCitizenOutcome?: string | null
+  hasLateOrConflictingReply: boolean
+  finalizedEvidenceCount: number
+  adequateInboundEvidenceCount: number
+  proofPackageId?: string | null
+  proofPackageVersion?: number | null
+  photoRequired: boolean
+  isSensitive: boolean
+  rubricVersion?: string | null
+  requiresVerifiedEvidence: boolean
+}
+
 export interface CoordinationProofSummaryDto {
   packageId: string
   version: number
   requiresPhoto: boolean
   noPhotoNote?: string | null
   evidenceCount: number
+  finalizedEvidenceCount?: number
   consultationDueIso?: string | null
 }
 
@@ -817,8 +836,12 @@ export interface V4CoordinationSnapshotDto {
   departmentCode: string
   departmentId: string
   workOrderTaskId?: string | null
+  workOrderTitle?: string | null
   workOrderStatus?: string | null
   workOrderRevision: number
+  workOrderOfficerReviewed?: boolean
+  workOrderOwningOfficerId?: string | null
+  workOrderBlockerReasons?: string[]
   epoch: number
   threadStatus?: string | null
   checkpointCursor?: string | null
@@ -834,6 +857,7 @@ export interface V4CoordinationSnapshotDto {
   communications: CoordinationCommunicationDto[]
   timers: CoordinationTimersDto
   evidencePolicy?: CoordinationEvidencePolicyDto | null
+  resolutionGate?: CoordinationResolutionGateDto | null
   proofSummary?: CoordinationProofSummaryDto | null
   consultationSummary?: CoordinationConsultationSummaryDto | null
   nextRequiredAction: string

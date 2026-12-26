@@ -1,4 +1,4 @@
-import React from 'react'
+import React, { useRef } from 'react'
 
 export type ContainerMeasure = 'fluid' | 'form' | 'reading'
 
@@ -27,6 +27,12 @@ export interface SplitWorkspaceProps {
   detailPane?: React.ReactNode
   inspectorPane?: React.ReactNode
   hideListWhenDetailOnNarrow?: boolean
+  resizable?: boolean
+  listWidthPx?: number
+  onListWidthChange?: (nextWidthPx: number) => void
+  minListWidthPx?: number
+  maxListWidthPx?: number
+  independentScroll?: boolean
   className?: string
 }
 
@@ -35,10 +41,83 @@ export const SplitWorkspace: React.FC<SplitWorkspaceProps> = ({
   detailPane,
   inspectorPane,
   hideListWhenDetailOnNarrow = true,
+  resizable = false,
+  listWidthPx = 380,
+  onListWidthChange,
+  minListWidthPx = 300,
+  maxListWidthPx = 560,
+  independentScroll = false,
   className = '',
 }) => {
   const hasDetail = Boolean(detailPane)
   const hasInspector = Boolean(inspectorPane)
+  const containerRef = useRef<HTMLDivElement | null>(null)
+  const clampedWidth = Math.max(minListWidthPx, Math.min(maxListWidthPx, listWidthPx))
+
+  const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!resizable || !onListWidthChange || !containerRef.current) return
+    e.preventDefault()
+    const rect = containerRef.current.getBoundingClientRect()
+    const onMove = (ev: PointerEvent) => {
+      const next = Math.round(ev.clientX - rect.left)
+      onListWidthChange(Math.max(minListWidthPx, Math.min(maxListWidthPx, next)))
+    }
+    const onUp = () => {
+      window.removeEventListener('pointermove', onMove)
+      window.removeEventListener('pointerup', onUp)
+    }
+    window.addEventListener('pointermove', onMove)
+    window.addEventListener('pointerup', onUp)
+  }
+
+  const handleKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    if (!resizable || !onListWidthChange) return
+    if (e.key === 'ArrowLeft') {
+      e.preventDefault()
+      onListWidthChange(Math.max(minListWidthPx, clampedWidth - 20))
+    } else if (e.key === 'ArrowRight') {
+      e.preventDefault()
+      onListWidthChange(Math.min(maxListWidthPx, clampedWidth + 20))
+    }
+  }
+
+  const scrollPaneCls = independentScroll
+    ? 'min-w-0 lg:h-[calc(100vh-144px)] lg:overflow-y-auto lg:overscroll-contain'
+    : 'min-w-0'
+
+  if (resizable && hasDetail && !hasInspector) {
+    return (
+      <div
+        ref={containerRef}
+        className={`flex min-w-0 flex-col lg:flex-row lg:items-stretch ${className}`}
+      >
+        <section
+          className={`${hideListWhenDetailOnNarrow ? 'hidden lg:block' : ''} shrink-0 ${scrollPaneCls} lg:w-[var(--ls-split-left)] lg:pr-2`}
+          style={{ ['--ls-split-left' as string]: `${clampedWidth}px` }}
+        >
+          {listPane}
+        </section>
+
+        <div
+          role="separator"
+          aria-orientation="vertical"
+          aria-label="Resize grievance inbox pane"
+          aria-valuemin={minListWidthPx}
+          aria-valuemax={maxListWidthPx}
+          aria-valuenow={clampedWidth}
+          tabIndex={0}
+          onPointerDown={handlePointerDown}
+          onKeyDown={handleKeyDown}
+          className="hidden w-2 shrink-0 cursor-col-resize items-center justify-center rounded transition-colors hover:bg-slate-200/70 focus:bg-[#24586D]/20 focus:outline-none lg:flex"
+          title="Drag or use arrow keys to resize panes"
+        >
+          <span className="h-12 w-px bg-slate-300" aria-hidden="true" />
+        </div>
+
+        <section className={`min-w-0 flex-1 ${scrollPaneCls} lg:pl-2`}>{detailPane}</section>
+      </div>
+    )
+  }
 
   const gridCols = !hasDetail
     ? 'grid-cols-1'
@@ -48,10 +127,10 @@ export const SplitWorkspace: React.FC<SplitWorkspaceProps> = ({
 
   return (
     <div className={`grid min-w-0 gap-4 ${gridCols} ${className}`}>
-      <section className={hasDetail && hideListWhenDetailOnNarrow ? 'hidden lg:block min-w-0' : 'min-w-0'}>
+      <section className={`${hasDetail && hideListWhenDetailOnNarrow ? 'hidden lg:block' : ''} ${scrollPaneCls}`}>
         {listPane}
       </section>
-      {hasDetail && <section className="min-w-0">{detailPane}</section>}
+      {hasDetail && <section className={scrollPaneCls}>{detailPane}</section>}
       {hasInspector && <aside className="min-w-0">{inspectorPane}</aside>}
     </div>
   )

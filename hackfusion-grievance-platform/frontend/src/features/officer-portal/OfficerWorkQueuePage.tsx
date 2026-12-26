@@ -48,7 +48,9 @@ import { OfficerCaseWorkspace } from './OfficerCaseWorkspace'
 import { getOfficerNavItems } from './officerNav'
 import {
   loadOfficerWorkspacePrefs,
+  loadPersistedInboxState,
   saveOfficerWorkspacePrefs,
+  savePersistedInboxState,
   type OfficerWorkspacePrefs,
 } from './officerPrefs'
 import { OfficerShellSkeleton } from './OfficerSkeleton'
@@ -171,7 +173,9 @@ export const OfficerWorkQueueContent: React.FC<OfficerWorkQueueContentProps> = (
   const [targetTrackingRef, setTargetTrackingRef] = useState<string | null>(() => {
     if (initialTrackingRef) return initialTrackingRef
     if (typeof window === 'undefined') return null
-    return resolveOfficerTrackingRef(window.location.pathname, window.location.search)
+    const fromUrl = resolveOfficerTrackingRef(window.location.pathname, window.location.search)
+    if (fromUrl) return fromUrl
+    return loadPersistedInboxState(null)?.selectedTrackingRef ?? null
   })
   const [directCaseLoading, setDirectCaseLoading] = useState(false)
   const [directCaseError, setDirectCaseError] = useState<string | null>(null)
@@ -201,6 +205,9 @@ export const OfficerWorkQueueContent: React.FC<OfficerWorkQueueContentProps> = (
     authEpochRef.current += 1
     directCaseSeqRef.current += 1
     abortQueueRequests()
+    if (authUserIdRef.current) {
+      savePersistedInboxState(authUserIdRef.current, {})
+    }
     setIsLoading(false)
     setQueueData(null)
     setQueueMeta(null)
@@ -224,7 +231,32 @@ export const OfficerWorkQueueContent: React.FC<OfficerWorkQueueContentProps> = (
       if (res.session?.userId) {
         const userPrefs = loadOfficerWorkspacePrefs(res.session.userId)
         setPrefs(userPrefs)
-        setFilters((prev) => ({ ...prev, limit: userPrefs.pageSize }))
+        const saved = loadPersistedInboxState(res.session.userId)
+        setFilters((prev) => ({
+          ...prev,
+          limit: userPrefs.pageSize,
+          ...(saved && !prev.search && !prev.status && !prev.department_id
+            ? {
+                search: saved.search ?? prev.search,
+                status: saved.status ?? prev.status,
+                department_id: saved.department_id ?? prev.department_id,
+                category: saved.category ?? prev.category,
+                subcategory: saved.subcategory ?? prev.subcategory,
+                jurisdiction_id: saved.jurisdiction_id ?? prev.jurisdiction_id,
+                priority: (saved.priority as PriorityLevel | '') ?? prev.priority,
+                sort: (saved.sort as QueueSortOption) ?? prev.sort,
+              }
+            : {}),
+        }))
+        if (saved?.search) {
+          setSearchDraft((cur) => cur || saved.search || '')
+        }
+        if (saved?.selectedTrackingRef && typeof window !== 'undefined') {
+          const fromUrl = resolveOfficerTrackingRef(window.location.pathname, window.location.search)
+          if (!fromUrl && !initialTrackingRef) {
+            setTargetTrackingRef(saved.selectedTrackingRef)
+          }
+        }
       }
       if (res.callbackOutcome === 'error' && res.error) {
         setAuthCallbackError(res.error)
@@ -611,6 +643,24 @@ export const OfficerWorkQueueContent: React.FC<OfficerWorkQueueContentProps> = (
       }
     }
   }
+
+  // Persist filters and selected case across refreshes
+  useEffect(() => {
+    if (!authSession?.userId) return
+    savePersistedInboxState(authSession.userId, {
+      selectedTrackingRef: selectedCase?.tracking_ref ?? targetTrackingRef,
+      scopeTab,
+      search: filters.search,
+      status: filters.status,
+      department_id: filters.department_id,
+      category: filters.category,
+      subcategory: filters.subcategory,
+      jurisdiction_id: filters.jurisdiction_id,
+      priority: filters.priority,
+      sort: filters.sort,
+      scrollTop: listScrollContainerRef.current?.scrollTop ?? savedScrollYRef.current,
+    })
+  }, [authSession?.userId, filters, scopeTab, selectedCase?.tracking_ref, targetTrackingRef])
 
   const handleCloseCaseWorkspace = () => {
     directCaseSeqRef.current += 1
@@ -1082,7 +1132,13 @@ export const OfficerWorkQueueContent: React.FC<OfficerWorkQueueContentProps> = (
   )
 
   const listPane = (
-    <div ref={listScrollContainerRef} className="space-y-4">
+    <div
+      ref={listScrollContainerRef}
+      onScroll={(e) => {
+        savedScrollYRef.current = e.currentTarget.scrollTop
+      }}
+      className="space-y-3"
+    >
       {isSplitPaneOpen ? (
         <div className="space-y-2 rounded-lg border border-[var(--ls-divider)] bg-[var(--ls-surface)] p-2.5">
           {toolbarLeading}
@@ -1300,11 +1356,15 @@ export const OfficerWorkQueueContent: React.FC<OfficerWorkQueueContentProps> = (
             </section>
           ) : (
             <SplitWorkspace
+              resizable
+              independentScroll
+              listWidthPx={prefs.listPaneWidthPx}
+              onListWidthChange={(w) => updatePref('listPaneWidthPx', w)}
               listPane={listPane}
               detailPane={
                 selectedCase ? (
                   <OfficerCaseWorkspace
-            key={selectedCase.id}
+                    key={selectedCase.id}
                     item={selectedCase}
                     onClose={handleCloseCaseWorkspace}
                     onCaseUpdated={() => void loadQueue()}

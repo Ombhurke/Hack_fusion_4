@@ -28,6 +28,8 @@ export interface V4CoordinationPanelProps {
   apiBaseUrl?: string
   refreshToken: number
   onMutated: () => void
+  section?: 'all' | 'conversation' | 'evidence' | 'final_review'
+  onSnapshotLoaded?: (snapshot: V4CoordinationSnapshotDto) => void
 }
 
 function formatClock(iso?: string | null): string {
@@ -50,6 +52,8 @@ export function V4CoordinationPanel({
   apiBaseUrl,
   refreshToken,
   onMutated,
+  section = 'all',
+  onSnapshotLoaded,
 }: V4CoordinationPanelProps) {
   const [snap, setSnap] = useState<V4CoordinationSnapshotDto | null>(null)
   const [loadedKey, setLoadedKey] = useState('')
@@ -92,6 +96,7 @@ export function V4CoordinationPanel({
       }
       setError(null)
       setSnap(res.data)
+      onSnapshotLoaded?.(res.data)
       if (res.data.evidencePolicy && !proofPolicyTouched) {
         setProofRequiresPhoto(Boolean(res.data.evidencePolicy.photoRequired))
       }
@@ -119,12 +124,13 @@ export function V4CoordinationPanel({
       active = false
       controller.abort()
     }
-  }, [apiBaseUrl, authToken, caseId, currentKey, proofPolicyTouched, role])
+  }, [apiBaseUrl, authToken, caseId, currentKey, onSnapshotLoaded, proofPolicyTouched, role])
 
   const reload = async () => {
     const res = await fetchCaseCoordination({ role, caseId, authToken, apiBaseUrl })
     if (res.ok) {
       setSnap(res.data)
+      onSnapshotLoaded?.(res.data)
       const latestDraft = res.data.drafts.find(
         (d) => d.sendStatus === 'DRAFT' || d.sendStatus === 'PENDING_APPROVAL' || d.sendStatus === 'FAILED',
       )
@@ -319,22 +325,35 @@ export function V4CoordinationPanel({
   const activeDraft = snap.drafts.find(
     (d) => d.outboundEmailId === editingOutboundId && ['DRAFT', 'PENDING_APPROVAL', 'FAILED'].includes(d.sendStatus),
   )
-  const inboundComms = snap.communications.filter((c) => c.direction === 'inbound')
   const quarantinedComms = snap.communications.filter((c) => c.direction === 'quarantined')
-  const sentComms = snap.communications.filter(
-    (c) => c.direction === 'outbound' && c.deliveryStatus === 'SENT',
+  const threadComms = [...snap.communications]
+    .filter((c) => c.direction === 'inbound' || (c.direction === 'outbound' && c.deliveryStatus === 'SENT'))
+    .sort((a, b) => {
+      const ta = new Date(a.receivedAtIso ?? a.sentAtIso ?? a.createdAtIso).getTime()
+      const tb = new Date(b.receivedAtIso ?? b.sentAtIso ?? b.createdAtIso).getTime()
+      return ta - tb
+    })
+  const showConversation = section === 'all' || section === 'conversation'
+  const showEvidence = section === 'all' || section === 'evidence'
+  const showFinalReview = section === 'all' || section === 'final_review'
+  const gate = snap.resolutionGate ?? null
+  const resolveBlocked = Boolean(
+    snap.officialStatus === 'RESOLVED' ||
+      snap.officialStatus === 'CLOSED' ||
+      (gate && !gate.canResolve && !(overrideDispute && role !== 'officer' && ['partial', 'unresolved'].includes(gate.effectiveCitizenOutcome ?? ''))),
   )
 
   return (
     <div
       role="region"
       aria-label="External coordination and verification"
-      className="space-y-4 border-t border-slate-200 pt-4 text-xs text-slate-900"
+      className={`space-y-4 text-xs text-slate-900 ${section === 'all' ? 'border-t border-slate-200 pt-4' : ''}`}
     >
       {/* Next action & mailbox health strip */}
-      <div className="flex flex-wrap items-start justify-between gap-3 rounded border border-slate-200 bg-slate-50 p-3">
+      {showConversation ? (
+      <div className="flex flex-wrap items-start justify-between gap-3 rounded-lg border border-slate-200 bg-slate-50 p-3">
         <div className="space-y-1">
-          <div className="text-xs font-medium text-slate-900">Coordination &amp; dispatch</div>
+          <div className="text-xs font-medium text-slate-900">External email coordination</div>
           <p className="text-xs text-slate-600">{snap.nextRequiredAction}</p>
           <p className="font-mono text-[11px] text-slate-500">
             Mailbox:{' '}
@@ -357,6 +376,7 @@ export function V4CoordinationPanel({
           Sync replies
         </button>
       </div>
+      ) : null}
 
       {error ? (
         <p role="alert" className="rounded border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-900">
@@ -370,7 +390,8 @@ export function V4CoordinationPanel({
       ) : null}
 
       {/* Separate deadline clocks (never conflated) */}
-      <dl className="grid grid-cols-1 gap-2 rounded border border-slate-200 bg-white p-3 sm:grid-cols-4">
+      {showEvidence ? (
+      <dl className="grid grid-cols-1 gap-2 rounded-lg border border-slate-200 bg-white p-3 sm:grid-cols-4">
         <div>
           <dt className="text-[11px] text-slate-500">Official SLA due</dt>
           <dd className="mt-0.5 font-mono text-[11px] tabular-nums text-slate-900">
@@ -406,9 +427,11 @@ export function V4CoordinationPanel({
           </dd>
         </div>
       </dl>
+      ) : null}
 
       {/* Directory contact selection */}
-      <div className="space-y-2 rounded border border-slate-200 bg-white p-3">
+      {showConversation ? (
+      <div className="space-y-2 rounded-lg border border-slate-200 bg-white p-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
             <h3 className="text-xs font-medium text-slate-900">
@@ -483,9 +506,10 @@ export function V4CoordinationPanel({
           ) : null}
         </div>
       </div>
+      ) : null}
 
       {/* Editable Formal Draft + Approve & Send (hidden when email is already SENT) */}
-      {activeDraft ? (
+      {showConversation && activeDraft ? (
         <div className="space-y-3 rounded border border-slate-200 bg-white p-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
@@ -575,63 +599,101 @@ export function V4CoordinationPanel({
         </div>
       ) : null}
 
-      {/* Dispatch receipts & correlated replies */}
-      {snap.dispatches.length > 0 || sentComms.length > 0 || inboundComms.length > 0 || quarantinedComms.length > 0 ? (
-        <div className="space-y-3 rounded border border-slate-200 bg-white p-3">
-          <h3 className="text-xs font-medium text-slate-900">Dispatch receipts &amp; replies</h3>
+      {/* Chronological Email Thread: Sent Receipts + Correlated Replies + AI Assessments */}
+      {showConversation && (snap.dispatches.length > 0 || threadComms.length > 0 || quarantinedComms.length > 0) ? (
+        <div className="space-y-3 rounded-lg border border-slate-200 bg-white p-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h3 className="text-xs font-medium text-slate-900">
+              Chronological email thread ({threadComms.length})
+            </h3>
+            {snap.dispatches.length > 0 ? (
+              <span className="font-mono text-[10px] text-slate-500">
+                {snap.dispatches.length} dispatch receipt{snap.dispatches.length === 1 ? '' : 's'}
+              </span>
+            ) : null}
+          </div>
 
-          {snap.dispatches.length > 0 ? (
-            <ul className="divide-y divide-slate-100 rounded border border-slate-200">
-              {snap.dispatches.map((d) => (
-                <li key={d.dispatchId} className="space-y-0.5 p-2.5 text-[11px]">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span className="font-medium text-slate-900">
-                      {d.responsiblePartyId} → {d.recipientEmail}
-                    </span>
-                    <span className="rounded border border-slate-300 bg-slate-50 px-1.5 py-0.5 font-mono text-[10px]">
-                      {d.sendMode} · {d.sendStatus}
-                    </span>
-                  </div>
-                  <p className="font-mono text-[10px] text-slate-500">
-                    msg {d.providerMessageId ?? 'pending'} · thread {d.providerThreadId ?? 'pending'}
-                  </p>
-                </li>
-              ))}
-            </ul>
-          ) : null}
-
-          {inboundComms.length > 0 ? (
+          {threadComms.length > 0 ? (
             <div className="space-y-1.5">
-              <div className="text-[11px] font-medium text-slate-700">Correlated replies</div>
-              <ul className="divide-y divide-slate-100 rounded border border-slate-200">
-                {inboundComms.map((c) => (
-                  <li key={c.commId} className="space-y-1.5 p-2.5 text-[11px]">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <span className="font-medium text-slate-900">{c.subject}</span>
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <span
-                          className={`rounded border px-1.5 py-0.5 font-mono text-[10px] ${
-                            c.claimsCompletion && !c.hasCompletionProof
-                              ? 'border-amber-300 bg-amber-50 text-amber-900'
-                              : 'border-slate-300 bg-slate-50 text-slate-800'
-                          }`}
-                        >
-                          {c.interpretation ?? 'received'}
-                        </span>
-                        {c.assessmentSource ? (
-                          <span className="rounded border border-slate-200 bg-white px-1.5 py-0.5 font-mono text-[10px] text-slate-500">
-                            {c.assessmentSource === 'department_ai_model'
-                              ? `AI${c.assessmentModel ? ` · ${c.assessmentModel}` : ''}`
-                              : 'manual review pending'}
+              <ul className="space-y-2.5">
+                {threadComms.map((c) => {
+                  const isOutbound = c.direction === 'outbound'
+                  const stamp = c.receivedAtIso ?? c.sentAtIso ?? c.createdAtIso
+                  return (
+                    <li
+                      key={c.commId}
+                      className={`space-y-1.5 rounded-lg border p-3 text-[11px] ${
+                        isOutbound
+                          ? 'border-slate-200 bg-slate-50/80'
+                          : 'border-[#24586D]/25 bg-white'
+                      }`}
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span
+                            className={`rounded border px-1.5 py-0.5 text-[10px] font-medium ${
+                              isOutbound
+                                ? 'border-slate-300 bg-white text-slate-700'
+                                : 'border-[#24586D]/30 bg-[#F2F7F9] text-[#24586D]'
+                            }`}
+                          >
+                            {isOutbound ? 'Sent' : 'Reply'}
                           </span>
-                        ) : null}
+                          <span className="font-medium text-slate-900">{c.subject}</span>
+                        </div>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          {!isOutbound && c.interpretation ? (
+                            <span
+                              className={`rounded border px-1.5 py-0.5 font-mono text-[10px] ${
+                                c.claimsCompletion && !c.hasCompletionProof
+                                  ? 'border-amber-300 bg-amber-50 text-amber-900'
+                                  : 'border-slate-300 bg-slate-50 text-slate-800'
+                              }`}
+                            >
+                              {c.interpretation}
+                            </span>
+                          ) : null}
+                          {!isOutbound && c.assessmentSource ? (
+                            <span className="rounded border border-slate-200 bg-white px-1.5 py-0.5 font-mono text-[10px] text-slate-500">
+                              {c.assessmentSource === 'department_ai_model'
+                                ? `AI${c.assessmentModel ? ` · ${c.assessmentModel}` : ''}`
+                                : 'manual review pending'}
+                            </span>
+                          ) : null}
+                          <span className="font-mono text-[10px] tabular-nums text-slate-500">
+                            {formatClock(stamp)}
+                          </span>
+                        </div>
                       </div>
-                    </div>
-                    <p className="font-mono text-[10px] tabular-nums text-slate-500">
-                      From {c.senderEmail ?? 'unknown'} · received{' '}
-                      {formatClock(c.receivedAtIso ?? c.createdAtIso)}
-                    </p>
-                    <p className="text-slate-700">{c.interpretationSummary}</p>
+                      <p className="font-mono text-[10px] text-slate-500">
+                        {isOutbound
+                          ? `To ${c.recipientEmail ?? 'recipient'} · ${c.deliveryStatus}`
+                          : `From ${c.senderEmail ?? 'unknown'}`}
+                      </p>
+                      {isOutbound ? (
+                        <details className="pt-0.5">
+                          <summary className="cursor-pointer text-[11px] font-medium text-slate-600 hover:text-slate-900">
+                            View sent message
+                          </summary>
+                          <pre className="mt-1.5 whitespace-pre-wrap rounded border border-slate-200 bg-white p-2 font-sans text-[11px] leading-relaxed text-slate-700">
+                            {c.bodyText}
+                          </pre>
+                        </details>
+                      ) : (
+                        <>
+                          {c.interpretationSummary ? (
+                            <p className="text-slate-800">{c.interpretationSummary}</p>
+                          ) : null}
+                          <details className="pt-0.5">
+                            <summary className="cursor-pointer text-[10px] font-medium text-slate-500 hover:text-slate-800">
+                              View raw reply text
+                            </summary>
+                            <pre className="mt-1.5 whitespace-pre-wrap rounded border border-slate-200 bg-slate-50 p-2 font-sans text-[11px] leading-relaxed text-slate-700">
+                              {c.bodyText}
+                            </pre>
+                          </details>
+                        </>
+                      )}
                     {c.claimsCompletion && !c.hasCompletionProof ? (
                       <p className="rounded border border-amber-200 bg-amber-50 px-2 py-1 text-[10px] text-amber-950">
                         {c.photoRequired === false
@@ -687,7 +749,8 @@ export function V4CoordinationPanel({
                       </p>
                     ) : null}
                   </li>
-                ))}
+                  )
+                })}
               </ul>
             </div>
           ) : null}
@@ -713,8 +776,9 @@ export function V4CoordinationPanel({
       ) : null}
 
       {/* Internal Proof, Citizen Verification & Final Officer Decision */}
-      <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
-        <div className="space-y-2 rounded border border-slate-200 bg-white p-3">
+      <div className={`grid grid-cols-1 gap-3 ${section === 'all' ? 'lg:grid-cols-2' : ''}`}>
+        {showEvidence ? (
+        <div className="space-y-2 rounded-lg border border-slate-200 bg-white p-3">
           <h3 className="text-xs font-medium text-slate-900">Internal proof &amp; citizen check</h3>
           {snap.evidencePolicy ? (
             <div className="space-y-1 rounded border border-slate-200 bg-slate-50 px-2.5 py-2 text-[11px] text-slate-700">
@@ -815,11 +879,65 @@ export function V4CoordinationPanel({
             </p>
           ) : null}
         </div>
+        ) : null}
 
-        <div className="space-y-2 rounded border border-slate-200 bg-white p-3">
-          <h3 className="text-xs font-medium text-slate-900">Final officer decision</h3>
+        {showFinalReview ? (
+        <div className="space-y-3 rounded-lg border border-slate-200 bg-white p-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h3 className="text-xs font-medium text-slate-900">Final officer decision &amp; safety gate</h3>
+            {gate ? (
+              <span
+                className={`rounded border px-2 py-0.5 text-[11px] font-medium ${
+                  gate.canResolve
+                    ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
+                    : 'border-amber-200 bg-amber-50 text-amber-900'
+                }`}
+              >
+                {gate.canResolve ? 'Ready to resolve' : 'Blocked by policy gate'}
+              </span>
+            ) : null}
+          </div>
+          {gate ? (
+            <div className="space-y-2 rounded-lg border border-slate-200 bg-slate-50 p-3 text-[11px]">
+              <dl className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+                <div>
+                  <dt className="text-slate-500">Current epoch</dt>
+                  <dd className="font-mono tabular-nums text-slate-900">e{gate.currentEpoch}</dd>
+                </div>
+                <div>
+                  <dt className="text-slate-500">Verified proof</dt>
+                  <dd className="font-mono tabular-nums text-slate-900">
+                    {gate.finalizedEvidenceCount} file{gate.finalizedEvidenceCount === 1 ? '' : 's'}
+                    {gate.adequateInboundEvidenceCount > 0
+                      ? ` + ${gate.adequateInboundEvidenceCount} reply`
+                      : ''}
+                  </dd>
+                </div>
+                <div>
+                  <dt className="text-slate-500">Citizen reply</dt>
+                  <dd className="font-mono text-slate-900">
+                    {gate.effectiveCitizenOutcome ?? 'none'}
+                    {gate.hasLateOrConflictingReply ? ' (review)' : ''}
+                  </dd>
+                </div>
+                <div>
+                  <dt className="text-slate-500">Evidence policy</dt>
+                  <dd className="text-slate-900">
+                    {gate.requiresVerifiedEvidence ? 'Verified proof required' : 'Proof or confirm'}
+                  </dd>
+                </div>
+              </dl>
+              {gate.blockingReasons.length > 0 ? (
+                <ul className="list-disc space-y-1 pl-4 text-amber-950">
+                  {gate.blockingReasons.map((reason, idx) => (
+                    <li key={idx}>{reason}</li>
+                  ))}
+                </ul>
+              ) : null}
+            </div>
+          ) : null}
           <p className="text-[11px] text-slate-500">
-            Physical grievances never auto-close on AI opinion, empty proof, contractor claim, or citizen silence.
+            Short non-photo notes, empty proof packages, merely format-validated attachments, citizen silence, or uncertain replies never suffice for closure.
           </p>
           <textarea
             rows={2}
@@ -830,10 +948,8 @@ export function V4CoordinationPanel({
             className="w-full rounded border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900 focus:border-[#24586D] focus:outline-none focus:ring-1 focus:ring-[#24586D]"
           />
           {role !== 'officer' &&
-          snap.consultationSummary?.latestOutcome &&
-          ['partial', 'unresolved', 'DENIED', 'PARTIAL'].includes(
-            snap.consultationSummary.latestOutcome,
-          ) ? (
+          gate?.effectiveCitizenOutcome &&
+          ['partial', 'unresolved'].includes(gate.effectiveCitizenOutcome) ? (
             <label className="flex items-center gap-2 text-[11px] text-amber-900">
               <input
                 type="checkbox"
@@ -847,7 +963,7 @@ export function V4CoordinationPanel({
           <div className="flex flex-wrap gap-2">
             <button
               type="button"
-              disabled={busy || snap.officialStatus === 'RESOLVED' || snap.officialStatus === 'CLOSED'}
+              disabled={busy || resolveBlocked}
               onClick={() => void handleFinalDecision('RESOLVE')}
               className="rounded bg-[#24586D] px-3 py-1.5 text-xs font-medium text-white hover:bg-[#1E4B5D] focus:outline-none focus:ring-2 focus:ring-[#24586D] disabled:opacity-50"
             >
@@ -871,6 +987,7 @@ export function V4CoordinationPanel({
             </button>
           </div>
         </div>
+        ) : null}
       </div>
     </div>
   )

@@ -329,12 +329,18 @@ def test_final_decision_blocks_lowercase_citizen_dispute_for_officer() -> None:
     def handler(sql: str, params: tuple[Any, ...]) -> _FakeResult:
         if "FROM app.v4_work_order_tasks" in sql:
             return _FakeResult([("wo-pk", "wo-1", "APPROVED_FOR_DISPATCH")])
+        if "FROM app.v4_workflow_threads" in sql:
+            return _FakeResult([(1, datetime.now(UTC) - timedelta(days=1))])
+        if "FROM app.v4_consultation_cycles" in sql:
+            return _FakeResult([("cyc-1", "ACTIVE", 1)])
         if "FROM app.v4_proof_packages" in sql:
             return _FakeResult([("pkg-1", 1, False, "pressure log ok", 0)])
-        if "FROM app.department_email_intake_attachments" in sql:
+        if "FROM app.field_work_communications" in sql:
             return _FakeResult([])
         if "FROM app.v4_consultation_replies" in sql:
-            return _FakeResult([("unresolved", True, False)])
+            if "SELECT 1" in sql:
+                return _FakeResult([(1,)])
+            return _FakeResult([("unresolved",)])
         return _FakeResult([])
 
     conn = _FakeConn(handler)
@@ -360,16 +366,103 @@ def test_final_decision_blocks_lowercase_citizen_dispute_for_officer() -> None:
     assert "unresolved" in str(exc.value.detail)
 
 
+def test_final_decision_rejects_short_note_empty_proof_unsure_and_unverified_attachment() -> None:
+    import json
+
+    now = datetime.now(UTC)
+    cases = [
+        # (desc, proof_count, inbound_rows, cycle_outcome, has_conflict, non_photo_note)
+        ("10-char non-photo note alone", 0, [], None, False, "All good here ok"),
+        ("empty proof package row alone", 0, [], None, False, None),
+        (
+            "merely format-validated attachment without adequate proof",
+            0,
+            [
+                (
+                    "inbound",
+                    "CORRELATED",
+                    None,
+                    json.dumps(
+                        {
+                            "has_completion_proof": False,
+                            "evidence_adequacy": "missing_evidence",
+                        }
+                    ),
+                    now,
+                )
+            ],
+            None,
+            False,
+            None,
+        ),
+        ("unsure citizen reply without verified proof", 0, [], "unsure", True, "Looks fine maybe"),
+    ]
+
+    for label, proof_count, inbound_rows, outcome, has_conflict, note in cases:
+        def handler(
+            sql: str,
+            params: tuple[Any, ...],
+            _pc: int = proof_count,
+            _in: list[Any] = inbound_rows,
+            _out: str | None = outcome,
+            _conf: bool = has_conflict,
+        ) -> _FakeResult:
+            if "FROM app.v4_work_order_tasks" in sql:
+                return _FakeResult([("wo-pk", "wo-1", "APPROVED_FOR_DISPATCH")])
+            if "FROM app.v4_workflow_threads" in sql:
+                return _FakeResult([(1, now - timedelta(days=1))])
+            if "FROM app.v4_consultation_cycles" in sql:
+                return _FakeResult([("cyc-1", "ACTIVE", 1)])
+            if "FROM app.v4_proof_packages" in sql:
+                return _FakeResult([("pkg-1", 1, False, "note", _pc)])
+            if "FROM app.field_work_communications" in sql:
+                return _FakeResult(_in)
+            if "FROM app.v4_consultation_replies" in sql:
+                if "SELECT 1" in sql:
+                    return _FakeResult([(1,)] if _conf else [])
+                return _FakeResult([(_out,)] if _out else [])
+            return _FakeResult([])
+
+        conn = _FakeConn(handler)
+
+        @contextmanager
+        def fake_tx(_cfg: Any, _c: _FakeConn = conn):
+            yield _c
+
+        svc = PostgresV4LifecycleCoordinator()
+        with (
+            patch.object(svc, "_authorize_staff_case", return_value=_grievance()),
+            patch.object(lifecycle_service, "open_backend_service_transaction", fake_tx),
+        ):
+            with pytest.raises(HTTPException) as exc:
+                svc.submit_final_officer_decision(
+                    _actor(),
+                    "case-1",
+                    FinalOfficerDecisionRequest(
+                        decision="RESOLVE",
+                        rationale=f"Trying unsafe closure: {label}",
+                        nonPhotoJustification=note,
+                    ),
+                )
+        assert exc.value.status_code == 409, f"Expected 409 for {label}"
+
+
 def test_final_decision_blocks_bypassing_physical_or_sensitive_evidence_with_citizen_confirm() -> None:
     def handler(sql: str, params: tuple[Any, ...]) -> _FakeResult:
         if "FROM app.v4_work_order_tasks" in sql:
             return _FakeResult([("wo-pk", "wo-1", "APPROVED_FOR_DISPATCH")])
+        if "FROM app.v4_workflow_threads" in sql:
+            return _FakeResult([(1, datetime.now(UTC) - timedelta(days=1))])
+        if "FROM app.v4_consultation_cycles" in sql:
+            return _FakeResult([("cyc-1", "ACTIVE", 1)])
         if "FROM app.v4_proof_packages" in sql:
             return _FakeResult([])
-        if "FROM app.department_email_intake_attachments" in sql:
+        if "FROM app.field_work_communications" in sql:
             return _FakeResult([])
         if "FROM app.v4_consultation_replies" in sql:
-            return _FakeResult([("confirm", True, False)])
+            if "SELECT 1" in sql:
+                return _FakeResult([])
+            return _FakeResult([("confirm",)])
         return _FakeResult([])
 
     conn = _FakeConn(handler)
@@ -399,7 +492,7 @@ def test_final_decision_blocks_bypassing_physical_or_sensitive_evidence_with_cit
                 ),
             )
     assert exc1.value.status_code == 409
-    assert "cannot bypass" in str(exc1.value.detail)
+    assert "do not qualify" in str(exc1.value.detail)
 
     # Sensitive case even in low-pressure category
     with (
@@ -416,19 +509,25 @@ def test_final_decision_blocks_bypassing_physical_or_sensitive_evidence_with_cit
                 ),
             )
     assert exc2.value.status_code == 409
-    assert "cannot bypass" in str(exc2.value.detail)
+    assert "sensitive case" in str(exc2.value.detail)
 
 
 def test_final_decision_allows_non_photo_water_pressure_resolve_with_timely_citizen_confirm() -> None:
     def handler(sql: str, params: tuple[Any, ...]) -> _FakeResult:
         if "FROM app.v4_work_order_tasks" in sql:
             return _FakeResult([("wo-pk", "wo-1", "APPROVED_FOR_DISPATCH")])
+        if "FROM app.v4_workflow_threads" in sql:
+            return _FakeResult([(1, datetime.now(UTC) - timedelta(days=1))])
+        if "FROM app.v4_consultation_cycles" in sql:
+            return _FakeResult([("cyc-1", "ACTIVE", 1)])
         if "FROM app.v4_proof_packages" in sql:
             return _FakeResult([])
-        if "FROM app.department_email_intake_attachments" in sql:
+        if "FROM app.field_work_communications" in sql:
             return _FakeResult([])
         if "FROM app.v4_consultation_replies" in sql:
-            return _FakeResult([("confirm", True, False)])
+            if "SELECT 1" in sql:
+                return _FakeResult([])
+            return _FakeResult([("confirm",)])
         return _FakeResult([])
 
     conn = _FakeConn(handler)
