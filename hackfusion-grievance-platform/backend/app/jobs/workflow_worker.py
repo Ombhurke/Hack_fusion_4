@@ -1165,6 +1165,12 @@ class PostgresWorkflowWorker:
             )
 
             register_default_v4_a03_postgres_handler(self._settings)
+        elif pinned_revision == "v4-a04-a05-plan-v1":
+            from app.features.v4_investigation.service import (
+                register_default_v4_a04_a05_plan_handler,
+            )
+
+            register_default_v4_a04_a05_plan_handler(self._settings)
         handler = get_v4_worker_handler(pinned_revision) if pinned_revision else None
 
         # Never silently acknowledge an unregistered scheduled wake as success.
@@ -1238,6 +1244,29 @@ class PostgresWorkflowWorker:
                 cycle_id=outcome.cycle_id,
                 checkpoint_cursor=outcome.next_cursor,
                 checkpoint_payload=outcome.checkpoint_payload,
+                consumed_event_id=consumed_event_id,
+            )
+            return
+
+        next_graph_rev = (
+            str(outcome.checkpoint_payload.get("advance_to_graph_revision") or "").strip()
+            if outcome.checkpoint_payload
+            else ""
+        )
+        if next_graph_rev:
+            pg_store.advance_thread_to_next_step(
+                thread_id=thread.thread_id,
+                case_id=thread.case_id,
+                grievance_id=thread.grievance_id,
+                department_id=job.department_id,
+                incident_id=thread.incident_id,
+                epoch=thread.epoch,
+                next_graph_revision=next_graph_rev,
+                checkpoint_cursor=outcome.next_cursor,
+                checkpoint_payload=outcome.checkpoint_payload,
+                idempotency_key=(
+                    f"v4:{next_graph_rev}:{thread.grievance_id or thread.case_id}:e{thread.epoch}"
+                ),
                 consumed_event_id=consumed_event_id,
             )
             return

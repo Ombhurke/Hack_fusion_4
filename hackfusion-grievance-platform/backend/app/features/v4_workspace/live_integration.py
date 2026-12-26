@@ -457,8 +457,133 @@ class PostgresWorkspaceDataProvider(WorkspaceCaseDataProvider):
             else None
         )
 
+        t_row = self._conn.execute(
+            """
+            SELECT status, epoch, revision, checkpoint_cursor, checkpoint_payload
+            FROM app.v4_workflow_threads
+            WHERE grievance_id = %s::uuid OR case_id = %s
+            ORDER BY updated_at DESC
+            LIMIT 1
+            """,
+            (case_id, case_id),
+        ).fetchone()
+        w_row = self._conn.execute(
+            """
+            SELECT wait_kind, resume_event_kind, wake_at
+            FROM app.v4_workflow_waits
+            WHERE case_id = %s AND status = 'WAITING'
+            ORDER BY created_at DESC
+            LIMIT 1
+            """,
+            (case_id,),
+        ).fetchone()
+        elig_row = self._conn.execute(
+            """
+            SELECT outcome, exclusions
+            FROM app.v4_eligibility_decisions
+            WHERE case_id = %s
+            ORDER BY epoch DESC, created_at DESC
+            LIMIT 1
+            """,
+            (case_id,),
+        ).fetchone()
+        wo_row = self._conn.execute(
+            """
+            SELECT task_id, status, officer_reviewed, owning_officer_id, due_at, blocker_reasons
+            FROM app.v4_work_order_tasks
+            WHERE case_id = %s
+            ORDER BY updated_at DESC
+            LIMIT 1
+            """,
+            (case_id,),
+        ).fetchone()
+
         is_staff = role in {"officer", "supervisor", "admin"}
         is_reviewer = role in {"supervisor", "admin"}
+
+        next_action = (
+            "Pending workflow initialization" if is_staff else "Submitted for department review"
+        )
+        owner_label = f"Officer {str(g_row[5])[:8]}" if g_row[5] else "Unassigned"
+        if t_row is not None:
+            t_status = str(t_row[0])
+            t_cursor = str(t_row[3] or "")
+            raw_cp = t_row[4]
+            cp = (
+                json.loads(raw_cp)
+                if isinstance(raw_cp, str)
+                else (raw_cp if isinstance(raw_cp, dict) else {})
+            )
+            cp_next = str(cp.get("next_permitted_action") or "").strip()
+            cp_blocker = str(cp.get("blocker_summary") or "").strip()
+            if cp_blocker and not blocker_summary and is_staff:
+                blocker_summary = cp_blocker
+            if elig_row is not None and is_staff:
+                elig_outcome = str(elig_row[0])
+                raw_excl = elig_row[1]
+                excl_list = (
+                    json.loads(raw_excl)
+                    if isinstance(raw_excl, str)
+                    else (raw_excl if isinstance(raw_excl, list) else [])
+                )
+                if elig_outcome != "ELIGIBLE" and excl_list and not blocker_summary:
+                    joined = ", ".join(str(x) for x in excl_list)
+                    blocker_summary = f"Manual routing ({elig_outcome}): {joined}"
+
+            if t_cursor == "a06:AWAITING_OFFICER_APPROVAL" and t_status == "WAITING":
+                if is_staff:
+                    if wo_row is not None and str(wo_row[1]) == "PLANNED":
+                        next_action = (
+                            f"Approve internal inspection task ({wo_row[0]})"
+                            if g_row[5]
+                            else f"Assign officer and approve internal task ({wo_row[0]})"
+                        )
+                    else:
+                        next_action = "Approve internal work order for inspection"
+                else:
+                    next_action = "Awaiting department officer approval of inspection plan"
+            elif t_cursor == "a03:NEEDS_CLARIFICATION" and t_status == "WAITING":
+                next_action = (
+                    "Awaiting citizen clarification or location confirmation"
+                    if is_staff
+                    else "Provide requested location or issue clarification"
+                )
+            elif t_cursor == "a03:IMMEDIATE_HUMAN_QUEUE" and t_status == "WAITING":
+                next_action = (
+                    "Urgent/sensitive case — authorized officer review required"
+                    if is_staff
+                    else "Prioritized for department officer review"
+                )
+            elif t_cursor == "a03:INVESTIGATED_READY" and t_status == "COMPLETED":
+                next_action = (
+                    "Continuation required: run A04/A05 incident & eligibility planning"
+                    if is_staff
+                    else "Initial department assessment complete; planning next step"
+                )
+                if is_staff and not blocker_summary:
+                    blocker_summary = (
+                        "Investigation finished without advancing to A04/A05 planning."
+                    )
+            elif w_row is not None and is_staff:
+                next_action = f"Waiting for event: {w_row[1] or w_row[0]}"
+            elif cp_next and is_staff:
+                next_action = cp_next.replace("_", " ").capitalize()
+            elif t_status == "READY" and is_staff:
+                next_action = f"Queued for V4 step ({t_cursor or 'pending'})"
+            elif not is_staff:
+                next_action = (
+                    "Department verification and resolution work in progress"
+                    if str(g_row[2]) not in {"RESOLVED", "CLOSED"}
+                    else "Review resolution details and provide feedback"
+                )
+
+            if wo_row is not None and is_staff and wo_row[3]:
+                owner_str = str(wo_row[3])
+                if owner_str != "UNASSIGNED_REVIEW_QUEUE":
+                    owner_label = f"Officer {owner_str[:8]}"
+                elif not g_row[5]:
+                    owner_label = "Unassigned review queue"
+
         return V4WorkspaceCasePayload(
             caseId=str(g_row[0]),
             trackingRef=str(g_row[1]),
@@ -466,9 +591,9 @@ class PostgresWorkspaceDataProvider(WorkspaceCaseDataProvider):
             revision=int(g_row[3] or 1),
             officialStatus=str(g_row[2]),
             role=role,
-            ownerLabel=(f"Officer {str(g_row[5])[:8]}" if g_row[5] else "Unassigned"),
+            ownerLabel=owner_label,
             blockerSummary=blocker_summary,
-            nextPermittedAction="Monitor active workflow" if is_staff else "Review latest update",
+            nextPermittedAction=next_action,
             slaDueIso=g_row[4].isoformat() if g_row[4] is not None else None,
             consultation=consultation_view,
             proofPackage=proof_view,

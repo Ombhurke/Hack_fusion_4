@@ -189,10 +189,11 @@ class InvestigationOrchestrator:
         risk_level, risk_basis = _compute_severity_weighted_risk(intake, signals)
 
         # Delay assessment combining Category Master SLA days + historical duration evidence.
+        # Preserve canonical stored grievance sla_due_at whenever available (never reset SLA).
         hist_branch = next((b for b in branch_results if b.branch == "historical_outcomes"), None)
         hist_days = hist_branch.facts.get("avg_resolution_days") if hist_branch else None
         hist_samples = int(hist_branch.facts.get("sample_count", 0)) if hist_branch else 0
-        sla_due_at = now + timedelta(days=intake.sla_days)
+        sla_due_at = intake.canonical_sla_due_at or (now + timedelta(days=intake.sla_days))
         potential_delay = bool(
             hist_days is not None
             and hist_samples >= 3
@@ -268,6 +269,24 @@ class InvestigationOrchestrator:
             if b.status in {"TIMED_OUT", "UNAVAILABLE", "STALE", "CONFLICT", "REDACTED_SKIPPED"}:
                 exclusions.append(f"{b.branch.upper()}:{b.status}")
 
+        resolved_owner = owner_id if len(owner_id) >= 2 else "UNASSIGNED_REVIEW_QUEUE"
+        eligible_contractors: list[dict[str, object]] = []
+        rejection_reasons = [c.code for c in contradictions]
+        if not eligible_contractors:
+            rejection_reasons.append("NO_VERIFIED_CONTRACTORS_IN_DIRECTORY")
+        if resolved_owner == "UNASSIGNED_REVIEW_QUEUE":
+            rejection_reasons.append("UNVERIFIED_OWNERSHIP")
+        # Never claim ELIGIBLE with zero verified contractors or unverified ownership.
+        eligibility_outcome = (
+            "ELIGIBLE"
+            if (
+                intake_routing == "INVESTIGATED_READY"
+                and len(eligible_contractors) > 0
+                and resolved_owner != "UNASSIGNED_REVIEW_QUEUE"
+            )
+            else "NO_MATCH_MANUAL_TASK"
+        )
+
         c2_packet = C2CaseTaskPacket(
             packet_id=f"c2pkt-{intake.case_id}-e{intake.epoch}",
             case_id=intake.case_id,
@@ -279,18 +298,16 @@ class InvestigationOrchestrator:
             or intake.jurisdiction_code
             or "UNRESOLVED_JURISDICTION",
             risk_level=risk_level,
-            owner_id=owner_id if len(owner_id) >= 2 else "UNASSIGNED_REVIEW_QUEUE",
+            owner_id=resolved_owner,
             required_tasks=[required_task],
             due_at=sla_due_at,
             proof_requirements=["verified_field_proof_or_authorized_inspection"],
             exclusions=exclusions,
             is_sensitive=restricted,
             identity_hiding=intake.identity_hiding,
-            eligible_contractors=[],
-            eligibility_outcome="NO_MATCH_MANUAL_TASK"
-            if intake_routing != "INVESTIGATED_READY"
-            else "ELIGIBLE",
-            rejection_reasons=[c.code for c in contradictions],
+            eligible_contractors=eligible_contractors,
+            eligibility_outcome=eligibility_outcome,
+            rejection_reasons=rejection_reasons,
         )
 
         result = InvestigationResult(
@@ -388,7 +405,11 @@ def register_default_v4_a03_postgres_handler(
                        j.jurisdiction_code, g.broad_taluka, g.broad_locality,
                        da.active_published_revision_id::text,
                        dar.content_sha256,
-                       dar.revision_number
+                       dar.revision_number,
+                       g.sla_due_at,
+                       g.assigned_officer_id::text,
+                       g.jurisdiction_id::text,
+                       dar.config_snapshot
                 FROM app.grievances g
                 JOIN app.category_master cm ON cm.category_id = g.category_id
                 JOIN app.departments d ON d.id = g.department_id
@@ -422,6 +443,176 @@ def register_default_v4_a03_postgres_handler(
             lang_raw = str(row[13] or "en")
             lang = lang_raw if lang_raw in {"en", "hi", "mr"} else "en"
             prio = str(row[9] or "MEDIUM").upper()
+            import json as _json
+
+            from .fanout import HistoricalOutcomeSummary, OwnerRecord
+            from .schemas import BranchReadResult
+
+            grievance_uuid = str(row[0])
+            dept_uuid = str(row[7])
+            jur_uuid = str(row[22]) if row[22] is not None else None
+            canonical_sla_due_at = row[20]
+            assigned_officer_id = str(row[21]) if row[21] is not None else None
+            raw_snap = row[23]
+            snap_dict = (
+                _json.loads(raw_snap)
+                if isinstance(raw_snap, str)
+                else (raw_snap if isinstance(raw_snap, dict) else {})
+            )
+            pinned_model = str(snap_dict.get("model_name") or "")
+            pinned_limits = (
+                snap_dict.get("operational_limits")
+                if isinstance(snap_dict.get("operational_limits"), dict)
+                else {}
+            )
+
+            # Real permission-scoped PostgreSQL read providers (zero PII sent externally).
+            def _pg_evidence_reader(inp: InvestigationIntakeInput) -> BranchReadResult:
+                att_rows = conn.execute(
+                    """
+                    SELECT id::text, COALESCE(verified_mime_type, declared_mime_type, 'unknown')
+                    FROM app.grievance_attachments
+                    WHERE grievance_id = %s::uuid AND deleted_at IS NULL
+                    ORDER BY created_at
+                    LIMIT 20
+                    """,
+                    (inp.case_id,),
+                ).fetchall()
+                proof_rows = conn.execute(
+                    """
+                    SELECT evidence_id, upload_state
+                    FROM app.v4_proof_evidence
+                    WHERE case_id = %s::uuid
+                    ORDER BY received_at DESC
+                    LIMIT 20
+                    """,
+                    (inp.case_id,),
+                ).fetchall()
+                refs = [f"attachment:{r[0]}" for r in att_rows] + [
+                    f"proof:{r[0]}" for r in proof_rows
+                ]
+                has_img = any(str(r[1]).startswith("image/") for r in att_rows)
+                missing_list = (
+                    [] if (has_img or proof_rows) else ["NO_CITIZEN_PHOTO_ATTACHED_AT_INTAKE"]
+                )
+                return BranchReadResult(
+                    branch="evidence",
+                    status="SUCCEEDED",
+                    facts={
+                        "intake_without_photo_accepted": True,
+                        "attachment_count": len(att_rows),
+                        "proof_evidence_count": len(proof_rows),
+                        "has_photo": has_img,
+                        "completion_requires_valid_proof": True,
+                    },
+                    source_references=refs or [f"grievance:{inp.case_id}"],
+                    missing_proof=missing_list,
+                    cost_units=0.0,
+                )
+
+            def _pg_history_reader(inp: InvestigationIntakeInput) -> HistoricalOutcomeSummary:
+                h_row = conn.execute(
+                    """
+                    SELECT count(*),
+                           avg(EXTRACT(EPOCH FROM (updated_at - created_at)) / 86400.0)
+                    FROM app.grievances
+                    WHERE department_id = %s::uuid
+                      AND category_id = %s
+                      AND id <> %s::uuid
+                      AND status IN ('RESOLVED', 'CLOSED')
+                    """,
+                    (dept_uuid, inp.category_id, inp.case_id),
+                ).fetchone()
+                cnt = int(h_row[0] or 0) if h_row else 0
+                avg_d = float(h_row[1]) if (h_row and h_row[1] is not None) else None
+                return HistoricalOutcomeSummary(
+                    sample_count=cnt,
+                    avg_resolution_days=round(avg_d, 2) if avg_d is not None else None,
+                    source_ref=f"app.grievances:{inp.department_code}:{inp.category_id}",
+                )
+
+            def _pg_sop_reader(
+                _q: str | None, inp: InvestigationIntakeInput
+            ) -> list[dict[str, object]]:
+                rows = conn.execute(
+                    """
+                    SELECT id::text, source_key, title, source_type, version
+                    FROM app.department_knowledge_sources
+                    WHERE department_id = %s::uuid
+                      AND is_active = true
+                      AND deleted_at IS NULL
+                      AND revoked_at IS NULL
+                    ORDER BY updated_at DESC
+                    LIMIT 5
+                    """,
+                    (dept_uuid,),
+                ).fetchall()
+                return [
+                    {
+                        "sop_id": str(r[1] or r[0]),
+                        "title": str(r[2]),
+                        "source_type": str(r[3]),
+                        "version": int(r[4] or 1),
+                    }
+                    for r in rows
+                ]
+
+            def _pg_related_reader(inp: InvestigationIntakeInput) -> list[dict[str, object]]:
+                rel_rows = conn.execute(
+                    """
+                    SELECT g.tracking_ref, g.status, COALESCE(g.broad_locality, '')
+                    FROM app.grievances g
+                    WHERE g.department_id = %s::uuid
+                      AND g.category_id = %s
+                      AND g.id <> %s::uuid
+                      AND (%s::uuid IS NULL OR g.jurisdiction_id = %s::uuid)
+                      AND g.status NOT IN ('CLOSED', 'REJECTED', 'WITHDRAWN')
+                    ORDER BY g.created_at DESC
+                    LIMIT 5
+                    """,
+                    (dept_uuid, inp.category_id, inp.case_id, jur_uuid, jur_uuid),
+                ).fetchall()
+                return [
+                    {
+                        "incident_id": str(r[0]),
+                        "status": str(r[1]),
+                        "broad_locality": str(r[2]),
+                    }
+                    for r in rel_rows
+                ]
+
+            def _pg_ownership_reader(inp: InvestigationIntakeInput) -> list[OwnerRecord]:
+                if assigned_officer_id:
+                    return [
+                        OwnerRecord(
+                            owner_id=assigned_officer_id,
+                            department_code=inp.department_code,
+                            jurisdiction_code=inp.jurisdiction_code or "UNRESOLVED",
+                            source_ref=f"app.grievances.assigned_officer_id:{inp.tracking_ref}",
+                        )
+                    ]
+                # Unassigned case: keep owners empty so A03/A05 explicitly request assignment
+                # rather than silently auto-assigning one officer from a multi-officer pool.
+                return []
+
+            eligible_officer_rows = conn.execute(
+                """
+                SELECT sa.user_id::text, sa.role
+                FROM app.staff_assignments sa
+                WHERE sa.department_id = %s::uuid
+                  AND sa.is_active = true
+                  AND (sa.expires_at IS NULL OR sa.expires_at > now())
+                  AND (
+                      %s::uuid IS NULL
+                      OR sa.jurisdiction_id IS NULL
+                      OR sa.jurisdiction_id = %s::uuid
+                  )
+                ORDER BY sa.role, sa.user_id
+                LIMIT 10
+                """,
+                (dept_uuid, jur_uuid, jur_uuid),
+            ).fetchall()
+
             photo_row = conn.execute(
                 """
                 SELECT EXISTS (
@@ -432,19 +623,20 @@ def register_default_v4_a03_postgres_handler(
                       AND COALESCE(ga.verified_mime_type, ga.declared_mime_type, '') LIKE 'image/%%'
                 )
                 """,
-                (str(row[0]),),
+                (grievance_uuid,),
             ).fetchone()
             has_photo = bool(photo_row[0]) if photo_row else False
             intake = InvestigationIntakeInput(
-                case_id=str(row[0]),
+                case_id=grievance_uuid,
                 tracking_ref=str(row[1]),
                 epoch=ctx.thread.epoch,
-                idempotency_key=f"v4-a03:{row[0]}:e{ctx.thread.epoch}:r{active_rev_id}",
+                idempotency_key=f"v4-a03:{grievance_uuid}:e{ctx.thread.epoch}:r{active_rev_id}",
                 title=str(row[2]),
                 description=str(row[4] or row[3] or row[2]),
                 category_id=str(row[5]),
                 department_code=str(row[6]),
                 sla_days=max(1, int(row[8] or 5)),
+                canonical_sla_due_at=canonical_sla_due_at,
                 category_priority=prio,  # type: ignore[arg-type]
                 auto_resolution_allowed=bool(row[10]),
                 is_urgent=(prio == "CRITICAL"),
@@ -456,8 +648,15 @@ def register_default_v4_a03_postgres_handler(
                 locality=str(row[16]) if row[16] is not None else None,
                 has_photo=has_photo,
             )
-            out = InvestigationOrchestrator().investigate(intake)
-            import json as _json
+            providers = InvestigationReadProviders(
+                evidence_reader=_pg_evidence_reader,
+                history_reader=_pg_history_reader,
+                sop_reader=_pg_sop_reader,
+                advisory_reader=None,
+                related_incident_reader=_pg_related_reader,
+                ownership_reader=_pg_ownership_reader,
+            )
+            out = InvestigationOrchestrator(providers=providers).investigate(intake)
 
             asset_or_zone = str(
                 out.c2_packet.asset_or_zone or intake.locality or intake.department_code
@@ -553,14 +752,24 @@ def register_default_v4_a03_postgres_handler(
             "investigation_run_id": inv_run_id,
             "c2_packet_id": out.c2_packet.packet_id,
             "intake_routing": out.intake_routing,
+            "eligibility_outcome": out.c2_packet.eligibility_outcome,
             "next_permitted_action": out.next_permitted_action,
             "missing_context_prompt": out.missing_context_prompt,
             "branch_count": len(out.fanout_results),
+            "unavailable_branches": [
+                b.branch for b in out.fanout_results if b.status in {"UNAVAILABLE", "TIMED_OUT"}
+            ],
+            "eligible_officer_pool_count": len(eligible_officer_rows),
             "risk_level": out.risk_level,
             "department_code": str(row[6]),
+            "official_sla_due_at": (
+                canonical_sla_due_at.isoformat() if canonical_sla_due_at is not None else None
+            ),
             "pinned_revision_id": active_rev_id,
             "pinned_revision_sha256": str(row[18] or ""),
             "pinned_revision_number": int(row[19] or 1),
+            "pinned_model_name": pinned_model or None,
+            "pinned_max_tool_calls": pinned_limits.get("max_tool_calls"),
         }
         if out.intake_routing == "NEEDS_CLARIFICATION":
             return StepOutcome(
@@ -578,10 +787,404 @@ def register_default_v4_a03_postgres_handler(
                 next_cursor="a03:IMMEDIATE_HUMAN_QUEUE",
                 checkpoint_payload=checkpoint_payload,
             )
+        # INVESTIGATED_READY never marks the workflow thread COMPLETED — it durably advances
+        # into A04 shared incidents, A05 eligibility verification, and A06 task planning.
+        checkpoint_payload["advance_to_graph_revision"] = "v4-a04-a05-plan-v1"
+        checkpoint_payload["next_permitted_action"] = "EVALUATE_INCIDENT_AND_ELIGIBILITY"
         return StepOutcome(
             outcome_kind="COMPLETED",
-            next_cursor=f"a03:{out.intake_routing}",
+            next_cursor="a03:INVESTIGATED_READY",
             checkpoint_payload=checkpoint_payload,
         )
 
     register_v4_worker_handler(graph_revision, _pg_handler)
+
+
+def register_default_v4_a04_a05_plan_handler(
+    settings: object,
+    *,
+    graph_revision: str = "v4-a04-a05-plan-v1",
+) -> None:
+    """Register durable A04 incident link + A05 contractor eligibility + A06 work-order planner.
+
+    Always preserves canonical `grievances.sla_due_at`, never fabricates eligible contractors,
+    never dispatches external messages, and parks the thread at an explicit durable WAIT
+    (`a06:AWAITING_OFFICER_APPROVAL`) releasing the worker lease cleanly.
+    """
+    import hashlib
+    import json as _json
+
+    from app.core.database import open_backend_service_transaction
+    from app.features.v4_runtime import (
+        StepOutcome,
+        V4RuntimeError,
+        get_v4_worker_handler,
+        register_v4_worker_handler,
+    )
+
+    if get_v4_worker_handler(graph_revision) is not None:
+        return
+
+    def _plan_handler(ctx: DurableExecutionContext) -> StepOutcome:
+        case_key = ctx.thread.grievance_id or ctx.thread.case_id
+        with open_backend_service_transaction(settings) as conn:  # type: ignore[arg-type]
+            g_row = conn.execute(
+                """
+                SELECT g.id::text, g.tracking_ref, g.title, g.category_id,
+                       d.source_department_id, g.department_id::text,
+                       j.jurisdiction_code, g.broad_locality,
+                       g.sla_due_at, g.assigned_officer_id::text,
+                       g.is_sensitive, g.identity_hiding, g.jurisdiction_id::text
+                FROM app.grievances g
+                JOIN app.departments d ON d.id = g.department_id
+                LEFT JOIN app.jurisdictions j ON j.id = g.jurisdiction_id
+                WHERE g.id::text = %s OR g.tracking_ref = %s
+                LIMIT 1
+                """,
+                (str(case_key), str(case_key)),
+            ).fetchone()
+            if g_row is None:
+                raise V4RuntimeError(
+                    "V4_CASE_NOT_FOUND",
+                    f"Canonical grievance '{case_key}' not found for A04/A05 planning.",
+                    retryable=False,
+                )
+            gid, tracking_ref, title, cat_id, dept_code, dept_uuid = (
+                str(g_row[0]),
+                str(g_row[1]),
+                str(g_row[2]),
+                str(g_row[3]),
+                str(g_row[4]),
+                str(g_row[5]),
+            )
+            jur_code = str(g_row[6]) if g_row[6] is not None else "UNRESOLVED_JURISDICTION"
+            locality = str(g_row[7] or jur_code)
+            sla_due_at = g_row[8]
+            assigned_officer_id = str(g_row[9]) if g_row[9] is not None else None
+            is_sensitive = bool(g_row[10])
+            identity_hiding = bool(g_row[11])
+            jur_uuid = str(g_row[12]) if g_row[12] is not None else None
+
+            inv_row = conn.execute(
+                """
+                SELECT id::text, asset_or_zone, c2_packet, risk_level
+                FROM app.v4_investigation_runs
+                WHERE grievance_id = %s::uuid
+                ORDER BY epoch DESC, created_at DESC
+                LIMIT 1
+                """,
+                (gid,),
+            ).fetchone()
+            if inv_row is None:
+                raise V4RuntimeError(
+                    "V4_INVESTIGATION_REQUIRED",
+                    f"Case {tracking_ref} has no persisted A03 investigation run.",
+                    retryable=False,
+                )
+            inv_run_id = str(inv_row[0])
+            asset_or_zone = str(inv_row[1] or locality)
+            c2_raw = inv_row[2]
+            c2_pkt = (
+                _json.loads(c2_raw)
+                if isinstance(c2_raw, str)
+                else (c2_raw if isinstance(c2_raw, dict) else {})
+            )
+
+            # A04: Link case into canonical shared incident (1 lead owner / structural key).
+            inc_key = f"inc:{dept_code}:{cat_id}:{jur_code}"
+            lead_owner = assigned_officer_id or "UNASSIGNED_REVIEW_QUEUE"
+            inc_row = conn.execute(
+                """
+                INSERT INTO app.v4_incidents (
+                    incident_key, lead_department_code, lead_owner_id,
+                    authority_ref, asset_id, category_id, jurisdiction_code,
+                    projection_state, review_required, merge_rationale,
+                    is_sensitive_cohort
+                )
+                VALUES (%s, %s, %s, 'CATEGORY_MASTER_V1', %s, %s, %s, 'INVESTIGATION', %s, %s, %s)
+                ON CONFLICT (incident_key) DO UPDATE
+                SET updated_at = now()
+                RETURNING id::text, scope_revision
+                """,
+                (
+                    inc_key,
+                    dept_code,
+                    lead_owner,
+                    asset_or_zone,
+                    cat_id,
+                    jur_code,
+                    assigned_officer_id is None,
+                    f"Canonical {dept_code}/{cat_id} scope in {jur_code}",
+                    is_sensitive,
+                ),
+            ).fetchone()
+            incident_uuid, scope_rev = str(inc_row[0]), int(inc_row[1])
+            audience_scope = (
+                "restricted_staff" if (is_sensitive or identity_hiding) else "department_staff"
+            )
+            conn.execute(
+                """
+                INSERT INTO app.v4_incident_case_links (
+                    incident_id, scope_revision, case_id, grievance_id,
+                    tracking_ref, department_code, audience_scope,
+                    proof_access_scope, case_due_at, link_status,
+                    link_reason, match_signals, is_sensitive, identity_hiding
+                )
+                VALUES (
+                    %s::uuid, %s, %s, %s::uuid,
+                    %s, %s, %s,
+                    %s, %s, 'LINKED',
+                    'structural_department_category_jurisdiction', %s::jsonb, %s, %s
+                )
+                ON CONFLICT DO NOTHING
+                """,
+                (
+                    incident_uuid,
+                    scope_rev,
+                    gid,
+                    gid,
+                    tracking_ref,
+                    dept_code,
+                    audience_scope,
+                    audience_scope,
+                    sla_due_at,
+                    _json.dumps(["department_code", "category_id", "jurisdiction_code"]),
+                    is_sensitive,
+                    identity_hiding,
+                ),
+            )
+
+            # A05: Verify active unexpired contractor providers + contracts (never invent matches).
+            c_rows = conn.execute(
+                """
+                SELECT cp.contractor_id, cp.contact_version, cp.directory_version,
+                       cc.contract_id, cc.work_code, cc.zone_or_ward
+                FROM app.v4_contractor_providers cp
+                JOIN app.v4_contractor_contracts cc ON cc.provider_pk = cp.id
+                WHERE cp.department_id = %s
+                  AND cp.contact_revoked = false
+                  AND cp.approval_status = 'APPROVED'
+                  AND cc.contract_status = 'ACTIVE'
+                  AND (cc.valid_to IS NULL OR cc.valid_to >= CURRENT_DATE)
+                  AND cc.active_jobs < cc.max_jobs
+                ORDER BY cp.contractor_id
+                LIMIT 10
+                """,
+                (dept_code,),
+            ).fetchall()
+
+            exclusions: list[str] = []
+            eligible_ids = [str(r[0]) for r in c_rows]
+            if not eligible_ids:
+                exclusions.append("NO_VERIFIED_CONTRACTORS_IN_DIRECTORY")
+            if assigned_officer_id is None:
+                exclusions.append("UNASSIGNED_OFFICER")
+            att_cnt = conn.execute(
+                """
+                SELECT count(*) FROM app.grievance_attachments
+                WHERE grievance_id = %s::uuid AND deleted_at IS NULL
+                """,
+                (gid,),
+            ).fetchone()[0]
+            if int(att_cnt or 0) == 0:
+                exclusions.append("NO_CITIZEN_PHOTO_AT_INTAKE")
+
+            officer_pool = conn.execute(
+                """
+                SELECT sa.user_id::text
+                FROM app.staff_assignments sa
+                WHERE sa.department_id = %s::uuid
+                  AND sa.is_active = true
+                  AND (sa.expires_at IS NULL OR sa.expires_at > now())
+                  AND (
+                      %s::uuid IS NULL
+                      OR sa.jurisdiction_id IS NULL
+                      OR sa.jurisdiction_id = %s::uuid
+                  )
+                ORDER BY sa.user_id
+                LIMIT 5
+                """,
+                (dept_uuid, jur_uuid, jur_uuid),
+            ).fetchall()
+
+            elig_outcome = (
+                "ELIGIBLE"
+                if (eligible_ids and assigned_officer_id is not None)
+                else "NO_MATCH_MANUAL_TASK"
+            )
+            manual_task = None
+            if elig_outcome != "ELIGIBLE":
+                manual_task = {
+                    "task_kind": "INTERNAL_OFFICER_INSPECTION_AND_ROUTING",
+                    "department_code": dept_code,
+                    "jurisdiction_code": jur_code,
+                    "assigned_officer_id": assigned_officer_id,
+                    "eligible_officer_pool": [str(r[0]) for r in officer_pool],
+                    "reason_codes": exclusions,
+                    "external_dispatch_allowed": False,
+                }
+            snap_hash = hashlib.sha256(
+                _json.dumps(
+                    {
+                        "case_id": gid,
+                        "epoch": ctx.thread.epoch,
+                        "eligible_ids": eligible_ids,
+                        "exclusions": exclusions,
+                    },
+                    sort_keys=True,
+                ).encode("utf-8")
+            ).hexdigest()
+
+            existing_elig = conn.execute(
+                """
+                SELECT id::text FROM app.v4_eligibility_decisions
+                WHERE case_id = %s AND epoch = %s
+                ORDER BY created_at DESC LIMIT 1
+                """,
+                (gid, ctx.thread.epoch),
+            ).fetchone()
+            if existing_elig is not None:
+                elig_id = str(existing_elig[0])
+            else:
+                elig_id = str(
+                    conn.execute(
+                        """
+                        INSERT INTO app.v4_eligibility_decisions (
+                            case_id, epoch, snapshot_hash, directory_version,
+                            municipality_code, department_id, zone_or_ward, work_code,
+                            outcome, selected_contractor_id, selected_contact_version,
+                            eligible_contractor_ids, exclusions, manual_routing_task
+                        )
+                        VALUES (
+                            %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,
+                            %s, %s::jsonb, %s::jsonb, %s::jsonb
+                        )
+                        RETURNING id::text
+                        """,
+                        (
+                            gid,
+                            ctx.thread.epoch,
+                            snap_hash,
+                            str(c_rows[0][2]) if c_rows else "live-db-empty",
+                            jur_code,
+                            dept_code,
+                            asset_or_zone,
+                            cat_id,
+                            elig_outcome,
+                            str(c_rows[0][0]) if c_rows else None,
+                            str(c_rows[0][1]) if c_rows else None,
+                            _json.dumps(eligible_ids),
+                            _json.dumps(exclusions),
+                            _json.dumps(manual_task) if manual_task is not None else None,
+                        ),
+                    ).fetchone()[0]
+                )
+
+            # A06: Create idempotent internal task plan + PLANNED task awaiting officer approval.
+            plan_key = f"plan:{gid}:e{ctx.thread.epoch}"
+            plan_row = conn.execute(
+                """
+                INSERT INTO app.v4_task_plans (
+                    plan_key, case_id, incident_id, epoch, plan_revision,
+                    lead_owner_id, c2_packet_snapshot
+                )
+                VALUES (%s, %s, %s, %s, 1, %s, %s::jsonb)
+                ON CONFLICT (plan_key) DO UPDATE
+                SET updated_at = now()
+                RETURNING id::text
+                """,
+                (plan_key, gid, inc_key, ctx.thread.epoch, lead_owner, _json.dumps(c2_pkt)),
+            ).fetchone()
+            plan_id = str(plan_row[0])
+            task_id = f"wo-internal-{tracking_ref}-e{ctx.thread.epoch}"
+            existing_task = conn.execute(
+                """
+                SELECT id::text, status FROM app.v4_work_order_tasks
+                WHERE plan_id = %s::uuid AND task_id = %s
+                LIMIT 1
+                """,
+                (plan_id, task_id),
+            ).fetchone()
+            if existing_task is not None:
+                wo_pk, wo_status = str(existing_task[0]), str(existing_task[1])
+            else:
+                wo_status = "PLANNED"
+                wo_pk = str(
+                    conn.execute(
+                        """
+                        INSERT INTO app.v4_work_order_tasks (
+                            plan_id, task_id, case_id, incident_id,
+                            attempt_reference, work_code, title,
+                            owning_officer_id, responsible_party_id, rubric_id,
+                            asset_id, due_at, status, officer_reviewed,
+                            blocker_reasons
+                        )
+                        VALUES (
+                            %s::uuid, %s, %s, %s,
+                            'attempt-1', %s, %s,
+                            %s, %s, %s,
+                            %s, %s, 'PLANNED', false,
+                            %s::jsonb
+                        )
+                        RETURNING id::text
+                        """,
+                        (
+                            plan_id,
+                            task_id,
+                            gid,
+                            inc_key,
+                            cat_id,
+                            f"Internal inspection & routing: {title[:120]}",
+                            lead_owner,
+                            str(c_rows[0][0]) if c_rows else None,
+                            f"rubric:{dept_code.lower()}:v1",
+                            asset_or_zone,
+                            sla_due_at,
+                            _json.dumps(exclusions),
+                        ),
+                    ).fetchone()[0]
+                )
+
+            next_action = (
+                "APPROVE_WORK_ORDER_FOR_INTERNAL_INSPECTION"
+                if assigned_officer_id is not None
+                else "ASSIGN_OFFICER_AND_APPROVE_INTERNAL_INSPECTION"
+            )
+            blocker_summary = (
+                "; ".join(exclusions) if exclusions else "Awaiting officer work-order approval."
+            )
+            prev_payload = dict(ctx.thread.checkpoint_payload or {})
+            prev_payload.pop("advance_to_graph_revision", None)
+            prev_payload.update(
+                {
+                    "investigation_run_id": inv_run_id,
+                    "incident_id": inc_key,
+                    "incident_uuid": incident_uuid,
+                    "eligibility_decision_id": elig_id,
+                    "eligibility_outcome": elig_outcome,
+                    "plan_id": plan_id,
+                    "work_order_task_id": task_id,
+                    "work_order_pk": wo_pk,
+                    "work_order_status": wo_status,
+                    "exclusions": exclusions,
+                    "blocker_summary": blocker_summary,
+                    "next_permitted_action": next_action,
+                    "official_sla_due_at": (
+                        sla_due_at.isoformat() if sla_due_at is not None else None
+                    ),
+                    "external_dispatch_allowed": bool(eligible_ids),
+                    "acknowledgement_due_at": None,
+                    "committed_completion_at": None,
+                    "citizen_response_due_at": None,
+                }
+            )
+        # Durable WAIT releases worker lease cleanly until authenticated officer acts.
+        return StepOutcome(
+            outcome_kind="WAIT",
+            wait_kind="EVENT",
+            resume_event_kind="OFFICER_WORK_ORDER_APPROVAL",
+            next_cursor="a06:AWAITING_OFFICER_APPROVAL",
+            checkpoint_payload=prev_payload,
+        )
+
+    register_v4_worker_handler(graph_revision, _plan_handler)

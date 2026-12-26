@@ -112,7 +112,7 @@ def _default_evidence_branch(intake: InvestigationIntakeInput) -> BranchReadResu
         },
         source_references=[intake.case_id],
         missing_proof=missing,
-        cost_units=0.01,
+        cost_units=0.0,
     )
 
 
@@ -120,10 +120,17 @@ def _read_historical_branch(
     intake: InvestigationIntakeInput,
     providers: InvestigationReadProviders,
 ) -> BranchReadResult:
-    if providers.history_reader is not None:
-        summary = providers.history_reader(intake)
-    else:
-        summary = HistoricalOutcomeSummary(sample_count=0, avg_resolution_days=None)
+    if providers.history_reader is None:
+        return BranchReadResult(
+            branch="historical_outcomes",
+            status="UNAVAILABLE",
+            facts={"sample_count": 0, "avg_resolution_days": None},
+            source_references=[],
+            missing_proof=["HISTORICAL_PROVIDER_NOT_CONFIGURED"],
+            cost_units=0.0,
+            error_code="PROVIDER_NOT_CONFIGURED",
+        )
+    summary = providers.history_reader(intake)
     missing = ["INSUFFICIENT_HISTORICAL_SAMPLES"] if summary.sample_count < 3 else []
     return BranchReadResult(
         branch="historical_outcomes",
@@ -132,9 +139,9 @@ def _read_historical_branch(
             "sample_count": summary.sample_count,
             "avg_resolution_days": summary.avg_resolution_days,
         },
-        source_references=[summary.source_ref],
+        source_references=[summary.source_ref] if summary.sample_count > 0 else [],
         missing_proof=missing,
-        cost_units=0.02,
+        cost_units=0.0,
         error_code=None if summary.sample_count > 0 else "NO_HISTORICAL_RECORDS",
     )
 
@@ -155,19 +162,31 @@ def _read_sops_branch(
     if providers.sop_reader is None:
         return BranchReadResult(
             branch="sops",
-            status="SUCCEEDED",
+            status="UNAVAILABLE",
             facts={"sops": [], "sanitized_query": sanitized_query},
-            source_references=[f"category_master:{intake.category_id}"],
-            cost_units=0.01,
+            source_references=[],
+            missing_proof=["SOP_PROVIDER_NOT_CONFIGURED"],
+            cost_units=0.0,
+            error_code="PROVIDER_NOT_CONFIGURED",
         )
     sops = providers.sop_reader(sanitized_query, intake)
+    if not sops:
+        return BranchReadResult(
+            branch="sops",
+            status="UNAVAILABLE",
+            facts={"sops": [], "sanitized_query": sanitized_query},
+            source_references=[],
+            missing_proof=["NO_ACTIVE_KNOWLEDGE_SOURCES"],
+            cost_units=0.0,
+            error_code="NO_ACTIVE_KNOWLEDGE_SOURCES",
+        )
     refs = [str(s.get("sop_id") or s.get("title") or "sop") for s in sops]
     return BranchReadResult(
         branch="sops",
         status="SUCCEEDED",
         facts={"sops": sops, "sanitized_query": sanitized_query},
         source_references=refs,
-        cost_units=0.02,
+        cost_units=0.0,
     )
 
 
@@ -189,10 +208,12 @@ def _read_advisories_branch(
     if providers.advisory_reader is None:
         return BranchReadResult(
             branch="local_advisories",
-            status="SUCCEEDED",
+            status="UNAVAILABLE",
             facts={"advisories": [], "sanitized_query": sanitized_query},
             source_references=[],
-            cost_units=0.01,
+            missing_proof=["ADVISORY_PROVIDER_NOT_CONFIGURED"],
+            cost_units=0.0,
+            error_code="PROVIDER_NOT_CONFIGURED",
         )
     notices = providers.advisory_reader(sanitized_query, intake)
     stale_notices: list[dict[str, Any]] = []
@@ -235,18 +256,20 @@ def _read_related_incidents_branch(
     if providers.related_incident_reader is None:
         return BranchReadResult(
             branch="related_incidents",
-            status="SUCCEEDED",
+            status="UNAVAILABLE",
             facts={"candidate_incidents": []},
             source_references=[],
-            cost_units=0.01,
+            missing_proof=["RELATED_INCIDENT_PROVIDER_NOT_CONFIGURED"],
+            cost_units=0.0,
+            error_code="PROVIDER_NOT_CONFIGURED",
         )
     candidates = providers.related_incident_reader(intake)
     return BranchReadResult(
         branch="related_incidents",
         status="SUCCEEDED",
-        facts={"candidate_incidents": candidates},
+        facts={"candidate_incidents": candidates, "candidate_count": len(candidates)},
         source_references=[str(c.get("incident_id") or "cand") for c in candidates],
-        cost_units=0.02,
+        cost_units=0.0,
     )
 
 
@@ -301,7 +324,7 @@ def _read_ownership_branch(
             facts={"owners": []},
             source_references=[],
             missing_proof=["UNRESOLVED_SERVICE_ZONE_OWNER"],
-            cost_units=0.01,
+            cost_units=0.0,
             error_code="OWNERSHIP_MISSING",
         )
 
