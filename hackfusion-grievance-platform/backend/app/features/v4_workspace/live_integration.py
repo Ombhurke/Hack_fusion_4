@@ -615,6 +615,30 @@ class PostgresWorkspaceDataProvider(WorkspaceCaseDataProvider):
                     if is_staff
                     else "Please verify whether the issue is resolved"
                 )
+            elif t_cursor == "b05:CITIZEN_CONFIRMED_READY_FOR_OFFICER_FINAL" and t_status == "WAITING":
+                next_action = (
+                    "Citizen confirmed resolution — review evidence policy and record final officer decision"
+                    if is_staff
+                    else "Your confirmation was recorded; officer final review is pending"
+                )
+            elif t_cursor == "b05:CITIZEN_DISPUTED_ACTION_REQUIRED" and t_status == "WAITING":
+                next_action = (
+                    "Citizen reported partial or unresolved issue — request rework or escalate"
+                    if is_staff
+                    else "Your dispute was recorded; department follow-up is required"
+                )
+            elif t_cursor == "b05:CITIZEN_UNCERTAIN_OR_LATE_REVIEW" and t_status == "WAITING":
+                next_action = (
+                    "Citizen response was uncertain or late — manual officer review required"
+                    if is_staff
+                    else "Your response was recorded for department officer review"
+                )
+            elif t_cursor == "b05:CITIZEN_TIMEOUT_ESCALATED_REVIEW" and t_status == "WAITING":
+                next_action = (
+                    "Citizen verification window expired with no reply — escalated for review (not auto-resolved)"
+                    if is_staff
+                    else "Verification window ended; escalated for department review"
+                )
             elif t_cursor == "a08:OFFICER_RESOLVED":
                 next_action = (
                     "Resolved by authorized officer decision"

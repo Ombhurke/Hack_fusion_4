@@ -52,7 +52,8 @@ export function ProofPackageViewer({
 
       {items.length === 0 ? (
         <p className="rounded border border-dashed border-slate-300 p-3 text-xs text-slate-600">
-          No photographic proof attached. Intake remains valid where photos are optional.
+          No proof files attached yet. Where policy allows non-photo verification (such as supply
+          or pressure checks), authorized inspection records or citizen confirmation may be evaluated.
         </p>
       ) : (
         <ul className="space-y-2">

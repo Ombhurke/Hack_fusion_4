@@ -304,6 +304,18 @@ class CoordinationDispatchView(BaseModel):
     createdAtIso: str
 
 
+class CoordinationEvidencePolicyView(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    rubricVersion: str
+    evidenceProfile: str
+    photoRequired: bool
+    isSensitive: bool = False
+    acceptableProofTypes: list[str] = Field(default_factory=list)
+    missingProofGuidance: str
+    policyNote: str | None = None
+
+
 class CoordinationConsultationSummaryView(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -316,6 +328,9 @@ class CoordinationConsultationSummaryView(BaseModel):
     latestOutcome: str | None = None
     latestNote: str | None = None
     latestReceivedAtIso: str | None = None
+    waitActive: bool = False
+    waitWakeAtIso: str | None = None
+    recoveredExisting: bool = False
 
 
 class CoordinationProofSummaryView(BaseModel):
@@ -354,6 +369,7 @@ class V4CoordinationSnapshot(BaseModel):
     dispatches: list[CoordinationDispatchView] = Field(default_factory=list)
     communications: list[CoordinationCommunicationView] = Field(default_factory=list)
     timers: CoordinationTimersView = Field(default_factory=CoordinationTimersView)
+    evidencePolicy: CoordinationEvidencePolicyView | None = None
     proofSummary: CoordinationProofSummaryView | None = None
     consultationSummary: CoordinationConsultationSummaryView | None = None
     nextRequiredAction: str
@@ -707,9 +723,13 @@ class PostgresV4LifecycleCoordinator:
                        COALESCE(d.source_department_id, ''), d.department_name,
                        g.title, g.public_summary, g.status, g.priority,
                        g.broad_taluka, g.broad_locality, g.sla_due_at,
-                       g.assigned_officer_id::text, g.version
+                       g.assigned_officer_id::text, g.version,
+                       g.category_id,
+                       (COALESCE(g.is_sensitive, false) OR COALESCE(cm.sensitive, false)),
+                       cm.subcategory, cm.policy_note
                 FROM app.grievances g
                 JOIN app.departments d ON d.id = g.department_id
+                LEFT JOIN app.category_master cm ON cm.category_id = g.category_id
                 WHERE g.id::text = %s OR g.tracking_ref = %s
                 LIMIT 1
                 """,
@@ -739,6 +759,10 @@ class PostgresV4LifecycleCoordinator:
                 "sla_due_at": g_row[11],
                 "assigned_officer_id": str(g_row[12]) if g_row[12] else None,
                 "version": int(g_row[13] or 1),
+                "category_id": str(g_row[14]) if g_row[14] else None,
+                "is_sensitive": bool(g_row[15]),
+                "subcategory": str(g_row[16]) if g_row[16] else None,
+                "policy_note": str(g_row[17]) if g_row[17] else None,
                 "top_role": top_role,
             }
 
@@ -1144,6 +1168,16 @@ class PostgresV4LifecycleCoordinator:
                     """,
                     (str(c_row[0]),),
                 ).fetchone()
+                wr = conn.execute(
+                    """
+                    SELECT wake_at
+                    FROM app.v4_workflow_waits
+                    WHERE cycle_id = %s AND status = 'WAITING'
+                    ORDER BY wake_at ASC
+                    LIMIT 1
+                    """,
+                    (str(c_row[0]),),
+                ).fetchone()
                 consult_summary = CoordinationConsultationSummaryView(
                     cycleId=str(c_row[0]),
                     status=str(c_row[1]),
@@ -1154,6 +1188,8 @@ class PostgresV4LifecycleCoordinator:
                     latestOutcome=str(lr[0]) if lr else None,
                     latestNote=str(lr[1]) if (lr and lr[1]) else None,
                     latestReceivedAtIso=lr[2].isoformat() if lr else None,
+                    waitActive=wr is not None,
+                    waitWakeAtIso=(wr[0].isoformat() if (wr and wr[0]) else None),
                 )
 
             ack_due = disp_rows[0][10] if disp_rows else None
@@ -1197,6 +1233,25 @@ class PostgresV4LifecycleCoordinator:
         else:
             next_req = "Review case details and choose the next coordination action."
 
+        from app.features.v4_workspace.reply_lifecycle import resolve_case_evidence_policy
+
+        raw_pol = resolve_case_evidence_policy(
+            department_code=g["department_code"],
+            category_id=g.get("category_id"),
+            subcategory=g.get("subcategory"),
+            case_title=g["title"],
+            policy_note=g.get("policy_note"),
+        )
+        evidence_policy = CoordinationEvidencePolicyView(
+            rubricVersion=raw_pol.rubric_version,
+            evidenceProfile=raw_pol.evidence_profile,
+            photoRequired=bool(raw_pol.photo_required),
+            isSensitive=bool(g.get("is_sensitive", False)),
+            acceptableProofTypes=list(raw_pol.acceptable_proof_types),
+            missingProofGuidance=raw_pol.missing_proof_guidance,
+            policyNote=raw_pol.policy_note,
+        )
+
         return V4CoordinationSnapshot(
             caseId=gid,
             trackingRef=g["tracking_ref"],
@@ -1219,6 +1274,7 @@ class PostgresV4LifecycleCoordinator:
             dispatches=dispatches,
             communications=communications,
             timers=timers,
+            evidencePolicy=evidence_policy,
             proofSummary=proof_summary,
             consultationSummary=consult_summary,
             nextRequiredAction=next_req,
@@ -2446,12 +2502,36 @@ class PostgresV4LifecycleCoordinator:
         case_id: str,
         req: StartCitizenVerificationRequest,
     ) -> CoordinationConsultationSummaryView:
-        """Open a citizen verification cycle with separate SLA/ack/committed/citizen dates."""
+        """Atomically and idempotently open (or recover) an active citizen verification cycle.
+
+        Invariants:
+        - Refuses RESOLVED/CLOSED cases (409).
+        - If an ACTIVE cycle already exists, recovers it without replacing it or extending
+          its `citizen_due_at` deadline, and ensures a durable active `app.v4_workflow_waits`
+          row exists for it.
+        - Otherwise inserts the cycle and active durable wait in the same transaction.
+        """
+        from app.features.v4_workspace.consultation_lifecycle import (
+            ensure_active_consultation_wait_in_tx,
+        )
+
         g = self._authorize_staff_case(actor, case_id, require_write=True)
+        if g["status"] in {"RESOLVED", "CLOSED"}:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=f"Cannot start citizen verification for {g['status']} grievance.",
+            )
         gid = g["id"]
         now = datetime.now(UTC)
-        citizen_due = now + timedelta(hours=req.citizenWindowHours)
         official_sla = g["sla_due_at"] or (now + timedelta(days=5))
+
+        recovered_existing = False
+        wait_active = False
+        wait_wake_iso: str | None = None
+        reply_count = 0
+        latest_outcome: str | None = None
+        latest_note: str | None = None
+        latest_received_iso: str | None = None
 
         with open_backend_service_transaction(self._settings) as conn:
             t_row = conn.execute(
@@ -2461,101 +2541,166 @@ class PostgresV4LifecycleCoordinator:
                 WHERE grievance_id = %s::uuid OR case_id = %s
                 ORDER BY updated_at DESC
                 LIMIT 1
+                FOR UPDATE
                 """,
                 (gid, gid),
             ).fetchone()
             epoch = int(t_row[1]) if t_row else 1
 
-            p_row = conn.execute(
+            # Check for an existing ACTIVE cycle FIRST — recover without replacing/extending!
+            active_row = conn.execute(
                 """
-                SELECT package_id, version
-                FROM app.v4_proof_packages
-                WHERE case_id = %s::uuid
-                ORDER BY version DESC, created_at DESC
+                SELECT c.cycle_id, c.status, c.evidence_version, c.citizen_due_at,
+                       c.official_sla_due_at, c.epoch,
+                       (SELECT count(*) FROM app.v4_consultation_replies r WHERE r.cycle_id = c.cycle_id)
+                FROM app.v4_consultation_cycles c
+                WHERE c.grievance_id = %s::uuid AND c.status = 'ACTIVE'
+                ORDER BY c.created_at DESC
                 LIMIT 1
+                FOR UPDATE
                 """,
                 (gid,),
             ).fetchone()
-            ev_ver = int(p_row[1]) if p_row else 1
 
-            d_row = conn.execute(
-                """
-                SELECT ack_due_at, commitment_due_at
-                FROM app.v4_dispatch_records
-                WHERE case_id = %s
-                ORDER BY created_at DESC
-                LIMIT 1
-                """,
-                (gid,),
-            ).fetchone()
-            ack_due = (d_row[0] if d_row and d_row[0] else now)
-            committed_due = (d_row[1] if d_row and d_row[1] else official_sla)
+            if active_row is not None:
+                recovered_existing = True
+                cycle_id = str(active_row[0])
+                ev_ver = int(active_row[2])
+                citizen_due = active_row[3]
+                official_sla = active_row[4]
+                cycle_epoch = int(active_row[5])
+                reply_count = int(active_row[6] or 0)
+                if t_row:
+                    ensure_active_consultation_wait_in_tx(
+                        conn,
+                        thread_id=str(t_row[0]),
+                        case_id=gid,
+                        incident_id=None,
+                        cycle_id=cycle_id,
+                        epoch=cycle_epoch,
+                        citizen_due_at=citizen_due,
+                    )
+                    wait_active = True
+                    wait_wake_iso = citizen_due.isoformat()
+                lr = conn.execute(
+                    """
+                    SELECT outcome, note, server_received_at
+                    FROM app.v4_consultation_replies
+                    WHERE cycle_id = %s
+                    ORDER BY server_received_at DESC
+                    LIMIT 1
+                    """,
+                    (cycle_id,),
+                ).fetchone()
+                if lr:
+                    latest_outcome = str(lr[0])
+                    latest_note = str(lr[1]) if lr[1] else None
+                    latest_received_iso = lr[2].isoformat()
+            else:
+                citizen_due = now + timedelta(hours=req.citizenWindowHours)
+                p_row = conn.execute(
+                    """
+                    SELECT package_id, version
+                    FROM app.v4_proof_packages
+                    WHERE case_id = %s::uuid
+                    ORDER BY version DESC, created_at DESC
+                    LIMIT 1
+                    """,
+                    (gid,),
+                ).fetchone()
+                ev_ver = int(p_row[1]) if p_row else 1
 
-            cycle_id = f"cyc-{g['tracking_ref']}-e{epoch}-v{ev_ver}-{uuid.uuid4().hex[:6]}"
-            conn.execute(
-                """
-                UPDATE app.v4_consultation_cycles
-                SET status = 'REPLACED'
-                WHERE grievance_id = %s::uuid AND status = 'ACTIVE'
-                """,
-                (gid,),
-            )
-            conn.execute(
-                """
-                INSERT INTO app.v4_consultation_cycles (
-                    cycle_id, grievance_id, attempt_number, epoch, evidence_version,
-                    eligible_case_ids, calendar_version, notice_verified_at,
-                    proof_accessible_at, official_sla_due_at,
-                    acknowledgement_due_at, committed_completion_at,
-                    citizen_due_at, status
-                ) VALUES (
-                    %s, %s::uuid, %s, %s, %s,
-                    %s::text[], 'v1-standard', %s,
-                    %s, %s,
-                    %s, %s,
-                    %s, 'ACTIVE'
-                )
-                """,
-                (
-                    cycle_id,
-                    gid,
-                    ev_ver,
-                    epoch,
-                    ev_ver,
-                    [gid],
-                    now,
-                    now,
-                    official_sla,
-                    ack_due,
-                    committed_due,
-                    citizen_due,
-                ),
-            )
-            if p_row:
+                max_att_row = conn.execute(
+                    """
+                    SELECT COALESCE(MAX(attempt_number), 0)
+                    FROM app.v4_consultation_cycles
+                    WHERE grievance_id = %s::uuid
+                    """,
+                    (gid,),
+                ).fetchone()
+                next_attempt = int(max_att_row[0] or 0) + 1
+
+                d_row = conn.execute(
+                    """
+                    SELECT ack_due_at, commitment_due_at
+                    FROM app.v4_dispatch_records
+                    WHERE case_id = %s
+                    ORDER BY created_at DESC
+                    LIMIT 1
+                    """,
+                    (gid,),
+                ).fetchone()
+                ack_due = d_row[0] if (d_row and d_row[0]) else now
+                committed_due = d_row[1] if (d_row and d_row[1]) else official_sla
+
+                cycle_id = f"cyc-{g['tracking_ref']}-e{epoch}-v{ev_ver}-{uuid.uuid4().hex[:6]}"
                 conn.execute(
                     """
-                    UPDATE app.v4_proof_packages
-                    SET cycle_id = %s, consultation_due_at = %s
-                    WHERE package_id = %s AND version = %s
+                    INSERT INTO app.v4_consultation_cycles (
+                        cycle_id, grievance_id, attempt_number, epoch, evidence_version,
+                        eligible_case_ids, calendar_version, notice_verified_at,
+                        proof_accessible_at, official_sla_due_at,
+                        acknowledgement_due_at, committed_completion_at,
+                        citizen_due_at, status
+                    ) VALUES (
+                        %s, %s::uuid, %s, %s, %s,
+                        %s::text[], 'v1-standard', %s,
+                        %s, %s,
+                        %s, %s,
+                        %s, 'ACTIVE'
+                    )
                     """,
-                    (cycle_id, citizen_due, str(p_row[0]), ev_ver),
+                    (
+                        cycle_id,
+                        gid,
+                        next_attempt,
+                        epoch,
+                        ev_ver,
+                        [gid],
+                        now,
+                        now,
+                        official_sla,
+                        ack_due,
+                        committed_due,
+                        citizen_due,
+                    ),
                 )
-            if t_row:
-                conn.execute(
-                    """
-                    UPDATE app.v4_workflow_threads
-                    SET status = 'WAITING',
-                        checkpoint_cursor = 'b05:AWAITING_CITIZEN_VERIFICATION',
-                        revision = revision + 1,
-                        active_lease_owner = NULL,
-                        lease_until = NULL,
-                        updated_at = now()
-                    WHERE id = %s::uuid
-                    """,
-                    (str(t_row[0]),),
-                )
+                if p_row:
+                    conn.execute(
+                        """
+                        UPDATE app.v4_proof_packages
+                        SET cycle_id = %s, consultation_due_at = %s
+                        WHERE package_id = %s AND version = %s
+                        """,
+                        (cycle_id, citizen_due, str(p_row[0]), ev_ver),
+                    )
+                if t_row:
+                    ensure_active_consultation_wait_in_tx(
+                        conn,
+                        thread_id=str(t_row[0]),
+                        case_id=gid,
+                        incident_id=None,
+                        cycle_id=cycle_id,
+                        epoch=epoch,
+                        citizen_due_at=citizen_due,
+                    )
+                    wait_active = True
+                    wait_wake_iso = citizen_due.isoformat()
+                    conn.execute(
+                        """
+                        UPDATE app.v4_workflow_threads
+                        SET status = 'WAITING',
+                            checkpoint_cursor = 'b05:AWAITING_CITIZEN_VERIFICATION',
+                            revision = revision + 1,
+                            active_lease_owner = NULL,
+                            lease_until = NULL,
+                            updated_at = now()
+                        WHERE id = %s::uuid
+                        """,
+                        (str(t_row[0]),),
+                    )
 
-        if g["status"] == "IN_PROGRESS":
+        if not recovered_existing and g["status"] == "IN_PROGRESS":
             try:
                 transition_grievance_status(
                     actor,
@@ -2577,7 +2722,13 @@ class PostgresV4LifecycleCoordinator:
             evidenceVersion=ev_ver,
             citizenDueIso=citizen_due.isoformat(),
             officialSlaDueIso=official_sla.isoformat(),
-            replyCount=0,
+            replyCount=reply_count,
+            latestOutcome=latest_outcome,
+            latestNote=latest_note,
+            latestReceivedAtIso=latest_received_iso,
+            waitActive=wait_active,
+            waitWakeAtIso=wait_wake_iso,
+            recoveredExisting=recovered_existing,
         )
 
     def submit_final_officer_decision(
@@ -2605,17 +2756,31 @@ class PostgresV4LifecycleCoordinator:
             ).fetchone()
             p_row = conn.execute(
                 """
-                SELECT package_id, version, requires_photo, no_photo_intake_note
-                FROM app.v4_proof_packages
-                WHERE case_id = %s::uuid
-                ORDER BY version DESC, created_at DESC
+                SELECT package_id, version, requires_photo, no_photo_intake_note,
+                       (SELECT count(*) FROM app.v4_proof_evidence e WHERE e.package_id = p.package_id)
+                FROM app.v4_proof_packages p
+                WHERE p.case_id = %s::uuid
+                ORDER BY p.version DESC, p.created_at DESC
+                LIMIT 1
+                """,
+                (gid,),
+            ).fetchone()
+            val_att_row = conn.execute(
+                """
+                SELECT 1
+                FROM app.department_email_intake_attachments a
+                JOIN app.department_email_intake_items i ON i.id = a.intake_item_id
+                JOIN app.field_work_communications c ON c.provider_message_id = i.provider_message_id
+                WHERE c.grievance_id = %s::uuid
+                  AND c.direction = 'inbound'
+                  AND a.validation_status = 'VALIDATED'
                 LIMIT 1
                 """,
                 (gid,),
             ).fetchone()
             lr = conn.execute(
                 """
-                SELECT r.outcome
+                SELECT r.outcome, r.is_effective, r.is_late
                 FROM app.v4_consultation_replies r
                 JOIN app.v4_consultation_cycles c ON c.cycle_id = r.cycle_id
                 WHERE c.grievance_id = %s::uuid
@@ -2624,22 +2789,29 @@ class PostgresV4LifecycleCoordinator:
                 """,
                 (gid,),
             ).fetchone()
-            latest_citizen_outcome = str(lr[0]) if lr else None
+            latest_citizen_outcome = str(lr[0]).lower() if lr else None
+            timely_effective = bool(lr and lr[1] and not lr[2])
 
             if req.decision == "RESOLVE":
+                from app.features.v4_workspace.reply_lifecycle import resolve_case_evidence_policy
+
+                ev_pol = resolve_case_evidence_policy(
+                    department_code=g["department_code"],
+                    category_id=g.get("category_id"),
+                    subcategory=g.get("subcategory"),
+                    case_title=g["title"],
+                    policy_note=g.get("policy_note"),
+                )
+                is_sensitive = bool(g.get("is_sensitive", False))
                 has_proof = p_row is not None
+                has_proof_evidence = bool(p_row and int(p_row[4] or 0) > 0)
+                has_validated_att = val_att_row is not None
                 has_non_photo_just = bool(
                     req.nonPhotoJustification and len(req.nonPhotoJustification.strip()) >= 10
                 )
-                if not has_proof and not has_non_photo_just:
-                    raise HTTPException(
-                        status_code=status.HTTP_409_CONFLICT,
-                        detail=(
-                            "Cannot resolve without submitted proof or an explicit non-photo "
-                            "justification (minimum 10 characters)."
-                        ),
-                    )
-                if latest_citizen_outcome in {"DENIED", "PARTIAL"} and not (
+                has_timely_confirm = timely_effective and latest_citizen_outcome == "confirm"
+
+                if timely_effective and latest_citizen_outcome in {"partial", "unresolved"} and not (
                     req.overrideDispute and g["top_role"] in {"supervisor", "admin"}
                 ):
                     raise HTTPException(
@@ -2649,6 +2821,32 @@ class PostgresV4LifecycleCoordinator:
                             "Request rework, escalate, or obtain supervisor override."
                         ),
                     )
+                if ev_pol.photo_required or is_sensitive:
+                    # Physical repair / sensitive categories: citizen 'confirm' alone cannot bypass proof!
+                    if not has_proof or not (
+                        has_proof_evidence
+                        or has_validated_att
+                        or (g["top_role"] in {"supervisor", "admin"} and has_non_photo_just)
+                    ):
+                        raise HTTPException(
+                            status_code=status.HTTP_409_CONFLICT,
+                            detail=(
+                                "This category requires validated evidence or documented inspection "
+                                "proof before resolution (citizen confirmation alone cannot bypass "
+                                f"policy rubric {ev_pol.rubric_version})."
+                            ),
+                        )
+                else:
+                    # Non-photo categories (e.g. D002/C004 low water pressure) allow proof,
+                    # timely citizen confirmation, or explicit documented justification.
+                    if not has_proof and not has_timely_confirm and not has_non_photo_just:
+                        raise HTTPException(
+                            status_code=status.HTTP_409_CONFLICT,
+                            detail=(
+                                "Cannot resolve without submitted proof, timely citizen confirmation, "
+                                "or an explicit non-photo justification (minimum 10 characters)."
+                            ),
+                        )
 
         new_official_status = g["status"]
         new_wo_status: str | None = str(wo_row[2]) if wo_row else None

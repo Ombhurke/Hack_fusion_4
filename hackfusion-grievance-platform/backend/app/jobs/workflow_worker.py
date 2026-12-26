@@ -1182,6 +1182,52 @@ class PostgresWorkflowWorker:
             register_default_v4_a07_dispatch_prep_handler(self._settings)
         handler = get_v4_worker_handler(pinned_revision) if pinned_revision else None
 
+        # Handle durable B05 citizen consultation timeout wakes cleanly.
+        if (
+            handler is None
+            and job.job_type == "v4_scheduled_wake"
+            and pinned_revision == "v4-b05-consultation-wait-v1"
+        ):
+            from app.features.v4_workspace.consultation_lifecycle import (
+                handle_consultation_timeout_wake,
+            )
+
+            with open_backend_service_transaction(self._settings) as conn:
+                w_row = conn.execute(
+                    """
+                    SELECT w.cycle_id
+                    FROM app.v4_workflow_waits w
+                    JOIN app.workflow_jobs j ON j.id = %s
+                    WHERE w.thread_id = %s::uuid
+                      AND w.cycle_id IS NOT NULL
+                      AND (
+                          w.wake_job_id = j.id
+                          OR j.idempotency_key = 'v4:timer-wake:' || w.id::text
+                      )
+                    ORDER BY w.wake_at DESC
+                    LIMIT 1
+                    """,
+                    (job.id, thread.thread_id),
+                ).fetchone()
+            cycle_id = str(w_row[0]) if w_row else None
+            if not cycle_id:
+                pg_store.fail_thread_step(
+                    thread_id=thread.thread_id, case_id=thread.case_id, dead_letter=True
+                )
+                raise WorkflowJobExecutionError(
+                    "V4_CONSULTATION_WAIT_MISSING_CYCLE",
+                    f"Consultation wake job {job.id} has no linked cycle_id.",
+                    retryable=False,
+                )
+            handle_consultation_timeout_wake(
+                thread_id=thread.thread_id,
+                case_id=thread.case_id,
+                cycle_id=cycle_id,
+                epoch=thread.epoch,
+                settings=self._settings,
+            )
+            return
+
         # Never silently acknowledge an unregistered scheduled wake as success.
         if handler is None and job.job_type == "v4_scheduled_wake":
             cursor = pg_store.record_verified_timer_wake(
@@ -1290,7 +1336,15 @@ class PostgresWorkflowWorker:
         )
 
     def run_v4_due_timer_sweep(self) -> int:
-        """Promote due v4 persisted waits whose wake_at <= now() into PENDING wake jobs."""
+        """Recover missing consultation waits and promote due persisted waits into wake jobs."""
+        try:
+            from app.features.v4_workspace.consultation_lifecycle import (
+                recover_missing_consultation_waits,
+            )
+
+            recover_missing_consultation_waits(self._settings)
+        except Exception as exc:  # pragma: no cover - non-fatal when v4 tables/DB absent
+            logger.debug("Skipping consultation wait recovery: %s", exc)
         try:
             from app.features.v4_runtime.store import PostgresV4RuntimeStore
 

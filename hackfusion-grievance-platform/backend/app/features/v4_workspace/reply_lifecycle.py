@@ -1100,7 +1100,9 @@ def correlate_and_process_mailbox_replies(
             FROM app.v4_consultation_cycles c
             JOIN app.v4_consultation_replies r ON r.cycle_id = c.cycle_id
             WHERE c.grievance_id = ANY(%s::uuid[])
-              AND r.outcome = 'CONFIRMED'
+              AND r.outcome = 'confirm'
+              AND r.is_effective = true
+              AND r.is_late = false
             """,
             (gids,),
         ).fetchall():

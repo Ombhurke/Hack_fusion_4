@@ -785,6 +785,16 @@ export interface CoordinationProofSummaryDto {
   consultationDueIso?: string | null
 }
 
+export interface CoordinationEvidencePolicyDto {
+  rubricVersion: string
+  evidenceProfile: string
+  photoRequired: boolean
+  isSensitive?: boolean
+  acceptableProofTypes: string[]
+  missingProofGuidance: string
+  policyNote?: string | null
+}
+
 export interface CoordinationConsultationSummaryDto {
   cycleId: string
   status: string
@@ -795,6 +805,9 @@ export interface CoordinationConsultationSummaryDto {
   latestOutcome?: string | null
   latestNote?: string | null
   latestReceivedAtIso?: string | null
+  waitActive?: boolean
+  waitWakeAtIso?: string | null
+  recoveredExisting?: boolean
 }
 
 export interface V4CoordinationSnapshotDto {
@@ -820,6 +833,7 @@ export interface V4CoordinationSnapshotDto {
   dispatches: CoordinationDispatchDto[]
   communications: CoordinationCommunicationDto[]
   timers: CoordinationTimersDto
+  evidencePolicy?: CoordinationEvidencePolicyDto | null
   proofSummary?: CoordinationProofSummaryDto | null
   consultationSummary?: CoordinationConsultationSummaryDto | null
   nextRequiredAction: string
@@ -968,7 +982,7 @@ export async function submitCaseInternalProof(params: {
       body: JSON.stringify({
         note: params.note,
         evidenceRefs: params.evidenceRefs ?? [],
-        requiresPhoto: params.requiresPhoto ?? true,
+        requiresPhoto: params.requiresPhoto ?? false,
         noPhotoJustification: params.noPhotoJustification ?? null,
       }),
     },

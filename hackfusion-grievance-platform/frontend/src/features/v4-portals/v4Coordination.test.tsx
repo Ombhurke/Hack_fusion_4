@@ -169,4 +169,62 @@ describe('V4CoordinationPanel', () => {
 
     vi.unstubAllGlobals()
   })
+
+  it('aligns photo checkbox and verification button with rubric & active durable wait', async () => {
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: async () => ({
+        ...BASE_SNAPSHOT,
+        officialStatus: 'RESOLUTION_PENDING_REVIEW',
+        evidencePolicy: {
+          rubricVersion: 'water-rubric-v1.0.0',
+          evidenceProfile: 'water_pressure_or_supply',
+          photoRequired: false,
+          isSensitive: false,
+          acceptableProofTypes: ['inspection_note_or_document', 'citizen_confirmation'],
+          missingProofGuidance: 'Photo optional for low water pressure.',
+        },
+        consultationSummary: {
+          cycleId: 'cyc-LS-2026-TEST0001-e1-v1-abc123',
+          status: 'ACTIVE',
+          evidenceVersion: 1,
+          citizenDueIso: '2026-12-29T21:11:33Z',
+          officialSlaDueIso: '2026-12-31T18:30:00Z',
+          replyCount: 0,
+          waitActive: true,
+          waitWakeAtIso: '2026-12-29T21:11:33Z',
+        },
+      }),
+    })
+    vi.stubGlobal('fetch', fetchMock)
+
+    render(
+      <V4CoordinationPanel
+        caseId="case-1"
+        role="officer"
+        authToken="tok-1"
+        apiBaseUrl="http://127.0.0.1:8000/api/v1"
+        refreshToken={0}
+        onMutated={vi.fn()}
+      />,
+    )
+
+    await waitFor(() => {
+      expect(screen.getByText(/Non-photo verification allowed/)).toBeTruthy()
+    })
+    expect(screen.getByText(/water-rubric-v1.0.0/)).toBeTruthy()
+    expect(screen.getByText(/durable wait active/)).toBeTruthy()
+    const checkbox = screen.getByRole('checkbox', {
+      name: /Require photo evidence before closure/,
+    }) as HTMLInputElement
+    expect(checkbox.checked).toBe(false)
+    expect(checkbox.disabled).toBe(false)
+    const verifyBtn = screen.getByRole('button', {
+      name: 'Verification active',
+    }) as HTMLButtonElement
+    expect(verifyBtn.disabled).toBe(true)
+
+    vi.unstubAllGlobals()
+  })
 })

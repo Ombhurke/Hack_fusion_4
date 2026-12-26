@@ -163,7 +163,7 @@ def submit_consultation_reply_route(
             detail="Authoritative case ownership could not be verified.",
         )
     try:
-        return svc.submit_reply(
+        res = svc.submit_reply(
             cycle_id=cycle_id,
             case_id=body.case_id,
             owner_user_id=caller.actor_id,
@@ -181,3 +181,32 @@ def submit_consultation_reply_route(
             else status.HTTP_403_FORBIDDEN
         )
         raise HTTPException(status_code=http_status, detail=str(exc)) from exc
+
+    from app.core.config import get_settings
+
+    settings = get_settings()
+    if settings.database_url:
+        try:
+            from app.features.v4_workspace.consultation_lifecycle import (
+                reconcile_citizen_reply_effect,
+            )
+
+            reconcile_citizen_reply_effect(
+                cycle_id=cycle_id,
+                case_id=body.case_id,
+                reply_id=res.reply.reply_id,
+                epoch=res.reply.epoch,
+                outcome=str(res.reply.outcome),
+                is_late=bool(res.reply.is_late),
+                note=res.reply.note,
+                settings=settings,
+            )
+        except Exception:
+            import logging
+
+            logging.getLogger("loksuno.v4.consultation").exception(
+                "Reply reconciliation deferred for cycle=%s reply=%s",
+                cycle_id,
+                res.reply.reply_id,
+            )
+    return res

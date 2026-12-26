@@ -67,7 +67,8 @@ export function V4CoordinationPanel({
   const [confirmNote, setConfirmNote] = useState('')
 
   const [proofNote, setProofNote] = useState('')
-  const [proofRequiresPhoto, setProofRequiresPhoto] = useState(true)
+  const [proofRequiresPhoto, setProofRequiresPhoto] = useState<boolean>(false)
+  const [proofPolicyTouched, setProofPolicyTouched] = useState<boolean>(false)
   const [noPhotoJust, setNoPhotoJust] = useState('')
 
   const [finalRationale, setFinalRationale] = useState('')
@@ -91,6 +92,9 @@ export function V4CoordinationPanel({
       }
       setError(null)
       setSnap(res.data)
+      if (res.data.evidencePolicy && !proofPolicyTouched) {
+        setProofRequiresPhoto(Boolean(res.data.evidencePolicy.photoRequired))
+      }
       const chosen =
         res.data.contacts.find((c) => c.isSelected)?.dbId ??
         res.data.contacts[0]?.dbId ??
@@ -115,7 +119,7 @@ export function V4CoordinationPanel({
       active = false
       controller.abort()
     }
-  }, [apiBaseUrl, authToken, caseId, currentKey, role])
+  }, [apiBaseUrl, authToken, caseId, currentKey, proofPolicyTouched, role])
 
   const reload = async () => {
     const res = await fetchCaseCoordination({ role, caseId, authToken, apiBaseUrl })
@@ -261,9 +265,15 @@ export function V4CoordinationPanel({
       setError(res.message)
       return
     }
-    setStatusMsg(
-      `Citizen verification cycle ${res.data.cycleId} opened (due ${formatClock(res.data.citizenDueIso)}). Silence does not close this case.`,
-    )
+    if (res.data.recoveredExisting) {
+      setStatusMsg(
+        `Recovered active verification cycle ${res.data.cycleId} (original deadline preserved: ${formatClock(res.data.citizenDueIso)}).${res.data.waitActive ? ' Durable wait active.' : ''}`,
+      )
+    } else {
+      setStatusMsg(
+        `Citizen verification cycle ${res.data.cycleId} opened (due ${formatClock(res.data.citizenDueIso)}). Silence does not close this case.`,
+      )
+    }
     await reload()
     onMutated()
   }
@@ -624,7 +634,9 @@ export function V4CoordinationPanel({
                     <p className="text-slate-700">{c.interpretationSummary}</p>
                     {c.claimsCompletion && !c.hasCompletionProof ? (
                       <p className="rounded border border-amber-200 bg-amber-50 px-2 py-1 text-[10px] text-amber-950">
-                        Completion claimed without proof attachment. Do not resolve without verification.
+                        {c.photoRequired === false
+                          ? 'Completion claimed without supporting inspection record or citizen confirmation. Do not resolve on claim alone.'
+                          : 'Completion claimed without required validated evidence. Do not resolve without verification.'}
                       </p>
                     ) : null}
                     {c.recommendedNextAction ? (
@@ -704,6 +716,25 @@ export function V4CoordinationPanel({
       <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
         <div className="space-y-2 rounded border border-slate-200 bg-white p-3">
           <h3 className="text-xs font-medium text-slate-900">Internal proof &amp; citizen check</h3>
+          {snap.evidencePolicy ? (
+            <div className="space-y-1 rounded border border-slate-200 bg-slate-50 px-2.5 py-2 text-[11px] text-slate-700">
+              <div className="flex flex-wrap items-center justify-between gap-1">
+                <span className="font-medium text-slate-900">
+                  {snap.evidencePolicy.photoRequired
+                    ? 'Photo or authorized inspection proof required'
+                    : 'Non-photo verification allowed'}
+                  {snap.evidencePolicy.isSensitive ? ' · sensitive policy' : ''}
+                </span>
+                <span className="font-mono text-[10px] text-slate-500">
+                  {snap.evidencePolicy.rubricVersion} · {snap.evidencePolicy.evidenceProfile}
+                </span>
+              </div>
+              <p className="text-[11px] text-slate-600">{snap.evidencePolicy.missingProofGuidance}</p>
+              <p className="text-[10px] text-slate-500">
+                Validated file format alone does not confirm proof relevance; officer verification is required.
+              </p>
+            </div>
+          ) : null}
           {snap.proofSummary ? (
             <p className="font-mono text-[11px] text-slate-600">
               Latest proof: {snap.proofSummary.packageId} v{snap.proofSummary.version} ·{' '}
@@ -724,10 +755,15 @@ export function V4CoordinationPanel({
             <input
               type="checkbox"
               checked={proofRequiresPhoto}
-              onChange={(e) => setProofRequiresPhoto(e.target.checked)}
+              onChange={(e) => {
+                setProofPolicyTouched(true)
+                setProofRequiresPhoto(e.target.checked)
+              }}
+              disabled={Boolean(snap.evidencePolicy?.photoRequired || snap.evidencePolicy?.isSensitive)}
               className="accent-[#24586D]"
             />
             Require photo evidence before closure
+            {snap.evidencePolicy && !snap.evidencePolicy.photoRequired ? ' (optional for this category)' : ''}
           </label>
           {!proofRequiresPhoto ? (
             <input
@@ -750,16 +786,28 @@ export function V4CoordinationPanel({
             </button>
             <button
               type="button"
-              disabled={busy}
+              disabled={
+                busy ||
+                snap.officialStatus === 'RESOLVED' ||
+                snap.officialStatus === 'CLOSED' ||
+                (snap.consultationSummary?.status === 'ACTIVE' &&
+                  Boolean(snap.consultationSummary.waitActive))
+              }
               onClick={() => void handleStartVerification()}
               className="rounded border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-800 hover:bg-slate-50 focus:outline-none focus:ring-2 focus:ring-[#24586D] disabled:opacity-50"
             >
-              Start citizen verification
+              {snap.consultationSummary?.status === 'ACTIVE'
+                ? snap.consultationSummary.waitActive
+                  ? 'Verification active'
+                  : 'Attach durable wait'
+                : 'Start citizen verification'}
             </button>
           </div>
           {snap.consultationSummary ? (
-            <p className="text-[11px] text-slate-600">
+            <p className="font-mono text-[11px] tabular-nums text-slate-600">
               Verification cycle {snap.consultationSummary.cycleId} ({snap.consultationSummary.status}) ·{' '}
+              due {formatClock(snap.consultationSummary.citizenDueIso)} ·{' '}
+              {snap.consultationSummary.waitActive ? 'durable wait active' : 'wait pending recovery'} ·{' '}
               {snap.consultationSummary.replyCount} reply(s)
               {snap.consultationSummary.latestOutcome
                 ? ` · latest: ${snap.consultationSummary.latestOutcome}`
@@ -783,7 +831,9 @@ export function V4CoordinationPanel({
           />
           {role !== 'officer' &&
           snap.consultationSummary?.latestOutcome &&
-          ['DENIED', 'PARTIAL'].includes(snap.consultationSummary.latestOutcome) ? (
+          ['partial', 'unresolved', 'DENIED', 'PARTIAL'].includes(
+            snap.consultationSummary.latestOutcome,
+          ) ? (
             <label className="flex items-center gap-2 text-[11px] text-amber-900">
               <input
                 type="checkbox"
