@@ -527,8 +527,8 @@ def load_unified_case_evidence_items(
 
     email_att_rows = conn.execute(
         """
-        SELECT a.id::text, a.original_filename, COALESCE(a.verified_mime_type, a.declared_mime_type, ''),
-               a.size_bytes, COALESCE(a.content_sha256, ''), a.validation_status,
+        SELECT a.id::text, a.filename, COALESCE(a.verified_mime_type, a.declared_mime_type, ''),
+               a.size_bytes, COALESCE(a.sha256, ''), a.validation_status,
                a.rejection_reason, a.created_at,
                c.id::text, COALESCE(c.sender_email, ''), c.provider_message_id
         FROM app.department_email_intake_attachments a
@@ -773,8 +773,8 @@ def review_case_evidence_item(
         row = conn.execute(
             """
             SELECT c.grievance_id::text, c.id::text, c.provider_message_id,
-                   a.original_filename, COALESCE(a.verified_mime_type, a.declared_mime_type, ''),
-                   COALESCE(a.content_sha256, ''), a.validation_status
+                   a.filename, COALESCE(a.verified_mime_type, a.declared_mime_type, ''),
+                   COALESCE(a.sha256, ''), a.validation_status
             FROM app.department_email_intake_attachments a
             JOIN app.department_email_intake_items i ON i.id = a.intake_item_id
             JOIN app.field_work_communications c ON c.provider_message_id = i.provider_message_id
