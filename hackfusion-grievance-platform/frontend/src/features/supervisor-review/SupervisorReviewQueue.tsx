@@ -1,7 +1,12 @@
 import React, { useEffect, useId, useRef, useState } from 'react'
 import { LifecycleEvidenceGallery } from '../../components/LifecycleEvidenceGallery'
 import { useLocale } from '../../i18n/localeContextState'
+import {
+  getCurrentAccessToken,
+  getCurrentCitizenSession,
+} from '../../services/authService'
 import { LokSunoApiError } from '../../services/loksunoApi'
+import { V4CaseWorkspaceHost } from '../v4-portals'
 import type {
   GrievanceAttachmentItem,
   OfficerResolutionContextResponse,
@@ -29,13 +34,32 @@ import type {
 } from './types'
 
 export const SupervisorReviewQueue: React.FC = () => {
-  const { t, formatDateTime } = useLocale()
+  const { t, nativeLanguage, formatDateTime } = useLocale()
   const filterSelectId = useId()
   const noteInputId = useId()
   const [filterMode, setFilterMode] = useState<ReviewQueueFilterMode>('pending_review')
   const [items, setItems] = useState<SupervisorReviewQueueItem[]>([])
   const [selectedRef, setSelectedRef] = useState<string | null>(null)
   const [selectedVersion, setSelectedVersion] = useState<number | undefined>(undefined)
+  const [v4Auth, setV4Auth] = useState<{ userId: string; token: string } | null>(null)
+
+  useEffect(() => {
+    let cancelled = false
+    void Promise.all([getCurrentCitizenSession(), getCurrentAccessToken()])
+      .then(([sess, token]) => {
+        if (!cancelled && sess?.userId && token) {
+          setV4Auth({ userId: sess.userId, token })
+        } else if (!cancelled) {
+          setV4Auth(null)
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setV4Auth(null)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [selectedRef])
   const [reviewDetail, setReviewDetail] = useState<SupervisorReviewCaseDetail | null>(null)
   const [complaintAtts, setComplaintAtts] = useState<GrievanceAttachmentItem[]>([])
   const [resolutionCtx, setResolutionCtx] = useState<OfficerResolutionContextResponse | null>(null)
@@ -161,6 +185,7 @@ export const SupervisorReviewQueue: React.FC = () => {
     }
   }
 
+  const selectedItem = items.find((i) => i.tracking_ref === selectedRef) ?? null
   const latestSubmittedAttempt =
     (resolutionCtx?.attempts ?? []).find(
       (a) => a.review_outcome === 'SUBMITTED' || a.review_outcome === 'APPROVED',
@@ -418,6 +443,17 @@ export const SupervisorReviewQueue: React.FC = () => {
               {t('supervisorReview.closeAction')}
             </button>
           </div>
+          {v4Auth && selectedItem ? (
+            <div className="mt-4">
+              <V4CaseWorkspaceHost
+                caseId={selectedItem.id}
+                accountId={v4Auth.userId}
+                serverRole="supervisor"
+                authToken={v4Auth.token}
+                locale={nativeLanguage}
+              />
+            </div>
+          ) : null}
         </div>
       ) : null}
     </section>

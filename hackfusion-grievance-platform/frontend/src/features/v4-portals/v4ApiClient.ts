@@ -1,0 +1,569 @@
+/**
+ * Typed scoped API client for Developer B's v4.1 routers:
+ * - /v4/proof
+ * - /v4/consultation
+ * - /v4/notices
+ * - /v4/coverage
+ * - /v4/review
+ * - /v4/recurrence
+ * - /v4/studio
+ *
+ * Security & honesty invariants:
+ * - Zero fake fallbacks or client-derived authority; always sends Bearer token.
+ * - Classifies HTTP errors explicitly (forbidden, stale, unavailable, too_large, invalid, failed).
+ * - Checks upload byte cap client-side before sending multipart requests (server re-enforces).
+ */
+
+import type { CitizenOutcomeOption } from '../v4-consultation'
+import type { NoticeReceiptItemView } from '../v4-notices'
+import type { ProofEvidenceItemView } from '../v4-proof'
+import type { RecurrenceCandidateView } from '../v4-recurrence'
+import type { ReviewDeskDecision } from '../v4-review'
+import type { StudioDeptCode, StudioPolicyPreset } from '../v4-studio'
+
+export const MAX_PROOF_UPLOAD_BYTES = 10 * 1024 * 1024
+
+export type V4ApiErrorKind =
+  | 'forbidden'
+  | 'stale'
+  | 'unavailable'
+  | 'too_large'
+  | 'invalid'
+  | 'failed'
+
+export type V4ApiResult<T> =
+  | { ok: true; data: T; httpStatus: number }
+  | { ok: false; kind: V4ApiErrorKind; message: string; httpStatus: number | null }
+
+function classifyHttpError(status: number, fallback: string): V4ApiErrorKind {
+  if (status === 401 || status === 403) return 'forbidden'
+  if (status === 409) return 'stale'
+  if (status === 404 || status === 501 || status === 503) return 'unavailable'
+  if (status === 413) return 'too_large'
+  if (status === 400 || status === 422) return 'invalid'
+  return fallback ? 'failed' : 'failed'
+}
+
+async function readErrorDetail(res: Response): Promise<string> {
+  try {
+    const body = (await res.json()) as { detail?: unknown; message?: unknown }
+    if (typeof body.detail === 'string' && body.detail.trim()) return body.detail
+    if (typeof body.message === 'string' && body.message.trim()) return body.message
+  } catch {
+    // Response may be empty or non-JSON; fall through to HTTP status text.
+  }
+  if (res.status === 401 || res.status === 403) {
+    return 'Access denied by server authorization policy.'
+  }
+  if (res.status === 404 || res.status === 501 || res.status === 503) {
+    return 'This v4 endpoint is not yet registered on the backend.'
+  }
+  if (res.status === 409) {
+    return 'Case packet changed or conflict detected. Refresh required.'
+  }
+  if (res.status === 413) {
+    return 'File exceeds the maximum upload size (10 MB).'
+  }
+  return `Request failed (HTTP ${res.status}).`
+}
+
+async function v4FetchJson<T>(
+  url: string,
+  authToken: string,
+  init: RequestInit = {},
+): Promise<V4ApiResult<T>> {
+  try {
+    const headers = new Headers(init.headers)
+    headers.set('Authorization', `Bearer ${authToken}`)
+    headers.set('Accept', 'application/json')
+    if (init.body && !(init.body instanceof FormData) && !headers.has('Content-Type')) {
+      headers.set('Content-Type', 'application/json')
+    }
+    const res = await fetch(url, { ...init, headers })
+    if (!res.ok) {
+      const message = await readErrorDetail(res)
+      return {
+        ok: false,
+        kind: classifyHttpError(res.status, message),
+        message,
+        httpStatus: res.status,
+      }
+    }
+    if (res.status === 204) {
+      return { ok: true, data: undefined as T, httpStatus: res.status }
+    }
+    const data = (await res.json()) as T
+    return { ok: true, data, httpStatus: res.status }
+  } catch (err) {
+    return {
+      ok: false,
+      kind: 'failed',
+      message:
+        err instanceof Error && err.message.trim()
+          ? err.message
+          : 'Network error communicating with backend.',
+      httpStatus: null,
+    }
+  }
+}
+
+// ---------------------------------------------------------------------------
+// B02 Proof DTOs & Actions
+// ---------------------------------------------------------------------------
+
+interface ProofEvidenceApiDto {
+  evidence_id: string
+  package_id: string
+  package_version: number
+  case_id: string
+  source_role: string
+  original_filename: string
+  verified_mime_type: string
+  upload_state: 'STAGED' | 'FINALIZED' | 'QUARANTINED'
+  received_at: string
+  flagged_reuse: boolean
+  reuse_reason?: string | null
+  quarantine_reason?: string | null
+  authorized_derivative_id?: string | null
+}
+
+export interface SignedProofLinkDto {
+  evidence_id: string
+  derivative_id: string
+  role_scope: string
+  signed_url: string
+  expires_at: string
+  consultation_due_at?: string | null
+}
+
+function mapProofEvidence(dto: ProofEvidenceApiDto): ProofEvidenceItemView {
+  return {
+    evidenceId: dto.evidence_id,
+    filename: dto.original_filename,
+    verifiedMimeType: dto.verified_mime_type,
+    uploadState: dto.upload_state,
+    sourceRole: dto.source_role,
+    receivedAtIso: dto.received_at,
+    flaggedReuse: dto.flagged_reuse,
+    reuseReason: dto.reuse_reason ?? null,
+    quarantineReason: dto.quarantine_reason ?? null,
+  }
+}
+
+export async function fetchProofPackageEvidence(params: {
+  packageId: string
+  authToken: string
+  apiBaseUrl?: string
+  signal?: AbortSignal
+}): Promise<V4ApiResult<ProofEvidenceItemView[]>> {
+  const base = params.apiBaseUrl ?? '/api/v1'
+  const res = await v4FetchJson<ProofEvidenceApiDto[]>(
+    `${base}/v4/proof/packages/${encodeURIComponent(params.packageId)}/evidence`,
+    params.authToken,
+    { method: 'GET', signal: params.signal },
+  )
+  if (!res.ok) return res
+  return { ok: true, data: res.data.map(mapProofEvidence), httpStatus: res.httpStatus }
+}
+
+export async function uploadProofEvidenceFile(params: {
+  packageId: string
+  caseId: string
+  packageVersion: number
+  attemptNumber: number
+  cycleId?: string | null
+  file: File
+  idempotencyKey: string
+  authToken: string
+  apiBaseUrl?: string
+}): Promise<V4ApiResult<ProofEvidenceItemView>> {
+  if (params.file.size > MAX_PROOF_UPLOAD_BYTES) {
+    return {
+      ok: false,
+      kind: 'too_large',
+      message: 'Selected file exceeds the 10 MB upload limit.',
+      httpStatus: 413,
+    }
+  }
+  const base = params.apiBaseUrl ?? '/api/v1'
+  const form = new FormData()
+  form.append('file', params.file)
+  form.append('case_id', params.caseId)
+  form.append('package_version', String(params.packageVersion))
+  form.append('attempt_number', String(params.attemptNumber))
+  if (params.cycleId) form.append('cycle_id', params.cycleId)
+  form.append('finalize', 'true')
+
+  const res = await v4FetchJson<ProofEvidenceApiDto>(
+    `${base}/v4/proof/packages/${encodeURIComponent(params.packageId)}/evidence`,
+    params.authToken,
+    {
+      method: 'POST',
+      headers: { 'Idempotency-Key': params.idempotencyKey },
+      body: form,
+    },
+  )
+  if (!res.ok) return res
+  return { ok: true, data: mapProofEvidence(res.data), httpStatus: res.httpStatus }
+}
+
+export async function refreshSignedProofLink(params: {
+  evidenceId: string
+  authToken: string
+  apiBaseUrl?: string
+}): Promise<V4ApiResult<SignedProofLinkDto>> {
+  const base = params.apiBaseUrl ?? '/api/v1'
+  return v4FetchJson<SignedProofLinkDto>(
+    `${base}/v4/proof/evidence/${encodeURIComponent(params.evidenceId)}/signed-link`,
+    params.authToken,
+    { method: 'POST' },
+  )
+}
+
+// ---------------------------------------------------------------------------
+// B04 Milestone Notices
+// ---------------------------------------------------------------------------
+
+interface NoticeReceiptApiDto {
+  action_id: string
+  channel: 'in_app' | 'email' | 'sms' | 'webhook_disabled'
+  receipt_status: 'queued' | 'sent' | 'delivered' | 'failed' | 'uncertain' | 'suppressed'
+  template_revision: string
+  recorded_at: string
+  delivered_at?: string | null
+  error_class?: string | null
+  redacted_facts?: Record<string, string>
+}
+
+export async function fetchCaseNoticeReceipts(params: {
+  caseId: string
+  authToken: string
+  apiBaseUrl?: string
+  signal?: AbortSignal
+}): Promise<V4ApiResult<NoticeReceiptItemView[]>> {
+  const base = params.apiBaseUrl ?? '/api/v1'
+  const res = await v4FetchJson<NoticeReceiptApiDto[]>(
+    `${base}/v4/notices/cases/${encodeURIComponent(params.caseId)}/receipts`,
+    params.authToken,
+    { method: 'GET', signal: params.signal },
+  )
+  if (!res.ok) return res
+  return {
+    ok: true,
+    httpStatus: res.httpStatus,
+    data: res.data.map((r) => ({
+      actionId: r.action_id,
+      channel: r.channel,
+      receiptStatus: r.receipt_status,
+      templateRevision: r.template_revision,
+      recordedAtIso: r.recorded_at,
+      deliveredAtIso: r.delivered_at ?? null,
+      errorClass: r.error_class ?? null,
+      previewMessage:
+        r.redacted_facts?.message ??
+        r.redacted_facts?.milestone ??
+        'Milestone notification recorded',
+    })),
+  }
+}
+
+// ---------------------------------------------------------------------------
+// B05 Consultation Replies
+// ---------------------------------------------------------------------------
+
+export interface ConsultationReplyOutcomeDto {
+  reply: {
+    reply_id: string
+    cycle_id: string
+    case_id: string
+    outcome: CitizenOutcomeOption
+    server_received_at: string
+    is_late: boolean
+    is_effective: boolean
+  }
+  immediate_work_required: boolean
+  triggers_stale_packet_recheck: boolean
+  cutoff_race_audit_note?: string | null
+}
+
+export async function submitConsultationReply(params: {
+  cycleId: string
+  caseId: string
+  epoch: number
+  outcome: CitizenOutcomeOption
+  note?: string | null
+  segmentHint?: string | null
+  authToken: string
+  apiBaseUrl?: string
+}): Promise<V4ApiResult<ConsultationReplyOutcomeDto>> {
+  const base = params.apiBaseUrl ?? '/api/v1'
+  return v4FetchJson<ConsultationReplyOutcomeDto>(
+    `${base}/v4/consultation/cycles/${encodeURIComponent(params.cycleId)}/replies`,
+    params.authToken,
+    {
+      method: 'POST',
+      body: JSON.stringify({
+        case_id: params.caseId,
+        epoch: params.epoch,
+        outcome: params.outcome,
+        note: params.note ?? null,
+        segment_hint: params.segmentHint ?? null,
+      }),
+    },
+  )
+}
+
+// ---------------------------------------------------------------------------
+// B06 Coverage Snapshots (staff-only)
+// ---------------------------------------------------------------------------
+
+export interface CoverageEvaluationApiDto {
+  snapshot: {
+    snapshot_id: string
+    cycle_id: string
+    evidence_version: number
+    eligible_cohort_count: number
+    responded_count: number
+    confirmed_count: number
+    partial_count: number
+    denied_count: number
+    unsure_count: number
+    timed_out_count: number
+    unreachable_count: number
+    unresolved_segments: string[]
+  }
+  localized_followup_proposals: string[]
+}
+
+export async function fetchLatestCycleCoverage(params: {
+  cycleId: string
+  authToken: string
+  apiBaseUrl?: string
+  signal?: AbortSignal
+}): Promise<V4ApiResult<CoverageEvaluationApiDto | null>> {
+  const base = params.apiBaseUrl ?? '/api/v1'
+  return v4FetchJson<CoverageEvaluationApiDto | null>(
+    `${base}/v4/coverage/cycles/${encodeURIComponent(params.cycleId)}/latest`,
+    params.authToken,
+    { method: 'GET', signal: params.signal },
+  )
+}
+
+// ---------------------------------------------------------------------------
+// B07 Independent Review Desk
+// ---------------------------------------------------------------------------
+
+export interface ReviewQueueEntryApiDto {
+  packet: {
+    packet_id: string
+    version: number
+    case_id: string
+    epoch: number
+    rule_id: string
+    blockers: string[]
+    digest: string
+    requires_independent_review: boolean
+  }
+  prior_failed_repairs: number
+  status: 'PENDING' | 'HOLD_NO_REVIEWER' | 'DECIDED' | 'FORMAL_ADJUDICATION' | 'STALE'
+  due_supervisor_action: boolean
+  formal_adjudication_required: boolean
+}
+
+export async function fetchCaseReviewEntries(params: {
+  caseId: string
+  authToken: string
+  apiBaseUrl?: string
+  signal?: AbortSignal
+}): Promise<V4ApiResult<ReviewQueueEntryApiDto[]>> {
+  const base = params.apiBaseUrl ?? '/api/v1'
+  return v4FetchJson<ReviewQueueEntryApiDto[]>(
+    `${base}/v4/review/cases/${encodeURIComponent(params.caseId)}/entries`,
+    params.authToken,
+    { method: 'GET', signal: params.signal },
+  )
+}
+
+export async function submitIndependentReviewDecision(params: {
+  packetId: string
+  packetVersion: number
+  matchingDigest: string
+  decision: ReviewDeskDecision
+  rationale: string
+  authToken: string
+  apiBaseUrl?: string
+}): Promise<V4ApiResult<Record<string, unknown>>> {
+  const base = params.apiBaseUrl ?? '/api/v1'
+  return v4FetchJson<Record<string, unknown>>(
+    `${base}/v4/review/packets/${encodeURIComponent(params.packetId)}/decisions`,
+    params.authToken,
+    {
+      method: 'POST',
+      body: JSON.stringify({
+        packet_version: params.packetVersion,
+        matching_digest: params.matchingDigest,
+        decision: params.decision,
+        rationale: params.rationale,
+      }),
+    },
+  )
+}
+
+// ---------------------------------------------------------------------------
+// B08 Recurrence Watches & Candidates (read-only staff)
+// ---------------------------------------------------------------------------
+
+export interface RecurrenceWatchApiDto {
+  watch_id: string
+  case_id: string
+  prior_resolution_id: string
+  asset_or_segment_id: string
+  expires_at: string
+  active: boolean
+}
+
+interface RecurrenceMatchApiDto {
+  classification: RecurrenceCandidateView['classification']
+  candidate_event?: {
+    dispute_or_recurrence_id: string
+    prior_resolution_id: string
+    recorded_at: string
+  } | null
+}
+
+export async function fetchCaseRecurrenceWatches(params: {
+  caseId: string
+  authToken: string
+  apiBaseUrl?: string
+  signal?: AbortSignal
+}): Promise<V4ApiResult<RecurrenceWatchApiDto[]>> {
+  const base = params.apiBaseUrl ?? '/api/v1'
+  return v4FetchJson<RecurrenceWatchApiDto[]>(
+    `${base}/v4/recurrence/cases/${encodeURIComponent(params.caseId)}/watches`,
+    params.authToken,
+    { method: 'GET', signal: params.signal },
+  )
+}
+
+export async function fetchWatchCandidates(params: {
+  watchId: string
+  assetOrSegmentId: string
+  priorResolutionId: string
+  authToken: string
+  apiBaseUrl?: string
+  signal?: AbortSignal
+}): Promise<V4ApiResult<RecurrenceCandidateView[]>> {
+  const base = params.apiBaseUrl ?? '/api/v1'
+  const res = await v4FetchJson<RecurrenceMatchApiDto[]>(
+    `${base}/v4/recurrence/watches/${encodeURIComponent(params.watchId)}/candidates`,
+    params.authToken,
+    { method: 'GET', signal: params.signal },
+  )
+  if (!res.ok) return res
+  return {
+    ok: true,
+    httpStatus: res.httpStatus,
+    data: res.data.map((m, idx) => ({
+      id: m.candidate_event?.dispute_or_recurrence_id ?? `${params.watchId}-c-${idx}`,
+      assetOrSegmentId: params.assetOrSegmentId,
+      classification: m.classification,
+      priorResolutionId: m.candidate_event?.prior_resolution_id ?? params.priorResolutionId,
+      occurredAtIso: m.candidate_event?.recorded_at ?? '',
+    })),
+  }
+}
+
+// ---------------------------------------------------------------------------
+// B09b Employee Policy Studio
+// ---------------------------------------------------------------------------
+
+export interface StudioRevisionApiDto {
+  revision_id: string
+  department_code: StudioDeptCode
+  version_number: number
+  model_name: string
+  consultation_days: number
+  photo_required: boolean
+  active: boolean
+}
+
+export interface StudioValidationReportDto {
+  valid: boolean
+  issues: string[]
+}
+
+function toStudioDraftBody(draft: StudioPolicyPreset & { modelName: string }) {
+  return {
+    department_code: draft.departmentCode,
+    department_name: draft.departmentName,
+    rubric_version: draft.rubricVersion,
+    model_name: draft.modelName,
+    photo_required: draft.photoRequired,
+    consultation_days: draft.consultationDays,
+    allow_sensitive_auto_close: false,
+  }
+}
+
+export async function fetchStudioRevisions(params: {
+  departmentCode: StudioDeptCode
+  authToken: string
+  apiBaseUrl?: string
+  signal?: AbortSignal
+}): Promise<V4ApiResult<StudioRevisionApiDto[]>> {
+  const base = params.apiBaseUrl ?? '/api/v1'
+  return v4FetchJson<StudioRevisionApiDto[]>(
+    `${base}/v4/studio/${encodeURIComponent(params.departmentCode)}/revisions`,
+    params.authToken,
+    { method: 'GET', signal: params.signal },
+  )
+}
+
+export async function validateStudioPolicyDraft(params: {
+  draft: StudioPolicyPreset & { modelName: string }
+  authToken: string
+  apiBaseUrl?: string
+}): Promise<V4ApiResult<StudioValidationReportDto>> {
+  const base = params.apiBaseUrl ?? '/api/v1'
+  return v4FetchJson<StudioValidationReportDto>(`${base}/v4/studio/validate`, params.authToken, {
+    method: 'POST',
+    body: JSON.stringify(toStudioDraftBody(params.draft)),
+  })
+}
+
+export async function simulateStudioPolicyDraft(params: {
+  draft: StudioPolicyPreset & { modelName: string }
+  authToken: string
+  apiBaseUrl?: string
+}): Promise<V4ApiResult<Record<string, unknown>>> {
+  const base = params.apiBaseUrl ?? '/api/v1'
+  return v4FetchJson<Record<string, unknown>>(`${base}/v4/studio/simulate`, params.authToken, {
+    method: 'POST',
+    body: JSON.stringify(toStudioDraftBody(params.draft)),
+  })
+}
+
+export async function publishStudioPolicyDraft(params: {
+  draft: StudioPolicyPreset & { modelName: string }
+  authToken: string
+  apiBaseUrl?: string
+}): Promise<V4ApiResult<StudioRevisionApiDto>> {
+  const base = params.apiBaseUrl ?? '/api/v1'
+  return v4FetchJson<StudioRevisionApiDto>(`${base}/v4/studio/publish`, params.authToken, {
+    method: 'POST',
+    body: JSON.stringify(toStudioDraftBody(params.draft)),
+  })
+}
+
+export async function rollbackStudioPolicyRevision(params: {
+  departmentCode: StudioDeptCode
+  targetRevisionId: string
+  authToken: string
+  apiBaseUrl?: string
+}): Promise<V4ApiResult<StudioRevisionApiDto>> {
+  const base = params.apiBaseUrl ?? '/api/v1'
+  return v4FetchJson<StudioRevisionApiDto>(
+    `${base}/v4/studio/${encodeURIComponent(params.departmentCode)}/rollback/${encodeURIComponent(params.targetRevisionId)}`,
+    params.authToken,
+    { method: 'POST' },
+  )
+}

@@ -11,6 +11,7 @@ import {
 } from '../../components/ui'
 import { fetchAdminUsers } from '../../services/adminApi'
 import { SafePlaygroundPanel } from '../agent-operations/components/SafePlaygroundPanel'
+import { V4StudioPolicyAdapter } from '../v4-portals'
 import { FieldContactsPanel } from './components/FieldContactsPanel'
 import type { AdminUserListItem } from '../../types/admin'
 import { AdminAuthStateView } from '../admin/AdminAuthGate'
@@ -1286,26 +1287,39 @@ export function AdminAiEmployeesPage({
                     </div>
                   ) : null}
                   {deptSection === 'employee' ? (
-                    <details className="mt-4 rounded-[var(--ls-radius-panel)] border border-[var(--ls-divider)] bg-[var(--ls-surface)] p-4">
-                      <summary className="cursor-pointer text-xs font-semibold text-[var(--ls-ink)]">
-                        Testing Playground (Dry-Run Preview &amp; Isolated Live Model Test)
-                      </summary>
-                      <div className="mt-3">
-                        <SafePlaygroundPanel
-                          key={selectedDept.source_department_id}
-                          departments={(catalog?.departments ?? []).map((d) => ({
-                            code: d.source_department_id,
-                            name: d.department_name,
-                          }))}
-                          initialDepartmentCode={selectedDept.source_department_id}
-                          initialEmployeeName={draft.employee_name}
-                          initialInstructions={draft.instructions}
-                          initialPermittedTools={draft.tool_grants
-                            .filter((g) => g.permission_mode !== 'deny')
-                            .map((g) => g.tool_name)}
-                        />
-                      </div>
-                    </details>
+                    <div className="mt-4 space-y-4">
+                      <details className="rounded-[var(--ls-radius-panel)] border border-[var(--ls-divider)] bg-[var(--ls-surface)] p-4">
+                        <summary className="cursor-pointer text-xs font-semibold text-[var(--ls-ink)]">
+                          Testing Playground (Dry-Run Preview &amp; Isolated Live Model Test)
+                        </summary>
+                        <div className="mt-3">
+                          <SafePlaygroundPanel
+                            key={selectedDept.source_department_id}
+                            departments={(catalog?.departments ?? []).map((d) => ({
+                              code: d.source_department_id,
+                              name: d.department_name,
+                            }))}
+                            initialDepartmentCode={selectedDept.source_department_id}
+                            initialEmployeeName={draft.employee_name}
+                            initialInstructions={draft.instructions}
+                            initialPermittedTools={draft.tool_grants
+                              .filter((g) => g.permission_mode !== 'deny')
+                              .map((g) => g.tool_name)}
+                          />
+                        </div>
+                      </details>
+                      <details className="rounded-[var(--ls-radius-panel)] border border-[var(--ls-divider)] bg-[var(--ls-surface)] p-4">
+                        <summary className="cursor-pointer text-xs font-semibold text-[var(--ls-ink)]">
+                          v4.1 Policy Studio Presets (Versioned Rules &amp; Rollback)
+                        </summary>
+                        <div className="mt-3">
+                          <V4StudioPolicyAdapter
+                            key={selectedDept.source_department_id}
+                            departmentCode={selectedDept.source_department_id}
+                          />
+                        </div>
+                      </details>
+                    </div>
                   ) : null}
                 </>
               ) : null}
