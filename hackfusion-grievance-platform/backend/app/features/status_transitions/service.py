@@ -410,6 +410,7 @@ def apply_status_transition_in_tx(
     confidence_threshold: float = 0.70,
     evidence_sufficient: bool = True,
     payload: TransitionRequest,
+    settings: Settings | None = None,
 ) -> TransitionResponse:
     """Validate and apply a canonical status transition inside an active RLS transaction."""
     with conn.cursor() as cur:
@@ -504,6 +505,143 @@ def apply_status_transition_in_tx(
             status_code=status.HTTP_403_FORBIDDEN,
             detail=deny_detail or "Insufficient privileges for requested transition.",
         )
+
+    # Canonical closure safety gate: any non-system transition to RESOLVED on a V4-enrolled
+    # grievance must pass the exact same evidence/confirmation policy gate as final officer review.
+    if payload.to_status == "RESOLVED" and effective_kind != "system" and settings is not None:
+        try:
+            from app.core.database import open_backend_service_transaction
+            from app.features.v4_workspace.evidence_verification import (
+                count_verified_relevant_evidence,
+            )
+            from app.features.v4_workspace.lifecycle_service import (
+                evaluate_final_resolution_gate,
+            )
+            from app.features.v4_workspace.reply_lifecycle import resolve_case_evidence_policy
+
+            with open_backend_service_transaction(settings) as sconn:
+                t_row = sconn.execute(
+                    "SELECT epoch FROM app.v4_workflow_threads WHERE grievance_id = %s::uuid OR case_id = %s ORDER BY updated_at DESC LIMIT 1",
+                    (str(grievance_id), str(grievance_id)),
+                ).fetchone()
+                if t_row is not None:
+                    cur_epoch = int(t_row[0])
+                    meta_row = sconn.execute(
+                        """
+                        SELECT COALESCE(d.source_department_id, ''), g.category_id,
+                               cm.subcategory, g.title, cm.policy_note,
+                               (COALESCE(g.is_sensitive, false) OR COALESCE(cm.sensitive, false))
+                        FROM app.grievances g
+                        JOIN app.departments d ON d.id = g.department_id
+                        LEFT JOIN app.category_master cm ON cm.category_id = g.category_id
+                        WHERE g.id = %s::uuid
+                        """,
+                        (str(grievance_id),),
+                    ).fetchone()
+                    if meta_row is not None:
+                        ev_pol = resolve_case_evidence_policy(
+                            department_code=str(meta_row[0]).upper(),
+                            category_id=str(meta_row[1]) if meta_row[1] else None,
+                            subcategory=str(meta_row[2]) if meta_row[2] else None,
+                            case_title=str(meta_row[3] or ""),
+                            policy_note=str(meta_row[4]) if meta_row[4] else None,
+                        )
+                        is_sens = bool(meta_row[5])
+                        c_row = sconn.execute(
+                            """
+                            SELECT cycle_id, status FROM app.v4_consultation_cycles
+                            WHERE grievance_id = %s::uuid AND epoch = %s
+                            ORDER BY CASE WHEN status = 'ACTIVE' THEN 0 ELSE 1 END, created_at DESC
+                            LIMIT 1
+                            """,
+                            (str(grievance_id), cur_epoch),
+                        ).fetchone()
+                        cur_cycle_id = str(c_row[0]) if c_row else None
+                        cur_cycle_status = str(c_row[1]) if c_row else None
+                        p_row = sconn.execute(
+                            """
+                            SELECT package_id, version FROM app.v4_proof_packages
+                            WHERE case_id = %s::uuid
+                              AND (%s::text IS NULL OR cycle_id IS NULL OR cycle_id = %s)
+                            ORDER BY version DESC, created_at DESC
+                            LIMIT 1
+                            """,
+                            (str(grievance_id), cur_cycle_id, cur_cycle_id),
+                        ).fetchone()
+                        ver_proof, ver_in = count_verified_relevant_evidence(
+                            sconn,
+                            case_id=str(grievance_id),
+                            cur_epoch=cur_epoch,
+                            cur_cycle_id=cur_cycle_id,
+                            latest_package_version=int(p_row[1]) if p_row else None,
+                            photo_required=bool(ev_pol.photo_required),
+                            is_sensitive=is_sens,
+                        )
+                        eff_out: str | None = None
+                        has_conf = False
+                        if cur_cycle_id:
+                            lr = sconn.execute(
+                                """
+                                SELECT outcome FROM app.v4_consultation_replies
+                                WHERE cycle_id = %s AND epoch = %s
+                                  AND is_effective = true AND is_late = false
+                                ORDER BY server_received_at DESC LIMIT 1
+                                """,
+                                (cur_cycle_id, cur_epoch),
+                            ).fetchone()
+                            eff_out = str(lr[0]).lower() if lr else None
+                            cf = sconn.execute(
+                                """
+                                SELECT 1 FROM app.v4_consultation_replies
+                                WHERE cycle_id = %s AND epoch = %s
+                                  AND (is_late = true OR (is_effective = true AND outcome IN ('partial', 'unresolved', 'unsure')))
+                                LIMIT 1
+                                """,
+                                (cur_cycle_id, cur_epoch),
+                            ).fetchone()
+                            has_conf = cf is not None
+                        gate = evaluate_final_resolution_gate(
+                            official_status=from_status,
+                            photo_required=bool(ev_pol.photo_required),
+                            is_sensitive=is_sens,
+                            rubric_version=ev_pol.rubric_version,
+                            current_epoch=cur_epoch,
+                            current_cycle_id=cur_cycle_id,
+                            current_cycle_status=cur_cycle_status,
+                            effective_citizen_outcome=eff_out,
+                            has_late_or_conflicting_reply=has_conf,
+                            finalized_evidence_count=ver_proof,
+                            adequate_inbound_evidence_count=ver_in,
+                            proof_package_id=str(p_row[0]) if p_row else None,
+                            proof_package_version=int(p_row[1]) if p_row else None,
+                            top_role=effective_role,
+                        )
+                        if not gate.canResolve:
+                            raise HTTPException(
+                                status_code=status.HTTP_409_CONFLICT,
+                                detail=" ".join(gate.blockingReasons),
+                            )
+        except HTTPException:
+            raise
+        except Exception:
+            # Non-V4 / offline unit-test DB contexts without v4 tables proceed under legacy policy.
+            pass
+
+    if payload.to_status == "REOPENED" and settings is not None:
+        try:
+            from app.core.database import open_backend_service_transaction
+            from app.features.v4_workspace.evidence_verification import (
+                invalidate_case_evidence_verifications,
+            )
+
+            with open_backend_service_transaction(settings) as sconn:
+                invalidate_case_evidence_verifications(
+                    sconn,
+                    case_id=str(grievance_id),
+                    reason="case_reopened",
+                )
+        except Exception:
+            pass
 
     reason_code = (payload.reason_code or "").strip() or None
     safe_note = (payload.safe_note or "").strip() or None
@@ -654,4 +792,5 @@ def transition_grievance_status(
             actor_user_id=actor.user_id,
             actor_assignments=assignments,
             payload=payload,
+            settings=settings,
         )

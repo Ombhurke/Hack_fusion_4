@@ -402,6 +402,7 @@ class V4CoordinationSnapshot(BaseModel):
     timers: CoordinationTimersView = Field(default_factory=CoordinationTimersView)
     evidencePolicy: CoordinationEvidencePolicyView | None = None
     resolutionGate: CoordinationResolutionGateView | None = None
+    evidenceItems: list[Any] = Field(default_factory=list)
     proofSummary: CoordinationProofSummaryView | None = None
     consultationSummary: CoordinationConsultationSummaryView | None = None
     nextRequiredAction: str
@@ -1427,6 +1428,9 @@ class PostgresV4LifecycleCoordinator:
                     waitState=wait_state,
                 )
 
+            from app.features.v4_workspace.evidence_verification import (
+                load_unified_case_evidence_items,
+            )
             from app.features.v4_workspace.reply_lifecycle import resolve_case_evidence_policy
 
             raw_pol = resolve_case_evidence_policy(
@@ -1436,14 +1440,25 @@ class PostgresV4LifecycleCoordinator:
                 case_title=g["title"],
                 policy_note=g.get("policy_note"),
             )
-            adequate_inbound_count = _count_adequate_inbound_evidence(
-                [
-                    (cr[1], cr[2], cr[9], cr[8], cr[15])
-                    for cr in comm_rows
-                ],
+            latest_pkg_ver = int(p_row[1]) if p_row else None
+            evidence_items = load_unified_case_evidence_items(
+                conn,
+                case_id=gid,
+                cur_epoch=cur_epoch,
+                cur_cycle_id=cur_cycle_id,
+                latest_package_version=latest_pkg_ver,
                 photo_required=bool(raw_pol.photo_required),
                 is_sensitive=bool(g.get("is_sensitive", False)),
-                epoch_since=(t_row[3] if (t_row and cur_epoch > 1) else None),
+            )
+            verified_proof_count = sum(
+                1
+                for ei in evidence_items
+                if ei.sourceKind == "v4_proof_evidence" and ei.countsTowardClosure
+            )
+            adequate_inbound_count = sum(
+                1
+                for ei in evidence_items
+                if ei.sourceKind == "inbound_email_attachment" and ei.countsTowardClosure
             )
 
             ack_due = disp_rows[0][10] if disp_rows else None
@@ -1516,7 +1531,7 @@ class PostgresV4LifecycleCoordinator:
             current_cycle_status=consult_summary.status if consult_summary else None,
             effective_citizen_outcome=eff_outcome,
             has_late_or_conflicting_reply=has_late_or_conflict,
-            finalized_evidence_count=proof_summary.finalizedEvidenceCount if proof_summary else 0,
+            finalized_evidence_count=verified_proof_count,
             adequate_inbound_evidence_count=adequate_inbound_count,
             proof_package_id=proof_summary.packageId if proof_summary else None,
             proof_package_version=proof_summary.version if proof_summary else None,
@@ -1558,6 +1573,7 @@ class PostgresV4LifecycleCoordinator:
             timers=timers,
             evidencePolicy=evidence_policy,
             resolutionGate=resolution_gate,
+            evidenceItems=[ei.model_dump() for ei in evidence_items],
             proofSummary=proof_summary,
             consultationSummary=consult_summary,
             nextRequiredAction=next_req,
@@ -2715,6 +2731,17 @@ class PostgresV4LifecycleCoordinator:
                 """,
                 (pkg_id, next_ver, gid, inc_id, wo_task_id, next_ver, req.requiresPhoto, no_photo_note),
             )
+            if next_ver > 1:
+                from app.features.v4_workspace.evidence_verification import (
+                    invalidate_case_evidence_verifications,
+                )
+
+                invalidate_case_evidence_verifications(
+                    conn,
+                    case_id=gid,
+                    reason=f"superseded_by_package_v{next_ver}",
+                    below_package_version=next_ver,
+                )
             if wo_pk:
                 conn.execute(
                     """
@@ -3048,6 +3075,104 @@ class PostgresV4LifecycleCoordinator:
             recoveredExisting=recovered_existing,
         )
 
+    def ensure_proof_package(
+        self,
+        actor: AuthenticatedCitizen,
+        case_id: str,
+        req: Any,
+    ) -> Any:
+        from app.features.v4_workspace.evidence_verification import ensure_case_proof_package
+        from app.features.v4_workspace.reply_lifecycle import resolve_case_evidence_policy
+
+        g = self._authorize_staff_case(actor, case_id, require_write=True)
+        gid = g["id"]
+        pol = resolve_case_evidence_policy(
+            department_code=g["department_code"],
+            category_id=g.get("category_id"),
+            subcategory=g.get("subcategory"),
+            case_title=g["title"],
+            policy_note=g.get("policy_note"),
+        )
+        with open_backend_service_transaction(self._settings) as conn:
+            t_row = conn.execute(
+                "SELECT epoch FROM app.v4_workflow_threads WHERE grievance_id = %s::uuid OR case_id = %s ORDER BY updated_at DESC LIMIT 1",
+                (gid, gid),
+            ).fetchone()
+            cur_epoch = int(t_row[0]) if t_row else 1
+            c_row = conn.execute(
+                """
+                SELECT cycle_id FROM app.v4_consultation_cycles
+                WHERE grievance_id = %s::uuid AND epoch = %s
+                ORDER BY CASE WHEN status = 'ACTIVE' THEN 0 ELSE 1 END, created_at DESC
+                LIMIT 1
+                """,
+                (gid, cur_epoch),
+            ).fetchone()
+            cur_cycle_id = str(c_row[0]) if c_row else None
+            return ensure_case_proof_package(
+                conn,
+                case_id=gid,
+                tracking_ref=g["tracking_ref"],
+                cur_cycle_id=cur_cycle_id,
+                photo_required=bool(pol.photo_required or g.get("is_sensitive", False)),
+                no_photo_note=getattr(req, "noPhotoNote", None),
+            )
+
+    def review_evidence(
+        self,
+        actor: AuthenticatedCitizen,
+        case_id: str,
+        req: Any,
+    ) -> Any:
+        from app.features.v4_workspace.evidence_verification import review_case_evidence_item
+
+        g = self._authorize_staff_case(actor, case_id, require_write=True)
+        gid = g["id"]
+        with open_backend_service_transaction(self._settings) as conn:
+            t_row = conn.execute(
+                "SELECT epoch FROM app.v4_workflow_threads WHERE grievance_id = %s::uuid OR case_id = %s ORDER BY updated_at DESC LIMIT 1",
+                (gid, gid),
+            ).fetchone()
+            cur_epoch = int(t_row[0]) if t_row else 1
+            c_row = conn.execute(
+                """
+                SELECT cycle_id FROM app.v4_consultation_cycles
+                WHERE grievance_id = %s::uuid AND epoch = %s
+                ORDER BY CASE WHEN status = 'ACTIVE' THEN 0 ELSE 1 END, created_at DESC
+                LIMIT 1
+                """,
+                (gid, cur_epoch),
+            ).fetchone()
+            cur_cycle_id = str(c_row[0]) if c_row else None
+            p_row = conn.execute(
+                """
+                SELECT version FROM app.v4_proof_packages
+                WHERE case_id = %s::uuid
+                  AND (%s::text IS NULL OR cycle_id IS NULL OR cycle_id = %s)
+                ORDER BY version DESC, created_at DESC
+                LIMIT 1
+                """,
+                (gid, cur_cycle_id, cur_cycle_id),
+            ).fetchone()
+            latest_pkg_ver = int(p_row[0]) if p_row else None
+            return review_case_evidence_item(
+                conn,
+                case_id=gid,
+                actor_user_id=actor.user_id,
+                actor_role=g["top_role"],
+                cur_epoch=cur_epoch,
+                cur_cycle_id=cur_cycle_id,
+                latest_package_version=latest_pkg_ver,
+                case_version=g["version"],
+                department_code=g["department_code"],
+                category_id=g.get("category_id"),
+                subcategory=g.get("subcategory"),
+                case_title=g["title"],
+                policy_note=g.get("policy_note"),
+                is_sensitive=bool(g.get("is_sensitive", False)),
+                req=req,
+            )
+
     def submit_final_officer_decision(
         self,
         actor: AuthenticatedCitizen,
@@ -3082,7 +3207,6 @@ class PostgresV4LifecycleCoordinator:
                 (gid, gid),
             ).fetchone()
             cur_epoch = int(t_row[0]) if t_row else 1
-            epoch_since = t_row[1] if (t_row and cur_epoch > 1) else None
 
             c_row = conn.execute(
                 """
@@ -3114,19 +3238,9 @@ class PostgresV4LifecycleCoordinator:
                 """,
                 (cur_cycle_id, cur_cycle_id, gid, cur_cycle_id, cur_cycle_id),
             ).fetchone()
-            inbound_rows = conn.execute(
-                """
-                SELECT direction, delivery_status, quarantine_reason,
-                       interpretation_summary, created_at
-                FROM app.field_work_communications
-                WHERE grievance_id = %s::uuid
-                  AND direction = 'inbound'
-                  AND quarantine_reason IS NULL
-                ORDER BY created_at DESC
-                LIMIT 40
-                """,
-                (gid,),
-            ).fetchall()
+            from app.features.v4_workspace.evidence_verification import (
+                count_verified_relevant_evidence,
+            )
             from app.features.v4_workspace.reply_lifecycle import resolve_case_evidence_policy
 
             ev_pol = resolve_case_evidence_policy(
@@ -3136,11 +3250,14 @@ class PostgresV4LifecycleCoordinator:
                 case_title=g["title"],
                 policy_note=g.get("policy_note"),
             )
-            adequate_inbound_count = _count_adequate_inbound_evidence(
-                inbound_rows,
+            verified_proof_count, adequate_inbound_count = count_verified_relevant_evidence(
+                conn,
+                case_id=gid,
+                cur_epoch=cur_epoch,
+                cur_cycle_id=cur_cycle_id,
+                latest_package_version=int(p_row[1]) if p_row else None,
                 photo_required=bool(ev_pol.photo_required),
                 is_sensitive=bool(g.get("is_sensitive", False)),
-                epoch_since=epoch_since,
             )
 
             latest_citizen_outcome: str | None = None
@@ -3193,7 +3310,7 @@ class PostgresV4LifecycleCoordinator:
                     current_cycle_status=cur_cycle_status,
                     effective_citizen_outcome=latest_citizen_outcome,
                     has_late_or_conflicting_reply=has_late_or_conflict,
-                    finalized_evidence_count=int(p_row[4] or 0) if p_row else 0,
+                    finalized_evidence_count=verified_proof_count,
                     adequate_inbound_evidence_count=adequate_inbound_count,
                     proof_package_id=str(p_row[0]) if p_row else None,
                     proof_package_version=int(p_row[1]) if p_row else None,

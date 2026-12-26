@@ -343,6 +343,46 @@ def submit_case_internal_proof(
     return coord.submit_internal_proof(actor, case_id, payload)
 
 
+from app.features.v4_workspace.evidence_verification import (  # noqa: E402
+    EnsureProofPackageRequest,
+    EnsureProofPackageResponse,
+    ReviewEvidenceRequest,
+    ReviewEvidenceResponse,
+)
+
+
+@router.post(
+    "/{role}/cases/{case_id}/proof/packages",
+    response_model=EnsureProofPackageResponse,
+)
+def ensure_case_proof_package_route(
+    role: WorkspaceRole,
+    case_id: str,
+    payload: EnsureProofPackageRequest,
+    caller: WorkspaceCallerScope = Depends(get_workspace_caller_scope),
+    actor: AuthenticatedCitizen = Depends(get_current_citizen),
+    coord: PostgresV4LifecycleCoordinator = Depends(get_lifecycle_coordinator),
+) -> EnsureProofPackageResponse:
+    _assert_staff_role(role, caller)
+    return coord.ensure_proof_package(actor, case_id, payload)
+
+
+@router.post(
+    "/{role}/cases/{case_id}/evidence/review",
+    response_model=ReviewEvidenceResponse,
+)
+def review_case_evidence_route(
+    role: WorkspaceRole,
+    case_id: str,
+    payload: ReviewEvidenceRequest,
+    caller: WorkspaceCallerScope = Depends(get_workspace_caller_scope),
+    actor: AuthenticatedCitizen = Depends(get_current_citizen),
+    coord: PostgresV4LifecycleCoordinator = Depends(get_lifecycle_coordinator),
+) -> ReviewEvidenceResponse:
+    _assert_staff_role(role, caller)
+    return coord.review_evidence(actor, case_id, payload)
+
+
 @router.post(
     "/{role}/cases/{case_id}/verification/start",
     response_model=CoordinationConsultationSummaryView,

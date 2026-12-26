@@ -830,6 +830,65 @@ export interface CoordinationConsultationSummaryDto {
   recoveredExisting?: boolean
 }
 
+export interface CoordinationEvidenceItemDto {
+  sourceKind: 'v4_proof_evidence' | 'inbound_email_attachment'
+  sourceRefId: string
+  packageId?: string | null
+  packageVersion?: number | null
+  attemptNumber: number
+  cycleId?: string | null
+  filename: string
+  mimeType: string
+  sizeBytes: number
+  contentSha256: string
+  contentSha256Prefix: string
+  sourceRole: string
+  sourceReceiptLabel: string
+  receivedAtIso: string
+  uploadState: string
+  flaggedReuse: boolean
+  quarantineReason?: string | null
+  formatStatus: string
+  relevanceStatus: string
+  adequacyStatus: string
+  verificationStatus: string
+  reviewRevision: number
+  reviewerRole?: string | null
+  reviewedAtIso?: string | null
+  reviewRationale?: string | null
+  countsTowardClosure: boolean
+  canSignLink: boolean
+  canReview: boolean
+  reviewDisabledReason?: string | null
+}
+
+export interface EnsureProofPackageResponseDto {
+  packageId: string
+  version: number
+  caseId: string
+  attemptNumber: number
+  cycleId?: string | null
+  requiresPhoto: boolean
+  created: boolean
+}
+
+export interface ReviewEvidenceResponseDto {
+  verificationId: string
+  caseId: string
+  sourceKind: 'v4_proof_evidence' | 'inbound_email_attachment'
+  sourceRefId: string
+  decision: 'verified' | 'rejected'
+  relevanceStatus: 'relevant' | 'irrelevant'
+  adequacyStatus: string
+  reviewRevision: number
+  epoch: number
+  packageVersion?: number | null
+  contentSha256Prefix: string
+  reviewerRole: string
+  createdAtIso: string
+  countsTowardClosure: boolean
+}
+
 export interface V4CoordinationSnapshotDto {
   caseId: string
   trackingRef: string
@@ -859,6 +918,7 @@ export interface V4CoordinationSnapshotDto {
   timers: CoordinationTimersDto
   evidencePolicy?: CoordinationEvidencePolicyDto | null
   resolutionGate?: CoordinationResolutionGateDto | null
+  evidenceItems?: CoordinationEvidenceItemDto[]
   proofSummary?: CoordinationProofSummaryDto | null
   consultationSummary?: CoordinationConsultationSummaryDto | null
   nextRequiredAction: string
@@ -1028,6 +1088,60 @@ export async function startCaseCitizenVerification(params: {
     {
       method: 'POST',
       body: JSON.stringify({ citizenWindowHours: params.citizenWindowHours ?? 72 }),
+    },
+  )
+}
+
+export async function ensureCaseProofPackage(params: {
+  role: 'officer' | 'supervisor' | 'admin'
+  caseId: string
+  noPhotoNote?: string | null
+  authToken: string
+  apiBaseUrl?: string
+}): Promise<V4ApiResult<EnsureProofPackageResponseDto>> {
+  const base = params.apiBaseUrl ?? DEFAULT_V4_API_BASE_URL
+  return v4FetchJson<EnsureProofPackageResponseDto>(
+    `${base}/v4/workspace/${encodeURIComponent(params.role)}/cases/${encodeURIComponent(params.caseId)}/proof/packages`,
+    params.authToken,
+    {
+      method: 'POST',
+      body: JSON.stringify({ noPhotoNote: params.noPhotoNote ?? null }),
+    },
+  )
+}
+
+export async function reviewCaseEvidenceItem(params: {
+  role: 'officer' | 'supervisor' | 'admin'
+  caseId: string
+  sourceKind: 'v4_proof_evidence' | 'inbound_email_attachment'
+  sourceRefId: string
+  decision: 'verified' | 'rejected'
+  relevanceStatus: 'relevant' | 'irrelevant'
+  rationale: string
+  expectedEpoch: number
+  expectedPackageVersion?: number | null
+  expectedReviewRevision: number
+  expectedContentSha256?: string | null
+  authToken: string
+  apiBaseUrl?: string
+}): Promise<V4ApiResult<ReviewEvidenceResponseDto>> {
+  const base = params.apiBaseUrl ?? DEFAULT_V4_API_BASE_URL
+  return v4FetchJson<ReviewEvidenceResponseDto>(
+    `${base}/v4/workspace/${encodeURIComponent(params.role)}/cases/${encodeURIComponent(params.caseId)}/evidence/review`,
+    params.authToken,
+    {
+      method: 'POST',
+      body: JSON.stringify({
+        sourceKind: params.sourceKind,
+        sourceRefId: params.sourceRefId,
+        decision: params.decision,
+        relevanceStatus: params.relevanceStatus,
+        rationale: params.rationale,
+        expectedEpoch: params.expectedEpoch,
+        expectedPackageVersion: params.expectedPackageVersion ?? null,
+        expectedReviewRevision: params.expectedReviewRevision,
+        expectedContentSha256: params.expectedContentSha256 ?? null,
+      }),
     },
   )
 }

@@ -9,16 +9,21 @@
  * gradients/glows/emojis, zero fake data or auto-sends.
  */
 
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import {
+  type CoordinationEvidenceItemDto,
   type V4CoordinationSnapshotDto,
   approveAndSendCoordinationDraft,
+  ensureCaseProofPackage,
   fetchCaseCoordination,
+  refreshSignedProofLink,
+  reviewCaseEvidenceItem,
   saveCaseCoordinationDraft,
   startCaseCitizenVerification,
   submitCaseInternalProof,
   submitFinalOfficerDecision,
   syncCaseCoordinationReplies,
+  uploadProofEvidenceFile,
 } from './v4ApiClient'
 
 export interface V4CoordinationPanelProps {
@@ -74,6 +79,15 @@ export function V4CoordinationPanel({
   const [proofRequiresPhoto, setProofRequiresPhoto] = useState<boolean>(false)
   const [proofPolicyTouched, setProofPolicyTouched] = useState<boolean>(false)
   const [noPhotoJust, setNoPhotoJust] = useState('')
+  const proofFileInputRef = useRef<HTMLInputElement | null>(null)
+  const [signedLinkView, setSignedLinkView] = useState<{
+    sourceRefId: string
+    url: string
+    expiresAt: string
+  } | null>(null)
+  const [reviewDrafts, setReviewDrafts] = useState<
+    Record<string, { relevance: 'relevant' | 'irrelevant'; rationale: string }>
+  >({})
 
   const [finalRationale, setFinalRationale] = useState('')
   const [overrideDispute, setOverrideDispute] = useState(false)
@@ -250,7 +264,123 @@ export function V4CoordinationPanel({
     }
     setProofNote('')
     setNoPhotoJust('')
-    setStatusMsg(`Proof package ${res.data.packageId} v${res.data.version} recorded.`)
+    setStatusMsg(`Proof package ${res.data.packageId} v${res.data.version} recorded (note alone does not verify closure).`)
+    await reload()
+    onMutated()
+  }
+
+  const handleUploadProofFile = async (file: File) => {
+    if (!snap) return
+    setBusy(true)
+    setError(null)
+    setStatusMsg(null)
+    const pkgRes = await ensureCaseProofPackage({
+      role,
+      caseId,
+      noPhotoNote: proofRequiresPhoto ? null : noPhotoJust.trim() || null,
+      authToken,
+      apiBaseUrl,
+    })
+    if (!pkgRes.ok) {
+      setBusy(false)
+      setError(pkgRes.message)
+      return
+    }
+    const idempotencyKey = `proof:${caseId}:${pkgRes.data.packageId}:v${pkgRes.data.version}:${file.name}:${file.size}:${Date.now()}`
+    const upRes = await uploadProofEvidenceFile({
+      packageId: pkgRes.data.packageId,
+      caseId,
+      packageVersion: pkgRes.data.version,
+      attemptNumber: pkgRes.data.attemptNumber,
+      cycleId: pkgRes.data.cycleId ?? snap.consultationSummary?.cycleId ?? null,
+      file,
+      idempotencyKey,
+      authToken,
+      apiBaseUrl,
+    })
+    setBusy(false)
+    if (proofFileInputRef.current) proofFileInputRef.current.value = ''
+    if (!upRes.ok) {
+      setError(upRes.message)
+      return
+    }
+    setStatusMsg(
+      upRes.data.uploadState === 'QUARANTINED'
+        ? `File ${upRes.data.filename} was quarantined (${upRes.data.quarantineReason ?? 'failed validation'}).`
+        : `File ${upRes.data.filename} stored (${upRes.data.uploadState}) — pending human verification before closure.`,
+    )
+    await reload()
+    onMutated()
+  }
+
+  const handleOpenPreviewLink = async (item: CoordinationEvidenceItemDto) => {
+    setBusy(true)
+    setError(null)
+    const res = await refreshSignedProofLink({
+      evidenceId: item.sourceRefId,
+      authToken,
+      apiBaseUrl,
+    })
+    setBusy(false)
+    if (!res.ok) {
+      setError(res.message)
+      return
+    }
+    setSignedLinkView({
+      sourceRefId: item.sourceRefId,
+      url: res.data.signed_url,
+      expiresAt: res.data.expires_at,
+    })
+  }
+
+  const handleReviewEvidence = async (
+    item: CoordinationEvidenceItemDto,
+    decision: 'verified' | 'rejected',
+  ) => {
+    if (!snap) return
+    const key = `${item.sourceKind}:${item.sourceRefId}`
+    const draft = reviewDrafts[key] ?? {
+      relevance: decision === 'verified' ? 'relevant' : 'irrelevant',
+      rationale: '',
+    }
+    const rationale = draft.rationale.trim()
+    if (rationale.length < 5) {
+      setError('Enter a review rationale (minimum 5 characters) before confirming or rejecting evidence.')
+      return
+    }
+    const relevance: 'relevant' | 'irrelevant' =
+      decision === 'verified' ? 'relevant' : draft.relevance
+    setBusy(true)
+    setError(null)
+    setStatusMsg(null)
+    const res = await reviewCaseEvidenceItem({
+      role,
+      caseId,
+      sourceKind: item.sourceKind,
+      sourceRefId: item.sourceRefId,
+      decision,
+      relevanceStatus: relevance,
+      rationale,
+      expectedEpoch: snap.epoch,
+      expectedPackageVersion: item.packageVersion ?? null,
+      expectedReviewRevision: item.reviewRevision,
+      expectedContentSha256: item.contentSha256 || null,
+      authToken,
+      apiBaseUrl,
+    })
+    setBusy(false)
+    if (!res.ok) {
+      setError(res.message)
+      return
+    }
+    setReviewDrafts((prev) => {
+      const next = { ...prev }
+      delete next[key]
+      return next
+    })
+    setStatusMsg(
+      `Evidence ${item.filename} marked ${res.data.decision} (rev ${res.data.reviewRevision}, adequacy: ${res.data.adequacyStatus}).`,
+    )
     await reload()
     onMutated()
   }
@@ -801,18 +931,195 @@ export function V4CoordinationPanel({
           ) : null}
           {snap.proofSummary ? (
             <p className="font-mono text-[11px] text-slate-600">
-              Latest proof: {snap.proofSummary.packageId} v{snap.proofSummary.version} ·{' '}
-              {snap.proofSummary.requiresPhoto ? 'photo required' : 'non-photo allowed'}
+              Latest package: {snap.proofSummary.packageId} v{snap.proofSummary.version} ·{' '}
+              {snap.proofSummary.requiresPhoto ? 'photo required' : 'non-photo allowed'} ·{' '}
+              {snap.proofSummary.evidenceCount} stored file{snap.proofSummary.evidenceCount === 1 ? '' : 's'}
             </p>
           ) : (
-            <p className="text-[11px] text-slate-500">No proof package recorded yet.</p>
+            <p className="text-[11px] text-slate-500">
+              No proof package yet. Upload a proof file to create one automatically.
+            </p>
           )}
+
+          {/* Real private proof upload */}
+          <div className="flex flex-wrap items-center gap-2 rounded border border-dashed border-slate-300 bg-slate-50 p-2.5">
+            <input
+              ref={proofFileInputRef}
+              type="file"
+              accept="image/jpeg,image/png,image/webp,application/pdf"
+              aria-label="Upload proof evidence file"
+              disabled={busy}
+              onChange={(e) => {
+                const file = e.target.files?.[0]
+                if (file) void handleUploadProofFile(file)
+              }}
+              className="sr-only"
+            />
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => proofFileInputRef.current?.click()}
+              className="rounded bg-[#24586D] px-3 py-1.5 text-xs font-medium text-white hover:bg-[#1E4B5D] focus:outline-none focus:ring-2 focus:ring-[#24586D] disabled:opacity-50"
+            >
+              Upload proof file
+            </button>
+            <span className="text-[11px] text-slate-600">
+              JPEG, PNG, WebP, or PDF (max 10 MB). Stored privately; requires officer review to qualify.
+            </span>
+          </div>
+
+          {signedLinkView ? (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded border border-slate-200 bg-slate-50 px-2.5 py-2 text-[11px]">
+              <span className="font-mono text-slate-600">
+                Preview link ready · expires {formatClock(signedLinkView.expiresAt)}
+              </span>
+              <a
+                href={signedLinkView.url}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="font-medium text-[#24586D] underline"
+              >
+                Open sanitized derivative
+              </a>
+            </div>
+          ) : null}
+
+          {/* Unified per-file evidence assessment & officer review list */}
+          {(snap.evidenceItems ?? []).length > 0 ? (
+            <ul className="space-y-2.5 pt-1" aria-label="Evidence verification queue">
+              {(snap.evidenceItems ?? []).map((ei) => {
+                const key = `${ei.sourceKind}:${ei.sourceRefId}`
+                const draft = reviewDrafts[key] ?? {
+                  relevance: (ei.relevanceStatus === 'irrelevant' ? 'irrelevant' : 'relevant') as
+                    | 'relevant'
+                    | 'irrelevant',
+                  rationale: '',
+                }
+                return (
+                  <li
+                    key={key}
+                    className="space-y-2 rounded-lg border border-slate-200 bg-slate-50/50 p-3 text-[11px]"
+                  >
+                    <div className="flex flex-wrap items-start justify-between gap-2">
+                      <div className="min-w-0 space-y-0.5">
+                        <p className="truncate font-medium text-slate-900">{ei.filename}</p>
+                        <p className="font-mono text-[10px] text-slate-500">
+                          {ei.sourceRole} · {ei.sourceReceiptLabel} · sha256:{ei.contentSha256Prefix || 'none'} ·{' '}
+                          {formatClock(ei.receivedAtIso)}
+                        </p>
+                      </div>
+                      {ei.canSignLink ? (
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => void handleOpenPreviewLink(ei)}
+                          className="rounded border border-slate-300 bg-white px-2 py-1 text-[11px] font-medium text-slate-800 hover:bg-slate-100 disabled:opacity-50"
+                        >
+                          Preview link
+                        </button>
+                      ) : null}
+                    </div>
+
+                    <div className="flex flex-wrap gap-1.5 font-mono text-[10px]">
+                      <span className="rounded border border-slate-200 bg-white px-1.5 py-0.5 text-slate-700">
+                        uploaded: {ei.uploadState}
+                      </span>
+                      <span className="rounded border border-slate-200 bg-white px-1.5 py-0.5 text-slate-700">
+                        format: {ei.formatStatus}
+                      </span>
+                      <span className="rounded border border-slate-200 bg-white px-1.5 py-0.5 text-slate-700">
+                        relevance: {ei.relevanceStatus}
+                      </span>
+                      <span className="rounded border border-slate-200 bg-white px-1.5 py-0.5 text-slate-700">
+                        adequacy: {ei.adequacyStatus}
+                      </span>
+                      <span
+                        className={`rounded border px-1.5 py-0.5 font-medium ${
+                          ei.verificationStatus === 'verified' && ei.countsTowardClosure
+                            ? 'border-emerald-300 bg-emerald-50 text-emerald-900'
+                            : ei.verificationStatus === 'rejected'
+                              ? 'border-red-300 bg-red-50 text-red-900'
+                              : 'border-amber-300 bg-amber-50 text-amber-900'
+                        }`}
+                      >
+                        review: {ei.verificationStatus}
+                      </span>
+                    </div>
+
+                    {ei.quarantineReason ? (
+                      <p className="text-[11px] text-red-800">{ei.quarantineReason}</p>
+                    ) : null}
+                    {ei.reviewRationale ? (
+                      <p className="text-[11px] text-slate-600">
+                        Latest review ({ei.reviewerRole ?? 'staff'}, rev {ei.reviewRevision}):{' '}
+                        {ei.reviewRationale}
+                      </p>
+                    ) : null}
+
+                    {ei.canReview ? (
+                      <div className="flex flex-wrap items-center gap-2 border-t border-slate-200 pt-2">
+                        <select
+                          aria-label={`Relevance for ${ei.filename}`}
+                          value={draft.relevance}
+                          onChange={(e) =>
+                            setReviewDrafts((prev) => ({
+                              ...prev,
+                              [key]: {
+                                ...draft,
+                                relevance: e.target.value as 'relevant' | 'irrelevant',
+                              },
+                            }))
+                          }
+                          className="rounded border border-slate-300 bg-white px-2 py-1 text-[11px] text-slate-900"
+                        >
+                          <option value="relevant">Relevant to case</option>
+                          <option value="irrelevant">Irrelevant</option>
+                        </select>
+                        <input
+                          type="text"
+                          value={draft.rationale}
+                          onChange={(e) =>
+                            setReviewDrafts((prev) => ({
+                              ...prev,
+                              [key]: { ...draft, rationale: e.target.value },
+                            }))
+                          }
+                          disabled={busy}
+                          placeholder="Review rationale (min 5 chars)"
+                          className="min-w-[180px] flex-1 rounded border border-slate-300 bg-white px-2 py-1 text-[11px] text-slate-900"
+                        />
+                        <button
+                          type="button"
+                          disabled={busy || draft.relevance !== 'relevant'}
+                          onClick={() => void handleReviewEvidence(ei, 'verified')}
+                          className="rounded bg-[#24586D] px-2.5 py-1 text-[11px] font-medium text-white hover:bg-[#1E4B5D] disabled:opacity-50"
+                        >
+                          Confirm verified
+                        </button>
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => void handleReviewEvidence(ei, 'rejected')}
+                          className="rounded border border-red-200 bg-white px-2.5 py-1 text-[11px] font-medium text-red-800 hover:bg-red-50 disabled:opacity-50"
+                        >
+                          Reject
+                        </button>
+                      </div>
+                    ) : ei.reviewDisabledReason ? (
+                      <p className="text-[10px] text-slate-500">{ei.reviewDisabledReason}</p>
+                    ) : null}
+                  </li>
+                )
+              })}
+            </ul>
+          ) : null}
+
           <textarea
             rows={2}
             value={proofNote}
             onChange={(e) => setProofNote(e.target.value)}
             disabled={busy}
-            placeholder="Record inspection findings, pressure reading, or completion evidence note"
+            placeholder="Optional inspection note (note alone does not verify closure)"
             className="w-full rounded border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900 focus:border-[#24586D] focus:outline-none focus:ring-1 focus:ring-[#24586D]"
           />
           <label className="flex items-center gap-2 text-[11px] text-slate-700">

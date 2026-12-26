@@ -272,4 +272,81 @@ describe('V4CoordinationPanel', () => {
 
     vi.unstubAllGlobals()
   })
+
+  it('renders upload proof control and independent 5-axis per-file review controls', async () => {
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: async () => ({
+        ...BASE_SNAPSHOT,
+        officialStatus: 'RESOLUTION_PENDING_REVIEW',
+        proofSummary: {
+          packageId: 'pkg-1',
+          version: 1,
+          requiresPhoto: true,
+          evidenceCount: 1,
+          finalizedEvidenceCount: 1,
+        },
+        evidenceItems: [
+          {
+            sourceKind: 'v4_proof_evidence',
+            sourceRefId: 'ev-1',
+            packageId: 'pkg-1',
+            packageVersion: 1,
+            attemptNumber: 1,
+            filename: 'repaired_pipe.jpg',
+            mimeType: 'image/jpeg',
+            sizeBytes: 98000,
+            contentSha256: 'abc123def456',
+            contentSha256Prefix: 'abc123def456',
+            sourceRole: 'officer',
+            sourceReceiptLabel: 'pkg-1 v1',
+            receivedAtIso: '2026-12-27T04:00:00Z',
+            uploadState: 'FINALIZED',
+            flaggedReuse: false,
+            formatStatus: 'validated_photo',
+            relevanceStatus: 'unverified',
+            adequacyStatus: 'insufficient',
+            verificationStatus: 'pending_officer_verification',
+            reviewRevision: 0,
+            countsTowardClosure: false,
+            canSignLink: true,
+            canReview: true,
+          },
+        ],
+      }),
+    })
+    vi.stubGlobal('fetch', fetchMock)
+
+    render(
+      <V4CoordinationPanel
+        caseId="case-1"
+        role="officer"
+        authToken="tok-1"
+        apiBaseUrl="http://127.0.0.1:8000/api/v1"
+        refreshToken={0}
+        onMutated={vi.fn()}
+        section="evidence"
+      />,
+    )
+
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'Upload proof file' })).toBeTruthy()
+    })
+    expect(screen.getByText('repaired_pipe.jpg')).toBeTruthy()
+    expect(screen.getByText('uploaded: FINALIZED')).toBeTruthy()
+    expect(screen.getByText('format: validated_photo')).toBeTruthy()
+    expect(screen.getByText('review: pending_officer_verification')).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Preview link' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Confirm verified' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Reject' })).toBeTruthy()
+
+    // Selecting Irrelevant disables Confirm verified so irrelevant files cannot be approved
+    fireEvent.change(screen.getByLabelText('Relevance for repaired_pipe.jpg'), {
+      target: { value: 'irrelevant' },
+    })
+    expect((screen.getByRole('button', { name: 'Confirm verified' }) as HTMLButtonElement).disabled).toBe(true)
+
+    vi.unstubAllGlobals()
+  })
 })
