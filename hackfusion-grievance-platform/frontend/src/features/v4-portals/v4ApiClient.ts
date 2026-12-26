@@ -826,6 +826,7 @@ export interface CoordinationConsultationSummaryDto {
   latestReceivedAtIso?: string | null
   waitActive?: boolean
   waitWakeAtIso?: string | null
+  waitState?: 'pending_response' | 'response_received' | 'expired' | 'missing_wait'
   recoveredExisting?: boolean
 }
 

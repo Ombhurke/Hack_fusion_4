@@ -109,7 +109,7 @@ def recover_missing_consultation_waits(settings: Settings | None = None) -> int:
                   SELECT 1 FROM app.v4_workflow_waits w
                   WHERE w.thread_id = t.id
                     AND w.cycle_id = c.cycle_id
-                    AND w.status = 'WAITING'
+                    AND w.status IN ('WAITING', 'WOKEN_BY_EVENT', 'WOKEN_BY_TIMER')
               )
               AND NOT EXISTS (
                   SELECT 1 FROM app.v4_consultation_replies r

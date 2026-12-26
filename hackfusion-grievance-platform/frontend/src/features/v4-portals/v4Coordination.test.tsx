@@ -227,4 +227,49 @@ describe('V4CoordinationPanel', () => {
 
     vi.unstubAllGlobals()
   })
+
+  it('shows Response received instead of Attach durable wait when citizen already replied', async () => {
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: async () => ({
+        ...BASE_SNAPSHOT,
+        officialStatus: 'RESOLUTION_PENDING_REVIEW',
+        consultationSummary: {
+          cycleId: 'cyc-LS-2026-34B4FD2D-e1-v1-d67a87',
+          status: 'ACTIVE',
+          evidenceVersion: 1,
+          citizenDueIso: '2026-12-29T21:11:33Z',
+          officialSlaDueIso: '2026-12-31T18:30:00Z',
+          replyCount: 1,
+          latestOutcome: 'unsure',
+          waitActive: false,
+          waitState: 'response_received',
+        },
+      }),
+    })
+    vi.stubGlobal('fetch', fetchMock)
+
+    render(
+      <V4CoordinationPanel
+        caseId="case-1"
+        role="officer"
+        authToken="tok-1"
+        apiBaseUrl="http://127.0.0.1:8000/api/v1"
+        refreshToken={0}
+        onMutated={vi.fn()}
+        section="evidence"
+      />,
+    )
+
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'Response received' })).toBeTruthy()
+    })
+    expect((screen.getByRole('button', { name: 'Response received' }) as HTMLButtonElement).disabled).toBe(true)
+    expect(screen.queryByRole('button', { name: 'Attach durable wait' })).toBeNull()
+    expect(screen.queryByText(/wait pending recovery/)).toBeNull()
+    expect(screen.getByText(/response received \(wait completed\)/)).toBeTruthy()
+
+    vi.unstubAllGlobals()
+  })
 })

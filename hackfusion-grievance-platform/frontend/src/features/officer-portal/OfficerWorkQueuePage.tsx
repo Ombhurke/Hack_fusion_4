@@ -1228,7 +1228,92 @@ export const OfficerWorkQueueContent: React.FC<OfficerWorkQueueContentProps> = (
             />
           )}
 
-          {!loadError && (
+          {!loadError && isSplitPaneOpen && (
+            <div aria-label={t('officerQueue.heading')} className="space-y-2">
+              {isLoading ? (
+                <div
+                  role="status"
+                  aria-label={t('officerQueue.loading')}
+                  className="rounded-lg border border-slate-200 bg-white p-4 text-xs text-slate-500"
+                >
+                  {t('officerQueue.loading')}
+                </div>
+              ) : displayedItems.length === 0 ? (
+                <div className="rounded-lg border border-slate-200 bg-white p-6 text-center">
+                  <p className="text-xs font-medium text-slate-900">
+                    {t('officerQueue.emptyTitle')}
+                  </p>
+                  <p className="mt-1 text-[11px] text-slate-500">{t('officerQueue.emptyBody')}</p>
+                </div>
+              ) : (
+                <ul className="space-y-2">
+                  {displayedItems.map((row) => {
+                    const isSelected = selectedCase?.id === row.id
+                    return (
+                      <li key={row.id}>
+                        <button
+                          type="button"
+                          onClick={() => handleOpenCase(row)}
+                          aria-pressed={isSelected}
+                          className={`w-full space-y-1.5 rounded-lg border p-3 text-left transition-colors focus:outline-none focus:ring-2 focus:ring-[#24586D] ${
+                            isSelected
+                              ? 'border-[#24586D] bg-[#F2F7F9]/70'
+                              : 'border-slate-200 bg-white hover:border-slate-300 hover:bg-slate-50'
+                          }`}
+                        >
+                          <div className="flex flex-wrap items-center justify-between gap-1.5">
+                            <span
+                              translate="no"
+                              className="notranslate font-mono text-[11px] font-medium text-[#24586D]"
+                            >
+                              {row.tracking_ref}
+                            </span>
+                            <StatusBadge
+                              label={translateCanonicalStatus(
+                                tDynamic,
+                                row.canonical_status,
+                                row.status_label,
+                              )}
+                              tone={statusTone(row.canonical_status)}
+                            />
+                          </div>
+                          <p
+                            translate="no"
+                            data-private-content="true"
+                            className="notranslate line-clamp-2 break-words text-[13px] font-medium leading-snug text-slate-900"
+                          >
+                            {row.title}
+                          </p>
+                          <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[11px] text-slate-600">
+                            {row.priority ? (
+                              <StatusBadge
+                                label={translatePriorityLevel(tDynamic, row.priority)}
+                                tone={priorityTone(row.priority)}
+                              />
+                            ) : null}
+                            <span>
+                              {row.is_assigned_to_me
+                                ? t('officerQueue.assignedToYou')
+                                : row.assigned_officer_id
+                                  ? 'Assigned'
+                                  : 'Unassigned'}
+                            </span>
+                            <span className="font-mono tabular-nums text-slate-500">
+                              {row.sla_due_at
+                                ? `SLA ${formatDateTime(row.sla_due_at)}`
+                                : t('officerQueue.slaMissing')}
+                            </span>
+                          </div>
+                        </button>
+                      </li>
+                    )
+                  })}
+                </ul>
+              )}
+            </div>
+          )}
+
+          {!loadError && !isSplitPaneOpen && (
           <DataTable
             ariaLabel={t('officerQueue.heading')}
             columns={columns}

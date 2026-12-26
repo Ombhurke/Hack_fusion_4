@@ -855,26 +855,37 @@ export function V4CoordinationPanel({
                 snap.officialStatus === 'RESOLVED' ||
                 snap.officialStatus === 'CLOSED' ||
                 (snap.consultationSummary?.status === 'ACTIVE' &&
-                  Boolean(snap.consultationSummary.waitActive))
+                  snap.consultationSummary.waitState !== 'missing_wait') ||
+                snap.consultationSummary?.waitState === 'expired'
               }
               onClick={() => void handleStartVerification()}
               className="rounded border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-800 hover:bg-slate-50 focus:outline-none focus:ring-2 focus:ring-[#24586D] disabled:opacity-50"
             >
-              {snap.consultationSummary?.status === 'ACTIVE'
-                ? snap.consultationSummary.waitActive
-                  ? 'Verification active'
-                  : 'Attach durable wait'
-                : 'Start citizen verification'}
+              {snap.consultationSummary?.waitState === 'response_received'
+                ? 'Response received'
+                : snap.consultationSummary?.waitState === 'expired'
+                  ? 'Verification expired'
+                  : snap.consultationSummary?.status === 'ACTIVE'
+                    ? snap.consultationSummary.waitState === 'missing_wait'
+                      ? 'Attach durable wait'
+                      : 'Verification active'
+                    : 'Start citizen verification'}
             </button>
           </div>
           {snap.consultationSummary ? (
             <p className="font-mono text-[11px] tabular-nums text-slate-600">
-              Verification cycle {snap.consultationSummary.cycleId} ({snap.consultationSummary.status}) ·{' '}
+              Cycle {snap.consultationSummary.cycleId} ({snap.consultationSummary.status}) ·{' '}
               due {formatClock(snap.consultationSummary.citizenDueIso)} ·{' '}
-              {snap.consultationSummary.waitActive ? 'durable wait active' : 'wait pending recovery'} ·{' '}
-              {snap.consultationSummary.replyCount} reply(s)
+              {snap.consultationSummary.waitState === 'response_received'
+                ? 'response received (wait completed)'
+                : snap.consultationSummary.waitState === 'expired'
+                  ? 'expired — review required'
+                  : snap.consultationSummary.waitState === 'missing_wait'
+                    ? 'wait pending recovery'
+                    : 'durable wait active'}{' '}
+              · {snap.consultationSummary.replyCount} reply(s)
               {snap.consultationSummary.latestOutcome
-                ? ` · latest: ${snap.consultationSummary.latestOutcome}`
+                ? ` · latest effective: ${snap.consultationSummary.latestOutcome}`
                 : ' · silence is not resolution'}
             </p>
           ) : null}

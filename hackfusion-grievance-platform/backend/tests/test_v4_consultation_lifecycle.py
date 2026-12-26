@@ -556,3 +556,235 @@ def test_final_decision_allows_non_photo_water_pressure_resolve_with_timely_citi
         )
     assert res.officialStatus == "RESOLVED"
     assert res.checkpointCursor == "a08:OFFICER_RESOLVED"
+
+
+def test_resolve_consultation_wait_state_distinguishes_all_four_states() -> None:
+    resolve = lifecycle_service._resolve_consultation_wait_state
+    assert resolve(
+        cycle_status="ACTIVE",
+        has_effective_timely_reply=False,
+        active_wait_exists=True,
+        consumed_wait_exists=False,
+    ) == "pending_response"
+    assert resolve(
+        cycle_status="ACTIVE",
+        has_effective_timely_reply=True,
+        active_wait_exists=False,
+        consumed_wait_exists=True,
+    ) == "response_received"
+    assert resolve(
+        cycle_status="ACTIVE",
+        has_effective_timely_reply=False,
+        active_wait_exists=False,
+        consumed_wait_exists=True,
+    ) == "response_received"
+    assert resolve(
+        cycle_status="EXPIRED",
+        has_effective_timely_reply=False,
+        active_wait_exists=False,
+        consumed_wait_exists=False,
+    ) == "expired"
+    assert resolve(
+        cycle_status="ACTIVE",
+        has_effective_timely_reply=False,
+        active_wait_exists=False,
+        consumed_wait_exists=False,
+    ) == "missing_wait"
+
+
+def test_start_verification_never_recreates_consumed_wait_after_citizen_reply() -> None:
+    preserved_due = datetime(2026, 12, 29, 21, 11, 33, 953275, tzinfo=UTC)
+    sla_due = datetime(2026, 12, 31, 18, 31, 37, tzinfo=UTC)
+    inserted_wait = False
+
+    def handler(sql: str, params: tuple[Any, ...]) -> _FakeResult:
+        nonlocal inserted_wait
+        if "FROM app.v4_workflow_threads" in sql:
+            return _FakeResult([("475f282e-2750-4665-9b29-1ddf0f5205a8", 1)])
+        if "FROM app.v4_consultation_cycles c" in sql:
+            return _FakeResult(
+                [("cyc-LS-2026-34B4FD2D-e1-v1-d67a87", "ACTIVE", 1, preserved_due, sla_due, 1, 1)]
+            )
+        if "FROM app.v4_consultation_replies" in sql:
+            return _FakeResult([("unsure", "Not sure yet", datetime.now(UTC))])
+        if "FROM app.v4_workflow_waits" in sql:
+            if "WOKEN_BY_EVENT" in sql:
+                return _FakeResult([(1,)])
+            return _FakeResult([])
+        if "INSERT INTO app.v4_workflow_waits" in sql:
+            inserted_wait = True
+            return _FakeResult([("should-not-create",)])
+        return _FakeResult([])
+
+    conn = _FakeConn(handler)
+
+    @contextmanager
+    def fake_tx(_cfg: Any):
+        yield conn
+
+    svc = PostgresV4LifecycleCoordinator()
+    with (
+        patch.object(svc, "_authorize_staff_case", return_value=_grievance()),
+        patch.object(lifecycle_service, "open_backend_service_transaction", fake_tx),
+    ):
+        res = svc.start_citizen_verification(
+            _actor(), "d83c06e5-c751-416f-82de-6e2b40b2cbc1", StartCitizenVerificationRequest()
+        )
+    assert res.waitState == "response_received"
+    assert res.waitActive is False
+    assert res.latestOutcome == "unsure"
+    assert res.citizenDueIso == preserved_due.isoformat()
+    assert inserted_wait is False
+
+
+def test_repeated_response_changes_before_deadline_and_separate_late_reply() -> None:
+    base = datetime(2026, 12, 27, 10, 0, 0, tzinfo=UTC)
+    clock = [base]
+    svc = ConsultationCycleService(clock=lambda: clock[0], consultation_days=2)
+    cyc = svc.open_cycle(
+        case_id="case-1",
+        attempt_number=1,
+        epoch=1,
+        evidence_version=1,
+        eligible_case_ids=["case-1"],
+        notice_verified_at=base,
+        proof_accessible_at=base,
+        official_sla_due_at=base + timedelta(days=5),
+        acknowledgement_due_at=base + timedelta(days=1),
+        committed_completion_at=base + timedelta(days=2),
+    )
+
+    # Unsure -> Not resolved -> Resolved BEFORE deadline
+    r1 = svc.submit_reply(
+        cycle_id=cyc.cycle_id, case_id="case-1", owner_user_id="c1",
+        expected_case_owner_id="c1", epoch=1, outcome="unsure", note="First check",
+    )
+    clock[0] = base + timedelta(hours=2)
+    r2 = svc.submit_reply(
+        cycle_id=cyc.cycle_id, case_id="case-1", owner_user_id="c1",
+        expected_case_owner_id="c1", epoch=1, outcome="unresolved", note="Pressure dropped",
+    )
+    clock[0] = base + timedelta(hours=5)
+    r3 = svc.submit_reply(
+        cycle_id=cyc.cycle_id, case_id="case-1", owner_user_id="c1",
+        expected_case_owner_id="c1", epoch=1, outcome="confirm", note="Restored now",
+    )
+    assert r1.reply.is_late is False and r2.reply.is_late is False and r3.reply.is_late is False
+    hist = svc.get_reply_history(cyc.cycle_id)
+    assert len(hist) == 3
+    effective = [r for r in hist if r.is_effective and not r.is_late]
+    assert len(effective) == 1
+    assert effective[0].outcome == "confirm"
+
+    # Late response AFTER deadline remains separate (never overwrites effective timely reply)
+    clock[0] = cyc.citizen_due_at + timedelta(hours=1)
+    r4 = svc.submit_reply(
+        cycle_id=cyc.cycle_id, case_id="case-1", owner_user_id="c1",
+        expected_case_owner_id="c1", epoch=1, outcome="unresolved", note="Late dispute",
+    )
+    assert r4.reply.is_late is True and r4.reply.is_effective is False
+    hist_after = svc.get_reply_history(cyc.cycle_id)
+    assert len(hist_after) == 4
+    effective_after = [r for r in hist_after if r.is_effective and not r.is_late]
+    assert len(effective_after) == 1 and effective_after[0].outcome == "confirm"
+    assert sum(1 for r in hist_after if r.is_late) == 1
+
+
+def test_typed_evidence_assessment_contract_positive_and_negative_paths() -> None:
+    from app.features.v4_workspace.reply_lifecycle import (
+        build_evidence_assessment_contract,
+        evaluate_inbound_evidence_for_closure,
+    )
+
+    # 1. Negative: format-valid PDF/photo that is irrelevant MUST FAIL
+    irrel = build_evidence_assessment_contract(
+        category="unrelated",
+        validated_photo_count=1,
+        validated_doc_count=1,
+        rejected_count=0,
+        claims_completion=True,
+        has_substantive_findings=False,
+        citizen_confirmed=False,
+        photo_required=True,
+        verification_status="verified",
+    )
+    assert irrel.relevance_status == "irrelevant"
+    assert irrel.qualifies_for_closure(photo_required=True, is_sensitive=False) is False
+    assert irrel.qualifies_for_closure(photo_required=False, is_sensitive=False) is False
+
+    # 2. Negative: format-valid relevant photo still pending_officer_verification MUST FAIL
+    pending = build_evidence_assessment_contract(
+        category="claimed_completion",
+        validated_photo_count=1,
+        validated_doc_count=0,
+        rejected_count=0,
+        claims_completion=True,
+        has_substantive_findings=True,
+        citizen_confirmed=False,
+        photo_required=True,
+    )
+    assert pending.verification_status == "pending_officer_verification"
+    assert pending.qualifies_for_closure(photo_required=True, is_sensitive=False) is False
+
+    # 3. Negative: verified document alone MUST FAIL on photo_required=True or is_sensitive=True
+    doc_only = build_evidence_assessment_contract(
+        category="claimed_completion",
+        validated_photo_count=0,
+        validated_doc_count=1,
+        rejected_count=0,
+        claims_completion=True,
+        has_substantive_findings=True,
+        citizen_confirmed=False,
+        photo_required=False,
+        verification_status="verified",
+    )
+    assert doc_only.qualifies_for_closure(photo_required=True, is_sensitive=False) is False
+    assert doc_only.qualifies_for_closure(photo_required=False, is_sensitive=True) is False
+    # 4. Positive: verified relevant document PASSES on non-photo non-sensitive case (e.g. C004)
+    assert doc_only.qualifies_for_closure(photo_required=False, is_sensitive=False) is True
+
+    # 5. Positive: verified relevant photo PASSES on physical repair and sensitive cases
+    photo_ok = build_evidence_assessment_contract(
+        category="claimed_completion",
+        validated_photo_count=1,
+        validated_doc_count=0,
+        rejected_count=0,
+        claims_completion=True,
+        has_substantive_findings=True,
+        citizen_confirmed=False,
+        photo_required=True,
+        is_sensitive=True,
+        verification_status="verified",
+    )
+    assert photo_ok.qualifies_for_closure(photo_required=True, is_sensitive=True) is True
+
+    # 6. Persisted JSON evaluator rejects legacy text_only_claim & unverified legacy photo
+    assert evaluate_inbound_evidence_for_closure(
+        {"has_completion_proof": True, "evidence_adequacy": "photo"},
+        photo_required=True,
+        is_sensitive=False,
+    ) is False
+    assert evaluate_inbound_evidence_for_closure(
+        {
+            "has_completion_proof": True,
+            "evidence_adequacy": "document",
+            "evidence_format": "validated_document",
+            "evidence_relevance": "relevant",
+            "evidence_adequacy_status": "adequate_for_rubric",
+            "evidence_verification": "verified",
+        },
+        photo_required=False,
+        is_sensitive=False,
+    ) is True
+    assert evaluate_inbound_evidence_for_closure(
+        {
+            "has_completion_proof": True,
+            "evidence_adequacy": "document",
+            "evidence_format": "validated_document",
+            "evidence_relevance": "relevant",
+            "evidence_adequacy_status": "adequate_for_rubric",
+            "evidence_verification": "pending_officer_verification",
+        },
+        photo_required=False,
+        is_sensitive=False,
+    ) is False

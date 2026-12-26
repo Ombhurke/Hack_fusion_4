@@ -28,7 +28,7 @@ import logging
 import re
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
-from typing import Any
+from typing import Any, Literal
 from uuid import UUID
 
 from app.core.config import Settings, get_settings
@@ -323,6 +323,185 @@ class AttachmentEvidenceDetail:
         }
 
 
+EvidenceFormatStatus = Literal[
+    "none",
+    "text_only",
+    "validated_document",
+    "validated_photo",
+    "validated_photo_and_document",
+    "rejected_or_failed",
+]
+EvidenceRelevanceStatus = Literal["relevant", "irrelevant", "unverified", "unknown"]
+EvidenceAdequacyStatus = Literal["adequate_for_rubric", "insufficient", "text_only_claim", "none"]
+EvidenceVerificationStatus = Literal[
+    "verified",
+    "pending_officer_verification",
+    "unverified",
+    "rejected",
+]
+
+
+@dataclass(frozen=True)
+class EvidenceAssessmentContract:
+    """Shared typed evidence contract separating format, relevance, adequacy & verification.
+
+    Invariant: a MIME/magic-byte VALIDATED file or an unverified model claim NEVER
+    self-certifies as `verification_status='verified'`.
+    """
+
+    format_status: EvidenceFormatStatus
+    relevance_status: EvidenceRelevanceStatus
+    adequacy_status: EvidenceAdequacyStatus
+    verification_status: EvidenceVerificationStatus
+    legacy_label: str
+
+    def qualifies_for_closure(self, *, photo_required: bool, is_sensitive: bool) -> bool:
+        """True only when evidence is relevant, rubric-adequate, AND explicitly verified."""
+        if self.verification_status != "verified":
+            return False
+        if self.relevance_status != "relevant":
+            return False
+        if self.adequacy_status != "adequate_for_rubric":
+            return False
+        if photo_required or is_sensitive:
+            return self.format_status in {"validated_photo", "validated_photo_and_document"}
+        return self.format_status in {
+            "validated_photo",
+            "validated_document",
+            "validated_photo_and_document",
+        }
+
+
+def build_evidence_assessment_contract(
+    *,
+    category: str,
+    validated_photo_count: int,
+    validated_doc_count: int,
+    rejected_count: int,
+    claims_completion: bool,
+    has_substantive_findings: bool,
+    citizen_confirmed: bool,
+    photo_required: bool,
+    is_sensitive: bool = False,
+    relevance_override: EvidenceRelevanceStatus | None = None,
+    verification_status: EvidenceVerificationStatus = "pending_officer_verification",
+) -> EvidenceAssessmentContract:
+    """Build the authoritative 4-axis evidence assessment for an inbound reply."""
+    if validated_photo_count > 0 and validated_doc_count > 0:
+        fmt: EvidenceFormatStatus = "validated_photo_and_document"
+        legacy = "photo_and_document"
+    elif validated_photo_count > 0:
+        fmt = "validated_photo"
+        legacy = "photo"
+    elif validated_doc_count > 0:
+        fmt = "validated_document"
+        legacy = "document"
+    elif rejected_count > 0:
+        fmt = "rejected_or_failed"
+        legacy = "text_only_claim" if claims_completion else "none"
+    elif has_substantive_findings or claims_completion:
+        fmt = "text_only"
+        legacy = "text_findings" if has_substantive_findings else "text_only_claim"
+    else:
+        fmt = "none"
+        legacy = "citizen_confirmed" if citizen_confirmed else "none"
+
+    if relevance_override is not None:
+        rel: EvidenceRelevanceStatus = relevance_override
+    elif category in {"unrelated", "refusal_or_wrong_person"}:
+        rel = "irrelevant"
+    elif fmt in {"validated_photo", "validated_document", "validated_photo_and_document"} and (
+        claims_completion or has_substantive_findings
+    ):
+        rel = "relevant"
+    elif fmt == "rejected_or_failed":
+        rel = "unverified"
+    elif has_substantive_findings:
+        rel = "unverified"
+    else:
+        rel = "unknown"
+
+    if fmt in {"none", "rejected_or_failed"}:
+        adeq: EvidenceAdequacyStatus = "none"
+    elif fmt == "text_only":
+        adeq = "text_only_claim" if claims_completion else "insufficient"
+    elif rel == "irrelevant":
+        adeq = "insufficient"
+    elif photo_required or is_sensitive:
+        adeq = (
+            "adequate_for_rubric"
+            if fmt in {"validated_photo", "validated_photo_and_document"} and rel == "relevant"
+            else "insufficient"
+        )
+    else:
+        adeq = "adequate_for_rubric" if rel == "relevant" else "insufficient"
+
+    if fmt == "rejected_or_failed" or rel == "irrelevant":
+        ver: EvidenceVerificationStatus = "rejected" if fmt == "rejected_or_failed" else "unverified"
+    elif fmt in {"none", "text_only"}:
+        ver = "unverified"
+    else:
+        # Format-validated external attachments ALWAYS remain pending until officer/proof verification.
+        ver = verification_status
+
+    return EvidenceAssessmentContract(
+        format_status=fmt,
+        relevance_status=rel,
+        adequacy_status=adeq,
+        verification_status=ver,
+        legacy_label="citizen_confirmed" if (citizen_confirmed and legacy == "none") else legacy,
+    )
+
+
+def evaluate_inbound_evidence_for_closure(
+    meta: dict[str, Any],
+    *,
+    photo_required: bool,
+    is_sensitive: bool,
+) -> bool:
+    """Evaluate a persisted inbound reply metadata JSON dict against closure policy.
+
+    Rejects:
+    - legacy text_only_claim / none / text_findings
+    - irrelevant format-valid PDFs/photos
+    - document-only replies on photo_required/sensitive cases
+    - unverified / pending_officer_verification attachments (never self-verifies!)
+    """
+    if not isinstance(meta, dict):
+        return False
+
+    fmt_raw = str(meta.get("evidence_format") or "").strip().lower()
+    rel_raw = str(meta.get("evidence_relevance") or "").strip().lower()
+    adeq_raw = str(meta.get("evidence_adequacy_status") or "").strip().lower()
+    ver_raw = str(meta.get("evidence_verification") or "").strip().lower()
+    legacy_adeq = str(meta.get("evidence_adequacy") or "").strip().lower()
+
+    if fmt_raw and rel_raw and adeq_raw and ver_raw:
+        try:
+            contract = EvidenceAssessmentContract(
+                format_status=fmt_raw,  # type: ignore[arg-type]
+                relevance_status=rel_raw,  # type: ignore[arg-type]
+                adequacy_status=adeq_raw,  # type: ignore[arg-type]
+                verification_status=ver_raw,  # type: ignore[arg-type]
+                legacy_label=legacy_adeq or "none",
+            )
+            return contract.qualifies_for_closure(
+                photo_required=photo_required, is_sensitive=is_sensitive
+            )
+        except Exception:
+            return False
+
+    # Backward-compatible strict handling for older rows written before 4-axis contract:
+    # must explicitly record verified status AND relevant completion proof matching rubric!
+    if ver_raw != "verified":
+        return False
+    if not bool(meta.get("has_completion_proof")):
+        return False
+    if photo_required or is_sensitive:
+        return legacy_adeq in {"photo", "photo_and_document"}
+    return legacy_adeq in {"document", "photo", "photo_and_document"}
+
+
 @dataclass(frozen=True)
 class ReplyAssessmentResult:
     category: str
@@ -338,7 +517,11 @@ class ReplyAssessmentResult:
     rubric_version: str
     evidence_profile: str
     photo_required: bool
-    evidence_adequacy: str  # "none" | "text_only_claim" | "text_findings" | "document" | "photo" | "photo_and_document" | "citizen_confirmed"
+    evidence_adequacy: str  # legacy display label: "none" | "text_only_claim" | "text_findings" | "document" | "photo" | "photo_and_document" | "citizen_confirmed"
+    evidence_format: EvidenceFormatStatus = "none"
+    evidence_relevance: EvidenceRelevanceStatus = "unknown"
+    evidence_adequacy_status: EvidenceAdequacyStatus = "none"
+    evidence_verification: EvidenceVerificationStatus = "unverified"
     provider: str | None = None
     model: str | None = None
 
@@ -370,6 +553,10 @@ class ReplyAssessmentResult:
                 "evidence_profile": self.evidence_profile,
                 "photo_required": self.photo_required,
                 "evidence_adequacy": self.evidence_adequacy,
+                "evidence_format": self.evidence_format,
+                "evidence_relevance": self.evidence_relevance,
+                "evidence_adequacy_status": self.evidence_adequacy_status,
+                "evidence_verification": self.evidence_verification,
                 "provider": self.provider,
                 "model": self.model,
                 "valid_attachments": valid_names,
@@ -620,13 +807,35 @@ def assess_inbound_reply_with_model(
         has_substantive_findings=has_substantive_findings,
         citizen_confirmed=citizen_confirmed,
     )
+    contract = build_evidence_assessment_contract(
+        category=category,
+        validated_photo_count=len(validated_photos),
+        validated_doc_count=len(validated_docs),
+        rejected_count=eff_rejected_count,
+        claims_completion=claims_completion,
+        has_substantive_findings=has_substantive_findings,
+        citizen_confirmed=citizen_confirmed,
+        photo_required=policy.photo_required,
+        relevance_override=(
+            "irrelevant"
+            if category in {"unrelated", "refusal_or_wrong_person"}
+            else (
+                "relevant"
+                if parsed.get("evidence_relevant") is True
+                else ("irrelevant" if parsed.get("evidence_relevant") is False else None)
+            )
+        ),
+    )
 
     # Category-aware deterministic safety guard (replaces blanket zero-photo rule!):
     has_supporting_proof = False
     if claims_completion:
-        if policy.photo_required:
-            # Physical repairs require a VALIDATED photo (never bare text or doc-only claim!)
-            if validated_photos:
+        if contract.relevance_status == "irrelevant":
+            has_supporting_proof = False
+            category = "missing_evidence"
+        elif policy.photo_required:
+            # Physical repairs require a VALIDATED relevant photo (never bare text or doc-only claim!)
+            if validated_photos and contract.adequacy_status == "adequate_for_rubric":
                 has_supporting_proof = True
                 category = "claimed_completion"
             else:
@@ -634,9 +843,12 @@ def assess_inbound_reply_with_model(
                 category = "missing_evidence"
         else:
             # Non-photo-mandatory categories (e.g. D002 low water pressure / irregular supply):
-            # validated doc OR validated photo OR citizen confirmation satisfies policy;
-            # bare text-only claim is NEVER sufficient!
-            if validated_photos or validated_docs or citizen_confirmed:
+            # validated relevant doc OR photo OR citizen confirmation satisfies policy;
+            # bare text-only claim or irrelevant file is NEVER sufficient!
+            if (validated_photos or validated_docs) and contract.adequacy_status == "adequate_for_rubric":
+                has_supporting_proof = True
+                category = "claimed_completion"
+            elif citizen_confirmed:
                 has_supporting_proof = True
                 category = "claimed_completion"
             else:
@@ -693,6 +905,10 @@ def assess_inbound_reply_with_model(
         evidence_profile=policy.evidence_profile,
         photo_required=policy.photo_required,
         evidence_adequacy=adequacy,
+        evidence_format=contract.format_status,
+        evidence_relevance=contract.relevance_status,
+        evidence_adequacy_status=contract.adequacy_status,
+        evidence_verification=contract.verification_status,
         provider=provider,
         model=model,
     )

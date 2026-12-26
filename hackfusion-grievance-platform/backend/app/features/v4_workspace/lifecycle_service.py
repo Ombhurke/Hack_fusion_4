@@ -330,6 +330,12 @@ class CoordinationConsultationSummaryView(BaseModel):
     latestReceivedAtIso: str | None = None
     waitActive: bool = False
     waitWakeAtIso: str | None = None
+    waitState: Literal[
+        "pending_response",
+        "response_received",
+        "expired",
+        "missing_wait",
+    ] = "pending_response"
     recoveredExisting: bool = False
 
 
@@ -399,9 +405,6 @@ class V4CoordinationSnapshot(BaseModel):
     proofSummary: CoordinationProofSummaryView | None = None
     consultationSummary: CoordinationConsultationSummaryView | None = None
     nextRequiredAction: str
-
-
-_ADEQUATE_EVIDENCE_LABELS = frozenset({"adequate", "sufficient", "verified"})
 
 
 def evaluate_final_resolution_gate(
@@ -506,15 +509,38 @@ def evaluate_final_resolution_gate(
     )
 
 
+def _resolve_consultation_wait_state(
+    *,
+    cycle_status: str,
+    has_effective_timely_reply: bool,
+    active_wait_exists: bool,
+    consumed_wait_exists: bool,
+) -> Literal["pending_response", "response_received", "expired", "missing_wait"]:
+    """Derive exact durable consultation wait state without recreating consumed waits."""
+    st = (cycle_status or "").upper()
+    if st == "EXPIRED":
+        return "expired"
+    if has_effective_timely_reply or consumed_wait_exists:
+        return "response_received"
+    if active_wait_exists:
+        return "pending_response"
+    return "missing_wait"
+
+
 def _count_adequate_inbound_evidence(
     comms: list[tuple[Any, ...]],
     *,
+    photo_required: bool,
+    is_sensitive: bool,
     epoch_since: datetime | None = None,
 ) -> int:
-    """Count current-epoch correlated inbound replies whose rubric assessment confirms adequate proof.
+    """Count current-epoch inbound replies passing the shared typed evidence contract.
 
-    A merely VALIDATED attachment or text-only claim does NOT count!
+    Rejects unverified attachments, irrelevant valid PDFs/photos, document-only replies on
+    physical/sensitive cases, and text-only claims.
     """
+    from app.features.v4_workspace.reply_lifecycle import evaluate_inbound_evidence_for_closure
+
     count = 0
     for row in comms:
         direction = str(row[0] or "")
@@ -532,10 +558,9 @@ def _count_adequate_inbound_evidence(
             meta = json.loads(raw_summary)
         except Exception:
             continue
-        if not isinstance(meta, dict):
-            continue
-        adequacy = str(meta.get("evidence_adequacy") or "").strip().lower()
-        if bool(meta.get("has_completion_proof")) and adequacy in _ADEQUATE_EVIDENCE_LABELS:
+        if evaluate_inbound_evidence_for_closure(
+            meta, photo_required=photo_required, is_sensitive=is_sensitive
+        ):
             count += 1
     return count
 
@@ -1372,6 +1397,21 @@ class PostgresV4LifecycleCoordinator:
                     """,
                     (str(c_row[0]),),
                 ).fetchone()
+                consumed_wr = conn.execute(
+                    """
+                    SELECT 1
+                    FROM app.v4_workflow_waits
+                    WHERE cycle_id = %s AND status IN ('WOKEN_BY_EVENT', 'WOKEN_BY_TIMER')
+                    LIMIT 1
+                    """,
+                    (str(c_row[0]),),
+                ).fetchone()
+                wait_state = _resolve_consultation_wait_state(
+                    cycle_status=str(c_row[1]),
+                    has_effective_timely_reply=(lr is not None),
+                    active_wait_exists=(wr is not None),
+                    consumed_wait_exists=(consumed_wr is not None),
+                )
                 consult_summary = CoordinationConsultationSummaryView(
                     cycleId=str(c_row[0]),
                     status=str(c_row[1]),
@@ -1382,15 +1422,27 @@ class PostgresV4LifecycleCoordinator:
                     latestOutcome=eff_outcome,
                     latestNote=str(lr[1]) if (lr and lr[1]) else None,
                     latestReceivedAtIso=lr[2].isoformat() if lr else None,
-                    waitActive=wr is not None,
+                    waitActive=(wait_state == "pending_response"),
                     waitWakeAtIso=(wr[0].isoformat() if (wr and wr[0]) else None),
+                    waitState=wait_state,
                 )
 
+            from app.features.v4_workspace.reply_lifecycle import resolve_case_evidence_policy
+
+            raw_pol = resolve_case_evidence_policy(
+                department_code=g["department_code"],
+                category_id=g.get("category_id"),
+                subcategory=g.get("subcategory"),
+                case_title=g["title"],
+                policy_note=g.get("policy_note"),
+            )
             adequate_inbound_count = _count_adequate_inbound_evidence(
                 [
                     (cr[1], cr[2], cr[9], cr[8], cr[15])
                     for cr in comm_rows
                 ],
+                photo_required=bool(raw_pol.photo_required),
+                is_sensitive=bool(g.get("is_sensitive", False)),
                 epoch_since=(t_row[3] if (t_row and cur_epoch > 1) else None),
             )
 
@@ -2801,7 +2853,45 @@ class PostgresV4LifecycleCoordinator:
                 official_sla = active_row[4]
                 cycle_epoch = int(active_row[5])
                 reply_count = int(active_row[6] or 0)
-                if t_row:
+                lr = conn.execute(
+                    """
+                    SELECT outcome, note, server_received_at
+                    FROM app.v4_consultation_replies
+                    WHERE cycle_id = %s AND epoch = %s
+                      AND is_effective = true AND is_late = false
+                    ORDER BY server_received_at DESC
+                    LIMIT 1
+                    """,
+                    (cycle_id, cycle_epoch),
+                ).fetchone()
+                if lr:
+                    latest_outcome = str(lr[0]).lower()
+                    latest_note = str(lr[1]) if lr[1] else None
+                    latest_received_iso = lr[2].isoformat()
+                consumed_wr = conn.execute(
+                    """
+                    SELECT 1 FROM app.v4_workflow_waits
+                    WHERE cycle_id = %s AND status IN ('WOKEN_BY_EVENT', 'WOKEN_BY_TIMER')
+                    LIMIT 1
+                    """,
+                    (cycle_id,),
+                ).fetchone()
+                active_wr = conn.execute(
+                    """
+                    SELECT wake_at FROM app.v4_workflow_waits
+                    WHERE cycle_id = %s AND status = 'WAITING'
+                    LIMIT 1
+                    """,
+                    (cycle_id,),
+                ).fetchone()
+                wait_state = _resolve_consultation_wait_state(
+                    cycle_status=str(active_row[1]),
+                    has_effective_timely_reply=(lr is not None),
+                    active_wait_exists=(active_wr is not None),
+                    consumed_wait_exists=(consumed_wr is not None),
+                )
+                # NEVER recreate a consumed wait after a citizen response!
+                if wait_state == "missing_wait" and t_row:
                     ensure_active_consultation_wait_in_tx(
                         conn,
                         thread_id=str(t_row[0]),
@@ -2811,22 +2901,17 @@ class PostgresV4LifecycleCoordinator:
                         epoch=cycle_epoch,
                         citizen_due_at=citizen_due,
                     )
+                    wait_state = "pending_response"
                     wait_active = True
                     wait_wake_iso = citizen_due.isoformat()
-                lr = conn.execute(
-                    """
-                    SELECT outcome, note, server_received_at
-                    FROM app.v4_consultation_replies
-                    WHERE cycle_id = %s
-                    ORDER BY server_received_at DESC
-                    LIMIT 1
-                    """,
-                    (cycle_id,),
-                ).fetchone()
-                if lr:
-                    latest_outcome = str(lr[0])
-                    latest_note = str(lr[1]) if lr[1] else None
-                    latest_received_iso = lr[2].isoformat()
+                elif wait_state == "pending_response":
+                    wait_active = True
+                    wait_wake_iso = (
+                        active_wr[0].isoformat() if (active_wr and active_wr[0]) else citizen_due.isoformat()
+                    )
+                else:
+                    wait_active = False
+                    wait_wake_iso = None
             else:
                 citizen_due = now + timedelta(hours=req.citizenWindowHours)
                 p_row = conn.execute(
@@ -2959,6 +3044,7 @@ class PostgresV4LifecycleCoordinator:
             latestReceivedAtIso=latest_received_iso,
             waitActive=wait_active,
             waitWakeAtIso=wait_wake_iso,
+            waitState=(wait_state if recovered_existing else ("pending_response" if wait_active else "missing_wait")),
             recoveredExisting=recovered_existing,
         )
 
@@ -3041,8 +3127,20 @@ class PostgresV4LifecycleCoordinator:
                 """,
                 (gid,),
             ).fetchall()
+            from app.features.v4_workspace.reply_lifecycle import resolve_case_evidence_policy
+
+            ev_pol = resolve_case_evidence_policy(
+                department_code=g["department_code"],
+                category_id=g.get("category_id"),
+                subcategory=g.get("subcategory"),
+                case_title=g["title"],
+                policy_note=g.get("policy_note"),
+            )
             adequate_inbound_count = _count_adequate_inbound_evidence(
-                inbound_rows, epoch_since=epoch_since
+                inbound_rows,
+                photo_required=bool(ev_pol.photo_required),
+                is_sensitive=bool(g.get("is_sensitive", False)),
+                epoch_since=epoch_since,
             )
 
             latest_citizen_outcome: str | None = None
