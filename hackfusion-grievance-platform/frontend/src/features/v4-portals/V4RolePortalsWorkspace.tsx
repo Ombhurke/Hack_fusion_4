@@ -304,7 +304,7 @@ export function V4CaseWorkspaceHost({
         )
       }
 
-      if (isStaff) {
+      if (serverRole === 'supervisor' || serverRole === 'admin') {
         tasks.push(
           fetchCaseReviewEntries({
             caseId,

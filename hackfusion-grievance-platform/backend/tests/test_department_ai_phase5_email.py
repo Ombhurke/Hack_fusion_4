@@ -764,7 +764,7 @@ class FakeGmailTransport:
 class FakeModelTransport:
     fail_next: bool = False
 
-    def generate(
+    def complete_turn(
         self,
         *,
         provider: str,
@@ -772,9 +772,10 @@ class FakeModelTransport:
         messages: list[ModelTurnMessage],
         tools: list[ToolSchemaSpec],
         temperature: float,
-        max_output_tokens: int,
+        max_tokens: int,
         timeout_seconds: float,
     ) -> ModelTurnResponse:
+        _ = (provider, model, messages, tools, temperature, max_tokens, timeout_seconds)
         if self.fail_next:
             self.fail_next = False
             raise ModelRuntimeError("MODEL_UNAVAILABLE", "Simulated LLM outage.")

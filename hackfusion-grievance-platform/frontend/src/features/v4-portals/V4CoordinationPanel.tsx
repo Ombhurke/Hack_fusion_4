@@ -107,6 +107,8 @@ export function V4CoordinationPanel({
         setDraftBody(latestDraft.bodyText)
       } else {
         setEditingOutboundId(null)
+        setDraftSubject('')
+        setDraftBody('')
       }
     })
     return () => {
@@ -128,6 +130,8 @@ export function V4CoordinationPanel({
         setDraftBody(latestDraft.bodyText)
       } else {
         setEditingOutboundId(null)
+        setDraftSubject('')
+        setDraftBody('')
       }
     }
   }
@@ -470,8 +474,8 @@ export function V4CoordinationPanel({
         </div>
       </div>
 
-      {/* Editable Formal Draft + Approve & Send */}
-      {activeDraft || draftBody ? (
+      {/* Editable Formal Draft + Approve & Send (hidden when email is already SENT) */}
+      {activeDraft ? (
         <div className="space-y-3 rounded border border-slate-200 bg-white p-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
@@ -591,14 +595,43 @@ export function V4CoordinationPanel({
               <div className="text-[11px] font-medium text-slate-700">Correlated replies</div>
               <ul className="divide-y divide-slate-100 rounded border border-slate-200">
                 {inboundComms.map((c) => (
-                  <li key={c.commId} className="space-y-1 p-2.5 text-[11px]">
+                  <li key={c.commId} className="space-y-1.5 p-2.5 text-[11px]">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <span className="font-medium text-slate-900">{c.subject}</span>
-                      <span className="rounded border border-slate-300 bg-slate-50 px-1.5 py-0.5 font-mono text-[10px]">
-                        {c.interpretation ?? 'received'}
-                      </span>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span
+                          className={`rounded border px-1.5 py-0.5 font-mono text-[10px] ${
+                            c.claimsCompletion && !c.hasCompletionProof
+                              ? 'border-amber-300 bg-amber-50 text-amber-900'
+                              : 'border-slate-300 bg-slate-50 text-slate-800'
+                          }`}
+                        >
+                          {c.interpretation ?? 'received'}
+                        </span>
+                        {c.assessmentSource ? (
+                          <span className="rounded border border-slate-200 bg-white px-1.5 py-0.5 font-mono text-[10px] text-slate-500">
+                            {c.assessmentSource === 'department_ai_model'
+                              ? `AI${c.assessmentModel ? ` · ${c.assessmentModel}` : ''}`
+                              : 'manual review pending'}
+                          </span>
+                        ) : null}
+                      </div>
                     </div>
-                    <p className="text-slate-600">{c.interpretationSummary}</p>
+                    <p className="font-mono text-[10px] tabular-nums text-slate-500">
+                      From {c.senderEmail ?? 'unknown'} · received{' '}
+                      {formatClock(c.receivedAtIso ?? c.createdAtIso)}
+                    </p>
+                    <p className="text-slate-700">{c.interpretationSummary}</p>
+                    {c.claimsCompletion && !c.hasCompletionProof ? (
+                      <p className="rounded border border-amber-200 bg-amber-50 px-2 py-1 text-[10px] text-amber-950">
+                        Completion claimed without proof attachment. Do not resolve without verification.
+                      </p>
+                    ) : null}
+                    {c.recommendedNextAction ? (
+                      <p className="text-[10px] text-slate-600">
+                        Next step: {c.recommendedNextAction}
+                      </p>
+                    ) : null}
                     {c.etaHint ? (
                       <p className="font-mono text-[10px] text-slate-700">ETA hint: {c.etaHint}</p>
                     ) : null}

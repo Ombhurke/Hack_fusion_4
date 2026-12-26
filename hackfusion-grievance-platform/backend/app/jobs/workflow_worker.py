@@ -175,6 +175,9 @@ class PostgresWorkflowWorker:
         else:
             self._proactive_interval_seconds = None
         self._last_proactive_monotonic: float | None = None
+        self._last_mailbox_poll_monotonic: float | None = None
+        self._mailbox_poll_backoff_until: dict[str, float] = {}
+        self._mailbox_poll_failures: dict[str, int] = {}
         self._proactive_service: Any | None = None
         self._stop_event = threading.Event()
         self._classification_runner = classification_runner
@@ -1296,6 +1299,108 @@ class PostgresWorkflowWorker:
             logger.debug("Skipping v4 due timer sweep: %s", exc)
             return 0
 
+    def run_mailbox_reply_poll_cycle(self) -> int:
+        """Bounded durable thread-scoped reply polling & AI assessment (no Pub/Sub required).
+
+        For each mailbox with active dispatched outbound emails:
+        1. Processes already-staged matched replies FIRST even if Gmail fetching fails.
+        2. Fetches only exact dispatched provider threads (no mailbox-wide scan).
+        3. Applies per-mailbox exponential backoff on transient failures.
+        """
+        interval = float(getattr(self._settings, "mailbox_poll_interval_seconds", 60.0) or 0.0)
+        if interval <= 0:
+            return 0
+        now_mono = time.monotonic()
+        if (
+            self._last_mailbox_poll_monotonic is not None
+            and (now_mono - self._last_mailbox_poll_monotonic) < interval
+        ):
+            return 0
+        self._last_mailbox_poll_monotonic = now_mono
+
+        max_threads = max(
+            1, int(getattr(self._settings, "mailbox_poll_max_threads_per_cycle", 10) or 10)
+        )
+        try:
+            from app.features.v4_workspace.reply_lifecycle import (
+                correlate_and_process_mailbox_replies,
+            )
+
+            with open_backend_service_transaction(self._settings) as conn:
+                mb_rows = conn.execute(
+                    """
+                    SELECT DISTINCT m.id::text, m.department_id::text,
+                           COALESCE(d.source_department_id, ''), m.email_address
+                    FROM app.department_mailbox_connections m
+                    JOIN app.departments d ON d.id = m.department_id
+                    JOIN app.field_work_communications c
+                      ON c.department_id = m.department_id
+                     AND c.direction = 'outbound'
+                     AND c.delivery_status IN ('SENT','RECONCILED_ALREADY_SENT')
+                    WHERE m.status IN ('connected', 'error')
+                      AND m.email_address IS NOT NULL
+                    LIMIT 10
+                    """
+                ).fetchall()
+        except Exception as exc:
+            logger.debug("Skipping mailbox reply poll cycle: %s", exc)
+            return 0
+
+        total_updates = 0
+        for mb_id, dept_id, dept_code, mb_email in mb_rows:
+            mb_id_s = str(mb_id)
+            if now_mono < self._mailbox_poll_backoff_until.get(mb_id_s, 0.0):
+                continue
+            try:
+                res = correlate_and_process_mailbox_replies(
+                    mailbox_id=mb_id_s,
+                    department_id=str(dept_id),
+                    department_code=str(dept_code),
+                    mailbox_email=str(mb_email),
+                    settings=self._settings,
+                    fetch_from_gmail=True,
+                    max_threads=max_threads,
+                )
+                total_updates += res.correlated + res.reassessed
+                if res.fetch_errors:
+                    fails = self._mailbox_poll_failures.get(mb_id_s, 0) + 1
+                    self._mailbox_poll_failures[mb_id_s] = fails
+                    delay = min(300.0, 60.0 * (2 ** min(fails - 1, 3)))
+                    self._mailbox_poll_backoff_until[mb_id_s] = time.monotonic() + delay
+                    logger.warning(
+                        "Mailbox reply poll %s had fetch error(s) (backoff %.0fs): %s",
+                        mb_id_s,
+                        delay,
+                        "; ".join(res.fetch_errors)[:240],
+                    )
+                else:
+                    self._mailbox_poll_failures.pop(mb_id_s, None)
+                    self._mailbox_poll_backoff_until.pop(mb_id_s, None)
+                if res.correlated or res.reassessed or res.newly_staged:
+                    logger.info(
+                        "Mailbox reply poll %s: threads=%d staged=%d correlated=%d reassessed=%d "
+                        "woken=%d dedup=%d",
+                        mb_id_s,
+                        res.fetched_threads,
+                        res.newly_staged,
+                        res.correlated,
+                        res.reassessed,
+                        res.woken_threads,
+                        res.deduplicated,
+                    )
+            except Exception as exc:
+                fails = self._mailbox_poll_failures.get(mb_id_s, 0) + 1
+                self._mailbox_poll_failures[mb_id_s] = fails
+                delay = min(300.0, 60.0 * (2 ** min(fails - 1, 3)))
+                self._mailbox_poll_backoff_until[mb_id_s] = time.monotonic() + delay
+                logger.warning(
+                    "Mailbox reply poll %s failed (backoff %.0fs): %s",
+                    mb_id_s,
+                    delay,
+                    redact_secrets(str(exc))[:200],
+                )
+        return total_updates
+
     def process_job(self, job: ClaimedWorkflowJob) -> str:
         """Execute a single claimed workflow job with pre-execution & post-execution fencing."""
         with open_backend_service_transaction(self._settings) as conn:
@@ -1488,6 +1593,7 @@ class PostgresWorkflowWorker:
         if not skip_sweeps:
             self.run_policy_monitor_cycle()
             self.run_v4_due_timer_sweep()
+            self.run_mailbox_reply_poll_cycle()
 
         processed = 0
         if self._max_concurrency <= 1 or skip_sweeps:

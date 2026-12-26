@@ -39,8 +39,6 @@ from app.features.department_ai.classification_service import sanitize_safe_summ
 from app.features.department_ai.email_service import build_department_email_service
 from app.features.department_ai.fieldwork_contacts import (
     extract_reply_eta_hint,
-    interpret_field_reply,
-    is_auto_reply_or_loop,
     is_valid_email,
     neutralize_csv_cell,
 )
@@ -242,6 +240,12 @@ class CoordinationCommunicationView(BaseModel):
     interpretation: str | None = None
     interpretationSummary: str | None = None
     etaHint: str | None = None
+    assessmentSource: str | None = None
+    assessmentModel: str | None = None
+    recommendedNextAction: str | None = None
+    claimsCompletion: bool = False
+    hasCompletionProof: bool = False
+    receivedAtIso: str | None = None
     quarantineReason: str | None = None
     providerThreadId: str | None = None
     rfc822MessageId: str | None = None
@@ -957,15 +961,10 @@ class PostgresV4LifecycleCoordinator:
                        in_reply_to, attachments_json, sent_at, created_at
                 FROM app.field_work_communications
                 WHERE grievance_id = %s::uuid
-                   OR (
-                       department_id = %s::uuid
-                       AND direction = 'quarantined'
-                       AND created_at >= now() - interval '7 days'
-                   )
                 ORDER BY created_at DESC
                 LIMIT 40
                 """,
-                (gid, dept_id),
+                (gid,),
             ).fetchall()
             communications: list[CoordinationCommunicationView] = []
             for cr in comm_rows:
@@ -975,6 +974,17 @@ class PostgresV4LifecycleCoordinator:
                     if isinstance(raw_atts, str)
                     else (raw_atts if isinstance(raw_atts, list) else [])
                 )
+                raw_summary = str(cr[8] or "") if cr[8] else None
+                parsed_meta: dict[str, Any] = {}
+                display_summary = raw_summary
+                if raw_summary and raw_summary.startswith("{"):
+                    try:
+                        obj = json.loads(raw_summary)
+                        if isinstance(obj, dict):
+                            parsed_meta = obj
+                            display_summary = str(obj.get("summary") or "") or raw_summary
+                    except Exception:
+                        parsed_meta = {}
                 communications.append(
                     CoordinationCommunicationView(
                         commId=str(cr[0]),
@@ -985,10 +995,34 @@ class PostgresV4LifecycleCoordinator:
                         subject=str(cr[5] or ""),
                         bodyText=str(cr[6] or ""),
                         interpretation=str(cr[7]) if cr[7] else None,
-                        interpretationSummary=str(cr[8]) if cr[8] else None,
+                        interpretationSummary=display_summary,
                         etaHint=(
-                            extract_reply_eta_hint(str(cr[6] or ""))
-                            if str(cr[1]) == "inbound"
+                            str(parsed_meta.get("eta_hint"))
+                            if parsed_meta.get("eta_hint")
+                            else (
+                                extract_reply_eta_hint(str(cr[6] or ""))
+                                if str(cr[1]) == "inbound"
+                                else None
+                            )
+                        ),
+                        assessmentSource=(
+                            str(parsed_meta.get("assessment_source"))
+                            if parsed_meta.get("assessment_source")
+                            else None
+                        ),
+                        assessmentModel=(
+                            str(parsed_meta.get("model")) if parsed_meta.get("model") else None
+                        ),
+                        recommendedNextAction=(
+                            str(parsed_meta.get("recommended_next_action"))
+                            if parsed_meta.get("recommended_next_action")
+                            else None
+                        ),
+                        claimsCompletion=bool(parsed_meta.get("claims_completion", False)),
+                        hasCompletionProof=bool(parsed_meta.get("has_completion_proof", False)),
+                        receivedAtIso=(
+                            str(parsed_meta.get("received_at_iso"))
+                            if parsed_meta.get("received_at_iso")
                             else None
                         ),
                         quarantineReason=str(cr[9]) if cr[9] else None,
@@ -2171,499 +2205,58 @@ class PostgresV4LifecycleCoordinator:
     def sync_and_correlate_replies(
         self, actor: AuthenticatedCitizen, case_id: str
     ) -> SyncRepliesResponse:
-        """Pull real Gmail messages and correlate replies STRICTLY by message/thread headers."""
+        """Immediate thread-scoped reply refresh (NEVER blocks on unrelated inbox mail)."""
+        from app.features.v4_workspace.reply_lifecycle import (
+            correlate_and_process_mailbox_replies,
+        )
+
         g = self._authorize_staff_case(actor, case_id, require_write=True)
         gid = g["id"]
         dept_id = g["department_id"]
 
         with open_backend_service_transaction(self._settings) as conn:
             mailbox = self._mailbox_health(conn, dept_id)
-        if not mailbox.connected or not mailbox.mailboxId:
+        if not mailbox.mailboxId:
             return SyncRepliesResponse(
                 caseId=gid,
                 mailboxSynced=False,
-                note=mailbox.disabledReason or "Department mailbox is not connected.",
+                note=mailbox.disabledReason or "Department mailbox is not configured.",
             )
 
-        email_svc = build_department_email_service(self._settings)
-        sync_res = email_svc.sync_mailbox_manual(actor, UUID(mailbox.mailboxId))
-
-        correlated = 0
-        quarantined = 0
-        deduped = 0
-        auto_ignored = 0
-        woken = 0
-
-        with open_backend_service_transaction(self._settings) as conn:
-            items = conn.execute(
-                """
-                SELECT id::text, provider_message_id, provider_thread_id,
-                       rfc822_message_id, in_reply_to, sender_email,
-                       subject, raw_body_sanitized, is_auto_reply,
-                       is_spoof_suspect, received_at
-                FROM app.department_email_intake_items
-                WHERE mailbox_connection_id = %s::uuid
-                  AND received_at >= now() - interval '30 days'
-                ORDER BY received_at ASC
-                LIMIT 100
-                """,
-                (mailbox.mailboxId,),
-            ).fetchall()
-
-            for item in items:
-                (
-                    intake_id,
-                    p_msg_id,
-                    p_thr_id,
-                    rfc_id,
-                    in_reply_to,
-                    sender,
-                    subj,
-                    body,
-                    is_auto,
-                    is_spoof,
-                    recv_at,
-                ) = item
-                p_msg_id_s = str(p_msg_id)
-                idem = f"gmail-in:{p_msg_id_s}"
-                dup = conn.execute(
-                    "SELECT 1 FROM app.field_work_communications WHERE idempotency_key = %s",
-                    (idem,),
-                ).fetchone()
-                if dup is not None:
-                    deduped += 1
-                    continue
-
-                if is_auto or is_auto_reply_or_loop(
-                    sender_email=str(sender or ""),
-                    subject=str(subj or ""),
-                    body_text=str(body or ""),
-                    department_mailbox_email=mailbox.emailAddress,
-                ):
-                    auto_ignored += 1
-                    conn.execute(
-                        """
-                        INSERT INTO app.field_work_communications (
-                            department_id, direction, delivery_status, sender_email,
-                            subject, body_text, rfc822_message_id, in_reply_to,
-                            provider_thread_id, provider_message_id, interpretation,
-                            interpretation_summary, idempotency_key, created_by
-                        ) VALUES (
-                            %s::uuid, 'quarantined', 'QUARANTINED', %s,
-                            %s, %s, %s, %s,
-                            %s, %s, 'auto_reply_ignored',
-                            'Automated reply/bounce/self-mail ignored.', %s, %s::uuid
-                        )
-                        ON CONFLICT (idempotency_key) DO NOTHING
-                        """,
-                        (
-                            dept_id,
-                            str(sender or "").lower(),
-                            str(subj or "")[:300],
-                            str(body or "")[:12000],
-                            str(rfc_id) if rfc_id else None,
-                            str(in_reply_to) if in_reply_to else None,
-                            str(p_thr_id) if p_thr_id else None,
-                            p_msg_id_s,
-                            idem,
-                            str(actor.user_id),
-                        ),
-                    )
-                    continue
-
-                # STRICT header/thread correlation — NEVER email address alone!
-                match = conn.execute(
-                    """
-                    SELECT c.field_work_task_id::text, c.grievance_id::text,
-                           c.recipient_email, c.rfc822_message_id, c.provider_thread_id,
-                           d.id::text, d.work_order_id, d.responsible_party_id
-                    FROM app.field_work_communications c
-                    LEFT JOIN app.v4_dispatch_records d
-                      ON d.rfc822_message_id = c.rfc822_message_id
-                    WHERE c.department_id = %s::uuid
-                      AND c.direction = 'outbound'
-                      AND c.delivery_status IN ('SENT','RECONCILED_ALREADY_SENT')
-                      AND (
-                          (%s::text IS NOT NULL AND c.provider_thread_id = %s)
-                          OR (%s::text IS NOT NULL AND c.rfc822_message_id = %s)
-                      )
-                    ORDER BY c.sent_at DESC NULLS LAST, c.created_at DESC
-                    LIMIT 1
-                    """,
-                    (
-                        dept_id,
-                        str(p_thr_id) if p_thr_id else None,
-                        str(p_thr_id) if p_thr_id else None,
-                        str(in_reply_to) if in_reply_to else None,
-                        str(in_reply_to) if in_reply_to else None,
-                    ),
-                ).fetchone()
-
-                if match is None:
-                    quarantined += 1
-                    conn.execute(
-                        """
-                        INSERT INTO app.field_work_communications (
-                            department_id, direction, delivery_status, sender_email,
-                            subject, body_text, rfc822_message_id, in_reply_to,
-                            provider_thread_id, provider_message_id, interpretation,
-                            interpretation_summary, quarantine_reason,
-                            idempotency_key, created_by
-                        ) VALUES (
-                            %s::uuid, 'quarantined', 'QUARANTINED', %s,
-                            %s, %s, %s, %s,
-                            %s, %s, 'spoofed_or_ambiguous',
-                            'Inbound message had no matching outbound thread/RFC822 header.',
-                            'uncorrelated_header', %s, %s::uuid
-                        )
-                        ON CONFLICT (idempotency_key) DO NOTHING
-                        """,
-                        (
-                            dept_id,
-                            str(sender or "").lower(),
-                            str(subj or "")[:300],
-                            str(body or "")[:12000],
-                            str(rfc_id) if rfc_id else None,
-                            str(in_reply_to) if in_reply_to else None,
-                            str(p_thr_id) if p_thr_id else None,
-                            p_msg_id_s,
-                            idem,
-                            str(actor.user_id),
-                        ),
-                    )
-                    conn.execute(
-                        """
-                        INSERT INTO app.v4_reply_classifications (
-                            dispatch_id, webhook_idempotency_key, sender_email,
-                            correlation_status, quarantine_reason, reply_category,
-                            proof_verified
-                        ) VALUES (NULL, %s, %s, 'QUARANTINED', 'uncorrelated_header', 'unrelated', false)
-                        ON CONFLICT (webhook_idempotency_key) DO NOTHING
-                        """,
-                        (idem, str(sender or "").lower()),
-                    )
-                    continue
-
-                fwt_id, m_gid, expected_sender, _out_rfc, _out_thr, disp_id, wo_id, resp_party = match
-                sender_l = str(sender or "").strip().lower()
-                if is_spoof or (expected_sender and sender_l != str(expected_sender).strip().lower()):
-                    quarantined += 1
-                    q_reason = "spoof_suspect" if is_spoof else "sender_mismatch"
-                    conn.execute(
-                        """
-                        INSERT INTO app.field_work_communications (
-                            field_work_task_id, grievance_id, department_id,
-                            direction, delivery_status, sender_email,
-                            subject, body_text, rfc822_message_id, in_reply_to,
-                            provider_thread_id, provider_message_id, interpretation,
-                            interpretation_summary, quarantine_reason,
-                            idempotency_key, created_by
-                        ) VALUES (
-                            %s::uuid, %s::uuid, %s::uuid,
-                            'quarantined', 'QUARANTINED', %s,
-                            %s, %s, %s, %s,
-                            %s, %s, 'spoofed_or_ambiguous',
-                            'Reply failed sender/auth validation; quarantined for officer review.',
-                            %s, %s, %s::uuid
-                        )
-                        ON CONFLICT (idempotency_key) DO NOTHING
-                        """,
-                        (
-                            fwt_id,
-                            m_gid,
-                            dept_id,
-                            sender_l,
-                            str(subj or "")[:300],
-                            str(body or "")[:12000],
-                            str(rfc_id) if rfc_id else None,
-                            str(in_reply_to) if in_reply_to else None,
-                            str(p_thr_id) if p_thr_id else None,
-                            p_msg_id_s,
-                            q_reason,
-                            idem,
-                            str(actor.user_id),
-                        ),
-                    )
-                    conn.execute(
-                        """
-                        INSERT INTO app.v4_reply_classifications (
-                            dispatch_id, webhook_idempotency_key, sender_email,
-                            correlation_status, quarantine_reason, reply_category,
-                            proof_verified
-                        ) VALUES (%s::uuid, %s, %s, 'QUARANTINED', %s, 'unrelated', false)
-                        ON CONFLICT (webhook_idempotency_key) DO NOTHING
-                        """,
-                        (disp_id, idem, sender_l, q_reason),
-                    )
-                    continue
-
-                # Validated attachments from department_email_intake_attachments
-                att_rows = conn.execute(
-                    """
-                    SELECT filename, validation_status
-                    FROM app.department_email_intake_attachments
-                    WHERE intake_item_id = %s::uuid
-                    """,
-                    (intake_id,),
-                ).fetchall()
-                valid_atts = [str(r[0]) for r in att_rows if str(r[1]) == "VALIDATED"]
-                rejected_atts = [
-                    f"{r[0]} ({r[1]})" for r in att_rows if str(r[1]) != "VALIDATED"
-                ]
-
-                interp, interp_summary = interpret_field_reply(
-                    subject=str(subj or ""),
-                    body_text=str(body or ""),
-                    attachment_count=len(valid_atts),
-                )
-                eta_hint = extract_reply_eta_hint(str(body or ""))
-                if eta_hint:
-                    interp_summary = f"{interp_summary} ETA noted: {eta_hint}."
-                if rejected_atts:
-                    interp_summary = (
-                        f"{interp_summary} Rejected/unsafe attachment(s): {', '.join(rejected_atts)}."
-                    )
-
-                in_row = conn.execute(
-                    """
-                    INSERT INTO app.field_work_communications (
-                        field_work_task_id, grievance_id, department_id,
-                        direction, delivery_status, sender_email,
-                        subject, body_text, rfc822_message_id, in_reply_to,
-                        provider_thread_id, provider_message_id, interpretation,
-                        interpretation_summary, attachments_json,
-                        idempotency_key, created_by
-                    ) VALUES (
-                        %s::uuid, %s::uuid, %s::uuid,
-                        'inbound', 'RECEIVED', %s,
-                        %s, %s, %s, %s,
-                        %s, %s, %s,
-                        %s, %s::jsonb,
-                        %s, %s::uuid
-                    )
-                    ON CONFLICT (idempotency_key) DO NOTHING
-                    RETURNING id::text
-                    """,
-                    (
-                        fwt_id,
-                        m_gid,
-                        dept_id,
-                        sender_l,
-                        str(subj or "")[:300],
-                        str(body or "")[:12000],
-                        str(rfc_id) if rfc_id else None,
-                        str(in_reply_to) if in_reply_to else None,
-                        str(p_thr_id) if p_thr_id else None,
-                        p_msg_id_s,
-                        interp,
-                        interp_summary,
-                        json.dumps(valid_atts),
-                        idem,
-                        str(actor.user_id),
-                    ),
-                ).fetchone()
-                if in_row is None:
-                    deduped += 1
-                    continue
-
-                correlated += 1
-                v4_cat = map_interpretation_to_v4_category(interp)
-                att_status = (
-                    "ACCEPTED"
-                    if valid_atts
-                    else ("QUARANTINED" if rejected_atts else "NONE")
-                )
-                conn.execute(
-                    """
-                    INSERT INTO app.v4_reply_classifications (
-                        dispatch_id, webhook_idempotency_key, sender_email,
-                        correlation_status, reply_category, b02_attachment_status,
-                        proof_verified
-                    ) VALUES (%s::uuid, %s, %s, 'MATCHED', %s, %s, false)
-                    ON CONFLICT (webhook_idempotency_key) DO NOTHING
-                    """,
-                    (disp_id, idem, sender_l, v4_cat, att_status),
-                )
-
-                # Update field work task & work order (NEVER auto-close grievance!)
-                next_fwt_state = (
-                    "READY_FOR_VERIFICATION"
-                    if interp == "claimed_completion"
-                    else (
-                        "WAITING_HUMAN_ACTION"
-                        if interp
-                        in {
-                            "clarification_requested",
-                            "unsuccessful_repair",
-                            "missing_evidence",
-                            "refusal_or_wrong_person",
-                            "partial_completion",
-                        }
-                        else "WAITING_FIELD_RESPONSE"
-                    )
-                )
-                if fwt_id:
-                    conn.execute(
-                        """
-                        UPDATE app.field_work_tasks
-                        SET workflow_state = %s,
-                            reminder_next_at = CASE
-                                WHEN %s IN ('READY_FOR_VERIFICATION','WAITING_HUMAN_ACTION')
-                                THEN NULL ELSE reminder_next_at END,
-                            updated_at = now()
-                        WHERE id = %s::uuid
-                          AND workflow_state NOT IN ('COMPLETED','CANCELLED')
-                        """,
-                        (next_fwt_state, next_fwt_state, fwt_id),
-                    )
-                next_wo_status = {
-                    "acknowledgment": "ACKNOWLEDGED",
-                    "work_in_progress": "IN_PROGRESS",
-                    "refusal_or_wrong_person": "BLOCKED",
-                    "unsuccessful_repair": "FAILED",
-                    "clarification_requested": "BLOCKED",
-                    "missing_evidence": "IN_PROGRESS",
-                    "partial_completion": "IN_PROGRESS",
-                    "claimed_completion": "IN_PROGRESS",
-                }.get(interp, "ACKNOWLEDGED")
-                if wo_id:
-                    conn.execute(
-                        """
-                        UPDATE app.v4_work_order_tasks
-                        SET status = %s,
-                            receipt_at = COALESCE(receipt_at, %s, now()),
-                            updated_at = now()
-                        WHERE case_id = %s AND task_id = %s
-                          AND status NOT IN ('COMPLETED','CANCELLED')
-                        """,
-                        (next_wo_status, recv_at, m_gid, wo_id),
-                    )
-
-                # Wake exact workflow thread once per correlated reply event
-                t_row = conn.execute(
-                    """
-                    SELECT id::text, epoch, checkpoint_payload
-                    FROM app.v4_workflow_threads
-                    WHERE grievance_id = %s::uuid OR case_id = %s
-                    FOR UPDATE
-                    """,
-                    (m_gid, m_gid),
-                ).fetchone()
-                if t_row:
-                    tid, epoch, raw_cp = str(t_row[0]), int(t_row[1]), t_row[2]
-                    cp = (
-                        json.loads(raw_cp)
-                        if isinstance(raw_cp, str)
-                        else (dict(raw_cp) if raw_cp else {})
-                    )
-                    ev_id = f"reply:{p_msg_id_s}"
-                    conn.execute(
-                        """
-                        INSERT INTO app.v4_event_inbox (
-                            event_id, idempotency_key, kind, case_id, epoch, revision,
-                            task_id, correlation_id, policy_version, department_code,
-                            payload, occurred_at, processing_status
-                        ) VALUES (
-                            %s, %s, 'contractor.reply_correlated', %s, %s, 1,
-                            %s, %s, 'v4-a07-reply-v1', %s,
-                            %s::jsonb, now(), 'CONSUMED'
-                        )
-                        ON CONFLICT (idempotency_key) DO NOTHING
-                        """,
-                        (
-                            ev_id,
-                            ev_id,
-                            m_gid,
-                            epoch,
-                            wo_id,
-                            f"corr-{ev_id}",
-                            g["department_code"],
-                            json.dumps(
-                                {
-                                    "interpretation": interp,
-                                    "v4_category": v4_cat,
-                                    "eta_hint": eta_hint,
-                                    "valid_attachments": len(valid_atts),
-                                    "rejected_attachments": len(rejected_atts),
-                                    "responsible_party_id": resp_party,
-                                }
-                            ),
-                        ),
-                    )
-                    conn.execute(
-                        """
-                        UPDATE app.v4_workflow_waits
-                        SET status = 'WOKEN_BY_EVENT',
-                            woke_by_event_id = %s,
-                            woken_at = now()
-                        WHERE thread_id = %s::uuid
-                          AND status = 'WAITING'
-                          AND resume_event_kind = 'contractor.reply_correlated'
-                        """,
-                        (ev_id, tid),
-                    )
-                    next_cursor = (
-                        "a07:REPLY_CLAIMS_COMPLETION"
-                        if interp == "claimed_completion"
-                        else (
-                            "a07:REPLY_NEEDS_OFFICER_ACTION"
-                            if interp
-                            in {
-                                "refusal_or_wrong_person",
-                                "clarification_requested",
-                                "unsuccessful_repair",
-                                "missing_evidence",
-                                "partial_completion",
-                            }
-                            else "a07:FIELD_TEAM_ACKNOWLEDGED"
-                        )
-                    )
-                    cp.update(
-                        {
-                            "last_reply_interpretation": interp,
-                            "last_reply_eta_hint": eta_hint,
-                            "last_reply_at": datetime.now(UTC).isoformat(),
-                            "next_permitted_action": (
-                                "VERIFY_COMPLETION_PROOF_OR_START_CITIZEN_VERIFICATION"
-                                if interp == "claimed_completion"
-                                else (
-                                    "OFFICER_ACTION_REQUIRED_ON_REPLY"
-                                    if next_cursor == "a07:REPLY_NEEDS_OFFICER_ACTION"
-                                    else "AWAIT_FIELD_COMPLETION_PROOF"
-                                )
-                            ),
-                        }
-                    )
-                    conn.execute(
-                        """
-                        UPDATE app.v4_workflow_threads
-                        SET status = 'WAITING',
-                            checkpoint_cursor = %s,
-                            checkpoint_payload = %s::jsonb,
-                            revision = revision + 1,
-                            active_lease_owner = NULL,
-                            lease_until = NULL,
-                            updated_at = now()
-                        WHERE id = %s::uuid
-                        """,
-                        (next_cursor, json.dumps(cp), tid),
-                    )
-                    woken += 1
-
-        note = (
-            f"Fetched {sync_res.fetched_count} message(s); correlated {correlated}, "
-            f"quarantined {quarantined}, deduplicated {deduped}, "
-            f"ignored {auto_ignored} auto-reply(s)."
+        res = correlate_and_process_mailbox_replies(
+            mailbox_id=mailbox.mailboxId,
+            department_id=dept_id,
+            department_code=g["department_code"],
+            mailbox_email=mailbox.emailAddress,
+            settings=self._settings,
+            grievance_id=gid,
+            actor_user_id=actor.user_id,
+            fetch_from_gmail=True,
+            max_threads=5,
         )
+        parts = [
+            f"Checked {res.fetched_threads} dispatched thread(s)",
+            f"staged {res.newly_staged}",
+            f"correlated {res.correlated}",
+        ]
+        if res.reassessed:
+            parts.append(f"AI re-assessed {res.reassessed}")
+        if res.quarantined:
+            parts.append(f"quarantined {res.quarantined}")
+        if res.deduplicated:
+            parts.append(f"already current {res.deduplicated}")
+        note = ", ".join(parts) + "."
+        if res.fetch_errors:
+            note += f" Partial fetch notice: {'; '.join(res.fetch_errors)[:220]}"
         return SyncRepliesResponse(
             caseId=gid,
-            mailboxSynced=True,
-            fetchedCount=sync_res.fetched_count,
-            correlatedCount=correlated,
-            quarantinedCount=quarantined,
-            deduplicatedCount=deduped,
-            autoReplyIgnoredCount=auto_ignored,
-            wokenThreads=woken,
+            mailboxSynced=not bool(res.fetch_errors),
+            fetchedCount=res.fetched_threads,
+            correlatedCount=res.correlated + res.reassessed,
+            quarantinedCount=res.quarantined,
+            deduplicatedCount=res.deduplicated,
+            autoReplyIgnoredCount=res.auto_ignored,
+            wokenThreads=res.woken_threads,
             note=note,
         )
 

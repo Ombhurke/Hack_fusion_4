@@ -546,6 +546,23 @@ class HttpxGmailTransport:
         )
         return parse_gmail_message_resource(raw)
 
+    def get_thread_messages(
+        self, *, access_token: str, thread_id: str
+    ) -> list[GmailMessageDetail]:
+        """Fetch all messages in one dispatched Gmail thread (no mailbox-wide scan)."""
+        raw = self._gmail_request(
+            "GET",
+            f"/users/me/threads/{urllib.parse.quote(thread_id, safe='')}",
+            access_token=access_token,
+            params={"format": "full"},
+        )
+        msgs = raw.get("messages") or []
+        parsed: list[GmailMessageDetail] = []
+        for m in msgs:
+            if isinstance(m, dict) and m.get("id"):
+                parsed.append(parse_gmail_message_resource(m))
+        return parsed
+
     def get_attachment(self, *, access_token: str, message_id: str, attachment_id: str) -> bytes:
         payload = self._gmail_request(
             "GET",

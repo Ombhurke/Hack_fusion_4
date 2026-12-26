@@ -734,6 +734,12 @@ export interface CoordinationCommunicationDto {
   interpretation?: string | null
   interpretationSummary?: string | null
   etaHint?: string | null
+  assessmentSource?: string | null
+  assessmentModel?: string | null
+  recommendedNextAction?: string | null
+  claimsCompletion?: boolean
+  hasCompletionProof?: boolean
+  receivedAtIso?: string | null
   quarantineReason?: string | null
   providerThreadId?: string | null
   rfc822MessageId?: string | null

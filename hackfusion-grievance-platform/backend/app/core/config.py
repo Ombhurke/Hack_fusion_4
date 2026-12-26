@@ -166,6 +166,8 @@ class Settings(BaseSettings):
     department_email_send_budget_bytes: int = 10 * 1024 * 1024
     department_email_claim_ttl_hours: int = 72
     mailbox_full_sync_max_messages: int = 500
+    mailbox_poll_interval_seconds: float = 60.0
+    mailbox_poll_max_threads_per_cycle: int = 10
 
     # I3 Outbound Notification SMTP Transport
     smtp_host: str | None = None

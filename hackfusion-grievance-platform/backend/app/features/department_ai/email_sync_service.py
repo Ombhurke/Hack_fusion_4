@@ -499,16 +499,16 @@ class _EmailSyncMixin:
             department_code=item.department_code,
         )
         try:
-            response = self._model.generate(
+            response = self._model.complete_turn(
                 provider=provider,
                 model=model,
                 messages=messages,
                 tools=[],
                 temperature=0.1,
-                max_output_tokens=600,
+                max_tokens=600,
                 timeout_seconds=float(self._settings.llm_timeout_seconds),
             )
-            parsed = extract_json_object(response.text)
+            parsed = extract_json_object(response.text or "")
         except (ModelRuntimeError, ValueError) as exc:
             err_code = (
                 exc.code if isinstance(exc, ModelRuntimeError) else "MALFORMED_MODEL_RESPONSE"
