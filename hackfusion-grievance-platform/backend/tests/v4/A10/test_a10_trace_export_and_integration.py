@@ -290,6 +290,12 @@ def test_g13_g19_migration_manifest_and_100_job_telemetry_integration() -> None:
         "20261226000700",
         "20261226000800",
         "20261226000900",
+        "20261226001000",
+        "20261226001100",
+        "20261226001200",
+        "20261226001300",
+        "20261226001400",
+        "20261226001500",
     ]
     for entry in migrations:
         sql_path = _REPO_ROOT / entry["file"]

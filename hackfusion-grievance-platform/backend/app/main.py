@@ -44,6 +44,7 @@ from app.features.sla.router import router as sla_router
 from app.features.sla_escalation.router import router as sla_escalation_router
 from app.features.status_transitions.router import router as status_transitions_router
 from app.features.supervisor_review.router import router as supervisor_review_router
+from app.features.v4_workspace.live_integration import register_v4_integrated_routes
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -117,6 +118,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     application.include_router(ai_support_router, prefix="/api/v1")
     application.include_router(department_ai_router, prefix="/api/v1")
     application.include_router(public_info_router, prefix="/api/v1")
+    register_v4_integrated_routes(application)
 
     return application
 
