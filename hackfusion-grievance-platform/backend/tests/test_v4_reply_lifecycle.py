@@ -237,6 +237,30 @@ def test_acknowledgment_is_never_completion_and_model_outage_is_honest() -> None
     assert down.claims_completion is False
     assert down.category == "unrelated"
 
+    # Every possible category maps to a DB CHECK-valid field_work_communications.interpretation
+    from app.features.v4_workspace.reply_lifecycle import (
+        _ALLOWED_CATEGORIES,
+        _parse_model_json_lenient,
+        map_category_to_comm_interpretation,
+    )
+
+    valid_db_interps = {
+        "acknowledgment",
+        "work_in_progress",
+        "clarification_requested",
+        "claimed_completion",
+        "missing_evidence",
+        "unsuccessful_repair",
+        "auto_reply_ignored",
+        "spoofed_or_ambiguous",
+    }
+    for cat in _ALLOWED_CATEGORIES:
+        assert map_category_to_comm_interpretation(cat) in valid_db_interps
+
+    # Lenient parser tolerates unescaped newline inside JSON string value
+    parsed = _parse_model_json_lenient('{"summary": "Line 1\nLine 2", "claims_completion": true}')
+    assert parsed["claims_completion"] is True
+
 
 def test_staged_reply_correlates_by_thread_even_when_in_reply_to_differs_and_dedups() -> None:
     mb_id = str(uuid4())

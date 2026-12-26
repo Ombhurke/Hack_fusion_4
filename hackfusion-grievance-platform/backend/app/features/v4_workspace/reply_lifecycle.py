@@ -102,6 +102,43 @@ def strip_quoted_reply_text(body_text: str) -> str:
     return cleaned or raw[:2000]
 
 
+def map_category_to_comm_interpretation(category: str) -> str:
+    """Map rich reply categories onto field_work_communications_interpretation_check values."""
+    direct = {
+        "acknowledgment",
+        "work_in_progress",
+        "clarification_requested",
+        "claimed_completion",
+        "missing_evidence",
+        "unsuccessful_repair",
+        "auto_reply_ignored",
+        "spoofed_or_ambiguous",
+    }
+    if category in direct:
+        return category
+    if category in {"eta_update", "partial_completion"}:
+        return "work_in_progress"
+    if category == "refusal_or_wrong_person":
+        return "clarification_requested"
+    return "spoofed_or_ambiguous"
+
+
+def _parse_model_json_lenient(raw_text: str) -> dict[str, Any]:
+    """Parse JSON object from model output, tolerating unescaped control chars inside strings."""
+    try:
+        return extract_json_object(raw_text)
+    except Exception as exc:
+        txt = (raw_text or "").strip()
+        start = txt.find("{")
+        end = txt.rfind("}")
+        if start == -1 or end <= start:
+            raise ValueError("No JSON object found in model output.") from exc
+        parsed = json.loads(txt[start : end + 1], strict=False)
+        if not isinstance(parsed, dict):
+            raise ValueError("Model JSON root must be an object.") from exc
+        return parsed
+
+
 def map_category_to_v4(category: str) -> str:
     if category in {"acknowledgment", "work_in_progress", "eta_update"}:
         return "accepted"
@@ -530,7 +567,7 @@ def assess_inbound_reply_with_model(
             max_tokens=450,
             timeout_seconds=timeout_s,
         )
-        parsed = extract_json_object(resp.text or "")
+        parsed = _parse_model_json_lenient(resp.text or "")
     except (ModelRuntimeError, ValueError, Exception) as exc:
         logger.warning(
             "AI reply assessment unavailable for %s (%s): %s",
@@ -1303,6 +1340,7 @@ def correlate_and_process_mailbox_replies(
             intake_item_id=str(intake_id),
         )
         v4_cat = map_category_to_v4(assessment.category)
+        comm_interp = map_category_to_comm_interpretation(assessment.category)
         att_status = (
             "ACCEPTED" if valid_names else ("QUARANTINED" if failed_atts else "NONE")
         )
@@ -1322,7 +1360,7 @@ def correlate_and_process_mailbox_replies(
                         updated_at = now()
                     WHERE id = %s::uuid
                     """,
-                    (assessment.category, meta_json, json.dumps(valid_names), existing_comm_id),
+                    (comm_interp, meta_json, json.dumps(valid_names), existing_comm_id),
                 )
                 conn.execute(
                     """
@@ -1367,7 +1405,7 @@ def correlate_and_process_mailbox_replies(
                         str(in_reply_to) if in_reply_to else None,
                         str(p_thr_id) if p_thr_id else None,
                         p_msg_id_s,
-                        assessment.category,
+                        comm_interp,
                         meta_json,
                         json.dumps(valid_names),
                         idem,
