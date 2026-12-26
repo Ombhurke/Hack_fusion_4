@@ -14,6 +14,24 @@ from typing import Literal, Protocol
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, ConfigDict, Field
 
+from app.core.auth import AuthenticatedCitizen, get_current_citizen
+from app.core.config import Settings, get_settings
+from app.features.v4_workspace.lifecycle_service import (
+    ApproveAndSendDraftRequest,
+    ApproveAndSendDraftResponse,
+    CoordinationConsultationSummaryView,
+    CoordinationDraftView,
+    CoordinationProofSummaryView,
+    CreateCoordinationDraftRequest,
+    FinalOfficerDecisionRequest,
+    FinalOfficerDecisionResponse,
+    PostgresV4LifecycleCoordinator,
+    StartCitizenVerificationRequest,
+    SubmitInternalProofRequest,
+    SyncRepliesResponse,
+    V4CoordinationSnapshot,
+)
+
 WorkspaceRole = Literal["citizen", "officer", "supervisor", "admin"]
 
 router = APIRouter(prefix="/v4/workspace", tags=["v4-workspace"])
@@ -231,3 +249,127 @@ def submit_work_order_decision(
         actor_id=caller.actor_id,
         request=payload,
     )
+
+
+def get_lifecycle_coordinator(
+    settings: Settings = Depends(get_settings),
+) -> PostgresV4LifecycleCoordinator:
+    return PostgresV4LifecycleCoordinator(settings)
+
+
+def _assert_staff_role(role: WorkspaceRole, caller: WorkspaceCallerScope) -> None:
+    if role not in {"officer", "supervisor", "admin"} or role != caller.verified_role:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Only authorized department staff may access coordination controls.",
+        )
+
+
+@router.get(
+    "/{role}/cases/{case_id}/coordination",
+    response_model=V4CoordinationSnapshot,
+)
+def get_case_coordination(
+    role: WorkspaceRole,
+    case_id: str,
+    caller: WorkspaceCallerScope = Depends(get_workspace_caller_scope),
+    actor: AuthenticatedCitizen = Depends(get_current_citizen),
+    coord: PostgresV4LifecycleCoordinator = Depends(get_lifecycle_coordinator),
+) -> V4CoordinationSnapshot:
+    _assert_staff_role(role, caller)
+    return coord.get_coordination_snapshot(actor, case_id)
+
+
+@router.post(
+    "/{role}/cases/{case_id}/coordination/draft",
+    response_model=CoordinationDraftView,
+)
+def save_case_coordination_draft(
+    role: WorkspaceRole,
+    case_id: str,
+    payload: CreateCoordinationDraftRequest,
+    caller: WorkspaceCallerScope = Depends(get_workspace_caller_scope),
+    actor: AuthenticatedCitizen = Depends(get_current_citizen),
+    coord: PostgresV4LifecycleCoordinator = Depends(get_lifecycle_coordinator),
+) -> CoordinationDraftView:
+    _assert_staff_role(role, caller)
+    return coord.generate_or_save_draft(actor, case_id, payload)
+
+
+@router.post(
+    "/{role}/cases/{case_id}/coordination/send",
+    response_model=ApproveAndSendDraftResponse,
+)
+def approve_and_send_case_coordination_draft(
+    role: WorkspaceRole,
+    case_id: str,
+    payload: ApproveAndSendDraftRequest,
+    caller: WorkspaceCallerScope = Depends(get_workspace_caller_scope),
+    actor: AuthenticatedCitizen = Depends(get_current_citizen),
+    coord: PostgresV4LifecycleCoordinator = Depends(get_lifecycle_coordinator),
+) -> ApproveAndSendDraftResponse:
+    _assert_staff_role(role, caller)
+    return coord.approve_and_send_draft(actor, case_id, payload)
+
+
+@router.post(
+    "/{role}/cases/{case_id}/coordination/sync-replies",
+    response_model=SyncRepliesResponse,
+)
+def sync_case_coordination_replies(
+    role: WorkspaceRole,
+    case_id: str,
+    caller: WorkspaceCallerScope = Depends(get_workspace_caller_scope),
+    actor: AuthenticatedCitizen = Depends(get_current_citizen),
+    coord: PostgresV4LifecycleCoordinator = Depends(get_lifecycle_coordinator),
+) -> SyncRepliesResponse:
+    _assert_staff_role(role, caller)
+    return coord.sync_and_correlate_replies(actor, case_id)
+
+
+@router.post(
+    "/{role}/cases/{case_id}/proof/internal",
+    response_model=CoordinationProofSummaryView,
+)
+def submit_case_internal_proof(
+    role: WorkspaceRole,
+    case_id: str,
+    payload: SubmitInternalProofRequest,
+    caller: WorkspaceCallerScope = Depends(get_workspace_caller_scope),
+    actor: AuthenticatedCitizen = Depends(get_current_citizen),
+    coord: PostgresV4LifecycleCoordinator = Depends(get_lifecycle_coordinator),
+) -> CoordinationProofSummaryView:
+    _assert_staff_role(role, caller)
+    return coord.submit_internal_proof(actor, case_id, payload)
+
+
+@router.post(
+    "/{role}/cases/{case_id}/verification/start",
+    response_model=CoordinationConsultationSummaryView,
+)
+def start_case_citizen_verification(
+    role: WorkspaceRole,
+    case_id: str,
+    payload: StartCitizenVerificationRequest,
+    caller: WorkspaceCallerScope = Depends(get_workspace_caller_scope),
+    actor: AuthenticatedCitizen = Depends(get_current_citizen),
+    coord: PostgresV4LifecycleCoordinator = Depends(get_lifecycle_coordinator),
+) -> CoordinationConsultationSummaryView:
+    _assert_staff_role(role, caller)
+    return coord.start_citizen_verification(actor, case_id, payload)
+
+
+@router.post(
+    "/{role}/cases/{case_id}/decision/final",
+    response_model=FinalOfficerDecisionResponse,
+)
+def submit_case_final_officer_decision(
+    role: WorkspaceRole,
+    case_id: str,
+    payload: FinalOfficerDecisionRequest,
+    caller: WorkspaceCallerScope = Depends(get_workspace_caller_scope),
+    actor: AuthenticatedCitizen = Depends(get_current_citizen),
+    coord: PostgresV4LifecycleCoordinator = Depends(get_lifecycle_coordinator),
+) -> FinalOfficerDecisionResponse:
+    _assert_staff_role(role, caller)
+    return coord.submit_final_officer_decision(actor, case_id, payload)

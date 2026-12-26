@@ -710,6 +710,23 @@ def is_auto_reply_or_loop(
     return False
 
 
+def extract_reply_eta_hint(body_text: str) -> str | None:
+    """Extract a conservative, human-readable ETA/timeline hint from a reply body."""
+    text = (body_text or "").strip()
+    if not text:
+        return None
+    patterns = (
+        r"\b(20\d{2}-\d{2}-\d{2})\b",
+        r"\b(\d{1,2}\s+(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\s*(?:20\d{2})?)\b",
+        r"\b((?:by|within|in|before|eta[:\s]*)\s*(?:tomorrow|today|next\s+(?:day|week)|\d{1,2}\s+(?:hour|hr|day|week)s?))\b",
+    )
+    for pat in patterns:
+        m = re.search(pat, text, flags=re.IGNORECASE)
+        if m:
+            return m.group(1).strip()[:80]
+    return None
+
+
 def interpret_field_reply(
     *,
     subject: str,
@@ -718,6 +735,29 @@ def interpret_field_reply(
 ) -> tuple[str, str]:
     """Classify an authentic field team reply safely without ever closing the grievance."""
     text = f"{subject or ''} {body_text or ''}".lower()
+    if any(
+        k in text
+        for k in (
+            "wrong department",
+            "wrong person",
+            "not our area",
+            "not our jurisdiction",
+            "not assigned to me",
+            "outside my scope",
+            "please redirect",
+            "cannot accept",
+            "refuse",
+            "declined",
+            "आमच्या कार्यक्षेत्रात नाही",
+            "चुकीचा विभाग",
+            "गलत विभाग",
+            "हमारे क्षेत्र में नहीं",
+        )
+    ):
+        return (
+            "refusal_or_wrong_person",
+            "Contact indicated wrong person/department or declined the request; officer reassignment required.",
+        )
     if any(
         k in text
         for k in (
@@ -735,6 +775,26 @@ def interpret_field_reply(
         return (
             "unsuccessful_repair",
             "Field team reported the repair/action could not be completed.",
+        )
+    if any(
+        k in text
+        for k in (
+            "partially completed",
+            "partial completion",
+            "partly fixed",
+            "temporary fix",
+            "temporarily restored",
+            "half done",
+            "remaining work",
+            "अंशतः पूर्ण",
+            "तात्पुरती दुरुस्ती",
+            "आंशिक रूप से पूरा",
+            "अस्थायी मरम्मत",
+        )
+    ):
+        return (
+            "partial_completion",
+            "Field team reported partial or temporary work; remaining action and verification are still required.",
         )
     if any(
         k in text

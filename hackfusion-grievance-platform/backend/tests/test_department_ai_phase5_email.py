@@ -806,6 +806,7 @@ def _build_env() -> tuple[
         gmail_pubsub_topic="projects/loksuno/topics/gmail-push",
         gmail_pubsub_verification_token="push-secret-123",
         department_secret_master_key="unit-test-master-secret",
+        email_delivery_mode="live",
     )
     repo = InMemoryEmailRepo(settings=settings)
     gmail = FakeGmailTransport()

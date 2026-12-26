@@ -563,9 +563,57 @@ class PostgresWorkspaceDataProvider(WorkspaceCaseDataProvider):
                     next_action = "Awaiting department officer approval of inspection plan"
             elif t_cursor == "a07:AWAITING_DISPATCH_OR_FIELD_PROOF" and t_status == "WAITING":
                 next_action = (
-                    "Submit field inspection proof or review manual dispatch draft"
+                    "Select a directory contact to draft a coordination email, or submit field proof"
                     if is_staff
-                    else "Department field inspection in progress"
+                    else "Department preparing field coordination"
+                )
+            elif t_cursor == "a07:AWAITING_FIELD_RESPONSE" and t_status == "WAITING":
+                next_action = (
+                    "Waiting for field reply — click Sync Replies to check Gmail or submit proof"
+                    if is_staff
+                    else "Field team contacted; awaiting update"
+                )
+            elif t_cursor == "a07:FIELD_TEAM_ACKNOWLEDGED" and t_status == "WAITING":
+                next_action = (
+                    "Field team acknowledged; monitor ETA or submit inspection proof"
+                    if is_staff
+                    else "Field team acknowledged request and scheduled inspection"
+                )
+            elif t_cursor == "a07:REPLY_CLAIMS_COMPLETION" and t_status == "WAITING":
+                next_action = (
+                    "Field reply claims completion — verify proof, start citizen verification, or decide"
+                    if is_staff
+                    else "Field team reported completion; officer verification in progress"
+                )
+            elif t_cursor == "a07:REPLY_NEEDS_OFFICER_ACTION" and t_status == "WAITING":
+                next_action = (
+                    "Officer action required on field reply (clarification, refusal, or partial work)"
+                    if is_staff
+                    else "Department officer reviewing field update"
+                )
+            elif t_cursor == "a07:PROOF_READY_FOR_VERIFICATION" and t_status == "WAITING":
+                next_action = (
+                    "Proof submitted — start citizen verification or record final officer decision"
+                    if is_staff
+                    else "Inspection proof submitted; verification pending"
+                )
+            elif t_cursor == "b05:AWAITING_CITIZEN_VERIFICATION" and t_status == "WAITING":
+                next_action = (
+                    "Awaiting citizen verification response (silence does not close the case)"
+                    if is_staff
+                    else "Please verify whether the issue is resolved"
+                )
+            elif t_cursor == "a08:OFFICER_RESOLVED":
+                next_action = (
+                    "Resolved by authorized officer decision"
+                    if is_staff
+                    else "Issue marked resolved by department officer"
+                )
+            elif t_cursor == "b07:ESCALATED_FOR_INDEPENDENT_REVIEW":
+                next_action = (
+                    "Escalated for independent supervisor/admin review"
+                    if is_staff
+                    else "Escalated for senior department review"
                 )
             elif t_cursor == "a06:CHANGES_REQUESTED" and t_status == "WAITING":
                 next_action = (

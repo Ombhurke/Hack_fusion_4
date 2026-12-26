@@ -1,0 +1,172 @@
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { describe, expect, it, vi } from 'vitest'
+import { V4CoordinationPanel } from './V4CoordinationPanel'
+
+const BASE_SNAPSHOT = {
+  caseId: 'case-1',
+  trackingRef: 'LS-2026-TEST0001',
+  officialStatus: 'ASSIGNED',
+  departmentCode: 'D002',
+  departmentId: 'dept-d002',
+  workOrderTaskId: 'wo-internal-LS-2026-TEST0001-e1',
+  workOrderStatus: 'APPROVED_FOR_DISPATCH',
+  workOrderRevision: 2,
+  epoch: 1,
+  threadStatus: 'WAITING',
+  checkpointCursor: 'a07:AWAITING_DISPATCH_OR_FIELD_PROOF',
+  selectedContactId: 'WS-002',
+  contactMatchStatus: 'matched',
+  contactMatchNote: 'Best role/responsibility match: Aditya Pawar.',
+  contractStatusLabel: 'Coordination contact only (no active contractor contract)',
+  contacts: [
+    {
+      dbId: 'db-ws-002',
+      contactId: 'WS-002',
+      fullName: 'Aditya Pawar',
+      designation: 'Supply Pressure Investigation Engineer',
+      fieldTeam: 'Distribution & Pressure Cell',
+      email: 'coord@example.org',
+      jurisdictionLabel: 'Nagpur Urban',
+      responsibilities: 'Low water pressure',
+      documentVersionId: 'ver-2',
+      rowNumber: 3,
+      score: 12,
+      matchReasons: ['Category match: low pressure'],
+      isSelected: true,
+    },
+    {
+      dbId: 'db-ws-001',
+      contactId: 'WS-001',
+      fullName: 'Priya Nair',
+      designation: 'Pipeline Leakage Maintenance Coordinator',
+      fieldTeam: 'Pipeline Repair Unit',
+      email: 'coord@example.org',
+      jurisdictionLabel: 'Nagpur Urban',
+      responsibilities: 'Burst pipes',
+      documentVersionId: 'ver-2',
+      rowNumber: 2,
+      score: 2,
+      matchReasons: ['Active department directory entry'],
+      isSelected: false,
+    },
+  ],
+  mailbox: {
+    connected: true,
+    mailboxId: 'mb-1',
+    emailAddress: 'desk@example.org',
+    status: 'connected',
+    deliveryMode: 'live',
+    deliveryNotice: 'EMAIL_DELIVERY_MODE=live',
+    canSendLive: true,
+  },
+  citizenAttachments: [],
+  drafts: [
+    {
+      outboundEmailId: 'out-1',
+      commId: 'comm-1',
+      sendStatus: 'DRAFT',
+      recipientEmail: 'coord@example.org',
+      recipientName: 'Aditya Pawar',
+      recipientDesignation: 'Supply Pressure Investigation Engineer',
+      contactId: 'WS-002',
+      subject: '[LS-2026-TEST0001] Water Supply Action Request',
+      bodyText: 'Dear Aditya Pawar,\nPlease inspect low water pressure.',
+      rfc822MessageId: '<msg-1@loksuno>',
+      draftSource: 'structured_case_template',
+      createdAtIso: '2026-12-26T20:00:00Z',
+      updatedAtIso: '2026-12-26T20:00:00Z',
+    },
+  ],
+  dispatches: [],
+  communications: [],
+  timers: {
+    officialSlaDueIso: '2026-12-31T18:30:00Z',
+    acknowledgementDueIso: null,
+    committedCompletionIso: null,
+    citizenVerificationDueIso: null,
+    reminderCount: 0,
+    maxReminders: 2,
+    ackOverdue: false,
+    commitmentOverdue: false,
+  },
+  proofSummary: null,
+  consultationSummary: null,
+  nextRequiredAction: 'Review the formal email draft and click Approve & Send to dispatch via Gmail.',
+}
+
+describe('V4CoordinationPanel', () => {
+  it('displays shared-email contacts distinctly and requires explicit approve & send', async () => {
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: async () => BASE_SNAPSHOT,
+    })
+    vi.stubGlobal('fetch', fetchMock)
+
+    render(
+      <V4CoordinationPanel
+        caseId="case-1"
+        role="officer"
+        authToken="tok-1"
+        apiBaseUrl="http://127.0.0.1:8000/api/v1"
+        refreshToken={0}
+        onMutated={vi.fn()}
+      />,
+    )
+
+    await waitFor(() => {
+      expect(screen.getByText(/Aditya Pawar — Supply Pressure Investigation Engineer/)).toBeTruthy()
+    })
+    expect(screen.getByText(/Priya Nair — Pipeline Leakage Maintenance Coordinator/)).toBeTruthy()
+    expect(screen.getByText(/Coordination contact only/)).toBeTruthy()
+    expect(screen.getByDisplayValue(/\[LS-2026-TEST0001\]/)).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Approve & send via Gmail' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Sync replies' })).toBeTruthy()
+
+    // Editing draft never triggers send automatically
+    const subjectInput = screen.getByDisplayValue(/\[LS-2026-TEST0001\]/)
+    fireEvent.change(subjectInput, { target: { value: '[LS-2026-TEST0001] Urgent Valve Check' } })
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+
+    vi.unstubAllGlobals()
+  })
+
+  it('disables Approve & send cleanly when mailbox is disconnected', async () => {
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: async () => ({
+        ...BASE_SNAPSHOT,
+        mailbox: {
+          ...BASE_SNAPSHOT.mailbox,
+          connected: false,
+          canSendLive: false,
+          status: 'not_configured',
+          disabledReason: 'No Gmail mailbox is connected for this department.',
+        },
+      }),
+    })
+    vi.stubGlobal('fetch', fetchMock)
+
+    render(
+      <V4CoordinationPanel
+        caseId="case-1"
+        role="officer"
+        authToken="tok-1"
+        apiBaseUrl="http://127.0.0.1:8000/api/v1"
+        refreshToken={0}
+        onMutated={vi.fn()}
+      />,
+    )
+
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'Approve & send via Gmail' })).toBeTruthy()
+    })
+    expect(
+      (screen.getByRole('button', { name: 'Approve & send via Gmail' }) as HTMLButtonElement).disabled,
+    ).toBe(true)
+    expect(screen.getAllByText(/No Gmail mailbox is connected/).length).toBeGreaterThanOrEqual(1)
+
+    vi.unstubAllGlobals()
+  })
+})

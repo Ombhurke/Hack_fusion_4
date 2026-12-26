@@ -41,6 +41,7 @@ import {
   uploadProofEvidenceFile,
 } from './v4ApiClient'
 import { type ServerVerifiedV4Role, useV4CaseWorkspace } from './useV4CaseWorkspace'
+import { V4CoordinationPanel } from './V4CoordinationPanel'
 
 export interface V4CaseWorkspaceHostProps {
   caseId: string | null
@@ -746,6 +747,17 @@ export function V4CaseWorkspaceHost({
             </div>
           ) : null}
         </div>
+      ) : null}
+
+      {isStaff && authToken && (serverRole === 'officer' || serverRole === 'supervisor' || serverRole === 'admin') ? (
+        <V4CoordinationPanel
+          caseId={data.caseId}
+          role={serverRole}
+          authToken={authToken}
+          apiBaseUrl={apiBaseUrl}
+          refreshToken={subRefresh}
+          onMutated={handleRefreshAll}
+        />
       ) : null}
 
       {visibleStatus ? (

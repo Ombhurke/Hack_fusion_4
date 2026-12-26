@@ -1,0 +1,760 @@
+/**
+ * V4 Coordination & Resolution Workbench (staff-scoped).
+ *
+ * Displays real persisted directory contact matching, editable formal Gmail drafting,
+ * explicit officer Approve & Send, real Gmail reply sync + header correlation,
+ * independent deadline clocks, internal proof, citizen verification, and final decision.
+ *
+ * Craft notes: 4px neutral grid, single #24586D accent, tabular-nums timestamps, zero
+ * gradients/glows/emojis, zero fake data or auto-sends.
+ */
+
+import { useEffect, useState } from 'react'
+import {
+  type V4CoordinationSnapshotDto,
+  approveAndSendCoordinationDraft,
+  fetchCaseCoordination,
+  saveCaseCoordinationDraft,
+  startCaseCitizenVerification,
+  submitCaseInternalProof,
+  submitFinalOfficerDecision,
+  syncCaseCoordinationReplies,
+} from './v4ApiClient'
+
+export interface V4CoordinationPanelProps {
+  caseId: string
+  role: 'officer' | 'supervisor' | 'admin'
+  authToken: string
+  apiBaseUrl?: string
+  refreshToken: number
+  onMutated: () => void
+}
+
+function formatClock(iso?: string | null): string {
+  if (!iso) return 'Not set'
+  const dt = new Date(iso)
+  if (Number.isNaN(dt.getTime())) return iso
+  return dt.toLocaleString(undefined, {
+    day: '2-digit',
+    month: 'short',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+  })
+}
+
+export function V4CoordinationPanel({
+  caseId,
+  role,
+  authToken,
+  apiBaseUrl,
+  refreshToken,
+  onMutated,
+}: V4CoordinationPanelProps) {
+  const [snap, setSnap] = useState<V4CoordinationSnapshotDto | null>(null)
+  const [loadedKey, setLoadedKey] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const [statusMsg, setStatusMsg] = useState<string | null>(null)
+
+  const currentKey = `${role}|${caseId}|${refreshToken}`
+  const loading = loadedKey !== currentKey
+
+  const [selectedContactDbId, setSelectedContactDbId] = useState<string>('')
+  const [editingOutboundId, setEditingOutboundId] = useState<string | null>(null)
+  const [draftSubject, setDraftSubject] = useState('')
+  const [draftBody, setDraftBody] = useState('')
+  const [confirmNote, setConfirmNote] = useState('')
+
+  const [proofNote, setProofNote] = useState('')
+  const [proofRequiresPhoto, setProofRequiresPhoto] = useState(true)
+  const [noPhotoJust, setNoPhotoJust] = useState('')
+
+  const [finalRationale, setFinalRationale] = useState('')
+  const [overrideDispute, setOverrideDispute] = useState(false)
+
+  useEffect(() => {
+    const controller = new AbortController()
+    let active = true
+    void fetchCaseCoordination({
+      role,
+      caseId,
+      authToken,
+      apiBaseUrl,
+      signal: controller.signal,
+    }).then((res) => {
+      if (!active || controller.signal.aborted) return
+      setLoadedKey(currentKey)
+      if (!res.ok) {
+        if (res.kind !== 'unavailable') setError(res.message)
+        return
+      }
+      setError(null)
+      setSnap(res.data)
+      const chosen =
+        res.data.contacts.find((c) => c.isSelected)?.dbId ??
+        res.data.contacts[0]?.dbId ??
+        ''
+      setSelectedContactDbId((prev) =>
+        prev && res.data.contacts.some((c) => c.dbId === prev) ? prev : chosen,
+      )
+      const latestDraft = res.data.drafts.find(
+        (d) => d.sendStatus === 'DRAFT' || d.sendStatus === 'PENDING_APPROVAL' || d.sendStatus === 'FAILED',
+      )
+      if (latestDraft) {
+        setEditingOutboundId(latestDraft.outboundEmailId)
+        setDraftSubject(latestDraft.subject)
+        setDraftBody(latestDraft.bodyText)
+      } else {
+        setEditingOutboundId(null)
+      }
+    })
+    return () => {
+      active = false
+      controller.abort()
+    }
+  }, [apiBaseUrl, authToken, caseId, currentKey, role])
+
+  const reload = async () => {
+    const res = await fetchCaseCoordination({ role, caseId, authToken, apiBaseUrl })
+    if (res.ok) {
+      setSnap(res.data)
+      const latestDraft = res.data.drafts.find(
+        (d) => d.sendStatus === 'DRAFT' || d.sendStatus === 'PENDING_APPROVAL' || d.sendStatus === 'FAILED',
+      )
+      if (latestDraft) {
+        setEditingOutboundId(latestDraft.outboundEmailId)
+        setDraftSubject(latestDraft.subject)
+        setDraftBody(latestDraft.bodyText)
+      } else {
+        setEditingOutboundId(null)
+      }
+    }
+  }
+
+  const handleGenerateOrSaveDraft = async (useOfficerEdits: boolean) => {
+    if (!selectedContactDbId) {
+      setError('Select a directory contact first.')
+      return
+    }
+    setBusy(true)
+    setError(null)
+    setStatusMsg(null)
+    const res = await saveCaseCoordinationDraft({
+      role,
+      caseId,
+      contactDbId: selectedContactDbId,
+      subject: useOfficerEdits && draftSubject.trim() ? draftSubject.trim() : undefined,
+      bodyText: useOfficerEdits && draftBody.trim() ? draftBody.trim() : undefined,
+      outboundEmailId: useOfficerEdits ? editingOutboundId : null,
+      authToken,
+      apiBaseUrl,
+    })
+    setBusy(false)
+    if (!res.ok) {
+      setError(res.message)
+      return
+    }
+    setEditingOutboundId(res.data.outboundEmailId)
+    setDraftSubject(res.data.subject)
+    setDraftBody(res.data.bodyText)
+    setStatusMsg(
+      useOfficerEdits
+        ? 'Draft edits saved. Review carefully before clicking Approve & Send.'
+        : `Draft prepared for ${res.data.recipientName ?? res.data.recipientEmail}. Not sent yet.`,
+    )
+    await reload()
+    onMutated()
+  }
+
+  const handleApproveAndSend = async () => {
+    if (!editingOutboundId) return
+    setBusy(true)
+    setError(null)
+    setStatusMsg(null)
+    const res = await approveAndSendCoordinationDraft({
+      role,
+      caseId,
+      outboundEmailId: editingOutboundId,
+      subject: draftSubject.trim() || undefined,
+      bodyText: draftBody.trim() || undefined,
+      officerConfirmationNote: confirmNote.trim(),
+      authToken,
+      apiBaseUrl,
+    })
+    setBusy(false)
+    if (!res.ok) {
+      setError(res.message)
+      return
+    }
+    setConfirmNote('')
+    setStatusMsg(
+      res.data.sendStatus === 'SENT' || res.data.sendStatus === 'RECONCILED_ALREADY_SENT'
+        ? `Email sent via Gmail (provider message ${res.data.providerMessageId ?? 'recorded'}).`
+        : `Send status: ${res.data.sendStatus}${res.data.errorDetail ? ` — ${res.data.errorDetail}` : ''}`,
+    )
+    await reload()
+    onMutated()
+  }
+
+  const handleSyncReplies = async () => {
+    setBusy(true)
+    setError(null)
+    setStatusMsg(null)
+    const res = await syncCaseCoordinationReplies({ role, caseId, authToken, apiBaseUrl })
+    setBusy(false)
+    if (!res.ok) {
+      setError(res.message)
+      return
+    }
+    setStatusMsg(res.data.note)
+    await reload()
+    onMutated()
+  }
+
+  const handleSubmitInternalProof = async () => {
+    if (proofNote.trim().length < 5) {
+      setError('Enter at least 5 characters describing inspection findings or proof.')
+      return
+    }
+    setBusy(true)
+    setError(null)
+    setStatusMsg(null)
+    const res = await submitCaseInternalProof({
+      role,
+      caseId,
+      note: proofNote.trim(),
+      requiresPhoto: proofRequiresPhoto,
+      noPhotoJustification: proofRequiresPhoto ? null : noPhotoJust.trim() || proofNote.trim(),
+      authToken,
+      apiBaseUrl,
+    })
+    setBusy(false)
+    if (!res.ok) {
+      setError(res.message)
+      return
+    }
+    setProofNote('')
+    setNoPhotoJust('')
+    setStatusMsg(`Proof package ${res.data.packageId} v${res.data.version} recorded.`)
+    await reload()
+    onMutated()
+  }
+
+  const handleStartVerification = async () => {
+    setBusy(true)
+    setError(null)
+    setStatusMsg(null)
+    const res = await startCaseCitizenVerification({
+      role,
+      caseId,
+      citizenWindowHours: 72,
+      authToken,
+      apiBaseUrl,
+    })
+    setBusy(false)
+    if (!res.ok) {
+      setError(res.message)
+      return
+    }
+    setStatusMsg(
+      `Citizen verification cycle ${res.data.cycleId} opened (due ${formatClock(res.data.citizenDueIso)}). Silence does not close this case.`,
+    )
+    await reload()
+    onMutated()
+  }
+
+  const handleFinalDecision = async (decision: 'RESOLVE' | 'REQUEST_REWORK' | 'ESCALATE') => {
+    if (finalRationale.trim().length < 5) {
+      setError('Enter a rationale (minimum 5 characters) before recording the final decision.')
+      return
+    }
+    setBusy(true)
+    setError(null)
+    setStatusMsg(null)
+    const res = await submitFinalOfficerDecision({
+      role,
+      caseId,
+      decision,
+      rationale: finalRationale.trim(),
+      nonPhotoJustification: noPhotoJust.trim() || null,
+      overrideDispute,
+      authToken,
+      apiBaseUrl,
+    })
+    setBusy(false)
+    if (!res.ok) {
+      setError(res.message)
+      return
+    }
+    setFinalRationale('')
+    setStatusMsg(`${res.data.note} Official status: ${res.data.officialStatus}.`)
+    await reload()
+    onMutated()
+  }
+
+  if (loading && !snap) {
+    return (
+      <div className="rounded border border-slate-200 bg-slate-50 p-3 text-xs text-slate-600">
+        Loading coordination directory and communication history…
+      </div>
+    )
+  }
+  if (!snap) return null
+
+  const activeDraft = snap.drafts.find(
+    (d) => d.outboundEmailId === editingOutboundId && ['DRAFT', 'PENDING_APPROVAL', 'FAILED'].includes(d.sendStatus),
+  )
+  const inboundComms = snap.communications.filter((c) => c.direction === 'inbound')
+  const quarantinedComms = snap.communications.filter((c) => c.direction === 'quarantined')
+  const sentComms = snap.communications.filter(
+    (c) => c.direction === 'outbound' && c.deliveryStatus === 'SENT',
+  )
+
+  return (
+    <div
+      role="region"
+      aria-label="External coordination and verification"
+      className="space-y-4 border-t border-slate-200 pt-4 text-xs text-slate-900"
+    >
+      {/* Next action & mailbox health strip */}
+      <div className="flex flex-wrap items-start justify-between gap-3 rounded border border-slate-200 bg-slate-50 p-3">
+        <div className="space-y-1">
+          <div className="text-xs font-medium text-slate-900">Coordination &amp; dispatch</div>
+          <p className="text-xs text-slate-600">{snap.nextRequiredAction}</p>
+          <p className="font-mono text-[11px] text-slate-500">
+            Mailbox:{' '}
+            {snap.mailbox.connected
+              ? `${snap.mailbox.emailAddress} (${snap.mailbox.status})`
+              : `${snap.mailbox.status}`}
+            {' · '}
+            Mode: {snap.mailbox.deliveryMode}
+          </p>
+          {snap.mailbox.lastSyncError ? (
+            <p className="text-[11px] text-amber-900">Last sync issue: {snap.mailbox.lastSyncError}</p>
+          ) : null}
+        </div>
+        <button
+          type="button"
+          disabled={busy || !snap.mailbox.connected}
+          onClick={() => void handleSyncReplies()}
+          className="rounded border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-800 hover:bg-slate-100 focus:outline-none focus:ring-2 focus:ring-[#24586D] disabled:opacity-50"
+        >
+          Sync replies
+        </button>
+      </div>
+
+      {error ? (
+        <p role="alert" className="rounded border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-900">
+          {error}
+        </p>
+      ) : null}
+      {statusMsg ? (
+        <p role="status" className="rounded border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-800">
+          {statusMsg}
+        </p>
+      ) : null}
+
+      {/* Separate deadline clocks (never conflated) */}
+      <dl className="grid grid-cols-1 gap-2 rounded border border-slate-200 bg-white p-3 sm:grid-cols-4">
+        <div>
+          <dt className="text-[11px] text-slate-500">Official SLA due</dt>
+          <dd className="mt-0.5 font-mono text-[11px] tabular-nums text-slate-900">
+            {formatClock(snap.timers.officialSlaDueIso)}
+          </dd>
+        </div>
+        <div>
+          <dt className="text-[11px] text-slate-500">Ack due</dt>
+          <dd
+            className={`mt-0.5 font-mono text-[11px] tabular-nums ${
+              snap.timers.ackOverdue ? 'text-red-800' : 'text-slate-900'
+            }`}
+          >
+            {formatClock(snap.timers.acknowledgementDueIso)}
+            {snap.timers.ackOverdue ? ' (overdue)' : ''}
+          </dd>
+        </div>
+        <div>
+          <dt className="text-[11px] text-slate-500">Committed ETA</dt>
+          <dd
+            className={`mt-0.5 font-mono text-[11px] tabular-nums ${
+              snap.timers.commitmentOverdue ? 'text-amber-900' : 'text-slate-900'
+            }`}
+          >
+            {formatClock(snap.timers.committedCompletionIso)}
+            {snap.timers.commitmentOverdue ? ' (overdue)' : ''}
+          </dd>
+        </div>
+        <div>
+          <dt className="text-[11px] text-slate-500">Citizen window due</dt>
+          <dd className="mt-0.5 font-mono text-[11px] tabular-nums text-slate-900">
+            {formatClock(snap.timers.citizenVerificationDueIso)}
+          </dd>
+        </div>
+      </dl>
+
+      {/* Directory contact selection */}
+      <div className="space-y-2 rounded border border-slate-200 bg-white p-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h3 className="text-xs font-medium text-slate-900">
+              Matched directory contacts ({snap.departmentCode})
+            </h3>
+            <p className="text-[11px] text-slate-500">{snap.contactMatchNote}</p>
+          </div>
+          <span className="rounded border border-slate-200 bg-slate-50 px-2 py-0.5 text-[11px] text-slate-600">
+            {snap.contractStatusLabel}
+          </span>
+        </div>
+
+        {snap.contacts.length === 0 ? (
+          <p className="text-xs text-amber-900">
+            No active directory contacts available for this department.
+          </p>
+        ) : (
+          <ul className="divide-y divide-slate-100 rounded border border-slate-200">
+            {snap.contacts.map((c) => {
+              const checked = selectedContactDbId === c.dbId
+              return (
+                <li
+                  key={c.dbId}
+                  className={`flex items-start gap-2.5 p-2.5 ${checked ? 'bg-slate-50' : 'bg-white'}`}
+                >
+                  <input
+                    type="radio"
+                    name={`contact-${caseId}`}
+                    aria-label={`Select ${c.fullName}`}
+                    checked={checked}
+                    onChange={() => setSelectedContactDbId(c.dbId)}
+                    className="mt-0.5 accent-[#24586D]"
+                  />
+                  <div className="min-w-0 flex-1 space-y-0.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-xs font-medium text-slate-900">
+                        {c.fullName} — {c.designation}
+                      </span>
+                      <span className="font-mono text-[11px] tabular-nums text-slate-500">
+                        {c.contactId} · score {c.score}
+                      </span>
+                    </div>
+                    <p className="text-[11px] text-slate-600">
+                      {c.fieldTeam} · {c.email} · {c.jurisdictionLabel ?? 'Department scope'}
+                    </p>
+                    <p className="text-[11px] text-slate-500">
+                      {c.matchReasons.join(' · ')}
+                    </p>
+                    {c.limitations ? (
+                      <p className="text-[11px] text-slate-500">{c.limitations}</p>
+                    ) : null}
+                  </div>
+                </li>
+              )
+            })}
+          </ul>
+        )}
+
+        <div className="flex flex-wrap items-center gap-2 pt-1">
+          <button
+            type="button"
+            disabled={busy || !selectedContactDbId || !snap.mailbox.connected}
+            onClick={() => void handleGenerateOrSaveDraft(false)}
+            className="rounded border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-800 hover:bg-slate-50 focus:outline-none focus:ring-2 focus:ring-[#24586D] disabled:opacity-50"
+          >
+            Generate formal email draft
+          </button>
+          {!snap.mailbox.connected ? (
+            <span className="text-[11px] text-amber-900">
+              {snap.mailbox.disabledReason ?? 'Connect Gmail mailbox to prepare drafts.'}
+            </span>
+          ) : null}
+        </div>
+      </div>
+
+      {/* Editable Formal Draft + Approve & Send */}
+      {activeDraft || draftBody ? (
+        <div className="space-y-3 rounded border border-slate-200 bg-white p-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 className="text-xs font-medium text-slate-900">
+                Editable coordination email draft
+              </h3>
+              <p className="text-[11px] text-slate-500">
+                To: {activeDraft?.recipientName ?? 'Selected contact'}
+                {activeDraft?.recipientDesignation ? ` (${activeDraft.recipientDesignation})` : ''}
+                {activeDraft ? ` · ${activeDraft.recipientEmail}` : ''}
+                {activeDraft?.draftSource ? ` · source: ${activeDraft.draftSource}` : ''}
+              </p>
+            </div>
+            {activeDraft ? (
+              <span className="rounded border border-slate-300 bg-slate-50 px-2 py-0.5 font-mono text-[11px] text-slate-800">
+                {activeDraft.sendStatus}
+              </span>
+            ) : null}
+          </div>
+
+          <label className="block space-y-1">
+            <span className="text-[11px] text-slate-600">Subject</span>
+            <input
+              type="text"
+              value={draftSubject}
+              onChange={(e) => setDraftSubject(e.target.value)}
+              disabled={busy}
+              className="w-full rounded border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900 focus:border-[#24586D] focus:outline-none focus:ring-1 focus:ring-[#24586D]"
+            />
+          </label>
+
+          <label className="block space-y-1">
+            <span className="text-[11px] text-slate-600">Message body</span>
+            <textarea
+              rows={9}
+              value={draftBody}
+              onChange={(e) => setDraftBody(e.target.value)}
+              disabled={busy}
+              className="w-full rounded border border-slate-300 bg-white px-2.5 py-1.5 font-mono text-[11px] leading-relaxed text-slate-900 focus:border-[#24586D] focus:outline-none focus:ring-1 focus:ring-[#24586D]"
+            />
+          </label>
+
+          <div className="text-[11px] text-slate-500">
+            Authorized citizen attachments:{' '}
+            {snap.citizenAttachments.length > 0
+              ? snap.citizenAttachments.map((a) => `${a.filename} (${a.sizeBytes} B)`).join(', ')
+              : 'None uploaded'}
+          </div>
+
+          <label className="block space-y-1">
+            <span className="text-[11px] text-slate-600">Approval note (optional)</span>
+            <input
+              type="text"
+              value={confirmNote}
+              onChange={(e) => setConfirmNote(e.target.value)}
+              disabled={busy}
+              placeholder="Confirm recipient and scope before sending"
+              className="w-full rounded border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900 focus:border-[#24586D] focus:outline-none focus:ring-1 focus:ring-[#24586D]"
+            />
+          </label>
+
+          {activeDraft?.errorDetail ? (
+            <p className="text-[11px] text-red-800">Last delivery error: {activeDraft.errorDetail}</p>
+          ) : null}
+
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              disabled={busy || !selectedContactDbId}
+              onClick={() => void handleGenerateOrSaveDraft(true)}
+              className="rounded border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-800 hover:bg-slate-50 focus:outline-none focus:ring-2 focus:ring-[#24586D] disabled:opacity-50"
+            >
+              Save draft edits
+            </button>
+            <button
+              type="button"
+              disabled={busy || !editingOutboundId || !snap.mailbox.canSendLive}
+              onClick={() => void handleApproveAndSend()}
+              className="rounded bg-[#24586D] px-3 py-1.5 text-xs font-medium text-white hover:bg-[#1E4B5D] focus:outline-none focus:ring-2 focus:ring-[#24586D] disabled:opacity-50"
+            >
+              Approve &amp; send via Gmail
+            </button>
+            {!snap.mailbox.canSendLive && snap.mailbox.disabledReason ? (
+              <span className="text-[11px] text-amber-900">{snap.mailbox.disabledReason}</span>
+            ) : null}
+          </div>
+        </div>
+      ) : null}
+
+      {/* Dispatch receipts & correlated replies */}
+      {snap.dispatches.length > 0 || sentComms.length > 0 || inboundComms.length > 0 || quarantinedComms.length > 0 ? (
+        <div className="space-y-3 rounded border border-slate-200 bg-white p-3">
+          <h3 className="text-xs font-medium text-slate-900">Dispatch receipts &amp; replies</h3>
+
+          {snap.dispatches.length > 0 ? (
+            <ul className="divide-y divide-slate-100 rounded border border-slate-200">
+              {snap.dispatches.map((d) => (
+                <li key={d.dispatchId} className="space-y-0.5 p-2.5 text-[11px]">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="font-medium text-slate-900">
+                      {d.responsiblePartyId} → {d.recipientEmail}
+                    </span>
+                    <span className="rounded border border-slate-300 bg-slate-50 px-1.5 py-0.5 font-mono text-[10px]">
+                      {d.sendMode} · {d.sendStatus}
+                    </span>
+                  </div>
+                  <p className="font-mono text-[10px] text-slate-500">
+                    msg {d.providerMessageId ?? 'pending'} · thread {d.providerThreadId ?? 'pending'}
+                  </p>
+                </li>
+              ))}
+            </ul>
+          ) : null}
+
+          {inboundComms.length > 0 ? (
+            <div className="space-y-1.5">
+              <div className="text-[11px] font-medium text-slate-700">Correlated replies</div>
+              <ul className="divide-y divide-slate-100 rounded border border-slate-200">
+                {inboundComms.map((c) => (
+                  <li key={c.commId} className="space-y-1 p-2.5 text-[11px]">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="font-medium text-slate-900">{c.subject}</span>
+                      <span className="rounded border border-slate-300 bg-slate-50 px-1.5 py-0.5 font-mono text-[10px]">
+                        {c.interpretation ?? 'received'}
+                      </span>
+                    </div>
+                    <p className="text-slate-600">{c.interpretationSummary}</p>
+                    {c.etaHint ? (
+                      <p className="font-mono text-[10px] text-slate-700">ETA hint: {c.etaHint}</p>
+                    ) : null}
+                    {c.attachments.length > 0 ? (
+                      <p className="text-[10px] text-slate-500">
+                        Validated attachments: {c.attachments.join(', ')}
+                      </p>
+                    ) : null}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ) : null}
+
+          {quarantinedComms.length > 0 ? (
+            <div className="space-y-1.5">
+              <div className="text-[11px] font-medium text-amber-900">
+                Quarantined / uncorrelated messages ({quarantinedComms.length})
+              </div>
+              <ul className="divide-y divide-amber-100 rounded border border-amber-200 bg-amber-50/50">
+                {quarantinedComms.map((c) => (
+                  <li key={c.commId} className="space-y-0.5 p-2 text-[11px] text-amber-950">
+                    <div className="font-medium">
+                      {c.subject || '(no subject)'} — {c.quarantineReason ?? c.interpretation}
+                    </div>
+                    <p className="text-[10px] text-amber-900">{c.senderEmail}</p>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ) : null}
+        </div>
+      ) : null}
+
+      {/* Internal Proof, Citizen Verification & Final Officer Decision */}
+      <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
+        <div className="space-y-2 rounded border border-slate-200 bg-white p-3">
+          <h3 className="text-xs font-medium text-slate-900">Internal proof &amp; citizen check</h3>
+          {snap.proofSummary ? (
+            <p className="font-mono text-[11px] text-slate-600">
+              Latest proof: {snap.proofSummary.packageId} v{snap.proofSummary.version} ·{' '}
+              {snap.proofSummary.requiresPhoto ? 'photo required' : 'non-photo allowed'}
+            </p>
+          ) : (
+            <p className="text-[11px] text-slate-500">No proof package recorded yet.</p>
+          )}
+          <textarea
+            rows={2}
+            value={proofNote}
+            onChange={(e) => setProofNote(e.target.value)}
+            disabled={busy}
+            placeholder="Record inspection findings, pressure reading, or completion evidence note"
+            className="w-full rounded border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900 focus:border-[#24586D] focus:outline-none focus:ring-1 focus:ring-[#24586D]"
+          />
+          <label className="flex items-center gap-2 text-[11px] text-slate-700">
+            <input
+              type="checkbox"
+              checked={proofRequiresPhoto}
+              onChange={(e) => setProofRequiresPhoto(e.target.checked)}
+              className="accent-[#24586D]"
+            />
+            Require photo evidence before closure
+          </label>
+          {!proofRequiresPhoto ? (
+            <input
+              type="text"
+              value={noPhotoJust}
+              onChange={(e) => setNoPhotoJust(e.target.value)}
+              disabled={busy}
+              placeholder="Document non-photo justification (min 10 chars)"
+              className="w-full rounded border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900"
+            />
+          ) : null}
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => void handleSubmitInternalProof()}
+              className="rounded border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-800 hover:bg-slate-50 focus:outline-none focus:ring-2 focus:ring-[#24586D] disabled:opacity-50"
+            >
+              Submit internal proof
+            </button>
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => void handleStartVerification()}
+              className="rounded border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-800 hover:bg-slate-50 focus:outline-none focus:ring-2 focus:ring-[#24586D] disabled:opacity-50"
+            >
+              Start citizen verification
+            </button>
+          </div>
+          {snap.consultationSummary ? (
+            <p className="text-[11px] text-slate-600">
+              Verification cycle {snap.consultationSummary.cycleId} ({snap.consultationSummary.status}) ·{' '}
+              {snap.consultationSummary.replyCount} reply(s)
+              {snap.consultationSummary.latestOutcome
+                ? ` · latest: ${snap.consultationSummary.latestOutcome}`
+                : ' · silence is not resolution'}
+            </p>
+          ) : null}
+        </div>
+
+        <div className="space-y-2 rounded border border-slate-200 bg-white p-3">
+          <h3 className="text-xs font-medium text-slate-900">Final officer decision</h3>
+          <p className="text-[11px] text-slate-500">
+            Physical grievances never auto-close on AI opinion, empty proof, contractor claim, or citizen silence.
+          </p>
+          <textarea
+            rows={2}
+            value={finalRationale}
+            onChange={(e) => setFinalRationale(e.target.value)}
+            disabled={busy}
+            placeholder="Record verification rationale before resolving, requesting rework, or escalating"
+            className="w-full rounded border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900 focus:border-[#24586D] focus:outline-none focus:ring-1 focus:ring-[#24586D]"
+          />
+          {role !== 'officer' &&
+          snap.consultationSummary?.latestOutcome &&
+          ['DENIED', 'PARTIAL'].includes(snap.consultationSummary.latestOutcome) ? (
+            <label className="flex items-center gap-2 text-[11px] text-amber-900">
+              <input
+                type="checkbox"
+                checked={overrideDispute}
+                onChange={(e) => setOverrideDispute(e.target.checked)}
+                className="accent-[#24586D]"
+              />
+              Supervisor override of citizen dispute
+            </label>
+          ) : null}
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              disabled={busy || snap.officialStatus === 'RESOLVED' || snap.officialStatus === 'CLOSED'}
+              onClick={() => void handleFinalDecision('RESOLVE')}
+              className="rounded bg-[#24586D] px-3 py-1.5 text-xs font-medium text-white hover:bg-[#1E4B5D] focus:outline-none focus:ring-2 focus:ring-[#24586D] disabled:opacity-50"
+            >
+              Mark resolved
+            </button>
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => void handleFinalDecision('REQUEST_REWORK')}
+              className="rounded border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-800 hover:bg-slate-50 focus:outline-none focus:ring-2 focus:ring-[#24586D] disabled:opacity-50"
+            >
+              Request rework
+            </button>
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => void handleFinalDecision('ESCALATE')}
+              className="rounded border border-amber-300 bg-white px-3 py-1.5 text-xs font-medium text-amber-900 hover:bg-amber-50 focus:outline-none focus:ring-2 focus:ring-amber-400 disabled:opacity-50"
+            >
+              Escalate
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  )
+}

@@ -232,7 +232,7 @@ export const FieldWorkTasksPanel: React.FC<FieldWorkTasksPanelProps> = ({
         <p className="text-xs text-[var(--ls-muted)]">Loading field tasks…</p>
       ) : tasks.length === 0 ? (
         <p className="text-xs text-[var(--ls-muted)]">
-          No field work tasks recorded for this grievance yet.
+          No standalone manual tasks recorded yet. Automated V4 work orders and email coordination appear in the Case v4 workflow panel below.
         </p>
       ) : (
         <div className="space-y-2">

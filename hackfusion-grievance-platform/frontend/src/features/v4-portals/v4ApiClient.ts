@@ -631,3 +631,356 @@ export async function submitWorkOrderDecision(params: {
     },
   )
 }
+
+// ---------------------------------------------------------------------------
+// V4 Lifecycle Coordination DTOs & Actions
+// ---------------------------------------------------------------------------
+
+export interface MatchedDirectoryContactDto {
+  dbId: string
+  contactId: string
+  fullName: string
+  designation: string
+  fieldTeam: string
+  email: string
+  jurisdictionLabel?: string | null
+  zoneOrWard?: string | null
+  responsibilities: string
+  limitations?: string | null
+  availability?: string | null
+  documentVersionId: string
+  rowNumber: number
+  score: number
+  matchReasons: string[]
+  isSelected: boolean
+}
+
+export interface CoordinationMailboxHealthDto {
+  connected: boolean
+  mailboxId?: string | null
+  emailAddress?: string | null
+  status: string
+  lastSyncError?: string | null
+  deliveryMode: string
+  deliveryNotice: string
+  canSendLive: boolean
+  disabledReason?: string | null
+}
+
+export interface CoordinationAttachmentDto {
+  id: string
+  filename: string
+  mimeType: string
+  sizeBytes: number
+  scanStatus: string
+}
+
+export interface CoordinationDraftDto {
+  outboundEmailId: string
+  commId?: string | null
+  sendStatus: string
+  recipientEmail: string
+  recipientName?: string | null
+  recipientDesignation?: string | null
+  contactId?: string | null
+  subject: string
+  bodyText: string
+  rfc822MessageId: string
+  providerMessageId?: string | null
+  providerThreadId?: string | null
+  draftSource?: string | null
+  errorDetail?: string | null
+  sentAtIso?: string | null
+  createdAtIso: string
+  updatedAtIso: string
+}
+
+export interface CoordinationDispatchDto {
+  dispatchId: string
+  workOrderId: string
+  responsiblePartyId: string
+  recipientEmail: string
+  contactVersion: string
+  sendMode: string
+  sendStatus: string
+  rfc822MessageId: string
+  providerMessageId?: string | null
+  providerThreadId?: string | null
+  ackDueIso?: string | null
+  commitmentDueIso?: string | null
+  createdAtIso: string
+}
+
+export interface CoordinationCommunicationDto {
+  commId: string
+  direction: string
+  deliveryStatus: string
+  senderEmail?: string | null
+  recipientEmail?: string | null
+  subject: string
+  bodyText: string
+  interpretation?: string | null
+  interpretationSummary?: string | null
+  etaHint?: string | null
+  quarantineReason?: string | null
+  providerThreadId?: string | null
+  rfc822MessageId?: string | null
+  inReplyTo?: string | null
+  attachments: string[]
+  sentAtIso?: string | null
+  createdAtIso: string
+}
+
+export interface CoordinationTimersDto {
+  officialSlaDueIso?: string | null
+  acknowledgementDueIso?: string | null
+  committedCompletionIso?: string | null
+  citizenVerificationDueIso?: string | null
+  reminderCount: number
+  maxReminders: number
+  ackOverdue: boolean
+  commitmentOverdue: boolean
+}
+
+export interface CoordinationProofSummaryDto {
+  packageId: string
+  version: number
+  requiresPhoto: boolean
+  noPhotoNote?: string | null
+  evidenceCount: number
+  consultationDueIso?: string | null
+}
+
+export interface CoordinationConsultationSummaryDto {
+  cycleId: string
+  status: string
+  evidenceVersion: number
+  citizenDueIso: string
+  officialSlaDueIso: string
+  replyCount: number
+  latestOutcome?: string | null
+  latestNote?: string | null
+  latestReceivedAtIso?: string | null
+}
+
+export interface V4CoordinationSnapshotDto {
+  caseId: string
+  trackingRef: string
+  officialStatus: string
+  departmentCode: string
+  departmentId: string
+  workOrderTaskId?: string | null
+  workOrderStatus?: string | null
+  workOrderRevision: number
+  epoch: number
+  threadStatus?: string | null
+  checkpointCursor?: string | null
+  selectedContactId?: string | null
+  contactMatchStatus: 'matched' | 'ambiguous' | 'not_found'
+  contactMatchNote: string
+  contractStatusLabel: string
+  contacts: MatchedDirectoryContactDto[]
+  mailbox: CoordinationMailboxHealthDto
+  citizenAttachments: CoordinationAttachmentDto[]
+  drafts: CoordinationDraftDto[]
+  dispatches: CoordinationDispatchDto[]
+  communications: CoordinationCommunicationDto[]
+  timers: CoordinationTimersDto
+  proofSummary?: CoordinationProofSummaryDto | null
+  consultationSummary?: CoordinationConsultationSummaryDto | null
+  nextRequiredAction: string
+}
+
+export interface ApproveAndSendDraftResponseDto {
+  caseId: string
+  outboundEmailId: string
+  commId: string
+  dispatchId?: string | null
+  sendStatus: string
+  providerMessageId?: string | null
+  providerThreadId?: string | null
+  rfc822MessageId: string
+  threadStatus: string
+  checkpointCursor: string
+  ackDueIso?: string | null
+  commitmentDueIso?: string | null
+  errorDetail?: string | null
+}
+
+export interface SyncRepliesResponseDto {
+  caseId: string
+  mailboxSynced: boolean
+  fetchedCount: number
+  correlatedCount: number
+  quarantinedCount: number
+  deduplicatedCount: number
+  autoReplyIgnoredCount: number
+  wokenThreads: number
+  note: string
+}
+
+export interface FinalOfficerDecisionResponseDto {
+  caseId: string
+  decision: string
+  officialStatus: string
+  workOrderStatus?: string | null
+  threadStatus?: string | null
+  checkpointCursor?: string | null
+  reviewPacketId?: string | null
+  note: string
+}
+
+export async function fetchCaseCoordination(params: {
+  role: 'officer' | 'supervisor' | 'admin'
+  caseId: string
+  authToken: string
+  apiBaseUrl?: string
+  signal?: AbortSignal
+}): Promise<V4ApiResult<V4CoordinationSnapshotDto>> {
+  const base = params.apiBaseUrl ?? DEFAULT_V4_API_BASE_URL
+  return v4FetchJson<V4CoordinationSnapshotDto>(
+    `${base}/v4/workspace/${encodeURIComponent(params.role)}/cases/${encodeURIComponent(params.caseId)}/coordination`,
+    params.authToken,
+    { method: 'GET', signal: params.signal },
+  )
+}
+
+export async function saveCaseCoordinationDraft(params: {
+  role: 'officer' | 'supervisor' | 'admin'
+  caseId: string
+  contactDbId: string
+  subject?: string
+  bodyText?: string
+  outboundEmailId?: string | null
+  authToken: string
+  apiBaseUrl?: string
+}): Promise<V4ApiResult<CoordinationDraftDto>> {
+  const base = params.apiBaseUrl ?? DEFAULT_V4_API_BASE_URL
+  return v4FetchJson<CoordinationDraftDto>(
+    `${base}/v4/workspace/${encodeURIComponent(params.role)}/cases/${encodeURIComponent(params.caseId)}/coordination/draft`,
+    params.authToken,
+    {
+      method: 'POST',
+      body: JSON.stringify({
+        contactDbId: params.contactDbId,
+        subject: params.subject ?? null,
+        bodyText: params.bodyText ?? null,
+        outboundEmailId: params.outboundEmailId ?? null,
+      }),
+    },
+  )
+}
+
+export async function approveAndSendCoordinationDraft(params: {
+  role: 'officer' | 'supervisor' | 'admin'
+  caseId: string
+  outboundEmailId: string
+  subject?: string
+  bodyText?: string
+  ackDueHours?: number
+  commitmentDueHours?: number
+  officerConfirmationNote?: string
+  authToken: string
+  apiBaseUrl?: string
+}): Promise<V4ApiResult<ApproveAndSendDraftResponseDto>> {
+  const base = params.apiBaseUrl ?? DEFAULT_V4_API_BASE_URL
+  return v4FetchJson<ApproveAndSendDraftResponseDto>(
+    `${base}/v4/workspace/${encodeURIComponent(params.role)}/cases/${encodeURIComponent(params.caseId)}/coordination/send`,
+    params.authToken,
+    {
+      method: 'POST',
+      body: JSON.stringify({
+        outboundEmailId: params.outboundEmailId,
+        subject: params.subject ?? null,
+        bodyText: params.bodyText ?? null,
+        ackDueHours: params.ackDueHours ?? 24,
+        commitmentDueHours: params.commitmentDueHours ?? 72,
+        officerConfirmationNote: params.officerConfirmationNote ?? '',
+      }),
+    },
+  )
+}
+
+export async function syncCaseCoordinationReplies(params: {
+  role: 'officer' | 'supervisor' | 'admin'
+  caseId: string
+  authToken: string
+  apiBaseUrl?: string
+}): Promise<V4ApiResult<SyncRepliesResponseDto>> {
+  const base = params.apiBaseUrl ?? DEFAULT_V4_API_BASE_URL
+  return v4FetchJson<SyncRepliesResponseDto>(
+    `${base}/v4/workspace/${encodeURIComponent(params.role)}/cases/${encodeURIComponent(params.caseId)}/coordination/sync-replies`,
+    params.authToken,
+    { method: 'POST' },
+  )
+}
+
+export async function submitCaseInternalProof(params: {
+  role: 'officer' | 'supervisor' | 'admin'
+  caseId: string
+  note: string
+  evidenceRefs?: string[]
+  requiresPhoto?: boolean
+  noPhotoJustification?: string | null
+  authToken: string
+  apiBaseUrl?: string
+}): Promise<V4ApiResult<CoordinationProofSummaryDto>> {
+  const base = params.apiBaseUrl ?? DEFAULT_V4_API_BASE_URL
+  return v4FetchJson<CoordinationProofSummaryDto>(
+    `${base}/v4/workspace/${encodeURIComponent(params.role)}/cases/${encodeURIComponent(params.caseId)}/proof/internal`,
+    params.authToken,
+    {
+      method: 'POST',
+      body: JSON.stringify({
+        note: params.note,
+        evidenceRefs: params.evidenceRefs ?? [],
+        requiresPhoto: params.requiresPhoto ?? true,
+        noPhotoJustification: params.noPhotoJustification ?? null,
+      }),
+    },
+  )
+}
+
+export async function startCaseCitizenVerification(params: {
+  role: 'officer' | 'supervisor' | 'admin'
+  caseId: string
+  citizenWindowHours?: number
+  authToken: string
+  apiBaseUrl?: string
+}): Promise<V4ApiResult<CoordinationConsultationSummaryDto>> {
+  const base = params.apiBaseUrl ?? DEFAULT_V4_API_BASE_URL
+  return v4FetchJson<CoordinationConsultationSummaryDto>(
+    `${base}/v4/workspace/${encodeURIComponent(params.role)}/cases/${encodeURIComponent(params.caseId)}/verification/start`,
+    params.authToken,
+    {
+      method: 'POST',
+      body: JSON.stringify({ citizenWindowHours: params.citizenWindowHours ?? 72 }),
+    },
+  )
+}
+
+export async function submitFinalOfficerDecision(params: {
+  role: 'officer' | 'supervisor' | 'admin'
+  caseId: string
+  decision: 'RESOLVE' | 'REQUEST_REWORK' | 'ESCALATE'
+  rationale: string
+  nonPhotoJustification?: string | null
+  overrideDispute?: boolean
+  authToken: string
+  apiBaseUrl?: string
+}): Promise<V4ApiResult<FinalOfficerDecisionResponseDto>> {
+  const base = params.apiBaseUrl ?? DEFAULT_V4_API_BASE_URL
+  return v4FetchJson<FinalOfficerDecisionResponseDto>(
+    `${base}/v4/workspace/${encodeURIComponent(params.role)}/cases/${encodeURIComponent(params.caseId)}/decision/final`,
+    params.authToken,
+    {
+      method: 'POST',
+      body: JSON.stringify({
+        decision: params.decision,
+        rationale: params.rationale,
+        nonPhotoJustification: params.nonPhotoJustification ?? null,
+        overrideDispute: params.overrideDispute ?? false,
+      }),
+    },
+  )
+}

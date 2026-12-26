@@ -1329,9 +1329,9 @@ class FieldworkService:
 
             email_svc = outbound_service
             if email_svc is None:
-                from app.features.department_ai.email_service import build_email_service
+                from app.features.department_ai.email_service import build_department_email_service
 
-                email_svc = build_email_service(self._settings)
+                email_svc = build_department_email_service(self._settings)
 
             conn.execute(
                 "UPDATE app.field_work_communications SET outbound_email_id = %s, "
