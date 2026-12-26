@@ -1356,4 +1356,45 @@ describe('LokSuno Sahayak interactive grievance pre-filling', () => {
     const durationSelect = screen.getByLabelText(/How long has this been happening/i) as HTMLSelectElement
     expect(durationSelect.value).toBe('days_1_7')
   })
+
+  it('rejects non-civic emoticon input ":)" in collecting_issue instead of preparing a fake draft', async () => {
+    vi.stubGlobal('fetch', buildApiFetchMock())
+
+    render(
+      <LocaleProvider>
+        <NewGrievanceScreen
+          categories={CATEGORIES}
+          jurisdictions={JURISDICTIONS}
+          catalogLoading={false}
+          catalogError={null}
+          onRetryCatalog={vi.fn()}
+          onCreated={vi.fn()}
+          onCancel={vi.fn()}
+        />
+        <CitizenSupportCompanion />
+      </LocaleProvider>,
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: /Open LokSuno Support Assistant/i }))
+    fireEvent.click(screen.getByRole('button', { name: /Draft grievance for me/i }))
+
+    await waitFor(() => {
+      expect(
+        screen.getByText(/Please briefly describe the civic issue you want to report/i),
+      ).toBeInTheDocument()
+    })
+
+    fireEvent.change(screen.getByPlaceholderText('Ask LokSuno Sahayak...'), {
+      target: { value: ':)' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }))
+
+    await waitFor(() => {
+      expect(
+        screen.getByText(/That does not look like a civic grievance description/i),
+      ).toBeInTheDocument()
+    })
+    expect(screen.queryByText(/Title: :\)/i)).not.toBeInTheDocument()
+    expect(screen.queryByText(/Matched category/i)).not.toBeInTheDocument()
+  })
 })

@@ -2,9 +2,11 @@ import { describe, expect, it } from 'vitest'
 import {
   extractCitizenIssueText,
   isBoilerplateDraftDescription,
+  looksLikeCivicProblem,
   matchCategoryFromCatalog,
+  matchJurisdictionFromText,
 } from './agentDraftEngine'
-import type { CategoryMasterItem } from '../../types/citizen'
+import type { CategoryMasterItem, JurisdictionItem } from '../../types/citizen'
 
 const SAMPLE_CATEGORIES: CategoryMasterItem[] = [
   {
@@ -109,5 +111,38 @@ describe('extractCitizenIssueText', () => {
         'A burst drinking water pipeline has been leaking for 3 days near Vazirabad Chowk.',
       ),
     ).toBe(false)
+  })
+
+  it('rejects non-civic punctuation/emoticon inputs like ":)" and matches explicit Taluka without "Bharat Nagar" -> "Nagar" collision', () => {
+    expect(looksLikeCivicProblem(':)')).toBe(false)
+    expect(looksLikeCivicProblem('ok')).toBe(false)
+    expect(looksLikeCivicProblem('fallen electric pole')).toBe(true)
+
+    const statewideJurisdictions: JurisdictionItem[] = [
+      {
+        id: 'jur-nagar',
+        jurisdiction_code: 'MH-AHILYANAGAR-NAGAR',
+        name: 'Nagar',
+        jurisdiction_level: 'TALUKA',
+      },
+      {
+        id: 'jur-nagpur-rural',
+        jurisdiction_code: 'MH-NAGPUR-RURAL',
+        name: 'Nagpur (Rural)',
+        jurisdiction_level: 'TALUKA',
+      },
+      {
+        id: 'jur-nagpur-urban',
+        jurisdiction_code: 'MH-NAGPUR-URBAN',
+        name: 'Nagpur (Urban)',
+        jurisdiction_level: 'TALUKA',
+      },
+    ]
+
+    const matched = matchJurisdictionFromText(
+      'Bharat Nagar, Nagpur, Nagpur Urban Taluka',
+      statewideJurisdictions,
+    )
+    expect(matched?.name).toBe('Nagpur (Urban)')
   })
 })
