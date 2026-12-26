@@ -650,6 +650,12 @@ class PrivateProofIntakeService:
     def list_package_evidence(self, package_id: str) -> list[StoredProofEvidence]:
         return self._repo.list_package_evidence(package_id)
 
+    def get_package(self, package_id: str) -> ProofPackageRecord | None:
+        return self._repo.get_package(package_id)
+
+    def list_packages_for_case(self, case_id: str) -> list[ProofPackageRecord]:
+        return self._repo.list_packages_for_case(case_id)
+
     def export_c3_packet(
         self,
         package_id: str,

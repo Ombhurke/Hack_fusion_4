@@ -323,6 +323,9 @@ class ConsultationCycleService:
     def get_reply_history(self, cycle_id: str) -> list[ConsultationReplyRecord]:
         return self._repo.list_replies(cycle_id)
 
+    def list_cycles_for_case(self, case_id: str) -> list[ConsultationCycleRecord]:
+        return self._repo.list_cycles_for_case(case_id)
+
     def get_cycle(self, cycle_id: str) -> ConsultationCycleRecord:
         cycle = self._repo.get_cycle(cycle_id)
         if cycle is None:

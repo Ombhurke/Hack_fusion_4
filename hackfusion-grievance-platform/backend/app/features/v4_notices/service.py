@@ -201,7 +201,11 @@ class MilestoneNotificationService:
                 error_class="AUDIENCE_ROLE_NOT_ALLOWED",
                 template_revision=frozen_tpl,
             )
-            self._repo.save_receipt(receipt, frozen_template_rev=frozen_tpl)
+            self._repo.save_receipt(
+                receipt,
+                frozen_template_rev=frozen_tpl,
+                grievance_id=intent.case_id,
+            )
             return receipt
 
         # Never alert officer/citizen for an uncommitted transition.
@@ -218,7 +222,11 @@ class MilestoneNotificationService:
                 error_class="AWAITING_CANONICAL_COMMIT",
                 template_revision=frozen_tpl,
             )
-            self._repo.save_receipt(receipt, frozen_template_rev=frozen_tpl)
+            self._repo.save_receipt(
+                receipt,
+                frozen_template_rev=frozen_tpl,
+                grievance_id=intent.case_id,
+            )
             return receipt
 
         # Respect recipient opt-out (external channels suppressed; in_app remains available).
@@ -235,7 +243,11 @@ class MilestoneNotificationService:
                 error_class="OPTED_OUT",
                 template_revision=frozen_tpl,
             )
-            self._repo.save_receipt(receipt, frozen_template_rev=frozen_tpl)
+            self._repo.save_receipt(
+                receipt,
+                frozen_template_rev=frozen_tpl,
+                grievance_id=intent.case_id,
+            )
             return receipt
 
         rendered = render_milestone_message(intent)
@@ -256,7 +268,11 @@ class MilestoneNotificationService:
                 delivered_at=now,
                 template_revision=frozen_tpl,
             )
-            self._repo.save_receipt(receipt, frozen_template_rev=frozen_tpl)
+            self._repo.save_receipt(
+                receipt,
+                frozen_template_rev=frozen_tpl,
+                grievance_id=intent.case_id,
+            )
             return receipt
 
         if self._adapter is None or intent.channel == "webhook_disabled":
@@ -272,7 +288,11 @@ class MilestoneNotificationService:
                 error_class="CHANNEL_DISABLED_MANUAL_FALLBACK",
                 template_revision=frozen_tpl,
             )
-            self._repo.save_receipt(receipt, frozen_template_rev=frozen_tpl)
+            self._repo.save_receipt(
+                receipt,
+                frozen_template_rev=frozen_tpl,
+                grievance_id=intent.case_id,
+            )
             return receipt
 
         res = self._adapter.send(
@@ -298,7 +318,11 @@ class MilestoneNotificationService:
             error_class=res.error_class,
             template_revision=frozen_tpl,
         )
-        self._repo.save_receipt(receipt, frozen_template_rev=frozen_tpl)
+        self._repo.save_receipt(
+            receipt,
+            frozen_template_rev=frozen_tpl,
+            grievance_id=intent.case_id,
+        )
         return receipt
 
     def reconcile_uncertain(self, logical_notice_id: str) -> C7NotificationReceipt:
@@ -326,3 +350,6 @@ class MilestoneNotificationService:
 
     def list_receipts(self) -> list[C7NotificationReceipt]:
         return self._repo.list_receipts()
+
+    def list_receipts_for_case(self, case_id: str) -> list[C7NotificationReceipt]:
+        return self._repo.list_receipts_for_case(case_id)

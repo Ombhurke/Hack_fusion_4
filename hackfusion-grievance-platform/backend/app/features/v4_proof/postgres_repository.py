@@ -234,6 +234,38 @@ class PostgresProofRepository:
         ).fetchall()
         return [self._row_to_evidence(r) for r in rows]
 
+    def list_packages_for_case(self, case_id: str) -> list[ProofPackageRecord]:
+        rows = self._conn.execute(
+            """
+            SELECT package_id, version, case_id::text, incident_id, task_id,
+                   attempt_number, cycle_id, approved_shared_repair,
+                   requires_photo, no_photo_intake_note, consultation_due_at,
+                   legal_hold, created_at
+            FROM app.v4_proof_packages
+            WHERE case_id = %s
+            ORDER BY version DESC, created_at DESC
+            """,
+            (case_id,),
+        ).fetchall()
+        return [
+            ProofPackageRecord(
+                package_id=row[0],
+                version=int(row[1]),
+                case_id=row[2],
+                incident_id=row[3],
+                task_id=row[4],
+                attempt_number=int(row[5]),
+                cycle_id=row[6],
+                approved_shared_repair=bool(row[7]),
+                requires_photo=bool(row[8]),
+                no_photo_intake_note=row[9],
+                consultation_due_at=row[10],
+                legal_hold=bool(row[11]),
+                created_at=row[12],
+            )
+            for row in rows
+        ]
+
     def list_all_evidence(self) -> list[StoredProofEvidence]:
         rows = self._conn.execute(
             f"SELECT {self._EVIDENCE_COLS} FROM app.v4_proof_evidence "

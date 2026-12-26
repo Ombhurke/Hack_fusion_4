@@ -1,5 +1,9 @@
--- DRAFT SQL (B06 — Frozen Coverage Snapshots)
+-- DRAFT SQL (B06 — Frozen Response Coverage Snapshots)
 -- For Developer A review, numbering, and publication under supabase/migrations/.
+-- Developer B MUST NOT apply this directly to shared/hosted databases.
+-- Dependencies: app.v4_consultation_cycles(cycle_id) [B05], app.staff_assignments.
+
+BEGIN;
 
 CREATE TABLE IF NOT EXISTS app.v4_coverage_snapshots (
     snapshot_id TEXT PRIMARY KEY,
@@ -18,10 +22,46 @@ CREATE TABLE IF NOT EXISTS app.v4_coverage_snapshots (
     invalid_count INTEGER NOT NULL CHECK (invalid_count >= 0),
     timed_out_count INTEGER NOT NULL CHECK (timed_out_count >= 0),
     unreachable_count INTEGER NOT NULL CHECK (unreachable_count >= 0),
-    coverage_ratio DOUBLE PRECISION NULL,
+    coverage_ratio DOUBLE PRECISION NULL
+        CHECK (coverage_ratio IS NULL OR (coverage_ratio >= 0.0 AND coverage_ratio <= 1.0)),
     unresolved_segments TEXT[] NOT NULL DEFAULT ARRAY[]::TEXT[],
     read_only_counters BOOLEAN NOT NULL DEFAULT true CHECK (read_only_counters = true)
 );
 
+CREATE INDEX IF NOT EXISTS idx_v4_coverage_snapshots_cycle
+    ON app.v4_coverage_snapshots (cycle_id, frozen_at DESC);
+
 ALTER TABLE app.v4_coverage_snapshots ENABLE ROW LEVEL SECURITY;
 ALTER TABLE app.v4_coverage_snapshots FORCE ROW LEVEL SECURITY;
+
+REVOKE ALL ON TABLE app.v4_coverage_snapshots FROM PUBLIC, anon;
+GRANT SELECT ON TABLE app.v4_coverage_snapshots TO authenticated;
+GRANT ALL ON TABLE app.v4_coverage_snapshots TO service_role;
+
+DROP POLICY IF EXISTS v4_coverage_snapshots_service_all ON app.v4_coverage_snapshots;
+CREATE POLICY v4_coverage_snapshots_service_all ON app.v4_coverage_snapshots
+    FOR ALL TO service_role USING (true) WITH CHECK (true);
+
+-- Cohort response coverage counters are staff-only (citizens never see other citizens' tallies).
+DROP POLICY IF EXISTS v4_coverage_snapshots_staff_select ON app.v4_coverage_snapshots;
+CREATE POLICY v4_coverage_snapshots_staff_select ON app.v4_coverage_snapshots
+    FOR SELECT TO authenticated
+    USING (
+        EXISTS (
+            SELECT 1 FROM app.v4_consultation_cycles c
+            JOIN app.grievances g ON g.id = c.grievance_id
+            JOIN app.staff_assignments sa ON sa.department_id = g.department_id OR sa.role = 'admin'
+            WHERE c.cycle_id = v4_coverage_snapshots.cycle_id
+              AND sa.user_id = auth.uid()
+              AND sa.is_active = true
+              AND (sa.expires_at IS NULL OR sa.expires_at > now())
+              AND sa.role IN ('officer', 'supervisor', 'admin')
+        )
+    );
+
+COMMIT;
+
+-- ROLLBACK NOTES:
+-- Reverse DDL (safe to drop before B05):
+--   DROP TABLE IF EXISTS app.v4_coverage_snapshots;
+-- Snapshots are immutable audit records derived from B05 replies; archive before dropping.

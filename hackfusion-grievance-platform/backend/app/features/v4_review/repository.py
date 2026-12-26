@@ -10,6 +10,8 @@ from app.features.v4_review.service import ReviewQueueEntry
 class ReviewDeskRepositoryPort(Protocol):
     def save_entry(self, entry: ReviewQueueEntry) -> None: ...
     def get_entry(self, packet_id: str) -> ReviewQueueEntry | None: ...
+    def list_entries_for_case(self, case_id: str) -> list[ReviewQueueEntry]: ...
+    def list_queue_entries(self, *, status: str | None = None) -> list[ReviewQueueEntry]: ...
 
 
 class InMemoryReviewDeskRepository:
@@ -23,3 +25,12 @@ class InMemoryReviewDeskRepository:
 
     def get_entry(self, packet_id: str) -> ReviewQueueEntry | None:
         return self._entries.get(packet_id)
+
+    def list_entries_for_case(self, case_id: str) -> list[ReviewQueueEntry]:
+        return [e for e in self._entries.values() if e.packet.case_id == case_id]
+
+    def list_queue_entries(self, *, status: str | None = None) -> list[ReviewQueueEntry]:
+        items = list(self._entries.values())
+        if status is not None:
+            items = [e for e in items if e.status == status]
+        return items

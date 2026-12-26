@@ -12,7 +12,7 @@ from dataclasses import dataclass
 from typing import Literal, Protocol
 
 from fastapi import APIRouter, Depends, HTTPException, status
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 WorkspaceRole = Literal["citizen", "officer", "supervisor", "admin"]
 
@@ -30,11 +30,28 @@ class WorkspaceConsultationView(BaseModel):
     citizenDueIso: str
 
 
+class WorkspaceCapabilities(BaseModel):
+    """Server-computed permissions & route availability for UI gating (never client-assumed)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    canUploadProof: bool = False
+    canSubmitConsultation: bool = False
+    canViewNotices: bool = False
+    canViewCoverage: bool = False
+    canSubmitReview: bool = False
+    canViewRecurrence: bool = False
+    disabledReason: str | None = None
+
+
 class WorkspaceProofPackageView(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     packageId: str
     version: int
+    attemptNumber: int = 1
+    cycleId: str | None = None
+    requiresPhoto: bool = True
     consultationDueIso: str | None = None
 
 
@@ -55,6 +72,7 @@ class V4WorkspaceCasePayload(BaseModel):
     slaDueIso: str | None = None
     consultation: WorkspaceConsultationView | None = None
     proofPackage: WorkspaceProofPackageView | None = None
+    capabilities: WorkspaceCapabilities = Field(default_factory=WorkspaceCapabilities)
 
 
 @dataclass(frozen=True)

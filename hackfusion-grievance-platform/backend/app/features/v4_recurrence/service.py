@@ -123,7 +123,13 @@ class RecurrenceWatchService:
             raise KeyError(f"Unknown watch_id: {watch_id}")
         if not watch.active or report.occurred_at > watch.expires_at:
             out = RecurrenceMatchOutcome(classification="expired_watch_ignored")
-            self._repo.save_match(dedupe_key, out)
+            self._repo.save_match(
+                dedupe_key,
+                out,
+                watch_id=watch_id,
+                source_event_id=report.event_id,
+                candidate_grievance_id=report.case_id,
+            )
             return out
 
         if (
@@ -131,19 +137,37 @@ class RecurrenceWatchService:
             or report.category_id != watch.category_id
         ):
             out = RecurrenceMatchOutcome(classification="different_category")
-            self._repo.save_match(dedupe_key, out)
+            self._repo.save_match(
+                dedupe_key,
+                out,
+                watch_id=watch_id,
+                source_event_id=report.event_id,
+                candidate_grievance_id=report.case_id,
+            )
             return out
 
         if not report.asset_or_segment_id or (
             report.location_accuracy_m is not None and report.location_accuracy_m > 150.0
         ):
             out = RecurrenceMatchOutcome(classification="location_unavailable_manual_review")
-            self._repo.save_match(dedupe_key, out)
+            self._repo.save_match(
+                dedupe_key,
+                out,
+                watch_id=watch_id,
+                source_event_id=report.event_id,
+                candidate_grievance_id=report.case_id,
+            )
             return out
 
         if report.asset_or_segment_id != watch.asset_or_segment_id:
             out = RecurrenceMatchOutcome(classification="adjacent_defect")
-            self._repo.save_match(dedupe_key, out)
+            self._repo.save_match(
+                dedupe_key,
+                out,
+                watch_id=watch_id,
+                source_event_id=report.event_id,
+                candidate_grievance_id=report.case_id,
+            )
             return out
 
         candidate = C6RecurrenceOrDisputeEvent(
@@ -161,8 +185,23 @@ class RecurrenceWatchService:
             classification="possible_recurrence",
             candidate_event=candidate,
         )
-        self._repo.save_match(dedupe_key, out)
+        self._repo.save_match(
+            dedupe_key,
+            out,
+            watch_id=watch_id,
+            source_event_id=report.event_id,
+            candidate_grievance_id=report.case_id,
+        )
         return out
+
+    def get_watch(self, watch_id: str) -> RecurrenceWatchRecord | None:
+        return self._repo.get_watch(watch_id)
+
+    def list_watches_for_case(self, case_id: str) -> list[RecurrenceWatchRecord]:
+        return self._repo.list_watches_for_case(case_id)
+
+    def list_candidates_for_watch(self, watch_id: str) -> list[RecurrenceMatchOutcome]:
+        return self._repo.list_candidates_for_watch(watch_id)
 
     def cancel_superseded_watch(self, watch_id: str) -> None:
         watch = self._repo.get_watch(watch_id)

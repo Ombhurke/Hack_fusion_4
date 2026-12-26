@@ -94,6 +94,47 @@ class PostgresConsultationRepository:
             created_at=row[15],
         )
 
+    def list_cycles_for_case(self, case_id: str) -> list[ConsultationCycleRecord]:
+        rows = self._conn.execute(
+            """
+            SELECT cycle_id, grievance_id::text, attempt_number, epoch, evidence_version,
+                   prior_cycle_id, eligible_case_ids, calendar_version,
+                   notice_verified_at, proof_accessible_at, official_sla_due_at,
+                   acknowledgement_due_at, committed_completion_at, citizen_due_at,
+                   status, created_at
+            FROM app.v4_consultation_cycles
+            WHERE grievance_id = %s OR %s = ANY(eligible_case_ids)
+            ORDER BY created_at DESC
+            """,
+            (case_id, case_id),
+        ).fetchall()
+        results: list[ConsultationCycleRecord] = []
+        for row in rows:
+            anchor = max(row[8], row[9])
+            reminders = tuple(anchor + timedelta(days=d) for d in DEFAULT_REMINDER_DAYS)
+            results.append(
+                ConsultationCycleRecord(
+                    cycle_id=row[0],
+                    case_id=row[1],
+                    attempt_number=int(row[2]),
+                    epoch=int(row[3]),
+                    evidence_version=int(row[4]),
+                    prior_cycle_id=row[5],
+                    eligible_case_ids=tuple(row[6] or ()),
+                    calendar_version=row[7],
+                    notice_verified_at=row[8],
+                    proof_accessible_at=row[9],
+                    official_sla_due_at=row[10],
+                    acknowledgement_due_at=row[11],
+                    committed_completion_at=row[12],
+                    citizen_due_at=row[13],
+                    reminder_due_at=reminders,
+                    status=row[14],
+                    created_at=row[15],
+                )
+            )
+        return results
+
     def get_active_cycle_id(self, case_id: str, attempt_number: int) -> str | None:
         row = self._conn.execute(
             """

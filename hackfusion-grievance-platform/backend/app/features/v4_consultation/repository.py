@@ -10,6 +10,7 @@ from app.features.v4_consultation.service import ConsultationCycleRecord, Consul
 class ConsultationRepositoryPort(Protocol):
     def save_cycle(self, cycle: ConsultationCycleRecord) -> None: ...
     def get_cycle(self, cycle_id: str) -> ConsultationCycleRecord | None: ...
+    def list_cycles_for_case(self, case_id: str) -> list[ConsultationCycleRecord]: ...
     def get_active_cycle_id(self, case_id: str, attempt_number: int) -> str | None: ...
     def clear_active_cycle(self, case_id: str, attempt_number: int) -> None: ...
     def save_reply(self, reply: ConsultationReplyRecord) -> None: ...
@@ -36,6 +37,13 @@ class InMemoryConsultationRepository:
 
     def get_cycle(self, cycle_id: str) -> ConsultationCycleRecord | None:
         return self._cycles.get(cycle_id)
+
+    def list_cycles_for_case(self, case_id: str) -> list[ConsultationCycleRecord]:
+        return [
+            c
+            for c in self._cycles.values()
+            if c.case_id == case_id or case_id in c.eligible_case_ids
+        ]
 
     def get_active_cycle_id(self, case_id: str, attempt_number: int) -> str | None:
         return self._active.get((case_id, attempt_number))

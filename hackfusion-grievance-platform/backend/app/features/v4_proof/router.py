@@ -19,6 +19,7 @@ from fastapi import APIRouter, Depends, File, Form, Header, HTTPException, Uploa
 from app.features.v4_proof.schemas import (
     AudienceScope,
     ProofEvidencePublicResponse,
+    ProofPackageRecord,
     ProofPackageUploadRequest,
     SignedProofLink,
     SourceRole,
@@ -178,6 +179,51 @@ async def upload_proof_evidence_route(
     except ContractRejectionError as exc:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
     return to_public_evidence_response(stored, role_scope=caller.role_scope)
+
+
+@router.get("/cases/{case_id}/packages", response_model=list[ProofPackageRecord])
+def list_case_proof_packages_route(
+    case_id: str,
+    caller: ProofCallerScope = Depends(get_proof_caller_scope),
+    svc: PrivateProofIntakeService = Depends(get_v4_proof_service),
+) -> list[ProofPackageRecord]:
+    if case_id not in caller.authorized_case_ids:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Caller is not authorized to list proof packages for this case.",
+        )
+    return svc.list_packages_for_case(case_id)
+
+
+@router.get(
+    "/packages/{package_id}/evidence",
+    response_model=list[ProofEvidencePublicResponse],
+)
+def list_package_evidence_route(
+    package_id: str,
+    caller: ProofCallerScope = Depends(get_proof_caller_scope),
+    svc: PrivateProofIntakeService = Depends(get_v4_proof_service),
+) -> list[ProofEvidencePublicResponse]:
+    pkg = svc.get_package(package_id)
+    if pkg is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Proof package '{package_id}' not found.",
+        )
+    if caller.role_scope != "public_safe" and pkg.case_id not in caller.authorized_case_ids:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Caller is not authorized to view evidence for this proof package.",
+        )
+    items = svc.list_package_evidence(package_id)
+    # public_safe callers may only see finalized items with sanitized derivatives.
+    if caller.role_scope == "public_safe":
+        items = [
+            i
+            for i in items
+            if i.upload_state == "FINALIZED" and "public_safe" in i.redacted_derivatives
+        ]
+    return [to_public_evidence_response(i, role_scope=caller.role_scope) for i in items]
 
 
 @router.get("/packages/{package_id}/c3", response_model=C3ProofAssessmentPacket)

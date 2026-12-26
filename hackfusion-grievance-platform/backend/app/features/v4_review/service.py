@@ -160,3 +160,9 @@ class IndependentReviewDeskService:
         if entry is None:
             raise ContractRejectionError("SCOPE_MISMATCH", f"Unknown review packet {packet_id}.")
         return entry
+
+    def list_entries_for_case(self, case_id: str) -> list[ReviewQueueEntry]:
+        return self._repo.list_entries_for_case(case_id)
+
+    def list_queue_entries(self, *, status: str | None = None) -> list[ReviewQueueEntry]:
+        return self._repo.list_queue_entries(status=status)

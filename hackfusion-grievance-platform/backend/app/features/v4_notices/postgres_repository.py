@@ -20,8 +20,18 @@ class PostgresNoticeReceiptRepository:
     def __init__(self, conn: psycopg.Connection[Any]) -> None:
         self._conn = conn
 
-    def save_receipt(self, receipt: C7NotificationReceipt, *, frozen_template_rev: str) -> None:
-        grievance_id = receipt.redacted_facts.get("case_id")
+    def save_receipt(
+        self,
+        receipt: C7NotificationReceipt,
+        *,
+        frozen_template_rev: str,
+        grievance_id: str | None = None,
+    ) -> None:
+        resolved_grievance_id = grievance_id or receipt.redacted_facts.get("case_id")
+        if not resolved_grievance_id:
+            raise ValueError(
+                "grievance_id is required to persist app.v4_notification_receipts."
+            )
         self._conn.execute(
             """
             INSERT INTO app.v4_notification_receipts (
@@ -39,7 +49,7 @@ class PostgresNoticeReceiptRepository:
             (
                 receipt.action_id,
                 receipt.logical_notice_id,
-                grievance_id,
+                resolved_grievance_id,
                 receipt.channel,
                 receipt.audience_key,
                 receipt.visibility,
@@ -98,5 +108,19 @@ class PostgresNoticeReceiptRepository:
             FROM app.v4_notification_receipts
             ORDER BY recorded_at ASC
             """
+        ).fetchall()
+        return [self._row_to_receipt(r) for r in rows]
+
+    def list_receipts_for_case(self, case_id: str) -> list[C7NotificationReceipt]:
+        rows = self._conn.execute(
+            """
+            SELECT action_id, logical_notice_id, channel, audience_key,
+                   visibility, receipt_status, redacted_facts,
+                   template_revision, error_class, recorded_at, delivered_at
+            FROM app.v4_notification_receipts
+            WHERE grievance_id = %s
+            ORDER BY recorded_at DESC
+            """,
+            (case_id,),
         ).fetchall()
         return [self._row_to_receipt(r) for r in rows]
