@@ -1188,3 +1188,120 @@ def register_default_v4_a04_a05_plan_handler(
         )
 
     register_v4_worker_handler(graph_revision, _plan_handler)
+
+
+def register_default_v4_a07_dispatch_prep_handler(
+    settings: object,
+    *,
+    graph_revision: str = "v4-a07-dispatch-prep-v1",
+) -> None:
+    """Register post-approval dispatch preparation step (NEVER auto-sends external mail).
+
+    Checks real mailbox connectivity and `EMAIL_DELIVERY_MODE` policy, records a safe
+    `dispatch.prepared_no_send` receipt on the work order, and parks the thread at
+    `a07:AWAITING_DISPATCH_OR_FIELD_PROOF` releasing the worker lease cleanly.
+    """
+    import json as _json
+
+    from app.core.database import open_backend_service_transaction
+    from app.core.email_delivery_policy import describe_email_delivery_mode
+    from app.features.v4_runtime import (
+        StepOutcome,
+        get_v4_worker_handler,
+        register_v4_worker_handler,
+    )
+
+    if get_v4_worker_handler(graph_revision) is not None:
+        return
+
+    def _prep_handler(ctx: DurableExecutionContext) -> StepOutcome:
+        case_key = ctx.thread.grievance_id or ctx.thread.case_id
+        with open_backend_service_transaction(settings) as conn:  # type: ignore[arg-type]
+            g_row = conn.execute(
+                """
+                SELECT g.id::text, g.department_id::text, g.tracking_ref
+                FROM app.grievances g
+                WHERE g.id::text = %s OR g.tracking_ref = %s
+                LIMIT 1
+                """,
+                (str(case_key), str(case_key)),
+            ).fetchone()
+            gid = str(g_row[0]) if g_row else str(case_key)
+            dept_uuid = str(g_row[1]) if g_row else None
+
+            mb_status = "none"
+            if dept_uuid:
+                mb_row = conn.execute(
+                    """
+                    SELECT status FROM app.department_mailbox_connections
+                    WHERE department_id = %s::uuid
+                    ORDER BY updated_at DESC LIMIT 1
+                    """,
+                    (dept_uuid,),
+                ).fetchone()
+                if mb_row is not None:
+                    mb_status = str(mb_row[0])
+
+            wo_row = conn.execute(
+                """
+                SELECT id::text, task_id, status, responsible_party_id
+                FROM app.v4_work_order_tasks
+                WHERE case_id = %s
+                ORDER BY updated_at DESC LIMIT 1
+                """,
+                (gid,),
+            ).fetchone()
+            delivery_notice = describe_email_delivery_mode(settings)  # type: ignore[arg-type]
+            delivery_mode = str(getattr(settings, "email_delivery_mode", "disabled") or "disabled")
+            dispatch_state = (
+                "AWAITING_FIELD_PROOF_INTERNAL"
+                if (wo_row is None or wo_row[3] is None)
+                else ("READY_MANUAL_DRAFT" if mb_status == "connected" else "MANUAL_COPY")
+            )
+            if wo_row is not None:
+                conn.execute(
+                    """
+                    INSERT INTO app.v4_work_order_events (
+                        work_order_task_pk, event_kind, actor_id, note, event_payload
+                    )
+                    VALUES (%s::uuid, 'dispatch.prepared_no_send', 'backend_worker', %s, %s::jsonb)
+                    """,
+                    (
+                        str(wo_row[0]),
+                        f"Prepared {dispatch_state} (no automatic external email sent).",
+                        _json.dumps(
+                            {
+                                "dispatch_state": dispatch_state,
+                                "mailbox_status": mb_status,
+                                "email_delivery_mode": delivery_mode,
+                                "automatic_send": False,
+                            }
+                        ),
+                    ),
+                )
+
+            prev_payload = dict(ctx.thread.checkpoint_payload or {})
+            prev_payload.pop("advance_to_graph_revision", None)
+            prev_payload.update(
+                {
+                    "dispatch_state": dispatch_state,
+                    "mailbox_status": mb_status,
+                    "email_delivery_mode": delivery_mode,
+                    "delivery_mode_notice": delivery_notice,
+                    "automatic_send_executed": False,
+                    "next_permitted_action": (
+                        "SUBMIT_FIELD_INSPECTION_PROOF"
+                        if dispatch_state == "AWAITING_FIELD_PROOF_INTERNAL"
+                        else "REVIEW_DRAFT_AND_DISPATCH_OR_SUBMIT_PROOF"
+                    ),
+                }
+            )
+        return StepOutcome(
+            outcome_kind="WAIT",
+            wait_kind="EVENT",
+            resume_event_kind="FIELD_PROOF_OR_DISPATCH_RESULT",
+            next_cursor="a07:AWAITING_DISPATCH_OR_FIELD_PROOF",
+            checkpoint_payload=prev_payload,
+        )
+
+    register_v4_worker_handler(graph_revision, _prep_handler)

@@ -1171,6 +1171,12 @@ class PostgresWorkflowWorker:
             )
 
             register_default_v4_a04_a05_plan_handler(self._settings)
+        elif pinned_revision == "v4-a07-dispatch-prep-v1":
+            from app.features.v4_investigation.service import (
+                register_default_v4_a07_dispatch_prep_handler,
+            )
+
+            register_default_v4_a07_dispatch_prep_handler(self._settings)
         handler = get_v4_worker_handler(pinned_revision) if pinned_revision else None
 
         # Never silently acknowledge an unregistered scheduled wake as success.

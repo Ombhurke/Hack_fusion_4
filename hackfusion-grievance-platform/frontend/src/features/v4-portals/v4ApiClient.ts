@@ -587,3 +587,47 @@ export async function rollbackStudioPolicyRevision(params: {
     { method: 'POST' },
   )
 }
+
+export type WorkOrderDecisionKind = 'APPROVE' | 'REQUEST_CHANGES' | 'CANCEL'
+
+export interface WorkOrderDecisionResponseDto {
+  caseId: string
+  taskId: string
+  status: string
+  taskRevision: number
+  officerReviewed: boolean
+  owningOfficerId: string | null
+  threadStatus: string
+  checkpointCursor: string
+  resumeJobId: string | null
+  eventId: string
+  deliveryModeNotice?: string | null
+}
+
+export async function submitWorkOrderDecision(params: {
+  role: 'officer' | 'supervisor' | 'admin'
+  caseId: string
+  taskId: string
+  expectedTaskRevision: number
+  expectedEpoch: number
+  decision: WorkOrderDecisionKind
+  rationale: string
+  authToken: string
+  apiBaseUrl?: string
+}): Promise<V4ApiResult<WorkOrderDecisionResponseDto>> {
+  const base = params.apiBaseUrl ?? DEFAULT_V4_API_BASE_URL
+  return v4FetchJson<WorkOrderDecisionResponseDto>(
+    `${base}/v4/workspace/${encodeURIComponent(params.role)}/cases/${encodeURIComponent(params.caseId)}/work-order/decision`,
+    params.authToken,
+    {
+      method: 'POST',
+      body: JSON.stringify({
+        taskId: params.taskId,
+        expectedTaskRevision: params.expectedTaskRevision,
+        expectedEpoch: params.expectedEpoch,
+        decision: params.decision,
+        rationale: params.rationale,
+      }),
+    },
+  )
+}

@@ -24,7 +24,23 @@ export interface V4WorkspaceCapabilities {
   canViewCoverage: boolean
   canSubmitReview: boolean
   canViewRecurrence: boolean
+  canManageWorkOrder?: boolean
   disabledReason?: string | null
+}
+
+export interface V4WorkspaceWorkOrderView {
+  taskId: string
+  planId: string
+  title: string
+  workCode: string
+  status: string
+  taskRevision: number
+  officerReviewed: boolean
+  owningOfficerId: string | null
+  responsiblePartyId: string | null
+  dueIso: string | null
+  blockerReasons: string[]
+  deliveryOverrideNotice?: string | null
 }
 
 export interface V4WorkspaceCasePayload {
@@ -54,6 +70,7 @@ export interface V4WorkspaceCasePayload {
     requiresPhoto?: boolean
     consultationDueIso?: string | null
   } | null
+  workOrder?: V4WorkspaceWorkOrderView | null
   capabilities?: V4WorkspaceCapabilities | null
 }
 

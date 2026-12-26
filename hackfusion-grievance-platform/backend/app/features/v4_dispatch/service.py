@@ -160,6 +160,7 @@ class DispatchAndReplyService:
         runtime_store: InMemoryV4RuntimeStore | None = None,
         clock: VirtualClock | None = None,
         allow_real_send: bool = False,
+        settings: Any | None = None,
     ) -> None:
         self._clock = clock or VirtualClock(PILOT_FREEZE_INSTANT)
         self._provider = provider or FakeEmailProvider(clock=self._clock)
@@ -169,6 +170,7 @@ class DispatchAndReplyService:
         self._store = runtime_store or InMemoryV4RuntimeStore(clock=self._clock)
         self._adapters = C1RuntimeAdapters(self._store)
         self._allow_real_send = allow_real_send
+        self._settings = settings
         self._lock = threading.RLock()
 
         self._dispatches: dict[str, DispatchRecordView] = {}
@@ -346,11 +348,44 @@ class DispatchAndReplyService:
                 return rec.model_copy(deep=True)
 
             self._emit_c7_receipt(dispatch=rec, status="queued")
+            target_email = rec.recipient_email
+            target_subject = cmd.subject
+            target_body = cmd.body_text
+            if self._settings is not None:
+                from app.core.email_delivery_policy import (
+                    EmailDeliveryBlockedError,
+                    enforce_email_delivery_policy,
+                )
+
+                try:
+                    routing = enforce_email_delivery_policy(
+                        self._settings,
+                        to_email=rec.recipient_email,
+                    )
+                    target_email = routing.actual_to
+                    if routing.redirected:
+                        target_subject = (
+                            f"[SANDBOX -> intended: {routing.intended_to}] {cmd.subject}"
+                        )
+                        target_body = (
+                            f"[SANDBOX OVERRIDE] Intended: {routing.intended_to}\n"
+                            f"Actual: {routing.actual_to}\n\n{cmd.body_text}"
+                        )
+                except EmailDeliveryBlockedError as exc:
+                    rec.send_status = "FAILED"
+                    rec.error_code = exc.error_code
+                    rec.error_detail = exc.detail
+                    rec.status_note = f"Delivery blocked by policy: {exc.error_code}"
+                    rec.updated_at = self._clock.now()
+                    self._emit_c7_receipt(
+                        dispatch=rec, status="suppressed", error_class=exc.error_code
+                    )
+                    return rec.model_copy(deep=True)
             try:
                 receipt = self._provider.send_email(
-                    to_email=rec.recipient_email,
-                    subject=cmd.subject,
-                    body_text=cmd.body_text,
+                    to_email=target_email,
+                    subject=target_subject,
+                    body_text=target_body,
                     rfc822_message_id=rec.rfc822_message_id,
                     message_digest=digest,
                 )

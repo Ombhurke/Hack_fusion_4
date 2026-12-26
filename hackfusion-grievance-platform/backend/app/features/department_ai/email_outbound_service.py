@@ -137,13 +137,40 @@ class _EmailOutboundMixin:
                 detail="Department mailbox is not connected for outbound delivery.",
             )
 
+        from app.core.email_delivery_policy import (
+            EmailDeliveryBlockedError,
+            enforce_email_delivery_policy,
+        )
+
+        try:
+            routing = enforce_email_delivery_policy(
+                self._settings,
+                to_email=record.recipient_email,
+            )
+        except EmailDeliveryBlockedError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail=exc.detail,
+            ) from exc
+
         access_token = self._ensure_valid_access_token(mailbox.id)
+        effective_subject = (
+            f"[SANDBOX -> intended: {routing.intended_to}] {record.subject}"
+            if routing.redirected
+            else record.subject
+        )
+        effective_body = (
+            f"[SANDBOX OVERRIDE] Intended recipient: {routing.intended_to}\n"
+            f"Actual delivery target: {routing.actual_to}\n\n{record.body_text}"
+            if routing.redirected
+            else record.body_text
+        )
         try:
             raw_b64 = build_rfc2822_raw_email(
                 from_email=mailbox.email_address,
-                to_email=record.recipient_email,
-                subject=record.subject,
-                body_text=record.body_text,
+                to_email=routing.actual_to,
+                subject=effective_subject,
+                body_text=effective_body,
                 rfc822_message_id=record.rfc822_message_id,
                 in_reply_to=record.in_reply_to,
                 references_header=record.in_reply_to,

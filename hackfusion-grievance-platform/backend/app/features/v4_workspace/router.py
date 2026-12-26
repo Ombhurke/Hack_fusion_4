@@ -41,7 +41,55 @@ class WorkspaceCapabilities(BaseModel):
     canViewCoverage: bool = False
     canSubmitReview: bool = False
     canViewRecurrence: bool = False
+    canManageWorkOrder: bool = False
     disabledReason: str | None = None
+
+
+class WorkspaceWorkOrderView(BaseModel):
+    """Persisted A06 internal/dispatch work-order task bound to exact revision & case epoch."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    taskId: str
+    planId: str
+    title: str
+    workCode: str
+    status: str
+    taskRevision: int
+    officerReviewed: bool = False
+    owningOfficerId: str | None = None
+    responsiblePartyId: str | None = None
+    dueIso: str | None = None
+    blockerReasons: list[str] = Field(default_factory=list)
+    deliveryOverrideNotice: str | None = None
+
+
+class WorkOrderDecisionRequest(BaseModel):
+    """Officer decision on a persisted work-order task fenced by revision and epoch."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    taskId: str = Field(min_length=2, max_length=128)
+    expectedTaskRevision: int = Field(ge=1)
+    expectedEpoch: int = Field(ge=1)
+    decision: Literal["APPROVE", "REQUEST_CHANGES", "CANCEL"]
+    rationale: str = Field(min_length=3, max_length=600)
+
+
+class WorkOrderDecisionResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    caseId: str
+    taskId: str
+    status: str
+    taskRevision: int
+    officerReviewed: bool
+    owningOfficerId: str | None = None
+    threadStatus: str
+    checkpointCursor: str
+    resumeJobId: str | None = None
+    eventId: str
+    deliveryModeNotice: str | None = None
 
 
 class WorkspaceProofPackageView(BaseModel):
@@ -72,6 +120,7 @@ class V4WorkspaceCasePayload(BaseModel):
     slaDueIso: str | None = None
     consultation: WorkspaceConsultationView | None = None
     proofPackage: WorkspaceProofPackageView | None = None
+    workOrder: WorkspaceWorkOrderView | None = None
     capabilities: WorkspaceCapabilities = Field(default_factory=WorkspaceCapabilities)
 
 
@@ -94,6 +143,15 @@ class WorkspaceCaseDataProvider(Protocol):
         role: WorkspaceRole,
         actor_id: str,
     ) -> V4WorkspaceCasePayload | None: ...
+
+    def decide_work_order(
+        self,
+        *,
+        case_id: str,
+        role: WorkspaceRole,
+        actor_id: str,
+        request: WorkOrderDecisionRequest,
+    ) -> WorkOrderDecisionResponse: ...
 
 
 def get_workspace_caller_scope() -> WorkspaceCallerScope:
@@ -144,3 +202,32 @@ def get_scoped_case_workspace(
             detail="Workspace provider returned mismatched case or role scope.",
         )
     return payload
+
+
+@router.post(
+    "/{role}/cases/{case_id}/work-order/decision",
+    response_model=WorkOrderDecisionResponse,
+)
+def submit_work_order_decision(
+    role: WorkspaceRole,
+    case_id: str,
+    payload: WorkOrderDecisionRequest,
+    caller: WorkspaceCallerScope = Depends(get_workspace_caller_scope),
+    provider: WorkspaceCaseDataProvider = Depends(get_workspace_data_provider),
+) -> WorkOrderDecisionResponse:
+    if role not in {"officer", "supervisor", "admin"} or role != caller.verified_role:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Only authorized department staff may decide work orders.",
+        )
+    if case_id not in caller.authorized_case_ids:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Caller is not authorized to manage work orders for this case.",
+        )
+    return provider.decide_work_order(
+        case_id=case_id,
+        role=role,
+        actor_id=caller.actor_id,
+        request=payload,
+    )

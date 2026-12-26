@@ -84,12 +84,15 @@ from app.features.v4_studio.service import (
 )
 from app.features.v4_workspace.router import (
     V4WorkspaceCasePayload,
+    WorkOrderDecisionRequest,
+    WorkOrderDecisionResponse,
     WorkspaceCallerScope,
     WorkspaceCapabilities,
     WorkspaceCaseDataProvider,
     WorkspaceConsultationView,
     WorkspaceProofPackageView,
     WorkspaceRole,
+    WorkspaceWorkOrderView,
     get_workspace_caller_scope,
     get_workspace_data_provider,
 )
@@ -359,8 +362,9 @@ class SupabasePrivateProofStorageAdapter(PrivateProofStoragePort):
 class PostgresWorkspaceDataProvider(WorkspaceCaseDataProvider):
     """Reads unified A+B canonical case, thread, decision, consultation, proof & review state."""
 
-    def __init__(self, conn: Any) -> None:
+    def __init__(self, conn: Any, settings: Settings | None = None) -> None:
         self._conn = conn
+        self._settings = settings
 
     def load_case_workspace(
         self,
@@ -489,7 +493,9 @@ class PostgresWorkspaceDataProvider(WorkspaceCaseDataProvider):
         ).fetchone()
         wo_row = self._conn.execute(
             """
-            SELECT task_id, status, officer_reviewed, owning_officer_id, due_at, blocker_reasons
+            SELECT id::text, task_id, plan_id::text, title, work_code, status,
+                   task_revision, officer_reviewed, owning_officer_id,
+                   responsible_party_id, due_at, blocker_reasons
             FROM app.v4_work_order_tasks
             WHERE case_id = %s
             ORDER BY updated_at DESC
@@ -498,13 +504,21 @@ class PostgresWorkspaceDataProvider(WorkspaceCaseDataProvider):
             (case_id,),
         ).fetchone()
 
+        from app.core.email_delivery_policy import describe_email_delivery_mode
+
         is_staff = role in {"officer", "supervisor", "admin"}
         is_reviewer = role in {"supervisor", "admin"}
+        canonical_assigned = str(g_row[5]) if g_row[5] is not None else None
+        delivery_notice = (
+            describe_email_delivery_mode(self._settings)
+            if (is_staff and self._settings is not None)
+            else None
+        )
 
         next_action = (
             "Pending workflow initialization" if is_staff else "Submitted for department review"
         )
-        owner_label = f"Officer {str(g_row[5])[:8]}" if g_row[5] else "Unassigned"
+        owner_label = f"Officer {canonical_assigned[:8]}" if canonical_assigned else "Unassigned"
         if t_row is not None:
             t_status = str(t_row[0])
             t_cursor = str(t_row[3] or "")
@@ -517,7 +531,10 @@ class PostgresWorkspaceDataProvider(WorkspaceCaseDataProvider):
             cp_next = str(cp.get("next_permitted_action") or "").strip()
             cp_blocker = str(cp.get("blocker_summary") or "").strip()
             if cp_blocker and not blocker_summary and is_staff:
-                blocker_summary = cp_blocker
+                parts = [p.strip() for p in cp_blocker.split(";") if p.strip()]
+                if canonical_assigned:
+                    parts = [p for p in parts if p != "UNASSIGNED_OFFICER"]
+                blocker_summary = "; ".join(parts) if parts else None
             if elig_row is not None and is_staff:
                 elig_outcome = str(elig_row[0])
                 raw_excl = elig_row[1]
@@ -526,22 +543,42 @@ class PostgresWorkspaceDataProvider(WorkspaceCaseDataProvider):
                     if isinstance(raw_excl, str)
                     else (raw_excl if isinstance(raw_excl, list) else [])
                 )
+                if canonical_assigned:
+                    excl_list = [x for x in excl_list if str(x) != "UNASSIGNED_OFFICER"]
                 if elig_outcome != "ELIGIBLE" and excl_list and not blocker_summary:
                     joined = ", ".join(str(x) for x in excl_list)
                     blocker_summary = f"Manual routing ({elig_outcome}): {joined}"
 
             if t_cursor == "a06:AWAITING_OFFICER_APPROVAL" and t_status == "WAITING":
                 if is_staff:
-                    if wo_row is not None and str(wo_row[1]) == "PLANNED":
+                    if wo_row is not None and str(wo_row[5]) in {"PLANNED", "REWORK_REQUIRED"}:
                         next_action = (
-                            f"Approve internal inspection task ({wo_row[0]})"
-                            if g_row[5]
-                            else f"Assign officer and approve internal task ({wo_row[0]})"
+                            f"Approve internal inspection task ({wo_row[1]})"
+                            if canonical_assigned
+                            else f"Assign officer and approve internal task ({wo_row[1]})"
                         )
                     else:
                         next_action = "Approve internal work order for inspection"
                 else:
                     next_action = "Awaiting department officer approval of inspection plan"
+            elif t_cursor == "a07:AWAITING_DISPATCH_OR_FIELD_PROOF" and t_status == "WAITING":
+                next_action = (
+                    "Submit field inspection proof or review manual dispatch draft"
+                    if is_staff
+                    else "Department field inspection in progress"
+                )
+            elif t_cursor == "a06:CHANGES_REQUESTED" and t_status == "WAITING":
+                next_action = (
+                    "Revise and re-approve internal inspection work order"
+                    if is_staff
+                    else "Inspection plan under department revision"
+                )
+            elif t_cursor == "a06:WORK_ORDER_CANCELLED" and t_status == "WAITING":
+                next_action = (
+                    "Work order cancelled — create revised routing plan"
+                    if is_staff
+                    else "Department reviewing next routing step"
+                )
             elif t_cursor == "a03:NEEDS_CLARIFICATION" and t_status == "WAITING":
                 next_action = (
                     "Awaiting citizen clarification or location confirmation"
@@ -577,12 +614,55 @@ class PostgresWorkspaceDataProvider(WorkspaceCaseDataProvider):
                     else "Review resolution details and provide feedback"
                 )
 
-            if wo_row is not None and is_staff and wo_row[3]:
-                owner_str = str(wo_row[3])
-                if owner_str != "UNASSIGNED_REVIEW_QUEUE":
-                    owner_label = f"Officer {owner_str[:8]}"
-                elif not g_row[5]:
-                    owner_label = "Unassigned review queue"
+            if wo_row is not None and is_staff and wo_row[8]:
+                if canonical_assigned:
+                    owner_label = f"Officer {canonical_assigned[:8]}"
+                else:
+                    owner_str = str(wo_row[8])
+                    owner_label = (
+                        "Unassigned review queue"
+                        if owner_str == "UNASSIGNED_REVIEW_QUEUE"
+                        else f"Officer {owner_str[:8]}"
+                    )
+
+        work_order_view: WorkspaceWorkOrderView | None = None
+        if wo_row is not None and is_staff:
+            raw_blockers = wo_row[11]
+            parsed_blockers = (
+                json.loads(raw_blockers)
+                if isinstance(raw_blockers, str)
+                else (raw_blockers if isinstance(raw_blockers, list) else [])
+            )
+            eff_blockers = [
+                str(b)
+                for b in parsed_blockers
+                if not (canonical_assigned and str(b) == "UNASSIGNED_OFFICER")
+            ]
+            eff_owner = canonical_assigned or (
+                str(wo_row[8])
+                if wo_row[8] and str(wo_row[8]) != "UNASSIGNED_REVIEW_QUEUE"
+                else None
+            )
+            work_order_view = WorkspaceWorkOrderView(
+                taskId=str(wo_row[1]),
+                planId=str(wo_row[2]),
+                title=str(wo_row[3]),
+                workCode=str(wo_row[4]),
+                status=str(wo_row[5]),
+                taskRevision=int(wo_row[6] or 1),
+                officerReviewed=bool(wo_row[7]),
+                owningOfficerId=eff_owner,
+                responsiblePartyId=str(wo_row[9]) if wo_row[9] is not None else None,
+                dueIso=wo_row[10].isoformat() if wo_row[10] is not None else None,
+                blockerReasons=eff_blockers,
+                deliveryOverrideNotice=delivery_notice,
+            )
+
+        can_manage_wo = (
+            is_staff
+            and work_order_view is not None
+            and work_order_view.status in {"PLANNED", "REWORK_REQUIRED"}
+        )
 
         return V4WorkspaceCasePayload(
             caseId=str(g_row[0]),
@@ -597,6 +677,7 @@ class PostgresWorkspaceDataProvider(WorkspaceCaseDataProvider):
             slaDueIso=g_row[4].isoformat() if g_row[4] is not None else None,
             consultation=consultation_view,
             proofPackage=proof_view,
+            workOrder=work_order_view,
             capabilities=WorkspaceCapabilities(
                 canUploadProof=(role in {"citizen", "officer", "supervisor"}),
                 canSubmitConsultation=(role == "citizen" and consultation_view is not None),
@@ -604,7 +685,337 @@ class PostgresWorkspaceDataProvider(WorkspaceCaseDataProvider):
                 canViewCoverage=is_staff and consultation_view is not None,
                 canSubmitReview=is_reviewer,
                 canViewRecurrence=is_staff,
+                canManageWorkOrder=can_manage_wo,
             ),
+        )
+
+    def decide_work_order(
+        self,
+        *,
+        case_id: str,
+        role: WorkspaceRole,
+        actor_id: str,
+        request: WorkOrderDecisionRequest,
+    ) -> WorkOrderDecisionResponse:
+        """Atomically approve, request changes, or cancel a work order and wake the thread."""
+        from app.core.email_delivery_policy import describe_email_delivery_mode
+
+        if role not in {"officer", "supervisor", "admin"}:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Only authorized staff may decide work orders.",
+            )
+        g_row = self._conn.execute(
+            """
+            SELECT id::text, department_id::text, assigned_officer_id::text, tracking_ref
+            FROM app.grievances
+            WHERE id::text = %s OR tracking_ref = %s
+            LIMIT 1
+            """,
+            (case_id, case_id),
+        ).fetchone()
+        if g_row is None:
+            raise HTTPException(status_code=404, detail=f"Case '{case_id}' not found.")
+        gid, dept_uuid, assigned_officer_id, _tracking_ref = (
+            str(g_row[0]),
+            str(g_row[1]),
+            str(g_row[2]) if g_row[2] is not None else None,
+            str(g_row[3]),
+        )
+
+        if request.decision == "APPROVE" and not assigned_officer_id:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Assign a responsible officer before approving this work order.",
+            )
+
+        wo_row = self._conn.execute(
+            """
+            SELECT id::text, task_id, status, task_revision, incident_id, blocker_reasons
+            FROM app.v4_work_order_tasks
+            WHERE case_id = %s AND task_id = %s
+            FOR UPDATE
+            """,
+            (gid, request.taskId),
+        ).fetchone()
+        if wo_row is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=f"Work order '{request.taskId}' not found for this case.",
+            )
+        wo_pk, task_id, cur_status, cur_rev, inc_id, raw_blockers = (
+            str(wo_row[0]),
+            str(wo_row[1]),
+            str(wo_row[2]),
+            int(wo_row[3] or 1),
+            str(wo_row[4]) if wo_row[4] is not None else None,
+            wo_row[5],
+        )
+        if cur_rev != request.expectedTaskRevision:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=(
+                    f"Stale work order revision (expected r{request.expectedTaskRevision}, "
+                    f"current r{cur_rev}). Refresh and try again."
+                ),
+            )
+        if cur_status not in {"PLANNED", "REWORK_REQUIRED"}:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=f"Work order in status '{cur_status}' cannot accept '{request.decision}'.",
+            )
+
+        t_row = self._conn.execute(
+            """
+            SELECT id::text, epoch, department_code, status, checkpoint_payload
+            FROM app.v4_workflow_threads
+            WHERE grievance_id = %s::uuid OR case_id = %s
+            FOR UPDATE
+            """,
+            (gid, gid),
+        ).fetchone()
+        if t_row is None:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="No active V4 workflow thread exists for this case.",
+            )
+        thread_id, epoch, dept_code = str(t_row[0]), int(t_row[1]), str(t_row[2])
+        if epoch != request.expectedEpoch:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=(
+                    f"Stale case epoch (expected e{request.expectedEpoch}, current e{epoch}). "
+                    "Refresh before acting."
+                ),
+            )
+
+        parsed_blockers = (
+            json.loads(raw_blockers)
+            if isinstance(raw_blockers, str)
+            else (raw_blockers if isinstance(raw_blockers, list) else [])
+        )
+        synced_blockers = [
+            str(b)
+            for b in parsed_blockers
+            if not (assigned_officer_id and str(b) == "UNASSIGNED_OFFICER")
+        ]
+        new_owner = assigned_officer_id or "UNASSIGNED_REVIEW_QUEUE"
+        new_rev = cur_rev + 1
+        event_id = f"wo-dec:{gid}:{task_id}:r{cur_rev}:{request.decision}"
+        corr_id = f"corr-{event_id}"
+
+        if request.decision == "APPROVE":
+            new_status = "APPROVED_FOR_DISPATCH"
+            next_cursor = "a06:WORK_ORDER_APPROVED"
+            next_thread_status = "READY"
+            event_kind = "work_order.approved"
+            wait_status = "WOKEN_BY_EVENT"
+        elif request.decision == "REQUEST_CHANGES":
+            new_status = "REWORK_REQUIRED"
+            next_cursor = "a06:CHANGES_REQUESTED"
+            next_thread_status = "WAITING"
+            event_kind = "work_order.changes_requested"
+            wait_status = "WAITING"
+        else:
+            new_status = "CANCELLED"
+            next_cursor = "a06:WORK_ORDER_CANCELLED"
+            next_thread_status = "WAITING"
+            event_kind = "work_order.cancelled"
+            wait_status = "CANCELLED"
+
+        self._conn.execute(
+            """
+            UPDATE app.v4_work_order_tasks
+            SET status = %s,
+                officer_reviewed = true,
+                owning_officer_id = %s,
+                task_revision = %s,
+                blocker_reasons = %s::jsonb,
+                updated_at = now()
+            WHERE id = %s::uuid
+            """,
+            (new_status, new_owner, new_rev, json.dumps(synced_blockers), wo_pk),
+        )
+        if assigned_officer_id and inc_id:
+            self._conn.execute(
+                """
+                UPDATE app.v4_incidents
+                SET lead_owner_id = %s, review_required = false, updated_at = now()
+                WHERE incident_key = %s AND lead_owner_id = 'UNASSIGNED_REVIEW_QUEUE'
+                """,
+                (assigned_officer_id, inc_id),
+            )
+        self._conn.execute(
+            """
+            INSERT INTO app.v4_work_order_events (
+                work_order_task_pk, event_kind, actor_id, note, event_payload
+            )
+            VALUES (%s::uuid, %s, %s, %s, %s::jsonb)
+            """,
+            (
+                wo_pk,
+                event_kind,
+                actor_id,
+                request.rationale.strip(),
+                json.dumps(
+                    {
+                        "decision": request.decision,
+                        "previous_status": cur_status,
+                        "new_status": new_status,
+                        "previous_revision": cur_rev,
+                        "new_revision": new_rev,
+                        "assigned_officer_id": assigned_officer_id,
+                        "event_id": event_id,
+                    }
+                ),
+            ),
+        )
+        self._conn.execute(
+            """
+            INSERT INTO app.v4_event_inbox (
+                event_id, idempotency_key, kind, case_id, epoch, revision,
+                incident_id, task_id, correlation_id, policy_version,
+                department_code, payload, occurred_at, processing_status
+            )
+            VALUES (
+                %s, %s, 'OFFICER_WORK_ORDER_APPROVAL', %s, %s, %s,
+                %s, %s, %s, 'v4-a06-approval-v1',
+                %s, %s::jsonb, now(), 'BUFFERED'
+            )
+            ON CONFLICT (idempotency_key) DO NOTHING
+            """,
+            (
+                event_id,
+                event_id,
+                gid,
+                epoch,
+                new_rev,
+                inc_id,
+                task_id,
+                corr_id,
+                dept_code,
+                json.dumps(
+                    {
+                        "decision": request.decision,
+                        "actor_id": actor_id,
+                        "rationale": request.rationale.strip(),
+                        "task_revision": new_rev,
+                    }
+                ),
+            ),
+        )
+
+        resume_job_id: str | None = None
+        if request.decision == "APPROVE":
+            self._conn.execute(
+                """
+                UPDATE app.v4_workflow_waits
+                SET status = %s,
+                    woke_by_event_id = %s,
+                    woken_at = now()
+                WHERE thread_id = %s::uuid
+                  AND status = 'WAITING'
+                  AND resume_event_kind = 'OFFICER_WORK_ORDER_APPROVAL'
+                """,
+                (wait_status, event_id, thread_id),
+            )
+            j_row = self._conn.execute(
+                """
+                INSERT INTO app.workflow_jobs (
+                    job_type, grievance_id, department_id, workflow_thread_id,
+                    workflow_epoch, pinned_graph_revision, checkpoint_cursor,
+                    idempotency_key, status, attempt_count
+                )
+                VALUES (
+                    'v4_durable_workflow_step', %s::uuid, %s::uuid, %s::uuid,
+                    %s, 'v4-a07-dispatch-prep-v1', %s,
+                    %s, 'PENDING', 0
+                )
+                ON CONFLICT (idempotency_key) DO UPDATE
+                SET updated_at = now()
+                RETURNING id::text
+                """,
+                (
+                    gid,
+                    dept_uuid,
+                    thread_id,
+                    epoch,
+                    next_cursor,
+                    f"v4:v4-a07-dispatch-prep-v1:{gid}:e{epoch}:r{new_rev}",
+                ),
+            ).fetchone()
+            resume_job_id = str(j_row[0]) if j_row is not None else None
+        elif request.decision == "CANCEL":
+            self._conn.execute(
+                """
+                UPDATE app.v4_workflow_waits
+                SET status = 'CANCELLED', woke_by_event_id = %s, woken_at = now()
+                WHERE thread_id = %s::uuid AND status = 'WAITING'
+                """,
+                (event_id, thread_id),
+            )
+
+        raw_cp = t_row[4]
+        cp = json.loads(raw_cp) if isinstance(raw_cp, str) else (dict(raw_cp) if raw_cp else {})
+        cp.update(
+            {
+                "work_order_status": new_status,
+                "work_order_revision": new_rev,
+                "officer_reviewed": True,
+                "last_decision_event_id": event_id,
+                "next_permitted_action": (
+                    "PREPARE_DISPATCH_OR_SUBMIT_FIELD_PROOF"
+                    if request.decision == "APPROVE"
+                    else (
+                        "REVISE_AND_APPROVE_WORK_ORDER"
+                        if request.decision == "REQUEST_CHANGES"
+                        else "CREATE_REVISED_WORK_ORDER_PLAN"
+                    )
+                ),
+            }
+        )
+        self._conn.execute(
+            """
+            UPDATE app.v4_workflow_threads
+            SET status = %s,
+                checkpoint_cursor = %s,
+                checkpoint_payload = %s::jsonb,
+                pinned_graph_revision = CASE
+                    WHEN %s = 'APPROVE' THEN 'v4-a07-dispatch-prep-v1'
+                    ELSE pinned_graph_revision
+                END,
+                revision = revision + 1,
+                active_lease_owner = NULL,
+                lease_until = NULL,
+                updated_at = now()
+            WHERE id = %s::uuid
+            """,
+            (
+                next_thread_status,
+                next_cursor,
+                json.dumps(cp),
+                request.decision,
+                thread_id,
+            ),
+        )
+
+        notice = (
+            describe_email_delivery_mode(self._settings)
+            if self._settings is not None
+            else None
+        )
+        return WorkOrderDecisionResponse(
+            caseId=gid,
+            taskId=task_id,
+            status=new_status,
+            taskRevision=new_rev,
+            officerReviewed=True,
+            owningOfficerId=assigned_officer_id,
+            threadStatus=next_thread_status,
+            checkpointCursor=next_cursor,
+            resumeJobId=resume_job_id,
+            eventId=event_id,
+            deliveryModeNotice=notice,
         )
 
 
@@ -1010,7 +1421,7 @@ def _live_workspace_provider(
 ) -> Iterator[WorkspaceCaseDataProvider]:
     _require_database_url(settings)
     with open_backend_service_transaction(settings, actor_user_id=citizen.user_id) as conn:
-        yield PostgresWorkspaceDataProvider(conn)
+        yield PostgresWorkspaceDataProvider(conn, settings=settings)
 
 
 def _live_studio_backend(

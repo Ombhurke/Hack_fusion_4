@@ -27,6 +27,7 @@ import {
   MAX_PROOF_UPLOAD_BYTES,
   type RecurrenceWatchApiDto,
   type ReviewQueueEntryApiDto,
+  type WorkOrderDecisionKind,
   fetchCaseNoticeReceipts,
   fetchCaseRecurrenceWatches,
   fetchCaseReviewEntries,
@@ -36,6 +37,7 @@ import {
   refreshSignedProofLink,
   submitConsultationReply,
   submitIndependentReviewDecision,
+  submitWorkOrderDecision,
   uploadProofEvidenceFile,
 } from './v4ApiClient'
 import { type ServerVerifiedV4Role, useV4CaseWorkspace } from './useV4CaseWorkspace'
@@ -204,6 +206,7 @@ export function V4CaseWorkspaceHost({
   const [subRefresh, setSubRefresh] = useState(0)
   const [subData, setSubData] = useState<SubPanelData>(EMPTY_SUB_DATA)
   const [actionBusy, setActionBusy] = useState(false)
+  const [woRationale, setWoRationale] = useState('')
   const [actionStatus, setActionStatus] = useState<{
     scopeKey: string
     kind: 'success' | 'error'
@@ -551,6 +554,46 @@ export function V4CaseWorkspaceHost({
     handleRefreshAll()
   }
 
+  const handleWorkOrderDecision = async (decision: WorkOrderDecisionKind) => {
+    if (!data.workOrder || !authToken || (data.role !== 'officer' && data.role !== 'supervisor' && data.role !== 'admin')) {
+      return
+    }
+    const trimmed = woRationale.trim()
+    if (trimmed.length < 3) {
+      setActionStatus({
+        scopeKey,
+        kind: 'error',
+        text: 'Enter a brief rationale (at least 3 characters) before recording this decision.',
+      })
+      return
+    }
+    setActionBusy(true)
+    setActionStatus(null)
+    const res = await submitWorkOrderDecision({
+      role: data.role,
+      caseId: data.caseId,
+      taskId: data.workOrder.taskId,
+      expectedTaskRevision: data.workOrder.taskRevision,
+      expectedEpoch: data.epoch,
+      decision,
+      rationale: trimmed,
+      authToken,
+      apiBaseUrl,
+    })
+    setActionBusy(false)
+    if (!res.ok) {
+      setActionStatus({ scopeKey, kind: 'error', text: res.message })
+      return
+    }
+    setWoRationale('')
+    setActionStatus({
+      scopeKey,
+      kind: 'success',
+      text: `Work order updated to ${res.data.status} (r${res.data.taskRevision}). Thread: ${res.data.threadStatus} · ${res.data.checkpointCursor}.`,
+    })
+    handleRefreshAll()
+  }
+
   const firstFinalizedEvidence = activeSub.proofItems.find(
     (item) => item.uploadState === 'FINALIZED',
   )
@@ -605,6 +648,104 @@ export function V4CaseWorkspaceHost({
         <p className="rounded border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-950">
           {data.capabilities.disabledReason}
         </p>
+      ) : null}
+
+      {data.workOrder && isStaff ? (
+        <div
+          role="region"
+          aria-label="Persisted work order"
+          className="space-y-3 rounded border border-slate-200 bg-slate-50 p-3 text-xs"
+        >
+          <div className="flex flex-wrap items-start justify-between gap-2">
+            <div>
+              <div className="font-mono text-[11px] font-medium text-slate-700">
+                {data.workOrder.taskId} · r{data.workOrder.taskRevision}
+              </div>
+              <div className="mt-0.5 text-xs font-medium text-slate-900">
+                {data.workOrder.title}
+              </div>
+            </div>
+            <span className="rounded border border-slate-300 bg-white px-2 py-0.5 font-mono text-[11px] text-slate-800">
+              {data.workOrder.status}
+            </span>
+          </div>
+          <dl className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+            <div>
+              <dt className="text-slate-500">Reviewed</dt>
+              <dd>{data.workOrder.officerReviewed ? 'Yes' : 'Pending officer review'}</dd>
+            </div>
+            <div>
+              <dt className="text-slate-500">Due</dt>
+              <dd className="font-mono tabular-nums">{data.workOrder.dueIso ?? t.notSet}</dd>
+            </div>
+            <div>
+              <dt className="text-slate-500">Assigned officer</dt>
+              <dd className="font-mono">
+                {data.workOrder.owningOfficerId
+                  ? `${data.workOrder.owningOfficerId.slice(0, 8)}…`
+                  : 'Unassigned'}
+              </dd>
+            </div>
+            <div>
+              <dt className="text-slate-500">External contractor</dt>
+              <dd>{data.workOrder.responsiblePartyId ?? 'None (internal inspection)'}</dd>
+            </div>
+          </dl>
+          {data.workOrder.blockerReasons.length > 0 ? (
+            <p className="text-amber-900">
+              Blockers: {data.workOrder.blockerReasons.join(', ')}
+            </p>
+          ) : null}
+          {data.workOrder.deliveryOverrideNotice ? (
+            <p className="text-slate-600">{data.workOrder.deliveryOverrideNotice}</p>
+          ) : null}
+          {data.capabilities?.canManageWorkOrder ? (
+            <div className="space-y-2 border-t border-slate-200 pt-2">
+              <label className="block">
+                <span className="text-slate-600">Decision rationale</span>
+                <input
+                  type="text"
+                  value={woRationale}
+                  onChange={(e) => setWoRationale(e.target.value)}
+                  disabled={actionBusy}
+                  placeholder="Enter approval, revision, or cancellation rationale"
+                  className="mt-1 w-full rounded border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900 focus:border-[#24586D] focus:outline-none focus:ring-1 focus:ring-[#24586D]"
+                />
+              </label>
+              <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  disabled={actionBusy || !data.workOrder.owningOfficerId}
+                  onClick={() => void handleWorkOrderDecision('APPROVE')}
+                  className="rounded bg-[#24586D] px-3 py-1.5 text-xs font-medium text-white hover:bg-[#1E4B5D] focus:outline-none focus:ring-2 focus:ring-[#24586D] disabled:opacity-50"
+                >
+                  Approve work order
+                </button>
+                <button
+                  type="button"
+                  disabled={actionBusy}
+                  onClick={() => void handleWorkOrderDecision('REQUEST_CHANGES')}
+                  className="rounded border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-800 hover:bg-slate-100 focus:outline-none focus:ring-2 focus:ring-[#24586D] disabled:opacity-50"
+                >
+                  Request changes
+                </button>
+                <button
+                  type="button"
+                  disabled={actionBusy}
+                  onClick={() => void handleWorkOrderDecision('CANCEL')}
+                  className="rounded border border-red-200 bg-white px-3 py-1.5 text-xs font-medium text-red-800 hover:bg-red-50 focus:outline-none focus:ring-2 focus:ring-red-400 disabled:opacity-50"
+                >
+                  Cancel task
+                </button>
+              </div>
+              {!data.workOrder.owningOfficerId ? (
+                <p className="text-[11px] text-amber-900">
+                  Assign a responsible officer before approving this work order.
+                </p>
+              ) : null}
+            </div>
+          ) : null}
+        </div>
       ) : null}
 
       {visibleStatus ? (

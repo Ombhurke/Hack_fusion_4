@@ -176,6 +176,10 @@ class Settings(BaseSettings):
     smtp_use_tls: bool = True
     smtp_timeout_seconds: float = 10.0
 
+    # Development / Demo Outbound Email Delivery Override (disabled by default; fail-closed)
+    email_delivery_mode: Literal["disabled", "sandbox", "live"] = "disabled"
+    email_sandbox_allowlist: str = ""
+
     # Phase 6 Department Knowledge RAG & Related-Incident Matching
     embedding_provider: str = ""
     embedding_api_key: str | None = None
