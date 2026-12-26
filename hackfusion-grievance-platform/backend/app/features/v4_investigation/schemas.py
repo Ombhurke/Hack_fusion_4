@@ -162,6 +162,7 @@ class InvestigationIntakeInput(BaseModel):
     category_id: str = Field(min_length=2, max_length=64)
     department_code: str = Field(min_length=2, max_length=64)
     sla_days: int = Field(default=5, ge=1, le=90)
+    canonical_sla_due_at: datetime | None = None
     category_priority: RiskLevel = "MEDIUM"
     auto_resolution_allowed: bool = False
     is_urgent: bool = False

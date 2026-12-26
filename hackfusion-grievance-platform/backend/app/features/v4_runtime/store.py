@@ -2009,6 +2009,77 @@ class PostgresV4RuntimeStore:
                     (consumed_event_id,),
                 )
 
+    def advance_thread_to_next_step(
+        self,
+        *,
+        thread_id: UUID,
+        case_id: str,
+        grievance_id: UUID | None,
+        department_id: UUID | None,
+        incident_id: str | None,
+        epoch: int,
+        next_graph_revision: str,
+        checkpoint_cursor: str,
+        checkpoint_payload: dict[str, Any] | None = None,
+        idempotency_key: str,
+        consumed_event_id: str | None = None,
+    ) -> UUID:
+        """Advance thread checkpoint WITHOUT marking COMPLETED and enqueue next durable step."""
+        with open_backend_service_transaction(self._settings) as conn:
+            self._acquire_pg_locks(conn, case_id=case_id, incident_id=incident_id)
+            conn.execute(
+                """
+                UPDATE app.v4_workflow_threads
+                SET status = 'READY',
+                    pinned_graph_revision = %s,
+                    checkpoint_cursor = %s,
+                    checkpoint_payload = COALESCE(%s::jsonb, checkpoint_payload),
+                    revision = revision + 1,
+                    active_lease_owner = NULL,
+                    lease_until = NULL,
+                    updated_at = now()
+                WHERE id = %s AND status <> 'CANCELLED'
+                """,
+                (
+                    next_graph_revision,
+                    checkpoint_cursor,
+                    json.dumps(checkpoint_payload) if checkpoint_payload is not None else None,
+                    str(thread_id),
+                ),
+            )
+            j_row = conn.execute(
+                """
+                INSERT INTO app.workflow_jobs (
+                    job_type, grievance_id, department_id, workflow_thread_id,
+                    workflow_epoch, pinned_graph_revision, checkpoint_cursor,
+                    idempotency_key, status, attempt_count
+                )
+                VALUES ('v4_durable_workflow_step', %s, %s, %s, %s, %s, %s, %s, 'PENDING', 0)
+                ON CONFLICT (idempotency_key) DO UPDATE
+                SET updated_at = now()
+                RETURNING id
+                """,
+                (
+                    str(grievance_id) if grievance_id else None,
+                    str(department_id) if department_id else None,
+                    str(thread_id),
+                    epoch,
+                    next_graph_revision,
+                    checkpoint_cursor,
+                    idempotency_key,
+                ),
+            ).fetchone()
+            if consumed_event_id:
+                conn.execute(
+                    """
+                    UPDATE app.v4_event_inbox
+                    SET processing_status = 'CONSUMED', consumed_at = now()
+                    WHERE event_id = %s AND processing_status = 'BUFFERED'
+                    """,
+                    (consumed_event_id,),
+                )
+            return UUID(str(j_row[0]))
+
     def complete_thread_step(
         self,
         *,
