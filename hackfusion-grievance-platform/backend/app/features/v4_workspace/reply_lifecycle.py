@@ -372,14 +372,17 @@ def _fetch_and_stage_dispatched_threads(
             if not tokens.refresh_token:
                 raise EmailError("token_revoked", "Mailbox OAuth refresh token is missing.")
             refreshed = gmail.refresh_access_token(refresh_token=tokens.refresh_token)
-            from app.features.department_ai.gmail_client import seal_token_bundle
+            from app.features.department_ai.gmail_client import GmailOAuthTokens
 
-            repo.update_tokens_system(
-                mailbox_connection_id=mb_view.id,
-                encrypted_token_bundle=seal_token_bundle(refreshed, settings),
-                expires_at=datetime.fromtimestamp(refreshed.expires_at_epoch, tz=UTC),
+            merged = GmailOAuthTokens(
+                access_token=refreshed.access_token,
+                refresh_token=refreshed.refresh_token or tokens.refresh_token,
+                scope=refreshed.scope or tokens.scope,
+                token_type=refreshed.token_type,
+                expires_at_epoch=refreshed.expires_at_epoch,
             )
-            access_token = refreshed.access_token
+            repo.save_tokens_system(mb_view.id, merged)
+            access_token = merged.access_token
     except Exception as exc:
         return 0, [f"Mailbox token unavailable: {redact_secrets(str(exc))[:200]}"]
 
