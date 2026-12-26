@@ -438,3 +438,111 @@ def test_x28_shared_repair_reuse_legal_hold_and_functional_router() -> None:
         files={"file": ("route.png", valid_png, "image/png")},
     )
     assert up_res.status_code == 201
+    up_body = up_res.json()
+    # Sanitized DTO MUST NOT leak internal storage paths, actor_id, or idempotency keys.
+    assert "storage_key" not in up_body
+    assert "scoped_idempotency_key" not in up_body
+    assert "payload_fingerprint" not in up_body
+    assert "actor_id" not in up_body
+    assert up_body["authorized_derivative_id"] is not None
+
+    # Wrong case upload rejected with 403
+    wrong_case = client.post(
+        "/api/v1/v4/proof/packages/pkg-u/evidence",
+        data={
+            "case_id": "case-u",
+            "package_version": "1",
+            "attempt_number": "1",
+            "source_role": "officer",
+        },
+        files={"file": ("route.png", valid_png, "image/png")},
+    )
+    assert wrong_case.status_code == 403
+
+
+def test_role_spoofing_public_upload_and_oversized_multipart_are_blocked() -> None:
+    svc, _storage, _clock = _make_service()
+    svc.register_package(package_id="pkg-cit", version=1, case_id="case-cit", attempt_number=1)
+    valid_png = _make_valid_png((15, 70, 140))
+
+    # 1. citizen_owner spoofing source_role=officer or contractor_email MUST return 403.
+    cit_app = FastAPI()
+    cit_app.include_router(v4_proof_router, prefix="/api/v1")
+    cit_app.dependency_overrides[get_v4_proof_service] = lambda: svc
+    cit_app.dependency_overrides[get_proof_caller_scope] = lambda: ProofCallerScope(
+        actor_id="cit-1",
+        role_scope="citizen_owner",
+        authorized_case_ids={"case-cit"},
+    )
+    cit_client = TestClient(cit_app)
+
+    for spoofed in ("officer", "contractor_email", "supervisor", "field_inspector"):
+        resp = cit_client.post(
+            "/api/v1/v4/proof/packages/pkg-cit/evidence",
+            data={
+                "case_id": "case-cit",
+                "package_version": "1",
+                "attempt_number": "1",
+                "source_role": spoofed,
+            },
+            files={"file": ("spoof.png", valid_png, "image/png")},
+        )
+        assert resp.status_code == 403, f"Expected 403 for spoofed role {spoofed}"
+
+    # Legitimate citizen upload without source_role derives citizen_owner server-side.
+    cit_ok = cit_client.post(
+        "/api/v1/v4/proof/packages/pkg-cit/evidence",
+        data={
+            "case_id": "case-cit",
+            "package_version": "1",
+            "attempt_number": "1",
+        },
+        files={"file": ("counter.png", valid_png, "image/png")},
+    )
+    assert cit_ok.status_code == 201
+    assert cit_ok.json()["source_role"] == "citizen_owner"
+    assert "storage_key" not in cit_ok.json()
+
+    # 2. public_safe scope MUST NEVER upload evidence.
+    pub_app = FastAPI()
+    pub_app.include_router(v4_proof_router, prefix="/api/v1")
+    pub_app.dependency_overrides[get_v4_proof_service] = lambda: svc
+    pub_app.dependency_overrides[get_proof_caller_scope] = lambda: ProofCallerScope(
+        actor_id="anon",
+        role_scope="public_safe",
+        authorized_case_ids={"case-cit"},
+    )
+    pub_client = TestClient(pub_app)
+    assert (
+        pub_client.post(
+            "/api/v1/v4/proof/packages/pkg-cit/evidence",
+            data={"case_id": "case-cit", "package_version": "1", "attempt_number": "1"},
+            files={"file": ("anon.png", valid_png, "image/png")},
+        ).status_code
+        == 403
+    )
+
+    # 3. Oversized upload aborted with HTTP 413 before buffering whole payload.
+    small_svc = PrivateProofIntakeService(
+        InMemoryPrivateProofStorage(),
+        max_image_size_mb=1,
+    )
+    small_svc.register_package(
+        package_id="pkg-small", version=1, case_id="case-cit", attempt_number=1
+    )
+    lim_app = FastAPI()
+    lim_app.include_router(v4_proof_router, prefix="/api/v1")
+    lim_app.dependency_overrides[get_v4_proof_service] = lambda: small_svc
+    lim_app.dependency_overrides[get_proof_caller_scope] = lambda: ProofCallerScope(
+        actor_id="cit-1",
+        role_scope="citizen_owner",
+        authorized_case_ids={"case-cit"},
+    )
+    lim_client = TestClient(lim_app)
+    oversized = b"\x00" * (1024 * 1024 + 4096)
+    big_res = lim_client.post(
+        "/api/v1/v4/proof/packages/pkg-small/evidence",
+        data={"case_id": "case-cit", "package_version": "1", "attempt_number": "1"},
+        files={"file": ("huge.png", oversized, "image/png")},
+    )
+    assert big_res.status_code == 413

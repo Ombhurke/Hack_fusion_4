@@ -314,6 +314,7 @@ class PrivateProofIntakeService:
         *,
         actor_id: str,
         authorized_case_ids: set[str],
+        caller_role_scope: AudienceScope | None = None,
         action: str | None = None,
     ) -> StoredProofEvidence:
         if req.case_id not in authorized_case_ids:
@@ -322,6 +323,16 @@ class PrivateProofIntakeService:
             )
         if not actor_id or not actor_id.strip():
             raise ProofAuthorizationError("Authenticated actor_id is required.")
+        if caller_role_scope is not None:
+            if caller_role_scope == "public_safe":
+                raise ProofAuthorizationError(
+                    "public_safe scope is read-only and cannot upload evidence."
+                )
+            if req.source_role != caller_role_scope:
+                raise ProofAuthorizationError(
+                    f"source_role '{req.source_role}' does not match "
+                    f"authenticated scope '{caller_role_scope}'."
+                )
 
         with self._lock:
             package = self._repo.get_package(req.package_id)
@@ -355,14 +366,17 @@ class PrivateProofIntakeService:
             now = self._clock()
             ev_id = f"ev_{uuid.uuid4().hex[:12]}"
 
+            purpose_val = (
+                "DISPUTE_EVIDENCE"
+                if req.source_role == "citizen_owner"
+                else "RESOLUTION_EVIDENCE"
+            )
             try:
                 validated = validate_lifecycle_media_payload(
                     raw_bytes=raw_bytes,
                     raw_filename=req.filename,
                     declared_mime_type=req.declared_mime_type,
-                    purpose="DISPUTE_EVIDENCE"
-                    if req.source_role == "citizen_owner"
-                    else "RESOLUTION_EVIDENCE",
+                    purpose=purpose_val,
                     grievance_id=_to_uuid_or_namespace(package.case_id),
                     scope_id=_to_uuid_or_namespace(package.package_id),
                     max_image_size_mb=self._max_image_size_mb,

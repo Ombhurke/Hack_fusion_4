@@ -12,6 +12,11 @@ import {
   fetchCitizenResolutionEvidence,
   requestCitizenLifecycleSignedUrl,
 } from '../../services/loksunoApi'
+import {
+  getCurrentAccessToken,
+  getCurrentCitizenSession,
+} from '../../services/authService'
+import { V4CaseWorkspaceHost } from '../v4-portals'
 import type {
   CitizenResolutionViewResponse,
   ConversationPageResponse,
@@ -77,6 +82,25 @@ export const GrievanceDetailScreen: React.FC<GrievanceDetailScreenProps> = ({
     items: GrievanceAttachmentItem[]
   } | null>(null)
   const [resolutionView, setResolutionView] = useState<CitizenResolutionViewResponse | null>(null)
+  const [v4Auth, setV4Auth] = useState<{ userId: string; token: string } | null>(null)
+
+  useEffect(() => {
+    let cancelled = false
+    void Promise.all([getCurrentCitizenSession(), getCurrentAccessToken()])
+      .then(([sess, token]) => {
+        if (!cancelled && sess?.userId && token) {
+          setV4Auth({ userId: sess.userId, token })
+        } else if (!cancelled) {
+          setV4Auth(null)
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setV4Auth(null)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [detail?.id])
 
   const currentDetailRef = detail?.tracking_ref
   const currentDetailStatus = detail?.canonical_status
@@ -680,6 +704,15 @@ export const GrievanceDetailScreen: React.FC<GrievanceDetailScreenProps> = ({
             <CitizenCorrectionSection
               trackingRef={detail.tracking_ref}
               canonicalStatus={detail.canonical_status}
+            />
+          ) : null}
+
+          {v4Auth ? (
+            <V4CaseWorkspaceHost
+              caseId={detail.id}
+              accountId={v4Auth.userId}
+              serverRole="citizen"
+              authToken={v4Auth.token}
             />
           ) : null}
         </div>

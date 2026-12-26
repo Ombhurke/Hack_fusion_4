@@ -81,6 +81,75 @@ class StoredProofEvidence(BaseModel):
     payload_fingerprint: str | None = Field(default=None, max_length=128)
 
 
+class ProofEvidencePublicResponse(BaseModel):
+    """Sanitized API response DTO omitting internal storage keys and idempotency metadata."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    evidence_id: str
+    package_id: str
+    package_version: int = Field(ge=1)
+    case_id: str
+    incident_id: str | None = None
+    task_id: str | None = None
+    attempt_number: int = Field(ge=1)
+    cycle_id: str | None = None
+    source_role: SourceRole
+    original_filename: str
+    verified_mime_type: str
+    file_size_bytes: int = Field(ge=0)
+    sanitized_content_sha256: str | None = None
+    upload_state: UploadLifecycleState
+    quarantine_reason: str | None = None
+    received_at: datetime
+    claimed_capture_at: datetime | None = None
+    location_source: LocationSourceKind = "unknown"
+    location_accuracy_m: float | None = None
+    image_width: int | None = None
+    image_height: int | None = None
+    exif_stripped: bool = False
+    metadata_sanitized: bool = False
+    flagged_reuse: bool = False
+    reuse_reason: str | None = None
+    authorized_derivative_id: str | None = None
+
+
+def to_public_evidence_response(
+    evidence: StoredProofEvidence,
+    *,
+    role_scope: AudienceScope,
+) -> ProofEvidencePublicResponse:
+    """Project internal evidence record to a sanitized response with zero internal paths."""
+    return ProofEvidencePublicResponse(
+        evidence_id=evidence.evidence_id,
+        package_id=evidence.package_id,
+        package_version=evidence.package_version,
+        case_id=evidence.case_id,
+        incident_id=evidence.incident_id,
+        task_id=evidence.task_id,
+        attempt_number=evidence.attempt_number,
+        cycle_id=evidence.cycle_id,
+        source_role=evidence.source_role,
+        original_filename=evidence.original_filename,
+        verified_mime_type=evidence.verified_mime_type,
+        file_size_bytes=evidence.file_size_bytes,
+        sanitized_content_sha256=evidence.sanitized_content_sha256,
+        upload_state=evidence.upload_state,
+        quarantine_reason=evidence.quarantine_reason,
+        received_at=evidence.received_at,
+        claimed_capture_at=evidence.claimed_capture_at,
+        location_source=evidence.location_source,
+        location_accuracy_m=evidence.location_accuracy_m,
+        image_width=evidence.image_width,
+        image_height=evidence.image_height,
+        exif_stripped=evidence.exif_stripped,
+        metadata_sanitized=evidence.metadata_sanitized,
+        flagged_reuse=evidence.flagged_reuse,
+        reuse_reason=evidence.reuse_reason,
+        authorized_derivative_id=evidence.redacted_derivatives.get(role_scope),
+    )
+
+
 class RedactedEvidenceCopy(BaseModel):
     """Audience-scoped derivative backed by actual sanitized bytes in private storage."""
 

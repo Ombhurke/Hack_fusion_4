@@ -2,7 +2,12 @@ import React, { useContext, useEffect, useState } from 'react'
 import { LifecycleEvidenceGallery } from '../../components/LifecycleEvidenceGallery'
 import { StatusBadge } from '../../components/ui'
 import { useLocale } from '../../i18n/localeContextState'
+import {
+  getCurrentAccessToken,
+  getCurrentCitizenSession,
+} from '../../services/authService'
 import { StaffScopeContext } from '../../services/staffScopeContext'
+import { V4CaseWorkspaceHost } from '../v4-portals'
 import type {
   ConversationPageResponse,
   GrievanceAttachmentItem,
@@ -115,6 +120,25 @@ export const OfficerCaseWorkspace: React.FC<OfficerCaseWorkspaceProps> = ({
   const [caseDetailMeta, setCaseDetailMeta] = useState<OfficerCaseDetailMetadata | null>(null)
   const [resolutionCtx, setResolutionCtx] = useState<OfficerResolutionContextResponse | null>(null)
   const [resolutionCtxError, setResolutionCtxError] = useState<string | null>(null)
+  const [v4Auth, setV4Auth] = useState<{ userId: string; token: string } | null>(null)
+
+  useEffect(() => {
+    let cancelled = false
+    void Promise.all([getCurrentCitizenSession(), getCurrentAccessToken()])
+      .then(([sess, token]) => {
+        if (!cancelled && sess?.userId && token) {
+          setV4Auth({ userId: sess.userId, token })
+        } else if (!cancelled) {
+          setV4Auth(null)
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setV4Auth(null)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [item.id])
 
   // C8 Citizen-Department thread
   const [messagesPage, setMessagesPage] = useState<ConversationPageResponse | null>(null)
@@ -917,6 +941,17 @@ export const OfficerCaseWorkspace: React.FC<OfficerCaseWorkspaceProps> = ({
       {activeTab === 'audit_diff' && (
         <AuditComparisonSection initialRefOrId={item.tracking_ref} embedded />
       )}
+
+      {v4Auth ? (
+        <div className="mt-4">
+          <V4CaseWorkspaceHost
+            caseId={item.id}
+            accountId={v4Auth.userId}
+            serverRole={isSupervisor ? 'supervisor' : 'officer'}
+            authToken={v4Auth.token}
+          />
+        </div>
+      ) : null}
     </section>
   )
 }

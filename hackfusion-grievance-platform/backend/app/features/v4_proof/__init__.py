@@ -9,12 +9,14 @@ from app.features.v4_proof.router import (
 )
 from app.features.v4_proof.schemas import (
     EmailAttachmentIngestionResult,
+    ProofEvidencePublicResponse,
     ProofPackageRecord,
     ProofPackageUploadRequest,
     RedactedEvidenceCopy,
     SignedProofLink,
     StoredProofEvidence,
     build_c3_packet_from_package,
+    to_public_evidence_response,
 )
 from app.features.v4_proof.service import (
     InMemoryPrivateProofStorage,
@@ -31,6 +33,7 @@ __all__ = [
     "PrivateProofStoragePort",
     "ProofAuthorizationError",
     "ProofCallerScope",
+    "ProofEvidencePublicResponse",
     "ProofPackageRecord",
     "ProofPackageUploadRequest",
     "ProofRepositoryPort",
@@ -41,4 +44,5 @@ __all__ = [
     "get_proof_caller_scope",
     "get_v4_proof_service",
     "router",
+    "to_public_evidence_response",
 ]
