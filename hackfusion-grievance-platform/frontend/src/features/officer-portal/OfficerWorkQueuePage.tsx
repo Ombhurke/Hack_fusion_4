@@ -162,6 +162,7 @@ export const OfficerWorkQueueContent: React.FC<OfficerWorkQueueContentProps> = (
   })
 
   const [queueData, setQueueData] = useState<OfficerWorkQueueResponse | null>(null)
+  const [queueMeta, setQueueMeta] = useState<OfficerWorkQueueResponse | null>(null)
   const [isLoading, setIsLoading] = useState<boolean>(false)
   const [accessDenied, setAccessDenied] = useState<boolean>(false)
   const [loadError, setLoadError] = useState<string | null>(null)
@@ -176,13 +177,49 @@ export const OfficerWorkQueueContent: React.FC<OfficerWorkQueueContentProps> = (
   const [directCaseError, setDirectCaseError] = useState<string | null>(null)
   const [directLoadedForRef, setDirectLoadedForRef] = useState<string | null>(null)
   const directCaseSeqRef = useRef(0)
+  const authEpochRef = useRef(0)
+  const authUserIdRef = useRef<string | null>(null)
+  const foregroundSeqRef = useRef(0)
+  const pollingSeqRef = useRef(0)
+  const foregroundInFlightRef = useRef(false)
+  const foregroundAbortRef = useRef<AbortController | null>(null)
+  const pollingAbortRef = useRef<AbortController | null>(null)
   const [showBulkAssign, setShowBulkAssign] = useState(false)
   const [bulkOfficers, setBulkOfficers] = useState<BulkOfficerOption[]>([])
+
+  const abortQueueRequests = useCallback(() => {
+    pollingAbortRef.current?.abort()
+    pollingAbortRef.current = null
+    pollingSeqRef.current += 1
+    foregroundAbortRef.current?.abort()
+    foregroundAbortRef.current = null
+    foregroundSeqRef.current += 1
+    foregroundInFlightRef.current = false
+  }, [])
+
+  const clearPrivilegedStateOnAuthLoss = useCallback(() => {
+    authEpochRef.current += 1
+    directCaseSeqRef.current += 1
+    abortQueueRequests()
+    setIsLoading(false)
+    setQueueData(null)
+    setQueueMeta(null)
+    setSelectedCase(null)
+    setTargetTrackingRef(null)
+    setDirectCaseLoading(false)
+    setDirectLoadedForRef(null)
+    setDirectCaseError(null)
+  }, [abortQueueRequests])
 
   useEffect(() => {
     let active = true
     void processAuthCallbackAndRestoreSession().then((res) => {
       if (!active) return
+      const nextUserId = res.session?.userId ?? null
+      if (authUserIdRef.current !== nextUserId) {
+        authEpochRef.current += 1
+        authUserIdRef.current = nextUserId
+      }
       setAuthSession(res.session)
       if (res.session?.userId) {
         const userPrefs = loadOfficerWorkspacePrefs(res.session.userId)
@@ -197,14 +234,17 @@ export const OfficerWorkQueueContent: React.FC<OfficerWorkQueueContentProps> = (
 
     const unsubscribe = subscribeCitizenAuthState((nextSession) => {
       if (!active) return
+      const nextUserId = nextSession?.userId ?? null
+      const userChanged = authUserIdRef.current !== null && authUserIdRef.current !== nextUserId
+      authUserIdRef.current = nextUserId
       setAuthSession(nextSession)
-      if (!nextSession) {
-        setQueueData(null)
+      if (!nextSession || userChanged) {
+        clearPrivilegedStateOnAuthLoss()
         setAccessDenied(false)
         setLoadError(null)
         setLoadErrorStatus(null)
-        setSelectedCase(null)
-      } else if (nextSession.userId) {
+      }
+      if (nextSession?.userId) {
         const userPrefs = loadOfficerWorkspacePrefs(nextSession.userId)
         setPrefs(userPrefs)
         setFilters((prev) => ({ ...prev, limit: userPrefs.pageSize }))
@@ -215,23 +255,33 @@ export const OfficerWorkQueueContent: React.FC<OfficerWorkQueueContentProps> = (
       active = false
       unsubscribe()
     }
-  }, [])
+  }, [clearPrivilegedStateOnAuthLoss])
+
+  useEffect(() => {
+    return () => {
+      authEpochRef.current += 1
+      directCaseSeqRef.current += 1
+      abortQueueRequests()
+    }
+  }, [abortQueueRequests])
+
+  const scopeSource = queueData ?? queueMeta
 
   const isSupervisor = useMemo(() => {
     if (outerStaffScope) return outerStaffScope.isSupervisor
-    const roles = queueData?.staff_roles ?? []
+    const roles = scopeSource?.staff_roles ?? []
     return roles.some((r) => ['supervisor', 'admin', 'platform_admin'].includes(r.toLowerCase()))
-  }, [outerStaffScope, queueData?.staff_roles])
+  }, [outerStaffScope, scopeSource?.staff_roles])
 
   const effectiveStaffScope = useMemo(() => {
     if (outerStaffScope) return outerStaffScope
-    if (!queueData) return null
+    if (!scopeSource) return null
     return {
-      actorUserId: queueData.actor_user_id,
+      actorUserId: scopeSource.actor_user_id,
       primaryRole: (isSupervisor ? 'supervisor' : 'officer') as 'supervisor' | 'officer',
       isSupervisor,
-      isAdmin: queueData.staff_roles.includes('admin'),
-      assignments: queueData.permitted_departments.map((d) => ({
+      isAdmin: scopeSource.staff_roles.includes('admin'),
+      assignments: scopeSource.permitted_departments.map((d) => ({
         assignment_id: `${d.department_id}:${d.jurisdiction_id ?? 'all'}`,
         role: (d.role.toLowerCase() === 'admin'
           ? 'admin'
@@ -245,38 +295,110 @@ export const OfficerWorkQueueContent: React.FC<OfficerWorkQueueContentProps> = (
         jurisdiction_name: d.jurisdiction_name,
         is_active: true,
       })),
-      permittedDepartments: queueData.permitted_departments,
+      permittedDepartments: scopeSource.permitted_departments,
     }
-  }, [outerStaffScope, queueData, isSupervisor])
-
-  const queueRequestSeqRef = useRef(0)
+  }, [outerStaffScope, scopeSource, isSupervisor])
 
   const loadQueue = useCallback(
     async (silent = false) => {
-      const seq = ++queueRequestSeqRef.current
-      if (!silent) {
-        setIsLoading(true)
-        setLoadError(null)
-        setLoadErrorStatus(null)
-        setAccessDenied(false)
+      const authEpoch = authEpochRef.current
+
+      if (silent) {
+        // Polling must never invalidate or preempt an in-flight foreground query, nor own isLoading.
+        if (foregroundInFlightRef.current) {
+          return
+        }
+        pollingAbortRef.current?.abort()
+        const controller = new AbortController()
+        pollingAbortRef.current = controller
+        const pollSeq = ++pollingSeqRef.current
+        const fgSeqAtStart = foregroundSeqRef.current
+        try {
+          const response = await fetchOfficerWorkQueue(filters, { signal: controller.signal })
+          if (
+            controller.signal.aborted ||
+            authEpoch !== authEpochRef.current ||
+            pollSeq !== pollingSeqRef.current ||
+            foregroundInFlightRef.current ||
+            fgSeqAtStart !== foregroundSeqRef.current
+          ) {
+            return
+          }
+          setQueueData(response)
+          setQueueMeta(response)
+        } catch (err) {
+          if (
+            controller.signal.aborted ||
+            (err instanceof Error && err.name === 'AbortError') ||
+            authEpoch !== authEpochRef.current
+          ) {
+            return
+          }
+          // O05: Auth loss during polling always revokes privileged state and preempts pending foreground work.
+          if (err instanceof LokSunoApiError && (err.status === 401 || err.status === 403)) {
+            clearPrivilegedStateOnAuthLoss()
+            setAccessDenied(true)
+            setLoadErrorStatus(err.status)
+            setLoadError(
+              err.status === 401
+                ? 'Your session has expired. Please sign in again.'
+                : err.message || t('officerQueue.loadError'),
+            )
+          }
+        } finally {
+          if (pollingAbortRef.current === controller) {
+            pollingAbortRef.current = null
+          }
+        }
+        return
       }
+
+      // Foreground request takes exclusive ownership: cancel any active poll and any older foreground request.
+      pollingAbortRef.current?.abort()
+      pollingAbortRef.current = null
+      pollingSeqRef.current += 1
+      foregroundAbortRef.current?.abort()
+
+      const controller = new AbortController()
+      foregroundAbortRef.current = controller
+      const fgSeq = ++foregroundSeqRef.current
+      foregroundInFlightRef.current = true
+      setIsLoading(true)
+      setQueueData(null)
+      setLoadError(null)
+      setLoadErrorStatus(null)
+      setAccessDenied(false)
+
       try {
-        const response = await fetchOfficerWorkQueue(filters)
-        if (seq !== queueRequestSeqRef.current) return
+        const response = await fetchOfficerWorkQueue(filters, { signal: controller.signal })
+        if (
+          controller.signal.aborted ||
+          authEpoch !== authEpochRef.current ||
+          fgSeq !== foregroundSeqRef.current
+        ) {
+          return
+        }
         setQueueData(response)
+        setQueueMeta(response)
       } catch (err) {
-        if (seq !== queueRequestSeqRef.current) return
-        // O05: Always clear privileged case data on auth loss (401/403), even during silent polling.
+        if (
+          controller.signal.aborted ||
+          (err instanceof Error && err.name === 'AbortError') ||
+          authEpoch !== authEpochRef.current ||
+          fgSeq !== foregroundSeqRef.current
+        ) {
+          return
+        }
         if (err instanceof LokSunoApiError && (err.status === 401 || err.status === 403)) {
+          clearPrivilegedStateOnAuthLoss()
           setAccessDenied(true)
-          setQueueData(null)
           setLoadErrorStatus(err.status)
           setLoadError(
             err.status === 401
               ? 'Your session has expired. Please sign in again.'
               : err.message || t('officerQueue.loadError'),
           )
-        } else if (!silent) {
+        } else {
           // Never leave stale rows visible as matching results after a failed search/filter fetch.
           setQueueData(null)
           if (err instanceof LokSunoApiError) {
@@ -288,35 +410,39 @@ export const OfficerWorkQueueContent: React.FC<OfficerWorkQueueContentProps> = (
           }
         }
       } finally {
-        if (!silent && seq === queueRequestSeqRef.current) {
+        if (authEpoch === authEpochRef.current && fgSeq === foregroundSeqRef.current) {
+          foregroundInFlightRef.current = false
+          foregroundAbortRef.current = null
           setIsLoading(false)
         }
       }
     },
-    [filters, t],
+    [clearPrivilegedStateOnAuthLoss, filters, t],
   )
 
   useEffect(() => {
     if (!authSession?.isAuthenticated || layoutMode === 'calendar') return
     const timer = window.setTimeout(() => {
-      void loadQueue()
+      void loadQueue(false)
     }, 0)
-    return () => window.clearTimeout(timer)
+    return () => {
+      window.clearTimeout(timer)
+    }
   }, [authSession?.isAuthenticated, authSession?.userId, layoutMode, loadQueue])
 
   useAutoRefresh(
     () => loadQueue(true),
-    Boolean(authSession?.isAuthenticated && !accessDenied && layoutMode === 'list'),
+    Boolean(authSession?.isAuthenticated && !accessDenied && layoutMode === 'list' && !isLoading),
     10000,
   )
 
   const uniqueCategories = useMemo(() => {
-    const items = queueData?.filter_options.categories ?? []
+    const items = scopeSource?.filter_options.categories ?? []
     return Array.from(new Set(items.map((c) => c.category_name)))
-  }, [queueData])
+  }, [scopeSource])
 
   const availableSubcategories = useMemo(() => {
-    const items = queueData?.filter_options.categories ?? []
+    const items = scopeSource?.filter_options.categories ?? []
     const subs = new Set<string>()
     for (const c of items) {
       if (!filters.category || c.category_name === filters.category) {
@@ -324,7 +450,7 @@ export const OfficerWorkQueueContent: React.FC<OfficerWorkQueueContentProps> = (
       }
     }
     return Array.from(subs)
-  }, [filters.category, queueData])
+  }, [filters.category, scopeSource])
 
   const updateFilter = <K extends keyof OfficerQueueFilters>(
     key: K,
@@ -515,7 +641,7 @@ export const OfficerWorkQueueContent: React.FC<OfficerWorkQueueContentProps> = (
     if (!isSupervisor) return
     const next = !showBulkAssign
     setShowBulkAssign(next)
-    const firstDept = queueData?.permitted_departments[0]?.department_id
+    const firstDept = scopeSource?.permitted_departments[0]?.department_id
     if (next && firstDept && bulkOfficers.length === 0) {
       void fetchDepartmentStaff(firstDept)
         .then((res) => {
@@ -765,7 +891,7 @@ export const OfficerWorkQueueContent: React.FC<OfficerWorkQueueContentProps> = (
                             className="mt-1 w-full rounded border border-[var(--ls-border)] bg-white px-2 py-1.5 text-xs"
                           >
                             <option value="">{t('officerQueue.allDepartments')}</option>
-                            {(queueData?.filter_options.departments ?? []).map((dept) => (
+                            {(scopeSource?.filter_options.departments ?? []).map((dept) => (
                               <option key={`${dept.department_id}-${dept.role}`} value={dept.department_id}>
                                 {dept.department_name}
                               </option>
@@ -784,7 +910,7 @@ export const OfficerWorkQueueContent: React.FC<OfficerWorkQueueContentProps> = (
                             className="mt-1 w-full rounded border border-[var(--ls-border)] bg-white px-2 py-1.5 text-xs"
                           >
                             <option value="">{t('officerQueue.allStatuses')}</option>
-                            {(queueData?.filter_options.statuses ?? []).map((st) => (
+                            {(scopeSource?.filter_options.statuses ?? []).map((st) => (
                               <option key={st} value={st}>
                                 {translateCanonicalStatus(tDynamic, st, st)}
                               </option>
@@ -1127,10 +1253,10 @@ export const OfficerWorkQueueContent: React.FC<OfficerWorkQueueContentProps> = (
         breadcrumb="LOKSUNO / OFFICER / GRIEVANCES"
         title={pageTitle}
         subtitle={
-          queueData
+          scopeSource
             ? t('officerQueue.scopeSummary', {
-                departments: queueData.permitted_departments.map((d) => d.department_name).join(', '),
-                roles: queueData.staff_roles.join(', '),
+                departments: scopeSource.permitted_departments.map((d) => d.department_name).join(', '),
+                roles: scopeSource.staff_roles.join(', '),
               })
             : t('officerQueue.subtitle')
         }

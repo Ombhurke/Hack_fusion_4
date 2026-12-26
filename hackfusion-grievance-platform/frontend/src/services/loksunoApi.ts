@@ -92,7 +92,10 @@ async function authorizedFetch(path: string, init: RequestInit = {}): Promise<Re
       ...init,
       headers,
     })
-  } catch {
+  } catch (err) {
+    if (init.signal?.aborted || (err instanceof Error && err.name === 'AbortError')) {
+      throw err
+    }
     throw new LokSunoApiError(
       0,
       'Unable to reach the LokSuno server. Please verify the API service is running.',
@@ -310,6 +313,7 @@ export async function requestEvidenceSignedUrl(
 
 export async function fetchOfficerWorkQueue(
   filters: OfficerQueueFilters = {},
+  options: { signal?: AbortSignal } = {},
 ): Promise<OfficerWorkQueueResponse> {
   const qs = new URLSearchParams()
   if (filters.department_id) qs.set('department_id', filters.department_id)
@@ -330,7 +334,9 @@ export async function fetchOfficerWorkQueue(
   qs.set('limit', String(filters.limit ?? 20))
   qs.set('offset', String(filters.offset ?? 0))
 
-  return apiRequest<OfficerWorkQueueResponse>(`/api/v1/officer/grievances?${qs.toString()}`)
+  return apiRequest<OfficerWorkQueueResponse>(`/api/v1/officer/grievances?${qs.toString()}`, {
+    signal: options.signal,
+  })
 }
 
 export async function fetchOfficerWorkload(

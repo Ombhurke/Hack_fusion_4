@@ -1,9 +1,28 @@
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import axe from 'axe-core'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { setAuthClientForTests } from '../../services/authService'
 import type { OfficerWorkQueueResponse } from '../../types/officer'
 import { OfficerWorkQueuePage } from './OfficerWorkQueuePage'
+
+function createDeferred<T>() {
+  let resolve!: (value: T | PromiseLike<T>) => void
+  let reject!: (reason?: unknown) => void
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res
+    reject = rej
+  })
+  return { promise, resolve, reject }
+}
+
+async function flushFakeAsync(steps = 6) {
+  for (let i = 0; i < steps; i += 1) {
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(5)
+      await Promise.resolve()
+    })
+  }
+}
 
 function mockSignedInOfficer() {
   setAuthClientForTests({
@@ -131,6 +150,7 @@ function sampleQueueResponse(
 
 describe('LokSuno O7 Department Work Queue UI', () => {
   afterEach(() => {
+    vi.useRealTimers()
     cleanup()
     window.localStorage.clear()
     setAuthClientForTests(null)
@@ -355,6 +375,283 @@ describe('LokSuno O7 Department Work Queue UI', () => {
     await waitFor(() => {
       expect(screen.getByText('Server unreachable')).toBeInTheDocument()
     })
+    expect(screen.queryByText('LS-2026-W001')).not.toBeInTheDocument()
+  })
+
+  it('settles a foreground zero-result search cleanly across polling ticks without hanging', async () => {
+    vi.useFakeTimers()
+    window.history.replaceState({}, '', '/officer/grievances')
+    mockSignedInOfficer()
+
+    const pendingZeroSearch = createDeferred<Response>()
+    let searchRequests = 0
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation((input) => {
+      const url = typeof input === 'string' ? input : input.toString()
+      if (url.includes('search=LS-2026-OUTSCOPE')) {
+        searchRequests += 1
+        return pendingZeroSearch.promise
+      }
+      return Promise.resolve(new Response(JSON.stringify(sampleQueueResponse()), { status: 200 }))
+    })
+
+    render(<OfficerWorkQueuePage />)
+
+    await flushFakeAsync()
+    expect(screen.getByText('LS-2026-W001')).toBeInTheDocument()
+
+    // Submit a slow search returning zero matches; stale row clears immediately.
+    fireEvent.change(screen.getByLabelText('Search cases'), {
+      target: { value: 'LS-2026-OUTSCOPE' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Search' }))
+
+    await flushFakeAsync()
+    expect(screen.getByText('Loading department work queue...')).toBeInTheDocument()
+    expect(screen.queryByText('LS-2026-W001')).not.toBeInTheDocument()
+
+    // Advance past two 10s polling ticks and fire visibilitychange while foreground is pending.
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(25000)
+      document.dispatchEvent(new Event('visibilitychange'))
+    })
+    await flushFakeAsync()
+    expect(searchRequests).toBe(1)
+    expect(screen.getByText('Loading department work queue...')).toBeInTheDocument()
+
+    // Resolve the foreground search with zero matches -> loading clears cleanly.
+    pendingZeroSearch.resolve(
+      new Response(
+        JSON.stringify(sampleQueueResponse({ total_count: 0, has_more: false, items: [] })),
+        { status: 200 },
+      ),
+    )
+    await flushFakeAsync()
+
+    expect(screen.queryByText('Loading department work queue...')).not.toBeInTheDocument()
+    expect(
+      screen.getByText('No matching cases in your department queue'),
+    ).toBeInTheDocument()
+    expect(screen.queryByText('LS-2026-W001')).not.toBeInTheDocument()
+  })
+
+  it('aborts and ignores superseded rapid search responses so latest filter wins', async () => {
+    vi.useFakeTimers()
+    window.history.replaceState({}, '', '/officer/grievances')
+    mockSignedInOfficer()
+
+    const firstSearch = createDeferred<Response>()
+    const secondSearch = createDeferred<Response>()
+    let firstSignal: AbortSignal | undefined
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation((input, init) => {
+      const url = typeof input === 'string' ? input : input.toString()
+      if (url.includes('search=FIRST')) {
+        firstSignal = init?.signal ?? undefined
+        return firstSearch.promise
+      }
+      if (url.includes('search=SECOND')) {
+        return secondSearch.promise
+      }
+      return Promise.resolve(new Response(JSON.stringify(sampleQueueResponse()), { status: 200 }))
+    })
+
+    render(<OfficerWorkQueuePage />)
+    await flushFakeAsync()
+    expect(screen.getByText('LS-2026-W001')).toBeInTheDocument()
+
+    // Trigger FIRST search
+    fireEvent.change(screen.getByLabelText('Search cases'), { target: { value: 'FIRST' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Search' }))
+    await flushFakeAsync()
+
+    // Rapidly replace with SECOND search
+    fireEvent.change(screen.getByLabelText('Search cases'), { target: { value: 'SECOND' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Search' }))
+    await flushFakeAsync()
+    expect(firstSignal?.aborted).toBe(true)
+
+    // SECOND completes first with LS-2026-NEW2
+    secondSearch.resolve(
+      new Response(
+        JSON.stringify(
+          sampleQueueResponse({
+            total_count: 1,
+            has_more: false,
+            items: [
+              {
+                ...sampleQueueResponse().items[0],
+                id: '00000000-0000-4000-8000-000000009099',
+                tracking_ref: 'LS-2026-NEW2',
+                title: 'Latest matching case',
+              },
+            ],
+          }),
+        ),
+        { status: 200 },
+      ),
+    )
+    await flushFakeAsync()
+    expect(screen.getByText('LS-2026-NEW2')).toBeInTheDocument()
+    expect(screen.queryByText('Loading department work queue...')).not.toBeInTheDocument()
+
+    // Late resolution of FIRST must be ignored completely (even if mock ignored AbortSignal)
+    firstSearch.resolve(
+      new Response(
+        JSON.stringify(
+          sampleQueueResponse({
+            total_count: 1,
+            has_more: false,
+            items: [
+              {
+                ...sampleQueueResponse().items[0],
+                id: '00000000-0000-4000-8000-000000009088',
+                tracking_ref: 'LS-2026-STALE1',
+                title: 'Stale superseded case',
+              },
+            ],
+          }),
+        ),
+        { status: 200 },
+      ),
+    )
+    await flushFakeAsync()
+    expect(screen.getByText('LS-2026-NEW2')).toBeInTheDocument()
+    expect(screen.queryByText('LS-2026-STALE1')).not.toBeInTheDocument()
+  })
+
+  it('prevents a slow stale background poll from overwriting a foreground empty result', async () => {
+    vi.useFakeTimers()
+    window.history.replaceState({}, '', '/officer/grievances')
+    mockSignedInOfficer()
+
+    const slowPoll = createDeferred<Response>()
+    let pollStarted = false
+    let pollSignal: AbortSignal | undefined
+    let queueCalls = 0
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation((input, init) => {
+      const url = typeof input === 'string' ? input : input.toString()
+      if (url.includes('search=NONE')) {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify(sampleQueueResponse({ total_count: 0, has_more: false, items: [] })),
+            { status: 200 },
+          ),
+        )
+      }
+      queueCalls += 1
+      if (queueCalls === 2) {
+        pollStarted = true
+        pollSignal = init?.signal ?? undefined
+        return slowPoll.promise
+      }
+      return Promise.resolve(new Response(JSON.stringify(sampleQueueResponse()), { status: 200 }))
+    })
+
+    render(<OfficerWorkQueuePage />)
+    await flushFakeAsync()
+    expect(screen.getByText('LS-2026-W001')).toBeInTheDocument()
+
+    // Trigger one 10s poll and hold it open
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(10010)
+    })
+    await flushFakeAsync()
+    expect(pollStarted).toBe(true)
+
+    // Foreground search runs while the poll is still in-flight -> poll aborted, empty result shown
+    fireEvent.change(screen.getByLabelText('Search cases'), { target: { value: 'NONE' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Search' }))
+    await flushFakeAsync()
+    expect(pollSignal?.aborted).toBe(true)
+    expect(screen.getByText('No matching cases in your department queue')).toBeInTheDocument()
+
+    // Late poll response resolves with old row -> must NOT overwrite the empty search result
+    slowPoll.resolve(new Response(JSON.stringify(sampleQueueResponse()), { status: 200 }))
+    await flushFakeAsync()
+    expect(screen.getByText('No matching cases in your department queue')).toBeInTheDocument()
+    expect(screen.queryByText('LS-2026-W001')).not.toBeInTheDocument()
+  })
+
+  it('revokes queue and open case detail when silent polling receives 401/403', async () => {
+    vi.useFakeTimers()
+    window.history.replaceState({}, '', '/officer/grievances')
+    mockSignedInOfficer()
+
+    let revokePolling = false
+    vi.spyOn(globalThis, 'fetch').mockImplementation((input) => {
+      const url = typeof input === 'string' ? input : input.toString()
+      if (
+        url.includes('/staff') ||
+        url.includes('/notes') ||
+        url.includes('/assignment') ||
+        url.includes('/transitions')
+      ) {
+        return Promise.resolve(new Response(JSON.stringify({ items: [], notes: [], staff: [], allowed_transitions: [] }), { status: 200 }))
+      }
+      if (url.includes('/sla')) {
+        return Promise.resolve(new Response(JSON.stringify({}), { status: 404 }))
+      }
+      if (revokePolling && url.includes('/api/v1/officer/grievances')) {
+        return Promise.resolve(
+          new Response(JSON.stringify({ detail: 'Assignment revoked.' }), { status: 403 }),
+        )
+      }
+      return Promise.resolve(new Response(JSON.stringify(sampleQueueResponse()), { status: 200 }))
+    })
+
+    render(<OfficerWorkQueuePage />)
+    await flushFakeAsync()
+    expect(screen.getByText('LS-2026-W001')).toBeInTheDocument()
+
+    // Open a case detail pane
+    fireEvent.click(screen.getByRole('button', { name: 'Open case' }))
+    await flushFakeAsync()
+    expect(screen.getByRole('region', { name: 'Authorized queue case summary' })).toBeInTheDocument()
+
+    // Next poll returns 403 -> queue AND open case detail must be cleared cleanly
+    revokePolling = true
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(10010)
+    })
+    await flushFakeAsync()
+    expect(
+      screen.getByRole('heading', { name: 'Department queue access restricted' }),
+    ).toBeInTheDocument()
+    expect(screen.queryByText('LS-2026-W001')).not.toBeInTheDocument()
+    expect(screen.queryByRole('region', { name: 'Authorized queue case summary' })).not.toBeInTheDocument()
+    expect(screen.queryByText('Loading department work queue...')).not.toBeInTheDocument()
+  })
+
+  it('settles foreground loading cleanly on request timeout or abort-free failure', async () => {
+    vi.useFakeTimers()
+    window.history.replaceState({}, '', '/officer/grievances')
+    mockSignedInOfficer()
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation((input) => {
+      const url = typeof input === 'string' ? input : input.toString()
+      if (url.includes('search=TIMEOUT')) {
+        return Promise.resolve(
+          new Response(JSON.stringify({ detail: 'Gateway timeout while searching queue.' }), {
+            status: 504,
+          }),
+        )
+      }
+      return Promise.resolve(new Response(JSON.stringify(sampleQueueResponse()), { status: 200 }))
+    })
+
+    render(<OfficerWorkQueuePage />)
+    await flushFakeAsync()
+    expect(screen.getByText('LS-2026-W001')).toBeInTheDocument()
+
+    fireEvent.change(screen.getByLabelText('Search cases'), { target: { value: 'TIMEOUT' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Search' }))
+    await flushFakeAsync()
+
+    expect(screen.queryByText('Loading department work queue...')).not.toBeInTheDocument()
+    expect(screen.getByText('Server error (HTTP 504)')).toBeInTheDocument()
+    expect(screen.getByText('Gateway timeout while searching queue.')).toBeInTheDocument()
     expect(screen.queryByText('LS-2026-W001')).not.toBeInTheDocument()
   })
 })
