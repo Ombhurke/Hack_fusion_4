@@ -6,7 +6,10 @@ never claims live Postgres, live SMTP/WhatsApp, or deployed browser proof.
 
 from __future__ import annotations
 
+import io
 from datetime import timedelta
+
+from PIL import Image
 
 from app.features.v4_consultation import ConsultationCycleService
 from app.features.v4_coverage import compute_coverage_snapshot
@@ -26,8 +29,15 @@ from app.features.v4_rubrics import (
 )
 from contracts.v4 import C3EvidenceRef, C5DecisionPacket, VirtualClock, compute_c5_packet_digest
 
-_PNG_SHARED_AFTER = b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR-shared-road-fixed"
-_PNG_WRONG_ROAD = b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR-wrong-road-photo"
+
+def _make_png(color: tuple[int, int, int]) -> bytes:
+    buf = io.BytesIO()
+    Image.new("RGB", (64, 64), color=color).save(buf, format="PNG")
+    return buf.getvalue()
+
+
+_PNG_SHARED_AFTER = _make_png((30, 120, 60))
+_PNG_WRONG_ROAD = _make_png((180, 40, 40))
 
 
 class _PilotVision:
@@ -98,6 +108,7 @@ def test_pilot_journey_roads_shared_repair_with_one_dispute() -> None:
             declared_mime_type="image/png",
         ),
         _PNG_WRONG_ROAD,
+        actor_id="off-d001",
         authorized_case_ids={"case-road-1"},
     )
     bad_assess = assess_service_and_visual_evidence(
@@ -110,7 +121,7 @@ def test_pilot_journey_roads_shared_repair_with_one_dispute() -> None:
                 C3EvidenceRef(
                     evidence_id=bad_ev.evidence_id,
                     role_scope="officer",
-                    content_sha256=bad_ev.content_sha256,
+                    content_sha256=bad_ev.original_content_sha256,
                     captured_or_received_at=t0.isoformat(),
                 )
             ],
@@ -131,6 +142,7 @@ def test_pilot_journey_roads_shared_repair_with_one_dispute() -> None:
             declared_mime_type="image/png",
         ),
         _PNG_SHARED_AFTER,
+        actor_id="off-d001",
         authorized_case_ids={"case-road-1"},
     )
     ev2 = proof_svc.upload_evidence(
@@ -143,6 +155,7 @@ def test_pilot_journey_roads_shared_repair_with_one_dispute() -> None:
             declared_mime_type="image/png",
         ),
         _PNG_SHARED_AFTER,
+        actor_id="off-d001",
         authorized_case_ids={"case-road-2"},
     )
     ev3 = proof_svc.upload_evidence(
@@ -155,6 +168,7 @@ def test_pilot_journey_roads_shared_repair_with_one_dispute() -> None:
             declared_mime_type="image/png",
         ),
         _PNG_SHARED_AFTER,
+        actor_id="off-d001",
         authorized_case_ids={"case-road-3"},
     )
     assert ev1.flagged_reuse is False

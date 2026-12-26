@@ -49,16 +49,19 @@ class StoredProofEvidence(BaseModel):
 
     evidence_id: str = Field(min_length=4, max_length=128)
     package_id: str = Field(min_length=4, max_length=128)
+    package_version: int = Field(ge=1)
     case_id: str = Field(min_length=4, max_length=128)
     incident_id: str | None = Field(default=None, max_length=128)
     task_id: str | None = Field(default=None, max_length=128)
     attempt_number: int = Field(ge=1)
     cycle_id: str | None = Field(default=None, max_length=128)
+    actor_id: str = Field(min_length=1, max_length=128)
     source_role: SourceRole
     original_filename: str = Field(min_length=1, max_length=180)
     verified_mime_type: str = Field(min_length=3, max_length=80)
     file_size_bytes: int = Field(ge=0)
-    content_sha256: str = Field(min_length=16, max_length=128)
+    original_content_sha256: str = Field(min_length=16, max_length=128)
+    sanitized_content_sha256: str | None = Field(default=None, max_length=128)
     storage_key: str = Field(min_length=4, max_length=300)
     upload_state: UploadLifecycleState
     quarantine_reason: str | None = Field(default=None, max_length=300)
@@ -66,25 +69,31 @@ class StoredProofEvidence(BaseModel):
     claimed_capture_at: datetime | None = None
     location_source: LocationSourceKind = "unknown"
     location_accuracy_m: float | None = Field(default=None, ge=0.0)
+    image_width: int | None = Field(default=None, ge=1)
+    image_height: int | None = Field(default=None, ge=1)
     exif_stripped: bool = False
     metadata_sanitized: bool = False
     flagged_reuse: bool = False
     reuse_reason: str | None = Field(default=None, max_length=240)
     legal_hold: bool = False
     redacted_derivatives: dict[AudienceScope, str] = Field(default_factory=dict)
-    idempotency_key: str | None = Field(default=None, max_length=160)
+    scoped_idempotency_key: str | None = Field(default=None, max_length=320)
+    payload_fingerprint: str | None = Field(default=None, max_length=128)
 
 
 class RedactedEvidenceCopy(BaseModel):
-    """Audience-scoped derivative containing zero prohibited metadata."""
+    """Audience-scoped derivative backed by actual sanitized bytes in private storage."""
 
     model_config = ConfigDict(extra="forbid")
 
     derivative_id: str
     evidence_id: str
+    case_id: str
     role_scope: AudienceScope
+    storage_key: str
     verified_mime_type: str
     content_sha256: str
+    file_size_bytes: int = Field(ge=0)
     metadata_stripped: bool = True
     contains_exif: bool = False
     contains_precise_gps: bool = False
@@ -94,11 +103,12 @@ class RedactedEvidenceCopy(BaseModel):
 
 
 class SignedProofLink(BaseModel):
-    """Short-lived signed link; refreshing never extends consultation_due_at."""
+    """Short-lived signed link bound to an authorized derivative (never public original)."""
 
     model_config = ConfigDict(extra="forbid")
 
     evidence_id: str
+    derivative_id: str
     role_scope: AudienceScope
     signed_url: str
     expires_at: datetime
@@ -124,6 +134,7 @@ class ProofPackageUploadRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     package_id: str
+    package_version: int = Field(default=1, ge=1)
     case_id: str
     task_id: str | None = None
     attempt_number: int = Field(ge=1)
@@ -157,7 +168,7 @@ def build_c3_packet_from_package(
             evidence_id=e.evidence_id,
             derivative_id=e.redacted_derivatives.get(role_scope),
             role_scope=role_scope,
-            content_sha256=e.content_sha256,
+            content_sha256=e.sanitized_content_sha256 or e.original_content_sha256,
             captured_or_received_at=e.received_at.isoformat(),
             flagged_reuse=e.flagged_reuse,
         )

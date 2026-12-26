@@ -7,7 +7,6 @@ from collections.abc import Callable
 from datetime import UTC, datetime
 from typing import Literal
 
-from fastapi import APIRouter, HTTPException, status
 from pydantic import BaseModel, ConfigDict, Field
 
 from contracts.v4 import ContractRejectionError
@@ -216,23 +215,30 @@ class EmployeePolicyStudioService:
     def list_revisions(self, department_code: DeptCode) -> list[PublishedPolicyRevision]:
         return list(self._revisions[department_code])
 
+    def validate_draft(self, draft: EmployeePolicyDraft) -> PolicyValidationReport:
+        return self.validate(draft)
 
-router = APIRouter(prefix="/v4/studio", tags=["v4-studio"])
+    def simulate_draft(self, draft: EmployeePolicyDraft) -> dict[str, object]:
+        return self.simulate(draft)
 
+    def publish_revision(
+        self,
+        draft: EmployeePolicyDraft,
+        *,
+        actor_id: str,
+        actor_role: str,
+    ) -> PublishedPolicyRevision:
+        return self.publish(draft, actor_id=actor_id, actor_role=actor_role)
 
-@router.get("/presets")
-def get_v4_studio_presets() -> dict[str, object]:
-    return {
-        "module": "v4_studio",
-        "status": "disabled_pending_registration",
-        "compatible_models": list(COMPATIBLE_MODELS),
-        "presets": DEPARTMENT_PRESETS,
-    }
-
-
-@router.post("/publish")
-def publish_v4_policy_disabled() -> dict[str, object]:
-    raise HTTPException(
-        status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-        detail="v4_studio live persistence is pending Developer A registration.",
-    )
+    def rollback_revision(
+        self,
+        *,
+        department_code: DeptCode,
+        target_revision_id: str,
+        actor_role: str,
+    ) -> PublishedPolicyRevision:
+        return self.rollback(
+            department_code=department_code,
+            target_revision_id=target_revision_id,
+            actor_role=actor_role,
+        )

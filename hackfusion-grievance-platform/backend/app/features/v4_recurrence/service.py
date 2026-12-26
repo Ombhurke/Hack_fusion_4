@@ -5,11 +5,14 @@ from __future__ import annotations
 import uuid
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
-from typing import Literal
+from typing import TYPE_CHECKING, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
 from contracts.v4 import C6RecurrenceOrDisputeEvent
+
+if TYPE_CHECKING:
+    from app.features.v4_recurrence.repository import RecurrenceRepositoryPort
 
 MatchClassification = Literal[
     "possible_recurrence",
@@ -68,10 +71,16 @@ class RecurrenceMatchOutcome(BaseModel):
 class RecurrenceWatchService:
     """Bounded, event-driven recurrence watcher emitting C6 candidates only."""
 
-    def __init__(self, *, clock: Callable[[], datetime] | None = None) -> None:
+    def __init__(
+        self,
+        *,
+        repository: RecurrenceRepositoryPort | None = None,
+        clock: Callable[[], datetime] | None = None,
+    ) -> None:
+        from app.features.v4_recurrence.repository import InMemoryRecurrenceRepository
+
+        self._repo: RecurrenceRepositoryPort = repository or InMemoryRecurrenceRepository()
         self._clock = clock or (lambda: datetime.now(UTC))
-        self._watches: dict[str, RecurrenceWatchRecord] = {}
-        self._seen_events: dict[str, RecurrenceMatchOutcome] = {}
 
     def open_watch(
         self,
@@ -96,7 +105,7 @@ class RecurrenceWatchService:
             opened_at=now,
             expires_at=now + timedelta(days=max(1, window_days)),
         )
-        self._watches[rec.watch_id] = rec
+        self._repo.save_watch(rec)
         return rec
 
     def evaluate_report(
@@ -105,13 +114,16 @@ class RecurrenceWatchService:
         report: QualifyingReportEvent,
     ) -> RecurrenceMatchOutcome:
         dedupe_key = f"{watch_id}:{report.event_id}"
-        if dedupe_key in self._seen_events:
-            return self._seen_events[dedupe_key]
+        cached = self._repo.get_match(dedupe_key)
+        if cached is not None:
+            return cached
 
-        watch = self._watches[watch_id]
+        watch = self._repo.get_watch(watch_id)
+        if watch is None:
+            raise KeyError(f"Unknown watch_id: {watch_id}")
         if not watch.active or report.occurred_at > watch.expires_at:
             out = RecurrenceMatchOutcome(classification="expired_watch_ignored")
-            self._seen_events[dedupe_key] = out
+            self._repo.save_match(dedupe_key, out)
             return out
 
         if (
@@ -119,19 +131,19 @@ class RecurrenceWatchService:
             or report.category_id != watch.category_id
         ):
             out = RecurrenceMatchOutcome(classification="different_category")
-            self._seen_events[dedupe_key] = out
+            self._repo.save_match(dedupe_key, out)
             return out
 
         if not report.asset_or_segment_id or (
             report.location_accuracy_m is not None and report.location_accuracy_m > 150.0
         ):
             out = RecurrenceMatchOutcome(classification="location_unavailable_manual_review")
-            self._seen_events[dedupe_key] = out
+            self._repo.save_match(dedupe_key, out)
             return out
 
         if report.asset_or_segment_id != watch.asset_or_segment_id:
             out = RecurrenceMatchOutcome(classification="adjacent_defect")
-            self._seen_events[dedupe_key] = out
+            self._repo.save_match(dedupe_key, out)
             return out
 
         candidate = C6RecurrenceOrDisputeEvent(
@@ -149,9 +161,10 @@ class RecurrenceWatchService:
             classification="possible_recurrence",
             candidate_event=candidate,
         )
-        self._seen_events[dedupe_key] = out
+        self._repo.save_match(dedupe_key, out)
         return out
 
     def cancel_superseded_watch(self, watch_id: str) -> None:
-        if watch_id in self._watches:
-            self._watches[watch_id] = self._watches[watch_id].model_copy(update={"active": False})
+        watch = self._repo.get_watch(watch_id)
+        if watch is not None:
+            self._repo.save_watch(watch.model_copy(update={"active": False}))

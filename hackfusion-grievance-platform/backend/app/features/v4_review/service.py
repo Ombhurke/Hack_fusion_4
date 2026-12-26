@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
-from typing import Literal
+from typing import TYPE_CHECKING, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -15,6 +15,9 @@ from contracts.v4 import (
     ReviewDecisionKind,
     verify_c5_review_against_packet,
 )
+
+if TYPE_CHECKING:
+    from app.features.v4_review.repository import ReviewDeskRepositoryPort
 
 
 class ReviewQueueEntry(BaseModel):
@@ -39,9 +42,16 @@ class ReviewQueueEntry(BaseModel):
 class IndependentReviewDeskService:
     """Manages independent review receipts bound strictly to C5 packet digests."""
 
-    def __init__(self, *, clock: Callable[[], datetime] | None = None) -> None:
+    def __init__(
+        self,
+        *,
+        repository: ReviewDeskRepositoryPort | None = None,
+        clock: Callable[[], datetime] | None = None,
+    ) -> None:
+        from app.features.v4_review.repository import InMemoryReviewDeskRepository
+
+        self._repo: ReviewDeskRepositoryPort = repository or InMemoryReviewDeskRepository()
         self._clock = clock or (lambda: datetime.now(UTC))
-        self._entries: dict[str, ReviewQueueEntry] = {}
 
     def enqueue_packet(
         self,
@@ -68,7 +78,7 @@ class IndependentReviewDeskService:
             formal_adjudication_required=formal_adj,
             can_close_physical_alone=False,
         )
-        self._entries[packet.packet_id] = entry
+        self._repo.save_entry(entry)
         return entry
 
     def submit_decision(
@@ -84,7 +94,7 @@ class IndependentReviewDeskService:
         ttl_hours: int = 24,
         blocker_codes: list[str] | None = None,
     ) -> C5ReviewDecisionReceipt:
-        entry = self._entries.get(packet_id)
+        entry = self._repo.get_entry(packet_id)
         if entry is None:
             raise ContractRejectionError("SCOPE_MISMATCH", f"Unknown review packet {packet_id}.")
         if reviewer_id in entry.prior_owner_ids and entry.packet.requires_independent_review:
@@ -121,18 +131,20 @@ class IndependentReviewDeskService:
             if entry.formal_adjudication_required and decision != "accept"
             else "DECIDED"
         )
-        self._entries[packet_id] = entry.model_copy(
-            update={
-                "status": next_status,
-                "latest_receipt": receipt,
-                "due_supervisor_action": next_status == "FORMAL_ADJUDICATION",
-            }
+        self._repo.save_entry(
+            entry.model_copy(
+                update={
+                    "status": next_status,
+                    "latest_receipt": receipt,
+                    "due_supervisor_action": next_status == "FORMAL_ADJUDICATION",
+                }
+            )
         )
         return receipt
 
     def mark_stale_on_material_change(self, packet_id: str) -> ReviewQueueEntry:
         """Invalidate prior decision when late counter-evidence or material change arrives."""
-        entry = self._entries[packet_id]
+        entry = self.get_entry(packet_id)
         updated = entry.model_copy(
             update={
                 "status": "STALE",
@@ -140,8 +152,11 @@ class IndependentReviewDeskService:
                 "due_supervisor_action": True,
             }
         )
-        self._entries[packet_id] = updated
+        self._repo.save_entry(updated)
         return updated
 
     def get_entry(self, packet_id: str) -> ReviewQueueEntry:
-        return self._entries[packet_id]
+        entry = self._repo.get_entry(packet_id)
+        if entry is None:
+            raise ContractRejectionError("SCOPE_MISMATCH", f"Unknown review packet {packet_id}.")
+        return entry

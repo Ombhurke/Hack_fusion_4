@@ -131,11 +131,17 @@ def test_correct_road_repair_never_infers_satisfaction_and_unavailable_fails_clo
     assert ok.packet.verdict == "sufficient"
     assert ok.packet.authorized_for_consultation is True
     assert ok.citizen_satisfaction_inferred is False
+    # Fake test double must NEVER report operational vision verification!
+    assert ok.operational_vision_verified is False
     assert ok.packet.rubric_version == "roads-rubric-v1.0.0"
 
-    unavail = assess_service_and_visual_evidence(req)
+    from app.features.v4_rubrics import resolve_configured_vision_provider
+
+    unavail_provider = resolve_configured_vision_provider(enabled=False, adapter=None)
+    unavail = assess_service_and_visual_evidence(req, vision_provider=unavail_provider)
     assert unavail.packet.verdict == "unavailable"
     assert unavail.packet.authorized_for_consultation is False
+    assert unavail.operational_vision_verified is False
 
 
 def test_no_photo_water_continuity_sanitation_and_electricity_outage_separation() -> None:

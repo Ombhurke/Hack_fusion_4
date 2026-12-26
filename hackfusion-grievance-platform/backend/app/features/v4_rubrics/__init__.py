@@ -10,6 +10,7 @@ from app.features.v4_rubrics.service import (
     VisionComparisonFinding,
     VisionComparisonPort,
     assess_service_and_visual_evidence,
+    resolve_configured_vision_provider,
 )
 
 __all__ = [
@@ -22,4 +23,5 @@ __all__ = [
     "VisionComparisonFinding",
     "VisionComparisonPort",
     "assess_service_and_visual_evidence",
+    "resolve_configured_vision_provider",
 ]

@@ -14,6 +14,7 @@ from typing import Literal, Protocol
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.features.notifications.service import sanitize_operational_message
+from app.features.v4_notices.repository import NoticeReceiptRepositoryPort
 from contracts.v4 import (
     C7NotificationReceipt,
     DeliveryChannel,
@@ -159,26 +160,31 @@ class MilestoneNotificationService:
         self,
         delivery_adapter: NoticeDeliveryAdapter | None = None,
         *,
+        repository: NoticeReceiptRepositoryPort | None = None,
         clock: Callable[[], datetime] | None = None,
     ) -> None:
+        from app.features.v4_notices.repository import InMemoryNoticeReceiptRepository
+
         self._adapter = delivery_adapter
+        self._repo: NoticeReceiptRepositoryPort = repository or InMemoryNoticeReceiptRepository()
         self._clock = clock or (lambda: datetime.now(UTC))
-        self._receipts: dict[str, C7NotificationReceipt] = {}
-        self._frozen_template_revs: dict[str, str] = {}
 
     def dispatch_intent(self, intent: MilestoneNoticeIntent) -> C7NotificationReceipt:
         """Process one intent idempotently; never mutates/retries grievance transitions."""
         logical_id = build_logical_notice_id(intent)
 
         # Replay strictly returns the frozen original template revision & receipt state.
-        if logical_id in self._receipts:
-            return self._receipts[logical_id]
+        existing = self._repo.get_receipt(logical_id)
+        if existing is not None:
+            return existing
 
         now = self._clock()
         visibility: TraceVisibility = (
             "citizen_owner" if intent.recipient_role == "citizen_owner" else "staff_scoped"
         )
-        frozen_tpl = self._frozen_template_revs.setdefault(logical_id, intent.template_revision)
+        frozen_tpl = (
+            self._repo.get_frozen_template_rev(logical_id) or intent.template_revision
+        )
 
         # Verify role scope against recipient matrix.
         allowed_roles = RECIPIENT_MATRIX[intent.milestone]
@@ -195,7 +201,7 @@ class MilestoneNotificationService:
                 error_class="AUDIENCE_ROLE_NOT_ALLOWED",
                 template_revision=frozen_tpl,
             )
-            self._receipts[logical_id] = receipt
+            self._repo.save_receipt(receipt, frozen_template_rev=frozen_tpl)
             return receipt
 
         # Never alert officer/citizen for an uncommitted transition.
@@ -212,7 +218,7 @@ class MilestoneNotificationService:
                 error_class="AWAITING_CANONICAL_COMMIT",
                 template_revision=frozen_tpl,
             )
-            self._receipts[logical_id] = receipt
+            self._repo.save_receipt(receipt, frozen_template_rev=frozen_tpl)
             return receipt
 
         # Respect recipient opt-out (external channels suppressed; in_app remains available).
@@ -229,7 +235,7 @@ class MilestoneNotificationService:
                 error_class="OPTED_OUT",
                 template_revision=frozen_tpl,
             )
-            self._receipts[logical_id] = receipt
+            self._repo.save_receipt(receipt, frozen_template_rev=frozen_tpl)
             return receipt
 
         rendered = render_milestone_message(intent)
@@ -250,7 +256,7 @@ class MilestoneNotificationService:
                 delivered_at=now,
                 template_revision=frozen_tpl,
             )
-            self._receipts[logical_id] = receipt
+            self._repo.save_receipt(receipt, frozen_template_rev=frozen_tpl)
             return receipt
 
         if self._adapter is None or intent.channel == "webhook_disabled":
@@ -266,7 +272,7 @@ class MilestoneNotificationService:
                 error_class="CHANNEL_DISABLED_MANUAL_FALLBACK",
                 template_revision=frozen_tpl,
             )
-            self._receipts[logical_id] = receipt
+            self._repo.save_receipt(receipt, frozen_template_rev=frozen_tpl)
             return receipt
 
         res = self._adapter.send(
@@ -292,12 +298,14 @@ class MilestoneNotificationService:
             error_class=res.error_class,
             template_revision=frozen_tpl,
         )
-        self._receipts[logical_id] = receipt
+        self._repo.save_receipt(receipt, frozen_template_rev=frozen_tpl)
         return receipt
 
     def reconcile_uncertain(self, logical_notice_id: str) -> C7NotificationReceipt:
         """Reconcile an uncertain receipt before any retry attempt (never blind resend)."""
-        current = self._receipts[logical_notice_id]
+        current = self._repo.get_receipt(logical_notice_id)
+        if current is None:
+            raise KeyError(f"Unknown logical_notice_id: {logical_notice_id}")
         if current.receipt_status != "uncertain" or self._adapter is None:
             return current
         reconciled = self._adapter.reconcile(logical_notice_id=logical_notice_id)
@@ -313,8 +321,8 @@ class MilestoneNotificationService:
                 "recorded_at": self._clock(),
             }
         )
-        self._receipts[logical_notice_id] = updated
+        self._repo.save_receipt(updated, frozen_template_rev=updated.template_revision)
         return updated
 
     def list_receipts(self) -> list[C7NotificationReceipt]:
-        return list(self._receipts.values())
+        return self._repo.list_receipts()

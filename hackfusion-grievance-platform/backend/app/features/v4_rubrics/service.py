@@ -1,4 +1,4 @@
-"""B03 Versioned Four-Department Evidence Rubrics & Grounded Multimodal Assessment."""
+"""B03 Versioned Four-Department Evidence Rubrics & Safe Multimodal Assessment Adapter."""
 
 from __future__ import annotations
 
@@ -35,10 +35,11 @@ class VisionComparisonFinding(BaseModel):
     limitations: list[str] = Field(default_factory=list)
     cited_evidence_ids: list[str] = Field(default_factory=list)
     model_version: str | None = None
+    is_operational_provider: bool = False
 
 
 class VisionComparisonPort(Protocol):
-    """Pluggable multimodal comparison port (fake in tests; fail-closed if unavailable)."""
+    """Pluggable multimodal comparison port (test doubles ONLY in automated tests)."""
 
     def compare_before_after(
         self,
@@ -52,7 +53,7 @@ class VisionComparisonPort(Protocol):
 
 
 class UnavailableVisionProvider:
-    """Honest production default until a multimodal vision backend is explicitly enabled."""
+    """Honest production default until a real multimodal vision backend is explicitly enabled."""
 
     def compare_before_after(
         self,
@@ -66,7 +67,20 @@ class UnavailableVisionProvider:
         return VisionComparisonFinding(
             status="unavailable",
             limitations=["Multimodal vision comparison provider is not enabled in this runtime."],
+            model_version=None,
+            is_operational_provider=False,
         )
+
+
+def resolve_configured_vision_provider(
+    *,
+    enabled: bool = False,
+    adapter: VisionComparisonPort | None = None,
+) -> VisionComparisonPort:
+    """Return a real configured adapter only when explicitly enabled; else fail-closed."""
+    if not enabled or adapter is None:
+        return UnavailableVisionProvider()
+    return adapter
 
 
 class ServiceEvidenceInput(BaseModel):
@@ -74,17 +88,13 @@ class ServiceEvidenceInput(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    # D002 Water continuity
     supply_interval_logged: bool = False
     operational_continuity_verified: bool = False
     reported_branch_failure: bool = False
-    # D003 Sanitation
     collection_site_verified: bool = False
     recent_recurrence_flagged: bool = False
-    # D005 Electricity
     pole_operation_verified: bool = False
     wider_utility_outage_active: bool = False
-    # General field inspection
     human_site_inspection_completed: bool = False
     location_uncertainty_m: float | None = Field(default=None, ge=0.0)
 
@@ -118,6 +128,7 @@ class ProofChecklistResult(BaseModel):
     citizen_satisfaction_inferred: Literal[False] = False
     metadata_only_check: bool = False
     operational_continuity_verified: bool = False
+    operational_vision_verified: bool = False
 
 
 def assess_service_and_visual_evidence(
@@ -137,6 +148,7 @@ def assess_service_and_visual_evidence(
     model_version: str | None = None
     required_next_check: str | None = None
     op_continuity = False
+    op_vision_verified = False
 
     all_refs = [*req.before_evidence_refs, *req.after_evidence_refs]
     reused_refs = [r for r in req.after_evidence_refs if r.flagged_reuse]
@@ -144,7 +156,6 @@ def assess_service_and_visual_evidence(
         contradictions.append("After-repair evidence is flagged for unexplained cross-case reuse.")
         disputed.append("Reused image fingerprint requires human inspection.")
 
-    # Never certify authenticity solely from EXIF, fingerprints, or model score.
     if req.is_metadata_only_check:
         limitations.append(
             "Metadata-only check cannot establish physical repair or operational continuity."
@@ -157,7 +168,6 @@ def assess_service_and_visual_evidence(
         )
 
     if req.department_code == "D002":
-        # Water: do NOT require a photo where operational supply logs prove continuity.
         if svc.reported_branch_failure:
             contradictions.append("Operational/branch report indicates remaining supply failure.")
             disputed.append("Localized branch failure persists.")
@@ -182,7 +192,6 @@ def assess_service_and_visual_evidence(
             required_next_check = "Attach operational water supply log or conduct site inspection."
 
     elif req.department_code == "D003":
-        # Sanitation: verify collection site clearing and recurrence.
         if svc.recent_recurrence_flagged:
             disputed.append("Recent waste recurrence recorded at collection site.")
             contradictions.append("Collection site shows recurring waste buildup.")
@@ -200,7 +209,6 @@ def assess_service_and_visual_evidence(
             required_next_check = "Verify collection site clearing and check recurrence history."
 
     elif req.department_code == "D005":
-        # Electricity: separate individual pole operation from wider utility outage.
         if svc.wider_utility_outage_active:
             contradictions.append(
                 "Wider utility outage active; pole repair alone cannot confirm service restoration."
@@ -218,7 +226,6 @@ def assess_service_and_visual_evidence(
             required_next_check = "Verify pole operation and confirm no wider outage."
 
     else:
-        # D001 Roads: require valid after-repair visual proof & grounded before/after check.
         if not req.after_evidence_refs:
             missing.append("After-repair road photograph missing.")
             verdict = "insufficient"
@@ -271,6 +278,12 @@ def assess_service_and_visual_evidence(
                 verdict = "contradictory"
                 required_next_check = "Human review required for flagged image reuse."
             elif vis.visible_repair:
+                if not vis.is_operational_provider:
+                    limitations.append(
+                        "Non-operational test double used; do not treat as live vision."
+                    )
+                else:
+                    op_vision_verified = True
                 supported.append(f"Visible repair observed: {', '.join(vis.visible_repair[:3])}.")
                 verdict = "sufficient"
             else:
@@ -295,7 +308,6 @@ def assess_service_and_visual_evidence(
         model_version=model_version,
         prompt_version=ASSESSMENT_PROMPT_VERSION,
         required_next_check=required_next_check,
-        # Proof sufficiency permits opening consultation; NEVER infers citizen satisfaction.
         authorized_for_consultation=(verdict == "sufficient"),
     )
     return ProofChecklistResult(
@@ -306,4 +318,5 @@ def assess_service_and_visual_evidence(
         citizen_satisfaction_inferred=False,
         metadata_only_check=req.is_metadata_only_check,
         operational_continuity_verified=op_continuity,
+        operational_vision_verified=op_vision_verified,
     )

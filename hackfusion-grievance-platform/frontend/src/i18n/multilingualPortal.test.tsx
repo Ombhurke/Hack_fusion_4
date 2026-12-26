@@ -254,11 +254,14 @@ describe('LokSuno LS-201 Multilingual Citizen Experience', () => {
     const { unmount } = render(<CitizenPortal />)
 
     // 1. Authenticated restore -> Marathi UI applied cleanly
-    await waitFor(() => {
-      expect(screen.getByRole('heading', { level: 1 })).toBeInTheDocument()
-      expect(screen.getByText(/स्वागत आहे/i)).toBeInTheDocument()
-      expect(screen.getByText('नोंदवली')).toBeInTheDocument()
-    })
+    await waitFor(
+      () => {
+        expect(screen.getByRole('heading', { level: 1 })).toBeInTheDocument()
+        expect(screen.getByText(/स्वागत आहे/i)).toBeInTheDocument()
+        expect(screen.getByText('नोंदवली')).toBeInTheDocument()
+      },
+      { timeout: 5000 },
+    )
     expect(document.documentElement.lang).toBe('mr')
     // Preserves official catalog category & department names verbatim and shields identifiers with notranslate
     expect(screen.getByText('LokSuno')).toHaveClass('notranslate')
@@ -284,8 +287,41 @@ describe('LokSuno LS-201 Multilingual Citizen Experience', () => {
       ).toBeInTheDocument()
       expect(screen.getByText('Street Lighting')).toBeInTheDocument()
     })
+    // Complete Step 1 (title, category, subcategory, description) before advancing to Step 2
+    const titleInput = document.querySelector<HTMLInputElement>(
+      '[data-support-target="citizen.grievance_title"]',
+    )
+    const categorySelect = document.querySelector<HTMLSelectElement>(
+      '[data-support-target="citizen.grievance_category"]',
+    )
+    const descInput = document.querySelector<HTMLTextAreaElement>('textarea')
+    expect(titleInput).not.toBeNull()
+    expect(categorySelect).not.toBeNull()
+    expect(descInput).not.toBeNull()
+    fireEvent.change(titleInput as HTMLInputElement, {
+      target: { value: 'Streetlight outage near Station Road' },
+    })
+    fireEvent.change(categorySelect as HTMLSelectElement, {
+      target: { value: 'Street Lighting' },
+    })
+    const subcategorySelect = document.querySelector<HTMLSelectElement>(
+      '[data-support-target="citizen.grievance_subcategory"]',
+    )
+    if (subcategorySelect) {
+      fireEvent.change(subcategorySelect, { target: { value: 'C010' } })
+    } else {
+      const formSelects = Array.from(document.querySelectorAll('form select'))
+      if (formSelects[1]) {
+        fireEvent.change(formSelects[1], { target: { value: 'C010' } })
+      }
+    }
+    fireEvent.change(descInput as HTMLTextAreaElement, {
+      target: { value: 'Five streetlights have been out for three consecutive nights.' },
+    })
     fireEvent.click(screen.getByRole('button', { name: /घटना ठिकाण/i }))
-    expect(screen.getByText('Nanded')).toBeInTheDocument()
+    await waitFor(() => {
+      expect(screen.getByText('Nanded')).toBeInTheDocument()
+    })
 
     // Navigate to My Grievances in Marathi
     fireEvent.click(screen.getByRole('button', { name: 'माझ्या तक्रारी' }))

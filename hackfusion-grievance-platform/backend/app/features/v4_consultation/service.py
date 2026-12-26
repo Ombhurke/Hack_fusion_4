@@ -5,7 +5,7 @@ from __future__ import annotations
 import uuid
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
-from typing import Literal
+from typing import TYPE_CHECKING, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -14,6 +14,9 @@ from contracts.v4 import (
     CitizenConsultationOutcome,
     ContractRejectionError,
 )
+
+if TYPE_CHECKING:
+    from app.features.v4_consultation.repository import ConsultationRepositoryPort
 
 CALENDAR_VERSION_IST = "ist-gregorian-v1"
 DEFAULT_CONSULTATION_DAYS = 7
@@ -81,15 +84,15 @@ class ConsultationCycleService:
     def __init__(
         self,
         *,
+        repository: ConsultationRepositoryPort | None = None,
         clock: Callable[[], datetime] | None = None,
         consultation_days: int = DEFAULT_CONSULTATION_DAYS,
     ) -> None:
+        from app.features.v4_consultation.repository import InMemoryConsultationRepository
+
+        self._repo: ConsultationRepositoryPort = repository or InMemoryConsultationRepository()
         self._clock = clock or (lambda: datetime.now(UTC))
         self._consultation_days = max(1, consultation_days)
-        self._cycles: dict[str, ConsultationCycleRecord] = {}
-        self._active_cycle_by_attempt: dict[tuple[str, int], str] = {}
-        self._replies_by_cycle: dict[str, list[ConsultationReplyRecord]] = {}
-        self._finalized_timeouts: set[str] = set()
 
     def open_cycle(
         self,
@@ -107,8 +110,7 @@ class ConsultationCycleService:
         cycle_id: str | None = None,
         prior_cycle_id: str | None = None,
     ) -> ConsultationCycleRecord:
-        key = (case_id, attempt_number)
-        if key in self._active_cycle_by_attempt:
+        if self._repo.get_active_cycle_id(case_id, attempt_number) is not None:
             raise ContractRejectionError(
                 "DUPLICATE_EVENT",
                 f"Active consultation cycle already exists for {case_id} attempt {attempt_number}.",
@@ -135,9 +137,7 @@ class ConsultationCycleService:
             status="ACTIVE",
             created_at=self._clock(),
         )
-        self._cycles[cid] = rec
-        self._active_cycle_by_attempt[key] = cid
-        self._replies_by_cycle.setdefault(cid, [])
+        self._repo.save_cycle(rec)
         return rec
 
     def replace_evidence_and_open_fresh_round(
@@ -149,16 +149,15 @@ class ConsultationCycleService:
         new_proof_accessible_at: datetime,
     ) -> ConsultationCycleRecord:
         """X22: Substantive proof change creates a linked fresh round with NO silent SLA reset."""
-        prior = self._cycles[prior_cycle_id]
+        prior = self.get_cycle(prior_cycle_id)
         if new_evidence_version <= prior.evidence_version:
             raise ContractRejectionError(
                 "STALE_REVISION",
                 "Replacement evidence version must exceed prior cycle evidence version.",
             )
-        self._cycles[prior_cycle_id] = prior.model_copy(update={"status": "REPLACED"})
-        key = (prior.case_id, prior.attempt_number)
-        if self._active_cycle_by_attempt.get(key) == prior_cycle_id:
-            del self._active_cycle_by_attempt[key]
+        self._repo.save_cycle(prior.model_copy(update={"status": "REPLACED"}))
+        if self._repo.get_active_cycle_id(prior.case_id, prior.attempt_number) == prior_cycle_id:
+            self._repo.clear_active_cycle(prior.case_id, prior.attempt_number)
 
         # Strictly preserve official_sla_due_at, acknowledgement_due_at, committed_completion_at.
         return self.open_cycle(
@@ -194,7 +193,7 @@ class ConsultationCycleService:
                 "SCOPE_MISMATCH",
                 "Caller does not own this grievance case.",
             )
-        cycle = self._cycles.get(cycle_id)
+        cycle = self._repo.get_cycle(cycle_id)
         if cycle is None:
             raise ContractRejectionError("SCOPE_MISMATCH", f"Unknown cycle {cycle_id}.")
         if cycle.status == "REPLACED":
@@ -214,17 +213,18 @@ class ConsultationCycleService:
             )
 
         receipt_ts = server_received_at or self._clock()
-        # Authoritative UTC comparison at exact cutoff: <= due_at is on-time.
         is_late = receipt_ts > cycle.citizen_due_at
-        history = self._replies_by_cycle.setdefault(cycle_id, [])
+        history = self._repo.list_replies(cycle_id)
 
-        # X21 deterministic single effective response: exact cutoff ties keep on-time receipt;
-        # latest on-time reply replaces earlier on-time reply in effective view while keeping audit.
         audit_note: str | None = None
         if not is_late:
+            changed = False
             for idx, prev in enumerate(history):
                 if prev.case_id == case_id and prev.is_effective and not prev.is_late:
                     history[idx] = prev.model_copy(update={"is_effective": False})
+                    changed = True
+            if changed:
+                self._repo.replace_replies(cycle_id, history)
         else:
             audit_note = (
                 "Reply arrived after citizen deadline cutoff; preserved in audit history "
@@ -245,7 +245,7 @@ class ConsultationCycleService:
             segment_hint=segment_hint,
             note=note,
         )
-        history.append(reply)
+        self._repo.save_reply(reply)
 
         immediate_work = outcome == "unresolved"
         triggers_recheck = is_late or bool(counter_evidence_package_id) or immediate_work
@@ -258,7 +258,7 @@ class ConsultationCycleService:
 
     def finalize_expired_cycle(self, cycle_id: str) -> list[C4ParticipantResponse]:
         """Reconcile already-received replies BEFORE recording timeouts (never clobber replies)."""
-        cycle = self._cycles[cycle_id]
+        cycle = self.get_cycle(cycle_id)
         now = self._clock()
         if now <= cycle.citizen_due_at:
             raise ContractRejectionError(
@@ -266,8 +266,8 @@ class ConsultationCycleService:
                 "Cannot finalize consultation expiry before citizen_due_at cutoff.",
             )
         if cycle.status != "REPLACED":
-            self._cycles[cycle_id] = cycle.model_copy(update={"status": "EXPIRED"})
-        self._finalized_timeouts.add(cycle_id)
+            self._repo.save_cycle(cycle.model_copy(update={"status": "EXPIRED"}))
+        self._repo.mark_timeout_finalized(cycle_id)
         return self.build_latest_participant_responses(cycle_id)
 
     def build_latest_participant_responses(
@@ -276,8 +276,8 @@ class ConsultationCycleService:
         *,
         unreachable_case_ids: set[str] | None = None,
     ) -> list[C4ParticipantResponse]:
-        cycle = self._cycles[cycle_id]
-        history = self._replies_by_cycle.get(cycle_id, [])
+        cycle = self.get_cycle(cycle_id)
+        history = self._repo.list_replies(cycle_id)
         unreachable = unreachable_case_ids or set()
         effective_by_case: dict[str, ConsultationReplyRecord] = {}
         for r in history:
@@ -285,6 +285,7 @@ class ConsultationCycleService:
                 effective_by_case[r.case_id] = r
 
         results: list[C4ParticipantResponse] = []
+        finalized = self._repo.is_timeout_finalized(cycle_id)
         for cid in cycle.eligible_case_ids:
             eff = effective_by_case.get(cid)
             if eff is not None:
@@ -308,7 +309,7 @@ class ConsultationCycleService:
                         outcome="unreachable",
                     )
                 )
-            elif cycle_id in self._finalized_timeouts:
+            elif finalized:
                 results.append(
                     C4ParticipantResponse(
                         case_id=cid,
@@ -320,7 +321,10 @@ class ConsultationCycleService:
         return results
 
     def get_reply_history(self, cycle_id: str) -> list[ConsultationReplyRecord]:
-        return list(self._replies_by_cycle.get(cycle_id, []))
+        return self._repo.list_replies(cycle_id)
 
     def get_cycle(self, cycle_id: str) -> ConsultationCycleRecord:
-        return self._cycles[cycle_id]
+        cycle = self._repo.get_cycle(cycle_id)
+        if cycle is None:
+            raise ContractRejectionError("SCOPE_MISMATCH", f"Unknown cycle {cycle_id}.")
+        return cycle
