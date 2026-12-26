@@ -15,6 +15,7 @@ import {
   validateClientEvidenceFile,
 } from '../evidence/evidence-utils'
 import {
+  cleanCitizenIssueStatement,
   extractAiDraftFromMessages,
   extractCitizenIssueText,
   generateStructuredDraftText,
@@ -1309,6 +1310,10 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
     )
 
     const updated = { ...nextFlow, step: 'asking_photo_choice' as const }
+    const categoryDisplay =
+      updated.categoryName ||
+      updated.categoryHint ||
+      'Not matched yet (please select on the form)'
     setDraftFlow(updated)
     setMessages((prev) => [
       ...prev,
@@ -1318,7 +1323,7 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
         content:
           `I have prepared all details:\n` +
           `• Title: ${updated.title}\n` +
-          `• Category: ${updated.categoryName || updated.categoryHint || 'Matched category'}\n` +
+          `• Category: ${categoryDisplay}\n` +
           `• Taluka: ${updated.talukaName}\n` +
           `• Address: ${updated.locality}\n\n` +
           `Do you want to upload a photo?`,
@@ -1337,16 +1342,18 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
       seedDraft ??
       [...activeMessages].reverse().find((m) => Boolean(m.grievanceDraft))?.grievanceDraft ??
       null
-    const issueText = (issueOverride ?? extractCitizenIssueText(activeMessages)).trim()
-    if (!issueText) {
+    const rawIssueText = (issueOverride ?? extractCitizenIssueText(activeMessages)).trim()
+    const issueText = cleanCitizenIssueStatement(rawIssueText)
+    if (!issueText || !looksLikeCivicProblem(issueText)) {
       setDraftFlow({ ...INITIAL_DRAFT_FLOW, step: 'collecting_issue' })
       setMessages((prev) => [
         ...prev,
         {
           id: nextId('ask-issue'),
           role: 'assistant',
-          content:
-            'Please briefly describe the civic issue you want to report (for example: fallen electric pole, water leak, or pothole), and I will fill out the Raise Grievance form for you.',
+          content: issueOverride
+            ? 'That does not look like a civic grievance description. Please describe the specific civic issue you want to report (for example: fallen electric pole, water leak, or deep pothole).'
+            : 'Please briefly describe the civic issue you want to report (for example: fallen electric pole, water leak, or pothole), and I will fill out the Raise Grievance form for you.',
         },
       ])
       return
@@ -1695,6 +1702,18 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
 
     if (filesToSend.length === 0) {
       if (draftFlow.step === 'collecting_issue') {
+        if (/^(cancel|stop|abort|never\s*mind|skip|रद्द|थांबा)$/i.test(trimmed)) {
+          setDraftFlow((prev) => ({ ...prev, step: 'idle' }))
+          setMessages((prev) => [
+            ...prev,
+            {
+              id: nextId('a-cancel-issue'),
+              role: 'assistant',
+              content: 'Okay, I cancelled drafting the grievance.',
+            },
+          ])
+          return
+        }
         await runAutoDraftWithIssue(trimmed, snapshot)
         return
       }

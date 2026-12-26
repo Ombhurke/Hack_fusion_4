@@ -82,6 +82,8 @@ export function looksLikeCivicProblem(text: string): boolean {
   if (/^(?:how|what|where|when|who|can you explain|show me|find my|check my)\b/i.test(clean)) {
     return false
   }
+  const letterWords = tokenizeUnicodeWords(clean).filter((tok) => /\p{L}/u.test(tok))
+  if (letterWords.length < 2) return false
   return true
 }
 
@@ -417,23 +419,90 @@ export function matchCategoryFromCatalog(
   return bestScore > 0 && bestItem ? bestItem : null
 }
 
+const STREET_LOCALITY_SUFFIX_RE =
+  /^\s+(?:road|rd|street|st|lane|chowk|nagar|colony|park|vihar|pur|pura|wadi|peth|layout|society|marg|cross|sector|phase)\b/i
+
+function escapeRegexLiteral(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+}
+
+function scoreJurisdictionCandidate(lowerText: string, candidateName: string): number {
+  const normalized = candidateName
+    .toLowerCase()
+    .replace(/[()]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+  if (!normalized || normalized.length < 3) return 0
+
+  const strippedParenthetical = candidateName
+    .toLowerCase()
+    .replace(/\([^)]*\)/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+
+  const variants = Array.from(
+    new Set(
+      [candidateName.toLowerCase().trim(), normalized, strippedParenthetical].filter(
+        (v) => v.length >= 3,
+      ),
+    ),
+  )
+
+  let bestScore = 0
+  for (const variant of variants) {
+    const pattern = new RegExp(`(?<![\\p{L}\\p{N}])${escapeRegexLiteral(variant)}(?![\\p{L}\\p{N}])`, 'giu')
+    for (const match of lowerText.matchAll(pattern)) {
+      const start = match.index ?? 0
+      const end = start + match[0].length
+      const before = lowerText.slice(0, start)
+      const after = lowerText.slice(end)
+
+      // Guard against street/locality names like "Bharat Nagar" matching Ahilyanagar ("Nagar")
+      // or "<Taluka> Road" matching Road as a street suffix.
+      if (variant === 'nagar' && /[\p{L}\p{N}]\s+$/u.test(before)) {
+        continue
+      }
+      if (STREET_LOCALITY_SUFFIX_RE.test(after)) {
+        continue
+      }
+
+      const isExplicitTaluka = /^\s+(?:taluka|tehsil|tahsil|subdistrict|तालुका)\b/iu.test(after)
+      const score = (isExplicitTaluka ? 100 : 50) + variant.length
+      if (score > bestScore) {
+        bestScore = score
+      }
+    }
+  }
+  return bestScore
+}
+
 export function matchJurisdictionFromText(
   text: string | null | undefined,
   jurisdictions: JurisdictionItem[],
 ): JurisdictionItem | null {
   if (!text || jurisdictions.length === 0) return null
-  const lower = text.toLowerCase()
+  const lower = text.toLowerCase().replace(/\s+/g, ' ')
+
+  let bestMatch: JurisdictionItem | null = null
+  let bestScore = 0
+
   for (const j of jurisdictions) {
-    const cleanName = j.name.trim().toLowerCase()
-    if (cleanName && lower.includes(cleanName)) {
-      return j
+    let score = scoreJurisdictionCandidate(lower, j.name)
+    if (score === 0) {
+      const codeSuffix = j.jurisdiction_code.split(/[-_]/).pop()?.trim().toLowerCase() ?? ''
+      if (codeSuffix.length >= 3) {
+        const suffixScore = scoreJurisdictionCandidate(lower, codeSuffix)
+        if (suffixScore > 0) {
+          score = Math.max(10, suffixScore - 20)
+        }
+      }
     }
-    const codeSuffix = j.jurisdiction_code.split(/[-_]/).pop()?.trim().toLowerCase()
-    if (codeSuffix && codeSuffix.length >= 3 && lower.includes(codeSuffix)) {
-      return j
+    if (score > bestScore) {
+      bestScore = score
+      bestMatch = j
     }
   }
-  return null
+  return bestMatch
 }
 
 export async function tryAutoDetectCurrentAddress(
