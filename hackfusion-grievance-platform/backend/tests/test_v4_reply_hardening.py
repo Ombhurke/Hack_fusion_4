@@ -319,10 +319,16 @@ def _make_correlation_fake_db(
                             "Human confirmation required.",
                             "[LS-2026-HARD1] Inspect valve",
                             "Please inspect valve pressure and reply with ETA.",
+                            1,
+                            1,
+                            False,
+                            state["due"],
                         )
                     ]
                 )
             if "FROM APP.DEPARTMENT_EMAIL_INTAKE_ITEMS" in u:
+                if state.get("intake_evaluated"):
+                    return _FakeRes([])
                 return _FakeRes(
                     [
                         (
@@ -340,6 +346,9 @@ def _make_correlation_fake_db(
                         )
                     ]
                 )
+            if "UPDATE APP.DEPARTMENT_EMAIL_INTAKE_ITEMS" in u:
+                state["intake_evaluated"] = True
+                return _FakeRes([])
             if "FROM APP.FIELD_WORK_COMMUNICATIONS" in u and "IDEMPOTENCY_KEY = ANY" in u:
                 return _FakeRes(list(state["comms"].values()))
             if "FROM APP.DEPARTMENT_EMAIL_INTAKE_ATTACHMENTS" in u:
@@ -348,10 +357,18 @@ def _make_correlation_fake_db(
                 return _FakeRes([])
             if "FROM APP.FIELD_WORK_COMMUNICATIONS" in u and "DIRECTION = 'INBOUND'" in u:
                 return _FakeRes([])
+            if "FROM APP.GRIEVANCES" in u and "FOR UPDATE" in u:
+                return _FakeRes([("IN_PROGRESS",)])
+            if "FROM APP.V4_DISPATCH_RECORDS" in u and "FOR UPDATE" in u:
+                return _FakeRes([(disp_id, 1, 1, False, "SENT", "WS-002", state["due"])])
+            if "FROM APP.V4_WORK_ORDER_TASKS" in u and "FOR UPDATE" in u:
+                return _FakeRes([(str(uuid4()), state["wo_status"], 1, "WS-002")])
+            if "FROM APP.V4_WORK_ORDER_TASKS" in u:
+                return _FakeRes([(gid, wo_id, 1)])
             if "FROM APP.V4_WORKFLOW_THREADS" in u and "CASE_ID = ANY" in u:
-                return _FakeRes([(gid, state["thread_cursor"], 1)])
+                return _FakeRes([(gid, state["thread_cursor"], 1, 1, "WAITING")])
             if "INSERT INTO APP.FIELD_WORK_COMMUNICATIONS" in u:
-                idem = params[13]
+                idem = params[14]
                 if idem in state["comms"]:
                     return _FakeRes([])
                 cid = str(uuid4())
@@ -365,7 +382,7 @@ def _make_correlation_fake_db(
                 }
                 return _FakeRes([])
             if "FROM APP.V4_WORKFLOW_THREADS" in u and "FOR UPDATE" in u:
-                return _FakeRes([(str(uuid4()), 1, state["thread_cursor"], "{}")])
+                return _FakeRes([(str(uuid4()), 1, 1, "WAITING", state["thread_cursor"], "{}")])
             if "UPDATE APP.FIELD_WORK_TASKS" in u:
                 state["fwt_state"] = params[0]
                 if params[1] in {"READY_FOR_VERIFICATION", "WAITING_HUMAN_ACTION"}:
@@ -382,17 +399,16 @@ def _make_correlation_fake_db(
                     if w["status"] == "WAITING":
                         w["status"] = "WOKEN_BY_EVENT"
                 return _FakeRes([])
-            if "FROM APP.V4_DISPATCH_RECORDS" in u and "COMMITMENT_DUE_AT" in u:
-                return _FakeRes([(state["due"],)])
-            if "FROM APP.V4_WORKFLOW_WAITS" in u and "CYCLE_ID = %S" in u:
-                cyc = params[1]
-                hit = [w for w in state["waits"] if w["cycle_id"] == cyc and w["status"] == "WAITING"]
+            if "FROM APP.V4_WORKFLOW_WAITS" in u and "STATUS = 'WAITING'" in u:
+                hit = [w for w in state["waits"] if w["status"] == "WAITING"]
                 return _FakeRes([(1,)] if hit else [])
             if "INSERT INTO APP.V4_WORKFLOW_WAITS" in u:
                 state["waits"].append(
                     {
                         "cycle_id": params[2],
-                        "wake_at": params[4],
+                        "task_id": params[3],
+                        "dispatch_id": params[4],
+                        "wake_at": params[6],
                         "status": "WAITING",
                     }
                 )
@@ -400,7 +416,7 @@ def _make_correlation_fake_db(
             if "UPDATE APP.V4_WORKFLOW_THREADS" in u:
                 state["thread_cursor"] = params[0]
                 state["thread_updates"] += 1
-                return _FakeRes([])
+                return _FakeRes([(2,)])
             return _FakeRes([])
 
     @contextmanager
@@ -451,7 +467,8 @@ def test_hold_no_advance_records_audit_without_mutating_state_or_waits() -> None
         )
     assert r1.correlated == 1
     assert r1.woken_threads == 0
-    assert r2.deduplicated == 1
+    assert r2.correlated == 0
+    assert r2.woken_threads == 0
     assert model.calls == 1
     assert state["classifications"]["gmail-in:msg-unrelated-1"]["reply_category"] == "unrelated"
     assert state["fwt_state"] == "WAITING_FIELD_RESPONSE"
@@ -501,7 +518,9 @@ def test_acknowledge_and_wait_creates_durable_commit_followup_without_resetting_
     assert state["thread_cursor"] == "a07:FIELD_TEAM_ACKNOWLEDGED"
     assert state["fwt_reminder_cleared"] is False
     assert len(state["waits"]) == 1
-    assert state["waits"][0]["cycle_id"] == "commit:wo-test-1"
+    assert state["waits"][0]["cycle_id"] == f"commit:{state['disp_id']}"
+    assert state["waits"][0]["task_id"] == "wo-test-1"
+    assert state["waits"][0]["dispatch_id"] == state["disp_id"]
     assert state["waits"][0]["wake_at"] == fixed_due
     assert state["waits"][0]["status"] == "WAITING"
 

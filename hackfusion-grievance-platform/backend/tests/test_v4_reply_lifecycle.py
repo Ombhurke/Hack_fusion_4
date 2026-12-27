@@ -309,10 +309,16 @@ def test_staged_reply_correlates_by_thread_even_when_in_reply_to_differs_and_ded
                             "Human confirmation required.",
                             "[LS-2026-TEST] Water Supply Action Request",
                             "Please inspect low water pressure and share ETA.",
+                            1,
+                            1,
+                            False,
+                            None,
                         )
                     ]
                 )
             if "FROM APP.DEPARTMENT_EMAIL_INTAKE_ITEMS" in u:
+                if state.get("intake_evaluated"):
+                    return _FakeRes([])
                 return _FakeRes(
                     [
                         (
@@ -330,14 +336,25 @@ def test_staged_reply_correlates_by_thread_even_when_in_reply_to_differs_and_ded
                         )
                     ]
                 )
+            if "UPDATE APP.DEPARTMENT_EMAIL_INTAKE_ITEMS" in u:
+                state["intake_evaluated"] = True
+                return _FakeRes([])
             if "FROM APP.FIELD_WORK_COMMUNICATIONS" in u and "IDEMPOTENCY_KEY = ANY" in u:
                 return _FakeRes(list(state["comms"].values()))
             if "FROM APP.DEPARTMENT_EMAIL_INTAKE_ATTACHMENTS" in u:
                 return _FakeRes([])
             if "FROM APP.V4_CONSULTATION_CYCLES" in u:
                 return _FakeRes([])
+            if "FROM APP.GRIEVANCES" in u and "FOR UPDATE" in u:
+                return _FakeRes([("IN_PROGRESS",)])
+            if "FROM APP.V4_DISPATCH_RECORDS" in u and "FOR UPDATE" in u:
+                return _FakeRes([(disp_id, 1, 1, False, "SENT", "WS-002", None)])
+            if "FROM APP.V4_WORK_ORDER_TASKS" in u and "FOR UPDATE" in u:
+                return _FakeRes([(str(uuid4()), "DISPATCHED", 1, "WS-002")])
+            if "FROM APP.V4_WORK_ORDER_TASKS" in u:
+                return _FakeRes([(gid, "wo-1", 1)])
             if "INSERT INTO APP.FIELD_WORK_COMMUNICATIONS" in u:
-                idem = params[13]
+                idem = params[14]
                 if idem in state["comms"]:
                     return _FakeRes([])
                 cid = str(uuid4())
@@ -350,10 +367,12 @@ def test_staged_reply_correlates_by_thread_even_when_in_reply_to_differs_and_ded
                 state["waits_woken"] += 1
                 return _FakeRes([])
             if "FROM APP.V4_WORKFLOW_THREADS" in u and "FOR UPDATE" in u:
-                return _FakeRes([(str(uuid4()), 1, state["thread_cursor"], "{}")])
+                return _FakeRes([(str(uuid4()), 1, 1, "WAITING", state["thread_cursor"], "{}")])
+            if "FROM APP.V4_WORKFLOW_THREADS" in u:
+                return _FakeRes([(gid, state["thread_cursor"], 1, 1, "WAITING")])
             if "UPDATE APP.V4_WORKFLOW_THREADS" in u:
                 state["thread_cursor"] = params[0]
-                return _FakeRes([])
+                return _FakeRes([(2,)])
             return _FakeRes([])
 
     @contextmanager
@@ -401,7 +420,6 @@ def test_staged_reply_correlates_by_thread_even_when_in_reply_to_differs_and_ded
             model_transport=model,
         )
         assert r2.correlated == 0
-        assert r2.deduplicated == 1
         assert r2.woken_threads == 0
         assert state["waits_woken"] == 1
         assert model.calls == 1

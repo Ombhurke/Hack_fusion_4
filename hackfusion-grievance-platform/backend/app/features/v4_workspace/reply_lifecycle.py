@@ -547,6 +547,40 @@ _PROTECTED_THREAD_CURSORS = frozenset(
     }
 )
 
+# Explicit authoritative allowlists checked under FOR UPDATE lock before any reply mutation.
+_PERMITTED_REPLY_THREAD_CURSORS = frozenset(
+    {
+        "a07:AWAITING_DISPATCH_OR_FIELD_PROOF",
+        "a07:AWAITING_FIELD_RESPONSE",
+        "a07:FIELD_TEAM_ACKNOWLEDGED",
+        "a07:REPLY_CLAIMS_COMPLETION",
+        "a07:REPLY_CLAIMS_COMPLETION_NO_PROOF",
+        "a07:REPLY_WITH_EVIDENCE_READY_FOR_VERIFICATION",
+        "a07:REPLY_NEEDS_OFFICER_ACTION",
+    }
+)
+
+_PERMITTED_REPLY_WO_STATUSES = frozenset(
+    {
+        "DISPATCHED",
+        "ACKNOWLEDGED",
+        "IN_PROGRESS",
+        "DELAYED",
+        "BLOCKED",
+        "FAILED",
+        "REWORK_REQUIRED",
+    }
+)
+
+_PERMITTED_REPLY_GRIEVANCE_STATUSES = frozenset(
+    {
+        "ASSIGNED",
+        "IN_PROGRESS",
+        "REOPENED",
+        "NEEDS_CLARIFICATION",
+    }
+)
+
 
 def _has_suspicious_payload_injection(text: str, *, tracking_ref: str) -> str | None:
     """Detect fake JSON override payloads, authority waivers, or conflicting case references."""
@@ -1183,6 +1217,7 @@ class ThreadSyncResult:
     quarantined: int = 0
     deduplicated: int = 0
     auto_ignored: int = 0
+    stale_skipped: int = 0
     woken_threads: int = 0
     fetch_errors: list[str] = field(default_factory=list)
 
@@ -1459,6 +1494,117 @@ def _next_states_for_category(
     )
 
 
+def _stamp_intake_evaluated(
+    conn: Any,
+    *,
+    intake_id: str,
+    recv_at: Any,
+    mailbox_id: str,
+    has_retryable_attachments: bool = False,
+) -> None:
+    """Persist durable evaluation progress so ignored/repeated/late replies never starve new mail."""
+    if not has_retryable_attachments:
+        conn.execute(
+            """
+            UPDATE app.department_email_intake_items
+            SET reply_evaluated_at = COALESCE(reply_evaluated_at, now())
+            WHERE id = %s::uuid
+            """,
+            (intake_id,),
+        )
+    if recv_at is not None:
+        conn.execute(
+            """
+            UPDATE app.department_mailbox_connections
+            SET reply_poll_intake_cursor_at = GREATEST(
+                    COALESCE(reply_poll_intake_cursor_at, %s), %s
+                ),
+                reply_poll_intake_cursor_id = CASE
+                    WHEN reply_poll_intake_cursor_at IS NULL OR %s >= reply_poll_intake_cursor_at
+                    THEN %s::uuid ELSE reply_poll_intake_cursor_id END,
+                updated_at = now()
+            WHERE id = %s::uuid
+            """,
+            (recv_at, recv_at, recv_at, intake_id, mailbox_id),
+        )
+
+
+def _ensure_ack_followup_wait(
+    conn: Any,
+    *,
+    tid: str,
+    gid: str,
+    disp_id: str | None,
+    wo_id: str | None,
+    event_epoch: int,
+    commitment_due_at: Any,
+) -> bool:
+    """Ensure an acknowledged active task keeps exactly one durable follow-up wait on its deadline."""
+    if not wo_id or commitment_due_at is None:
+        return False
+    exists_wait = conn.execute(
+        """
+        SELECT 1
+        FROM app.v4_workflow_waits
+        WHERE thread_id = %s::uuid
+          AND status = 'WAITING'
+          AND resume_event_kind = 'contractor.reply_correlated'
+          AND pinned_epoch = %s
+          AND (
+              (%s::uuid IS NOT NULL AND dispatch_id = %s::uuid)
+              OR (%s::uuid IS NULL AND task_id = %s)
+          )
+        LIMIT 1
+        """,
+        (tid, event_epoch, disp_id, disp_id, disp_id, wo_id),
+    ).fetchone()
+    if exists_wait is not None:
+        return False
+    follow_cycle = f"commit:{disp_id}" if disp_id else f"commit:{wo_id}"
+    conn.execute(
+        """
+        INSERT INTO app.v4_workflow_waits (
+            thread_id, case_id, cycle_id, task_id, dispatch_id,
+            wait_kind, resume_event_kind, pinned_epoch,
+            pinned_graph_revision, wake_at, status
+        ) VALUES (
+            %s::uuid, %s, %s, %s, %s::uuid,
+            'EVENT_OR_TIMER', 'contractor.reply_correlated', %s,
+            'v4-a07-dispatch-prep-v1', %s, 'WAITING'
+        )
+        """,
+        (tid, gid, follow_cycle, wo_id, disp_id, event_epoch, commitment_due_at),
+    )
+    return True
+
+
+def _resolve_outbound_match(
+    *,
+    in_reply_to: str | None,
+    provider_thread_id: str | None,
+    by_rfc822: dict[str, tuple[Any, ...]],
+    by_thread_rows: dict[str, list[tuple[Any, ...]]],
+) -> tuple[tuple[Any, ...] | None, str | None, str | None]:
+    """Match exact In-Reply-To first; fall back to shared thread only when unambiguous."""
+    if in_reply_to:
+        exact = by_rfc822.get(str(in_reply_to))
+        if exact is not None:
+            return exact, "in_reply_to", None
+    if provider_thread_id:
+        candidates = by_thread_rows.get(str(provider_thread_id)) or []
+        if not candidates:
+            return None, None, None
+        active = [r for r in candidates if not bool(r[17])]
+        if len(active) == 1:
+            return active[0], "provider_thread_id", None
+        if len(active) > 1:
+            # Ambiguous shared thread without exact In-Reply-To: never guess which work order owns this reply.
+            return candidates[0], "provider_thread_id", "ambiguous_thread_dispatch"
+        # Only superseded dispatches remain on this thread; return newest so caller records it as superseded/stale.
+        return candidates[0], "provider_thread_id", None
+    return None, None, None
+
+
 def correlate_and_process_mailbox_replies(
     *,
     mailbox_id: str,
@@ -1470,19 +1616,156 @@ def correlate_and_process_mailbox_replies(
     actor_user_id: UUID | None = None,
     fetch_from_gmail: bool = True,
     max_threads: int = 10,
+    max_intake_batch: int = 100,
     model_transport: DepartmentModelTransport | None = None,
     storage_gateway: StorageGateway | None = None,
 ) -> ThreadSyncResult:
-    """Thread-scoped sync + real attachment ingestion + rubric-aware AI assessment."""
+    """Fair, epoch-fenced, allowlist-gated reply sync + attachment ingestion + AI assessment."""
     cfg = settings or get_settings()
     result = ThreadSyncResult(mailbox_id=mailbox_id)
+    eff_max_threads = max(1, int(max_threads))
+    eff_intake_batch = max(1, int(max_intake_batch))
 
+    # 1. Select a fair, deadline-aware batch of provider threads to fetch from Gmail.
+    fetch_thread_ids: list[str] = []
+    if fetch_from_gmail:
+        with open_backend_service_transaction(cfg) as conn:
+            t_params: list[Any] = [department_id]
+            g_filter = ""
+            if grievance_id:
+                g_filter = "AND c.grievance_id = %s::uuid"
+                t_params.append(grievance_id)
+            fair_rows = conn.execute(
+                f"""
+                SELECT provider_thread_id
+                FROM (
+                    SELECT c.provider_thread_id,
+                           MIN(
+                               CASE WHEN EXISTS (
+                                   SELECT 1 FROM app.v4_workflow_waits w
+                                   WHERE w.status = 'WAITING'
+                                     AND w.resume_event_kind = 'contractor.reply_correlated'
+                                     AND (
+                                         (d.id IS NOT NULL AND w.dispatch_id = d.id)
+                                         OR (w.case_id = c.grievance_id::text AND w.dispatch_id IS NULL)
+                                     )
+                               ) THEN 0 ELSE 1 END
+                           ) AS urgency_rank,
+                           MIN(COALESCE(d.last_reply_polled_at, c.last_polled_at)) AS oldest_poll_at,
+                           MIN(COALESCE(d.commitment_due_at, 'infinity'::timestamptz)) AS earliest_due_at,
+                           MIN(c.created_at) AS first_created_at
+                    FROM app.field_work_communications c
+                    LEFT JOIN app.v4_dispatch_records d
+                      ON d.id = c.dispatch_id
+                      OR (c.dispatch_id IS NULL AND c.rfc822_message_id IS NOT NULL AND d.rfc822_message_id = c.rfc822_message_id)
+                    WHERE c.department_id = %s::uuid
+                      AND c.direction = 'outbound'
+                      AND c.delivery_status IN ('SENT', 'RECONCILED_ALREADY_SENT')
+                      AND c.provider_thread_id IS NOT NULL
+                      AND COALESCE(d.is_superseded, false) = false
+                      {g_filter}
+                    GROUP BY c.provider_thread_id
+                ) ranked
+                ORDER BY urgency_rank ASC,
+                         oldest_poll_at ASC NULLS FIRST,
+                         earliest_due_at ASC,
+                         first_created_at ASC
+                LIMIT %s
+                """,
+                (*t_params, eff_max_threads),
+            ).fetchall()
+            fetch_thread_ids = [str(r[0]) for r in fair_rows if r[0]]
+
+        result.fetched_threads = len(fetch_thread_ids)
+        if fetch_thread_ids:
+            staged, retried, fetch_errs = _fetch_and_stage_dispatched_threads(
+                mailbox_id=mailbox_id,
+                department_id=department_id,
+                mailbox_email=mailbox_email,
+                thread_ids=fetch_thread_ids,
+                settings=cfg,
+                storage_gateway=storage_gateway,
+            )
+            result.newly_staged = staged
+            result.retried_attachments = retried
+            result.fetch_errors.extend(fetch_errs)
+            with open_backend_service_transaction(cfg) as conn:
+                conn.execute(
+                    """
+                    UPDATE app.field_work_communications
+                    SET last_polled_at = now()
+                    WHERE department_id = %s::uuid
+                      AND direction = 'outbound'
+                      AND provider_thread_id = ANY(%s::text[])
+                    """,
+                    (department_id, fetch_thread_ids),
+                )
+                conn.execute(
+                    """
+                    UPDATE app.v4_dispatch_records
+                    SET last_reply_polled_at = now()
+                    WHERE department_id = %s
+                      AND provider_thread_id = ANY(%s::text[])
+                    """,
+                    (department_id, fetch_thread_ids),
+                )
+                conn.execute(
+                    """
+                    UPDATE app.department_mailbox_connections
+                    SET reply_poll_thread_cursor_at = now(),
+                        updated_at = now()
+                    WHERE id = %s::uuid
+                    """,
+                    (mailbox_id,),
+                )
+
+    # 2. Load pending/retryable intake items across ALL dispatched threads (never stuck on oldest 100!).
     with open_backend_service_transaction(cfg) as conn:
-        params: list[Any] = [department_id]
-        g_filter = ""
+        intake_rows = conn.execute(
+            """
+            SELECT i.id::text, i.provider_message_id, i.provider_thread_id,
+                   i.rfc822_message_id, i.in_reply_to, i.sender_email,
+                   i.subject, i.raw_body_sanitized, i.is_auto_reply,
+                   i.is_spoof_suspect, i.received_at
+            FROM app.department_email_intake_items i
+            WHERE i.mailbox_connection_id = %s::uuid
+              AND (
+                  i.reply_evaluated_at IS NULL
+                  OR EXISTS (
+                      SELECT 1
+                      FROM app.department_email_intake_attachments a
+                      WHERE a.intake_item_id = i.id
+                        AND a.validation_status IN ('FAILED_FETCH', 'FAILED_UPLOAD')
+                  )
+              )
+              AND EXISTS (
+                  SELECT 1
+                  FROM app.field_work_communications oc
+                  WHERE oc.department_id = %s::uuid
+                    AND oc.direction = 'outbound'
+                    AND oc.delivery_status IN ('SENT', 'RECONCILED_ALREADY_SENT')
+                    AND (%s::uuid IS NULL OR oc.grievance_id = %s::uuid)
+                    AND (
+                        (i.in_reply_to IS NOT NULL AND oc.rfc822_message_id = i.in_reply_to)
+                        OR (i.provider_thread_id IS NOT NULL AND oc.provider_thread_id = i.provider_thread_id)
+                    )
+              )
+            ORDER BY i.received_at ASC NULLS LAST, i.id ASC
+            LIMIT %s
+            """,
+            (mailbox_id, department_id, grievance_id, grievance_id, eff_intake_batch),
+        ).fetchall()
+
+        if not intake_rows:
+            return result
+
+        cand_rfcs = list({str(r[4]) for r in intake_rows if r[4]})
+        cand_threads = list({str(r[2]) for r in intake_rows if r[2]})
+        out_params: list[Any] = [department_id]
+        g_out_filter = ""
         if grievance_id:
-            g_filter = "AND c.grievance_id = %s::uuid"
-            params.append(grievance_id)
+            g_out_filter = "AND c.grievance_id = %s::uuid"
+            out_params.append(grievance_id)
         out_rows = conn.execute(
             f"""
             SELECT c.field_work_task_id::text, c.grievance_id::text,
@@ -1490,115 +1773,91 @@ def correlate_and_process_mailbox_replies(
                    d.id::text, d.work_order_id, d.responsible_party_id,
                    g.title, g.tracking_ref, g.category_id,
                    cm.subcategory, cm.policy_note,
-                   COALESCE(c.subject, ''), COALESCE(c.body_text, '')
+                   COALESCE(c.subject, ''), COALESCE(c.body_text, ''),
+                   d.pinned_epoch, d.pinned_task_revision, COALESCE(d.is_superseded, false),
+                   d.commitment_due_at
             FROM app.field_work_communications c
             JOIN app.grievances g ON g.id = c.grievance_id
             LEFT JOIN app.category_master cm ON cm.category_id = g.category_id
             LEFT JOIN app.v4_dispatch_records d
-              ON d.rfc822_message_id = c.rfc822_message_id
+              ON d.id = c.dispatch_id
+              OR (c.dispatch_id IS NULL AND c.rfc822_message_id IS NOT NULL AND d.rfc822_message_id = c.rfc822_message_id)
             WHERE c.department_id = %s::uuid
               AND c.direction = 'outbound'
-              AND c.delivery_status IN ('SENT','RECONCILED_ALREADY_SENT')
-              {g_filter}
-            ORDER BY c.sent_at DESC NULLS LAST, c.created_at DESC
-            LIMIT %s
-            """,
-            (*params, max(1, max_threads * 2)),
-        ).fetchall()
-
-    if not out_rows:
-        return result
-
-    by_thread: dict[str, tuple[Any, ...]] = {}
-    by_rfc822: dict[str, tuple[Any, ...]] = {}
-    for row in out_rows:
-        if row[4]:
-            by_thread.setdefault(str(row[4]), row)
-        if row[3]:
-            by_rfc822.setdefault(str(row[3]), row)
-
-    thread_ids = list(by_thread.keys())[:max_threads]
-    result.fetched_threads = len(thread_ids) if fetch_from_gmail else 0
-
-    if fetch_from_gmail and thread_ids:
-        staged, retried, fetch_errs = _fetch_and_stage_dispatched_threads(
-            mailbox_id=mailbox_id,
-            department_id=department_id,
-            mailbox_email=mailbox_email,
-            thread_ids=thread_ids,
-            settings=cfg,
-            storage_gateway=storage_gateway,
-        )
-        result.newly_staged = staged
-        result.retried_attachments = retried
-        result.fetch_errors.extend(fetch_errs)
-
-    rfc_ids = list(by_rfc822.keys())
-    with open_backend_service_transaction(cfg) as conn:
-        intake_rows = conn.execute(
-            """
-            SELECT id::text, provider_message_id, provider_thread_id,
-                   rfc822_message_id, in_reply_to, sender_email,
-                   subject, raw_body_sanitized, is_auto_reply,
-                   is_spoof_suspect, received_at
-            FROM app.department_email_intake_items
-            WHERE mailbox_connection_id = %s::uuid
+              AND c.delivery_status IN ('SENT', 'RECONCILED_ALREADY_SENT')
+              {g_out_filter}
               AND (
-                  (provider_thread_id IS NOT NULL AND provider_thread_id = ANY(%s::text[]))
-                  OR (in_reply_to IS NOT NULL AND in_reply_to = ANY(%s::text[]))
+                  (c.rfc822_message_id IS NOT NULL AND c.rfc822_message_id = ANY(%s::text[]))
+                  OR (c.provider_thread_id IS NOT NULL AND c.provider_thread_id = ANY(%s::text[]))
               )
-            ORDER BY received_at ASC NULLS LAST, created_at ASC
-            LIMIT 100
+            ORDER BY COALESCE(d.is_superseded, false) ASC,
+                     c.sent_at DESC NULLS LAST,
+                     c.created_at DESC
             """,
-            (mailbox_id, thread_ids or [""], rfc_ids or [""]),
+            (*out_params, cand_rfcs or [""], cand_threads or [""]),
         ).fetchall()
+
+        if not out_rows:
+            return result
+
+        by_rfc822: dict[str, tuple[Any, ...]] = {}
+        by_thread_rows: dict[str, list[tuple[Any, ...]]] = {}
+        for row in out_rows:
+            if row[3]:
+                by_rfc822.setdefault(str(row[3]), row)
+            if row[4]:
+                by_thread_rows.setdefault(str(row[4]), []).append(row)
 
         existing_by_idem: dict[str, tuple[str, str, str]] = {}
         atts_by_intake: dict[str, list[AttachmentEvidenceDetail]] = {}
+        retryable_by_intake: set[str] = set()
         citizen_confirmed_gids: set[str] = set()
-        if intake_rows:
-            idems = [f"gmail-in:{r[1]}" for r in intake_rows]
-            for er in conn.execute(
-                """
-                SELECT id::text, idempotency_key, COALESCE(interpretation_summary, '')
-                FROM app.field_work_communications
-                WHERE idempotency_key = ANY(%s::text[])
-                """,
-                (idems,),
-            ).fetchall():
-                existing_by_idem[str(er[1])] = (str(er[0]), str(er[1]), str(er[2]))
 
-            intake_ids = [str(r[0]) for r in intake_rows]
-            for ar in conn.execute(
-                """
-                SELECT intake_item_id::text, filename,
-                       COALESCE(verified_mime_type, declared_mime_type),
-                       size_bytes, sha256, exif_stripped,
-                       validation_status, rejection_reason
-                FROM app.department_email_intake_attachments
-                WHERE intake_item_id = ANY(%s::uuid[])
-                ORDER BY created_at ASC
-                """,
-                (intake_ids,),
-            ).fetchall():
-                status_s = str(ar[6])
-                ev_kind = (
-                    classify_attachment_evidence_kind(str(ar[2] or ""), str(ar[1] or ""))
-                    if status_s == "VALIDATED"
-                    else "failed"
+        idems = [f"gmail-in:{r[1]}" for r in intake_rows]
+        for er in conn.execute(
+            """
+            SELECT id::text, idempotency_key, COALESCE(interpretation_summary, '')
+            FROM app.field_work_communications
+            WHERE idempotency_key = ANY(%s::text[])
+            """,
+            (idems,),
+        ).fetchall():
+            existing_by_idem[str(er[1])] = (str(er[0]), str(er[1]), str(er[2]))
+
+        intake_ids = [str(r[0]) for r in intake_rows]
+        for ar in conn.execute(
+            """
+            SELECT intake_item_id::text, filename,
+                   COALESCE(verified_mime_type, declared_mime_type),
+                   size_bytes, sha256, exif_stripped,
+                   validation_status, rejection_reason
+            FROM app.department_email_intake_attachments
+            WHERE intake_item_id = ANY(%s::uuid[])
+            ORDER BY created_at ASC
+            """,
+            (intake_ids,),
+        ).fetchall():
+            iid = str(ar[0])
+            status_s = str(ar[6])
+            if status_s in {"FAILED_FETCH", "FAILED_UPLOAD"}:
+                retryable_by_intake.add(iid)
+            ev_kind = (
+                classify_attachment_evidence_kind(str(ar[2] or ""), str(ar[1] or ""))
+                if status_s == "VALIDATED"
+                else "failed"
+            )
+            atts_by_intake.setdefault(iid, []).append(
+                AttachmentEvidenceDetail(
+                    filename=str(ar[1]),
+                    mime_type=str(ar[2]) if ar[2] else None,
+                    size_bytes=int(ar[3] or 0),
+                    validation_status=status_s,
+                    evidence_kind=ev_kind,
+                    sha256_prefix=(str(ar[4])[:12] if ar[4] else None),
+                    exif_stripped=bool(ar[5]),
+                    rejection_reason=str(ar[7]) if ar[7] else None,
                 )
-                atts_by_intake.setdefault(str(ar[0]), []).append(
-                    AttachmentEvidenceDetail(
-                        filename=str(ar[1]),
-                        mime_type=str(ar[2]) if ar[2] else None,
-                        size_bytes=int(ar[3] or 0),
-                        validation_status=status_s,
-                        evidence_kind=ev_kind,
-                        sha256_prefix=(str(ar[4])[:12] if ar[4] else None),
-                        exif_stripped=bool(ar[5]),
-                        rejection_reason=str(ar[7]) if ar[7] else None,
-                    )
-                )
+            )
 
         gids = list({str(r[1]) for r in out_rows})
         for cr in conn.execute(
@@ -1639,14 +1898,12 @@ def correlate_and_process_mailbox_replies(
                         label = str(meta_obj["summary"])
                 except Exception:
                     pass
-            prev_replies_by_gid.setdefault(g_key, []).append(
-                f"{str(pr[1])}: {label[:180]}"
-            )
+            prev_replies_by_gid.setdefault(g_key, []).append(f"{str(pr[1])}: {label[:180]}")
 
-        thread_meta_by_gid: dict[str, tuple[str | None, int]] = {}
+        thread_meta_by_gid: dict[str, tuple[str | None, int, int, str | None]] = {}
         for tr in conn.execute(
             """
-            SELECT COALESCE(grievance_id::text, case_id), checkpoint_cursor, epoch
+            SELECT COALESCE(grievance_id::text, case_id), checkpoint_cursor, epoch, revision, status
             FROM app.v4_workflow_threads
             WHERE grievance_id = ANY(%s::uuid[]) OR case_id = ANY(%s::text[])
             """,
@@ -1655,7 +1912,20 @@ def correlate_and_process_mailbox_replies(
             thread_meta_by_gid[str(tr[0])] = (
                 str(tr[1]) if tr[1] else None,
                 int(tr[2] or 1),
+                int(tr[3] or 1),
+                str(tr[4]) if tr[4] else None,
             )
+
+        wo_rev_by_key: dict[tuple[str, str], int] = {}
+        for wr in conn.execute(
+            """
+            SELECT case_id, task_id, task_revision
+            FROM app.v4_work_order_tasks
+            WHERE case_id = ANY(%s::text[])
+            """,
+            (gids,),
+        ).fetchall():
+            wo_rev_by_key[(str(wr[0]), str(wr[1]))] = int(wr[2] or 1)
 
     mb_email_l = (mailbox_email or "").strip().lower()
     work_items: list[tuple[Any, ...]] = []
@@ -1673,14 +1943,24 @@ def correlate_and_process_mailbox_replies(
             is_spoof,
             recv_at,
         ) = item
+        intake_id_s = str(intake_id)
         p_msg_id_s = str(p_msg_id)
         sender_l = str(sender or "").strip().lower()
+        has_retryable = intake_id_s in retryable_by_intake
+
         if mb_email_l and sender_l == mb_email_l:
             result.auto_ignored += 1
+            with open_backend_service_transaction(cfg) as conn:
+                _stamp_intake_evaluated(
+                    conn, intake_id=intake_id_s, recv_at=recv_at, mailbox_id=mailbox_id
+                )
             continue
 
-        match = (by_thread.get(str(p_thr_id)) if p_thr_id else None) or (
-            by_rfc822.get(str(in_reply_to)) if in_reply_to else None
+        match, match_basis, ambig_reason = _resolve_outbound_match(
+            in_reply_to=str(in_reply_to) if in_reply_to else None,
+            provider_thread_id=str(p_thr_id) if p_thr_id else None,
+            by_rfc822=by_rfc822,
+            by_thread_rows=by_thread_rows,
         )
         if match is None:
             continue
@@ -1698,6 +1978,14 @@ def correlate_and_process_mailbox_replies(
             )
             if has_current_assessment and result.retried_attachments == 0:
                 result.deduplicated += 1
+                with open_backend_service_transaction(cfg) as conn:
+                    _stamp_intake_evaluated(
+                        conn,
+                        intake_id=intake_id_s,
+                        recv_at=recv_at,
+                        mailbox_id=mailbox_id,
+                        has_retryable_attachments=has_retryable,
+                    )
                 continue
             is_reassess = True
             existing_comm_id = existing[0]
@@ -1721,7 +2009,64 @@ def correlate_and_process_mailbox_replies(
             pol_note,
             out_subj,
             out_body,
+            disp_pinned_epoch,
+            disp_pinned_task_rev,
+            disp_is_superseded,
+            _disp_commit_due,
         ) = match
+
+        if ambig_reason:
+            result.quarantined += 1
+            with open_backend_service_transaction(cfg) as conn:
+                if not is_reassess:
+                    conn.execute(
+                        """
+                        INSERT INTO app.field_work_communications (
+                            grievance_id, department_id, direction, delivery_status,
+                            sender_email, subject, body_text, rfc822_message_id,
+                            in_reply_to, provider_thread_id, provider_message_id,
+                            interpretation, interpretation_summary, quarantine_reason,
+                            idempotency_key, created_by
+                        ) VALUES (
+                            %s::uuid, %s::uuid, 'quarantined', 'QUARANTINED',
+                            %s, %s, %s, %s,
+                            %s, %s, %s,
+                            'spoofed_or_ambiguous',
+                            'Multiple active dispatches share this thread without an exact In-Reply-To match; quarantined for officer review.',
+                            %s, %s, %s::uuid
+                        )
+                        ON CONFLICT (idempotency_key) DO NOTHING
+                        """,
+                        (
+                            m_gid,
+                            department_id,
+                            sender_l,
+                            str(subj or "")[:300],
+                            str(body or "")[:12000],
+                            str(rfc_id) if rfc_id else None,
+                            str(in_reply_to) if in_reply_to else None,
+                            str(p_thr_id) if p_thr_id else None,
+                            p_msg_id_s,
+                            ambig_reason,
+                            idem,
+                            str(actor_user_id) if actor_user_id else None,
+                        ),
+                    )
+                    conn.execute(
+                        """
+                        INSERT INTO app.v4_reply_classifications (
+                            dispatch_id, webhook_idempotency_key, sender_email,
+                            correlation_status, quarantine_reason, reply_category,
+                            proof_verified, disposition_reason, match_basis
+                        ) VALUES (%s::uuid, %s, %s, 'QUARANTINED', %s, 'unrelated', false, %s, %s)
+                        ON CONFLICT (webhook_idempotency_key) DO NOTHING
+                        """,
+                        (None, idem, sender_l, ambig_reason, ambig_reason, match_basis),
+                    )
+                _stamp_intake_evaluated(
+                    conn, intake_id=intake_id_s, recv_at=recv_at, mailbox_id=mailbox_id
+                )
+            continue
 
         if is_auto or is_auto_reply_or_loop(
             sender_email=sender_l,
@@ -1730,8 +2075,8 @@ def correlate_and_process_mailbox_replies(
             department_mailbox_email=mailbox_email,
         ):
             result.auto_ignored += 1
-            if not is_reassess:
-                with open_backend_service_transaction(cfg) as conn:
+            with open_backend_service_transaction(cfg) as conn:
+                if not is_reassess:
                     conn.execute(
                         """
                         INSERT INTO app.field_work_communications (
@@ -1762,13 +2107,16 @@ def correlate_and_process_mailbox_replies(
                             str(actor_user_id) if actor_user_id else None,
                         ),
                     )
+                _stamp_intake_evaluated(
+                    conn, intake_id=intake_id_s, recv_at=recv_at, mailbox_id=mailbox_id
+                )
             continue
 
         if is_spoof or (expected_sender and sender_l != str(expected_sender).strip().lower()):
             result.quarantined += 1
-            if not is_reassess:
-                q_reason = "spoof_suspect" if is_spoof else "sender_mismatch"
-                with open_backend_service_transaction(cfg) as conn:
+            with open_backend_service_transaction(cfg) as conn:
+                if not is_reassess:
+                    q_reason = "spoof_suspect" if is_spoof else "sender_mismatch"
                     conn.execute(
                         """
                         INSERT INTO app.field_work_communications (
@@ -1808,17 +2156,31 @@ def correlate_and_process_mailbox_replies(
                         INSERT INTO app.v4_reply_classifications (
                             dispatch_id, webhook_idempotency_key, sender_email,
                             correlation_status, quarantine_reason, reply_category,
-                            proof_verified
-                        ) VALUES (%s::uuid, %s, %s, 'QUARANTINED', %s, 'unrelated', false)
+                            proof_verified, correlation_epoch, expected_task_id,
+                            expected_task_revision, disposition_reason, match_basis
+                        ) VALUES (%s::uuid, %s, %s, 'QUARANTINED', %s, 'unrelated', false, %s, %s, %s, %s, %s)
                         ON CONFLICT (webhook_idempotency_key) DO NOTHING
                         """,
-                        (disp_id, idem, sender_l, q_reason),
+                        (
+                            disp_id,
+                            idem,
+                            sender_l,
+                            q_reason,
+                            int(disp_pinned_epoch) if disp_pinned_epoch is not None else None,
+                            wo_id,
+                            int(disp_pinned_task_rev) if disp_pinned_task_rev is not None else None,
+                            q_reason,
+                            match_basis,
+                        ),
                     )
+                _stamp_intake_evaluated(
+                    conn, intake_id=intake_id_s, recv_at=recv_at, mailbox_id=mailbox_id
+                )
             continue
 
         work_items.append(
             (
-                intake_id,
+                intake_id_s,
                 p_msg_id_s,
                 p_thr_id,
                 rfc_id,
@@ -1841,12 +2203,17 @@ def correlate_and_process_mailbox_replies(
                 str(subcat) if subcat else None,
                 str(pol_note) if pol_note else None,
                 f"Subject: {str(out_subj or '')[:160]}\n{str(out_body or '')[:440]}".strip(),
+                match_basis,
+                int(disp_pinned_epoch) if disp_pinned_epoch is not None else None,
+                int(disp_pinned_task_rev) if disp_pinned_task_rev is not None else None,
+                bool(disp_is_superseded),
+                has_retryable,
             )
         )
 
     for wi in work_items:
         (
-            intake_id,
+            intake_id_s,
             p_msg_id_s,
             p_thr_id,
             rfc_id,
@@ -1869,8 +2236,13 @@ def correlate_and_process_mailbox_replies(
             subcat,
             pol_note,
             outbound_ctx,
+            match_basis,
+            disp_pinned_epoch,
+            disp_pinned_task_rev,
+            _disp_is_superseded,
+            has_retryable,
         ) = wi
-        att_details = atts_by_intake.get(str(intake_id), [])
+        att_details = atts_by_intake.get(intake_id_s, [])
         valid_names = [a.filename for a in att_details if a.validation_status == "VALIDATED"]
         failed_atts = [a for a in att_details if a.validation_status != "VALIDATED"]
         policy = resolve_case_evidence_policy(
@@ -1880,8 +2252,14 @@ def correlate_and_process_mailbox_replies(
             case_title=case_title,
             policy_note=pol_note,
         )
-        cur_cursor_ctx, cur_epoch_ctx = thread_meta_by_gid.get(str(m_gid), (None, 1))
+        # Pre-model snapshot for stale-model / concurrent-mutation CAS verification under lock.
+        pre_cursor, pre_thread_epoch, pre_thread_rev, _pre_thread_status = thread_meta_by_gid.get(
+            str(m_gid), (None, 1, 1, None)
+        )
+        pre_wo_rev = wo_rev_by_key.get((str(m_gid), str(wo_id))) if wo_id else None
+        prompt_epoch = disp_pinned_epoch if disp_pinned_epoch is not None else pre_thread_epoch
         prev_replies_ctx = prev_replies_by_gid.get(str(m_gid), [])[-5:]
+
         assessment = assess_inbound_reply_with_model(
             subject=subj,
             body_text=body,
@@ -1893,8 +2271,8 @@ def correlate_and_process_mailbox_replies(
             citizen_confirmed=(m_gid in citizen_confirmed_gids),
             outbound_question_context=outbound_ctx,
             previous_replies_context=prev_replies_ctx,
-            current_stage_cursor=cur_cursor_ctx,
-            current_epoch=cur_epoch_ctx,
+            current_stage_cursor=pre_cursor,
+            current_epoch=prompt_epoch,
             settings=cfg,
             model_transport=model_transport,
         )
@@ -1902,7 +2280,7 @@ def correlate_and_process_mailbox_replies(
         meta_json = assessment.to_metadata_json(
             attachment_details=att_details,
             received_at_iso=recv_iso,
-            intake_item_id=str(intake_id),
+            intake_item_id=intake_id_s,
         )
         v4_cat = map_category_to_v4(assessment.category)
         comm_interp = map_category_to_comm_interpretation(assessment.category)
@@ -1916,6 +2294,135 @@ def correlate_and_process_mailbox_replies(
         )
 
         with open_backend_service_transaction(cfg) as conn:
+            # Lock authoritative case, thread, dispatch, and work order rows in fixed deadlock-free order.
+            g_row = conn.execute(
+                """
+                SELECT status
+                FROM app.grievances
+                WHERE id = %s::uuid
+                FOR UPDATE
+                """,
+                (m_gid,),
+            ).fetchone()
+            t_row = conn.execute(
+                """
+                SELECT id::text, epoch, revision, status, checkpoint_cursor, checkpoint_payload
+                FROM app.v4_workflow_threads
+                WHERE grievance_id = %s::uuid OR case_id = %s
+                FOR UPDATE
+                """,
+                (m_gid, m_gid),
+            ).fetchone()
+            d_row = (
+                conn.execute(
+                    """
+                    SELECT id::text, pinned_epoch, pinned_task_revision,
+                           COALESCE(is_superseded, false), send_status,
+                           responsible_party_id, commitment_due_at
+                    FROM app.v4_dispatch_records
+                    WHERE id = %s::uuid
+                    FOR UPDATE
+                    """,
+                    (disp_id,),
+                ).fetchone()
+                if disp_id
+                else None
+            )
+            wo_row = (
+                conn.execute(
+                    """
+                    SELECT id::text, status, task_revision, responsible_party_id
+                    FROM app.v4_work_order_tasks
+                    WHERE case_id = %s AND task_id = %s
+                    FOR UPDATE
+                    """,
+                    (m_gid, wo_id),
+                ).fetchone()
+                if wo_id
+                else None
+            )
+
+            # Determine authoritative epoch (explicit dispatch epoch when present, never blindly thread epoch!).
+            locked_disp_epoch = (
+                int(d_row[1]) if (d_row is not None and d_row[1] is not None) else disp_pinned_epoch
+            )
+            locked_disp_task_rev = (
+                int(d_row[2]) if (d_row is not None and d_row[2] is not None) else disp_pinned_task_rev
+            )
+            locked_disp_superseded = bool(d_row[3]) if d_row is not None else False
+            locked_disp_resp = str(d_row[5]) if (d_row is not None and d_row[5]) else resp_party
+            locked_commit_due = d_row[6] if d_row is not None else None
+            locked_g_status = str(g_row[0]) if g_row is not None else ""
+            locked_t_epoch = int(t_row[1]) if t_row is not None else None
+            locked_t_rev = int(t_row[2]) if t_row is not None else None
+            locked_t_status = str(t_row[3]) if t_row is not None else None
+            locked_t_cursor = str(t_row[4] or "") if t_row is not None else None
+            locked_wo_status = str(wo_row[1]) if wo_row is not None else None
+            locked_wo_rev = int(wo_row[2]) if wo_row is not None else None
+            locked_wo_resp = str(wo_row[3]) if (wo_row is not None and wo_row[3]) else None
+
+            event_epoch = (
+                locked_disp_epoch
+                if locked_disp_epoch is not None
+                else (locked_t_epoch if locked_t_epoch is not None else None)
+            )
+
+            # Validate ALL mutation gates under lock (explicit allowlists, zero denylist-only checks!).
+            disposition = "matched_active"
+            if eff_mode == "hold_no_advance" or fwt_state is None or wo_status is None or thread_cursor is None:
+                disposition = "hold_no_advance"
+            elif d_row is not None and locked_disp_epoch is None:
+                disposition = "unverified_dispatch_epoch"
+            elif locked_disp_superseded:
+                disposition = "superseded_dispatch"
+            elif t_row is not None and locked_disp_epoch is not None and locked_t_epoch != locked_disp_epoch:
+                disposition = "stale_epoch"
+            elif locked_disp_resp and locked_wo_resp and locked_disp_resp != locked_wo_resp:
+                disposition = "reassigned_party"
+            elif wo_row is not None and locked_wo_status not in _PERMITTED_REPLY_WO_STATUSES:
+                disposition = "task_cancelled" if locked_wo_status == "CANCELLED" else "task_not_active"
+            elif g_row is not None and locked_g_status not in _PERMITTED_REPLY_GRIEVANCE_STATUSES:
+                disposition = "grievance_not_active"
+            elif t_row is not None and (
+                locked_t_status != "WAITING"
+                or locked_t_cursor not in _PERMITTED_REPLY_THREAD_CURSORS
+            ):
+                disposition = "stage_not_permitted"
+            elif (
+                not is_reassess
+                and t_row is not None
+                and (
+                    locked_t_epoch != pre_thread_epoch
+                    or locked_t_rev != pre_thread_rev
+                    or locked_t_cursor != (pre_cursor or "")
+                )
+            ):
+                disposition = "concurrent_conflict"
+            elif (
+                not is_reassess
+                and wo_row is not None
+                and pre_wo_rev is not None
+                and locked_wo_rev != pre_wo_rev
+            ):
+                disposition = "concurrent_conflict"
+
+            # Always record metadata provenance on the inbound audit row.
+            try:
+                meta_obj = json.loads(meta_json)
+            except Exception:
+                meta_obj = {}
+            meta_obj.update(
+                {
+                    "match_basis": match_basis,
+                    "dispatch_id": disp_id,
+                    "correlation_epoch": event_epoch,
+                    "expected_task_id": wo_id,
+                    "expected_task_revision": locked_disp_task_rev,
+                    "disposition_reason": disposition,
+                }
+            )
+            meta_json = json.dumps(meta_obj)
+
             if is_reassess and existing_comm_id:
                 conn.execute(
                     """
@@ -1923,20 +2430,35 @@ def correlate_and_process_mailbox_replies(
                     SET interpretation = %s,
                         interpretation_summary = %s,
                         attachments_json = %s::jsonb,
+                        dispatch_id = COALESCE(dispatch_id, %s::uuid),
                         updated_at = now()
                     WHERE id = %s::uuid
                     """,
-                    (comm_interp, meta_json, json.dumps(valid_names), existing_comm_id),
+                    (comm_interp, meta_json, json.dumps(valid_names), disp_id, existing_comm_id),
                 )
                 conn.execute(
                     """
                     UPDATE app.v4_reply_classifications
                     SET reply_category = %s,
                         b02_attachment_status = %s,
-                        proof_verified = false
+                        proof_verified = false,
+                        correlation_epoch = COALESCE(correlation_epoch, %s),
+                        expected_task_id = COALESCE(expected_task_id, %s),
+                        expected_task_revision = COALESCE(expected_task_revision, %s),
+                        disposition_reason = %s,
+                        match_basis = COALESCE(match_basis, %s)
                     WHERE webhook_idempotency_key = %s
                     """,
-                    (v4_cat, att_status, idem),
+                    (
+                        v4_cat,
+                        att_status,
+                        event_epoch,
+                        wo_id,
+                        locked_disp_task_rev,
+                        disposition,
+                        match_basis,
+                        idem,
+                    ),
                 )
                 result.reassessed += 1
             else:
@@ -1947,14 +2469,14 @@ def correlate_and_process_mailbox_replies(
                         direction, delivery_status, sender_email,
                         subject, body_text, rfc822_message_id, in_reply_to,
                         provider_thread_id, provider_message_id, interpretation,
-                        interpretation_summary, attachments_json,
+                        interpretation_summary, attachments_json, dispatch_id,
                         idempotency_key, created_by
                     ) VALUES (
                         %s::uuid, %s::uuid, %s::uuid,
                         'inbound', 'RECEIVED', %s,
                         %s, %s, %s, %s,
                         %s, %s, %s,
-                        %s, %s::jsonb,
+                        %s, %s::jsonb, %s::uuid,
                         %s, %s::uuid
                     )
                     ON CONFLICT (idempotency_key) DO NOTHING
@@ -1974,43 +2496,79 @@ def correlate_and_process_mailbox_replies(
                         comm_interp,
                         meta_json,
                         json.dumps(valid_names),
+                        disp_id,
                         idem,
                         str(actor_user_id) if actor_user_id else None,
                     ),
                 ).fetchone()
                 if in_row is None:
                     result.deduplicated += 1
+                    _stamp_intake_evaluated(
+                        conn,
+                        intake_id=intake_id_s,
+                        recv_at=recv_at,
+                        mailbox_id=mailbox_id,
+                        has_retryable_attachments=has_retryable,
+                    )
                     continue
                 conn.execute(
                     """
                     INSERT INTO app.v4_reply_classifications (
                         dispatch_id, webhook_idempotency_key, sender_email,
                         correlation_status, reply_category, b02_attachment_status,
-                        proof_verified
-                    ) VALUES (%s::uuid, %s, %s, 'MATCHED', %s, %s, false)
+                        proof_verified, correlation_epoch, expected_task_id,
+                        expected_task_revision, disposition_reason, match_basis
+                    ) VALUES (%s::uuid, %s, %s, 'MATCHED', %s, %s, false, %s, %s, %s, %s, %s)
                     ON CONFLICT (webhook_idempotency_key) DO NOTHING
                     """,
-                    (disp_id, idem, sender_l, v4_cat, att_status),
+                    (
+                        disp_id,
+                        idem,
+                        sender_l,
+                        v4_cat,
+                        att_status,
+                        event_epoch,
+                        wo_id,
+                        locked_disp_task_rev,
+                        disposition,
+                        match_basis,
+                    ),
                 )
                 result.correlated += 1
 
-            # Hold / non-advancing replies record audit rows strictly without mutating tasks,
-            # clearing reminders, consuming waits, resetting SLA/ETA, or advancing cursors.
-            if eff_mode == "hold_no_advance" or fwt_state is None or wo_status is None or thread_cursor is None:
+            _stamp_intake_evaluated(
+                conn,
+                intake_id=intake_id_s,
+                recv_at=recv_at,
+                mailbox_id=mailbox_id,
+                has_retryable_attachments=has_retryable,
+            )
+
+            # Strictly non-mutating exit for held, stale, superseded, reassigned, cancelled, or conflicting replies.
+            if disposition != "matched_active":
+                if disposition != "hold_no_advance":
+                    result.stale_skipped += 1
                 continue
 
-            t_row = conn.execute(
-                """
-                SELECT id::text, epoch, checkpoint_cursor, checkpoint_payload
-                FROM app.v4_workflow_threads
-                WHERE grievance_id = %s::uuid OR case_id = %s
-                FOR UPDATE
-                """,
-                (m_gid, m_gid),
-            ).fetchone()
-            if t_row and str(t_row[2] or "") in _PROTECTED_THREAD_CURSORS:
-                # Never let a late/new field reply overwrite citizen consultation,
-                # independent review, or final decision states!
+            # Reassessment must NOT repeat transitions or wake events — only repair a missing durable
+            # follow-up wait when an acknowledged active task lost its commit wait.
+            if is_reassess:
+                if (
+                    eff_mode == "acknowledge_and_wait"
+                    and t_row is not None
+                    and event_epoch is not None
+                    and wo_id
+                    and locked_wo_status == "ACKNOWLEDGED"
+                ):
+                    _ensure_ack_followup_wait(
+                        conn,
+                        tid=str(t_row[0]),
+                        gid=m_gid,
+                        disp_id=disp_id,
+                        wo_id=wo_id,
+                        event_epoch=event_epoch,
+                        commitment_due_at=locked_commit_due,
+                    )
                 continue
 
             if fwt_id:
@@ -2035,112 +2593,14 @@ def correlate_and_process_mailbox_replies(
                         receipt_at = COALESCE(receipt_at, %s, now()),
                         updated_at = now()
                     WHERE case_id = %s AND task_id = %s
-                      AND status NOT IN ('COMPLETED','CANCELLED')
+                      AND status = ANY(%s::text[])
                     """,
-                    (wo_status, recv_at, m_gid, wo_id),
+                    (wo_status, recv_at, m_gid, wo_id, list(_PERMITTED_REPLY_WO_STATUSES)),
                 )
 
-            if t_row:
-                tid, epoch, _cur_cursor, raw_cp = (
-                    str(t_row[0]),
-                    int(t_row[1]),
-                    str(t_row[2] or ""),
-                    t_row[3],
-                )
+            if t_row is not None and event_epoch is not None and locked_t_rev is not None:
+                tid, raw_cp = str(t_row[0]), t_row[5]
                 ev_id = f"reply:{p_msg_id_s}"
-                if not is_reassess:
-                    conn.execute(
-                        """
-                        INSERT INTO app.v4_event_inbox (
-                            event_id, idempotency_key, kind, case_id, epoch, revision,
-                            task_id, correlation_id, policy_version, department_code,
-                            payload, occurred_at, processing_status
-                        ) VALUES (
-                            %s, %s, 'contractor.reply_correlated', %s, %s, 1,
-                            %s, %s, 'v4-a07-reply-v4', %s,
-                            %s::jsonb, now(), 'CONSUMED'
-                        )
-                        ON CONFLICT (idempotency_key) DO NOTHING
-                        """,
-                        (
-                            ev_id,
-                            ev_id,
-                            m_gid,
-                            epoch,
-                            wo_id,
-                            f"corr-{ev_id}",
-                            department_code,
-                            json.dumps(
-                                {
-                                    "category": assessment.category,
-                                    "semantic_intent": assessment.semantic_intent,
-                                    "effect_mode": eff_mode,
-                                    "v4_category": v4_cat,
-                                    "rubric_version": policy.rubric_version,
-                                    "evidence_adequacy": assessment.evidence_adequacy,
-                                    "claims_completion": assessment.claims_completion,
-                                    "has_completion_proof": assessment.has_completion_proof,
-                                    "validated_attachment_count": len(valid_names),
-                                    "failed_attachment_count": len(failed_atts),
-                                    "assessment_source": assessment.assessment_source,
-                                    "responsible_party_id": resp_party,
-                                }
-                            ),
-                        ),
-                    )
-                    conn.execute(
-                        """
-                        UPDATE app.v4_workflow_waits
-                        SET status = 'WOKEN_BY_EVENT',
-                            woke_by_event_id = %s,
-                            woken_at = now()
-                        WHERE thread_id = %s::uuid
-                          AND status = 'WAITING'
-                          AND resume_event_kind = 'contractor.reply_correlated'
-                        """,
-                        (ev_id, tid),
-                    )
-                    # Meaningful acknowledgment/ETA retains a durable follow-up wait on the
-                    # existing commitment deadline without resetting SLA or citizen deadline.
-                    if eff_mode == "acknowledge_and_wait" and wo_id:
-                        due_row = conn.execute(
-                            """
-                            SELECT commitment_due_at
-                            FROM app.v4_dispatch_records
-                            WHERE id = %s::uuid
-                            """,
-                            (disp_id,),
-                        ).fetchone() if disp_id else None
-                        follow_wake = due_row[0] if (due_row and due_row[0]) else None
-                        if follow_wake is not None:
-                            follow_cycle = f"commit:{wo_id}"
-                            exists_wait = conn.execute(
-                                """
-                                SELECT 1 FROM app.v4_workflow_waits
-                                WHERE thread_id = %s::uuid
-                                  AND cycle_id = %s
-                                  AND status = 'WAITING'
-                                LIMIT 1
-                                """,
-                                (tid, follow_cycle),
-                            ).fetchone()
-                            if exists_wait is None:
-                                conn.execute(
-                                    """
-                                    INSERT INTO app.v4_workflow_waits (
-                                        thread_id, case_id, cycle_id, wait_kind,
-                                        resume_event_kind, pinned_epoch,
-                                        pinned_graph_revision, wake_at, status
-                                    ) VALUES (
-                                        %s::uuid, %s, %s, 'EVENT_OR_TIMER',
-                                        'contractor.reply_correlated', %s,
-                                        'v4-a07-dispatch-prep-v1', %s, 'WAITING'
-                                    )
-                                    """,
-                                    (tid, m_gid, follow_cycle, epoch, follow_wake),
-                                )
-                    result.woken_threads += 1
-
                 cp = (
                     json.loads(raw_cp)
                     if isinstance(raw_cp, str)
@@ -2159,10 +2619,13 @@ def correlate_and_process_mailbox_replies(
                         "last_reply_rubric_version": policy.rubric_version,
                         "last_reply_assessment_source": assessment.assessment_source,
                         "last_reply_received_at": recv_iso,
+                        "last_reply_dispatch_id": disp_id,
+                        "last_reply_epoch": event_epoch,
                         "next_permitted_action": next_action,
                     }
                 )
-                conn.execute(
+                # Atomic compare-and-set on (id, epoch, revision) prevents overwriting concurrent transitions.
+                cas_row = conn.execute(
                     """
                     UPDATE app.v4_workflow_threads
                     SET status = 'WAITING',
@@ -2173,9 +2636,86 @@ def correlate_and_process_mailbox_replies(
                         lease_until = NULL,
                         updated_at = now()
                     WHERE id = %s::uuid
+                      AND epoch = %s
+                      AND revision = %s
+                    RETURNING revision
                     """,
-                    (thread_cursor, json.dumps(cp), tid),
+                    (thread_cursor, json.dumps(cp), tid, event_epoch, locked_t_rev),
+                ).fetchone()
+                if cas_row is None:
+                    result.stale_skipped += 1
+                    continue
+
+                conn.execute(
+                    """
+                    INSERT INTO app.v4_event_inbox (
+                        event_id, idempotency_key, kind, case_id, epoch, revision,
+                        task_id, correlation_id, policy_version, department_code,
+                        payload, occurred_at, processing_status
+                    ) VALUES (
+                        %s, %s, 'contractor.reply_correlated', %s, %s, 1,
+                        %s, %s, 'v4-a07-reply-v4', %s,
+                        %s::jsonb, now(), 'CONSUMED'
+                    )
+                    ON CONFLICT (idempotency_key) DO NOTHING
+                    """,
+                    (
+                        ev_id,
+                        ev_id,
+                        m_gid,
+                        event_epoch,
+                        wo_id,
+                        f"corr-{ev_id}",
+                        department_code,
+                        json.dumps(
+                            {
+                                "category": assessment.category,
+                                "semantic_intent": assessment.semantic_intent,
+                                "effect_mode": eff_mode,
+                                "v4_category": v4_cat,
+                                "rubric_version": policy.rubric_version,
+                                "evidence_adequacy": assessment.evidence_adequacy,
+                                "claims_completion": assessment.claims_completion,
+                                "has_completion_proof": assessment.has_completion_proof,
+                                "validated_attachment_count": len(valid_names),
+                                "failed_attachment_count": len(failed_atts),
+                                "assessment_source": assessment.assessment_source,
+                                "responsible_party_id": locked_disp_resp,
+                                "dispatch_id": disp_id,
+                                "match_basis": match_basis,
+                            }
+                        ),
+                    ),
                 )
+                # Strictly scoped wake: exact thread, exact authoritative epoch, exact dispatch (or legacy task_id).
+                conn.execute(
+                    """
+                    UPDATE app.v4_workflow_waits
+                    SET status = 'WOKEN_BY_EVENT',
+                        woke_by_event_id = %s,
+                        woken_at = now()
+                    WHERE thread_id = %s::uuid
+                      AND status = 'WAITING'
+                      AND resume_event_kind = 'contractor.reply_correlated'
+                      AND pinned_epoch = %s
+                      AND (
+                          (%s::uuid IS NOT NULL AND dispatch_id = %s::uuid)
+                          OR (dispatch_id IS NULL AND %s::text IS NOT NULL AND task_id = %s)
+                      )
+                    """,
+                    (ev_id, tid, event_epoch, disp_id, disp_id, wo_id, wo_id),
+                )
+                if eff_mode == "acknowledge_and_wait" and wo_id:
+                    _ensure_ack_followup_wait(
+                        conn,
+                        tid=tid,
+                        gid=m_gid,
+                        disp_id=disp_id,
+                        wo_id=wo_id,
+                        event_epoch=event_epoch,
+                        commitment_due_at=locked_commit_due,
+                    )
+                result.woken_threads += 1
 
     if not result.fetch_errors:
         with open_backend_service_transaction(cfg) as conn:

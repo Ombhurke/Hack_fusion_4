@@ -2089,9 +2089,20 @@ class PostgresV4LifecycleCoordinator:
                     (provider_thread_id, commitment_due_at, ack_due_at, fwt_id),
                 )
 
+            t_row = conn.execute(
+                """
+                SELECT id::text, epoch, status, checkpoint_cursor, checkpoint_payload
+                FROM app.v4_workflow_threads
+                WHERE grievance_id = %s::uuid OR case_id = %s
+                FOR UPDATE
+                """,
+                (gid, gid),
+            ).fetchone()
+            thread_epoch = int(t_row[1]) if t_row else 1
+
             wo_row = conn.execute(
                 """
-                SELECT id::text, task_id, incident_id, status
+                SELECT id::text, task_id, incident_id, status, task_revision
                 FROM app.v4_work_order_tasks
                 WHERE case_id = %s
                 ORDER BY updated_at DESC
@@ -2104,11 +2115,34 @@ class PostgresV4LifecycleCoordinator:
             wo_task_id = str(wo_row[1]) if wo_row else f"wo-coord-{gid[:8]}"
             inc_id = str(wo_row[2]) if (wo_row and wo_row[2]) else None
             wo_status = str(wo_row[3]) if wo_row else ""
+            wo_rev = int(wo_row[4]) if (wo_row and wo_row[4] is not None) else 1
+            will_bump_wo = bool(
+                send_ok
+                and wo_pk
+                and wo_status in {"PLANNED", "READY", "APPROVED_FOR_DISPATCH", "REWORK_REQUIRED"}
+            )
+            pinned_task_rev = (wo_rev + 1) if will_bump_wo else wo_rev
 
             digest = hashlib.sha256(
                 f"{wo_task_id}|{recipient_email}|{contact_ver}|v1|{final_subject}|{final_body}".encode()
             ).hexdigest()
             dedup_key = f"disp:{gid}:{outbound_email_id}"
+            if send_ok:
+                # Explicitly supersede any prior dispatch for the same case/task before activating this one.
+                conn.execute(
+                    """
+                    UPDATE app.v4_dispatch_records
+                    SET is_superseded = true,
+                        superseded_at = COALESCE(superseded_at, now()),
+                        superseded_reason = COALESCE(superseded_reason, 'replaced_by_new_dispatch'),
+                        updated_at = now()
+                    WHERE case_id = %s
+                      AND task_id = %s
+                      AND dispatch_dedup_key <> %s
+                      AND is_superseded = false
+                    """,
+                    (gid, wo_task_id, dedup_key),
+                )
             d_row = conn.execute(
                 """
                 INSERT INTO app.v4_dispatch_records (
@@ -2117,14 +2151,16 @@ class PostgresV4LifecycleCoordinator:
                     contact_version, message_version, message_digest,
                     send_mode, send_status, rfc822_message_id,
                     provider_message_id, provider_thread_id,
-                    ack_due_at, commitment_due_at, error_code, error_detail
+                    ack_due_at, commitment_due_at, error_code, error_detail,
+                    pinned_epoch, pinned_task_revision
                 ) VALUES (
                     %s, %s, %s, %s, %s,
                     %s, %s, %s,
                     %s, 'v1', %s,
                     %s, %s, %s,
                     %s, %s,
-                    %s, %s, %s, %s
+                    %s, %s, %s, %s,
+                    %s, %s
                 )
                 ON CONFLICT (dispatch_dedup_key) DO UPDATE
                 SET send_status = EXCLUDED.send_status,
@@ -2143,6 +2179,14 @@ class PostgresV4LifecycleCoordinator:
                     commitment_due_at = COALESCE(
                         app.v4_dispatch_records.commitment_due_at,
                         EXCLUDED.commitment_due_at
+                    ),
+                    pinned_epoch = COALESCE(
+                        app.v4_dispatch_records.pinned_epoch,
+                        EXCLUDED.pinned_epoch
+                    ),
+                    pinned_task_revision = COALESCE(
+                        app.v4_dispatch_records.pinned_task_revision,
+                        EXCLUDED.pinned_task_revision
                     ),
                     error_code = EXCLUDED.error_code,
                     error_detail = EXCLUDED.error_detail,
@@ -2169,12 +2213,25 @@ class PostgresV4LifecycleCoordinator:
                     commitment_due_at if send_ok else None,
                     error_code,
                     error_detail,
+                    thread_epoch,
+                    pinned_task_rev,
                 ),
             ).fetchone()
             dispatch_id = str(d_row[0]) if d_row else None
 
+            if comm_id and dispatch_id:
+                conn.execute(
+                    """
+                    UPDATE app.field_work_communications
+                    SET dispatch_id = COALESCE(dispatch_id, %s::uuid),
+                        updated_at = now()
+                    WHERE id = %s::uuid
+                    """,
+                    (dispatch_id, comm_id),
+                )
+
             if send_ok and wo_pk:
-                if wo_status in {"PLANNED", "READY", "APPROVED_FOR_DISPATCH", "REWORK_REQUIRED"}:
+                if will_bump_wo:
                     conn.execute(
                         """
                         UPDATE app.v4_work_order_tasks
@@ -2220,6 +2277,8 @@ class PostgresV4LifecycleCoordinator:
                                     "provider_message_id": provider_message_id,
                                     "provider_thread_id": provider_thread_id,
                                     "send_mode": send_mode,
+                                    "pinned_epoch": thread_epoch,
+                                    "pinned_task_revision": pinned_task_rev,
                                     "ack_due_at": ack_due_at.isoformat(),
                                     "commitment_due_at": commitment_due_at.isoformat(),
                                 }
@@ -2227,94 +2286,97 @@ class PostgresV4LifecycleCoordinator:
                         ),
                     )
 
-            if send_ok:
-                t_row = conn.execute(
-                    """
-                    SELECT id::text, epoch, status, checkpoint_cursor, checkpoint_payload
-                    FROM app.v4_workflow_threads
-                    WHERE grievance_id = %s::uuid OR case_id = %s
-                    FOR UPDATE
-                    """,
-                    (gid, gid),
-                ).fetchone()
-                if t_row:
-                    tid, epoch, cur_t_status, cur_cursor, raw_cp = (
-                        str(t_row[0]),
-                        int(t_row[1]),
-                        str(t_row[2]),
-                        str(t_row[3] or ""),
-                        t_row[4],
+            if send_ok and t_row:
+                tid, epoch, cur_t_status, cur_cursor, raw_cp = (
+                    str(t_row[0]),
+                    int(t_row[1]),
+                    str(t_row[2]),
+                    str(t_row[3] or ""),
+                    t_row[4],
+                )
+                # Do not rewind a thread that already progressed past dispatch
+                if cur_cursor in {
+                    "a07:AWAITING_FIELD_RESPONSE",
+                    "a07:FIELD_TEAM_ACKNOWLEDGED",
+                    "a07:REPLY_CLAIMS_COMPLETION",
+                    "a07:REPLY_NEEDS_OFFICER_ACTION",
+                    "a07:PROOF_READY_FOR_VERIFICATION",
+                    "b05:AWAITING_CITIZEN_VERIFICATION",
+                    "a08:OFFICER_RESOLVED",
+                    "b07:ESCALATED_FOR_INDEPENDENT_REVIEW",
+                }:
+                    thread_status = cur_t_status
+                    cursor = cur_cursor
+                else:
+                    cp = (
+                        json.loads(raw_cp)
+                        if isinstance(raw_cp, str)
+                        else (dict(raw_cp) if raw_cp else {})
                     )
-                    # Do not rewind a thread that already progressed past dispatch
-                    if cur_cursor in {
-                        "a07:AWAITING_FIELD_RESPONSE",
-                        "a07:FIELD_TEAM_ACKNOWLEDGED",
-                        "a07:REPLY_CLAIMS_COMPLETION",
-                        "a07:REPLY_NEEDS_OFFICER_ACTION",
-                        "a07:PROOF_READY_FOR_VERIFICATION",
-                        "b05:AWAITING_CITIZEN_VERIFICATION",
-                        "a08:OFFICER_RESOLVED",
-                        "b07:ESCALATED_FOR_INDEPENDENT_REVIEW",
-                    }:
-                        thread_status = cur_t_status
-                        cursor = cur_cursor
-                    else:
-                        cp = (
-                            json.loads(raw_cp)
-                            if isinstance(raw_cp, str)
-                            else (dict(raw_cp) if raw_cp else {})
+                    cp.update(
+                        {
+                            "dispatch_id": dispatch_id,
+                            "provider_thread_id": provider_thread_id,
+                            "responsible_party_id": contact_id,
+                            "ack_due_at": ack_due_at.isoformat(),
+                            "commitment_due_at": commitment_due_at.isoformat(),
+                            "next_permitted_action": "SYNC_REPLIES_OR_SUBMIT_FIELD_PROOF",
+                        }
+                    )
+                    # Scope cancellation strictly to this task's prior reply wait or initial dispatch-prep wait.
+                    conn.execute(
+                        """
+                        UPDATE app.v4_workflow_waits
+                        SET status = 'CANCELLED', woken_at = now()
+                        WHERE thread_id = %s::uuid
+                          AND status = 'WAITING'
+                          AND pinned_epoch = %s
+                          AND (
+                              (resume_event_kind = 'FIELD_PROOF_OR_DISPATCH_RESULT' AND task_id IS NULL)
+                              OR (resume_event_kind = 'contractor.reply_correlated' AND task_id = %s)
+                          )
+                        """,
+                        (tid, epoch, wo_task_id),
+                    )
+                    conn.execute(
+                        """
+                        INSERT INTO app.v4_workflow_waits (
+                            thread_id, case_id, incident_id, cycle_id,
+                            task_id, dispatch_id,
+                            wait_kind, resume_event_kind, pinned_epoch,
+                            pinned_graph_revision, wake_at, status
+                        ) VALUES (
+                            %s::uuid, %s, %s, %s,
+                            %s, %s::uuid,
+                            'EVENT_OR_TIMER', 'contractor.reply_correlated', %s,
+                            'v4-a07-dispatch-prep-v1', %s, 'WAITING'
                         )
-                        cp.update(
-                            {
-                                "dispatch_id": dispatch_id,
-                                "provider_thread_id": provider_thread_id,
-                                "responsible_party_id": contact_id,
-                                "ack_due_at": ack_due_at.isoformat(),
-                                "commitment_due_at": commitment_due_at.isoformat(),
-                                "next_permitted_action": "SYNC_REPLIES_OR_SUBMIT_FIELD_PROOF",
-                            }
-                        )
-                        conn.execute(
-                            """
-                            UPDATE app.v4_workflow_waits
-                            SET status = 'CANCELLED', woken_at = now()
-                            WHERE thread_id = %s::uuid
-                              AND status = 'WAITING'
-                              AND resume_event_kind IN (
-                                  'FIELD_PROOF_OR_DISPATCH_RESULT',
-                                  'contractor.reply_correlated'
-                              )
-                            """,
-                            (tid,),
-                        )
-                        conn.execute(
-                            """
-                            INSERT INTO app.v4_workflow_waits (
-                                thread_id, case_id, incident_id, cycle_id,
-                                wait_kind, resume_event_kind, pinned_epoch,
-                                pinned_graph_revision, wake_at, status
-                            ) VALUES (
-                                %s::uuid, %s, %s, %s,
-                                'EVENT_OR_TIMER', 'contractor.reply_correlated', %s,
-                                'v4-a07-dispatch-prep-v1', %s, 'WAITING'
-                            )
-                            """,
-                            (tid, gid, inc_id, f"ack:{wo_task_id}", epoch, ack_due_at),
-                        )
-                        conn.execute(
-                            """
-                            UPDATE app.v4_workflow_threads
-                            SET status = 'WAITING',
-                                checkpoint_cursor = %s,
-                                checkpoint_payload = %s::jsonb,
-                                revision = revision + 1,
-                                active_lease_owner = NULL,
-                                lease_until = NULL,
-                                updated_at = now()
-                            WHERE id = %s::uuid
-                            """,
-                            (cursor, json.dumps(cp), tid),
-                        )
+                        """,
+                        (
+                            tid,
+                            gid,
+                            inc_id,
+                            f"ack:{dispatch_id or wo_task_id}",
+                            wo_task_id,
+                            dispatch_id,
+                            epoch,
+                            ack_due_at,
+                        ),
+                    )
+                    conn.execute(
+                        """
+                        UPDATE app.v4_workflow_threads
+                        SET status = 'WAITING',
+                            checkpoint_cursor = %s,
+                            checkpoint_payload = %s::jsonb,
+                            revision = revision + 1,
+                            active_lease_owner = NULL,
+                            lease_until = NULL,
+                            updated_at = now()
+                        WHERE id = %s::uuid
+                        """,
+                        (cursor, json.dumps(cp), tid),
+                    )
 
         return dispatch_id, thread_status, cursor
 
