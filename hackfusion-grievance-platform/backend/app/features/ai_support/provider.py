@@ -39,6 +39,49 @@ class ProposedToolCall(BaseModel):
     arguments: dict[str, Any] = Field(default_factory=dict)
 
 
+class DraftFieldPatch(BaseModel):
+    """Explicit single-draft patch emitted by the LLM for strict cross-draft isolation."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    target_draft_id: str | None = Field(default=None, max_length=64)
+    expected_version: int | None = Field(default=None, ge=1)
+    action: Literal["update_existing", "create_new", "suspend"] = "update_existing"
+    label: str | None = Field(default=None, max_length=120)
+    category_id: str | None = Field(default=None, max_length=64)
+    category_name: str | None = Field(default=None, max_length=120)
+    subcategory: str | None = Field(default=None, max_length=160)
+    department_name: str | None = Field(default=None, max_length=160)
+    taluka_name: str | None = Field(default=None, max_length=120)
+    jurisdiction_id: str | None = Field(default=None, max_length=64)
+    locality: str | None = Field(default=None, max_length=200)
+    incident_date: str | None = Field(default=None, max_length=16)
+    incident_duration: str | None = Field(default=None, max_length=32)
+    reference_number: str | None = Field(default=None, max_length=100)
+    desired_outcome: str | None = Field(default=None, max_length=500)
+    known_facts: dict[str, str] = Field(default_factory=dict)
+    location_evidence_text: str | None = Field(default=None, max_length=240)
+    reuse_location_from_draft_id: str | None = Field(default=None, max_length=64)
+
+    @field_validator("known_facts", mode="before")
+    @classmethod
+    def _coerce_patch_facts(cls, value: Any) -> dict[str, str]:
+        if value is None or not isinstance(value, dict):
+            return {}
+        cleaned: dict[str, str] = {}
+        for raw_key, raw_val in value.items():
+            key = str(raw_key).strip()[:64]
+            if not key or raw_val is None:
+                continue
+            if isinstance(raw_val, bool):
+                cleaned[key] = "true" if raw_val else "false"
+            elif isinstance(raw_val, (int, float)):
+                cleaned[key] = str(raw_val)
+            elif isinstance(raw_val, str):
+                cleaned[key] = raw_val.strip()[:300]
+        return cleaned
+
+
 class SupportLLMResponse(BaseModel):
     """Structured response parsed from SupportLLMProvider."""
 
@@ -77,6 +120,61 @@ class SupportLLMResponse(BaseModel):
     target_draft_id: str | None = Field(default=None, max_length=64)
     reuse_location_from_draft_id: str | None = Field(default=None, max_length=64)
     new_draft_label: str | None = Field(default=None, max_length=120)
+    draft_patches: list[DraftFieldPatch] = Field(default_factory=list, max_length=3)
+
+    @field_validator("draft_patches", mode="before")
+    @classmethod
+    def _coerce_draft_patches(cls, value: Any) -> list[dict[str, Any]]:
+        """Accept bounded valid dict patches and drop malformed items safely."""
+        if not isinstance(value, list):
+            return []
+        str_limits = {
+            "target_draft_id": 64,
+            "label": 120,
+            "category_id": 64,
+            "category_name": 120,
+            "subcategory": 160,
+            "department_name": 160,
+            "taluka_name": 120,
+            "jurisdiction_id": 64,
+            "locality": 200,
+            "incident_date": 16,
+            "incident_duration": 32,
+            "reference_number": 100,
+            "desired_outcome": 500,
+            "location_evidence_text": 240,
+            "reuse_location_from_draft_id": 64,
+        }
+        normalized: list[dict[str, Any]] = []
+        for item in value:
+            if len(normalized) >= 3:
+                break
+            if isinstance(item, DraftFieldPatch):
+                normalized.append(item.model_dump())
+                continue
+            if not isinstance(item, dict):
+                continue
+            raw_action = str(item.get("action") or "update_existing").strip()
+            action = (
+                raw_action
+                if raw_action in {"update_existing", "create_new", "suspend"}
+                else "update_existing"
+            )
+            patch_dict: dict[str, Any] = {"action": action}
+            raw_ver = item.get("expected_version")
+            if isinstance(raw_ver, int) and not isinstance(raw_ver, bool) and raw_ver >= 1:
+                patch_dict["expected_version"] = raw_ver
+            for field_name, max_len in str_limits.items():
+                raw_v = item.get(field_name)
+                if raw_v is None:
+                    patch_dict[field_name] = None
+                elif isinstance(raw_v, (str, int, float)) and not isinstance(raw_v, bool):
+                    cleaned = str(raw_v).strip()
+                    patch_dict[field_name] = cleaned[:max_len] if cleaned else None
+            raw_facts = item.get("known_facts")
+            patch_dict["known_facts"] = raw_facts if isinstance(raw_facts, dict) else {}
+            normalized.append(patch_dict)
+        return normalized
 
     @field_validator("intents", mode="before")
     @classmethod

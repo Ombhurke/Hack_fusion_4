@@ -293,7 +293,11 @@ def test_voice_turn_grievance_drafting_runs_qa_without_ui_spotlight_collision() 
         data={
             "confirmed_transcript": "Since 10 days, use my live GPS location",
             "page_observation_json": obs,
-            "client_context_json": '{"saved_taluka_name": "Nanded", "gps_available": true}',
+            "client_context_json": (
+                '{"saved_taluka_name": "Nanded", "gps_available": true, '
+                '"gps_latitude": 19.1538, "gps_longitude": 77.3183, '
+                '"gps_accuracy_metres": 12.0, "gps_address": "Vazirabad, Nanded"}'
+            ),
         },
         headers=hdrs,
     )

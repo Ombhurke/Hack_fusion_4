@@ -382,6 +382,7 @@ def build_system_prompt(preferred_language: SupportedLocale) -> str:
         '"target_draft_id": null, '
         '"reuse_location_from_draft_id": null, '
         '"new_draft_label": null, '
+        '"draft_patches": [], '
         '"grievance_draft": null}. '
         "MULTI-INTENT & MULTI-DRAFT RULES: One message may contain multiple requests (e.g., "
         "shopping + water grievance, or grievance counts + proof + new streetlight report, or "
@@ -389,11 +390,26 @@ def build_system_prompt(preferred_language: SupportedLocale) -> str:
         "'intents', decline unsupported/unauthorized parts politely WITHOUT rejecting valid "
         "civic requests, and address every valid request. When the citizen starts a DIFFERENT "
         "unrelated grievance in the same chat, set task_transition='new_draft' and give a short "
-        "'new_draft_label' — NEVER copy category, location, coordinates, or attachments from an "
-        "earlier draft unless the citizen explicitly asks (in which case set "
-        "reuse_location_from_draft_id to that draft's ID). Use task_transition='switch_draft' "
-        "with target_draft_id to resume a suspended draft, 'cancel_current' to drop the active "
-        "draft, and 'correct_active' to revise the active draft. Respect explicit incident "
+        "'new_draft_label' — NEVER copy category, department, location, coordinates, timing, "
+        "desired_outcome, or attachments from an earlier draft unless the citizen explicitly asks "
+        "(in which case set reuse_location_from_draft_id to that draft's ID). Whenever a turn "
+        "updates an existing draft AND starts/switches to another draft (or modifies fields for "
+        "a specific draft), emit explicit per-draft entries in 'draft_patches' (max 3): each "
+        'item has {"action": "<update_existing|create_new|suspend>", '
+        '"target_draft_id": "<existing id or null>", "expected_version": <int or null>, '
+        '"label": "<short label>", "category_id": null, "category_name": null, '
+        '"subcategory": null, "department_name": null, "taluka_name": null, '
+        '"jurisdiction_id": null, "locality": null, "incident_date": null, '
+        '"incident_duration": null, "reference_number": null, "desired_outcome": null, '
+        '"known_facts": {}, "location_evidence_text": "<exact phrase from current citizen '
+        'message backing this draft location, or null>", "reuse_location_from_draft_id": null}. '
+        "Emit the existing draft's update_existing patch FIRST with its exact target_draft_id "
+        "and expected_version, and put ONLY the new draft's own grounded fields in the "
+        "create_new patch (leave unknown fields null — NEVER reuse fields from the old draft). "
+        "Use task_transition='switch_draft' with target_draft_id to resume a suspended draft, "
+        "'cancel_current' to drop the active draft, and 'correct_active' to revise the active "
+        "draft. NEVER ask again for a desired_outcome or confirmed location already marked set "
+        "on that draft in ACTIVE TASK STATE / CONVERSATION DRAFTS. Respect explicit incident "
         "locations over device GPS, prioritize offering live GPS over saved home addresses when "
         "location is missing, and never silently select a saved profile address. "
         "When drafting is complete (draft_stage='ready_to_prefill'), set grievance_draft to "

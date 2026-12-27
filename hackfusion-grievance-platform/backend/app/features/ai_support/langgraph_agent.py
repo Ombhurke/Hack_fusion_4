@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import math
 import re
 import time
 import uuid
@@ -74,6 +75,7 @@ from app.features.ai_support.memory import (
     suspend_draft_copy,
 )
 from app.features.ai_support.provider import (
+    DraftFieldPatch,
     PromptImageInput,
     SupportLLMProvider,
     SupportLLMRequest,
@@ -89,10 +91,12 @@ from app.features.ai_support.response_validation import (
 )
 from app.features.ai_support.schemas import (
     CitationItem,
+    ClientSupportContext,
     DynamicGuideAction,
     GrievanceDraftProgressState,
     GrievanceDraftSummary,
     GuidanceSessionState,
+    LocationSource,
     PrefilledGrievanceDraft,
     RequestIntentItem,
     SendSupportMessageRequest,
@@ -132,6 +136,720 @@ _REF_CODE_RE = re.compile(
     re.IGNORECASE,
 )
 _IST_ZONE = ZoneInfo("Asia/Kolkata")
+_VERIFIED_LOCATION_SOURCES = frozenset(
+    {"current_turn_text", "live_gps_confirmed", "user_confirmed_suggestion"}
+)
+_LOC_TOKEN_STOPWORDS = frozenset(
+    {
+        "taluka",
+        "tahsil",
+        "tehsil",
+        "district",
+        "near",
+        "beside",
+        "opposite",
+        "behind",
+        "front",
+        "at",
+        "in",
+        "on",
+        "the",
+        "area",
+        "city",
+        "town",
+        "village",
+        "ward",
+        "road",
+        "street",
+        "lane",
+        "marg",
+        "of",
+        "for",
+        "and",
+        "to",
+        "from",
+        "a",
+        "an",
+        "is",
+        "no",
+        "not",
+        "issue",
+        "problem",
+        "grievance",
+        "complaint",
+        "department",
+        "service",
+        "collection",
+        "repair",
+    }
+)
+_EXPLICIT_GPS_REFUSAL_RE = re.compile(
+    r"\b(?:do\s+not|don'?t|no|skip|avoid|refuse|without|never)\b[^.?!\n]{0,30}\bgps\b",
+    re.IGNORECASE,
+)
+_EXPLICIT_LOCATION_REUSE_RE = re.compile(
+    r"\b(?:same\s+(?:location|place|area|address|taluka|ward|spot|landmark|street)|"
+    r"reuse\s+(?:the\s+)?(?:same\s+)?location|use\s+(?:the\s+)?same\s+location)\b|"
+    r"(?:उसी\s*(?:जगह|स्थान|पते)|त्याच\s*(?:ठिकाणी|पत्त्यावर|जागेवर))",
+    re.IGNORECASE,
+)
+_MISSING_FIELD_CANONICAL_MAP: dict[str, str] = {
+    "category": "category",
+    "category_id": "category",
+    "category_name": "category",
+    "subcategory": "category",
+    "department": "category",
+    "department_name": "category",
+    "taluka": "taluka",
+    "taluka_name": "taluka",
+    "jurisdiction": "taluka",
+    "jurisdiction_id": "taluka",
+    "locality": "locality",
+    "address": "locality",
+    "landmark": "locality",
+    "ward": "locality",
+    "area": "locality",
+    "location": "location_confirmation",
+    "location_confirmation": "location_confirmation",
+    "confirmed_location": "location_confirmation",
+    "incident_timing": "incident_timing",
+    "incident_date": "incident_timing",
+    "incident_duration": "incident_timing",
+    "timing": "incident_timing",
+    "duration": "incident_timing",
+    "when_started": "incident_timing",
+    "start_date": "incident_timing",
+    "desired_outcome": "desired_outcome",
+    "resolution": "desired_outcome",
+    "requested_action": "desired_outcome",
+    "expected_resolution": "desired_outcome",
+    "outcome": "desired_outcome",
+}
+
+
+def _normalize_loc_text(text: str) -> str:
+    return re.sub(r"[^a-z0-9\u0900-\u097f]+", " ", (text or "").lower()).strip()
+
+
+def _meaningful_tokens(text: str) -> set[str]:
+    norm = _normalize_loc_text(text)
+    if not norm:
+        return set()
+    return {
+        tok
+        for tok in norm.split()
+        if tok not in _LOC_TOKEN_STOPWORDS and (len(tok) >= 3 or tok.isdigit())
+    }
+
+
+def _text_evidence_matches(candidate: str, evidence_text: str) -> bool:
+    """Return True only if candidate phrase/tokens are genuinely backed by evidence_text."""
+    norm_cand = _normalize_loc_text(candidate)
+    norm_ev = _normalize_loc_text(evidence_text)
+    if not norm_cand or not norm_ev:
+        return False
+    if norm_cand in norm_ev:
+        return True
+    cand_tokens = _meaningful_tokens(norm_cand)
+    ev_tokens = _meaningful_tokens(norm_ev)
+    if not cand_tokens or not ev_tokens:
+        return False
+    overlap = cand_tokens & ev_tokens
+    if not overlap:
+        return False
+    if len(cand_tokens) == 1:
+        tok = next(iter(cand_tokens))
+        return tok in ev_tokens and len(tok) >= 3
+    return (len(overlap) / len(cand_tokens)) >= 0.65
+
+
+def _explicit_gps_refusal_in_text(text: str) -> bool:
+    return bool(_EXPLICIT_GPS_REFUSAL_RE.search(text or ""))
+
+
+def _explicit_location_reuse_in_text(text: str) -> bool:
+    return bool(_EXPLICIT_LOCATION_REUSE_RE.search(text or ""))
+
+
+def _loc_claim_key(taluka: str, locality: str) -> tuple[str, str]:
+    return (_normalize_loc_text(taluka), _normalize_loc_text(locality))
+
+
+def recompute_draft_missing_fields(
+    draft: GrievanceDraftProgressState,
+    *,
+    llm_missing_fields: list[str] | None = None,
+    blocked_for_coherence: bool = False,
+    coherence_fields: list[str] | None = None,
+) -> list[str]:
+    """Deterministically compute missing_fields strictly from actual stored draft fields."""
+    has_category = bool(draft.category_id.strip() or draft.category_name.strip())
+    has_taluka = bool(draft.taluka_name.strip() or draft.jurisdiction_id.strip())
+    has_locality = bool(draft.locality.strip())
+    has_confirmed_loc = bool(draft.location_confirmed and (has_taluka or has_locality))
+    has_timing = bool(draft.incident_duration or draft.incident_date)
+    has_outcome = bool(draft.desired_outcome.strip())
+
+    satisfied_slots: set[str] = set()
+    if has_category:
+        satisfied_slots.add("category")
+    if has_taluka:
+        satisfied_slots.add("taluka")
+    if has_locality:
+        satisfied_slots.add("locality")
+    if has_confirmed_loc:
+        satisfied_slots.add("location_confirmation")
+    if has_timing:
+        satisfied_slots.add("incident_timing")
+    if has_outcome:
+        satisfied_slots.add("desired_outcome")
+
+    missing: list[str] = []
+
+    def _add(name: str) -> None:
+        clean = str(name or "").strip()[:64]
+        if clean and clean not in missing:
+            missing.append(clean)
+
+    if not has_category:
+        _add("category")
+    if not has_taluka:
+        _add("taluka")
+    if not has_locality:
+        _add("locality")
+    if not has_confirmed_loc:
+        _add("location_confirmation")
+    if not has_timing:
+        _add("incident_timing")
+    if not has_outcome:
+        _add("desired_outcome")
+
+    if blocked_for_coherence and coherence_fields:
+        for field_name in coherence_fields:
+            _add(field_name)
+
+    if llm_missing_fields:
+        for raw_field in llm_missing_fields:
+            clean = str(raw_field or "").strip()
+            if not clean:
+                continue
+            canon = _MISSING_FIELD_CANONICAL_MAP.get(clean.lower())
+            if canon and canon in satisfied_slots:
+                continue
+            if canon:
+                _add(canon)
+            else:
+                _add(clean)
+
+    return missing[:12]
+
+
+def verify_per_draft_location_evidence(
+    *,
+    target_draft: GrievanceDraftProgressState,
+    candidate_taluka: str,
+    candidate_locality: str,
+    candidate_jurisdiction_id: str,
+    location_evidence_text: str | None,
+    current_turn_text: str,
+    client_context: ClientSupportContext | None,
+    claimed_locations_by_other_drafts: set[tuple[str, str]] | None = None,
+    allow_cross_draft_reuse_from: GrievanceDraftProgressState | None = None,
+    clear_implausible: bool = False,
+) -> tuple[bool, LocationSource, str, str, str]:
+    """Verify incident location strictly for one draft without cross-draft leakage.
+
+    Never trusts model self-asserted ``location_confirmed`` flags and never scans
+    whole-conversation history from unrelated drafts.
+
+    Returns ``(confirmed, source, verified_taluka, verified_locality, verified_jurisdiction_id)``.
+    """
+    if clear_implausible:
+        return (False, "unset", "", "", "")
+
+    cand_tal = (candidate_taluka or "").strip()
+    cand_loc = (candidate_locality or "").strip()
+    cand_jur = (candidate_jurisdiction_id or "").strip()
+    ev_quote = (location_evidence_text or "").strip()
+    turn_text = (current_turn_text or "").strip()
+    other_claims = claimed_locations_by_other_drafts or set()
+
+    # Use explicit location_evidence_text ONLY if it itself is grounded in current_turn_text.
+    scoped_ev_text = turn_text
+    if ev_quote:
+        if _text_evidence_matches(ev_quote, turn_text):
+            scoped_ev_text = ev_quote
+        else:
+            # Ungrounded quote fabricated by the model cannot verify a location.
+            scoped_ev_text = turn_text
+
+    # 1. Explicit user-authorized cross-draft reuse.
+    if (
+        allow_cross_draft_reuse_from is not None
+        and allow_cross_draft_reuse_from.location_confirmed
+        and allow_cross_draft_reuse_from.location_source in _VERIFIED_LOCATION_SOURCES
+        and (
+            allow_cross_draft_reuse_from.locality.strip()
+            or allow_cross_draft_reuse_from.taluka_name.strip()
+        )
+        and _explicit_location_reuse_in_text(turn_text)
+    ):
+        return (
+            True,
+            "user_confirmed_suggestion",
+            allow_cross_draft_reuse_from.taluka_name.strip(),
+            allow_cross_draft_reuse_from.locality.strip(),
+            allow_cross_draft_reuse_from.jurisdiction_id.strip(),
+        )
+
+    gps_refused = _explicit_gps_refusal_in_text(turn_text)
+    gps_coords_valid = bool(
+        client_context is not None
+        and client_context.gps_latitude is not None
+        and client_context.gps_longitude is not None
+        and math.isfinite(client_context.gps_latitude)
+        and math.isfinite(client_context.gps_longitude)
+        and -90.0 <= client_context.gps_latitude <= 90.0
+        and -180.0 <= client_context.gps_longitude <= 180.0
+    )
+    # Require valid in-state service coordinates when coordinates are provided so
+    # bogus/out-of-state GPS fixes cannot auto-confirm an incident location.
+    gps_coords_in_service_area = bool(
+        gps_coords_valid
+        and client_context is not None
+        and 15.5 <= client_context.gps_latitude <= 22.2
+        and 72.5 <= client_context.gps_longitude <= 81.1
+    )
+    gps_accuracy_ok = bool(
+        client_context is not None
+        and (
+            client_context.gps_accuracy_metres is None
+            or (
+                math.isfinite(client_context.gps_accuracy_metres)
+                and 0.0 <= client_context.gps_accuracy_metres <= 5000.0
+            )
+        )
+    )
+    has_live_gps = bool(
+        not gps_refused
+        and client_context is not None
+        and client_context.gps_available is True
+        and gps_accuracy_ok
+        and (
+            (
+                bool((client_context.gps_address or "").strip())
+                and (not gps_coords_valid or gps_coords_in_service_area)
+            )
+            or gps_coords_in_service_area
+        )
+    )
+    suggested_loc_clean = (
+        (client_context.saved_locality or "").strip() if client_context else ""
+    )
+    suggested_tal_clean = (
+        (client_context.saved_taluka_name or "").strip() if client_context else ""
+    )
+    has_user_confirmed_suggestion = bool(
+        client_context is not None
+        and client_context.location_suggestion_confirmed is True
+        and (suggested_loc_clean or suggested_tal_clean)
+    )
+
+    prev_verified = bool(
+        target_draft.location_confirmed
+        and target_draft.location_source in _VERIFIED_LOCATION_SOURCES
+        and (target_draft.locality.strip() or target_draft.taluka_name.strip())
+    )
+
+    # Check if candidate simply echoes an unconfirmed saved profile suggestion.
+    def _echoes_unconfirmed_suggestion(tal_val: str, loc_val: str) -> bool:
+        if has_live_gps or has_user_confirmed_suggestion:
+            return False
+        tal_echo = bool(
+            suggested_tal_clean
+            and tal_val
+            and _normalize_loc_text(tal_val) == _normalize_loc_text(suggested_tal_clean)
+            and not _text_evidence_matches(suggested_tal_clean, turn_text)
+        )
+        loc_echo = bool(
+            suggested_loc_clean
+            and loc_val
+            and _normalize_loc_text(loc_val) == _normalize_loc_text(suggested_loc_clean)
+            and not _text_evidence_matches(suggested_loc_clean, turn_text)
+        )
+        if loc_echo:
+            return True
+        if tal_echo and not loc_val:
+            return True
+        return False
+
+    if not cand_tal and not cand_loc:
+        if prev_verified:
+            return (
+                True,
+                target_draft.location_source,
+                target_draft.taluka_name.strip(),
+                target_draft.locality.strip(),
+                target_draft.jurisdiction_id.strip(),
+            )
+        if has_live_gps and client_context is not None:
+            gps_addr = (client_context.gps_address or "").strip()
+            return (
+                True,
+                "live_gps_confirmed",
+                suggested_tal_clean,
+                gps_addr,
+                (client_context.saved_jurisdiction_id or "").strip(),
+            )
+        if has_user_confirmed_suggestion and client_context is not None:
+            return (
+                True,
+                "user_confirmed_suggestion",
+                suggested_tal_clean,
+                suggested_loc_clean,
+                (client_context.saved_jurisdiction_id or "").strip(),
+            )
+        return (False, "unset", "", "", "")
+
+    # Block silent theft of a location already claimed by a different draft in the same turn.
+    cand_pair = _loc_claim_key(cand_tal, cand_loc)
+    same_turn_collision = bool(
+        (cand_tal or cand_loc)
+        and cand_pair in other_claims
+        and not _explicit_location_reuse_in_text(turn_text)
+    )
+    if same_turn_collision and not prev_verified:
+        return (False, "unset", "", "", "")
+
+    if _echoes_unconfirmed_suggestion(cand_tal, cand_loc):
+        if prev_verified:
+            return (
+                True,
+                target_draft.location_source,
+                target_draft.taluka_name.strip(),
+                target_draft.locality.strip(),
+                target_draft.jurisdiction_id.strip(),
+            )
+        return (False, "unset", "", "", "")
+
+    tal_matches_prev = bool(
+        prev_verified
+        and cand_tal
+        and _normalize_loc_text(cand_tal) == _normalize_loc_text(target_draft.taluka_name)
+    )
+    loc_matches_prev = bool(
+        prev_verified
+        and cand_loc
+        and _normalize_loc_text(cand_loc) == _normalize_loc_text(target_draft.locality)
+    )
+
+    tal_grounded_in_turn = bool(
+        cand_tal
+        and (
+            _text_evidence_matches(cand_tal, scoped_ev_text)
+            or (
+                _normalize_loc_text(cand_tal) not in {k[0] for k in other_claims if k[0]}
+                and _text_evidence_matches(cand_tal, turn_text)
+            )
+        )
+    )
+    loc_grounded_in_turn = bool(
+        cand_loc
+        and (
+            _text_evidence_matches(cand_loc, scoped_ev_text)
+            or (
+                _normalize_loc_text(cand_loc) not in {k[1] for k in other_claims if k[1]}
+                and _text_evidence_matches(cand_loc, turn_text)
+            )
+        )
+    )
+
+    # Check whether another draft in the same turn already claimed this exact locality/taluka
+    # AND this patch did not supply its own distinct grounded quote.
+    if cand_tal and _normalize_loc_text(cand_tal) in {k[0] for k in other_claims if k[0]}:
+        distinct_tal_quote = bool(
+            ev_quote
+            and _text_evidence_matches(cand_tal, ev_quote)
+            and _text_evidence_matches(ev_quote, turn_text)
+        )
+        if not distinct_tal_quote and not tal_matches_prev:
+            tal_grounded_in_turn = False
+    if cand_loc and _normalize_loc_text(cand_loc) in {k[1] for k in other_claims if k[1]}:
+        distinct_loc_quote = bool(
+            ev_quote
+            and _text_evidence_matches(cand_loc, ev_quote)
+            and _text_evidence_matches(ev_quote, turn_text)
+        )
+        if not distinct_loc_quote and not loc_matches_prev:
+            loc_grounded_in_turn = False
+
+    saved_jur_clean = (
+        (client_context.saved_jurisdiction_id or "").strip() if client_context else ""
+    )
+    if has_user_confirmed_suggestion and not tal_grounded_in_turn and not loc_grounded_in_turn:
+        return (
+            True,
+            "user_confirmed_suggestion",
+            cand_tal or suggested_tal_clean,
+            cand_loc or suggested_loc_clean,
+            cand_jur or saved_jur_clean,
+        )
+
+    if has_live_gps and not tal_grounded_in_turn and not loc_grounded_in_turn:
+        gps_addr = (client_context.gps_address or "").strip() if client_context else ""
+        return (
+            True,
+            "live_gps_confirmed",
+            cand_tal or suggested_tal_clean,
+            cand_loc or gps_addr,
+            cand_jur or saved_jur_clean,
+        )
+
+    verified_tal = (
+        cand_tal
+        if (tal_grounded_in_turn or tal_matches_prev)
+        else (target_draft.taluka_name.strip() if prev_verified else "")
+    )
+    verified_loc = (
+        cand_loc
+        if (loc_grounded_in_turn or loc_matches_prev)
+        else (target_draft.locality.strip() if prev_verified else "")
+    )
+    tal_changed = bool(
+        verified_tal
+        and target_draft.taluka_name.strip()
+        and _normalize_loc_text(verified_tal) != _normalize_loc_text(target_draft.taluka_name)
+    )
+    verified_jur = (
+        cand_jur
+        if (cand_jur and (tal_grounded_in_turn or tal_matches_prev))
+        else (
+            ""
+            if tal_changed
+            else (target_draft.jurisdiction_id.strip() if prev_verified else "")
+        )
+    )
+
+    if tal_grounded_in_turn or loc_grounded_in_turn:
+        return (True, "current_turn_text", verified_tal, verified_loc, verified_jur)
+    if prev_verified and (verified_tal or verified_loc):
+        return (True, target_draft.location_source, verified_tal, verified_loc, verified_jur)
+    return (False, "unset", "", "", "")
+
+
+def _ground_patch_category(
+    *,
+    category_id: str | None,
+    category_name: str | None,
+    subcategory: str | None,
+    department_name: str | None,
+    catalog_snapshot: CatalogSnapshot,
+) -> tuple[str, str, str, str]:
+    """Ground patch category/department strictly against the live catalog snapshot."""
+    cid = (category_id or "").strip()
+    cname = (category_name or "").strip()
+    sub = (subcategory or "").strip()
+    dept = (department_name or "").strip()
+    if not (cid or cname or sub or dept):
+        return ("", "", "", "")
+    if not catalog_snapshot.categories:
+        return (cid, cname, sub, dept)
+    if cid:
+        by_id = next(
+            (c for c in catalog_snapshot.categories if c.category_id.lower() == cid.lower()),
+            None,
+        )
+        if by_id is not None:
+            return (
+                by_id.category_id,
+                by_id.category_name,
+                by_id.subcategory,
+                by_id.department_name,
+            )
+    if cname:
+        cname_l = cname.lower()
+        sub_l = sub.lower()
+        exact = next(
+            (
+                c
+                for c in catalog_snapshot.categories
+                if c.category_name.lower() == cname_l
+                and (not sub_l or c.subcategory.lower() == sub_l)
+            ),
+            None,
+        )
+        if exact is not None:
+            return (
+                exact.category_id,
+                exact.category_name,
+                exact.subcategory,
+                exact.department_name,
+            )
+    return ("", cname, sub, dept)
+
+
+def _apply_draft_patch_to_state(
+    *,
+    target_draft: GrievanceDraftProgressState,
+    patch: DraftFieldPatch,
+    catalog_snapshot: CatalogSnapshot,
+    current_turn_text: str,
+    client_context: ClientSupportContext | None,
+    claimed_locations_by_other_drafts: set[tuple[str, str]] | None = None,
+    reuse_source_draft: GrievanceDraftProgressState | None = None,
+    is_new_draft: bool = False,
+) -> tuple[GrievanceDraftProgressState, tuple[str, str] | None]:
+    """Apply one validated DraftFieldPatch onto a single target draft atomically."""
+    g_cid, g_cname, g_sub, g_dept = _ground_patch_category(
+        category_id=patch.category_id,
+        category_name=patch.category_name,
+        subcategory=patch.subcategory,
+        department_name=patch.department_name,
+        catalog_snapshot=catalog_snapshot,
+    )
+    loc_confirmed, loc_source, v_tal, v_loc, v_jur = verify_per_draft_location_evidence(
+        target_draft=target_draft,
+        candidate_taluka=patch.taluka_name or "",
+        candidate_locality=patch.locality or "",
+        candidate_jurisdiction_id=patch.jurisdiction_id or "",
+        location_evidence_text=patch.location_evidence_text,
+        current_turn_text=current_turn_text,
+        client_context=client_context,
+        claimed_locations_by_other_drafts=claimed_locations_by_other_drafts,
+        allow_cross_draft_reuse_from=reuse_source_draft,
+    )
+    next_facts = dict(target_draft.known_facts)
+    for fk, fv in patch.known_facts.items():
+        clean_k = str(fk).strip()[:64]
+        clean_v = str(fv).strip()[:300]
+        if clean_k and clean_v:
+            next_facts[clean_k] = clean_v
+    if len(next_facts) > 20:
+        next_facts = dict(list(next_facts.items())[-20:])
+
+    next_label = (
+        (patch.label or "").strip()[:120]
+        if (is_new_draft or not target_draft.label.strip())
+        else target_draft.label
+    )
+    next_date = sanitize_incident_date_value(patch.incident_date) or target_draft.incident_date
+    next_dur = (
+        sanitize_incident_duration_value(patch.incident_duration)
+        or target_draft.incident_duration
+    )
+    next_ref = (
+        sanitize_reference_number_value(patch.reference_number or "")
+        or target_draft.reference_number
+    )
+    next_outcome = (patch.desired_outcome or "").strip()[:500] or target_draft.desired_outcome
+
+    use_gps_coords = bool(loc_source == "live_gps_confirmed" and client_context is not None)
+    updated = target_draft.model_copy(
+        update={
+            "version": target_draft.version if is_new_draft else target_draft.version + 1,
+            "label": next_label or derive_draft_label(target_draft),
+            "category_id": g_cid or target_draft.category_id,
+            "category_name": g_cname or target_draft.category_name,
+            "subcategory": g_sub or target_draft.subcategory,
+            "department_name": g_dept or target_draft.department_name,
+            "jurisdiction_id": v_jur,
+            "taluka_name": v_tal,
+            "locality": v_loc,
+            "latitude": client_context.gps_latitude if use_gps_coords else target_draft.latitude,
+            "longitude": client_context.gps_longitude if use_gps_coords else target_draft.longitude,
+            "accuracy_metres": (
+                client_context.gps_accuracy_metres
+                if use_gps_coords
+                else target_draft.accuracy_metres
+            ),
+            "location_captured_at": (
+                client_context.gps_captured_at
+                if use_gps_coords
+                else target_draft.location_captured_at
+            ),
+            "location_source": loc_source,
+            "location_confirmed": loc_confirmed,
+            "incident_date": next_date,
+            "incident_duration": next_dur,
+            "reference_number": next_ref,
+            "desired_outcome": next_outcome,
+            "known_facts": next_facts,
+        }
+    )
+    updated = updated.model_copy(
+        update={
+            "missing_fields": recompute_draft_missing_fields(updated),
+        }
+    )
+    claim_key = _loc_claim_key(v_tal, v_loc) if (loc_confirmed and (v_tal or v_loc)) else None
+    return (updated, claim_key)
+
+
+def _flat_payload_targets_source_draft(
+    source_draft: GrievanceDraftProgressState | None,
+    flat_draft: PrefilledGrievanceDraft | None,
+    new_draft_label: str | None,
+) -> bool:
+    """Detect legacy flat grievance_draft emitted for the source draft on a new_draft turn."""
+    if source_draft is None or flat_draft is None:
+        return False
+    src_tokens = _meaningful_tokens(
+        " ".join(
+            [
+                source_draft.label,
+                source_draft.category_name,
+                source_draft.subcategory,
+                source_draft.department_name,
+                source_draft.locality,
+                source_draft.taluka_name,
+            ]
+        )
+    )
+    new_tokens = _meaningful_tokens(new_draft_label or "")
+    flat_tokens = _meaningful_tokens(
+        " ".join(
+            [
+                flat_draft.title,
+                flat_draft.category_name,
+                flat_draft.subcategory,
+                flat_draft.department_name,
+                flat_draft.locality,
+                flat_draft.taluka_name,
+            ]
+        )
+    )
+    if not flat_tokens:
+        return False
+    src_overlap = len(flat_tokens & src_tokens)
+    new_overlap = len(flat_tokens & new_tokens)
+    if src_overlap > 0 and src_overlap >= new_overlap:
+        return True
+    if new_tokens and new_overlap == 0 and (flat_draft.category_name or flat_draft.department_name):
+        return True
+    return False
+
+
+def _draft_matches_grievance_preview(
+    active_draft: GrievanceDraftProgressState,
+    preview: PrefilledGrievanceDraft,
+) -> bool:
+    """Ensure a pre-fill preview payload genuinely belongs to the active draft."""
+    if not active_draft.category_name and not active_draft.label:
+        return True
+    if (
+        active_draft.category_id
+        and preview.category_id
+        and active_draft.category_id.lower() != preview.category_id.lower()
+    ):
+        return False
+    if (
+        active_draft.department_name
+        and preview.department_name
+        and _normalize_loc_text(active_draft.department_name)
+        != _normalize_loc_text(preview.department_name)
+    ):
+        return False
+    return True
 
 
 def _extract_relative_timing(
@@ -596,11 +1314,20 @@ class SupportTurnLangGraphRunner:
             summary_lines = []
             for s in draft_summaries[:8]:
                 s_lbl = scrub_personal_data_for_cloud(s.label) if redact_cloud else s.label
-                s_loc_raw = s.taluka_name or ""
+                s_loc_raw = ", ".join(p for p in (s.taluka_name, s.locality) if p)
                 s_loc = scrub_personal_data_for_cloud(s_loc_raw) if redact_cloud else s_loc_raw
+                full_d = conv_state.drafts.get(s.draft_id)
+                outcome_tag = (
+                    "set"
+                    if (full_d is not None and full_d.desired_outcome.strip())
+                    else "unset"
+                )
+                missing_tag = full_d.missing_fields if full_d is not None else []
                 summary_lines.append(
-                    f"- id={s.draft_id} | label={s_lbl!r} | stage={s.lifecycle_stage} | "
-                    f"dept={s.department_name or 'unset'} | loc={s_loc or 'unset'} | "
+                    f"- id={s.draft_id} | v={s.version} | label={s_lbl!r} | "
+                    f"stage={s.lifecycle_stage} | dept={s.department_name or 'unset'} | "
+                    f"loc={s_loc or 'unset'} (confirmed={s.location_confirmed}) | "
+                    f"desired_outcome={outcome_tag} | missing={missing_tag} | "
                     f"active={s.is_active}"
                 )
             prompt_sections.append(
@@ -1250,18 +1977,277 @@ class SupportTurnLangGraphRunner:
         prev_draft_state = conv_state.draft_state
         next_active_draft_id = current_active_id
         stale_ignored = False
+        current_turn_text = payload.content or ""
+        cc_ctx = payload.client_context
+        claimed_locations_by_draft: dict[str, tuple[str, str]] = {}
+        patches = list(llm_response.draft_patches[:3])
+        created_fresh_draft_this_turn = False
+        applied_patch_to_active = False
+        suppressed_source_preview_for_new_draft = False
 
-        if transition == "new_draft":
-            # Suspend previous active draft intact — NEVER leak its fields or attachments.
-            if current_active_id and current_active_id in next_drafts:
-                next_drafts[current_active_id] = suspend_draft_copy(next_drafts[current_active_id])
-            elif prev_draft_state.active or prev_draft_state.category_id:
-                old_id = prev_draft_state.draft_id or new_draft_id()
-                next_drafts[old_id] = suspend_draft_copy(
-                    prev_draft_state.model_copy(update={"draft_id": old_id})
+        # Ensure explicit update_existing patches are applied BEFORE suspend/create_new
+        # so the source draft always keeps its grounded updates before being suspended.
+        ui_forces_non_create = bool(
+            payload.task_transition in {"switch_draft", "suspend_current", "cancel_current"}
+        )
+        if patches and not ui_forces_non_create:
+            ordered_patches = (
+                [p for p in patches if p.action == "update_existing"]
+                + [p for p in patches if p.action == "suspend"]
+                + [p for p in patches if p.action == "create_new"]
+            )
+            # Ensure legacy active draft exists in next_drafts before patching.
+            if (
+                current_active_id
+                and current_active_id not in next_drafts
+                and (
+                    prev_draft_state.active
+                    or prev_draft_state.category_id
+                    or prev_draft_state.label
                 )
-                if old_id not in next_draft_order:
-                    next_draft_order.append(old_id)
+            ):
+                next_drafts[current_active_id] = prev_draft_state
+                if current_active_id not in next_draft_order:
+                    next_draft_order.append(current_active_id)
+
+            for patch in ordered_patches:
+                if patch.action == "update_existing":
+                    fallback_target = (
+                        payload.target_draft_id
+                        if payload.target_draft_id in next_drafts
+                        else None
+                    )
+                    tgt_id = patch.target_draft_id or fallback_target or current_active_id
+                    if not tgt_id or tgt_id not in next_drafts:
+                        continue
+                    tgt_draft = next_drafts[tgt_id]
+                    if (
+                        patch.expected_version is not None
+                        and patch.expected_version < tgt_draft.version
+                    ):
+                        # Ignore stale patch targeting an older revision of that draft.
+                        continue
+                    other_claims = {
+                        k for d_id, k in claimed_locations_by_draft.items() if d_id != tgt_id
+                    }
+                    reuse_src = (
+                        next_drafts.get(patch.reuse_location_from_draft_id)
+                        if patch.reuse_location_from_draft_id
+                        else None
+                    )
+                    updated_tgt, claim_key = _apply_draft_patch_to_state(
+                        target_draft=tgt_draft,
+                        patch=patch,
+                        catalog_snapshot=catalog_snapshot,
+                        current_turn_text=current_turn_text,
+                        client_context=cc_ctx,
+                        claimed_locations_by_other_drafts=other_claims,
+                        reuse_source_draft=reuse_src,
+                        is_new_draft=False,
+                    )
+                    next_drafts[tgt_id] = updated_tgt
+                    if claim_key is not None:
+                        claimed_locations_by_draft[tgt_id] = claim_key
+                    if tgt_id == next_active_draft_id:
+                        prev_draft_state = updated_tgt
+                        applied_patch_to_active = True
+                elif patch.action == "suspend":
+                    tgt_id = patch.target_draft_id or current_active_id
+                    if tgt_id and tgt_id in next_drafts:
+                        next_drafts[tgt_id] = suspend_draft_copy(next_drafts[tgt_id])
+                        if tgt_id == next_active_draft_id:
+                            prev_draft_state = next_drafts[tgt_id]
+                elif patch.action == "create_new":
+                    # Avoid spawning a duplicate draft when an open draft already exists with
+                    # the exact same normalized label and category_id (e.g., repeated "start the
+                    # separate garbage grievance" turn after the draft was already created).
+                    norm_new_label = _normalize_loc_text(
+                        patch.label or llm_response.new_draft_label or ""
+                    )
+                    patch_cid_l = (patch.category_id or "").strip().lower()
+                    existing_match_id: str | None = None
+                    if norm_new_label and patch_cid_l:
+                        for ex_id, ex_d in next_drafts.items():
+                            if ex_d.lifecycle_stage in {"submitted", "cancelled"}:
+                                continue
+                            if (
+                                ex_d.category_id.strip().lower() == patch_cid_l
+                                and _normalize_loc_text(ex_d.label) == norm_new_label
+                            ):
+                                existing_match_id = ex_id
+                                break
+                    if existing_match_id is not None:
+                        if (
+                            current_active_id
+                            and current_active_id != existing_match_id
+                            and current_active_id in next_drafts
+                        ):
+                            next_drafts[current_active_id] = suspend_draft_copy(
+                                next_drafts[current_active_id]
+                            )
+                        ex_target = next_drafts[existing_match_id].model_copy(
+                            update={
+                                "active": True,
+                                "lifecycle_stage": (
+                                    "gathering_info"
+                                    if next_drafts[existing_match_id].lifecycle_stage
+                                    == "suspended"
+                                    else next_drafts[existing_match_id].lifecycle_stage
+                                ),
+                            }
+                        )
+                        other_claims = {
+                            k
+                            for d_id, k in claimed_locations_by_draft.items()
+                            if d_id != existing_match_id
+                        }
+                        updated_ex, ex_claim = _apply_draft_patch_to_state(
+                            target_draft=ex_target,
+                            patch=patch,
+                            catalog_snapshot=catalog_snapshot,
+                            current_turn_text=current_turn_text,
+                            client_context=cc_ctx,
+                            claimed_locations_by_other_drafts=other_claims,
+                            reuse_source_draft=(
+                                next_drafts.get(patch.reuse_location_from_draft_id)
+                                if patch.reuse_location_from_draft_id
+                                else None
+                            ),
+                            is_new_draft=False,
+                        )
+                        next_drafts[existing_match_id] = updated_ex
+                        if ex_claim is not None:
+                            claimed_locations_by_draft[existing_match_id] = ex_claim
+                        prev_draft_state = updated_ex
+                        next_active_draft_id = existing_match_id
+                        current_active_id = existing_match_id
+                        applied_patch_to_active = True
+                        if llm_response.grievance_draft is not None and not (
+                            _draft_matches_grievance_preview(
+                                updated_ex, llm_response.grievance_draft
+                            )
+                        ):
+                            suppressed_source_preview_for_new_draft = True
+                        continue
+
+                    # Suspend current active draft intact (with any update_existing just applied).
+                    if current_active_id and current_active_id in next_drafts:
+                        next_drafts[current_active_id] = suspend_draft_copy(
+                            next_drafts[current_active_id]
+                        )
+                    elif prev_draft_state.active or prev_draft_state.category_id:
+                        old_id = prev_draft_state.draft_id or new_draft_id()
+                        next_drafts[old_id] = suspend_draft_copy(
+                            prev_draft_state.model_copy(update={"draft_id": old_id})
+                        )
+                        if old_id not in next_draft_order:
+                            next_draft_order.append(old_id)
+                    fresh_id = new_draft_id()
+                    fresh_seed = GrievanceDraftProgressState(
+                        draft_id=fresh_id,
+                        version=1,
+                        label=(patch.label or llm_response.new_draft_label or "")[:120],
+                        active=True,
+                        stage="gathering_info",
+                        lifecycle_stage="gathering_info",
+                    )
+                    other_claims = set(claimed_locations_by_draft.values())
+                    reuse_id = (
+                        patch.reuse_location_from_draft_id
+                        or llm_response.reuse_location_from_draft_id
+                    )
+                    reuse_src = next_drafts.get(reuse_id) if reuse_id else None
+                    new_draft_state, claim_key = _apply_draft_patch_to_state(
+                        target_draft=fresh_seed,
+                        patch=patch,
+                        catalog_snapshot=catalog_snapshot,
+                        current_turn_text=current_turn_text,
+                        client_context=cc_ctx,
+                        claimed_locations_by_other_drafts=other_claims,
+                        reuse_source_draft=reuse_src,
+                        is_new_draft=True,
+                    )
+                    next_drafts[fresh_id] = new_draft_state
+                    next_draft_order.append(fresh_id)
+                    if claim_key is not None:
+                        claimed_locations_by_draft[fresh_id] = claim_key
+                    prev_draft_state = new_draft_state
+                    next_active_draft_id = fresh_id
+                    current_active_id = fresh_id
+                    created_fresh_draft_this_turn = True
+                    applied_patch_to_active = True
+                    # Do not let a flat grievance_draft meant for the source draft pre-fill
+                    # the freshly created draft.
+                    if llm_response.grievance_draft is not None and not (
+                        _draft_matches_grievance_preview(
+                            new_draft_state, llm_response.grievance_draft
+                        )
+                    ):
+                        suppressed_source_preview_for_new_draft = True
+
+        elif transition == "new_draft":
+            # Backward-compatible safe reducer when model omitted draft_patches.
+            # If the flat grievance_draft/known_facts actually belong to the SOURCE draft,
+            # apply them to the source draft FIRST before suspending it, and leave the
+            # brand-new draft completely clean (zero cross-draft leakage).
+            source_id = current_active_id
+            source_draft_obj: GrievanceDraftProgressState | None = (
+                next_drafts.get(source_id) if source_id else None
+            )
+            if source_draft_obj is None and (
+                prev_draft_state.active
+                or prev_draft_state.category_id
+                or prev_draft_state.label
+            ):
+                source_id = prev_draft_state.draft_id or new_draft_id()
+                source_draft_obj = prev_draft_state.model_copy(update={"draft_id": source_id})
+                next_drafts[source_id] = source_draft_obj
+                if source_id not in next_draft_order:
+                    next_draft_order.append(source_id)
+
+            flat_draft = llm_response.grievance_draft
+            flat_targets_source = _flat_payload_targets_source_draft(
+                source_draft_obj, flat_draft, llm_response.new_draft_label
+            )
+            if (
+                source_draft_obj is not None
+                and source_id
+                and flat_targets_source
+                and flat_draft is not None
+            ):
+                src_patch = DraftFieldPatch(
+                    target_draft_id=source_id,
+                    action="update_existing",
+                    category_id=flat_draft.category_id or None,
+                    category_name=flat_draft.category_name or None,
+                    subcategory=flat_draft.subcategory or None,
+                    department_name=flat_draft.department_name or None,
+                    taluka_name=flat_draft.taluka_name or None,
+                    jurisdiction_id=flat_draft.jurisdiction_id or None,
+                    locality=flat_draft.locality or None,
+                    incident_date=flat_draft.incident_date,
+                    incident_duration=flat_draft.incident_duration,
+                    reference_number=flat_draft.reference_number or None,
+                    desired_outcome=flat_draft.desired_outcome or None,
+                    known_facts=dict(llm_response.known_facts),
+                )
+                updated_src, src_claim = _apply_draft_patch_to_state(
+                    target_draft=source_draft_obj,
+                    patch=src_patch,
+                    catalog_snapshot=catalog_snapshot,
+                    current_turn_text=current_turn_text,
+                    client_context=cc_ctx,
+                    claimed_locations_by_other_drafts=set(),
+                    reuse_source_draft=None,
+                    is_new_draft=False,
+                )
+                next_drafts[source_id] = suspend_draft_copy(updated_src)
+                if src_claim is not None:
+                    claimed_locations_by_draft[source_id] = src_claim
+                suppressed_source_preview_for_new_draft = True
+            elif source_draft_obj is not None and source_id:
+                next_drafts[source_id] = suspend_draft_copy(source_draft_obj)
+
             fresh_id = new_draft_id()
             prev_draft_state = GrievanceDraftProgressState(
                 draft_id=fresh_id,
@@ -1271,14 +2257,19 @@ class SupportTurnLangGraphRunner:
                 stage="gathering_info",
                 lifecycle_stage="gathering_info",
             )
-            next_active_draft_id = fresh_id
-            next_drafts[fresh_id] = prev_draft_state
-            next_draft_order.append(fresh_id)
             # Explicit cross-draft location reuse ONLY when citizen explicitly requested it.
             reuse_id = llm_response.reuse_location_from_draft_id
-            if reuse_id and reuse_id in next_drafts:
+            if (
+                reuse_id
+                and reuse_id in next_drafts
+                and _explicit_location_reuse_in_text(current_turn_text)
+            ):
                 src_d = next_drafts[reuse_id]
-                if src_d.location_confirmed and (src_d.locality or src_d.taluka_name):
+                if (
+                    src_d.location_confirmed
+                    and src_d.location_source in _VERIFIED_LOCATION_SOURCES
+                    and (src_d.locality or src_d.taluka_name)
+                ):
                     prev_draft_state = prev_draft_state.model_copy(
                         update={
                             "district_name": src_d.district_name,
@@ -1293,6 +2284,13 @@ class SupportTurnLangGraphRunner:
                             "location_confirmed": True,
                         }
                     )
+            prev_draft_state = prev_draft_state.model_copy(
+                update={"missing_fields": recompute_draft_missing_fields(prev_draft_state)}
+            )
+            next_active_draft_id = fresh_id
+            next_drafts[fresh_id] = prev_draft_state
+            next_draft_order.append(fresh_id)
+            created_fresh_draft_this_turn = True
         elif transition == "switch_draft" and requested_target_id in next_drafts:
             if (
                 current_active_id
@@ -1338,16 +2336,24 @@ class SupportTurnLangGraphRunner:
             next_active_draft_id = fresh_id
 
         merged_facts = dict(prev_draft_state.known_facts)
-        for k, v in llm_response.known_facts.items():
-            clean_k = str(k).strip()[:64]
-            clean_v = str(v).strip()[:300]
-            if clean_k and clean_v:
-                merged_facts[clean_k] = clean_v
-        if len(merged_facts) > 20:
-            merged_facts = dict(list(merged_facts.items())[-20:])
+        # Never dump flat source-draft known_facts into a freshly created draft or when
+        # explicit per-draft patches carry each draft's own grounded known_facts.
+        if not suppressed_source_preview_for_new_draft and not patches:
+            for k, v in llm_response.known_facts.items():
+                clean_k = str(k).strip()[:64]
+                clean_v = str(v).strip()[:300]
+                if clean_k and clean_v:
+                    merged_facts[clean_k] = clean_v
+            if len(merged_facts) > 20:
+                merged_facts = dict(list(merged_facts.items())[-20:])
 
         client_action = llm_response.client_action
-        grievance_draft = llm_response.grievance_draft
+        grievance_draft = (
+            None if suppressed_source_preview_for_new_draft else llm_response.grievance_draft
+        )
+        if suppressed_source_preview_for_new_draft:
+            if client_action in {"prefill_grievance_form", "prompt_evidence_upload"}:
+                client_action = "none"
         gps_explicitly_unavailable = bool(
             payload.client_context is not None and payload.client_context.gps_available is False
         )
@@ -1385,80 +2391,40 @@ class SupportTurnLangGraphRunner:
                     client_action = "prefill_grievance_form"
 
         cc_ctx = payload.client_context
-        user_corpus = " ".join(
-            [
-                *[
-                    str(m.get("content") or "")
-                    for m in state.get("outbound_context", [])
-                    if m.get("role") == "user" and m.get("content")
-                ],
-                payload.content or "",
-            ]
-        ).lower()
+        meta_loc_source = (
+            None
+            if suppressed_source_preview_for_new_draft
+            else (grievance_draft or llm_response.grievance_draft)
+        )
+        other_turn_claims = {
+            k for d_id, k in claimed_locations_by_draft.items() if d_id != next_active_draft_id
+        }
+        cand_tal_check = (meta_loc_source.taluka_name or "").strip() if meta_loc_source else ""
+        cand_loc_check = (meta_loc_source.locality or "").strip() if meta_loc_source else ""
+        cand_jur_check = (meta_loc_source.jurisdiction_id or "").strip() if meta_loc_source else ""
+        if created_fresh_draft_this_turn and applied_patch_to_active and meta_loc_source is None:
+            cand_tal_check = prev_draft_state.taluka_name
+            cand_loc_check = prev_draft_state.locality
+            cand_jur_check = prev_draft_state.jurisdiction_id
+
+        (
+            resolved_location_confirmed,
+            resolved_location_source,
+            verified_tal_val,
+            verified_loc_val,
+            verified_jur_val,
+        ) = verify_per_draft_location_evidence(
+            target_draft=prev_draft_state,
+            candidate_taluka=cand_tal_check,
+            candidate_locality=cand_loc_check,
+            candidate_jurisdiction_id=cand_jur_check,
+            location_evidence_text=None,
+            current_turn_text=current_turn_text,
+            client_context=cc_ctx,
+            claimed_locations_by_other_drafts=other_turn_claims,
+        )
         suggested_loc_clean = (cc_ctx.saved_locality or "").strip().lower() if cc_ctx else ""
         suggested_tal_clean = (cc_ctx.saved_taluka_name or "").strip().lower() if cc_ctx else ""
-        has_live_gps = bool(
-            cc_ctx is not None
-            and cc_ctx.gps_available is True
-            and bool((cc_ctx.gps_address or "").strip() or (cc_ctx.saved_taluka_name or "").strip())
-        )
-        has_user_confirmed_suggestion = bool(
-            cc_ctx is not None
-            and cc_ctx.location_suggestion_confirmed is True
-            and (suggested_loc_clean or suggested_tal_clean)
-        )
-        prev_confirmed = bool(
-            prev_draft_state.location_confirmed
-            and prev_draft_state.location_source
-            in {"current_turn_text", "live_gps_confirmed", "user_confirmed_suggestion"}
-            and (prev_draft_state.locality.strip() or prev_draft_state.taluka_name.strip())
-        )
-
-        draft_loc_raw = (grievance_draft.locality or "").strip() if grievance_draft else ""
-        draft_tal_raw = (grievance_draft.taluka_name or "").strip() if grievance_draft else ""
-        draft_echoes_unconfirmed_suggestion = bool(
-            not has_live_gps
-            and not has_user_confirmed_suggestion
-            and not prev_confirmed
-            and (
-                (
-                    suggested_loc_clean
-                    and draft_loc_raw.lower() == suggested_loc_clean
-                    and suggested_loc_clean not in user_corpus
-                )
-                or (
-                    suggested_tal_clean
-                    and draft_tal_raw.lower() == suggested_tal_clean
-                    and suggested_tal_clean not in user_corpus
-                    and not draft_loc_raw
-                )
-            )
-        )
-        draft_has_user_stated_location = bool(
-            grievance_draft is not None
-            and (draft_loc_raw or draft_tal_raw)
-            and not draft_echoes_unconfirmed_suggestion
-            and (
-                (grievance_draft.location_confirmed and grievance_draft.location_source != "unset")
-                or (draft_loc_raw and draft_loc_raw.lower() in user_corpus)
-                or (draft_tal_raw and draft_tal_raw.lower() in user_corpus)
-            )
-        )
-
-        resolved_location_source = (
-            "live_gps_confirmed"
-            if has_live_gps
-            else (
-                "user_confirmed_suggestion"
-                if has_user_confirmed_suggestion
-                else (
-                    prev_draft_state.location_source
-                    if prev_confirmed
-                    else ("current_turn_text" if draft_has_user_stated_location else "unset")
-                )
-            )
-        )
-        resolved_location_confirmed = resolved_location_source != "unset"
         blocked_for_unconfirmed_location = False
         blocked_for_coherence = False
         coherence_verdict_out: DraftCoherenceVerdict | None = None
@@ -1473,15 +2439,11 @@ class SupportTurnLangGraphRunner:
                 prior_updates["reference_number"] = prev_draft_state.reference_number
             if not grievance_draft.desired_outcome and prev_draft_state.desired_outcome:
                 prior_updates["desired_outcome"] = prev_draft_state.desired_outcome
-            if draft_echoes_unconfirmed_suggestion:
-                prior_updates["jurisdiction_id"] = ""
-                prior_updates["taluka_name"] = ""
-                prior_updates["locality"] = ""
-                prior_updates["location_source"] = "unset"
-                prior_updates["location_confirmed"] = False
-            else:
-                prior_updates["location_source"] = resolved_location_source
-                prior_updates["location_confirmed"] = resolved_location_confirmed
+            prior_updates["jurisdiction_id"] = verified_jur_val
+            prior_updates["taluka_name"] = verified_tal_val
+            prior_updates["locality"] = verified_loc_val
+            prior_updates["location_source"] = resolved_location_source
+            prior_updates["location_confirmed"] = resolved_location_confirmed
             if prior_updates:
                 grievance_draft = grievance_draft.model_copy(update=prior_updates)
 
@@ -1611,17 +2573,23 @@ class SupportTurnLangGraphRunner:
                     if redact_flag
                     else grievance_draft
                 )
+                # Scope coherence evidence strictly to THIS draft's own facts and the
+                # current turn message — never pass unrelated turns from other drafts.
+                scoped_draft_notes: list[str] = []
+                for fk, fv in merged_facts.items():
+                    if fk.startswith("_"):
+                        continue
+                    safe_fv = scrub_personal_data_for_cloud(fv) if redact_flag else fv
+                    if safe_fv:
+                        scoped_draft_notes.append(f"{fk}: {safe_fv}")
+                scoped_citizen_messages = [
+                    *scoped_draft_notes[:6],
+                    state.get("outbound_user_message") or payload.content or "",
+                ]
                 coherence_verdict_out = await verify_draft_coherence(
                     self._provider,
                     draft=eval_draft,
-                    citizen_messages=[
-                        *[
-                            str(m.get("content") or "")
-                            for m in state.get("outbound_context", [])
-                            if m.get("role") == "user" and m.get("content")
-                        ],
-                        state.get("outbound_user_message") or payload.content or "",
-                    ],
+                    citizen_messages=scoped_citizen_messages,
                     locale=llm_response.language,
                     trace_id=trace_id,
                     catalog_categories=eval_categories or None,
@@ -1767,15 +2735,23 @@ class SupportTurnLangGraphRunner:
                 next_guidance_state = next_guidance_state.model_copy(
                     update={"status": "IDLE", "highlighted_target": None}
                 )
+            has_verified_taluka = bool(
+                (verified_tal_val or verified_jur_val).strip()
+            )
             next_stage: Literal["idle", "gathering_info", "ready_to_prefill"] = (
                 "gathering_info"
-                if (blocked_for_unconfirmed_location or blocked_for_coherence)
+                if (
+                    blocked_for_unconfirmed_location
+                    or blocked_for_coherence
+                    or (resolved_location_confirmed and not has_verified_taluka)
+                )
                 else (
                     "ready_to_prefill"
                     if (grievance_draft is not None and grievance_draft.ready_to_prefill)
                     or (
                         llm_response.draft_stage == "ready_to_prefill"
                         and resolved_location_confirmed
+                        and has_verified_taluka
                     )
                     else "gathering_info"
                 )
@@ -1804,18 +2780,11 @@ class SupportTurnLangGraphRunner:
             cc = payload.client_context
             safe_confirmed_gps_addr = (
                 (cc.gps_address or "").strip()
-                if cc is not None and cc.gps_available is True
+                if cc is not None
+                and cc.gps_available is True
+                and not _explicit_gps_refusal_in_text(current_turn_text)
                 else ""
             )
-            next_missing = list(llm_response.missing_fields[:12])
-            if blocked_for_unconfirmed_location:
-                for field_name in ("taluka", "locality", "location_confirmation"):
-                    if field_name not in next_missing:
-                        next_missing.append(field_name)
-            if blocked_for_coherence and coherence_verdict_out is not None:
-                for field_name in coherence_verdict_out.problematic_fields:
-                    if field_name not in next_missing:
-                        next_missing.append(field_name)
             clear_implausible_loc = bool(
                 blocked_for_coherence
                 and coherence_verdict_out is not None
@@ -1843,24 +2812,21 @@ class SupportTurnLangGraphRunner:
                 state["merged_attachments"] = updated_merged
 
             cc_gps = payload.client_context
-            gps_lat = (
-                cc_gps.gps_latitude
-                if cc_gps is not None and cc_gps.gps_available is True
-                else prev_draft_state.latitude
+            use_live_gps_coords = bool(
+                resolved_location_source == "live_gps_confirmed"
+                and cc_gps is not None
+                and cc_gps.gps_available is True
             )
-            gps_lng = (
-                cc_gps.gps_longitude
-                if cc_gps is not None and cc_gps.gps_available is True
-                else prev_draft_state.longitude
-            )
+            gps_lat = cc_gps.gps_latitude if use_live_gps_coords else prev_draft_state.latitude
+            gps_lng = cc_gps.gps_longitude if use_live_gps_coords else prev_draft_state.longitude
             gps_acc = (
                 cc_gps.gps_accuracy_metres
-                if cc_gps is not None and cc_gps.gps_available is True
+                if use_live_gps_coords
                 else prev_draft_state.accuracy_metres
             )
             gps_ts = (
                 cc_gps.gps_captured_at
-                if cc_gps is not None and cc_gps.gps_available is True
+                if use_live_gps_coords
                 else prev_draft_state.location_captured_at
             )
             ev_status = (
@@ -1872,98 +2838,106 @@ class SupportTurnLangGraphRunner:
                     else prev_draft_state.evidence_status
                 )
             )
-            meta_draft = grievance_draft or llm_response.grievance_draft
-            if (
-                not resolved_location_confirmed
-                and not blocked_for_unconfirmed_location
-                and not clear_implausible_loc
-                and prev_draft_state.location_confirmed
-                and prev_draft_state.location_source
-                in {"current_turn_text", "live_gps_confirmed", "user_confirmed_suggestion"}
-            ):
-                resolved_location_confirmed = True
-                resolved_location_source = prev_draft_state.location_source
-            elif (
-                not resolved_location_confirmed
-                and not blocked_for_unconfirmed_location
-                and not clear_implausible_loc
-                and meta_draft is not None
-                and meta_draft.location_confirmed
-                and meta_draft.location_source
-                in {"current_turn_text", "live_gps_confirmed", "user_confirmed_suggestion"}
-            ):
-                resolved_location_confirmed = True
-                resolved_location_source = meta_draft.location_source
+            meta_draft = (
+                None
+                if suppressed_source_preview_for_new_draft
+                else (grievance_draft or llm_response.grievance_draft)
+            )
+            # Never trust model self-asserted location_confirmed — rely exclusively on
+            # verify_per_draft_location_evidence output.
             clear_loc = clear_implausible_loc or blocked_for_unconfirmed_location
+            if clear_loc:
+                resolved_location_confirmed = False
+                resolved_location_source = "unset"
             next_draft_id_val = next_active_draft_id or prev_draft_state.draft_id or new_draft_id()
             next_active_draft_id = next_draft_id_val
+            next_label_val = (
+                ((llm_response.new_draft_label or "").strip()[:120] or prev_draft_state.label)
+                if created_fresh_draft_this_turn
+                else (prev_draft_state.label or derive_draft_label(prev_draft_state))
+            )
+            next_cat_id = (
+                meta_draft.category_id
+                if (
+                    meta_draft is not None
+                    and not applied_patch_to_active
+                    and meta_draft.category_id
+                )
+                else prev_draft_state.category_id
+            )
+            next_cat_name = (
+                meta_draft.category_name
+                if (
+                    meta_draft is not None
+                    and not applied_patch_to_active
+                    and meta_draft.category_name
+                )
+                else prev_draft_state.category_name
+            )
+            next_subcat = (
+                meta_draft.subcategory
+                if (
+                    meta_draft is not None
+                    and not applied_patch_to_active
+                    and meta_draft.subcategory
+                )
+                else prev_draft_state.subcategory
+            )
+            next_dept_name = (
+                meta_draft.department_name
+                if (
+                    meta_draft is not None
+                    and not applied_patch_to_active
+                    and meta_draft.department_name
+                )
+                else prev_draft_state.department_name
+            )
+            if grievance_draft is not None:
+                # Re-ground final active preview metadata cleanly when available.
+                next_cat_id = grievance_draft.category_id or next_cat_id
+                next_cat_name = grievance_draft.category_name or next_cat_name
+                next_subcat = grievance_draft.subcategory or next_subcat
+                next_dept_name = grievance_draft.department_name or next_dept_name
+
+            next_version = (
+                prev_draft_state.version
+                if (
+                    created_fresh_draft_this_turn
+                    and prev_draft_state.version == 1
+                    and not applied_patch_to_active
+                )
+                else (
+                    prev_draft_state.version
+                    if applied_patch_to_active and grievance_draft is None
+                    else prev_draft_state.version + 1
+                )
+            )
+            timing_src = (
+                grievance_draft
+                if grievance_draft is not None
+                else (meta_draft if not applied_patch_to_active else None)
+            )
             next_draft_state = GrievanceDraftProgressState(
                 draft_id=next_draft_id_val,
-                version=prev_draft_state.version + 1,
-                label=(
-                    (llm_response.new_draft_label or "").strip()[:120]
-                    or prev_draft_state.label
-                    or derive_draft_label(prev_draft_state)
-                ),
+                version=next_version,
+                label=next_label_val,
                 active=still_collecting,
                 stage=next_stage,
                 lifecycle_stage=lifecycle_stage,
                 evidence_policy=computed_evidence_policy,
                 evidence_status=ev_status,  # type: ignore[arg-type]
                 qa_rounds=min(prev_draft_state.qa_rounds + 1, 20),
-                category_id=(
-                    meta_draft.category_id if meta_draft else prev_draft_state.category_id
-                ),
-                category_name=(
-                    meta_draft.category_name
-                    if meta_draft
-                    else prev_draft_state.category_name
-                ),
-                subcategory=(
-                    meta_draft.subcategory if meta_draft else prev_draft_state.subcategory
-                ),
-                department_name=(
-                    meta_draft.department_name
-                    if meta_draft
-                    else prev_draft_state.department_name
-                ),
+                category_id=next_cat_id,
+                category_name=next_cat_name,
+                subcategory=next_subcat,
+                department_name=next_dept_name,
                 district_name=prev_draft_state.district_name,
-                jurisdiction_id=(
-                    ""
-                    if clear_loc
-                    else (
-                        (meta_draft.jurisdiction_id if meta_draft else "")
-                        or (
-                            prev_draft_state.jurisdiction_id
-                            if prev_draft_state.location_confirmed
-                            else ""
-                        )
-                    )
-                ),
-                taluka_name=(
-                    ""
-                    if clear_loc
-                    else (
-                        (meta_draft.taluka_name if meta_draft else "")
-                        or (
-                            prev_draft_state.taluka_name
-                            if prev_draft_state.location_confirmed
-                            else ""
-                        )
-                    )
-                ),
+                jurisdiction_id="" if clear_loc else verified_jur_val,
+                taluka_name="" if clear_loc else verified_tal_val,
                 locality=(
                     ""
                     if clear_loc
-                    else (
-                        (meta_draft.locality if meta_draft else "")
-                        or (
-                            prev_draft_state.locality
-                            if prev_draft_state.location_confirmed
-                            else ""
-                        )
-                        or safe_confirmed_gps_addr
-                    )
+                    else (verified_loc_val or safe_confirmed_gps_addr)
                 ),
                 latitude=None if clear_implausible_loc else gps_lat,
                 longitude=None if clear_implausible_loc else gps_lng,
@@ -1972,27 +2946,51 @@ class SupportTurnLangGraphRunner:
                 location_source=resolved_location_source,  # type: ignore[arg-type]
                 location_confirmed=resolved_location_confirmed,
                 incident_date=sanitize_incident_date_value(
-                    (grievance_draft.incident_date if grievance_draft else None)
+                    (timing_src.incident_date if timing_src else None)
                     or prev_draft_state.incident_date
                 ),
                 incident_duration=sanitize_incident_duration_value(
-                    (grievance_draft.incident_duration if grievance_draft else None)
+                    (timing_src.incident_duration if timing_src else None)
                     or prev_draft_state.incident_duration
                 ),
                 reference_number=(
-                    (grievance_draft.reference_number if grievance_draft else "")
+                    (timing_src.reference_number if timing_src else "")
                     or prev_draft_state.reference_number
                 ),
                 desired_outcome=(
-                    (grievance_draft.desired_outcome if grievance_draft else "")
+                    (timing_src.desired_outcome if timing_src else "")
                     or prev_draft_state.desired_outcome
                 ),
                 sensitive=prev_draft_state.sensitive,
                 identity_hiding=prev_draft_state.identity_hiding,
                 attachment_ids=draft_att_ids[:10],
                 submission_ref=prev_draft_state.submission_ref,
-                missing_fields=next_missing[:12],
+                missing_fields=[],
                 known_facts=merged_facts,
+            )
+            recomputed_missing = recompute_draft_missing_fields(
+                next_draft_state,
+                llm_missing_fields=(
+                    None
+                    if (
+                        suppressed_source_preview_for_new_draft
+                        or created_fresh_draft_this_turn
+                        or bool(patches)
+                    )
+                    else list(llm_response.missing_fields[:12])
+                ),
+                blocked_for_coherence=blocked_for_coherence,
+                coherence_fields=(
+                    list(coherence_verdict_out.problematic_fields)
+                    if (blocked_for_coherence and coherence_verdict_out is not None)
+                    else None
+                ),
+            )
+            next_draft_state = next_draft_state.model_copy(
+                update={
+                    "missing_fields": recomputed_missing,
+                    "label": next_draft_state.label or derive_draft_label(next_draft_state),
+                }
             )
             next_drafts[next_draft_id_val] = next_draft_state
             if next_draft_id_val not in next_draft_order:
