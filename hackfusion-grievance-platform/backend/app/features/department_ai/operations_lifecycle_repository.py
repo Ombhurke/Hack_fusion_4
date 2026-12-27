@@ -1004,6 +1004,57 @@ class _OperationsLifecycleMixin:
                 if active_leased > 0
                 else ("idle" if recent_completed > 0 else "unavailable")
             )
+            perf_row = svc_conn.execute(
+                f"""
+                SELECT
+                    MAX(EXTRACT(EPOCH FROM (now() - j.created_at))) FILTER (
+                        WHERE j.status IN ('PENDING', 'FAILED')
+                          AND COALESCE(g.status, '') NOT IN ('CLOSED', 'REJECTED')
+                    ),
+                    percentile_cont(0.95) WITHIN GROUP (
+                        ORDER BY EXTRACT(EPOCH FROM (now() - j.created_at))
+                    ) FILTER (
+                        WHERE j.status IN ('PENDING', 'FAILED')
+                          AND COALESCE(g.status, '') NOT IN ('CLOSED', 'REJECTED')
+                    ),
+                    percentile_cont(0.50) WITHIN GROUP (
+                        ORDER BY EXTRACT(EPOCH FROM (j.updated_at - j.created_at)) * 1000.0
+                    ) FILTER (
+                        WHERE j.status = 'COMPLETED'
+                          AND j.updated_at >= now() - interval '24 hours'
+                    ),
+                    percentile_cont(0.95) WITHIN GROUP (
+                        ORDER BY EXTRACT(EPOCH FROM (j.updated_at - j.created_at)) * 1000.0
+                    ) FILTER (
+                        WHERE j.status = 'COMPLETED'
+                          AND j.updated_at >= now() - interval '24 hours'
+                    ),
+                    count(*) FILTER (
+                        WHERE j.status = 'COMPLETED'
+                          AND j.updated_at >= now() - interval '15 minutes'
+                    ),
+                    COALESCE(SUM(GREATEST(0, j.attempt_count - 1)), 0)
+                FROM app.workflow_jobs j
+                LEFT JOIN app.grievances g ON g.id = j.grievance_id
+                WHERE TRUE {job_where}
+                """,
+                dept_param,
+            ).fetchone()
+            pending_age_max = (
+                round(float(perf_row[0]), 2) if perf_row and perf_row[0] is not None else None
+            )
+            pending_age_p95 = (
+                round(float(perf_row[1]), 2) if perf_row and perf_row[1] is not None else None
+            )
+            lat_p50 = (
+                round(float(perf_row[2]), 1) if perf_row and perf_row[2] is not None else None
+            )
+            lat_p95 = (
+                round(float(perf_row[3]), 1) if perf_row and perf_row[3] is not None else None
+            )
+            throughput_15m = round(float(perf_row[4] or 0) / 15.0, 2) if perf_row else 0.0
+            retries_total = int(perf_row[5] or 0) if perf_row else 0
+
             queue_health = QueueHealthSummary(
                 pending_jobs=int(q_row[0]),
                 leased_jobs=active_leased,
@@ -1011,6 +1062,12 @@ class _OperationsLifecycleMixin:
                 failed_jobs=failed_j,
                 dead_letter_jobs=dlq_j,
                 completed_jobs=int(q_row[5]),
+                pending_age_max_seconds=pending_age_max,
+                pending_age_p95_seconds=pending_age_p95,
+                completed_latency_p50_ms=lat_p50,
+                completed_latency_p95_ms=lat_p95,
+                throughput_per_minute=throughput_15m,
+                retry_count_total=retries_total,
                 status="degraded" if (dlq_j > 0 or failed_j > 0 or stale_leased > 0) else "healthy",
             )
 
@@ -1177,6 +1234,18 @@ class _OperationsLifecycleMixin:
             else:
                 active_runs = active_runs[:25]
 
+        provider_usage_out = []
+        try:
+            from app.features.department_ai.operations_schemas import ProviderUsageOperationsView
+            from app.jobs.provider_budget import PostgresProviderBudgetManager
+
+            provider_usage_out = [
+                ProviderUsageOperationsView(**row)
+                for row in PostgresProviderBudgetManager(self._settings).get_usage_snapshot()
+            ]
+        except Exception:
+            provider_usage_out = []
+
         return OperationsDashboardResponse(
             scope="platform_admin" if is_admin else "department_staff",
             providers=_compute_provider_health(self._settings),
@@ -1190,5 +1259,15 @@ class _OperationsLifecycleMixin:
             recovered_failed_runs_count=recovered_failed_runs_count,
             cancelled_or_obsolete_jobs_count=obsolete_cnt,
             worker_status=worker_status,
+            worker_limits={
+                "max_concurrency": int(self._settings.workflow_worker_max_concurrency),
+                "per_department_concurrency": int(
+                    self._settings.workflow_worker_per_department_concurrency
+                ),
+                "per_provider_concurrency": int(
+                    self._settings.workflow_worker_per_provider_concurrency
+                ),
+            },
+            provider_usage=provider_usage_out,
             recent_audit_events=audits,
         )

@@ -106,10 +106,10 @@ def test_fail_job_passes_resolved_actor_id_and_uses_longer_backoff_on_429(
     assert job.id not in worker._active_job_actors
     # Audit transaction received the resolved citizen actor ID (no RLS bypass).
     assert seen_actors[-1] == citizen_id
-    # Rate-limit backoff must be >= 15s base (not 5s).
+    # Rate-limit backoff must be >= 15s base with bounded positive jitter (not 5s).
     upd_params = [p for sql, p in conn.calls if "UPDATE app.workflow_jobs" in sql][0]
     assert upd_params[0] == "FAILED"
-    assert upd_params[2] == pytest.approx(15.0)
+    assert 15.0 <= upd_params[2] <= 20.0
     assert upd_params[3] == "CLASSIFICATION_RATE_LIMITED"
     assert conn.savepoints == 1
 

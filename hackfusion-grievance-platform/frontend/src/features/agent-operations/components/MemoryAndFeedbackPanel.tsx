@@ -1,8 +1,9 @@
 import React, { useCallback, useEffect, useState } from 'react'
 import {
   type ApprovedMemoryRecord,
-  fetchApprovedAgentMemory,
-  revokeApprovedAgentMemory,
+  type MemoryExplorerResponse,
+  fetchAdminMemoryExplorer,
+  reviewAdminMemoryRecord,
   submitAgentFeedback,
 } from '../api'
 import type { FeedbackKind } from '../types'
@@ -27,12 +28,42 @@ const FEEDBACK_KINDS: Array<{ id: FeedbackKind; label: string }> = [
   { id: 'incorrect_source', label: 'Incorrect source' },
 ]
 
+const STATUS_FILTERS: Array<{ id: string; label: string }> = [
+  { id: 'all', label: 'All' },
+  { id: 'approved', label: 'Trusted' },
+  { id: 'pending_review', label: 'Pending' },
+  { id: 'rejected', label: 'Rejected' },
+  { id: 'revoked', label: 'Revoked' },
+]
+
+const PAGE_SIZE = 15
+
+function statusBadgeClass(status: string): string {
+  switch (status) {
+    case 'approved':
+      return 'border-emerald-200 bg-emerald-50 text-emerald-900'
+    case 'pending_review':
+      return 'border-amber-200 bg-amber-50 text-amber-900'
+    case 'rejected':
+    case 'revoked':
+      return 'border-rose-200 bg-rose-50 text-rose-900'
+    default:
+      return 'border-slate-200 bg-slate-50 text-slate-700'
+  }
+}
+
 export const MemoryAndFeedbackPanel: React.FC<MemoryAndFeedbackPanelProps> = ({
   defaultDepartmentCode = '',
   departments = [],
 }) => {
   const [selectedDepartmentCode, setSelectedDepartmentCode] = useState(defaultDepartmentCode)
-  const departmentCode = selectedDepartmentCode || defaultDepartmentCode || departments[0]?.code || ''
+  const departmentCode =
+    selectedDepartmentCode || defaultDepartmentCode || departments[0]?.code || ''
+  const [statusFilter, setStatusFilter] = useState<string>('all')
+  const [searchQuery, setSearchQuery] = useState('')
+  const [offset, setOffset] = useState(0)
+
+  const [explorer, setExplorer] = useState<MemoryExplorerResponse | null>(null)
   const [memories, setMemories] = useState<ApprovedMemoryRecord[]>([])
   const [loading, setLoading] = useState(Boolean(departmentCode))
   const [unavailableMsg, setUnavailableMsg] = useState<string | null>(null)
@@ -40,50 +71,76 @@ export const MemoryAndFeedbackPanel: React.FC<MemoryAndFeedbackPanelProps> = ({
   const [notice, setNotice] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
 
+  const [reviewingId, setReviewingId] = useState<string | null>(null)
+  const [reviewDecision, setReviewDecision] = useState<'approve' | 'reject' | 'revoke'>('approve')
+  const [reviewReason, setReviewReason] = useState('')
+
   const [recommendationId, setRecommendationId] = useState('')
   const [kind, setKind] = useState<FeedbackKind>('helpful')
   const [comment, setComment] = useState('')
   const [rejectionReason, setRejectionReason] = useState('')
 
-  const loadMemories = useCallback(async (dept: string, signal?: AbortSignal) => {
-    const cleaned = dept.trim().toUpperCase()
-    if (!cleaned) {
-      setMemories([])
+  const loadMemories = useCallback(
+    async (
+      dept: string,
+      status: string,
+      search: string,
+      pageOffset: number,
+      signal?: AbortSignal,
+    ) => {
+      const cleaned = dept.trim().toUpperCase()
+      if (!cleaned) {
+        setExplorer(null)
+        setMemories([])
+        setUnavailableMsg(null)
+        setError(null)
+        setLoading(false)
+        return
+      }
+      setLoading(true)
       setUnavailableMsg(null)
       setError(null)
-      setLoading(false)
-      return
-    }
-    setLoading(true)
-    setUnavailableMsg(null)
-    setError(null)
-    try {
-      const res = await fetchApprovedAgentMemory(cleaned, signal)
-      if (!signal?.aborted) setMemories(res.items)
-    } catch (err) {
-      if (signal?.aborted) return
-      const msg = err instanceof Error ? err.message : 'Unable to load approved memory.'
-      if (msg.includes('503') || msg.toLowerCase().includes('migration')) {
-        setUnavailableMsg(msg)
-        setMemories([])
-      } else {
-        setError(msg)
+      try {
+        const res = await fetchAdminMemoryExplorer(
+          {
+            departmentId: cleaned,
+            reviewStatus: status,
+            search,
+            limit: PAGE_SIZE,
+            offset: pageOffset,
+          },
+          signal,
+        )
+        if (!signal?.aborted) {
+          setExplorer(res)
+          setMemories(res.items)
+        }
+      } catch (err) {
+        if (signal?.aborted) return
+        const msg = err instanceof Error ? err.message : 'Unable to load departmental memory.'
+        if (msg.includes('503') || msg.toLowerCase().includes('migration')) {
+          setUnavailableMsg(msg)
+          setMemories([])
+        } else {
+          setError(msg)
+        }
+      } finally {
+        if (!signal?.aborted) setLoading(false)
       }
-    } finally {
-      if (!signal?.aborted) setLoading(false)
-    }
-  }, [])
+    },
+    [],
+  )
 
   useEffect(() => {
     const controller = new AbortController()
     const timer = window.setTimeout(() => {
-      void loadMemories(departmentCode, controller.signal)
-    }, 0)
+      void loadMemories(departmentCode, statusFilter, searchQuery, offset, controller.signal)
+    }, 150)
     return () => {
       controller.abort()
       window.clearTimeout(timer)
     }
-  }, [departmentCode, loadMemories])
+  }, [departmentCode, statusFilter, searchQuery, offset, loadMemories])
 
   const handleSubmitFeedback = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -118,39 +175,65 @@ export const MemoryAndFeedbackPanel: React.FC<MemoryAndFeedbackPanelProps> = ({
     }
   }
 
-  const handleRevoke = async (memoryId: string) => {
+  const handleConfirmReview = async () => {
+    if (!reviewingId) return
+    if (reviewReason.trim().length < 5) {
+      setError('Enter a review reason of at least 5 characters.')
+      return
+    }
     setBusy(true)
     setError(null)
     setNotice(null)
     try {
-      await revokeApprovedAgentMemory(memoryId, departmentCode)
-      setMemories((prev) => prev.filter((m) => m.id !== memoryId))
-      setNotice('Approved memory record revoked and excluded from future investigations.')
+      const res = await reviewAdminMemoryRecord({
+        memoryId: reviewingId,
+        departmentId: departmentCode,
+        decision: reviewDecision,
+        reason: reviewReason.trim(),
+      })
+      setReviewingId(null)
+      setReviewReason('')
+      setNotice(`Memory ${res.review_status} (receipt ${res.receipt_id.slice(0, 8)}).`)
+      void loadMemories(departmentCode, statusFilter, searchQuery, offset)
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to revoke memory record.')
+      setError(err instanceof Error ? err.message : 'Unable to update memory record.')
     } finally {
       setBusy(false)
     }
   }
 
+  const counts = explorer?.status_counts ?? {}
+  const total = explorer?.total ?? memories.length
+  const empScope = explorer?.employee_scope
+
   return (
     <section className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--ls-border)] bg-white px-4 py-3 text-xs">
-        <div>
+        <div className="space-y-0.5">
           <h3 className="text-sm font-semibold text-[var(--ls-ink)]">
-            Approved Departmental Memory &amp; Feedback
+            Departmental Memory &amp; Feedback
           </h3>
           <p className="text-[var(--ls-muted)]">
-            Feedback is reviewed by a supervisor before entering approved memory. Memory never
-            overrides official policy or permissions.
+            Scoped facts, pending AI proposals, and reviewed history. AI proposals stay pending
+            until approved by a supervisor or admin.
           </p>
+          {empScope?.employee_name ? (
+            <p className="text-[11px] text-[var(--ls-ink-secondary)]">
+              Employee: <span className="font-medium">{empScope.employee_name}</span> · Status:{' '}
+              {empScope.status}
+              {empScope.active_revision_number ? ` · Rev v${empScope.active_revision_number}` : ''}
+            </p>
+          ) : null}
         </div>
         <label className="flex items-center gap-2 text-[var(--ls-muted)]">
           <span>Department</span>
           {departments.length > 0 ? (
             <select
               value={departmentCode}
-              onChange={(e) => setSelectedDepartmentCode(e.target.value)}
+              onChange={(e) => {
+                setSelectedDepartmentCode(e.target.value)
+                setOffset(0)
+              }}
               className="rounded-md border border-[var(--ls-border-strong)] bg-white px-2.5 py-1 text-xs text-[var(--ls-ink)]"
             >
               {departments.map((d) => (
@@ -164,7 +247,10 @@ export const MemoryAndFeedbackPanel: React.FC<MemoryAndFeedbackPanelProps> = ({
               type="text"
               value={departmentCode}
               placeholder="Dept code"
-              onChange={(e) => setSelectedDepartmentCode(e.target.value.toUpperCase())}
+              onChange={(e) => {
+                setSelectedDepartmentCode(e.target.value.toUpperCase())
+                setOffset(0)
+              }}
               className="w-28 rounded-md border border-[var(--ls-border-strong)] bg-white px-2.5 py-1 font-mono text-xs text-[var(--ls-ink)]"
             />
           )}
@@ -199,9 +285,208 @@ export const MemoryAndFeedbackPanel: React.FC<MemoryAndFeedbackPanelProps> = ({
       ) : null}
 
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
+        <div className="space-y-3 rounded-xl border border-[var(--ls-border)] bg-white p-4 text-xs lg:col-span-8">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Memory status filter">
+              {STATUS_FILTERS.map((sf) => {
+                const count = sf.id === 'all' ? undefined : counts[sf.id]
+                const active = statusFilter === sf.id
+                return (
+                  <button
+                    key={sf.id}
+                    type="button"
+                    onClick={() => {
+                      setStatusFilter(sf.id)
+                      setOffset(0)
+                    }}
+                    className={`rounded-md border px-2.5 py-1 text-[11px] font-medium ${
+                      active
+                        ? 'border-[#24586D] bg-[#24586D] text-white'
+                        : 'border-[var(--ls-border)] bg-white text-[var(--ls-ink-secondary)] hover:bg-slate-50'
+                    }`}
+                  >
+                    {sf.label}
+                    {typeof count === 'number' ? ` (${count})` : ''}
+                  </button>
+                )
+              })}
+            </div>
+            <div className="flex items-center gap-2">
+              <input
+                type="search"
+                value={searchQuery}
+                onChange={(e) => {
+                  setSearchQuery(e.target.value)
+                  setOffset(0)
+                }}
+                placeholder="Search content or source..."
+                aria-label="Search memory records"
+                className="w-44 rounded-md border border-[var(--ls-border-strong)] px-2.5 py-1 text-xs"
+              />
+              <button
+                type="button"
+                onClick={() => void loadMemories(departmentCode, statusFilter, searchQuery, offset)}
+                className="rounded border border-[var(--ls-border-strong)] px-2.5 py-1 text-[11px] font-medium text-[var(--ls-ink)]"
+              >
+                Refresh
+              </button>
+            </div>
+          </div>
+
+          {reviewingId ? (
+            <div className="space-y-2 rounded-lg border border-slate-200 bg-slate-50 p-3">
+              <div className="font-medium text-[var(--ls-ink)]">
+                Confirm {reviewDecision} reason (required for audit log)
+              </div>
+              <input
+                type="text"
+                value={reviewReason}
+                onChange={(e) => setReviewReason(e.target.value)}
+                placeholder="Reason for this decision (min 5 characters)..."
+                aria-label="Memory review reason"
+                className="w-full rounded-md border border-[var(--ls-border-strong)] bg-white px-2.5 py-1.5 text-xs"
+              />
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => void handleConfirmReview()}
+                  className="rounded-md bg-[#24586D] px-3 py-1 text-[11px] font-medium text-white disabled:opacity-50"
+                >
+                  Confirm {reviewDecision}
+                </button>
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => {
+                    setReviewingId(null)
+                    setReviewReason('')
+                  }}
+                  className="rounded-md border border-[var(--ls-border-strong)] bg-white px-3 py-1 text-[11px] text-[var(--ls-ink)]"
+                >
+                  Cancel
+                </button>
+              </div>
+            </div>
+          ) : null}
+
+          {loading ? (
+            <p className="py-4 text-[var(--ls-muted)]">Loading departmental memory records...</p>
+          ) : memories.length === 0 ? (
+            <p className="py-4 text-[var(--ls-muted)]">
+              No memory records match the current filter for {departmentCode || 'this department'}.
+            </p>
+          ) : (
+            <ul className="divide-y divide-[var(--ls-border)]">
+              {memories.map((m) => {
+                const rStatus = m.review_status || (m.revoked_at ? 'revoked' : 'approved')
+                return (
+                  <li key={m.id} className="space-y-1.5 py-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span
+                          className={`rounded border px-1.5 py-0.5 text-[10px] font-medium ${statusBadgeClass(rStatus)}`}
+                        >
+                          {rStatus.replace(/_/g, ' ')}
+                        </span>
+                        <span className="font-mono text-[11px] text-[var(--ls-muted)]">
+                          {m.trust_tier} · {m.memory_type || m.category}
+                          {m.tracking_ref ? ` · ${m.tracking_ref}` : ''}
+                          {m.pinned_epoch ? ` · e${m.pinned_epoch}` : ''}
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-1.5">
+                        {rStatus === 'pending_review' ? (
+                          <>
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={() => {
+                                setReviewingId(m.id)
+                                setReviewDecision('approve')
+                                setReviewReason('')
+                              }}
+                              className="rounded border border-emerald-300 bg-emerald-50 px-2 py-0.5 text-[11px] font-medium text-emerald-900 disabled:opacity-50"
+                            >
+                              Approve
+                            </button>
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={() => {
+                                setReviewingId(m.id)
+                                setReviewDecision('reject')
+                                setReviewReason('')
+                              }}
+                              className="rounded border border-slate-300 bg-white px-2 py-0.5 text-[11px] font-medium text-slate-700 disabled:opacity-50"
+                            >
+                              Reject
+                            </button>
+                          </>
+                        ) : null}
+                        {rStatus === 'approved' ? (
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => {
+                              setReviewingId(m.id)
+                              setReviewDecision('revoke')
+                              setReviewReason('')
+                            }}
+                            className="rounded border border-rose-300 bg-rose-50 px-2 py-0.5 text-[11px] font-medium text-rose-900 disabled:opacity-50"
+                          >
+                            Revoke
+                          </button>
+                        ) : null}
+                      </div>
+                    </div>
+                    <p className="leading-relaxed text-[var(--ls-ink)]">{m.content}</p>
+                    <div className="flex flex-wrap items-center gap-3 text-[11px] text-[var(--ls-muted)]">
+                      <span className="font-mono">Source: {m.source_ref}</span>
+                      {typeof m.retrieval_count === 'number' ? (
+                        <span>Recalled: {m.retrieval_count}x</span>
+                      ) : null}
+                      {m.conflict_group_id ? (
+                        <span className="text-amber-800">Conflict flagged</span>
+                      ) : null}
+                      {m.review_reason ? <span>Note: {m.review_reason}</span> : null}
+                    </div>
+                  </li>
+                )
+              })}
+            </ul>
+          )}
+
+          {total > PAGE_SIZE ? (
+            <div className="flex items-center justify-between border-t border-[var(--ls-border)] pt-2.5 text-[11px] text-[var(--ls-muted)]">
+              <span>
+                Showing {offset + 1}–{Math.min(offset + memories.length, total)} of {total}
+              </span>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  disabled={offset === 0 || loading}
+                  onClick={() => setOffset(Math.max(0, offset - PAGE_SIZE))}
+                  className="rounded border border-[var(--ls-border-strong)] px-2.5 py-1 text-[var(--ls-ink)] disabled:opacity-40"
+                >
+                  Previous
+                </button>
+                <button
+                  type="button"
+                  disabled={offset + PAGE_SIZE >= total || loading}
+                  onClick={() => setOffset(offset + PAGE_SIZE)}
+                  className="rounded border border-[var(--ls-border-strong)] px-2.5 py-1 text-[var(--ls-ink)] disabled:opacity-40"
+                >
+                  Next
+                </button>
+              </div>
+            </div>
+          ) : null}
+        </div>
+
         <form
           onSubmit={(e) => void handleSubmitFeedback(e)}
-          className="space-y-3 rounded-xl border border-[var(--ls-border)] bg-white p-4 text-xs lg:col-span-5"
+          className="space-y-3 rounded-xl border border-[var(--ls-border)] bg-white p-4 text-xs lg:col-span-4"
         >
           <h4 className="font-semibold text-[var(--ls-ink)]">Submit Officer Feedback</h4>
           <input
@@ -243,55 +528,26 @@ export const MemoryAndFeedbackPanel: React.FC<MemoryAndFeedbackPanelProps> = ({
           <button
             type="submit"
             disabled={busy}
-            className="rounded-md bg-[var(--ls-brand)] px-3 py-1.5 font-medium text-white disabled:opacity-50"
+            className="rounded-md bg-[#24586D] px-3 py-1.5 font-medium text-white disabled:opacity-50"
           >
             Submit feedback
           </button>
+
+          {explorer?.pending_workflows && explorer.pending_workflows.length > 0 ? (
+            <div className="space-y-1.5 border-t border-[var(--ls-border)] pt-3">
+              <div className="text-[11px] font-semibold text-[var(--ls-ink)]">
+                Active / waiting workflows ({explorer.pending_workflows.length})
+              </div>
+              <ul className="space-y-1 text-[11px] text-[var(--ls-muted)]">
+                {explorer.pending_workflows.slice(0, 5).map((wf) => (
+                  <li key={wf.thread_id} className="font-mono">
+                    {wf.tracking_ref} · e{wf.epoch} · {wf.status}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ) : null}
         </form>
-
-        <div className="rounded-xl border border-[var(--ls-border)] bg-white p-4 space-y-3 text-xs lg:col-span-7">
-          <div className="flex items-center justify-between">
-            <h4 className="font-semibold text-[var(--ls-ink)]">
-              Approved Memory ({departmentCode})
-            </h4>
-            <button
-              type="button"
-              onClick={() => void loadMemories(departmentCode)}
-              className="rounded border border-[var(--ls-border-strong)] px-2.5 py-1 text-[11px] font-medium text-[var(--ls-ink)]"
-            >
-              Refresh
-            </button>
-          </div>
-
-          {loading ? (
-            <p className="text-[var(--ls-muted)]">Loading approved memory records...</p>
-          ) : memories.length === 0 ? (
-            <p className="text-[var(--ls-muted)]">
-              No active approved memory records found for {departmentCode}.
-            </p>
-          ) : (
-            <ul className="divide-y divide-[var(--ls-border)]">
-              {memories.map((m) => (
-                <li key={m.id} className="py-2.5 space-y-1">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span className="font-mono text-[11px] text-[var(--ls-muted)]">
-                      {m.source_ref} · {m.trust_tier}
-                    </span>
-                    <button
-                      type="button"
-                      disabled={busy}
-                      onClick={() => void handleRevoke(m.id)}
-                      className="rounded border border-rose-300 bg-rose-50 px-2 py-0.5 text-[11px] font-medium text-rose-900 disabled:opacity-50"
-                    >
-                      Revoke
-                    </button>
-                  </div>
-                  <p className="text-[var(--ls-ink)] leading-relaxed">{m.content}</p>
-                </li>
-              ))}
-            </ul>
-          )}
-        </div>
       </div>
     </section>
   )

@@ -206,11 +206,45 @@ export function fetchDepartmentAiReadiness(
 export interface ApprovedMemoryRecord {
   id: string
   category: string
+  memory_type?: string
   trust_tier: string
+  review_status?: string
+  review_reason?: string | null
+  proposal_source?: string
+  tracking_ref?: string | null
+  pinned_epoch?: number | null
   content: string
   source_ref: string
   is_sensitive: boolean
+  retrieval_count?: number
+  last_retrieved_at?: string | null
+  expires_at?: string | null
+  revoked_at?: string | null
+  conflict_group_id?: string | null
   created_at: string | null
+}
+
+export interface MemoryExplorerResponse {
+  department_code: string
+  employee_scope?: {
+    employee_name: string | null
+    status: string
+    active_revision_id: string | null
+    active_revision_number: number | null
+  }
+  status_counts?: Record<string, number>
+  total: number
+  limit: number
+  offset: number
+  items: ApprovedMemoryRecord[]
+  pending_workflows?: Array<{
+    thread_id: string
+    tracking_ref: string
+    checkpoint_cursor: string
+    status: string
+    epoch: number
+    updated_at: string | null
+  }>
 }
 
 export function fetchApprovedAgentMemory(
@@ -220,6 +254,57 @@ export function fetchApprovedAgentMemory(
   return requestAgentOps(
     `/officer/ai/memory?department_id=${encodeURIComponent(departmentId)}`,
     { signal },
+  )
+}
+
+export function fetchAdminMemoryExplorer(
+  params: {
+    departmentId: string
+    reviewStatus?: string
+    search?: string
+    limit?: number
+    offset?: number
+  },
+  signal?: AbortSignal,
+): Promise<MemoryExplorerResponse> {
+  const qs = new URLSearchParams()
+  qs.set('department_id', params.departmentId)
+  if (params.reviewStatus && params.reviewStatus !== 'all') {
+    qs.set('review_status', params.reviewStatus)
+  }
+  if (params.search && params.search.trim()) {
+    qs.set('search', params.search.trim())
+  }
+  qs.set('limit', String(params.limit ?? 15))
+  qs.set('offset', String(params.offset ?? 0))
+  return requestAgentOps<MemoryExplorerResponse>(`/admin/ai/memory?${qs.toString()}`, { signal })
+}
+
+export function reviewAdminMemoryRecord(payload: {
+  memoryId: string
+  departmentId: string
+  decision: 'approve' | 'reject' | 'revoke'
+  reason: string
+  promoteToInstruction?: boolean
+}): Promise<{
+  memory_id: string
+  department_code: string
+  decision: string
+  review_status: string
+  trust_tier: string
+  receipt_id: string
+}> {
+  return requestAgentOps(
+    `/admin/ai/memory/${encodeURIComponent(payload.memoryId)}/review`,
+    {
+      method: 'POST',
+      body: {
+        department_id: payload.departmentId,
+        decision: payload.decision,
+        reason: payload.reason,
+        promote_to_instruction: Boolean(payload.promoteToInstruction),
+      },
+    },
   )
 }
 

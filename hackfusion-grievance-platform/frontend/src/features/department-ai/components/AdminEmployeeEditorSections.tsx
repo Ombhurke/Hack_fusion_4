@@ -15,6 +15,7 @@ import type {
   ModelProviderId,
   ScopeMode,
 } from '../types'
+import { MemoryAndFeedbackPanel } from '../../agent-operations/components/MemoryAndFeedbackPanel'
 import { AdminKnowledgePanel } from './AdminKnowledgePanel'
 import { ConnectorBindingsPanel } from './ConnectorBindingsPanel'
 import { DepartmentMailboxAdminPanel } from './DepartmentMailboxAdminPanel'
@@ -1059,6 +1060,10 @@ export function AdminEmployeeEditorSections({
             />
           </section>
         </div>
+      ) : null}
+
+      {activeSection === 'memory' ? (
+        <MemoryAndFeedbackPanel defaultDepartmentCode={selectedDept.source_department_id} />
       ) : null}
 
       {activeSection === 'operations' ? (

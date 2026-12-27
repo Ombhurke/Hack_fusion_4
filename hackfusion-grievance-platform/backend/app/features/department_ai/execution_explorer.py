@@ -293,6 +293,7 @@ class ExecutionDetailResponse(BaseModel):
     graph_edges: list[ExecutionGraphEdge] = Field(default_factory=list)
     approvals: list[ExecutionApprovalSummary] = Field(default_factory=list)
     field_tasks: list[dict[str, Any]] = Field(default_factory=list)
+    memory_receipts: list[dict[str, Any]] = Field(default_factory=list)
     decision_summaries: list[dict[str, Any]] = Field(default_factory=list)
     policy_checks: list[dict[str, Any]] = Field(default_factory=list)
     missing_telemetry: list[str] = Field(default_factory=list)
@@ -1225,6 +1226,21 @@ def get_execution_detail(
         limitations=limitations,
     )
 
+    memory_receipts_out: list[dict[str, Any]] = []
+    try:
+        from app.features.department_ai.scoped_memory_service import ScopedDepartmentMemoryService
+
+        mem_svc = ScopedDepartmentMemoryService(get_settings())
+        by_run = mem_svc.list_receipts(run_id=run_id, limit=20)
+        if not by_run and run_item.grievance_id:
+            try:
+                by_run = mem_svc.list_receipts(grievance_id=UUID(str(run_item.grievance_id)), limit=20)
+            except Exception:
+                by_run = []
+        memory_receipts_out = by_run
+    except Exception:
+        memory_receipts_out = []
+
     return ExecutionDetailResponse(
         run=run_item,
         child_runs=child_runs,
@@ -1233,6 +1249,7 @@ def get_execution_detail(
         graph_edges=graph_edges,
         approvals=approvals,
         field_tasks=field_tasks_out,
+        memory_receipts=memory_receipts_out,
         decision_summaries=decision_summaries,
         policy_checks=policy_checks,
         missing_telemetry=missing_telemetry,

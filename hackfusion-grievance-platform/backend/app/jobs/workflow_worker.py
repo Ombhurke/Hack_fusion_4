@@ -282,9 +282,10 @@ class PostgresWorkflowWorker:
                 WITH active_leases AS (
                     SELECT
                         aj.id,
-                        g.department_id
+                        COALESCE(aj.department_id, ag.department_id) AS department_id,
+                        LOWER(COALESCE(aj.provider_name, '')) AS provider_name
                     FROM app.workflow_jobs aj
-                    LEFT JOIN app.grievances g ON g.id = aj.grievance_id
+                    LEFT JOIN app.grievances ag ON ag.id = aj.grievance_id
                     WHERE aj.status = 'LEASED'
                       AND aj.lease_until IS NOT NULL
                       AND aj.lease_until > now()
@@ -293,6 +294,8 @@ class PostgresWorkflowWorker:
                     SELECT j.id
                     FROM app.workflow_jobs j
                     LEFT JOIN app.grievances g ON g.id = j.grievance_id
+                    LEFT JOIN app.provider_rate_policies prp
+                      ON LOWER(prp.provider_name) = LOWER(COALESCE(j.provider_name, ''))
                     WHERE (
                         (
                             j.status = 'PENDING'
@@ -314,12 +317,21 @@ class PostgresWorkflowWorker:
                       AND (g.id IS NULL OR g.status NOT IN ('CLOSED', 'REJECTED'))
                       AND (SELECT COUNT(*) FROM active_leases) < %s
                       AND (
-                          g.department_id IS NULL
+                          COALESCE(j.department_id, g.department_id) IS NULL
                           OR (
                               SELECT COUNT(*)
                               FROM active_leases al
-                              WHERE al.department_id = g.department_id
+                              WHERE al.department_id = COALESCE(j.department_id, g.department_id)
                           ) < %s
+                      )
+                      AND (
+                          j.provider_name IS NULL
+                          OR btrim(j.provider_name) = ''
+                          OR (
+                              SELECT COUNT(*)
+                              FROM active_leases al
+                              WHERE al.provider_name = LOWER(j.provider_name)
+                          ) < LEAST(%s, COALESCE(prp.max_concurrency, %s))
                       )
                       AND (%s::uuid IS NULL OR j.grievance_id = %s::uuid)
                       AND (%s::uuid IS NULL OR j.id = %s::uuid)
@@ -348,6 +360,12 @@ class PostgresWorkflowWorker:
                                 )
                             )
                         ) ASC,
+                        (
+                            SELECT COUNT(*)
+                            FROM active_leases al
+                            WHERE COALESCE(j.department_id, g.department_id) IS NOT NULL
+                              AND al.department_id = COALESCE(j.department_id, g.department_id)
+                        ) ASC,
                         COALESCE(g.sla_due_at, 'infinity'::timestamptz) ASC,
                         COALESCE(j.next_retry_at, j.created_at) ASC,
                         j.created_at ASC
@@ -363,13 +381,16 @@ class PostgresWorkflowWorker:
                 FROM candidate
                 WHERE j.id = candidate.id
                 RETURNING j.id, j.job_type, j.grievance_id, j.workflow_run_id,
-                          j.idempotency_key, j.attempt_count, j.lease_owner, j.lease_until
+                          j.idempotency_key, j.attempt_count, j.lease_owner, j.lease_until,
+                          j.department_id, j.provider_name
                 """,
                 (
                     self._max_attempts,
                     self._max_attempts,
                     self._max_concurrency,
                     self._per_department_concurrency,
+                    self._per_provider_concurrency,
+                    self._per_provider_concurrency,
                     str(target_grievance_id) if target_grievance_id else None,
                     str(target_grievance_id) if target_grievance_id else None,
                     str(target_job_id) if target_job_id else None,
@@ -462,12 +483,22 @@ class PostgresWorkflowWorker:
             "429" in safe_detail
             or "rate_limit" in safe_code.lower()
             or "rate limit" in safe_detail.lower()
-            or safe_code in {"PROVIDER_UNAVAILABLE", "CLASSIFICATION_RATE_LIMITED"}
+            or safe_code in {
+                "PROVIDER_UNAVAILABLE",
+                "PROVIDER_RATE_LIMITED",
+                "CLASSIFICATION_RATE_LIMITED",
+            }
         )
+        from app.jobs.provider_budget import compute_jittered_backoff_seconds
+
         effective_base = (
             max(15.0, self._base_backoff_seconds) if is_rate_limit else self._base_backoff_seconds
         )
-        backoff_s = min(300.0, effective_base * (2 ** max(0, job.attempt_count - 1)))
+        backoff_s = compute_jittered_backoff_seconds(
+            job.attempt_count,
+            base_seconds=effective_base,
+            cap_seconds=300.0,
+        )
         resolved_actor_id = actor_user_id or self._active_job_actors.get(job.id)
         with open_backend_service_transaction(
             self._settings, actor_user_id=resolved_actor_id

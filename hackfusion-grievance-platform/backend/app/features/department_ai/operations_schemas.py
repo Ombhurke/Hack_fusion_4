@@ -84,6 +84,24 @@ class EmployeeOperationsItem(BaseModel):
     timeout_seconds: int | None = None
 
 
+class ProviderUsageOperationsView(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    provider_name: str
+    max_concurrency: int = 4
+    rpm_limit: int = 30
+    tpm_limit: int = 200000
+    daily_request_limit: int = 2000
+    minute_requests_used: int = 0
+    minute_tokens_used: int = 0
+    daily_requests_used: int = 0
+    daily_tokens_used: int = 0
+    throttled_today: int = 0
+    timeouts_today: int = 0
+    budget_blocked_today: int = 0
+    active_leases: int = 0
+
+
 class QueueHealthSummary(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -93,6 +111,12 @@ class QueueHealthSummary(BaseModel):
     failed_jobs: int = 0
     dead_letter_jobs: int = 0
     completed_jobs: int = 0
+    pending_age_max_seconds: float | None = None
+    pending_age_p95_seconds: float | None = None
+    completed_latency_p50_ms: float | None = None
+    completed_latency_p95_ms: float | None = None
+    throughput_per_minute: float = 0.0
+    retry_count_total: int = 0
     status: Literal["healthy", "degraded", "unavailable"]
 
 
@@ -190,6 +214,8 @@ class OperationsDashboardResponse(BaseModel):
     recovered_failed_runs_count: int = 0
     cancelled_or_obsolete_jobs_count: int = 0
     worker_status: Literal["active", "idle", "unavailable"] = "unavailable"
+    worker_limits: dict[str, int] = Field(default_factory=dict)
+    provider_usage: list[ProviderUsageOperationsView] = Field(default_factory=list)
     recent_audit_events: list[RecentAuditItem] = Field(default_factory=list)
 
 

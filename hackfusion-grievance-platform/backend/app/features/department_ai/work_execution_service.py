@@ -556,7 +556,67 @@ class DepartmentWorkExecutionService:
             and name in PHASE4_TOOL_SCHEMAS
             and name not in {"supervisor.delegate", "email_send"}
         ]
-        all_tools = read_schemas if review else [*read_schemas, *propose_schemas]
+        from app.features.department_ai.scoped_memory_service import (
+            ScopedDepartmentMemoryService,
+            ScopedMemoryQuery,
+        )
+
+        memory_tools: list[ToolSchemaSpec] = [
+            ToolSchemaSpec(
+                name="recall_department_memory",
+                description=(
+                    "Recall scoped, approved departmental facts, prior verified outcomes, "
+                    "and pending follow-ups for this grievance/department. Subordinate to "
+                    "official policy. Returns conflicts or outage status honestly."
+                ),
+                input_schema={
+                    "type": "object",
+                    "properties": {
+                        "query": {
+                            "type": "string",
+                            "description": "Concise topic or landmark to search relevant memories.",
+                        },
+                        "limit": {"type": "integer", "minimum": 1, "maximum": 8},
+                    },
+                    "required": ["query"],
+                },
+            ),
+        ]
+        if not review:
+            memory_tools.append(
+                ToolSchemaSpec(
+                    name="propose_department_memory",
+                    description=(
+                        "Propose a scoped candidate memory from verified tool findings in this "
+                        "run. Always saved as pending_review for supervisor approval; never "
+                        "modifies official policy or permissions."
+                    ),
+                    input_schema={
+                        "type": "object",
+                        "properties": {
+                            "content": {"type": "string"},
+                            "memory_type": {
+                                "type": "string",
+                                "enum": [
+                                    "case_context",
+                                    "learned_fact",
+                                    "historical_outcome",
+                                    "pending_followup",
+                                    "tool_outcome",
+                                ],
+                            },
+                            "source_ref": {"type": "string"},
+                        },
+                        "required": ["content", "memory_type", "source_ref"],
+                    },
+                )
+            )
+        scoped_mem_svc = ScopedDepartmentMemoryService(self._settings)
+        all_tools = (
+            [*read_schemas, *memory_tools]
+            if review
+            else [*read_schemas, *propose_schemas, *memory_tools]
+        )
         escalation_policy = dict(cfg.get("escalation_policy") or {})
 
         limits = dict(cfg.get("operational_limits") or {})
@@ -673,6 +733,53 @@ class DepartmentWorkExecutionService:
             turn_max_tokens = (
                 min(remaining_tokens, 1024) if in_synthesis_mode else remaining_tokens
             )
+            # Cross-process provider rate-budget check (RPM/TPM/daily limits).
+            import psycopg.errors
+
+            from app.jobs.provider_budget import PostgresProviderBudgetManager
+
+            budget_mgr = PostgresProviderBudgetManager(self._settings)
+            budget_checked = False
+            est_tokens = max(
+                400,
+                min(
+                    int(remaining_tokens),
+                    sum(len(m.content) for m in msgs) // 4 + 400,
+                ),
+            )
+            try:
+                decision = budget_mgr.check_and_reserve(
+                    state["model_provider"], estimated_tokens=est_tokens
+                )
+                budget_checked = True
+            except psycopg.errors.UndefinedTable:
+                # Only allow skipping when the additive budget table is not migrated yet.
+                budget_checked = False
+                decision = None
+            except Exception as exc:
+                return {
+                    "elapsed_active_ms": _elapsed_ms(),
+                    "run_status": "failed",
+                    "error_code": "PROVIDER_RATE_LIMITED",
+                    "error_detail": (
+                        "Shared provider budget check failed; deferring run safely "
+                        f"({redact_secrets(str(exc))[:140]})."
+                    ),
+                    "pending_tool_calls": [],
+                }
+            if decision is not None and not decision.allowed:
+                return {
+                    "elapsed_active_ms": _elapsed_ms(),
+                    "run_status": "failed",
+                    "error_code": "PROVIDER_RATE_LIMITED",
+                    "error_detail": (
+                        f"Shared provider budget limit ({decision.reason}) reached for "
+                        f"{decision.provider_name}. Deferred retry after "
+                        f"{decision.retry_after_seconds:.1f}s."
+                    ),
+                    "pending_tool_calls": [],
+                }
+
             try:
                 resp = self._transport.complete_turn(
                     provider=state["model_provider"],
@@ -684,6 +791,16 @@ class DepartmentWorkExecutionService:
                     max_tokens=turn_max_tokens,
                 )
             except ModelRuntimeError as exc:
+                if budget_checked:
+                    try:
+                        low_det = f"{exc.code} {exc.detail}".lower()
+                        budget_mgr.record_outcome(
+                            state["model_provider"],
+                            throttled=("429" in low_det or "rate" in low_det),
+                            timed_out=("timeout" in low_det or "timed" in low_det),
+                        )
+                    except Exception:
+                        pass
                 if has_tool_evidence:
                     out_partial = _build_partial_briefing(
                         f"Final synthesis failed ({exc.code}: {exc.detail})"
@@ -1048,6 +1165,137 @@ class DepartmentWorkExecutionService:
                         "run_status": "waiting_for_approval",
                     }
 
+                if t_name == "recall_department_memory":
+                    store.record_tool_invocation(run_id, c_id, t_name, True, "started")
+                    t_start = time.monotonic()
+                    mem_res = scoped_mem_svc.recall_memories(
+                        ScopedMemoryQuery(
+                            department_id=claim.department_id,
+                            department_code=str(claim.source_department_id),
+                            grievance_id=claim.grievance_id,
+                            current_case_version=claim.grievance_version,
+                            query_text=str(args.get("query") or ""),
+                            run_id=run_id,
+                            actor_kind="ai_employee",
+                            include_sensitive=False,
+                            max_items=max(1, min(int(args.get("limit") or 6), 8)),
+                        )
+                    )
+                    t_ms = max(0, int((time.monotonic() - t_start) * 1000))
+                    used += 1
+                    payload_out = {
+                        "status": mem_res.status,
+                        "items": mem_res.items,
+                        "conflicts": mem_res.conflicts,
+                        "receipt_id": mem_res.receipt_id,
+                        "error_code": mem_res.error_code,
+                    }
+                    rec = {
+                        "call_id": c_id,
+                        "tool_name": t_name,
+                        "step": state["steps_used"],
+                        "duration_ms": t_ms,
+                        "allowed": True,
+                        "policy_outcome": "ALLOWED" if mem_res.status != "unavailable" else "UNAVAILABLE",
+                        "visibility": "department_safe",
+                        "summary": (
+                            f"Memory recall {mem_res.status}: {len(mem_res.items)} item(s), "
+                            f"{len(mem_res.conflicts)} conflict(s)."
+                        ),
+                        "output_preview": payload_out,
+                    }
+                    store.record_tool_invocation(
+                        run_id,
+                        c_id,
+                        t_name,
+                        True,
+                        "succeeded" if mem_res.status != "unavailable" else "failed",
+                        receipt_json=rec,
+                        result_json=payload_out,
+                    )
+                    receipts.append(rec)
+                    new_msgs.append(
+                        _serialize_msg(
+                            ModelTurnMessage(
+                                role="tool",
+                                content=json.dumps(payload_out, default=str),
+                                tool_call_id=c_id,
+                                tool_name=t_name,
+                            )
+                        )
+                    )
+                    continue
+
+                if t_name == "propose_department_memory" and not review:
+                    store.record_tool_invocation(run_id, c_id, t_name, True, "started")
+                    t_start = time.monotonic()
+                    m_type_raw = str(args.get("memory_type") or "learned_fact")
+                    valid_m_types = {
+                        "case_context",
+                        "learned_fact",
+                        "historical_outcome",
+                        "pending_followup",
+                        "tool_outcome",
+                    }
+                    m_type = m_type_raw if m_type_raw in valid_m_types else "learned_fact"
+                    prop_res = scoped_mem_svc.propose_memory(
+                        department_id=claim.department_id,
+                        department_code=str(claim.source_department_id),
+                        content=str(args.get("content") or ""),
+                        memory_type=m_type,  # type: ignore[arg-type]
+                        source_ref=str(args.get("source_ref") or f"run:{run_id}"),
+                        proposal_source="ai_proposal",
+                        grievance_id=claim.grievance_id,
+                        case_version=claim.grievance_version,
+                        employee_revision_id=claim.published_revision_id,
+                        run_id=run_id,
+                        is_sensitive=claim.is_sensitive,
+                        actor_kind="ai_employee",
+                    )
+                    t_ms = max(0, int((time.monotonic() - t_start) * 1000))
+                    used += 1
+                    payload_out = {
+                        "status": prop_res.status,
+                        "memory_id": prop_res.memory_id,
+                        "review_status": prop_res.review_status,
+                        "trust_tier": prop_res.trust_tier,
+                        "conflict_group_id": prop_res.conflict_group_id,
+                        "receipt_id": prop_res.receipt_id,
+                        "reason": prop_res.reason,
+                    }
+                    rec = {
+                        "call_id": c_id,
+                        "tool_name": t_name,
+                        "step": state["steps_used"],
+                        "duration_ms": t_ms,
+                        "allowed": prop_res.status not in {"rejected_invalid", "rejected_stale_epoch"},
+                        "policy_outcome": prop_res.status.upper(),
+                        "visibility": "department_safe",
+                        "summary": prop_res.reason[:240],
+                        "output_preview": payload_out,
+                    }
+                    store.record_tool_invocation(
+                        run_id,
+                        c_id,
+                        t_name,
+                        True,
+                        "succeeded" if prop_res.status != "unavailable" else "failed",
+                        receipt_json=rec,
+                        result_json=payload_out,
+                    )
+                    receipts.append(rec)
+                    new_msgs.append(
+                        _serialize_msg(
+                            ModelTurnMessage(
+                                role="tool",
+                                content=json.dumps(payload_out, default=str),
+                                tool_call_id=c_id,
+                                tool_name=t_name,
+                            )
+                        )
+                    )
+                    continue
+
                 # Unknown tool
                 used += 1
                 deny_payload = {
@@ -1101,15 +1349,6 @@ class DepartmentWorkExecutionService:
 
         approved_memories: list[dict[str, Any]] = []
         mem_repo = self._memory_repo
-        if mem_repo is None and not claim.is_sensitive:
-            try:
-                from app.features.department_ai.agent_memory_repository import (
-                    PostgresAgentMemoryRepository,
-                )
-
-                mem_repo = PostgresAgentMemoryRepository(self._settings)
-            except Exception:
-                mem_repo = None
         if mem_repo is not None:
             try:
                 approved_memories = list(
@@ -1122,8 +1361,46 @@ class DepartmentWorkExecutionService:
                     or ()
                 )
             except Exception:
-                # Optional memory table may be unmigrated; keep official policy authoritative.
                 approved_memories = []
+        elif not claim.is_sensitive:
+            recall_res = scoped_mem_svc.recall_memories(
+                ScopedMemoryQuery(
+                    department_id=claim.department_id,
+                    department_code=str(claim.source_department_id),
+                    grievance_id=claim.grievance_id,
+                    current_case_version=claim.grievance_version,
+                    query_text=str(claim.work_item.work_item.safe_summary or ""),
+                    run_id=run_id,
+                    actor_kind="ai_employee",
+                    include_sensitive=False,
+                    max_items=8,
+                )
+            )
+            if recall_res.status in {"succeeded", "degraded"}:
+                approved_memories = list(recall_res.items)
+            elif recall_res.status == "unavailable":
+                # Keep memory outage visible in execution receipts instead of silent emptiness.
+                receipts_outage = {
+                    "call_id": f"mem-outage-{run_id}",
+                    "tool_name": "recall_department_memory",
+                    "step": 0,
+                    "duration_ms": 0,
+                    "allowed": True,
+                    "policy_outcome": "UNAVAILABLE",
+                    "visibility": "department_safe",
+                    "summary": (
+                        f"Department memory store unavailable ({recall_res.error_code}); "
+                        "continuing on authoritative policy and live case data."
+                    ),
+                }
+                store.record_tool_invocation(
+                    run_id,
+                    receipts_outage["call_id"],
+                    "recall_department_memory",
+                    True,
+                    "failed",
+                    receipt_json=receipts_outage,
+                )
 
         system_prompt = build_work_execution_system_prompt(
             employee_name=str(cfg.get("employee_name", "Department AI Employee")),

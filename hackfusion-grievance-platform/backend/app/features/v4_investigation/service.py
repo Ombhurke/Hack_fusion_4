@@ -648,10 +648,50 @@ def register_default_v4_a03_postgres_handler(
                 locality=str(row[16]) if row[16] is not None else None,
                 has_photo=has_photo,
             )
+            # Recall scoped, trusted departmental memory BEFORE running investigation so
+            # approved memory genuinely informs routing and context (never overriding policy).
+            from uuid import UUID
+
+            from app.core.config import get_settings
+            from app.features.department_ai.scoped_memory_service import (
+                ScopedDepartmentMemoryService,
+                ScopedMemoryQuery,
+            )
+
+            mem_svc = ScopedDepartmentMemoryService(get_settings())
+            mem_recall = mem_svc.recall_memories(
+                ScopedMemoryQuery(
+                    department_id=UUID(dept_uuid),
+                    department_code=str(row[6]),
+                    grievance_id=UUID(grievance_uuid),
+                    pinned_epoch=ctx.thread.epoch,
+                    query_text=f"{intake.title} {intake.locality or ''} {intake.category_id}",
+                    actor_kind="system_worker",
+                    include_sensitive=False,
+                    max_items=6,
+                )
+            )
+
+            def _pg_sop_reader_with_memory(
+                q: str | None, inp: InvestigationIntakeInput
+            ) -> list[dict[str, object]]:
+                base_sops = _pg_sop_reader(q, inp)
+                mem_entries: list[dict[str, object]] = [
+                    {
+                        "sop_id": f"memory:{m['id']}",
+                        "title": f"Approved Dept Memory ({m['memory_type']})",
+                        "summary": m["content"],
+                        "source_ref": m["source_ref"],
+                        "trust_tier": m["trust_tier"],
+                    }
+                    for m in mem_recall.items
+                ]
+                return [*base_sops, *mem_entries]
+
             providers = InvestigationReadProviders(
                 evidence_reader=_pg_evidence_reader,
                 history_reader=_pg_history_reader,
-                sop_reader=_pg_sop_reader,
+                sop_reader=_pg_sop_reader_with_memory,
                 advisory_reader=None,
                 related_incident_reader=_pg_related_reader,
                 ownership_reader=_pg_ownership_reader,
@@ -748,6 +788,33 @@ def register_default_v4_a03_postgres_handler(
                 """,
                 (str(row[6]), str(ctx.thread.thread_id)),
             )
+        # Persist an AI-proposed candidate memory (pending_review ONLY — never auto-promoted
+        # to verified_fact or approved_instruction without authorized human review).
+        mem_proposal_status: str | None = None
+        mem_proposal_id: str | None = None
+        if inv_run_id is not None and not intake.is_sensitive:
+            summary_fact = (
+                f"V4 investigation {out.intake_routing} for {intake.tracking_ref} "
+                f"(risk={out.risk_level}, eligibility={out.c2_packet.eligibility_outcome}, "
+                f"zone={asset_or_zone}, branches={len(out.fanout_results)})."
+            )
+            prop_res = mem_svc.propose_memory(
+                department_id=UUID(dept_uuid),
+                department_code=str(row[6]),
+                content=summary_fact,
+                memory_type="pending_followup",
+                source_ref=f"v4_investigation:{inv_run_id}",
+                proposal_source="ai_proposal",
+                grievance_id=UUID(grievance_uuid),
+                pinned_epoch=ctx.thread.epoch,
+                employee_revision_id=UUID(active_rev_id),
+                run_id=UUID(inv_run_id),
+                is_sensitive=bool(intake.is_sensitive),
+                actor_kind="ai_employee",
+            )
+            mem_proposal_status = prop_res.status
+            mem_proposal_id = prop_res.memory_id
+
         checkpoint_payload = {
             "investigation_run_id": inv_run_id,
             "c2_packet_id": out.c2_packet.packet_id,
@@ -756,6 +823,14 @@ def register_default_v4_a03_postgres_handler(
             "next_permitted_action": out.next_permitted_action,
             "missing_context_prompt": out.missing_context_prompt,
             "branch_count": len(out.fanout_results),
+            "memory_recall_status": mem_recall.status,
+            "memory_recalled_count": len(mem_recall.items),
+            "memory_conflicts_count": len(mem_recall.conflicts),
+            "memory_source_refs": [f"memory:{m['id']}" for m in mem_recall.items[:6]],
+            "memory_receipt_id": mem_recall.receipt_id,
+            "memory_error_code": mem_recall.error_code,
+            "memory_proposal_status": mem_proposal_status,
+            "memory_proposal_id": mem_proposal_id,
             "unavailable_branches": [
                 b.branch for b in out.fanout_results if b.status in {"UNAVAILABLE", "TIMED_OUT"}
             ],

@@ -1505,3 +1505,173 @@ def get_department_onboarding_templates(
         "missing_count": sum(1 for t in templates if not t["already_configured"]),
         "templates": templates,
     }
+
+
+# ---------------------------------------------------------------------------
+# Phase 2: Admin Memory Explorer API (reuses ScopedDepartmentMemoryService)
+# ---------------------------------------------------------------------------
+
+
+class ReviewMemoryExplorerRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    department_id: str = Field(..., min_length=2, max_length=64)
+    decision: Literal["approve", "reject", "revoke"]
+    reason: str = Field(..., min_length=5, max_length=400)
+    promote_to_instruction: bool = False
+
+
+@agent_ops_router.get("/admin/ai/memory")
+def list_admin_memory_explorer(
+    department_id: str = Query(..., min_length=2, max_length=64),
+    review_status: str | None = Query(default=None, max_length=32),
+    trust_tier: str | None = Query(default=None, max_length=40),
+    memory_type: str | None = Query(default=None, max_length=40),
+    grievance_id: UUID | None = Query(default=None),
+    search: str | None = Query(default=None, max_length=120),
+    limit: int = Query(default=25, ge=1, le=100),
+    offset: int = Query(default=0, ge=0),
+    actor: AuthenticatedCitizen = Depends(get_current_citizen),
+) -> dict[str, Any]:
+    """Paginated, filtered Memory Explorer view scoped strictly by authoritative authority."""
+    import psycopg.errors
+    from fastapi import HTTPException
+
+    from app.features.department_ai.scoped_memory_service import ScopedDepartmentMemoryService
+
+    auth = _resolve_authoritative_feedback_role(
+        actor.user_id,
+        department_id,
+        allowed_roles=("officer", "supervisor", "admin"),
+    )
+    if auth is None:
+        raise HTTPException(
+            status_code=403,
+            detail="Authorized department membership or admin authority is required.",
+        )
+    actor_role, dept_uuid = auth
+    try:
+        return ScopedDepartmentMemoryService().list_memories_explorer(
+            department_id=dept_uuid,
+            department_code=department_id.strip().upper(),
+            review_status=review_status,
+            trust_tier=trust_tier,
+            memory_type=memory_type,
+            grievance_id=grievance_id,
+            search=search,
+            include_sensitive=(actor_role in {"supervisor", "admin"}),
+            limit=limit,
+            offset=offset,
+        )
+    except psycopg.errors.UndefinedTable as exc:
+        raise HTTPException(
+            status_code=503,
+            detail=(
+                "Memory Explorer unavailable: migration "
+                "20261227000500_durable_agent_memory_and_provider_budgets.sql is not yet applied."
+            ),
+        ) from exc
+
+
+@agent_ops_router.get("/admin/ai/memory/receipts")
+def list_admin_memory_receipts(
+    department_id: str = Query(..., min_length=2, max_length=64),
+    grievance_id: UUID | None = Query(default=None),
+    run_id: UUID | None = Query(default=None),
+    memory_id: UUID | None = Query(default=None),
+    limit: int = Query(default=30, ge=1, le=100),
+    offset: int = Query(default=0, ge=0),
+    actor: AuthenticatedCitizen = Depends(get_current_citizen),
+) -> dict[str, Any]:
+    """List safe memory retrieval/write audit receipts for Memory & Execution Explorers."""
+    import psycopg.errors
+    from fastapi import HTTPException
+
+    from app.features.department_ai.scoped_memory_service import ScopedDepartmentMemoryService
+
+    auth = _resolve_authoritative_feedback_role(
+        actor.user_id,
+        department_id,
+        allowed_roles=("officer", "supervisor", "admin"),
+    )
+    if auth is None:
+        raise HTTPException(
+            status_code=403,
+            detail="Authorized department membership or admin authority is required.",
+        )
+    _, dept_uuid = auth
+    try:
+        items = ScopedDepartmentMemoryService().list_receipts(
+            department_id=dept_uuid,
+            grievance_id=grievance_id,
+            run_id=run_id,
+            memory_id=memory_id,
+            limit=limit,
+            offset=offset,
+        )
+    except psycopg.errors.UndefinedTable as exc:
+        raise HTTPException(
+            status_code=503,
+            detail=(
+                "Memory receipts unavailable: migration "
+                "20261227000500_durable_agent_memory_and_provider_budgets.sql is not yet applied."
+            ),
+        ) from exc
+    return {
+        "department_code": department_id.strip().upper(),
+        "items": items,
+        "count": len(items),
+        "storage": "postgres",
+    }
+
+
+@agent_ops_router.post("/admin/ai/memory/{memory_id}/review")
+def review_admin_memory_record(
+    memory_id: str,
+    payload: ReviewMemoryExplorerRequest,
+    actor: AuthenticatedCitizen = Depends(get_current_citizen),
+) -> dict[str, Any]:
+    """Approve, reject, or revoke a memory record with mandatory reason and audit receipt."""
+    import psycopg.errors
+    from fastapi import HTTPException
+
+    from app.features.department_ai.scoped_memory_service import ScopedDepartmentMemoryService
+
+    auth = _resolve_authoritative_feedback_role(
+        actor.user_id,
+        payload.department_id,
+        allowed_roles=("supervisor", "admin"),
+    )
+    if auth is None:
+        raise HTTPException(
+            status_code=403,
+            detail="Active supervisor or admin authority for the target department is required.",
+        )
+    actor_role, dept_uuid = auth
+    try:
+        mem_uuid = UUID(memory_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail="Invalid memory UUID.") from exc
+    try:
+        return ScopedDepartmentMemoryService().review_memory(
+            memory_id=mem_uuid,
+            department_id=dept_uuid,
+            department_code=payload.department_id.strip().upper(),
+            reviewer_user_id=actor.user_id,
+            reviewer_role="supervisor" if actor_role == "supervisor" else "admin",
+            decision=payload.decision,
+            reason=payload.reason,
+            promote_to_instruction=payload.promote_to_instruction,
+        )
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except psycopg.errors.UndefinedTable as exc:
+        raise HTTPException(
+            status_code=503,
+            detail=(
+                "Memory review unavailable: migration "
+                "20261227000500_durable_agent_memory_and_provider_budgets.sql is not yet applied."
+            ),
+        ) from exc

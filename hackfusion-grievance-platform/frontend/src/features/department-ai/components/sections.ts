@@ -17,6 +17,7 @@ export type DepartmentAiSectionId =
   | 'capabilities'
   | 'scope'
   | 'limits'
+  | 'memory'
   | 'versions'
   // Legacy section aliases preserved cleanly for compatibility
   | 'model'
@@ -72,6 +73,12 @@ export const AI_EMPLOYEE_STUDIO_SECTIONS: readonly DepartmentAiSectionMeta[] = [
     keywords: ['model', 'provider', 'gemini', 'openai', 'limits', 'tokens', 'steps', 'timeout'],
   },
   {
+    id: 'memory',
+    label: 'Memory',
+    description: 'Scoped trusted facts, pending AI proposals, revoked items, sources, and review actions.',
+    keywords: ['memory', 'facts', 'proposals', 'feedback', 'recall', 'review', 'revoke'],
+  },
+  {
     id: 'versions',
     label: 'Preview & Publish',
     description: 'Validate draft, inspect before/after diff, publish immutable revisions, and roll back history.',
@@ -121,6 +128,9 @@ export function normalizeEmployeeStudioSection(raw?: string | null): DepartmentA
     case 'limits':
     case 'model':
       return 'limits'
+    case 'memory':
+    case 'feedback':
+      return 'memory'
     case 'versions':
     case 'preview':
     case 'revisions':
