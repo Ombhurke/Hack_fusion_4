@@ -1,5 +1,4 @@
 import React, { useEffect, useRef, useState } from 'react'
-import { AccessibilityDialog } from '../components/AccessibilityDialog'
 import { EmergencyCallButton } from '../components/EmergencyCallButton'
 import { LanguageSelector } from '../components/LanguageSelector'
 import { LokSunoLogo } from '../components/LokSunoLogo'
@@ -208,7 +207,6 @@ export const PortalLayout: React.FC<PortalLayoutProps> = ({
               <EmergencyCallButton size="sm" variant="outline" />
             </div>
             <LanguageSelector compact />
-            <AccessibilityDialog />
 
             {(userLabel || showNavigation || onSignOut) && (
               <div ref={userMenuRef} className="relative">

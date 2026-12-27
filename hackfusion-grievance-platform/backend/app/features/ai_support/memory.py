@@ -29,9 +29,15 @@ def new_draft_id() -> str:
 
 def derive_draft_label(draft: GrievanceDraftProgressState) -> str:
     """Build a concise citizen-readable draft label for the active-draft switcher."""
-    if draft.label.strip():
-        return draft.label.strip()[:120]
-    topic = (draft.category_name or draft.subcategory or "").strip()
+    existing_label = draft.label.strip()
+    if existing_label and existing_label.lower() != "untitled grievance":
+        return existing_label[:120]
+    topic = (
+        draft.category_name
+        or draft.subcategory
+        or (getattr(draft, "issue_summary", None) or "")
+        or (getattr(draft, "title", None) or "")
+    ).strip()
     place = (draft.taluka_name or draft.district_name or draft.locality or "").strip()
     if topic and place:
         return f"{topic} ({place})"[:120]
@@ -39,7 +45,7 @@ def derive_draft_label(draft: GrievanceDraftProgressState) -> str:
         return topic[:120]
     if place:
         return f"Grievance ({place})"[:120]
-    return "Untitled grievance"
+    return "New grievance draft"
 
 
 def build_draft_summaries(state: ConversationState) -> list[GrievanceDraftSummary]:

@@ -1,6 +1,5 @@
 import React, { useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { AccessibilityDialog } from '../components/AccessibilityDialog'
 import { EmergencyCallButton } from '../components/EmergencyCallButton'
 import { LanguageSelector } from '../components/LanguageSelector'
 import { LokSunoLogo } from '../components/LokSunoLogo'
@@ -90,7 +89,6 @@ export const PublicLayout: React.FC<PublicLayoutProps> = ({
 
           <div className="flex items-center gap-2 sm:gap-3">
             <LanguageSelector compact />
-            <AccessibilityDialog />
             {isAuthVariant ? (
               <a
                 href="/"

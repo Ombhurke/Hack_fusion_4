@@ -38,6 +38,32 @@ interface SupportMessageBubbleListProps {
   ) => Promise<void>
 }
 
+function inferQuickReplyOptions(content: string): string[] {
+  const low = content.toLowerCase()
+  const hasQuestion = low.includes('?') || low.includes('specify') || low.includes('whether') || low.includes('choose')
+  if (!hasQuestion) return []
+
+  if (low.includes('pipeline') || low.includes('irregular') || low.includes('water quality') || (low.includes('water') && low.includes('leak'))) {
+    return ['Pipeline leakage', 'Irregular water supply', 'Water quality concern', 'Other']
+  }
+  if (low.includes('pothole') || (low.includes('road') && (low.includes('damage') || low.includes('repair')))) {
+    return ['Road pothole', 'Damaged road surface', 'Waterlogging on road', 'Other']
+  }
+  if (low.includes('drain') || low.includes('sewer') || low.includes('gutter')) {
+    return ['Blocked drainage', 'Sewer overflow', 'Broken drain cover', 'Other']
+  }
+  if (low.includes('street light') || low.includes('streetlight') || low.includes('electricity') || low.includes('power')) {
+    return ['Streetlight not working', 'Frequent power cut', 'Damaged electric pole/wire', 'Other']
+  }
+  if (low.includes('garbage') || low.includes('waste') || low.includes('sanitation')) {
+    return ['Garbage not collected', 'Open dumping', 'Overflowing dustbin', 'Other']
+  }
+  if (low.includes('when this started') || low.includes('how long') || low.includes('duration')) {
+    return ['Started today', '2–3 days', 'About a week', 'More than 2 weeks']
+  }
+  return []
+}
+
 export const SupportMessageBubbleList: React.FC<SupportMessageBubbleListProps> = ({
   messages,
   locale = 'en',
@@ -347,6 +373,37 @@ export const SupportMessageBubbleList: React.FC<SupportMessageBubbleListProps> =
           </div>
         )}
 
+        {m.role === 'assistant' &&
+          m.id === messages[messages.length - 1]?.id &&
+          !loading &&
+          inferQuickReplyOptions(m.content).length > 0 && (
+            <div
+              className="flex flex-wrap gap-1.5"
+              role="group"
+              aria-label="Suggested quick replies"
+            >
+              {inferQuickReplyOptions(m.content).map((opt) => (
+                <button
+                  key={opt}
+                  type="button"
+                  onClick={() => {
+                    if (opt === 'Other') {
+                      const box = document.querySelector<HTMLTextAreaElement | HTMLInputElement>(
+                        'textarea[placeholder*="Sahayak"], input[placeholder*="Sahayak"]',
+                      )
+                      box?.focus()
+                      return
+                    }
+                    void onSendMessage(opt)
+                  }}
+                  className="rounded-full border border-[#24586D]/35 bg-white px-3 py-1 text-[11px] font-medium text-[#1E4B5D] transition hover:border-[#24586D] hover:bg-[#EDF3F5]"
+                >
+                  {opt}
+                </button>
+              ))}
+            </div>
+          )}
+
         {m.errorRetryText && (
           <button
             type="button"
@@ -355,10 +412,6 @@ export const SupportMessageBubbleList: React.FC<SupportMessageBubbleListProps> =
           >
             Retry
           </button>
-        )}
-
-        {m.providerLabel && (
-          <span className="text-[10px] text-[var(--ls-muted)]">{m.providerLabel}</span>
         )}
       </div>
     ))}

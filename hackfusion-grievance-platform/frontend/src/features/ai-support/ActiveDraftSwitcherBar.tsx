@@ -1,11 +1,31 @@
+import type { ChatEntry } from './supportCompanionTypes'
+import { deriveConversationTitle } from './chatHistoryStorage'
 import type { GrievanceDraftSummary, LocationSource, TaskTransitionKind } from './supportTypes'
 
 interface ActiveDraftSwitcherBarProps {
   drafts: GrievanceDraftSummary[]
   activeDraftId: string | null
+  messages?: ChatEntry[]
   disabled?: boolean
   onTransition: (transition: TaskTransitionKind, targetDraftId?: string) => void
   onRequestLocation?: () => void
+}
+
+function resolveDraftLabel(draft: GrievanceDraftSummary, messages?: ChatEntry[]): string {
+  const raw = draft.label?.trim() ?? ''
+  if (raw && raw.toLowerCase() !== 'untitled grievance' && raw.toLowerCase() !== 'new grievance draft') {
+    return raw
+  }
+  const topic = (draft.category_name || '').trim()
+  const place = (draft.taluka_name || draft.locality || '').trim()
+  if (topic && place) return `${topic} (${place})`
+  if (topic) return topic
+  if (messages && messages.length > 0) {
+    const inferred = deriveConversationTitle(messages)
+    if (inferred && inferred !== 'New conversation') return inferred
+  }
+  if (place) return `Grievance (${place})`
+  return 'New grievance draft'
 }
 
 function formatLocationProvenance(source: LocationSource, confirmed: boolean): string {
@@ -41,6 +61,7 @@ function formatStageLabel(stage: GrievanceDraftSummary['lifecycle_stage']): stri
 export function ActiveDraftSwitcherBar({
   drafts,
   activeDraftId,
+  messages,
   disabled = false,
   onTransition,
   onRequestLocation,
@@ -63,7 +84,7 @@ export function ActiveDraftSwitcherBar({
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex min-w-0 flex-wrap items-center gap-2">
-          <span className="truncate font-medium">{activeDraft.label}</span>
+          <span className="truncate font-medium">{resolveDraftLabel(activeDraft, messages)}</span>
           <span className="rounded border border-[var(--ls-border)] px-1.5 py-0.5 text-[11px] text-[var(--ls-muted)]">
             {formatStageLabel(activeDraft.lifecycle_stage)}
           </span>
@@ -119,7 +140,7 @@ export function ActiveDraftSwitcherBar({
               onClick={() => onTransition('switch_draft', draft.draft_id)}
               className="rounded border border-[var(--ls-border)] bg-[var(--ls-panel)] px-2 py-0.5 text-[11px] font-medium hover:border-[var(--ls-ink)] disabled:opacity-50"
             >
-              Continue {draft.label}
+              Continue {resolveDraftLabel(draft, messages)}
             </button>
           ))}
         </div>
