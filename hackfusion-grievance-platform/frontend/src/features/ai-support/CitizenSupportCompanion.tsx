@@ -207,11 +207,43 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
   const [draftFlow, setDraftFlow] = useState<AgentDraftFlowState>(INITIAL_DRAFT_FLOW)
   const [draftSummaries, setDraftSummaries] = useState<GrievanceDraftSummary[]>([])
   const [activeDraftId, setActiveDraftId] = useState<string | null>(null)
-  const [activeDraftVersion, setActiveDraftVersion] = useState<number | null>(null)
   const draftEpochRef = useRef(0)
+  const activeSessionIdRef = useRef<string | null>(null)
+  const activeDraftIdRef = useRef<string | null>(null)
+  const activeDraftVersionRef = useRef<number | null>(null)
+  const draftSummariesRef = useRef<GrievanceDraftSummary[]>([])
+  const savedAddressDeclinedRef = useRef(false)
   const [resolvedSessionUserId, setResolvedSessionUserId] = useState<string | null>(null)
   const activeUserId = userId ?? resolvedSessionUserId
   const prevUserIdRef = useRef<string | null>(activeUserId)
+
+  const syncSessionId = React.useCallback((nextSid: string | null) => {
+    activeSessionIdRef.current = nextSid
+    setSessionId(nextSid)
+  }, [])
+
+  const syncDraftMeta = React.useCallback(
+    (
+      nextSummaries?: GrievanceDraftSummary[] | null,
+      nextActiveId?: string | null,
+      nextVersion?: number | null,
+    ) => {
+      if (Array.isArray(nextSummaries)) {
+        draftSummariesRef.current = nextSummaries
+        setDraftSummaries(nextSummaries)
+      }
+      if (nextActiveId !== undefined) {
+        activeDraftIdRef.current = nextActiveId ?? null
+        setActiveDraftId(nextActiveId ?? null)
+      }
+      if (nextVersion !== undefined) {
+        const normalized =
+          typeof nextVersion === 'number' && nextVersion >= 1 ? nextVersion : null
+        activeDraftVersionRef.current = normalized
+      }
+    },
+    [],
+  )
 
   useEffect(() => {
     if (userId) return
@@ -226,15 +258,14 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
             prevUserIdRef.current !== nextUid
           ) {
             setMessages([])
-            setSessionId(null)
+            syncSessionId(null)
             setAnonToken(null)
             setPendingAttachments([])
             setDraftFlow(INITIAL_DRAFT_FLOW)
-            setDraftSummaries([])
-            setActiveDraftId(null)
-            setActiveDraftVersion(null)
+            syncDraftMeta([], null, null)
             latestGpsRef.current = null
             gpsRejectedRef.current = null
+            savedAddressDeclinedRef.current = false
             sessionAttachableFilesRef.current = []
             draftEpochRef.current += 1
             if (typeof window !== 'undefined') {
@@ -251,7 +282,7 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
     return () => {
       cancelled = true
     }
-  }, [authToken, userId])
+  }, [authToken, userId, syncDraftMeta, syncSessionId])
 
   const draftFileInputRef = useRef<HTMLInputElement | null>(null)
   const latestGpsRef = useRef<AgentGpsPayload | null>(null)
@@ -346,7 +377,7 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
         try {
           const res = await resumeSupportSession(saved.sessionId, jwt, saved.anonToken)
           if (cancelled) return
-          setSessionId(res.session_id)
+          syncSessionId(res.session_id)
           setAnonToken(saved.anonToken ?? null)
           setLocale(res.preferred_language)
           const savedGuidance = res.conversation_state?.guidance_state
@@ -361,13 +392,10 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
           const resumedSummaries = Array.isArray(res.draft_summaries)
             ? res.draft_summaries
             : []
-          setDraftSummaries(resumedSummaries)
-
           const resolvedActiveDraftId =
             res.active_draft_id !== undefined
               ? res.active_draft_id
               : (convState?.active_draft_id ?? null)
-          setActiveDraftId(resolvedActiveDraftId)
 
           const activeDraftState =
             (resolvedActiveDraftId && convState?.drafts?.[resolvedActiveDraftId]) ||
@@ -387,7 +415,9 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
               : hasActiveOrNonIdleDraft
                 ? (activeDraftState?.version ?? activeSummary?.version ?? null)
                 : null
-          setActiveDraftVersion(
+          syncDraftMeta(
+            resumedSummaries,
+            resolvedActiveDraftId,
             typeof resolvedDraftVersion === 'number' && resolvedDraftVersion >= 1
               ? resolvedDraftVersion
               : null,
@@ -429,7 +459,7 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
     return () => {
       cancelled = true
     }
-  }, [resolveActiveAuthToken])
+  }, [resolveActiveAuthToken, syncDraftMeta, syncSessionId])
 
   useEffect(() => {
     if (typeof window === 'undefined') return
@@ -454,7 +484,7 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
     }
     const created = await createSupportSession(locale, jwt)
     const tok = created.anonymous_session_token ?? null
-    setSessionId(created.session_id)
+    syncSessionId(created.session_id)
     setAnonToken(tok)
     if (typeof window !== 'undefined') {
       window.sessionStorage.setItem(
@@ -881,10 +911,152 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
     }
   }
 
+  const applyAuthoritativeDraftResponse = React.useCallback(
+    (
+      resp: {
+        draft_summaries?: GrievanceDraftSummary[]
+        active_draft_id?: string | null
+        draft_version?: number | null
+        draft_state?: GrievanceDraftProgressState | null
+        stale_ignored?: boolean
+      },
+      requestEpoch: number,
+      requestSessionId: string,
+    ): { applied: boolean; staleLocal: boolean } => {
+      if (requestEpoch !== draftEpochRef.current) {
+        return { applied: false, staleLocal: true }
+      }
+      if (
+        requestSessionId &&
+        activeSessionIdRef.current &&
+        requestSessionId !== activeSessionIdRef.current
+      ) {
+        return { applied: false, staleLocal: true }
+      }
+      const prevActiveId = activeDraftIdRef.current
+      const nextSummaries = Array.isArray(resp.draft_summaries)
+        ? resp.draft_summaries
+        : undefined
+      const nextActiveId =
+        resp.active_draft_id !== undefined ? (resp.active_draft_id ?? null) : undefined
+      const effectiveActiveId =
+        nextActiveId !== undefined ? nextActiveId : activeDraftIdRef.current
+      let nextVersion: number | null | undefined =
+        resp.draft_version !== undefined ? (resp.draft_version ?? null) : undefined
+      if (nextVersion === undefined && effectiveActiveId && Array.isArray(resp.draft_summaries)) {
+        const matched = resp.draft_summaries.find((s) => s.draft_id === effectiveActiveId)
+        if (matched && typeof matched.version === 'number') {
+          nextVersion = matched.version
+        }
+      }
+      if (
+        nextVersion === undefined &&
+        resp.draft_state &&
+        typeof resp.draft_state.version === 'number' &&
+        (!effectiveActiveId || resp.draft_state.draft_id === effectiveActiveId)
+      ) {
+        nextVersion = resp.draft_state.version
+      }
+      syncDraftMeta(nextSummaries, nextActiveId, nextVersion)
+
+      // Never leak confirmed GPS across a draft switch or into a manual-location draft.
+      if (nextActiveId !== undefined && nextActiveId !== prevActiveId) {
+        latestGpsRef.current = null
+        if (resp.draft_state) {
+          const { flow, confirmedGps } = buildHydratedDraftFlow(
+            INITIAL_DRAFT_FLOW,
+            resp.draft_state,
+          )
+          latestGpsRef.current = confirmedGps
+          setDraftFlow((prev) => ({
+            ...flow,
+            categories: prev.categories,
+            jurisdictions: prev.jurisdictions,
+          }))
+        }
+      } else if (
+        resp.draft_state &&
+        resp.draft_state.location_confirmed &&
+        resp.draft_state.location_source === 'current_turn_text'
+      ) {
+        latestGpsRef.current = null
+      }
+      return { applied: true, staleLocal: false }
+    },
+    [syncDraftMeta],
+  )
+
+  const refreshAuthoritativeSession = React.useCallback(
+    async (targetSid: string, targetTok: string | null, expectedEpoch: number) => {
+      try {
+        const jwt = await resolveActiveAuthToken()
+        const resumed = await resumeSupportSession(targetSid, jwt, targetTok)
+        if (
+          expectedEpoch !== draftEpochRef.current ||
+          (activeSessionIdRef.current && targetSid !== activeSessionIdRef.current)
+        ) {
+          return
+        }
+        const convState = resumed.conversation_state ?? null
+        const resumedSummaries = Array.isArray(resumed.draft_summaries)
+          ? resumed.draft_summaries
+          : []
+        const resolvedActiveId =
+          resumed.active_draft_id !== undefined
+            ? (resumed.active_draft_id ?? null)
+            : (convState?.active_draft_id ?? null)
+        const activeDraftState =
+          (resolvedActiveId && convState?.drafts?.[resolvedActiveId]) ||
+          convState?.draft_state ||
+          null
+        const activeSummary = resolvedActiveId
+          ? resumedSummaries.find((s) => s.draft_id === resolvedActiveId)
+          : undefined
+        const resolvedVer =
+          resumed.draft_version !== undefined
+            ? (resumed.draft_version ?? null)
+            : (activeDraftState?.version ?? activeSummary?.version ?? null)
+        syncDraftMeta(resumedSummaries, resolvedActiveId, resolvedVer)
+        if (activeDraftState) {
+          const { flow, confirmedGps } = buildHydratedDraftFlow(
+            INITIAL_DRAFT_FLOW,
+            activeDraftState,
+          )
+          latestGpsRef.current = confirmedGps
+          setDraftFlow((prev) => ({
+            ...flow,
+            categories: prev.categories,
+            jurisdictions: prev.jurisdictions,
+          }))
+        }
+      } catch {
+        // Keep reconciled metadata from the stale response itself if resume is unavailable.
+      }
+    },
+    [resolveActiveAuthToken, syncDraftMeta],
+  )
+
+  const detectExplicitLocationRefusal = (text: string): { declineGps: boolean; declineSaved: boolean } => {
+    const low = text.toLowerCase()
+    const declineGps =
+      /\b(?:do\s+not|don'?t|no|skip|without|never|avoid|refuse|decline)\b.{0,28}\b(?:gps|live\s+location|current\s+location|device\s+location|location\s+permission|geo\s*-?location)\b/i.test(
+        low,
+      ) ||
+      /(?:जीपीएस|लाईव्ह\s*लोकेशन|लाइव\s*लोकेशन).{0,12}(?:नको|मत|वापरू\s*नका|बंद|नहीं)/i.test(text)
+    const declineSaved =
+      /\b(?:do\s+not|don'?t|no|skip|without|never|avoid|ignore|not)\b.{0,28}\b(?:saved|stored|previous|old|profile|home)\s+(?:address|location|area)\b/i.test(
+        low,
+      ) ||
+      /(?:जतन\s*केलेला|सेव\s*किया\s*गया|पुराना).{0,12}(?:पत्ता|लोकेशन).{0,12}(?:नको|मत|वापरू\s*नका|नहीं)/i.test(
+        text,
+      )
+    return { declineGps, declineSaved }
+  }
+
   const buildClientSupportContext = (): ClientSupportContext => {
-    const memory = loadCitizenDraftMemory(activeUserId)
-    const activeGps = latestGpsRef.current ?? draftFlow.gpsLocation
-    const savedLoc = sanitizeLocalityText(memory?.locality) || null
+    const memory = savedAddressDeclinedRef.current ? null : loadCitizenDraftMemory(activeUserId)
+    const activeGps = gpsRejectedRef.current ? null : (latestGpsRef.current ?? draftFlow.gpsLocation)
+    const savedLoc = memory ? sanitizeLocalityText(memory.locality) || null : null
     const hasSuggestion = Boolean(memory?.talukaName || savedLoc)
     return {
       saved_jurisdiction_id: memory?.jurisdictionId ?? null,
@@ -940,10 +1112,19 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
 
     const session = activeUserId ? null : await getCurrentCitizenSession().catch(() => null)
     const effectiveUserId = activeUserId ?? session?.userId ?? null
-    const memory = loadCitizenDraftMemory(effectiveUserId)
-    const activeGps = gpsOverride ?? latestGpsRef.current ?? draftFlow.gpsLocation
+    const memory = savedAddressDeclinedRef.current ? null : loadCitizenDraftMemory(effectiveUserId)
+    const allowStoredGps =
+      !gpsRejectedRef.current && draft.location_source === 'live_gps_confirmed'
+    const activeGps =
+      gpsOverride !== undefined
+        ? gpsOverride
+        : allowStoredGps
+          ? (latestGpsRef.current ?? draftFlow.gpsLocation)
+          : null
     const draftLocationIsConfirmedSuggestion =
-      draft.location_confirmed === true && draft.location_source === 'user_confirmed_suggestion'
+      !savedAddressDeclinedRef.current &&
+      draft.location_confirmed === true &&
+      draft.location_source === 'user_confirmed_suggestion'
     const resolvedLocality =
       sanitizeLocalityText(draft.locality) ||
       sanitizeLocalityText(activeGps?.displayAddress) ||
@@ -1003,6 +1184,9 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
 
   const handleShareLiveLocation = async () => {
     if (loading) return
+    // Explicit user click grants fresh live-location consent (overrides any earlier decline).
+    gpsRejectedRef.current = false
+    savedAddressDeclinedRef.current = false
     setLoading(true)
     let followUpPrompt: string | null = null
     try {
@@ -1061,6 +1245,12 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
     activeSid: string,
     activeTok: string | null,
     suppressUiSideEffects = false,
+    targetDraft?: {
+      draftId: string | null
+      draftVersion: number | null
+      sessionId: string
+      epoch: number
+    },
   ): Promise<{ draftPromptKind?: ChatEntry['draftPromptKind'] }> => {
     const isDraftMode = Boolean(
       outcome.draftState?.active ||
@@ -1085,8 +1275,36 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
     }
 
     if (outcome.clientAction === 'request_live_location') {
+      const gpsEpoch = targetDraft?.epoch ?? draftEpochRef.current
+      const gpsSessionId = targetDraft?.sessionId ?? activeSid
+      const gpsDraftId =
+        targetDraft !== undefined ? targetDraft.draftId : activeDraftIdRef.current
+      const gpsDraftVer =
+        targetDraft !== undefined ? targetDraft.draftVersion : activeDraftVersionRef.current
+
+      // Respect explicit prior GPS decline/dismissal — never re-prompt repeatedly.
+      if (gpsRejectedRef.current === true) {
+        setMessages((prev) => [
+          ...prev,
+          {
+            id: nextId('gps-skip'),
+            role: 'assistant',
+            content:
+              'I will not request browser GPS access again. Please share the exact Taluka and area/landmark manually.',
+          },
+        ])
+        return {}
+      }
+
       const token = await resolveActiveAuthToken()
       const detected = await tryAutoDetectCurrentAddress(locale, Boolean(token))
+      // Fence after async browser permission prompt so a rapid draft/session switch never gets clobbered.
+      if (
+        draftEpochRef.current !== gpsEpoch ||
+        (activeSessionIdRef.current && gpsSessionId !== activeSessionIdRef.current)
+      ) {
+        return {}
+      }
       if (detected.locationOn && (detected.addressText || detected.gpsLocation)) {
         gpsRejectedRef.current = false
         const autoLocality =
@@ -1105,15 +1323,12 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
         const liveObs = captureSafePageObservation()
         const ctxUpdate: ClientSupportContext = {
           ...buildClientSupportContext(),
-          saved_locality: autoLocality,
+          saved_locality: savedAddressDeclinedRef.current ? null : autoLocality,
           gps_available: true,
           gps_latitude: detected.gpsLocation?.latitude ?? null,
           gps_longitude: detected.gpsLocation?.longitude ?? null,
           gps_address: detected.fullDisplayAddress ?? autoLocality,
         }
-        const gpsEpoch = draftEpochRef.current
-        const gpsDraftId = activeDraftId
-        const gpsDraftVer = activeDraftVersion
         try {
           const nextResp = await sendSupportMessage(
             activeSid,
@@ -1130,7 +1345,21 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
               expectedDraftVersion: gpsDraftVer,
             },
           )
-          if (draftEpochRef.current !== gpsEpoch) return {}
+          const reconciled = applyAuthoritativeDraftResponse(nextResp, gpsEpoch, gpsSessionId)
+          if (!reconciled.applied) return {}
+          if (nextResp.stale_ignored) {
+            setMessages((prev) => [
+              ...prev,
+              {
+                id: nextResp.message_id,
+                role: 'assistant',
+                content: nextResp.reply,
+                intent: nextResp.intent,
+              },
+            ])
+            await refreshAuthoritativeSession(activeSid, activeTok, gpsEpoch)
+            return {}
+          }
           setMessages((prev) => [
             ...prev,
             {
@@ -1162,6 +1391,12 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
               activeSid,
               activeTok,
               true,
+              {
+                draftId: nextResp.active_draft_id ?? activeDraftIdRef.current,
+                draftVersion: nextResp.draft_version ?? activeDraftVersionRef.current,
+                sessionId: gpsSessionId,
+                epoch: gpsEpoch,
+              },
             ).then(async () => {
               const readyFlow = await buildFlowFromBackendDraft(
                 nextResp.grievance_draft!,
@@ -1193,9 +1428,6 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
           gps_longitude: null,
           gps_address: null,
         }
-        const gpsDeniedEpoch = draftEpochRef.current
-        const gpsDeniedDraftId = activeDraftId
-        const gpsDeniedDraftVer = activeDraftVersion
         try {
           const deniedResp = await sendSupportMessage(
             activeSid,
@@ -1210,11 +1442,25 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
             deniedCtx,
             {
               requestId: nextId('gps-deny'),
-              targetDraftId: gpsDeniedDraftId,
-              expectedDraftVersion: gpsDeniedDraftVer,
+              targetDraftId: gpsDraftId,
+              expectedDraftVersion: gpsDraftVer,
             },
           )
-          if (draftEpochRef.current !== gpsDeniedEpoch) return {}
+          const reconciled = applyAuthoritativeDraftResponse(deniedResp, gpsEpoch, gpsSessionId)
+          if (!reconciled.applied) return {}
+          if (deniedResp.stale_ignored) {
+            setMessages((prev) => [
+              ...prev,
+              {
+                id: deniedResp.message_id,
+                role: 'assistant',
+                content: deniedResp.reply,
+                intent: deniedResp.intent,
+              },
+            ])
+            await refreshAuthoritativeSession(activeSid, activeTok, gpsEpoch)
+            return {}
+          }
           const reminderText = /manual|blank|allow|access/i.test(deniedResp.reply)
             ? deniedResp.reply
             : `${deniedResp.reply} You need to grant location access for auto-location, so I kept Locality / Area blank for you to fill manually.`
@@ -1228,7 +1474,10 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
               grievanceDraft: deniedResp.grievance_draft,
             },
           ])
-          if (deniedResp.grievance_draft?.ready_to_prefill && deniedResp.client_action === 'prefill_grievance_form') {
+          if (
+            deniedResp.grievance_draft?.ready_to_prefill &&
+            deniedResp.client_action === 'prefill_grievance_form'
+          ) {
             const readyFlow = await buildFlowFromBackendDraft(deniedResp.grievance_draft, null)
             await finalizeAndFillRaiseGrievance(readyFlow)
           }
@@ -1668,7 +1917,11 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
     setAttachmentInputError(null)
   }
 
-  const handleSend = async (textToSend?: string, tourHint?: string) => {
+  const handleSend = async (
+    textToSend?: string,
+    tourHint?: string,
+    options?: { isRetry?: boolean },
+  ) => {
     const trimmed = (textToSend ?? input).trim()
     const filesToSend = textToSend ? [] : pendingAttachments
     if ((!trimmed && filesToSend.length === 0) || loading) return
@@ -1697,8 +1950,20 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
             }))
           : undefined,
     }
-    const snapshot = [...messages, userEntry]
-    setMessages(snapshot)
+    const snapshot = options?.isRetry ? messages : [...messages, userEntry]
+    if (!options?.isRetry) {
+      setMessages(snapshot)
+    }
+
+    const locRefusal = detectExplicitLocationRefusal(trimmed)
+    if (locRefusal.declineGps) {
+      gpsRejectedRef.current = true
+      latestGpsRef.current = null
+      setDraftFlow((prev) => ({ ...prev, gpsLocation: null }))
+    }
+    if (locRefusal.declineSaved) {
+      savedAddressDeclinedRef.current = true
+    }
 
     if (filesToSend.length === 0) {
       if (draftFlow.step === 'collecting_issue') {
@@ -1834,8 +2099,8 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
       const requestId = nextId('req')
       const requestExtras = {
         requestId,
-        targetDraftId: activeDraftId,
-        expectedDraftVersion: activeDraftVersion,
+        targetDraftId: activeDraftIdRef.current,
+        expectedDraftVersion: activeDraftVersionRef.current,
       }
       const sendRequest = (targetSid: string, targetJwt: string | null, targetTok: string | null) =>
         filesToSend.length > 0
@@ -1877,18 +2142,25 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
         }
       }
 
-      // Discard late responses arriving after a draft switch/new-draft transition.
-      if (requestEpoch !== draftEpochRef.current || resp.stale_ignored) {
+      // Reconcile authoritative draft metadata across ALL responses (including stale_ignored),
+      // while strictly discarding late responses after a newer local draft/session transition.
+      const reconciled = applyAuthoritativeDraftResponse(resp, requestEpoch, activeSid)
+      if (!reconciled.applied) {
         return
       }
-      if (Array.isArray(resp.draft_summaries)) {
-        setDraftSummaries(resp.draft_summaries)
-      }
-      if (resp.active_draft_id !== undefined) {
-        setActiveDraftId(resp.active_draft_id ?? null)
-      }
-      if (resp.draft_version !== undefined) {
-        setActiveDraftVersion(resp.draft_version ?? null)
+      if (resp.stale_ignored) {
+        setMessages((prev) => [
+          ...prev,
+          {
+            id: resp.message_id,
+            role: 'assistant',
+            content: `${resp.reply} Your message was kept below so you can retry against the latest draft.`,
+            intent: resp.intent,
+            errorRetryText: trimmed,
+          },
+        ])
+        await refreshAuthoritativeSession(activeSid, activeTok, requestEpoch)
+        return
       }
 
       if (filesToSend.length > 0) {
@@ -1976,6 +2248,13 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
         },
         activeSid,
         activeTok,
+        false,
+        {
+          draftId: resp.active_draft_id ?? activeDraftIdRef.current,
+          draftVersion: resp.draft_version ?? activeDraftVersionRef.current,
+          sessionId: activeSid,
+          epoch: requestEpoch,
+        },
       )
     } catch (err) {
       const detail = err instanceof Error && err.message.trim() ? ` (${err.message.trim()})` : ''
@@ -1998,20 +2277,20 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
     cancelSpeechWithState(true)
     speechPlaybackRef.current = null
     audioPlaybackRef.current = null
-    setSessionId(null)
+    syncSessionId(null)
     setAnonToken(null)
     setMessages([])
     setActiveTicket(null)
     setShowHandoff(false)
     setAudioUrl(null)
     latestGpsRef.current = null
+    gpsRejectedRef.current = null
+    savedAddressDeclinedRef.current = false
     sessionAttachableFilesRef.current = []
     setPendingAttachments([])
     setAttachmentInputError(null)
     setDraftFlow(INITIAL_DRAFT_FLOW)
-    setDraftSummaries([])
-    setActiveDraftId(null)
-    setActiveDraftVersion(null)
+    syncDraftMeta([], null, null)
     draftEpochRef.current += 1
     if (typeof window !== 'undefined') {
       window.sessionStorage.removeItem(SESSION_STORAGE_KEY)
@@ -2026,6 +2305,13 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
       cancel_current: 'Cancel this grievance draft.',
     }
     const text = labelMap[transition] ?? 'Continue drafting.'
+    // Fence off any in-flight message or pending GPS prompt BEFORE awaiting the transition.
+    const transitionEpoch = draftEpochRef.current + 1
+    draftEpochRef.current = transitionEpoch
+    const resolvedTargetId = targetDraftId ?? activeDraftIdRef.current
+    const targetSummaryVer = resolvedTargetId
+      ? draftSummariesRef.current.find((s) => s.draft_id === resolvedTargetId)?.version
+      : undefined
     setLoading(true)
     try {
       const { sid, tok, jwt } = await ensureSession()
@@ -2040,13 +2326,19 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
         buildClientSupportContext(),
         {
           requestId: nextId('tr'),
-          targetDraftId: targetDraftId ?? activeDraftId,
+          targetDraftId: resolvedTargetId,
+          expectedDraftVersion:
+            targetSummaryVer ??
+            (resolvedTargetId === activeDraftIdRef.current
+              ? activeDraftVersionRef.current
+              : null),
           taskTransition: transition,
         },
       )
-      draftEpochRef.current += 1
+      if (draftEpochRef.current !== transitionEpoch) return
       latestGpsRef.current = null
       gpsRejectedRef.current = null
+      savedAddressDeclinedRef.current = false
       if (
         transition === 'new_draft' ||
         transition === 'cancel_current' ||
@@ -2069,9 +2361,7 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
         sessionAttachableFilesRef.current = []
         setPendingAttachments([])
       }
-      if (Array.isArray(resp.draft_summaries)) setDraftSummaries(resp.draft_summaries)
-      setActiveDraftId(resp.active_draft_id ?? null)
-      setActiveDraftVersion(resp.draft_version ?? null)
+      applyAuthoritativeDraftResponse(resp, transitionEpoch, sid)
       setMessages((prev) => [
         ...prev,
         { id: nextId('u-trans'), role: 'citizen', content: text },
@@ -2105,10 +2395,16 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
       const liveObs = captureSafePageObservation()
       let voiceRes: Awaited<ReturnType<typeof sendVoiceTurn>>
       const clientCtx = buildClientSupportContext()
+      const voiceEpoch = draftEpochRef.current
+      const voiceExtras = {
+        requestId: nextId('vreq'),
+        targetDraftId: activeDraftIdRef.current,
+        expectedDraftVersion: activeDraftVersionRef.current,
+      }
       try {
         voiceRes = await sendVoiceTurn(
           sid,
-          { audioBlob: blob, pageObservation: liveObs, clientContext: clientCtx },
+          { audioBlob: blob, pageObservation: liveObs, clientContext: clientCtx, ...voiceExtras },
           jwt,
           tok,
         )
@@ -2120,7 +2416,7 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
           activeTok = fresh.tok
           voiceRes = await sendVoiceTurn(
             fresh.sid,
-            { audioBlob: blob, pageObservation: liveObs, clientContext: clientCtx },
+            { audioBlob: blob, pageObservation: liveObs, clientContext: clientCtx, ...voiceExtras },
             fresh.jwt,
             fresh.tok,
           )
@@ -2129,6 +2425,30 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
         }
       }
       if (!voiceRes.transcript && !voiceRes.assistant_reply) {
+        return
+      }
+      const voiceReconciled = applyAuthoritativeDraftResponse(voiceRes, voiceEpoch, activeSid)
+      if (!voiceReconciled.applied) {
+        return
+      }
+      if (voiceRes.stale_ignored) {
+        if (voiceRes.transcript) {
+          setMessages((prev) => [
+            ...prev,
+            { id: nextId('vu'), role: 'citizen', content: voiceRes.transcript },
+          ])
+        }
+        setMessages((prev) => [
+          ...prev,
+          {
+            id: nextId('va-stale'),
+            role: 'assistant',
+            content: `${voiceRes.assistant_reply} Your message was kept below so you can retry against the latest draft.`,
+            intent: voiceRes.intent,
+            errorRetryText: voiceRes.transcript || undefined,
+          },
+        ])
+        await refreshAuthoritativeSession(activeSid, activeTok, voiceEpoch)
         return
       }
       if (voiceRes.needs_confirmation && voiceRes.transcript) {
@@ -2233,6 +2553,13 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
         },
         activeSid,
         activeTok,
+        false,
+        {
+          draftId: voiceRes.active_draft_id ?? activeDraftIdRef.current,
+          draftVersion: voiceRes.draft_version ?? activeDraftVersionRef.current,
+          sessionId: activeSid,
+          epoch: voiceEpoch,
+        },
       )
     } catch (err) {
       const detail = err instanceof Error && err.message.trim() ? ` (${err.message.trim()})` : ''

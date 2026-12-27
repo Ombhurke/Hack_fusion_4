@@ -21,8 +21,10 @@ from app.features.ai_support.language import detect_utterance_language
 from app.features.ai_support.schemas import (
     DynamicGuideAction,
     GrievanceDraftProgressState,
+    GrievanceDraftSummary,
     GuidanceSessionState,
     PrefilledGrievanceDraft,
+    RequestIntentItem,
     StrictSupportModel,
     SuggestedAction,
     SupportedLocale,
@@ -498,6 +500,12 @@ class VoiceTurnResponse(StrictSupportModel):
     guidance_state: GuidanceSessionState | None = None
     grievance_draft: PrefilledGrievanceDraft | None = None
     draft_state: GrievanceDraftProgressState | None = None
+    active_draft_id: str | None = None
+    draft_version: int | None = None
+    draft_summaries: list[GrievanceDraftSummary] = Field(default_factory=list)
+    intents: list[RequestIntentItem] = Field(default_factory=list)
+    request_id: str | None = None
+    stale_ignored: bool = False
     client_action: Literal[
         "none", "request_live_location", "prompt_evidence_upload", "prefill_grievance_form"
     ] = "none"

@@ -579,6 +579,12 @@ async def submit_support_voice_turn(
             guidance_state=msg_resp.guidance_state,
             grievance_draft=msg_resp.grievance_draft,
             draft_state=msg_resp.draft_state,
+            active_draft_id=msg_resp.active_draft_id,
+            draft_version=msg_resp.draft_version,
+            draft_summaries=msg_resp.draft_summaries,
+            intents=msg_resp.intents,
+            request_id=msg_resp.request_id,
+            stale_ignored=msg_resp.stale_ignored,
             client_action=msg_resp.client_action,
         )
 
@@ -598,6 +604,12 @@ async def submit_support_voice_turn(
             guidance_state=msg_resp.guidance_state,
             grievance_draft=msg_resp.grievance_draft,
             draft_state=msg_resp.draft_state,
+            active_draft_id=msg_resp.active_draft_id,
+            draft_version=msg_resp.draft_version,
+            draft_summaries=msg_resp.draft_summaries,
+            intents=msg_resp.intents,
+            request_id=msg_resp.request_id,
+            stale_ignored=msg_resp.stale_ignored,
             client_action=msg_resp.client_action,
         )
     except SupportRuntimeError as exc:
@@ -616,6 +628,12 @@ async def submit_support_voice_turn(
             guidance_state=msg_resp.guidance_state,
             grievance_draft=msg_resp.grievance_draft,
             draft_state=msg_resp.draft_state,
+            active_draft_id=msg_resp.active_draft_id,
+            draft_version=msg_resp.draft_version,
+            draft_summaries=msg_resp.draft_summaries,
+            intents=msg_resp.intents,
+            request_id=msg_resp.request_id,
+            stale_ignored=msg_resp.stale_ignored,
             client_action=msg_resp.client_action,
         )
 

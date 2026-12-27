@@ -31,7 +31,11 @@ interface SupportMessageBubbleListProps {
   onPhotoChoice: (wantPhoto: boolean) => Promise<void>
   onDraftPhotoSelected: (e: React.ChangeEvent<HTMLInputElement>) => void
   onFinalizeAndFillRaiseGrievance: (flow: AgentDraftFlowState) => Promise<void>
-  onSendMessage: (overrideText?: string) => Promise<void>
+  onSendMessage: (
+    overrideText?: string,
+    tourHint?: string,
+    options?: { isRetry?: boolean },
+  ) => Promise<void>
 }
 
 export const SupportMessageBubbleList: React.FC<SupportMessageBubbleListProps> = ({
@@ -346,7 +350,7 @@ export const SupportMessageBubbleList: React.FC<SupportMessageBubbleListProps> =
         {m.errorRetryText && (
           <button
             type="button"
-            onClick={() => void onSendMessage(m.errorRetryText)}
+            onClick={() => void onSendMessage(m.errorRetryText, undefined, { isRetry: true })}
             className="text-[11px] font-medium text-[#15803d] underline"
           >
             Retry

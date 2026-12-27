@@ -312,6 +312,9 @@ export async function sendVoiceTurn(
     confirmedTranscript?: string
     pageObservation?: SafePageObservation | null
     clientContext?: ClientSupportContext | null
+    requestId?: string | null
+    targetDraftId?: string | null
+    expectedDraftVersion?: number | null
   },
   authToken?: string | null,
   anonToken?: string | null,
@@ -329,6 +332,15 @@ export async function sendVoiceTurn(
   }
   if (options.clientContext) {
     form.append('client_context_json', JSON.stringify(options.clientContext))
+  }
+  if (options.requestId) {
+    form.append('request_id', options.requestId)
+  }
+  if (options.targetDraftId) {
+    form.append('target_draft_id', options.targetDraftId)
+  }
+  if (options.expectedDraftVersion !== undefined && options.expectedDraftVersion !== null) {
+    form.append('expected_draft_version', String(options.expectedDraftVersion))
   }
   const res = await fetchWithLatencyTolerance(
     `${API_BASE}/api/v1/ai/support/sessions/${sessionId}/voice/turn`,

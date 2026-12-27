@@ -634,6 +634,12 @@ class SupportTurnLangGraphRunner:
                 "Never treat an unconfirmed suggestion as the incident location without asking "
                 "the citizen to confirm it, provide the exact village/ward/landmark, or share "
                 "live GPS."
+                + (
+                    " The citizen declined or dismissed live GPS access — do NOT set "
+                    "client_action='request_live_location' again; ask for or use manual location."
+                    if cc.gps_available is False
+                    else ""
+                )
             )
 
         catalog_ctx = format_catalog_prompt_context(catalog_snapshot)
@@ -1342,16 +1348,24 @@ class SupportTurnLangGraphRunner:
 
         client_action = llm_response.client_action
         grievance_draft = llm_response.grievance_draft
-        location_perm_requested = any(
+        gps_explicitly_unavailable = bool(
+            payload.client_context is not None and payload.client_context.gps_available is False
+        )
+        location_perm_requested = (not gps_explicitly_unavailable) and any(
             out.get("location_status") == "awaiting_user_permission" for out in tool_outputs
         )
         location_perm_denied = any(
             out.get("location_status") == "denied" for out in tool_outputs
         ) or (
-            payload.client_context is not None
-            and payload.client_context.gps_available is False
-            and client_action == "request_live_location"
+            gps_explicitly_unavailable
+            and (
+                client_action == "request_live_location"
+                or any(out.get("location_status") == "awaiting_user_permission" for out in tool_outputs)
+            )
         )
+        if gps_explicitly_unavailable and client_action == "request_live_location":
+            # Never re-trigger browser permission prompts after the user declined/dismissed GPS.
+            client_action = "none"
         if location_perm_requested:
             # Wait cleanly for user's browser Accept/Reject prompt before producing draft
             client_action = "request_live_location"
