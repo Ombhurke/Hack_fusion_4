@@ -10,6 +10,11 @@ from typing import Any, Protocol
 import httpx
 
 from app.core.config import Settings
+from app.core.langfuse_tracing import (
+    build_usage_details,
+    observe_operation,
+    safe_update_observation,
+)
 
 
 class CaseProviderError(RuntimeError):
@@ -136,69 +141,95 @@ class CaseProviderAdapter:
 
         max_attempts = max(1, self._settings.llm_max_retries + 1)
         payload_str = json.dumps(user_payload, ensure_ascii=False, default=str)
+        model_name = self._settings.llm_model or "configured-llm"
 
-        last_error: CaseProviderError | None = None
-        for attempt in range(1, max_attempts + 1):
-            try:
-                if self._transport is not None:
-                    raw = self._transport.complete(
-                        system_prompt=system_prompt,
-                        user_payload=payload_str,
-                        timeout_seconds=self._settings.llm_timeout_seconds,
+        with observe_operation(
+            name="generate-case-ai-json",
+            as_type="generation",
+            input={
+                "payload": user_payload,
+                "image_count": len(images or []),
+            },
+            model=model_name,
+            model_parameters={"provider": self._settings.llm_provider or "auto"},
+            metadata={"feature": "ai_case"},
+            settings=self._settings,
+        ) as obs:
+            last_error: CaseProviderError | None = None
+            for attempt in range(1, max_attempts + 1):
+                try:
+                    usage: dict[str, int] | None = None
+                    if self._transport is not None:
+                        raw = self._transport.complete(
+                            system_prompt=system_prompt,
+                            user_payload=payload_str,
+                            timeout_seconds=self._settings.llm_timeout_seconds,
+                        )
+                    else:
+                        raw, usage = self._call_configured_provider_with_usage(
+                            system_prompt, payload_str, images=images
+                        )
+                    parsed = _parse_json_object(raw)
+                    latency_ms = max(1, int((time.perf_counter() - start) * 1000))
+                    safe_update_observation(
+                        obs,
+                        output=parsed,
+                        usage_details=usage,
+                        metadata={
+                            "feature": "ai_case",
+                            "attempts": attempt,
+                            "latency_ms": latency_ms,
+                        },
                     )
-                else:
-                    raw = self._call_configured_provider(system_prompt, payload_str, images=images)
-                parsed = _parse_json_object(raw)
-                latency_ms = max(1, int((time.perf_counter() - start) * 1000))
-                return ProviderCompletionResult(
-                    content=raw,
-                    parsed=parsed,
-                    model_version=self._settings.llm_model or "configured-llm",
-                    latency_ms=latency_ms,
-                    attempts=attempt,
-                )
-            except CaseProviderError as exc:
-                last_error = exc
-                if not exc.retryable or attempt >= max_attempts:
-                    raise
-            except (httpx.TimeoutException, TimeoutError) as exc:
-                last_error = CaseProviderError(
-                    code="PROVIDER_TIMEOUT",
-                    detail="AI model provider request timed out.",
-                    status_code=504,
-                    retryable=True,
-                )
-                if attempt >= max_attempts:
-                    raise last_error from exc
-            except httpx.HTTPStatusError as exc:
-                status_code = exc.response.status_code
-                retryable = status_code == 429 or status_code >= 500
-                last_error = CaseProviderError(
-                    code="PROVIDER_UNAVAILABLE",
-                    detail=f"AI model provider returned HTTP {status_code}.",
-                    status_code=503,
-                    retryable=retryable,
-                )
-                if not retryable or attempt >= max_attempts:
-                    raise last_error from exc
-            except (httpx.HTTPError, RuntimeError, ValueError) as exc:
-                last_error = CaseProviderError(
-                    code="PROVIDER_UNAVAILABLE",
-                    detail="AI model provider call failed.",
-                    status_code=503,
-                    retryable=True,
-                )
-                if attempt >= max_attempts:
-                    raise last_error from exc
+                    return ProviderCompletionResult(
+                        content=raw,
+                        parsed=parsed,
+                        model_version=model_name,
+                        latency_ms=latency_ms,
+                        attempts=attempt,
+                    )
+                except CaseProviderError as exc:
+                    last_error = exc
+                    if not exc.retryable or attempt >= max_attempts:
+                        raise
+                except (httpx.TimeoutException, TimeoutError) as exc:
+                    last_error = CaseProviderError(
+                        code="PROVIDER_TIMEOUT",
+                        detail="AI model provider request timed out.",
+                        status_code=504,
+                        retryable=True,
+                    )
+                    if attempt >= max_attempts:
+                        raise last_error from exc
+                except httpx.HTTPStatusError as exc:
+                    status_code = exc.response.status_code
+                    retryable = status_code == 429 or status_code >= 500
+                    last_error = CaseProviderError(
+                        code="PROVIDER_UNAVAILABLE",
+                        detail=f"AI model provider returned HTTP {status_code}.",
+                        status_code=503,
+                        retryable=retryable,
+                    )
+                    if not retryable or attempt >= max_attempts:
+                        raise last_error from exc
+                except (httpx.HTTPError, RuntimeError, ValueError) as exc:
+                    last_error = CaseProviderError(
+                        code="PROVIDER_UNAVAILABLE",
+                        detail="AI model provider call failed.",
+                        status_code=503,
+                        retryable=True,
+                    )
+                    if attempt >= max_attempts:
+                        raise last_error from exc
 
-            time.sleep(min(0.05 * attempt, 0.2))
+                time.sleep(min(0.05 * attempt, 0.2))
 
-        raise last_error or CaseProviderError(
-            code="PROVIDER_UNAVAILABLE",
-            detail="AI model provider call failed after retries.",
-            status_code=503,
-            retryable=False,
-        )
+            raise last_error or CaseProviderError(
+                code="PROVIDER_UNAVAILABLE",
+                detail="AI model provider call failed after retries.",
+                status_code=503,
+                retryable=False,
+            )
 
     def _call_configured_provider(
         self,
@@ -207,6 +238,18 @@ class CaseProviderAdapter:
         *,
         images: list[tuple[str, str]] | None = None,
     ) -> str:
+        raw, _usage = self._call_configured_provider_with_usage(
+            system_prompt, payload_str, images=images
+        )
+        return raw
+
+    def _call_configured_provider_with_usage(
+        self,
+        system_prompt: str,
+        payload_str: str,
+        *,
+        images: list[tuple[str, str]] | None = None,
+    ) -> tuple[str, dict[str, int] | None]:
         from app.features.department_ai.model_client import resolve_runtime_provider_and_model
 
         resolved_provider, model = resolve_runtime_provider_and_model(self._settings)
@@ -236,7 +279,15 @@ class CaseProviderAdapter:
             resp.raise_for_status()
             data = resp.json()
             try:
-                return str(data["candidates"][0]["content"]["parts"][0]["text"])
+                usage_meta = (
+                    data.get("usageMetadata") if isinstance(data.get("usageMetadata"), dict) else {}
+                )
+                usage = build_usage_details(
+                    prompt_tokens=int(usage_meta.get("promptTokenCount") or 0),
+                    completion_tokens=int(usage_meta.get("candidatesTokenCount") or 0),
+                    total_tokens=int(usage_meta.get("totalTokenCount") or 0),
+                )
+                return str(data["candidates"][0]["content"]["parts"][0]["text"]), usage
             except (KeyError, IndexError, TypeError) as exc:
                 raise CaseProviderError(
                     code="MALFORMED_MODEL_RESPONSE",
@@ -274,7 +325,13 @@ class CaseProviderAdapter:
             resp.raise_for_status()
             data = resp.json()
             try:
-                return str(data["choices"][0]["message"]["content"])
+                raw_usage = data.get("usage") if isinstance(data.get("usage"), dict) else {}
+                usage = build_usage_details(
+                    prompt_tokens=int(raw_usage.get("prompt_tokens") or 0),
+                    completion_tokens=int(raw_usage.get("completion_tokens") or 0),
+                    total_tokens=int(raw_usage.get("total_tokens") or 0),
+                )
+                return str(data["choices"][0]["message"]["content"]), usage
             except (KeyError, IndexError, TypeError) as exc:
                 raise CaseProviderError(
                     code="MALFORMED_MODEL_RESPONSE",

@@ -11,6 +11,13 @@ from typing import Any, Literal, Protocol
 import httpx
 
 from app.core.config import Settings
+from app.core.langfuse_tracing import (
+    build_usage_details,
+    is_in_active_generation,
+    observe_operation,
+    safe_update_observation,
+    summarize_turn_messages,
+)
 
 ModelErrorCode = Literal[
     "PROVIDER_UNCONFIGURED",
@@ -208,6 +215,76 @@ class HttpxDepartmentModelTransport:
                 status_code=503,
             )
 
+        if is_in_active_generation():
+            return self._execute_complete_turn_with_retries(
+                cleaned_provider=cleaned_provider,
+                api_key=api_key,
+                provider=provider,
+                model=model,
+                temperature=temperature,
+                messages=messages,
+                tools=tools,
+                timeout_seconds=timeout_seconds,
+                max_tokens=max_tokens,
+            )
+
+        with observe_operation(
+            name="generate-department-model-turn",
+            as_type="generation",
+            input=summarize_turn_messages(messages),
+            model=model,
+            model_parameters={
+                "provider": cleaned_provider,
+                "temperature": temperature,
+                "max_tokens": max_tokens,
+                "tool_count": len(tools),
+            },
+            metadata={
+                "feature": "department_ai",
+                "provider": cleaned_provider,
+                "available_tools": [t.name for t in tools[:20]],
+            },
+            settings=self._settings,
+        ) as obs:
+            resp = self._execute_complete_turn_with_retries(
+                cleaned_provider=cleaned_provider,
+                api_key=api_key,
+                provider=provider,
+                model=model,
+                temperature=temperature,
+                messages=messages,
+                tools=tools,
+                timeout_seconds=timeout_seconds,
+                max_tokens=max_tokens,
+            )
+            safe_update_observation(
+                obs,
+                output={
+                    "text": resp.text,
+                    "tool_calls": [tc.tool_name for tc in resp.tool_calls],
+                    "finish_reason": resp.finish_reason,
+                },
+                usage_details=build_usage_details(
+                    prompt_tokens=resp.prompt_tokens,
+                    completion_tokens=resp.completion_tokens,
+                    total_tokens=resp.total_tokens,
+                ),
+            )
+            return resp
+
+    def _execute_complete_turn_with_retries(
+        self,
+        *,
+        cleaned_provider: str,
+        api_key: str | None,
+        provider: str,
+        model: str,
+        temperature: float,
+        messages: list[ModelTurnMessage],
+        tools: list[ToolSchemaSpec],
+        timeout_seconds: float,
+        max_tokens: int,
+    ) -> ModelTurnResponse:
         max_attempts = max(1, min(self._settings.llm_max_retries, 2) + 1)
         effective_budget = max(0.5, float(timeout_seconds))
         min_attempt_budget = min(3.0, effective_budget)
@@ -280,7 +357,7 @@ class HttpxDepartmentModelTransport:
                     delay = min(0.5 * attempt, 1.5)
                 remaining_after_sleep = deadline - time.monotonic() - delay
                 if remaining_after_sleep < min_attempt_budget:
-                    # Do not burn the last second on a doomed retry; surface retryable error cleanly.
+                    # Do not burn the last second on a doomed retry; surface retryable error.
                     raise
                 time.sleep(delay)
 

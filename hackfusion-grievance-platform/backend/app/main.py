@@ -1,6 +1,8 @@
 """FastAPI application entrypoint for HackFusion."""
 
 import logging
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
@@ -23,6 +25,7 @@ from app.api.v1.public_transparency import router as public_transparency_router
 from app.api.v1.report_exports import router as report_exports_router
 from app.api.v1.temporal_geo import router as temporal_geo_router
 from app.core.config import Settings, get_settings
+from app.core.langfuse_tracing import shutdown_langfuse
 from app.features.access_hierarchy.router import router as access_hierarchy_router
 from app.features.activity_timeline.router import router as activity_timeline_router
 from app.features.ai_case.router import router as ai_case_router
@@ -54,11 +57,19 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     """Construct and configure the FastAPI application instance."""
     app_settings = settings or get_settings()
 
+    @asynccontextmanager
+    async def _lifespan(_app: FastAPI) -> AsyncIterator[None]:
+        try:
+            yield
+        finally:
+            shutdown_langfuse()
+
     application = FastAPI(
         title="LokSuno API",
         version=app_settings.app_version,
         docs_url="/docs" if app_settings.app_env != "production" else None,
         redoc_url="/redoc" if app_settings.app_env != "production" else None,
+        lifespan=_lifespan,
     )
 
     if settings is not None:

@@ -9,6 +9,11 @@ from datetime import UTC, datetime
 from typing import Any
 
 from app.core.auth import AuthenticatedCitizen
+from app.core.langfuse_tracing import (
+    observe_operation,
+    propagate_trace_attributes,
+    safe_update_observation,
+)
 from app.features.ai_support.app_navigator_agent import NavigationSubAgent
 from app.features.ai_support.attachment_intelligence import (
     AttachmentAnalysisSubAgent,
@@ -136,37 +141,78 @@ class CitizenSupportOrchestrator:
         actor_key = str(citizen.user_id) if citizen is not None else f"anon:{session.session_id}"
         self._rate_limiter.check_and_record(actor_key)
 
-        attachment_batch = None
-        if raw_attachments:
-            attachment_batch = await self._attachment_agent.analyze_uploads(
-                uploads=raw_attachments,
-                citizen_note=payload.content,
-                preferred_language=locale,
-                trace_id=trace_id,
+        user_id_label = str(citizen.user_id) if citizen is not None else "anonymous"
+        with observe_operation(
+            name="run-citizen-support-turn",
+            as_type="agent",
+            input={
+                "message": payload.content,
+                "language": locale,
+                "attachment_count": len(raw_attachments or []),
+            },
+            metadata={
+                "feature": "ai_support",
+                "trace_id": trace_id,
+                "language": locale,
+                "auth_state": auth_state,
+            },
+        ) as agent_obs:
+            with propagate_trace_attributes(
+                user_id=user_id_label,
+                session_id=str(session.session_id),
+                trace_name="run-citizen-support-turn",
+                tags=["citizen-support", locale, auth_state],
+                metadata={
+                    "feature": "ai_support",
+                    "locale": locale,
+                    "auth_state": auth_state,
+                    "app_trace_id": trace_id,
+                },
+            ):
+                attachment_batch = None
+                if raw_attachments:
+                    attachment_batch = await self._attachment_agent.analyze_uploads(
+                        uploads=raw_attachments,
+                        citizen_note=payload.content,
+                        preferred_language=locale,
+                        trace_id=trace_id,
+                    )
+
+                user_msg_record = SupportMessageRecord(
+                    message_id=uuid.uuid4(),
+                    session_id=session.session_id,
+                    turn_index=len(session.messages),
+                    role="citizen",
+                    content=payload.content,
+                    language=locale,
+                    attachments=(list(attachment_batch.attachments) if attachment_batch else []),
+                    created_at=now,
+                )
+
+                response = await self._turn_graph.run_turn(
+                    session=session,
+                    citizen=citizen,
+                    payload=payload,
+                    locale=locale,
+                    auth_state=auth_state,
+                    trace_id=trace_id,
+                    now=now,
+                    user_msg_record=user_msg_record,
+                    attachment_batch=attachment_batch,
+                )
+            safe_update_observation(
+                agent_obs,
+                output={
+                    "reply": response.reply,
+                    "intent": response.intent,
+                    "confidence_band": response.confidence_band,
+                    "clarification_needed": response.clarification_needed,
+                    "client_action": response.client_action,
+                    "tool_count": len(response.tool_executions),
+                    "tools": [t.tool_name for t in response.tool_executions[:10]],
+                },
             )
-
-        user_msg_record = SupportMessageRecord(
-            message_id=uuid.uuid4(),
-            session_id=session.session_id,
-            turn_index=len(session.messages),
-            role="citizen",
-            content=payload.content,
-            language=locale,
-            attachments=list(attachment_batch.attachments) if attachment_batch else [],
-            created_at=now,
-        )
-
-        return await self._turn_graph.run_turn(
-            session=session,
-            citizen=citizen,
-            payload=payload,
-            locale=locale,
-            auth_state=auth_state,
-            trace_id=trace_id,
-            now=now,
-            user_msg_record=user_msg_record,
-            attachment_batch=attachment_batch,
-        )
+            return response
 
     def _compose_reply(
         self,

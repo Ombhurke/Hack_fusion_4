@@ -44,6 +44,96 @@ class StubLangSmithTraceExporter:
         return f"ext_{trace.trace_id}"
 
 
+class LangfuseTraceExporter:
+    """Real Langfuse external exporter accepting strictly sanitized C7 synthetic traces."""
+
+    def __init__(self) -> None:
+        self.backend_name = "langfuse"
+
+    def export_sanitized_trace(self, trace: C7ExternalSanitizedTrace) -> str:
+        from app.core.langfuse_tracing import (
+            flush_langfuse,
+            get_langfuse_client,
+            observe_operation,
+            propagate_trace_attributes,
+        )
+
+        client = get_langfuse_client()
+        if client is None:
+            raise ConnectionError("Langfuse client is unconfigured or disabled.")
+
+        with observe_operation(
+            name="export-v4-sanitized-trace",
+            as_type="chain",
+            input={
+                "action_id": trace.action_id,
+                "trace_id": trace.trace_id,
+                "decision_rule_id": trace.decision_rule_id,
+            },
+            output={
+                "redacted_summary": trace.redacted_summary,
+                "executed_tools": list(trace.executed_tools),
+                "visibility": trace.visibility,
+            },
+            metadata={
+                "epoch": trace.epoch,
+                "no_private_payload": trace.no_private_payload,
+                "occurred_at": trace.occurred_at.isoformat(),
+            },
+        ) as obs:
+            with propagate_trace_attributes(
+                trace_name="export-v4-sanitized-trace",
+                tags=["v4-telemetry", "c7-sanitized"],
+                metadata={"action_id": trace.action_id, "decision_rule_id": trace.decision_rule_id},
+            ):
+                ext_trace_id = getattr(obs, "trace_id", None) or trace.trace_id
+        flush_langfuse()
+        return f"lf_{ext_trace_id}"
+
+
+class LangSmithTraceExporter:
+    """Real LangSmith external exporter accepting strictly sanitized C7 synthetic traces."""
+
+    def __init__(self) -> None:
+        self.backend_name = "langsmith"
+
+    def export_sanitized_trace(self, trace: C7ExternalSanitizedTrace) -> str:
+        from app.core.langsmith_tracing import (
+            flush_langsmith,
+            get_langsmith_client,
+            start_langsmith_run,
+        )
+
+        if get_langsmith_client() is None:
+            raise ConnectionError("LangSmith client is unconfigured or disabled.")
+
+        handle = start_langsmith_run(
+            name="export-v4-sanitized-trace",
+            as_type="chain",
+            safe_input={
+                "action_id": trace.action_id,
+                "trace_id": trace.trace_id,
+                "decision_rule_id": trace.decision_rule_id,
+            },
+            safe_output={
+                "redacted_summary": trace.redacted_summary,
+                "executed_tools": list(trace.executed_tools),
+                "visibility": trace.visibility,
+            },
+            safe_metadata={
+                "epoch": trace.epoch,
+                "no_private_payload": trace.no_private_payload,
+                "occurred_at": trace.occurred_at.isoformat(),
+            },
+        )
+        if handle is None:
+            raise ConnectionError("LangSmith run creation failed.")
+        ext_id = handle.run_id or trace.trace_id
+        handle.finish()
+        flush_langsmith()
+        return f"ls_{ext_id}"
+
+
 def _nearest_rank_percentile(sorted_values: list[int], percentile: float) -> float | None:
     if not sorted_values:
         return None

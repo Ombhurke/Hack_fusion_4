@@ -9,11 +9,16 @@ description = "HackFusion agentic multilingual grievance-redressal backend API"
 requires-python = ">=3.14"
 dependencies = [
     "PyJWT[crypto]>=2.10.0,<3.0.0",
+    "arize-otel",
     "fastapi>=0.115.0,<1.0.0",
     "fpdf2>=2.9.0,<3.0.0",
     "google-genai>=3.12.0,<4.0.0",
     "httpx>=0.27.0,<1.0.0",
+    "langfuse>=5.0.0,<6.0.0",
     "langgraph>=1.0.0,<2.0.0",
+    "langsmith",
+    "openinference-instrumentation-google-genai",
+    "openinference-semantic-conventions",
     "pillow>=12.0.0,<14.0.0",
     "psycopg[binary]>=3.2.0,<4.0.0",
     "pydantic>=2.10.0,<3.0.0",

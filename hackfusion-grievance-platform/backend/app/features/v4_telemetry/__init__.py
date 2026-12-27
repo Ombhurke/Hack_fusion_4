@@ -13,6 +13,8 @@ from .schemas import (
 )
 from .service import (
     ExternalTraceExporter,
+    LangfuseTraceExporter,
+    LangSmithTraceExporter,
     StubLangSmithTraceExporter,
     V4TraceExportAndTelemetryService,
 )
@@ -20,6 +22,8 @@ from .service import (
 __all__ = [
     "ContestProofStatus",
     "ExternalTraceExporter",
+    "LangfuseTraceExporter",
+    "LangSmithTraceExporter",
     "RoleRedactionView",
     "StubLangSmithTraceExporter",
     "TelemetryAttemptSample",

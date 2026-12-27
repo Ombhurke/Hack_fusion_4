@@ -13,6 +13,11 @@ from typing import Any, Literal, Protocol
 import httpx
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
+from app.core.langfuse_tracing import (
+    build_usage_details,
+    observe_operation,
+    safe_update_observation,
+)
 from app.features.ai_support.config import AiSupportSettings
 from app.features.ai_support.errors import SupportErrorCode, SupportRuntimeError
 from app.features.ai_support.schemas import (
@@ -422,6 +427,63 @@ class OpenAICompatibleSupportProvider:
             "Content-Type": "application/json",
         }
 
+        safe_ctx = [
+            {"role": str(m.get("role", "user")), "content": str(m.get("content", ""))[:400]}
+            for m in request.context_messages[-4:]
+        ]
+        with observe_operation(
+            name="generate-citizen-support-response",
+            as_type="generation",
+            input={
+                "user_message": request.user_message,
+                "context_turns": safe_ctx,
+                "image_count": len(request.images),
+            },
+            model=self._settings.model,
+            model_parameters={"temperature": 0.2, "provider": self.provider_label},
+            metadata={
+                "feature": "ai_support",
+                "provider": self.provider_label,
+                "language": request.preferred_language,
+                "trace_id": request.trace_id,
+                "available_tools": [
+                    str(t.get("name") or t.get("function", {}).get("name") or "")
+                    for t in request.available_tools[:20]
+                    if isinstance(t, dict)
+                ],
+            },
+        ) as obs:
+            parsed_json, usage = await self._post_json_with_retries(
+                url=url,
+                headers=headers,
+                payload=payload,
+                locale=request.preferred_language,
+            )
+            safe_update_observation(
+                obs,
+                output={
+                    "intent": parsed_json.get("intent"),
+                    "draft_stage": parsed_json.get("draft_stage"),
+                    "reply": parsed_json.get("reply"),
+                    "visual_summary": parsed_json.get("visual_summary"),
+                    "proposed_tool_calls": [
+                        tc.get("tool_name")
+                        for tc in (parsed_json.get("proposed_tool_calls") or [])
+                        if isinstance(tc, dict)
+                    ],
+                },
+                usage_details=usage,
+            )
+            return parsed_json
+
+    async def _post_json_with_retries(
+        self,
+        *,
+        url: str,
+        headers: dict[str, str],
+        payload: dict[str, Any],
+        locale: SupportedLocale,
+    ) -> tuple[dict[str, Any], dict[str, int] | None]:
         last_exc: Exception | None = None
         for attempt in range(self._settings.max_provider_retries + 1):
             try:
@@ -434,7 +496,7 @@ class OpenAICompatibleSupportProvider:
                 raise SupportRuntimeError(
                     SupportErrorCode.PROVIDER_UNAVAILABLE,
                     retryable=True,
-                    locale=request.preferred_language,
+                    locale=locale,
                 ) from exc
 
             if resp.status_code == 429 or resp.status_code >= 500:
@@ -449,7 +511,7 @@ class OpenAICompatibleSupportProvider:
                     SupportErrorCode.PROVIDER_UNAVAILABLE,
                     detail=(f"{self.provider_label} returned temporary HTTP {resp.status_code}."),
                     retryable=True,
-                    locale=request.preferred_language,
+                    locale=locale,
                 )
                 if attempt < self._settings.max_provider_retries:
                     await asyncio.sleep(0.6 * (attempt + 1))
@@ -466,7 +528,7 @@ class OpenAICompatibleSupportProvider:
                         f"{self.provider_label} rejected API credentials (HTTP {resp.status_code})."
                     ),
                     retryable=True,
-                    locale=request.preferred_language,
+                    locale=locale,
                 )
             if resp.status_code != 200:
                 logger.warning(
@@ -483,13 +545,19 @@ class OpenAICompatibleSupportProvider:
                         f"HTTP {resp.status_code}."
                     ),
                     retryable=False,
-                    locale=request.preferred_language,
+                    locale=locale,
                 )
 
             try:
                 body = resp.json()
                 raw_content = body["choices"][0]["message"]["content"]
-                return _extract_json_object(raw_content)
+                raw_usage = body.get("usage") if isinstance(body.get("usage"), dict) else {}
+                usage = build_usage_details(
+                    prompt_tokens=int(raw_usage.get("prompt_tokens") or 0),
+                    completion_tokens=int(raw_usage.get("completion_tokens") or 0),
+                    total_tokens=int(raw_usage.get("total_tokens") or 0),
+                )
+                return _extract_json_object(raw_content), usage
             except (KeyError, IndexError, TypeError, json.JSONDecodeError) as exc:
                 logger.warning(
                     "Primary %s provider invalid JSON response: %s",
@@ -500,7 +568,7 @@ class OpenAICompatibleSupportProvider:
                     SupportErrorCode.INVALID_PROVIDER_RESPONSE,
                     detail=f"{self.provider_label} returned an invalid response structure.",
                     retryable=False,
-                    locale=request.preferred_language,
+                    locale=locale,
                 ) from exc
 
         raise SupportRuntimeError(
@@ -513,7 +581,7 @@ class OpenAICompatibleSupportProvider:
                 else str(last_exc)
             ),
             retryable=True,
-            locale=request.preferred_language,
+            locale=locale,
         )
 
     async def generate_support_turn(self, request: SupportLLMRequest) -> SupportLLMResponse:
@@ -649,47 +717,79 @@ class OllamaSupportProvider:
     async def generate_raw_json(self, request: SupportLLMRequest) -> dict[str, Any]:
         """Run a multimodal or text JSON completion via local Ollama /api/chat."""
         base = self._settings.ollama_base_url.rstrip("/")
-        try:
-            async with httpx.AsyncClient(timeout=self._settings.ollama_timeout_seconds) as client:
-                model_name = await self.discover_and_select_model(client)
-                payload = {
-                    "model": model_name,
-                    "messages": _build_chat_messages(request, ollama_mode=True),
-                    "stream": False,
-                    "format": "json",
-                    "options": {"temperature": 0.2, "num_predict": 800},
-                }
-                resp = await client.post(f"{base}/api/chat", json=payload)
-        except httpx.TimeoutException as exc:
-            raise SupportRuntimeError(
-                SupportErrorCode.PROVIDER_TIMEOUT,
-                retryable=True,
-                locale=request.preferred_language,
-            ) from exc
-        except httpx.HTTPError as exc:
-            raise SupportRuntimeError(
-                SupportErrorCode.PROVIDER_UNAVAILABLE,
-                retryable=True,
-                locale=request.preferred_language,
-            ) from exc
+        with observe_operation(
+            name="generate-citizen-support-ollama-response",
+            as_type="generation",
+            input={
+                "user_message": request.user_message,
+                "image_count": len(request.images),
+            },
+            model=self._settings.ollama_model,
+            model_parameters={"temperature": 0.2, "provider": "ollama"},
+            metadata={
+                "feature": "ai_support",
+                "provider": "ollama",
+                "language": request.preferred_language,
+                "trace_id": request.trace_id,
+            },
+        ) as obs:
+            try:
+                async with httpx.AsyncClient(
+                    timeout=self._settings.ollama_timeout_seconds
+                ) as client:
+                    model_name = await self.discover_and_select_model(client)
+                    payload = {
+                        "model": model_name,
+                        "messages": _build_chat_messages(request, ollama_mode=True),
+                        "stream": False,
+                        "format": "json",
+                        "options": {"temperature": 0.2, "num_predict": 800},
+                    }
+                    resp = await client.post(f"{base}/api/chat", json=payload)
+            except httpx.TimeoutException as exc:
+                raise SupportRuntimeError(
+                    SupportErrorCode.PROVIDER_TIMEOUT,
+                    retryable=True,
+                    locale=request.preferred_language,
+                ) from exc
+            except httpx.HTTPError as exc:
+                raise SupportRuntimeError(
+                    SupportErrorCode.PROVIDER_UNAVAILABLE,
+                    retryable=True,
+                    locale=request.preferred_language,
+                ) from exc
 
-        if resp.status_code != 200:
-            raise SupportRuntimeError(
-                SupportErrorCode.PROVIDER_UNAVAILABLE,
-                retryable=True,
-                locale=request.preferred_language,
-            )
+            if resp.status_code != 200:
+                raise SupportRuntimeError(
+                    SupportErrorCode.PROVIDER_UNAVAILABLE,
+                    retryable=True,
+                    locale=request.preferred_language,
+                )
 
-        try:
-            body = resp.json()
-            raw_content = body["message"]["content"]
-            return _extract_json_object(raw_content)
-        except (KeyError, TypeError, json.JSONDecodeError) as exc:
-            raise SupportRuntimeError(
-                SupportErrorCode.INVALID_PROVIDER_RESPONSE,
-                retryable=False,
-                locale=request.preferred_language,
-            ) from exc
+            try:
+                body = resp.json()
+                raw_content = body["message"]["content"]
+                parsed = _extract_json_object(raw_content)
+                usage = build_usage_details(
+                    prompt_tokens=int(body.get("prompt_eval_count") or 0),
+                    completion_tokens=int(body.get("eval_count") or 0),
+                )
+                safe_update_observation(
+                    obs,
+                    model=model_name,
+                    output={
+                        "intent": parsed.get("intent"),
+                        "reply": parsed.get("reply"),
+                    },
+                    usage_details=usage,
+                )
+                return parsed
+            except (KeyError, TypeError, json.JSONDecodeError) as exc:
+                raise SupportRuntimeError(
+                    SupportErrorCode.INVALID_PROVIDER_RESPONSE,
+                    retryable=False,
+                    locale=request.preferred_language,
+                ) from exc
 
     async def generate_support_turn(self, request: SupportLLMRequest) -> SupportLLMResponse:
         parsed_json = await self.generate_raw_json(request)

@@ -17,6 +17,13 @@ from uuid import UUID
 
 from langgraph.graph import END, START, StateGraph
 
+from app.core.langfuse_tracing import (
+    build_usage_details,
+    observe_operation,
+    propagate_trace_attributes,
+    safe_update_observation,
+    summarize_turn_messages,
+)
 from app.features.ai_case.guardrails import redact_secrets
 from app.features.department_ai.checkpoint_store import (
     CheckpointSink,
@@ -209,40 +216,77 @@ class DepartmentEmployeeGraphRunner:
 
             next_step = state["steps_used"] + 1
             msgs = _deserialize_messages(state["messages"])
-            try:
-                resp = self._transport.complete_turn(
-                    provider=state["model_provider"],
-                    model=state["model_name"],
-                    temperature=state["temperature"],
-                    messages=msgs,
-                    tools=permitted_tools,
-                    timeout_seconds=remaining_budget,
-                    max_tokens=remaining_tokens,
-                )
-            except ModelRuntimeError as exc:
-                elapsed_after = _current_elapsed_ms()
-                is_resumable = exc.code in {"PROVIDER_TIMEOUT", "PROVIDER_UNAVAILABLE"} and bool(
-                    exc.retryable
-                )
-                _emit(
-                    "department_ai.model_failed",
-                    {
-                        "step": next_step,
+            with observe_operation(
+                name="generate-department-ai-step",
+                as_type="generation",
+                input=summarize_turn_messages(msgs),
+                model=state["model_name"],
+                model_parameters={
+                    "provider": state["model_provider"],
+                    "temperature": state["temperature"],
+                    "max_tokens": remaining_tokens,
+                    "step": next_step,
+                },
+                metadata={
+                    "feature": "department_ai",
+                    "department_code": tool_context.source_department_id,
+                    "step": next_step,
+                    "available_tools": [t.name for t in permitted_tools[:20]],
+                },
+            ) as gen_obs:
+                try:
+                    resp = self._transport.complete_turn(
+                        provider=state["model_provider"],
+                        model=state["model_name"],
+                        temperature=state["temperature"],
+                        messages=msgs,
+                        tools=permitted_tools,
+                        timeout_seconds=remaining_budget,
+                        max_tokens=remaining_tokens,
+                    )
+                except ModelRuntimeError as exc:
+                    safe_update_observation(
+                        gen_obs,
+                        level="ERROR",
+                        status_message=f"{exc.code}: {exc.detail}",
+                    )
+                    elapsed_after = _current_elapsed_ms()
+                    is_resumable = exc.code in {
+                        "PROVIDER_TIMEOUT",
+                        "PROVIDER_UNAVAILABLE",
+                    } and bool(exc.retryable)
+                    _emit(
+                        "department_ai.model_failed",
+                        {
+                            "step": next_step,
+                            "error_code": exc.code,
+                            "resumable": is_resumable,
+                        },
+                        steps=next_step,
+                        tools=state["tool_calls_used"],
+                    )
+                    return {
+                        "steps_used": next_step,
+                        "elapsed_active_ms": elapsed_after,
+                        "run_status": "failed",
                         "error_code": exc.code,
+                        "error_detail": exc.detail,
                         "resumable": is_resumable,
+                        "pending_tool_calls": [],
+                    }
+                safe_update_observation(
+                    gen_obs,
+                    output={
+                        "text": resp.text,
+                        "tool_calls": [tc.tool_name for tc in resp.tool_calls],
+                        "finish_reason": resp.finish_reason,
                     },
-                    steps=next_step,
-                    tools=state["tool_calls_used"],
+                    usage_details=build_usage_details(
+                        prompt_tokens=resp.prompt_tokens,
+                        completion_tokens=resp.completion_tokens,
+                        total_tokens=resp.total_tokens,
+                    ),
                 )
-                return {
-                    "steps_used": next_step,
-                    "elapsed_active_ms": elapsed_after,
-                    "run_status": "failed",
-                    "error_code": exc.code,
-                    "error_detail": exc.detail,
-                    "resumable": is_resumable,
-                    "pending_tool_calls": [],
-                }
 
             elapsed_after = _current_elapsed_ms()
             new_tokens_used = tokens_used + estimate_turn_tokens(msgs, resp)
@@ -384,10 +428,30 @@ class DepartmentEmployeeGraphRunner:
                         "pending_tool_calls": [],
                     }
                 active_store.record_tool_invocation(run_id, c_id, t_name, is_read_only, "started")
-                outcome = self._tool_executor.execute_gated_call(current_ctx, t_name, args)
+                sanitized_args = {k: redact_secrets(str(v))[:160] for k, v in args.items()}
+                with observe_operation(
+                    name=f"tool-{t_name}",
+                    as_type="tool",
+                    input={"tool_name": t_name, "arguments": sanitized_args},
+                    metadata={
+                        "feature": "department_ai",
+                        "tool_name": t_name,
+                        "is_read_only": is_read_only,
+                        "call_id": c_id,
+                    },
+                ) as tool_obs:
+                    outcome = self._tool_executor.execute_gated_call(current_ctx, t_name, args)
+                    safe_update_observation(
+                        tool_obs,
+                        output={
+                            "allowed": outcome.allowed,
+                            "policy_outcome": outcome.policy_outcome,
+                            "summary": outcome.safe_summary,
+                        },
+                        level="DEFAULT" if outcome.allowed else "WARNING",
+                    )
                 used += 1
 
-                sanitized_args = {k: redact_secrets(str(v))[:160] for k, v in args.items()}
                 receipt: ToolExecutionReceipt = {
                     "call_id": c_id,
                     "tool_name": t_name,
@@ -482,19 +546,68 @@ class DepartmentEmployeeGraphRunner:
             )
             base_elapsed_ms = max(base_elapsed_ms, saved_elapsed)
 
-        final_state = graph.invoke(initial_state, config=cfg)
-        elapsed_total_ms = max(_current_elapsed_ms(), int(final_state.get("elapsed_active_ms", 0)))
-        segment_duration_ms = max(1, int((time.monotonic() - segment_started_mono) * 1000))
-        final_status = final_state["run_status"]
-        if final_status == "running":
-            final_status = "failed"
-            error_code = final_state.get("error_code") or "EXECUTION_INCOMPLETE"
-            error_detail = (
-                final_state.get("error_detail") or "Agent graph ended without a final answer."
+        root_input: dict[str, Any] = {"resumed": initial_state is None}
+        if initial_state is not None:
+            user_turns = [m for m in initial_state.get("messages", []) if m.get("role") == "user"]
+            if user_turns:
+                root_input["message"] = str(user_turns[-1].get("content") or "")[:600]
+            root_input["model"] = initial_state.get("model_name")
+        dept_code = tool_context.source_department_id or "department"
+        actor_label = "system" if tool_context.is_system_worker else str(tool_context.actor_user_id)
+
+        with observe_operation(
+            name="run-department-ai-turn",
+            as_type="agent",
+            input=root_input,
+            metadata={
+                "feature": "department_ai",
+                "run_id": str(run_id),
+                "department_code": dept_code,
+                "scope_mode": tool_context.scope_mode,
+                "revision_number": published_revision_number,
+                "resumed": initial_state is None,
+            },
+        ) as agent_obs:
+            with propagate_trace_attributes(
+                user_id=actor_label,
+                session_id=str(thread_id),
+                trace_name="run-department-ai-turn",
+                tags=["department-ai", dept_code],
+                metadata={
+                    "feature": "department_ai",
+                    "department_code": dept_code,
+                    "run_id": str(run_id),
+                    "scope_mode": tool_context.scope_mode,
+                },
+            ):
+                final_state = graph.invoke(initial_state, config=cfg)
+            elapsed_total_ms = max(
+                _current_elapsed_ms(), int(final_state.get("elapsed_active_ms", 0))
             )
-        else:
-            error_code = final_state.get("error_code")
-            error_detail = final_state.get("error_detail")
+            segment_duration_ms = max(1, int((time.monotonic() - segment_started_mono) * 1000))
+            final_status = final_state["run_status"]
+            if final_status == "running":
+                final_status = "failed"
+                error_code = final_state.get("error_code") or "EXECUTION_INCOMPLETE"
+                error_detail = (
+                    final_state.get("error_detail") or "Agent graph ended without a final answer."
+                )
+            else:
+                error_code = final_state.get("error_code")
+                error_detail = final_state.get("error_detail")
+            safe_update_observation(
+                agent_obs,
+                output={
+                    "status": final_status,
+                    "assistant_text": final_state["final_answer"] or None,
+                    "steps_used": int(final_state["steps_used"]),
+                    "tool_calls_used": int(final_state["tool_calls_used"]),
+                    "tokens_used": int(final_state.get("tokens_used", 0)),
+                    "error_code": error_code,
+                },
+                level="ERROR" if final_status == "failed" else "DEFAULT",
+                status_message=error_detail if final_status == "failed" else None,
+            )
 
         checkpoint_snapshot = {
             "thread_id": str(thread_id),

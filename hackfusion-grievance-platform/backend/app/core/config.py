@@ -196,6 +196,27 @@ class Settings(BaseSettings):
     # Phase 4/A09 Explicit Dispute Policy Profile (default keeps municipality supervisor review)
     dispute_policy_profile: Literal["municipality", "contest"] = "municipality"
 
+    # Langfuse Observability & Tracing (optional; fail-open, PII-redacted)
+    langfuse_public_key: str | None = None
+    langfuse_secret_key: str | None = None
+    langfuse_base_url: str | None = None
+    langfuse_host: str | None = None
+    langfuse_enabled: bool | None = None
+    langfuse_environment: str | None = None
+
+    # Arize AX Observability (arize-otel + OpenInference; coexists with Langfuse)
+    arize_space_id: str | None = None
+    arize_api_key: str | None = None
+    arize_project_name: str = "loksuno-grievance-platform"
+    arize_endpoint: str | None = None
+    arize_enabled: bool | None = None
+
+    # LangSmith Observability (RunTree; supports regional endpoints e.g. AWS US)
+    langsmith_api_key: str | None = None
+    langsmith_endpoint: str = "https://api.smith.langchain.com"
+    langsmith_project: str = "loksuno-grievance-platform"
+    langsmith_tracing: bool | None = None
+
     @field_validator("cors_origins", mode="before")
     @classmethod
     def _parse_cors_origins(cls, value: Any) -> list[str]:
