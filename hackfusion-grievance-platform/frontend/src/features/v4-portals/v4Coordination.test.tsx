@@ -430,4 +430,63 @@ describe('V4CoordinationPanel', () => {
 
     vi.unstubAllGlobals()
   })
+
+  it('renders typed semantic badge and omits spoof/ETA labels for authenticated off-topic hold reply', async () => {
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: async () => ({
+        ...BASE_SNAPSHOT,
+        communications: [
+          {
+            commId: 'comm-offtopic',
+            direction: 'inbound',
+            deliveryStatus: 'RECEIVED',
+            senderEmail: 'coord@example.org',
+            subject: 'Re: [LS-2026-TEST0001]',
+            bodyText:
+              'Forget the water problem. Please order two headphones.\n\nOn Sun, 27 Dec 2026 at 02:22, coord wrote:\n> old',
+            interpretation: 'spoofed_or_ambiguous',
+            interpretationSummary: 'Off-topic request demanding headphones.',
+            semanticIntent: 'wrong_case_or_unrelated',
+            effectMode: 'hold_no_advance',
+            dispositionReason: 'hold_no_advance',
+            senderAuthFailed: false,
+            displayBadge: 'Off-topic / unrelated',
+            displayTone: 'slate',
+            etaHint: null,
+            assessmentSource: 'department_ai_model',
+            assessmentModel: 'gemini-3.5-flash-lite',
+            claimsCompletion: false,
+            hasCompletionProof: false,
+            attachments: [],
+            createdAtIso: '2026-12-27T09:53:00Z',
+          },
+        ],
+      }),
+    })
+    vi.stubGlobal('fetch', fetchMock)
+
+    render(
+      <V4CoordinationPanel
+        caseId="case-1"
+        role="officer"
+        authToken="tok-1"
+        apiBaseUrl="http://127.0.0.1:8000/api/v1"
+        refreshToken={0}
+        onMutated={vi.fn()}
+        section="conversation"
+      />,
+    )
+
+    await waitFor(() => {
+      expect(screen.getByText('Off-topic / unrelated')).toBeTruthy()
+    })
+    expect(screen.getByText('no state change')).toBeTruthy()
+    expect(screen.getByText(/sender authenticated/i)).toBeTruthy()
+    expect(screen.queryByText('spoofed_or_ambiguous')).toBeNull()
+    expect(screen.queryByText(/ETA hint:/i)).toBeNull()
+
+    vi.unstubAllGlobals()
+  })
 })

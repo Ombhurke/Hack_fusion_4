@@ -46,7 +46,6 @@ from app.features.department_ai.email_attachment_ingest import (
 from app.features.department_ai.email_repository import PostgresEmailRepository
 from app.features.department_ai.email_service import _utc_from_ms
 from app.features.department_ai.fieldwork_contacts import (
-    extract_reply_eta_hint,
     is_auto_reply_or_loop,
 )
 from app.features.department_ai.gmail_client import (
@@ -137,6 +136,162 @@ def _parse_model_json_lenient(raw_text: str) -> dict[str, Any]:
         if not isinstance(parsed, dict):
             raise ValueError("Model JSON root must be an object.") from exc
         return parsed
+
+
+_HEADER_META_LINE_RE = re.compile(
+    r"(?im)^\s*(?:sent|date|from|to|cc|subject)\s*:"
+)
+
+_EXPLICIT_ETA_COMMITMENT_RE = re.compile(
+    r"\b((?:by|within|in|before|until|eta[:\s]*)\s*"
+    r"(?:tomorrow(?:\s+(?:morning|afternoon|evening|night|\d{1,2}(?::\d{2})?\s*(?:am|pm)))?|"
+    r"today(?:\s+(?:morning|afternoon|evening|night|\d{1,2}(?::\d{2})?\s*(?:am|pm)))?|"
+    r"tonight|"
+    r"next\s+(?:day|week)|"
+    r"\d{1,2}\s+(?:hour|hr|day|week)s?|"
+    r"\d{4}-\d{2}-\d{2}|"
+    r"\d{1,2}\s+(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*(?:\s+20\d{2})?))\b",
+    re.IGNORECASE,
+)
+
+_ETA_COMMITMENT_CUE_RE = re.compile(
+    r"\b(?:by|within|before|until|eta|tomorrow|today|tonight|next\s+(?:day|week)|"
+    r"\d{1,2}\s*(?:hour|hr|day|week)s?|\d{1,2}(?::\d{2})?\s*(?:am|pm)|"
+    r"visit|inspect|schedule[d]?|dispatch|restore|complete|finish|repair|expect)\b",
+    re.IGNORECASE,
+)
+
+_SENDER_AUTH_FAILURE_REASONS = frozenset({"spoof_suspect", "sender_mismatch", "auth_failed"})
+
+
+def _strip_headers_and_quotes(body_text: str) -> str:
+    new_only = strip_quoted_reply_text(body_text)
+    if not new_only:
+        return ""
+    lines = [
+        ln
+        for ln in new_only.splitlines()
+        if not ln.lstrip().startswith(">") and not _HEADER_META_LINE_RE.match(ln)
+    ]
+    return "\n".join(lines).strip()
+
+
+def extract_grounded_eta_hint(
+    body_text: str,
+    candidate_eta: str | None = None,
+    *,
+    effect_mode: str | None = None,
+) -> str | None:
+    """Return an ETA ONLY when explicitly grounded as a time commitment in NEW reply text.
+
+    Never returns quoted email dates, header timestamps, model-invented dates, or any ETA
+    for `hold_no_advance` replies.
+    """
+    if (effect_mode or "").strip().lower() == "hold_no_advance":
+        return None
+    reply_only = _strip_headers_and_quotes(body_text)
+    if not reply_only:
+        return None
+
+    low_reply = re.sub(r"\s+", " ", reply_only.lower()).strip()
+    cand = str(candidate_eta or "").strip()
+    if cand and cand.lower() not in {"null", "none", "n/a"}:
+        low_cand = re.sub(r"\s+", " ", cand.lower()).strip()
+        # Reject any model-invented ETA whose alphanumeric tokens are not all present in NEW reply text.
+        cand_tokens = re.findall(r"[a-z0-9]+", low_cand)
+        if cand_tokens and all(tok in low_reply for tok in cand_tokens):
+            if _ETA_COMMITMENT_CUE_RE.search(low_reply):
+                return cand[:80]
+        return None
+
+    if (effect_mode or "").strip().lower() not in {"acknowledge_and_wait", "route_rework_or_review"}:
+        return None
+    m = _EXPLICIT_ETA_COMMITMENT_RE.search(reply_only)
+    if m:
+        return m.group(1).strip()[:80]
+    return None
+
+
+def resolve_reply_badge(
+    *,
+    interpretation: str | None,
+    quarantine_reason: str | None,
+    semantic_intent: str | None,
+    effect_mode: str | None,
+    disposition_reason: str | None,
+    claims_completion: bool = False,
+    has_completion_proof: bool = False,
+    assessment_source: str | None = None,
+) -> tuple[str, Literal["neutral", "accent", "amber", "red", "slate"], bool]:
+    """Return `(display_badge, display_tone, sender_auth_failed)` from typed assessment."""
+    q_reason = (quarantine_reason or "").strip().lower()
+    interp = (interpretation or "").strip().lower()
+    intent = (semantic_intent or "").strip().lower()
+    eff = (effect_mode or "").strip().lower()
+    disp = (disposition_reason or "").strip().lower()
+    src = (assessment_source or "").strip().lower()
+
+    if q_reason in _SENDER_AUTH_FAILURE_REASONS:
+        return (
+            "Sender auth failed" if q_reason == "spoof_suspect" else "Sender mismatch",
+            "red",
+            True,
+        )
+    if q_reason == "ambiguous_thread_dispatch":
+        return ("Ambiguous thread match", "amber", False)
+    if interp == "auto_reply_ignored":
+        return ("Auto-reply ignored", "neutral", False)
+
+    stale_map = {
+        "stale_epoch": "Stale reply (prior epoch)",
+        "superseded_dispatch": "Superseded dispatch",
+        "reassigned_party": "Reassigned party",
+        "task_cancelled": "Task cancelled",
+        "task_not_active": "Task inactive",
+        "grievance_not_active": "Case stage locked",
+        "stage_not_permitted": "Stage not permitted",
+        "concurrent_conflict": "Concurrent update conflict",
+        "unverified_dispatch_epoch": "Unverified dispatch epoch",
+    }
+    if disp in stale_map:
+        return (stale_map[disp], "neutral", False)
+
+    if intent == "suspicious_or_injection":
+        return ("Suspicious instruction (held)", "red", False)
+    if intent == "authority_impersonation":
+        return ("Authority claim (held)", "red", False)
+    if intent == "wrong_case_or_unrelated":
+        return ("Off-topic / unrelated", "slate", False)
+    if intent == "ambiguous_or_vague":
+        return ("Ambiguous / vague", "amber", False)
+    if intent == "unclassifiable_model_failed" or src == "model_unavailable_pending_review":
+        return ("Manual review needed", "amber", False)
+
+    if intent == "meaningful_acknowledgment" or interp == "acknowledgment":
+        return ("Acknowledged", "accent", False)
+    if intent == "eta_update":
+        return ("ETA update", "accent", False)
+    if intent == "substantive_progress" or interp == "work_in_progress":
+        return ("Work in progress", "accent", False)
+    if intent == "partial_completion":
+        return ("Partial progress", "amber", False)
+    if intent in {"unsuccessful_repair", "sarcastic_or_contradictory"} or interp == "unsuccessful_repair":
+        return ("Issue unresolved", "amber", False)
+    if intent == "clarification_requested" or interp == "clarification_requested":
+        return ("Clarification requested", "amber", False)
+    if intent == "refusal_or_wrong_person":
+        return ("Wrong assignee / refused", "amber", False)
+    if intent == "claimed_completion" or interp in {"claimed_completion", "missing_evidence"} or claims_completion:
+        return (
+            "Completion claimed (unverified)"
+            if has_completion_proof
+            else "Completion claimed (missing proof)",
+            "amber",
+            False,
+        )
+    if eff == "hold_no_advance" or interp == "spoofed_or_ambiguous":
+        return ("Off-topic / held for review", "slate", False)
+    return (interp.replace("_", " ").capitalize() if interp else "Reply received", "neutral", False)
 
 
 def map_category_to_v4(category: str) -> str:
@@ -848,7 +1003,7 @@ def assess_inbound_reply_with_model(
         return ReplyAssessmentResult(
             category="unrelated",
             summary="AI model is not configured; officer review of the reply is required without advancing workflow.",
-            eta_hint=extract_reply_eta_hint(reply_only),
+            eta_hint=None,
             claims_completion=False,
             has_completion_proof=False,
             has_substantive_findings=False,
@@ -967,7 +1122,7 @@ def assess_inbound_reply_with_model(
                 "Received reply preserved, but automated AI assessment was temporarily "
                 "unavailable. Retry sync or review manually."
             ),
-            eta_hint=extract_reply_eta_hint(reply_only),
+            eta_hint=None,
             claims_completion=False,
             has_completion_proof=bool(validated_photos or validated_docs),
             has_substantive_findings=False,
@@ -1143,10 +1298,10 @@ def assess_inbound_reply_with_model(
                 category = "missing_evidence"
 
     raw_eta = parsed.get("eta_hint")
-    eta_hint = (
-        str(raw_eta).strip()[:80]
-        if isinstance(raw_eta, str) and raw_eta.strip() and raw_eta.strip().lower() != "null"
-        else extract_reply_eta_hint(reply_only)
+    eta_hint = extract_grounded_eta_hint(
+        body_text,
+        raw_eta if isinstance(raw_eta, str) else None,
+        effect_mode=effect_mode,
     )
     raw_conf = parsed.get("confidence")
     confidence = (

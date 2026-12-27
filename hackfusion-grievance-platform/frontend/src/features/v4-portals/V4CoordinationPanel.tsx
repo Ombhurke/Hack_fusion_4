@@ -782,22 +782,39 @@ export function V4CoordinationPanel({
                           <span className="font-medium text-slate-900">{c.subject}</span>
                         </div>
                         <div className="flex flex-wrap items-center gap-1.5">
-                          {!isOutbound && c.interpretation ? (
+                          {!isOutbound && (c.displayBadge || c.interpretation) ? (
                             <span
-                              className={`rounded border px-1.5 py-0.5 font-mono text-[10px] ${
-                                c.claimsCompletion && !c.hasCompletionProof
-                                  ? 'border-amber-300 bg-amber-50 text-amber-900'
-                                  : 'border-slate-300 bg-slate-50 text-slate-800'
+                              className={`rounded border px-1.5 py-0.5 text-[10px] font-medium ${
+                                c.displayTone === 'red'
+                                  ? 'border-red-300 bg-red-50 text-red-900'
+                                  : c.displayTone === 'amber'
+                                    ? 'border-amber-300 bg-amber-50 text-amber-900'
+                                    : c.displayTone === 'accent'
+                                      ? 'border-[#24586D]/30 bg-[#F2F7F9] text-[#24586D]'
+                                      : c.displayTone === 'slate'
+                                        ? 'border-slate-300 bg-slate-100 text-slate-700'
+                                        : c.claimsCompletion && !c.hasCompletionProof
+                                          ? 'border-amber-300 bg-amber-50 text-amber-900'
+                                          : 'border-slate-300 bg-slate-50 text-slate-800'
                               }`}
                             >
-                              {c.interpretation}
+                              {c.displayBadge ?? c.interpretation}
+                            </span>
+                          ) : null}
+                          {!isOutbound && c.effectMode === 'hold_no_advance' ? (
+                            <span className="rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 font-mono text-[10px] text-slate-600">
+                              no state change
                             </span>
                           ) : null}
                           {!isOutbound && c.assessmentSource ? (
                             <span className="rounded border border-slate-200 bg-white px-1.5 py-0.5 font-mono text-[10px] text-slate-500">
                               {c.assessmentSource === 'department_ai_model'
                                 ? `AI${c.assessmentModel ? ` · ${c.assessmentModel}` : ''}`
-                                : 'manual review pending'}
+                                : c.assessmentSource === 'guardrail_blocked_pending_review'
+                                  ? 'guardrail held'
+                                  : c.assessmentSource === 'deterministic_vagueness_guard'
+                                    ? 'needs detail'
+                                    : 'manual review pending'}
                             </span>
                           ) : null}
                           <span className="font-mono text-[10px] tabular-nums text-slate-500">
@@ -808,7 +825,9 @@ export function V4CoordinationPanel({
                       <p className="font-mono text-[10px] text-slate-500">
                         {isOutbound
                           ? `To ${c.recipientEmail ?? 'recipient'} · ${c.deliveryStatus}`
-                          : `From ${c.senderEmail ?? 'unknown'}`}
+                          : `From ${c.senderEmail ?? 'unknown'} · ${
+                              c.senderAuthFailed ? 'sender auth failed' : 'sender authenticated'
+                            }`}
                       </p>
                       {isOutbound ? (
                         <details className="pt-0.5">
@@ -904,9 +923,13 @@ export function V4CoordinationPanel({
                 {quarantinedComms.map((c) => (
                   <li key={c.commId} className="space-y-0.5 p-2 text-[11px] text-amber-950">
                     <div className="font-medium">
-                      {c.subject || '(no subject)'} — {c.quarantineReason ?? c.interpretation}
+                      {c.subject || '(no subject)'} —{' '}
+                      {c.displayBadge ?? c.quarantineReason ?? c.interpretation}
                     </div>
-                    <p className="text-[10px] text-amber-900">{c.senderEmail}</p>
+                    <p className="text-[10px] text-amber-900">
+                      {c.senderEmail}
+                      {c.senderAuthFailed ? ' · sender auth failed' : ''}
+                    </p>
                   </li>
                 ))}
               </ul>

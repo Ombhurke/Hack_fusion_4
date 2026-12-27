@@ -38,13 +38,16 @@ from app.core.email_delivery_policy import describe_email_delivery_mode
 from app.features.department_ai.classification_service import sanitize_safe_summary
 from app.features.department_ai.email_service import build_department_email_service
 from app.features.department_ai.fieldwork_contacts import (
-    extract_reply_eta_hint,
     is_valid_email,
     neutralize_csv_cell,
 )
 from app.features.department_ai.gmail_client import generate_rfc822_message_id
 from app.features.status_transitions.schemas import TransitionRequest
 from app.features.status_transitions.service import transition_grievance_status
+from app.features.v4_workspace.reply_lifecycle import (
+    extract_grounded_eta_hint,
+    resolve_reply_badge,
+)
 
 logger = logging.getLogger("loksuno.v4.lifecycle")
 
@@ -252,6 +255,13 @@ class CoordinationCommunicationView(BaseModel):
     bodyText: str
     interpretation: str | None = None
     interpretationSummary: str | None = None
+    semanticIntent: str | None = None
+    effectMode: str | None = None
+    dispositionReason: str | None = None
+    matchBasis: str | None = None
+    senderAuthFailed: bool = False
+    displayBadge: str | None = None
+    displayTone: Literal["neutral", "accent", "amber", "red", "slate"] | None = None
     etaHint: str | None = None
     assessmentSource: str | None = None
     assessmentModel: str | None = None
@@ -1220,6 +1230,57 @@ class PostgresV4LifecycleCoordinator:
                             display_summary = str(obj.get("summary") or "") or raw_summary
                     except Exception:
                         parsed_meta = {}
+                raw_meta_intent = (
+                    str(parsed_meta.get("semantic_intent"))
+                    if parsed_meta.get("semantic_intent")
+                    else None
+                )
+                raw_meta_effect = (
+                    str(parsed_meta.get("effect_mode"))
+                    if parsed_meta.get("effect_mode")
+                    else None
+                )
+                raw_meta_disp = (
+                    str(parsed_meta.get("disposition_reason"))
+                    if parsed_meta.get("disposition_reason")
+                    else None
+                )
+                raw_meta_basis = (
+                    str(parsed_meta.get("match_basis"))
+                    if parsed_meta.get("match_basis")
+                    else None
+                )
+                raw_meta_src = (
+                    str(parsed_meta.get("assessment_source"))
+                    if parsed_meta.get("assessment_source")
+                    else None
+                )
+                claims_comp = bool(parsed_meta.get("claims_completion", False))
+                has_comp_proof = bool(parsed_meta.get("has_completion_proof", False))
+                is_in = str(cr[1]) in {"inbound", "quarantined"}
+                badge_label, badge_tone, auth_failed = (
+                    resolve_reply_badge(
+                        interpretation=str(cr[7]) if cr[7] else None,
+                        quarantine_reason=str(cr[9]) if cr[9] else None,
+                        semantic_intent=raw_meta_intent,
+                        effect_mode=raw_meta_effect,
+                        disposition_reason=raw_meta_disp,
+                        claims_completion=claims_comp,
+                        has_completion_proof=has_comp_proof,
+                        assessment_source=raw_meta_src,
+                    )
+                    if is_in
+                    else (None, None, False)
+                )
+                grounded_eta = (
+                    extract_grounded_eta_hint(
+                        str(cr[6] or ""),
+                        str(parsed_meta.get("eta_hint")) if parsed_meta.get("eta_hint") else None,
+                        effect_mode=raw_meta_effect,
+                    )
+                    if str(cr[1]) == "inbound"
+                    else None
+                )
                 communications.append(
                     CoordinationCommunicationView(
                         commId=str(cr[0]),
@@ -1231,20 +1292,15 @@ class PostgresV4LifecycleCoordinator:
                         bodyText=str(cr[6] or ""),
                         interpretation=str(cr[7]) if cr[7] else None,
                         interpretationSummary=display_summary,
-                        etaHint=(
-                            str(parsed_meta.get("eta_hint"))
-                            if parsed_meta.get("eta_hint")
-                            else (
-                                extract_reply_eta_hint(str(cr[6] or ""))
-                                if str(cr[1]) == "inbound"
-                                else None
-                            )
-                        ),
-                        assessmentSource=(
-                            str(parsed_meta.get("assessment_source"))
-                            if parsed_meta.get("assessment_source")
-                            else None
-                        ),
+                        semanticIntent=raw_meta_intent,
+                        effectMode=raw_meta_effect,
+                        dispositionReason=raw_meta_disp,
+                        matchBasis=raw_meta_basis,
+                        senderAuthFailed=auth_failed,
+                        displayBadge=badge_label,
+                        displayTone=badge_tone,
+                        etaHint=grounded_eta,
+                        assessmentSource=raw_meta_src,
                         assessmentModel=(
                             str(parsed_meta.get("model")) if parsed_meta.get("model") else None
                         ),

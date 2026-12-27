@@ -744,6 +744,13 @@ export interface CoordinationCommunicationDto {
   bodyText: string
   interpretation?: string | null
   interpretationSummary?: string | null
+  semanticIntent?: string | null
+  effectMode?: string | null
+  dispositionReason?: string | null
+  matchBasis?: string | null
+  senderAuthFailed?: boolean
+  displayBadge?: string | null
+  displayTone?: 'neutral' | 'accent' | 'amber' | 'red' | 'slate' | null
   etaHint?: string | null
   assessmentSource?: string | null
   assessmentModel?: string | null
