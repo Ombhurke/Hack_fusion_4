@@ -530,7 +530,8 @@ def load_unified_case_evidence_items(
         SELECT a.id::text, a.filename, COALESCE(a.verified_mime_type, a.declared_mime_type, ''),
                a.size_bytes, COALESCE(a.sha256, ''), a.validation_status,
                a.rejection_reason, a.created_at,
-               c.id::text, COALESCE(c.sender_email, ''), c.provider_message_id
+               c.id::text, COALESCE(c.sender_email, ''), c.provider_message_id,
+               COALESCE(a.storage_object_key, ''), COALESCE(a.storage_bucket, '')
         FROM app.department_email_intake_attachments a
         JOIN app.department_email_intake_items i ON i.id = a.intake_item_id
         JOIN app.field_work_communications c ON c.provider_message_id = i.provider_message_id
@@ -554,7 +555,9 @@ def load_unified_case_evidence_items(
         comm_id = str(r[8])
         sender = str(r[9])
         p_msg_id = str(r[10] or "")
+        obj_key = str(r[11] or "")
         is_valid_fmt = val_status == "VALIDATED"
+        has_preview = is_valid_fmt and bool(obj_key)
         fmt = _format_from_mime(mime, fname, is_valid=is_valid_fmt)
         ver = ver_map.get(("inbound_email_attachment", att_id))
         stale_ver = bool(
@@ -625,12 +628,16 @@ def load_unified_case_evidence_items(
                 reviewedAtIso=(ver["created_at"].isoformat() if (ver and ver["created_at"]) else None),
                 reviewRationale=ver["rationale"] if ver else None,
                 countsTowardClosure=counts,
-                canSignLink=False,
-                canReview=is_valid_fmt,
+                canSignLink=has_preview,
+                canReview=has_preview,
                 reviewDisabledReason=(
                     None
-                    if is_valid_fmt
-                    else f"Attachment status is {val_status}; cannot be verified."
+                    if has_preview
+                    else (
+                        "Attachment has no stored preview object; cannot verify without inspection."
+                        if is_valid_fmt
+                        else f"Attachment status is {val_status}; cannot be verified."
+                    )
                 ),
             )
         )
@@ -774,7 +781,8 @@ def review_case_evidence_item(
             """
             SELECT c.grievance_id::text, c.id::text, c.provider_message_id,
                    a.filename, COALESCE(a.verified_mime_type, a.declared_mime_type, ''),
-                   COALESCE(a.sha256, ''), a.validation_status
+                   COALESCE(a.sha256, ''), a.validation_status,
+                   COALESCE(a.storage_object_key, '')
             FROM app.department_email_intake_attachments a
             JOIN app.department_email_intake_items i ON i.id = a.intake_item_id
             JOIN app.field_work_communications c ON c.provider_message_id = i.provider_message_id
@@ -801,11 +809,17 @@ def review_case_evidence_item(
         mime = str(row[4] or "")
         sha = str(row[5] or "")
         val_status = str(row[6])
+        obj_key = str(row[7] or "")
         fmt = _format_from_mime(mime, fname, is_valid=(val_status == "VALIDATED"))
         if req.decision == "verified" and (val_status != "VALIDATED" or fmt == "rejected_or_failed"):
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT,
                 detail=f"Attachment with status '{val_status}' cannot be marked verified.",
+            )
+        if req.decision == "verified" and not obj_key:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Attachment has no stored preview object; cannot verify without inspection.",
             )
 
     if req.expectedContentSha256 and req.expectedContentSha256 != sha:

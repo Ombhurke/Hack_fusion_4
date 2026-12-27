@@ -349,4 +349,85 @@ describe('V4CoordinationPanel', () => {
 
     vi.unstubAllGlobals()
   })
+
+  it('calls the scoped Gmail attachment signed-link endpoint when previewing an inbound email attachment', async () => {
+    const fetchMock = vi.fn().mockImplementation(async (url: string) => {
+      if (url.includes('/attachments/att-gmail-1/signed-link')) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            signed_url: 'https://example.supabase.co/storage/v1/object/sign/Greviance_uploads/pressure.pdf?token=ok',
+            expires_at: '2026-12-27T09:00:00Z',
+            filename: 'pressure_log.pdf',
+            mime_type: 'application/pdf',
+          }),
+        }
+      }
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          ...BASE_SNAPSHOT,
+          officialStatus: 'RESOLUTION_PENDING_REVIEW',
+          evidenceItems: [
+            {
+              sourceKind: 'inbound_email_attachment',
+              sourceRefId: 'att-gmail-1',
+              attemptNumber: 1,
+              filename: 'pressure_log.pdf',
+              mimeType: 'application/pdf',
+              sizeBytes: 12000,
+              contentSha256: 'deadbeef0123',
+              contentSha256Prefix: 'deadbeef0123',
+              sourceRole: 'contractor_email',
+              sourceReceiptLabel: 'Gmail reply msg-1',
+              receivedAtIso: '2026-12-27T04:00:00Z',
+              uploadState: 'VALIDATED',
+              flaggedReuse: false,
+              formatStatus: 'validated_document',
+              relevanceStatus: 'unverified',
+              adequacyStatus: 'insufficient',
+              verificationStatus: 'pending_officer_verification',
+              reviewRevision: 0,
+              countsTowardClosure: false,
+              canSignLink: true,
+              canReview: true,
+            },
+          ],
+        }),
+      }
+    })
+    vi.stubGlobal('fetch', fetchMock)
+
+    render(
+      <V4CoordinationPanel
+        caseId="case-1"
+        role="officer"
+        authToken="tok-1"
+        apiBaseUrl="http://127.0.0.1:8000/api/v1"
+        refreshToken={0}
+        onMutated={vi.fn()}
+        section="evidence"
+      />,
+    )
+
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'Preview link' })).toBeTruthy()
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Preview link' }))
+
+    await waitFor(() => {
+      expect(
+        fetchMock.mock.calls.some(([u]) =>
+          String(u).endsWith('/v4/workspace/officer/cases/case-1/attachments/att-gmail-1/signed-link'),
+        ),
+      ).toBe(true)
+    })
+    expect(await screen.findByText(/Preview link ready/i)).toBeTruthy()
+    const link = screen.getByRole('link', { name: /Open sanitized derivative/i }) as HTMLAnchorElement
+    expect(link.href).toContain('pressure.pdf?token=ok')
+
+    vi.unstubAllGlobals()
+  })
 })

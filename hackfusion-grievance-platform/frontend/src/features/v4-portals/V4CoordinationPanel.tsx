@@ -14,6 +14,7 @@ import {
   type CoordinationEvidenceItemDto,
   type V4CoordinationSnapshotDto,
   approveAndSendCoordinationDraft,
+  createInboundAttachmentSignedLink,
   ensureCaseProofPackage,
   fetchCaseCoordination,
   refreshSignedProofLink,
@@ -316,11 +317,20 @@ export function V4CoordinationPanel({
   const handleOpenPreviewLink = async (item: CoordinationEvidenceItemDto) => {
     setBusy(true)
     setError(null)
-    const res = await refreshSignedProofLink({
-      evidenceId: item.sourceRefId,
-      authToken,
-      apiBaseUrl,
-    })
+    const res =
+      item.sourceKind === 'inbound_email_attachment'
+        ? await createInboundAttachmentSignedLink({
+            role,
+            caseId,
+            attachmentId: item.sourceRefId,
+            authToken,
+            apiBaseUrl,
+          })
+        : await refreshSignedProofLink({
+            evidenceId: item.sourceRefId,
+            authToken,
+            apiBaseUrl,
+          })
     setBusy(false)
     if (!res.ok) {
       setError(res.message)

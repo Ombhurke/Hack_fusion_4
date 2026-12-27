@@ -307,6 +307,8 @@ def test_staged_reply_correlates_by_thread_even_when_in_reply_to_differs_and_ded
                             "C004",
                             "Irregular water supply",
                             "Human confirmation required.",
+                            "[LS-2026-TEST] Water Supply Action Request",
+                            "Please inspect low water pressure and share ETA.",
                         )
                     ]
                 )

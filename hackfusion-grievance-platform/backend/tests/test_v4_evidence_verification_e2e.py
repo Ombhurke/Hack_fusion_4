@@ -170,12 +170,15 @@ class _SyntheticEvidenceStore:
                 return _FakeResult([(
                     a["case_id"], a["comm_id"], a["provider_message_id"],
                     a["original_filename"], a["mime_type"], a["sha256"], a["validation_status"],
+                    a.get("storage_object_key", f"dept/email/{a['id']}"),
                 )])
             rows = [
                 (
                     a["id"], a["original_filename"], a["mime_type"], a["size_bytes"],
                     a["sha256"], a["validation_status"], a["rejection_reason"], _NOW,
                     a["comm_id"], a["sender_email"], a["provider_message_id"],
+                    a.get("storage_object_key", f"dept/email/{a['id']}"),
+                    a.get("storage_bucket", "Greviance_uploads"),
                 )
                 for a in self.inbound_attachments if a["case_id"] == p[0]
             ]

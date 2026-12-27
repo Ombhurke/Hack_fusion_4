@@ -3173,6 +3173,71 @@ class PostgresV4LifecycleCoordinator:
                 req=req,
             )
 
+    def sign_inbound_attachment_preview(
+        self,
+        actor: AuthenticatedCitizen,
+        case_id: str,
+        attachment_id: str,
+    ) -> dict[str, str]:
+        """Issue a short-lived signed preview URL for a VALIDATED correlated Gmail attachment."""
+        from app.services.evidence_service import create_signed_url_server_side
+
+        g = self._authorize_staff_case(actor, case_id, require_write=True)
+        gid = g["id"]
+        with open_backend_service_transaction(self._settings) as conn:
+            row = conn.execute(
+                """
+                SELECT a.filename,
+                       COALESCE(a.verified_mime_type, a.declared_mime_type, 'application/octet-stream'),
+                       a.validation_status,
+                       COALESCE(a.storage_object_key, ''),
+                       COALESCE(a.storage_bucket, '')
+                FROM app.department_email_intake_attachments a
+                JOIN app.department_email_intake_items i ON i.id = a.intake_item_id
+                JOIN app.field_work_communications c ON c.provider_message_id = i.provider_message_id
+                WHERE a.id::text = %s
+                  AND c.grievance_id = %s::uuid
+                  AND c.direction = 'inbound'
+                  AND c.quarantine_reason IS NULL
+                LIMIT 1
+                """,
+                (attachment_id, gid),
+            ).fetchone()
+        if row is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Correlated inbound attachment not found for this case.",
+            )
+        filename = str(row[0] or "attachment")
+        mime_type = str(row[1] or "application/octet-stream")
+        val_status = str(row[2] or "")
+        obj_key = str(row[3] or "").strip()
+        bucket = str(row[4] or "").strip() or self._settings.evidence_storage_bucket
+        if val_status != "VALIDATED":
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=f"Attachment with status '{val_status}' cannot be previewed.",
+            )
+        if not obj_key:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Attachment has no stored preview object available.",
+            )
+        ttl_seconds = 60
+        signed_url = create_signed_url_server_side(
+            settings=self._settings,
+            bucket=bucket,
+            object_key=obj_key,
+            expires_in_seconds=ttl_seconds,
+        )
+        expires_at = (datetime.now(UTC) + timedelta(seconds=ttl_seconds)).isoformat()
+        return {
+            "signed_url": signed_url,
+            "expires_at": expires_at,
+            "filename": filename,
+            "mime_type": mime_type,
+        }
+
     def submit_final_officer_decision(
         self,
         actor: AuthenticatedCitizen,

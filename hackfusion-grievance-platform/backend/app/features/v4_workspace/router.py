@@ -384,6 +384,22 @@ def review_case_evidence_route(
 
 
 @router.post(
+    "/{role}/cases/{case_id}/attachments/{attachment_id}/signed-link",
+)
+def sign_case_inbound_attachment_route(
+    role: WorkspaceRole,
+    case_id: str,
+    attachment_id: str,
+    caller: WorkspaceCallerScope = Depends(get_workspace_caller_scope),
+    actor: AuthenticatedCitizen = Depends(get_current_citizen),
+    coord: PostgresV4LifecycleCoordinator = Depends(get_lifecycle_coordinator),
+) -> dict[str, str]:
+    """Issue a short-lived signed preview URL for a VALIDATED Gmail attachment correlated to this case."""
+    _assert_staff_role(role, caller)
+    return coord.sign_inbound_attachment_preview(actor, case_id, attachment_id)
+
+
+@router.post(
     "/{role}/cases/{case_id}/verification/start",
     response_model=CoordinationConsultationSummaryView,
 )

@@ -1146,6 +1146,21 @@ export async function reviewCaseEvidenceItem(params: {
   )
 }
 
+export async function createInboundAttachmentSignedLink(params: {
+  role: 'officer' | 'supervisor' | 'admin'
+  caseId: string
+  attachmentId: string
+  authToken: string
+  apiBaseUrl?: string
+}): Promise<V4ApiResult<{ signed_url: string; expires_at: string; filename?: string; mime_type?: string }>> {
+  const base = params.apiBaseUrl ?? DEFAULT_V4_API_BASE_URL
+  return v4FetchJson<{ signed_url: string; expires_at: string; filename?: string; mime_type?: string }>(
+    `${base}/v4/workspace/${encodeURIComponent(params.role)}/cases/${encodeURIComponent(params.caseId)}/attachments/${encodeURIComponent(params.attachmentId)}/signed-link`,
+    params.authToken,
+    { method: 'POST' },
+  )
+}
+
 export async function submitFinalOfficerDecision(params: {
   role: 'officer' | 'supervisor' | 'admin'
   caseId: string
