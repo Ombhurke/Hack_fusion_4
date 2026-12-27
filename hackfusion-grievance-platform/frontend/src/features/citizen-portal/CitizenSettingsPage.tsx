@@ -1,6 +1,5 @@
 import React, { useEffect, useState } from 'react'
 import { AccessibilityProvider } from '../../accessibility/AccessibilityContext'
-import { AccessibilitySettingsPanel } from '../../components/AccessibilitySettingsPanel'
 import { LanguageSelector } from '../../components/LanguageSelector'
 import { LocaleProvider } from '../../i18n/LocaleContext'
 import { useLocale } from '../../i18n/localeContextState'
@@ -140,7 +139,7 @@ const CitizenSettingsContent: React.FC = () => {
                   Accessibility Settings
                 </h2>
               </div>
-              <AccessibilitySettingsPanel idPrefix="citizen-settings-a11y" />
+              <div className="hidden" aria-hidden="true" />
             </section>
           </div>
         ) : null}

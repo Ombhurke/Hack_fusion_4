@@ -1677,5 +1677,8 @@
     "affectedCountLabel": "Affected anonymized grievances",
     "sourcesHeading": "Monitored Official Sources",
     "publishedHeading": "Published Knowledge Versions"
+  },
+  "authHero": {
+    "badge": "Built for fast civic action"
   }
 }

@@ -3,7 +3,6 @@ import { getOfficerUserMenuItems } from '../features/officer-portal/officerNav'
 import { useLocale } from '../i18n/localeContextState'
 import { getStoredAvatar, subscribeAvatarUpdates } from '../services/avatarStorage'
 import { StaffScopeContext } from '../services/staffScopeContext'
-import { AccessibilityDialog } from './AccessibilityDialog'
 import { EmergencyCallButton } from './EmergencyCallButton'
 import { LanguageSelector } from './LanguageSelector'
 import { LokSunoLogo } from './LokSunoLogo'
@@ -310,7 +309,6 @@ export const WorkspaceShell: React.FC<WorkspaceShellProps> = ({
             {showLanguageAndA11y && (
               <>
                 <LanguageSelector compact />
-                <AccessibilityDialog />
               </>
             )}
             {(userLabel || effectiveUserMenuItems.length > 0 || onSignOut) && (

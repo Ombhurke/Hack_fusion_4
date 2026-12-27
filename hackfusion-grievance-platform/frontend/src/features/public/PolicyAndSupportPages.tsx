@@ -1,5 +1,4 @@
 import React, { useMemo, useState } from 'react'
-import { AccessibilitySettingsPanel } from '../../components/AccessibilitySettingsPanel'
 import { EmergencyCallButton } from '../../components/EmergencyCallButton'
 import { HumanSupportQueueCard } from '../../components/SystemStates'
 import { PublicLayout } from '../../layouts/PublicLayout'
@@ -368,7 +367,7 @@ export const AccessibilityStatementPage: React.FC = () => (
         </div>
 
         <div className="rounded-[var(--ls-radius-panel)] border border-[var(--ls-divider)] bg-[var(--ls-surface)] p-6">
-          <AccessibilitySettingsPanel />
+          <div className="hidden" aria-hidden="true" />
         </div>
       </article>
     </div>

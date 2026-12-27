@@ -1,5 +1,11 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react'
 import {
+  deleteSavedConversation,
+  loadSavedConversations,
+  upsertSavedConversation,
+  type SavedSahayakConversation,
+} from './chatHistoryStorage'
+import {
   getCurrentAccessToken,
   getCurrentCitizenSession,
 } from '../../services/authService'
@@ -1184,30 +1190,57 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
 
   const handleShareLiveLocation = async () => {
     if (loading) return
-    // Explicit user click grants fresh live-location consent (overrides any earlier decline).
+    // Explicit user click always requests a fresh device GPS fix — never reuse an old chat/cached location.
+    const COARSE_GPS_ACCURACY_METRES = 200
     gpsRejectedRef.current = false
     savedAddressDeclinedRef.current = false
+    latestGpsRef.current = null
+    setDraftFlow((prev) => ({
+      ...prev,
+      gpsLocation: null,
+    }))
     setLoading(true)
     let followUpPrompt: string | null = null
     try {
       const token = await resolveActiveAuthToken()
       const detected = await tryAutoDetectCurrentAddress(locale, Boolean(token))
-      if (detected.locationOn && (detected.addressText || detected.gpsLocation)) {
-        gpsRejectedRef.current = false
-        const autoLocality =
-          detected.addressText ||
-          `${detected.gpsLocation!.latitude.toFixed(5)}, ${detected.gpsLocation!.longitude.toFixed(5)}`
-        // Only save human-readable addresses into persistent memory (never raw lat, lng).
-        if (detected.addressText) {
-          saveCitizenDraftMemory({ locality: detected.addressText }, activeUserId)
+      if (detected.locationOn && detected.gpsLocation) {
+        const freshGps = detected.gpsLocation
+        const accuracy =
+          typeof freshGps.accuracyMetres === 'number' &&
+          Number.isFinite(freshGps.accuracyMetres)
+            ? freshGps.accuracyMetres
+            : null
+        const coordFallback = `${freshGps.latitude.toFixed(5)}, ${freshGps.longitude.toFixed(5)}`
+        const autoLocality = detected.addressText || coordFallback
+        const isCoarseEstimate = accuracy !== null && accuracy > COARSE_GPS_ACCURACY_METRES
+
+        if (isCoarseEstimate) {
+          // Desktop browsers without GPS hardware often return coarse ISP/IP guesses (e.g. ±500m).
+          // Do NOT save to memory or auto-confirm as the user's real location.
+          latestGpsRef.current = null
+          setMessages((prev) => [
+            ...prev,
+            {
+              id: nextId('gps-coarse'),
+              role: 'assistant',
+              content: `Your browser only returned an approximate network/IP location: "${detected.fullDisplayAddress || autoLocality}" (±${Math.round(accuracy)}m). Because this is often inaccurate on desktop/Wi-Fi, I have NOT saved or confirmed it. Please type your exact Taluka, street, or landmark manually.`,
+            },
+          ])
+        } else {
+          gpsRejectedRef.current = false
+          if (detected.addressText) {
+            saveCitizenDraftMemory({ locality: detected.addressText }, activeUserId)
+          }
+          latestGpsRef.current = freshGps
+          setDraftFlow((prev) => ({
+            ...prev,
+            locality: autoLocality,
+            gpsLocation: freshGps,
+          }))
+          const acc = accuracy !== null ? ` (±${Math.round(accuracy)}m)` : ''
+          followUpPrompt = `Use my live GPS location: ${detected.fullDisplayAddress || autoLocality}${acc}`
         }
-        latestGpsRef.current = detected.gpsLocation ?? latestGpsRef.current
-        setDraftFlow((prev) => ({
-          ...prev,
-          locality: autoLocality,
-          gpsLocation: detected.gpsLocation ?? prev.gpsLocation,
-        }))
-        followUpPrompt = `Use my live GPS location: ${detected.fullDisplayAddress || autoLocality}`
       } else {
         gpsRejectedRef.current = true
         latestGpsRef.current = null
@@ -1218,8 +1251,8 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
             role: 'assistant',
             content:
               detected.permissionState === 'denied'
-                ? 'You denied location access, so I could not fill your location automatically. Please allow browser location access or enter your Taluka and Locality manually (I will leave Locality blank for you).'
-                : 'Live device location is unavailable. Please type your Taluka and street/landmark, or fill the Locality / Area field manually on the form.',
+                ? 'Location permission is blocked in your browser. Please allow location access in the address bar and click Use Live Location again, or type your Taluka and locality manually.'
+                : 'Could not obtain a fresh live GPS location right now. Please type your Taluka and street/landmark manually.',
           },
         ])
       }
@@ -1306,10 +1339,27 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
         return {}
       }
       if (detected.locationOn && (detected.addressText || detected.gpsLocation)) {
-        gpsRejectedRef.current = false
+        const autoAccuracy =
+          typeof detected.gpsLocation?.accuracyMetres === 'number' &&
+          Number.isFinite(detected.gpsLocation.accuracyMetres)
+            ? detected.gpsLocation.accuracyMetres
+            : null
         const autoLocality =
           detected.addressText ||
           `${detected.gpsLocation!.latitude.toFixed(5)}, ${detected.gpsLocation!.longitude.toFixed(5)}`
+        if (autoAccuracy !== null && autoAccuracy > 200) {
+          latestGpsRef.current = null
+          setMessages((prev) => [
+            ...prev,
+            {
+              id: nextId('gps-coarse'),
+              role: 'assistant',
+              content: `Your browser only returned an approximate network/IP location: "${detected.fullDisplayAddress || autoLocality}" (±${Math.round(autoAccuracy)}m). Because desktop/Wi-Fi estimates are often wrong, I did NOT save or confirm it. Please type your exact Taluka, street, or landmark manually.`,
+            },
+          ])
+          return {}
+        }
+        gpsRejectedRef.current = false
         // Only save human-readable addresses into persistent memory (never raw lat, lng).
         if (detected.addressText) {
           saveCitizenDraftMemory({ locality: detected.addressText }, activeUserId)
@@ -1374,9 +1424,6 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
               draftActiveQa: Boolean(
                 nextResp.draft_state?.active && nextResp.draft_state.stage === 'gathering_info',
               ),
-              providerLabel: nextResp.provider_used
-                ? `${nextResp.provider_used}${nextResp.fallback_used ? ' (local fallback)' : ''}`
-                : undefined,
             },
           ])
           if (nextResp.grievance_draft?.ready_to_prefill) {
@@ -1488,6 +1535,23 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
         readyFlow.stagedFiles.length === 0
       ) {
         setDraftFlow({ ...readyFlow, step: 'asking_photo_choice' })
+        return { draftPromptKind: 'photo_choice' }
+      }
+      if (
+        outcome.clientAction !== 'prefill_grievance_form' &&
+        readyFlow.stagedFiles.length === 0
+      ) {
+        setDraftFlow({ ...readyFlow, step: 'asking_photo_choice' })
+        setMessages((prev) => [
+          ...prev,
+          {
+            id: nextId('ask-photo-opt'),
+            role: 'assistant',
+            content:
+              'Before we review your grievance, would you like to attach an optional evidence photo (JPG, PNG, or WEBP)?',
+            draftPromptKind: 'photo_choice',
+          },
+        ])
         return { draftPromptKind: 'photo_choice' }
       }
       if (outcome.clientAction === 'prefill_grievance_form' || outcome.grievanceDraft.ready_to_prefill) {
@@ -2206,13 +2270,13 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
               ? `Could not attach/process: ${failedAttachmentNotices.join('; ')}. Please upload manually on the grievance form.`
               : undefined,
           draftPromptKind:
-            resp.client_action === 'prompt_evidence_upload' && resp.grievance_draft?.ready_to_prefill
+            (resp.client_action === 'prompt_evidence_upload' ||
+              (resp.grievance_draft?.ready_to_prefill &&
+                sessionAttachableFilesRef.current.length === 0)) &&
+            resp.grievance_draft?.ready_to_prefill
               ? 'photo_choice'
               : undefined,
           errorRetryText: resp.error?.retryable ? trimmed : undefined,
-          providerLabel: resp.provider_used
-            ? `${resp.provider_used}${resp.fallback_used ? ' (local fallback)' : ''}`
-            : undefined,
         },
       ])
 
@@ -2254,7 +2318,47 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
     }
   }
 
+  const currentHistoryIdRef = useRef<string>(`chat-${Date.now()}`)
+  const [savedChats, setSavedChats] = useState<SavedSahayakConversation[]>([])
+  const [showHistoryMenu, setShowHistoryMenu] = useState(false)
+
+  useEffect(() => {
+    setSavedChats(loadSavedConversations(activeUserId))
+  }, [activeUserId])
+
+  useEffect(() => {
+    if (messages.length === 0) return
+    const updated = upsertSavedConversation(activeUserId, {
+      id: currentHistoryIdRef.current,
+      sessionId: sessionId,
+      messages,
+    })
+    setSavedChats(updated)
+  }, [activeUserId, messages, sessionId])
+
+  const handleResumeConversation = (conv: SavedSahayakConversation) => {
+    cancelSpeechWithState(true)
+    currentHistoryIdRef.current = conv.id
+    syncSessionId(conv.sessionId)
+    setMessages(conv.messages)
+    setShowHandoff(false)
+    setShowHistoryMenu(false)
+    latestGpsRef.current = null
+    gpsRejectedRef.current = null
+    setDraftFlow(INITIAL_DRAFT_FLOW)
+  }
+
   const handleNewConversation = () => {
+    if (messages.length > 0) {
+      const updated = upsertSavedConversation(activeUserId, {
+        id: currentHistoryIdRef.current,
+        sessionId: sessionId,
+        messages,
+      })
+      setSavedChats(updated)
+    }
+    currentHistoryIdRef.current = `chat-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`
+    setShowHistoryMenu(false)
     cancelSpeechWithState(true)
     speechPlaybackRef.current = null
     audioPlaybackRef.current = null
@@ -3081,60 +3185,145 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
             {belowComposerSlot}
           </>
         ) : (
-          <section aria-label="Sahayak AI Assistant" className="space-y-4">
-            <header className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--ls-divider)] pb-3">
-              <div className="flex items-center gap-2.5">
-                <span
-                  aria-hidden="true"
-                  className="inline-flex h-7 w-7 items-center justify-center rounded-full border border-[#D4E2E7] bg-[#F2F7F9] text-sm font-semibold text-[#24586D]"
-                >
-                  ✦
-                </span>
-                <div>
-                  <h1 className="text-base font-semibold text-[var(--ls-ink)]">
-                    Sahayak <span className="font-normal text-[var(--ls-muted)]">· AI assistant</span>
-                  </h1>
-                </div>
-              </div>
-              <div className="flex items-center gap-2">
-                <select
-                  aria-label="Assistant language"
-                  value={locale}
-                  onChange={(e) => setLocale(e.target.value as SupportedLocale)}
-                  className="rounded-lg border border-[var(--ls-divider)] bg-white px-2.5 py-1.5 text-xs font-medium text-[var(--ls-ink)] focus:border-[#24586D] focus:outline-none"
-                >
-                  <option value="en">EN</option>
-                  <option value="hi">HI</option>
-                  <option value="mr">MR</option>
-                </select>
-                {onOpenManualForm ? (
-                  <button
-                    type="button"
-                    onClick={onOpenManualForm}
-                    className="rounded-lg border border-[var(--ls-divider)] bg-white px-2.5 py-1.5 text-xs font-medium text-[#24586D] hover:bg-[var(--ls-hover)]"
-                  >
-                    Fill a grievance form instead
-                  </button>
-                ) : null}
-                <button
-                  type="button"
-                  onClick={() => {
-                    snapshotVoicePlaybackBeforeHide()
-                    setShowHandoff((s) => !s)
-                  }}
-                  className="rounded-lg border border-[var(--ls-divider)] bg-white px-2.5 py-1.5 text-xs font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-hover)]"
-                >
-                  {showHandoff ? 'Back to Sahayak' : 'Human Support'}
-                </button>
+          <section
+            aria-label="Sahayak AI Assistant"
+            className="flex flex-col gap-3 md:flex-row md:items-start md:gap-4"
+          >
+            {showHistoryMenu ? (
+              <aside
+                aria-label="Conversation history"
+                className="w-full shrink-0 rounded-2xl border border-[var(--ls-border)] bg-white p-2.5 shadow-xs md:w-64"
+              >
                 <button
                   type="button"
                   onClick={handleNewConversation}
-                  className="rounded-lg border border-[var(--ls-divider)] bg-white px-3 py-1.5 text-xs font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-hover)]"
+                  className="mb-2.5 flex w-full items-center justify-center gap-1.5 rounded-xl bg-[#24586D] px-3 py-2 text-xs font-semibold text-white transition hover:bg-[#1E4B5D]"
                 >
-                  + New conversation
+                  <span aria-hidden="true">+</span>
+                  <span>New chat</span>
                 </button>
-              </div>
-            </header>
+                <p className="px-2 pb-1 text-[11px] font-semibold uppercase tracking-wide text-[var(--ls-muted)]">
+                  Recent chats ({savedChats.length})
+                </p>
+                {savedChats.length === 0 ? (
+                  <p className="px-2 py-4 text-center text-xs text-[var(--ls-muted)]">
+                    No previous chats yet.
+                  </p>
+                ) : (
+                  <ul className="max-h-[420px] space-y-1 overflow-y-auto pr-0.5">
+                    {savedChats.map((conv) => {
+                      const isActive = conv.id === currentHistoryIdRef.current
+                      return (
+                        <li
+                          key={conv.id}
+                          className={`group flex items-center justify-between gap-1 rounded-lg px-2 py-1.5 transition ${
+                            isActive
+                              ? 'bg-[#EDF3F5] text-[#1E4B5D]'
+                              : 'text-[var(--ls-ink)] hover:bg-stone-50'
+                          }`}
+                        >
+                          <button
+                            type="button"
+                            onClick={() => handleResumeConversation(conv)}
+                            className="min-w-0 flex-1 text-left"
+                          >
+                            <span className="block truncate text-xs font-medium">
+                              {conv.title}
+                            </span>
+                            <span className="text-[10px] text-[var(--ls-muted)]">
+                              {conv.messages.length} msgs ·{' '}
+                              {new Date(conv.updatedAt).toLocaleDateString()}
+                            </span>
+                          </button>
+                          <button
+                            type="button"
+                            aria-label="Delete saved conversation"
+                            onClick={() =>
+                              setSavedChats(deleteSavedConversation(activeUserId, conv.id))
+                            }
+                            className="rounded px-1.5 py-0.5 text-[11px] text-[var(--ls-muted)] opacity-70 hover:bg-red-50 hover:text-red-700 group-hover:opacity-100"
+                          >
+                            ×
+                          </button>
+                        </li>
+                      )
+                    })}
+                  </ul>
+                )}
+              </aside>
+            ) : null}
+
+            <div className="min-w-0 flex-1 space-y-4">
+              <header className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--ls-divider)] pb-3">
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setShowHistoryMenu((open) => !open)}
+                    aria-label={showHistoryMenu ? 'Hide chat history' : 'Show chat history'}
+                    title={showHistoryMenu ? 'Hide chat history' : 'Show chat history'}
+                    className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition ${
+                      showHistoryMenu
+                        ? 'border-[#24586D] bg-[#EDF3F5] text-[#1E4B5D]'
+                        : 'border-[var(--ls-divider)] bg-white text-[var(--ls-ink)] hover:bg-[var(--ls-hover)]'
+                    }`}
+                  >
+                    <svg viewBox="0 0 20 20" className="h-3.5 w-3.5" fill="none" stroke="currentColor" strokeWidth="1.75" aria-hidden="true">
+                      <rect x="2.5" y="3.5" width="15" height="13" rx="2" />
+                      <path d="M7.5 3.5v13" />
+                    </svg>
+                    <span>Chats{savedChats.length > 0 ? ` (${savedChats.length})` : ''}</span>
+                  </button>
+                  <span
+                    aria-hidden="true"
+                    className="inline-flex h-7 w-7 items-center justify-center rounded-full border border-[#D4E2E7] bg-[#F2F7F9] text-sm font-semibold text-[#24586D]"
+                  >
+                    ✦
+                  </span>
+                  <h1 className="text-base font-semibold text-[var(--ls-ink)]">
+                    Sahayak <span className="hidden font-normal text-[var(--ls-muted)] sm:inline">· AI assistant</span>
+                  </h1>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <select
+                    aria-label="Assistant language"
+                    value={locale}
+                    onChange={(e) => setLocale(e.target.value as SupportedLocale)}
+                    className="rounded-lg border border-[var(--ls-divider)] bg-white px-2 py-1.5 text-xs font-medium text-[var(--ls-ink)] focus:border-[#24586D] focus:outline-none"
+                  >
+                    <option value="en">EN</option>
+                    <option value="hi">HI</option>
+                    <option value="mr">MR</option>
+                  </select>
+                  {onOpenManualForm ? (
+                    <button
+                      type="button"
+                      onClick={onOpenManualForm}
+                      title="Fill a grievance form instead"
+                      className="rounded-lg border border-[var(--ls-divider)] bg-white px-2.5 py-1.5 text-xs font-medium text-[#24586D] hover:bg-[var(--ls-hover)]"
+                    >
+                      Form
+                    </button>
+                  ) : null}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      snapshotVoicePlaybackBeforeHide()
+                      setShowHandoff((s) => !s)
+                    }}
+                    className="rounded-lg border border-[var(--ls-divider)] bg-white px-2.5 py-1.5 text-xs font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-hover)]"
+                  >
+                    {showHandoff ? 'Back to Sahayak' : 'Human Support'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleNewConversation}
+                    title="Start a new conversation"
+                    className="rounded-lg bg-[#24586D] px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-[#1E4B5D]"
+                  >
+                    + New
+                  </button>
+                </div>
+              </header>
 
             {showHandoff ? (
               <div className="rounded-xl border border-[var(--ls-border)] bg-white p-2">
@@ -3158,6 +3347,7 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
                 <ActiveDraftSwitcherBar
                   drafts={draftSummaries}
                   activeDraftId={activeDraftId}
+                  messages={messages}
                   disabled={loading}
                   onTransition={(t, id) => { void handleDraftTransition(t, id) }}
                   onRequestLocation={() => { void handleRetryLocationForAddress() }}
@@ -3301,6 +3491,7 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
                 </div>
               </>
             )}
+            </div>
           </section>
         )}
       </div>

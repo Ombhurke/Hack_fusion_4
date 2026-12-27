@@ -204,7 +204,7 @@ class GrievanceDraftSummary(StrictSupportModel):
     """Compact non-PII summary of an active or suspended draft for UI switching."""
 
     draft_id: str = Field(..., min_length=1, max_length=64)
-    label: str = Field(default="Untitled grievance", max_length=120)
+    label: str = Field(default="New grievance draft", max_length=120)
     stage: Literal["idle", "gathering_info", "ready_to_prefill"] = "gathering_info"
     lifecycle_stage: DraftLifecycleStage = "gathering_info"
     version: int = Field(default=1, ge=1)

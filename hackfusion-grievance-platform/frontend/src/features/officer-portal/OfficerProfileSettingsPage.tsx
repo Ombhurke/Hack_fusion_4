@@ -1,6 +1,5 @@
 import React, { useEffect, useState } from 'react'
 import { AccessibilityProvider } from '../../accessibility/AccessibilityContext'
-import { AccessibilitySettingsPanel } from '../../components/AccessibilitySettingsPanel'
 import { LanguageSelector } from '../../components/LanguageSelector'
 import { ProfilePhotoUploader } from '../../components/ProfilePhotoUploader'
 import { ErrorStateCard, LoadingStateCard } from '../../components/SystemStates'
@@ -312,7 +311,7 @@ export const OfficerProfileSettingsPage: React.FC<{ mode?: 'profile' | 'settings
                     <span className="text-sm text-[var(--ls-muted)]">Interface Language</span>
                     <LanguageSelector />
                   </div>
-                  <AccessibilitySettingsPanel />
+                  <div className="hidden" aria-hidden="true" />
                 </section>
               </div>
             </div>
