@@ -16,6 +16,7 @@ import math
 import re
 import time
 import uuid
+from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from typing import Any, Literal, TypedDict
 from zoneinfo import ZoneInfo
@@ -829,12 +830,533 @@ def _flat_payload_targets_source_draft(
     return False
 
 
+_EXPLICIT_CORRECTION_RE = re.compile(
+    r"\b(?:instead\s+of|actually|change\s+(?:the\s+)?(?:category|department|issue|location|"
+    r"taluka|locality)|wrong\s+(?:category|department|location)|correct\s+(?:the|this|my)|"
+    r"update\s+(?:the\s+)?(?:category|department|location)|move\s+(?:it|this)\s+to|"
+    r"replace\s+(?:the\s+)?(?:category|department|location)|revise\s+(?:this|the))\b|"
+    r"(?:गलत\s*(?:विभाग|श्रेणी)|बदलकर|असल\s*में|चुकीच[ाेी]|बदलून)",
+    re.IGNORECASE,
+)
+
+
+def _stem_token(tok: str) -> str:
+    if len(tok) > 4 and tok.endswith("s") and not tok.endswith("ss"):
+        return tok[:-1]
+    return tok
+
+
+def _stemmed_tokens(text: str) -> set[str]:
+    return {_stem_token(t) for t in _meaningful_tokens(text)}
+
+
+def _explicit_correction_intent_in_text(text: str) -> bool:
+    return bool(_EXPLICIT_CORRECTION_RE.search(text or ""))
+
+
+@dataclass(frozen=True)
+class DraftIdentityResolution:
+    """Authoritative resolution outcome for any explicit or legacy draft mutation."""
+
+    outcome: Literal[
+        "matched_existing",
+        "create_new",
+        "reject_incompatible",
+        "reject_stale",
+        "ambiguous",
+    ]
+    target_draft_id: str | None = None
+    candidate_ids: tuple[str, ...] = ()
+    rerouted: bool = False
+    reason: str = ""
+
+
+def _draft_compatibility_score(
+    draft: GrievanceDraftProgressState,
+    *,
+    patch_cid: str,
+    patch_topic_tokens: set[str],
+    patch_loc_tokens: set[str],
+    patch_label: str,
+    patch_subcat: str,
+    patch_tal: str,
+    patch_loc: str,
+) -> tuple[int, bool, bool]:
+    """Score semantic affinity between an open draft and an incoming patch.
+
+    Returns ``(score, has_hard_category_conflict, has_hard_location_conflict)``.
+    """
+    draft_cid = draft.category_id.strip().lower()
+    draft_label_norm = _normalize_loc_text(draft.label)
+    patch_label_norm = _normalize_loc_text(patch_label)
+    draft_topic = _stemmed_tokens(
+        " ".join(
+            [draft.label, draft.category_name, draft.subcategory, draft.department_name]
+        )
+    )
+    draft_loc = _stemmed_tokens(
+        " ".join([draft.taluka_name, draft.locality])
+    )
+    draft_label_tokens = _stemmed_tokens(draft.label)
+
+    # Hard category conflict: both grounded to DIFFERENT category IDs.
+    has_cat_conflict = bool(draft_cid and patch_cid and draft_cid != patch_cid)
+    # Check if the existing draft's label actually matches the incoming patch (corrupted draft).
+    exact_label_match = bool(
+        draft_label_norm and patch_label_norm and draft_label_norm == patch_label_norm
+    )
+    label_topic_overlap = len(draft_label_tokens & patch_topic_tokens)
+    if has_cat_conflict and exact_label_match:
+        # Only treat as non-distinct if the existing draft's label clearly matches the new
+        # category and does NOT match its own category_name/subcategory.
+        own_cat_tokens = _stemmed_tokens(f"{draft.category_name} {draft.subcategory}")
+        if own_cat_tokens and not (draft_label_tokens & own_cat_tokens):
+            has_cat_conflict = False
+
+    # Hard location conflict: BOTH sides name a distinct taluka, OR BOTH name non-empty
+    # localities with ZERO shared meaningful tokens.
+    draft_tal_n = _normalize_loc_text(draft.taluka_name)
+    patch_tal_n = _normalize_loc_text(patch_tal)
+    draft_loc_tokens_only = _stemmed_tokens(draft.locality)
+    patch_loc_tokens_only = _stemmed_tokens(patch_loc)
+    tal_conflict = bool(draft_tal_n and patch_tal_n and draft_tal_n != patch_tal_n)
+    loc_conflict = bool(
+        draft_loc_tokens_only
+        and patch_loc_tokens_only
+        and not (draft_loc_tokens_only & patch_loc_tokens_only)
+    )
+    # Also detect distinct place tokens inside labels when structured locality is still empty.
+    has_loc_conflict = tal_conflict or loc_conflict
+
+    # Sub-issue conflict within same category & same broad locality (e.g., streetlight vs wire).
+    draft_sub_n = _normalize_loc_text(draft.subcategory)
+    patch_sub_n = _normalize_loc_text(patch_subcat)
+    distinct_subcat = bool(
+        draft_sub_n
+        and patch_sub_n
+        and draft_sub_n != patch_sub_n
+        and not (_stemmed_tokens(draft.subcategory) & _stemmed_tokens(patch_subcat))
+    )
+
+    score = 0
+    if draft_cid and patch_cid and draft_cid == patch_cid:
+        score += 4
+    if exact_label_match:
+        score += 5
+    topic_overlap = len(draft_topic & patch_topic_tokens)
+    score += min(topic_overlap, 4) * 2
+    loc_overlap = len(draft_loc & patch_loc_tokens)
+    score += min(loc_overlap, 3) * 2
+    if label_topic_overlap > 0 and not has_cat_conflict:
+        score += 2
+    if has_cat_conflict:
+        score -= 8
+    if has_loc_conflict:
+        score -= 6
+    if distinct_subcat and loc_conflict:
+        score -= 4
+    return (score, has_cat_conflict, has_loc_conflict or (distinct_subcat and loc_conflict))
+
+
+def resolve_draft_target(
+    *,
+    action: Literal["update_existing", "create_new", "suspend"],
+    drafts: dict[str, GrievanceDraftProgressState],
+    patch: DraftFieldPatch,
+    catalog_snapshot: CatalogSnapshot,
+    current_turn_text: str,
+    current_active_id: str | None = None,
+    payload_target_draft_id: str | None = None,
+    explicit_label_hint: str | None = None,
+) -> DraftIdentityResolution:
+    """Single shared draft identity & semantic compatibility resolver.
+
+    Used by BOTH explicit ``draft_patches`` and legacy flat ``new_draft`` fallback paths.
+    Never silently overwrites an incompatible draft, never merges genuinely distinct
+    grievances, and never spawns a duplicate when an open draft clearly matches.
+    """
+    open_drafts = {
+        did: d
+        for did, d in drafts.items()
+        if d.lifecycle_stage not in {"submitted", "cancelled"}
+    }
+    g_cid, g_cname, g_sub, g_dept = _ground_patch_category(
+        category_id=patch.category_id,
+        category_name=patch.category_name,
+        subcategory=patch.subcategory,
+        department_name=patch.department_name,
+        catalog_snapshot=catalog_snapshot,
+    )
+    patch_cid = g_cid.strip().lower()
+    patch_label = (patch.label or explicit_label_hint or "").strip()
+    patch_topic = _stemmed_tokens(
+        " ".join(
+            [
+                patch_label,
+                g_cname,
+                g_sub,
+                g_dept,
+                patch.desired_outcome or "",
+            ]
+        )
+    )
+    patch_loc = _stemmed_tokens(
+        " ".join(
+            [
+                patch.taluka_name or "",
+                patch.locality or "",
+                patch.location_evidence_text or "",
+            ]
+        )
+    )
+    explicit_correction = _explicit_correction_intent_in_text(current_turn_text)
+    explicit_target_id = (patch.target_draft_id or "").strip() or None
+
+    # Pre-score all open drafts once.
+    scores: dict[str, tuple[int, bool, bool]] = {
+        did: _draft_compatibility_score(
+            d,
+            patch_cid=patch_cid,
+            patch_topic_tokens=patch_topic,
+            patch_loc_tokens=patch_loc,
+            patch_label=patch_label,
+            patch_subcat=g_sub,
+            patch_tal=patch.taluka_name or "",
+            patch_loc=patch.locality or "",
+        )
+        for did, d in open_drafts.items()
+    }
+
+    if action == "suspend":
+        tgt = explicit_target_id or current_active_id
+        if tgt and tgt in open_drafts:
+            tgt_d = open_drafts[tgt]
+            if (
+                explicit_target_id
+                and patch.expected_version is not None
+                and patch.expected_version != tgt_d.version
+            ):
+                return DraftIdentityResolution(
+                    outcome="reject_stale",
+                    target_draft_id=tgt,
+                    reason=(
+                        f"expected version {patch.expected_version} != current {tgt_d.version}"
+                    ),
+                )
+            return DraftIdentityResolution(outcome="matched_existing", target_draft_id=tgt)
+        return DraftIdentityResolution(outcome="reject_incompatible", reason="no_open_target")
+
+    if action == "create_new":
+        # Check open drafts for an already-existing matching issue (including corrupted drafts
+        # whose label matches verbatim even if category_id drifted).
+        exact_label_matches: list[str] = []
+        strong_semantic_matches: list[tuple[int, str]] = []
+        patch_label_norm = _normalize_loc_text(patch_label)
+        for did, d in open_drafts.items():
+            sc, cat_conflict, loc_conflict = scores[did]
+            d_label_norm = _normalize_loc_text(d.label)
+            if patch_label_norm and d_label_norm and d_label_norm == patch_label_norm:
+                if not loc_conflict and not cat_conflict:
+                    exact_label_matches.append(did)
+                continue
+            # Never merge genuinely distinct same-category/different-location OR
+            # same-location/different-category grievances!
+            if cat_conflict or loc_conflict:
+                continue
+            # Distinct subcategories in the same category require explicit label match.
+            d_sub_n = _normalize_loc_text(d.subcategory)
+            p_sub_n = _normalize_loc_text(g_sub)
+            if (
+                d_sub_n
+                and p_sub_n
+                and d_sub_n != p_sub_n
+                and not (_stemmed_tokens(d.subcategory) & _stemmed_tokens(g_sub))
+            ):
+                continue
+            if sc >= 6:
+                strong_semantic_matches.append((sc, did))
+
+        if len(exact_label_matches) == 1:
+            return DraftIdentityResolution(
+                outcome="matched_existing",
+                target_draft_id=exact_label_matches[0],
+                reason="reused_exact_open_label",
+            )
+        if len(exact_label_matches) > 1:
+            return DraftIdentityResolution(
+                outcome="ambiguous",
+                candidate_ids=tuple(exact_label_matches[:4]),
+                reason="multiple_open_drafts_same_label",
+            )
+        if strong_semantic_matches:
+            strong_semantic_matches.sort(reverse=True)
+            top_sc = strong_semantic_matches[0][0]
+            top_ids = [did for sc, did in strong_semantic_matches if sc == top_sc]
+            if len(top_ids) == 1:
+                # Guard: if the existing draft has an empty locality AND patch has a locality
+                # AND patch has NO category conflict, only reuse if label/topic genuinely match.
+                cand_d = open_drafts[top_ids[0]]
+                cand_topic = _stemmed_tokens(
+                    f"{cand_d.label} {cand_d.category_name} {cand_d.subcategory}"
+                )
+                if (patch_topic & cand_topic) or (
+                    cand_d.category_id.strip().lower() == patch_cid and patch_cid
+                ):
+                    return DraftIdentityResolution(
+                        outcome="matched_existing",
+                        target_draft_id=top_ids[0],
+                        reason="reused_matching_open_issue",
+                    )
+            else:
+                return DraftIdentityResolution(
+                    outcome="ambiguous",
+                    candidate_ids=tuple(top_ids[:4]),
+                    reason="multiple_matching_open_issues",
+                )
+        return DraftIdentityResolution(outcome="create_new", reason="distinct_new_issue")
+
+    # action == "update_existing"
+    # 1. Determine candidate target: explicit patch target > payload target > active draft.
+    initial_target_id = (
+        explicit_target_id
+        if (explicit_target_id and explicit_target_id in open_drafts)
+        else (
+            payload_target_draft_id
+            if (payload_target_draft_id and payload_target_draft_id in open_drafts)
+            else (current_active_id if (current_active_id and current_active_id in open_drafts) else None)
+        )
+    )
+
+    def _is_target_compatible(did: str) -> bool:
+        d = open_drafts[did]
+        sc, cat_conflict, loc_conflict = scores[did]
+        if cat_conflict:
+            return False
+        if loc_conflict and not explicit_correction:
+            return False
+        # Even if draft.category_id is still empty (newly created draft), reject if its label
+        # has strong topic/place tokens with ZERO overlap against a categorized patch!
+        d_label_tokens = _stemmed_tokens(d.label)
+        if not d.category_id.strip() and d_label_tokens and (patch_topic or patch_loc):
+            if not (d_label_tokens & (patch_topic | patch_loc)):
+                return False
+        # Reject if draft already has a category and patch specifies an unrelated category/topic
+        # with negative or zero affinity when patch carries substantial identifying content.
+        if sc < 0:
+            return False
+        return True
+
+    def _best_compatible_alternatives(exclude_id: str | None = None) -> list[str]:
+        cands: list[tuple[int, str]] = []
+        for did in open_drafts:
+            if did == exclude_id:
+                continue
+            sc, cat_conflict, loc_conflict = scores[did]
+            if not cat_conflict and not loc_conflict and sc >= 4:
+                cands.append((sc, did))
+        if not cands:
+            return []
+        cands.sort(reverse=True)
+        top_sc = cands[0][0]
+        return [did for sc, did in cands if sc == top_sc]
+
+    # Check if explicit target matches OR is incompatible with a better open draft.
+    if initial_target_id is not None:
+        tgt_d = open_drafts[initial_target_id]
+        # Exact revision check when the model explicitly targeted this draft ID.
+        if (
+            explicit_target_id == initial_target_id
+            and patch.expected_version is not None
+            and patch.expected_version != tgt_d.version
+            and _is_target_compatible(initial_target_id)
+        ):
+            return DraftIdentityResolution(
+                outcome="reject_stale",
+                target_draft_id=initial_target_id,
+                reason=(
+                    f"expected version {patch.expected_version} != current {tgt_d.version}"
+                ),
+            )
+
+        if _is_target_compatible(initial_target_id):
+            # Even when active draft looks empty/compatible, check if ANOTHER open draft
+            # is a MUCH stronger semantic match (e.g., streetlight patch while empty garbage
+            # draft is active!).
+            if not explicit_target_id:
+                alts = _best_compatible_alternatives(exclude_id=initial_target_id)
+                init_sc = scores[initial_target_id][0]
+                if len(alts) == 1 and scores[alts[0]][0] >= init_sc + 4:
+                    return DraftIdentityResolution(
+                        outcome="matched_existing",
+                        target_draft_id=alts[0],
+                        rerouted=True,
+                        reason="rerouted_stronger_open_match",
+                    )
+                if len(alts) > 1 and scores[alts[0]][0] >= init_sc + 4:
+                    return DraftIdentityResolution(
+                        outcome="ambiguous",
+                        candidate_ids=tuple(alts[:4]),
+                        reason="ambiguous_multiple_open_matches",
+                    )
+            return DraftIdentityResolution(
+                outcome="matched_existing",
+                target_draft_id=initial_target_id,
+                reason="compatible_target",
+            )
+
+        # Target is semantically INCOMPATIBLE — try rerouting to the unique matching open draft.
+        alts = _best_compatible_alternatives(exclude_id=initial_target_id)
+        if len(alts) == 1:
+            return DraftIdentityResolution(
+                outcome="matched_existing",
+                target_draft_id=alts[0],
+                rerouted=True,
+                reason="rerouted_from_incompatible_target",
+            )
+        if len(alts) > 1:
+            return DraftIdentityResolution(
+                outcome="ambiguous",
+                candidate_ids=tuple(alts[:4]),
+                reason="incompatible_target_and_multiple_alternatives",
+            )
+        # No matching alternative — allow ONLY if citizen explicitly asked to correct this draft.
+        if explicit_correction and explicit_target_id == initial_target_id:
+            if (
+                patch.expected_version is not None
+                and patch.expected_version != tgt_d.version
+            ):
+                return DraftIdentityResolution(
+                    outcome="reject_stale",
+                    target_draft_id=initial_target_id,
+                    reason=(
+                        f"expected version {patch.expected_version} != current {tgt_d.version}"
+                    ),
+                )
+            return DraftIdentityResolution(
+                outcome="matched_existing",
+                target_draft_id=initial_target_id,
+                reason="explicit_user_correction",
+            )
+        return DraftIdentityResolution(
+            outcome="reject_incompatible",
+            target_draft_id=initial_target_id,
+            reason="incompatible_category_or_location_patch",
+        )
+
+    # No initial target (e.g., unknown target_draft_id or no active draft): resolve semantically.
+    alts = _best_compatible_alternatives(exclude_id=None)
+    if len(alts) == 1:
+        return DraftIdentityResolution(
+            outcome="matched_existing",
+            target_draft_id=alts[0],
+            rerouted=True,
+            reason="resolved_unique_open_draft",
+        )
+    if len(alts) > 1:
+        return DraftIdentityResolution(
+            outcome="ambiguous",
+            candidate_ids=tuple(alts[:4]),
+            reason="ambiguous_multiple_open_matches",
+        )
+    return DraftIdentityResolution(outcome="reject_incompatible", reason="no_matching_open_draft")
+
+
+def _validate_persisted_drafts_before_commit(
+    *,
+    drafts: dict[str, GrievanceDraftProgressState],
+    active_draft_id: str | None,
+    rejected_events: list[DraftIdentityResolution],
+    reply: str,
+    locale: SupportedLocale,
+) -> tuple[dict[str, GrievanceDraftProgressState], str, bool]:
+    """Validate draft integrity before commit and ensure reply never claims unapplied writes."""
+    cleaned: dict[str, GrievanceDraftProgressState] = {}
+    for did, d in drafts.items():
+        if d.lifecycle_stage in {"submitted", "cancelled"}:
+            cleaned[did] = d
+            continue
+        loc_ok = bool(
+            d.location_confirmed and (d.taluka_name.strip() or d.locality.strip())
+        )
+        loc_src: LocationSource = d.location_source if loc_ok else "unset"
+        normalized = d.model_copy(
+            update={
+                "location_confirmed": loc_ok,
+                "location_source": loc_src,
+            }
+        )
+        missing = recompute_draft_missing_fields(normalized)
+        # Preserve any non-contradictory extra LLM missing fields already stored.
+        for f in d.missing_fields:
+            canon = _MISSING_FIELD_CANONICAL_MAP.get(f.lower())
+            if not canon and f not in missing:
+                missing.append(f)
+        normalized = normalized.model_copy(update={"missing_fields": missing[:12]})
+        if (
+            normalized.stage == "ready_to_prefill"
+            and any(k in missing for k in ("category", "taluka", "locality", "location_confirmation"))
+        ):
+            normalized = normalized.model_copy(
+                update={"stage": "gathering_info", "lifecycle_stage": "gathering_info"}
+            )
+        cleaned[did] = normalized
+
+    final_reply = reply
+    force_clarification = False
+    ambiguous_ev = next((e for e in rejected_events if e.outcome == "ambiguous"), None)
+    if ambiguous_ev is not None:
+        force_clarification = True
+        labels = [
+            cleaned[cid].label or derive_draft_label(cleaned[cid])
+            for cid in ambiguous_ev.candidate_ids
+            if cid in cleaned
+        ]
+        names = ", ".join(f'"{lbl}"' for lbl in labels) if labels else "your open drafts"
+        if locale == "hi":
+            note = (
+                f"कृपया पुष्टि करें कि यह अपडेट किस ड्राफ्ट के लिए है: {names}? "
+                "गलत ड्राफ्ट बदलने से रोकने के लिए मैंने अभी कोई बदलाव नहीं किया।"
+            )
+        elif locale == "mr":
+            note = (
+                f"हा बदल कोणत्या मसुद्यासाठी आहे ते कृपया स्पष्ट करा: {names}? "
+                "चुकीचा मसुदा बदलू नये म्हणून मी अद्याप काही बदल केला नाही."
+            )
+        else:
+            note = (
+                f"Which draft should I update: {names}? "
+                "I have not modified either draft yet to avoid mixing them up."
+            )
+        if note.lower() not in final_reply.lower():
+            final_reply = f"{final_reply.rstrip()} {note}".strip()
+    elif any(e.outcome in {"reject_stale", "reject_incompatible"} for e in rejected_events):
+        has_false_claim = bool(
+            re.search(
+                r"\b(?:updated|completed|finalized|saved|ready\s+to\s+submit)\b",
+                final_reply,
+                re.IGNORECASE,
+            )
+        )
+        if has_false_claim:
+            note = (
+                "Note: One conflicting or outdated update was skipped to protect your other "
+                "drafts from being overwritten. Please confirm which draft you want to edit."
+            )
+            if "skipped to protect" not in final_reply.lower():
+                final_reply = f"{final_reply.rstrip()} {note}".strip()
+
+    # Guard active draft reference exists if set.
+    if active_draft_id and active_draft_id in cleaned:
+        _ = cleaned[active_draft_id]
+    return (cleaned, final_reply, force_clarification)
+
+
 def _draft_matches_grievance_preview(
     active_draft: GrievanceDraftProgressState,
     preview: PrefilledGrievanceDraft,
 ) -> bool:
     """Ensure a pre-fill preview payload genuinely belongs to the active draft."""
-    if not active_draft.category_name and not active_draft.label:
+    if not active_draft.category_name and not active_draft.label and not active_draft.locality:
         return True
     if (
         active_draft.category_id
@@ -849,6 +1371,11 @@ def _draft_matches_grievance_preview(
         != _normalize_loc_text(preview.department_name)
     ):
         return False
+    if active_draft.locality.strip() and preview.locality.strip():
+        d_loc = _stemmed_tokens(active_draft.locality)
+        p_loc = _stemmed_tokens(preview.locality)
+        if d_loc and p_loc and not (d_loc & p_loc):
+            return False
     return True
 
 
@@ -1980,9 +2507,11 @@ class SupportTurnLangGraphRunner:
         current_turn_text = payload.content or ""
         cc_ctx = payload.client_context
         claimed_locations_by_draft: dict[str, tuple[str, str]] = {}
+        rejected_patch_events: list[DraftIdentityResolution] = []
         patches = list(llm_response.draft_patches[:3])
         created_fresh_draft_this_turn = False
         applied_patch_to_active = False
+        applied_patch_to_inactive = False
         suppressed_source_preview_for_new_draft = False
 
         # Ensure explicit update_existing patches are applied BEFORE suspend/create_new
@@ -2011,22 +2540,25 @@ class SupportTurnLangGraphRunner:
                     next_draft_order.append(current_active_id)
 
             for patch in ordered_patches:
+                resolution = resolve_draft_target(
+                    action=patch.action,
+                    drafts=next_drafts,
+                    patch=patch,
+                    catalog_snapshot=catalog_snapshot,
+                    current_turn_text=current_turn_text,
+                    current_active_id=current_active_id,
+                    payload_target_draft_id=payload.target_draft_id,
+                    explicit_label_hint=llm_response.new_draft_label,
+                )
+                if resolution.outcome in {"reject_incompatible", "reject_stale", "ambiguous"}:
+                    rejected_patch_events.append(resolution)
+                    continue
+
                 if patch.action == "update_existing":
-                    fallback_target = (
-                        payload.target_draft_id
-                        if payload.target_draft_id in next_drafts
-                        else None
-                    )
-                    tgt_id = patch.target_draft_id or fallback_target or current_active_id
+                    tgt_id = resolution.target_draft_id
                     if not tgt_id or tgt_id not in next_drafts:
                         continue
                     tgt_draft = next_drafts[tgt_id]
-                    if (
-                        patch.expected_version is not None
-                        and patch.expected_version < tgt_draft.version
-                    ):
-                        # Ignore stale patch targeting an older revision of that draft.
-                        continue
                     other_claims = {
                         k for d_id, k in claimed_locations_by_draft.items() if d_id != tgt_id
                     }
@@ -2051,32 +2583,17 @@ class SupportTurnLangGraphRunner:
                     if tgt_id == next_active_draft_id:
                         prev_draft_state = updated_tgt
                         applied_patch_to_active = True
+                    else:
+                        applied_patch_to_inactive = True
                 elif patch.action == "suspend":
-                    tgt_id = patch.target_draft_id or current_active_id
+                    tgt_id = resolution.target_draft_id
                     if tgt_id and tgt_id in next_drafts:
                         next_drafts[tgt_id] = suspend_draft_copy(next_drafts[tgt_id])
                         if tgt_id == next_active_draft_id:
                             prev_draft_state = next_drafts[tgt_id]
                 elif patch.action == "create_new":
-                    # Avoid spawning a duplicate draft when an open draft already exists with
-                    # the exact same normalized label and category_id (e.g., repeated "start the
-                    # separate garbage grievance" turn after the draft was already created).
-                    norm_new_label = _normalize_loc_text(
-                        patch.label or llm_response.new_draft_label or ""
-                    )
-                    patch_cid_l = (patch.category_id or "").strip().lower()
-                    existing_match_id: str | None = None
-                    if norm_new_label and patch_cid_l:
-                        for ex_id, ex_d in next_drafts.items():
-                            if ex_d.lifecycle_stage in {"submitted", "cancelled"}:
-                                continue
-                            if (
-                                ex_d.category_id.strip().lower() == patch_cid_l
-                                and _normalize_loc_text(ex_d.label) == norm_new_label
-                            ):
-                                existing_match_id = ex_id
-                                break
-                    if existing_match_id is not None:
+                    if resolution.outcome == "matched_existing" and resolution.target_draft_id:
+                        existing_match_id = resolution.target_draft_id
                         if (
                             current_active_id
                             and current_active_id != existing_match_id
@@ -2186,10 +2703,7 @@ class SupportTurnLangGraphRunner:
                         suppressed_source_preview_for_new_draft = True
 
         elif transition == "new_draft":
-            # Backward-compatible safe reducer when model omitted draft_patches.
-            # If the flat grievance_draft/known_facts actually belong to the SOURCE draft,
-            # apply them to the source draft FIRST before suspending it, and leave the
-            # brand-new draft completely clean (zero cross-draft leakage).
+            # Shared identity resolver path when model omitted draft_patches.
             source_id = current_active_id
             source_draft_obj: GrievanceDraftProgressState | None = (
                 next_drafts.get(source_id) if source_id else None
@@ -2209,14 +2723,8 @@ class SupportTurnLangGraphRunner:
             flat_targets_source = _flat_payload_targets_source_draft(
                 source_draft_obj, flat_draft, llm_response.new_draft_label
             )
-            if (
-                source_draft_obj is not None
-                and source_id
-                and flat_targets_source
-                and flat_draft is not None
-            ):
+            if flat_targets_source and flat_draft is not None:
                 src_patch = DraftFieldPatch(
-                    target_draft_id=source_id,
                     action="update_existing",
                     category_id=flat_draft.category_id or None,
                     category_name=flat_draft.category_name or None,
@@ -2231,66 +2739,170 @@ class SupportTurnLangGraphRunner:
                     desired_outcome=flat_draft.desired_outcome or None,
                     known_facts=dict(llm_response.known_facts),
                 )
-                updated_src, src_claim = _apply_draft_patch_to_state(
-                    target_draft=source_draft_obj,
+                src_res = resolve_draft_target(
+                    action="update_existing",
+                    drafts=next_drafts,
                     patch=src_patch,
                     catalog_snapshot=catalog_snapshot,
                     current_turn_text=current_turn_text,
-                    client_context=cc_ctx,
-                    claimed_locations_by_other_drafts=set(),
-                    reuse_source_draft=None,
-                    is_new_draft=False,
+                    current_active_id=source_id,
+                    payload_target_draft_id=payload.target_draft_id,
                 )
-                next_drafts[source_id] = suspend_draft_copy(updated_src)
-                if src_claim is not None:
-                    claimed_locations_by_draft[source_id] = src_claim
-                suppressed_source_preview_for_new_draft = True
+                if src_res.outcome == "matched_existing" and src_res.target_draft_id:
+                    resolved_src_id = src_res.target_draft_id
+                    updated_src, src_claim = _apply_draft_patch_to_state(
+                        target_draft=next_drafts[resolved_src_id],
+                        patch=src_patch,
+                        catalog_snapshot=catalog_snapshot,
+                        current_turn_text=current_turn_text,
+                        client_context=cc_ctx,
+                        claimed_locations_by_other_drafts=set(),
+                        reuse_source_draft=None,
+                        is_new_draft=False,
+                    )
+                    next_drafts[resolved_src_id] = suspend_draft_copy(updated_src)
+                    if src_claim is not None:
+                        claimed_locations_by_draft[resolved_src_id] = src_claim
+                    suppressed_source_preview_for_new_draft = True
+                elif src_res.outcome in {"reject_incompatible", "reject_stale", "ambiguous"}:
+                    rejected_patch_events.append(src_res)
+                    suppressed_source_preview_for_new_draft = True
+                if source_id and source_id in next_drafts:
+                    next_drafts[source_id] = suspend_draft_copy(next_drafts[source_id])
             elif source_draft_obj is not None and source_id:
                 next_drafts[source_id] = suspend_draft_copy(source_draft_obj)
 
-            fresh_id = new_draft_id()
-            prev_draft_state = GrievanceDraftProgressState(
-                draft_id=fresh_id,
-                version=1,
-                label=(llm_response.new_draft_label or "")[:120],
-                active=True,
-                stage="gathering_info",
-                lifecycle_stage="gathering_info",
+            # Reuse an existing open matching draft via the SAME shared identity resolver
+            # instead of unconditionally spawning a duplicate draft ID.
+            new_patch_seed = DraftFieldPatch(
+                action="create_new",
+                label=(llm_response.new_draft_label or "")[:120] or None,
+                category_id=(
+                    flat_draft.category_id
+                    if (flat_draft is not None and not flat_targets_source and flat_draft.category_id)
+                    else None
+                ),
+                category_name=(
+                    flat_draft.category_name
+                    if (flat_draft is not None and not flat_targets_source and flat_draft.category_name)
+                    else None
+                ),
+                subcategory=(
+                    flat_draft.subcategory
+                    if (flat_draft is not None and not flat_targets_source and flat_draft.subcategory)
+                    else None
+                ),
+                department_name=(
+                    flat_draft.department_name
+                    if (flat_draft is not None and not flat_targets_source and flat_draft.department_name)
+                    else None
+                ),
+                taluka_name=(
+                    flat_draft.taluka_name
+                    if (flat_draft is not None and not flat_targets_source and flat_draft.taluka_name)
+                    else None
+                ),
+                locality=(
+                    flat_draft.locality
+                    if (flat_draft is not None and not flat_targets_source and flat_draft.locality)
+                    else None
+                ),
+                reuse_location_from_draft_id=llm_response.reuse_location_from_draft_id,
             )
-            # Explicit cross-draft location reuse ONLY when citizen explicitly requested it.
-            reuse_id = llm_response.reuse_location_from_draft_id
-            if (
-                reuse_id
-                and reuse_id in next_drafts
-                and _explicit_location_reuse_in_text(current_turn_text)
-            ):
-                src_d = next_drafts[reuse_id]
+            new_res = resolve_draft_target(
+                action="create_new",
+                drafts=next_drafts,
+                patch=new_patch_seed,
+                catalog_snapshot=catalog_snapshot,
+                current_turn_text=current_turn_text,
+                current_active_id=source_id,
+                payload_target_draft_id=payload.target_draft_id,
+                explicit_label_hint=llm_response.new_draft_label,
+            )
+            if new_res.outcome == "ambiguous":
+                rejected_patch_events.append(new_res)
+                if source_id and source_id in next_drafts:
+                    prev_draft_state = next_drafts[source_id]
+                    next_active_draft_id = source_id
+            elif new_res.outcome == "matched_existing" and new_res.target_draft_id:
+                existing_id = new_res.target_draft_id
+                reused_base = next_drafts[existing_id].model_copy(
+                    update={
+                        "active": True,
+                        "lifecycle_stage": (
+                            "gathering_info"
+                            if next_drafts[existing_id].lifecycle_stage == "suspended"
+                            else next_drafts[existing_id].lifecycle_stage
+                        ),
+                    }
+                )
+                other_claims = {
+                    k for d_id, k in claimed_locations_by_draft.items() if d_id != existing_id
+                }
+                updated_reused, reused_claim = _apply_draft_patch_to_state(
+                    target_draft=reused_base,
+                    patch=new_patch_seed,
+                    catalog_snapshot=catalog_snapshot,
+                    current_turn_text=current_turn_text,
+                    client_context=cc_ctx,
+                    claimed_locations_by_other_drafts=other_claims,
+                    reuse_source_draft=(
+                        next_drafts.get(llm_response.reuse_location_from_draft_id)
+                        if llm_response.reuse_location_from_draft_id
+                        else None
+                    ),
+                    is_new_draft=False,
+                )
+                next_drafts[existing_id] = updated_reused
+                if reused_claim is not None:
+                    claimed_locations_by_draft[existing_id] = reused_claim
+                prev_draft_state = updated_reused
+                next_active_draft_id = existing_id
+                applied_patch_to_active = True
+            else:
+                fresh_id = new_draft_id()
+                prev_draft_state = GrievanceDraftProgressState(
+                    draft_id=fresh_id,
+                    version=1,
+                    label=(llm_response.new_draft_label or "")[:120],
+                    active=True,
+                    stage="gathering_info",
+                    lifecycle_stage="gathering_info",
+                )
+                # Explicit cross-draft location reuse ONLY when citizen explicitly requested it.
+                reuse_id = llm_response.reuse_location_from_draft_id
                 if (
-                    src_d.location_confirmed
-                    and src_d.location_source in _VERIFIED_LOCATION_SOURCES
-                    and (src_d.locality or src_d.taluka_name)
+                    reuse_id
+                    and reuse_id in next_drafts
+                    and _explicit_location_reuse_in_text(current_turn_text)
                 ):
-                    prev_draft_state = prev_draft_state.model_copy(
-                        update={
-                            "district_name": src_d.district_name,
-                            "jurisdiction_id": src_d.jurisdiction_id,
-                            "taluka_name": src_d.taluka_name,
-                            "locality": src_d.locality,
-                            "latitude": src_d.latitude,
-                            "longitude": src_d.longitude,
-                            "accuracy_metres": src_d.accuracy_metres,
-                            "location_captured_at": src_d.location_captured_at,
-                            "location_source": "user_confirmed_suggestion",
-                            "location_confirmed": True,
-                        }
-                    )
-            prev_draft_state = prev_draft_state.model_copy(
-                update={"missing_fields": recompute_draft_missing_fields(prev_draft_state)}
-            )
-            next_active_draft_id = fresh_id
-            next_drafts[fresh_id] = prev_draft_state
-            next_draft_order.append(fresh_id)
-            created_fresh_draft_this_turn = True
+                    src_d = next_drafts[reuse_id]
+                    if (
+                        src_d.location_confirmed
+                        and src_d.location_source in _VERIFIED_LOCATION_SOURCES
+                        and (src_d.locality or src_d.taluka_name)
+                    ):
+                        prev_draft_state = prev_draft_state.model_copy(
+                            update={
+                                "district_name": src_d.district_name,
+                                "jurisdiction_id": src_d.jurisdiction_id,
+                                "taluka_name": src_d.taluka_name,
+                                "locality": src_d.locality,
+                                "latitude": src_d.latitude,
+                                "longitude": src_d.longitude,
+                                "accuracy_metres": src_d.accuracy_metres,
+                                "location_captured_at": src_d.location_captured_at,
+                                "location_source": "user_confirmed_suggestion",
+                                "location_confirmed": True,
+                            }
+                        )
+                prev_draft_state = prev_draft_state.model_copy(
+                    update={"missing_fields": recompute_draft_missing_fields(prev_draft_state)}
+                )
+                next_active_draft_id = fresh_id
+                next_drafts[fresh_id] = prev_draft_state
+                next_draft_order.append(fresh_id)
+                created_fresh_draft_this_turn = True
         elif transition == "switch_draft" and requested_target_id in next_drafts:
             if (
                 current_active_id
@@ -2347,6 +2959,20 @@ class SupportTurnLangGraphRunner:
             if len(merged_facts) > 20:
                 merged_facts = dict(list(merged_facts.items())[-20:])
 
+        patched_inactive_only = bool(
+            patches
+            and applied_patch_to_inactive
+            and not applied_patch_to_active
+            and not created_fresh_draft_this_turn
+        )
+        # Never let a flat grievance_draft from another draft contaminate the active draft
+        # whenever explicit draft_patches were emitted in this turn.
+        if patches and llm_response.grievance_draft is not None:
+            if patched_inactive_only or not _draft_matches_grievance_preview(
+                prev_draft_state, llm_response.grievance_draft
+            ):
+                suppressed_source_preview_for_new_draft = True
+
         client_action = llm_response.client_action
         grievance_draft = (
             None if suppressed_source_preview_for_new_draft else llm_response.grievance_draft
@@ -2391,9 +3017,11 @@ class SupportTurnLangGraphRunner:
                     client_action = "prefill_grievance_form"
 
         cc_ctx = payload.client_context
+        # When explicit draft_patches were emitted, NEVER let flat grievance_draft fields
+        # overwrite the active draft's already-verified per-draft location!
         meta_loc_source = (
             None
-            if suppressed_source_preview_for_new_draft
+            if (suppressed_source_preview_for_new_draft or bool(patches))
             else (grievance_draft or llm_response.grievance_draft)
         )
         other_turn_claims = {
@@ -2402,7 +3030,7 @@ class SupportTurnLangGraphRunner:
         cand_tal_check = (meta_loc_source.taluka_name or "").strip() if meta_loc_source else ""
         cand_loc_check = (meta_loc_source.locality or "").strip() if meta_loc_source else ""
         cand_jur_check = (meta_loc_source.jurisdiction_id or "").strip() if meta_loc_source else ""
-        if created_fresh_draft_this_turn and applied_patch_to_active and meta_loc_source is None:
+        if bool(patches) and meta_loc_source is None:
             cand_tal_check = prev_draft_state.taluka_name
             cand_loc_check = prev_draft_state.locality
             cand_jur_check = prev_draft_state.jurisdiction_id
@@ -2840,7 +3468,7 @@ class SupportTurnLangGraphRunner:
             )
             meta_draft = (
                 None
-                if suppressed_source_preview_for_new_draft
+                if (suppressed_source_preview_for_new_draft or bool(patches))
                 else (grievance_draft or llm_response.grievance_draft)
             )
             # Never trust model self-asserted location_confirmed — rely exclusively on
@@ -2899,105 +3527,112 @@ class SupportTurnLangGraphRunner:
                 next_subcat = grievance_draft.subcategory or next_subcat
                 next_dept_name = grievance_draft.department_name or next_dept_name
 
-            next_version = (
-                prev_draft_state.version
-                if (
-                    created_fresh_draft_this_turn
-                    and prev_draft_state.version == 1
-                    and not applied_patch_to_active
+            if patched_inactive_only:
+                # Active draft was NOT targeted by any patch in this turn — preserve it verbatim.
+                next_draft_state = prev_draft_state
+                next_active_task = (
+                    "grievance_drafting" if prev_draft_state.active else "none"
                 )
-                else (
+            else:
+                next_version = (
                     prev_draft_state.version
-                    if applied_patch_to_active and grievance_draft is None
-                    else prev_draft_state.version + 1
-                )
-            )
-            timing_src = (
-                grievance_draft
-                if grievance_draft is not None
-                else (meta_draft if not applied_patch_to_active else None)
-            )
-            next_draft_state = GrievanceDraftProgressState(
-                draft_id=next_draft_id_val,
-                version=next_version,
-                label=next_label_val,
-                active=still_collecting,
-                stage=next_stage,
-                lifecycle_stage=lifecycle_stage,
-                evidence_policy=computed_evidence_policy,
-                evidence_status=ev_status,  # type: ignore[arg-type]
-                qa_rounds=min(prev_draft_state.qa_rounds + 1, 20),
-                category_id=next_cat_id,
-                category_name=next_cat_name,
-                subcategory=next_subcat,
-                department_name=next_dept_name,
-                district_name=prev_draft_state.district_name,
-                jurisdiction_id="" if clear_loc else verified_jur_val,
-                taluka_name="" if clear_loc else verified_tal_val,
-                locality=(
-                    ""
-                    if clear_loc
-                    else (verified_loc_val or safe_confirmed_gps_addr)
-                ),
-                latitude=None if clear_implausible_loc else gps_lat,
-                longitude=None if clear_implausible_loc else gps_lng,
-                accuracy_metres=None if clear_implausible_loc else gps_acc,
-                location_captured_at=None if clear_implausible_loc else gps_ts,
-                location_source=resolved_location_source,  # type: ignore[arg-type]
-                location_confirmed=resolved_location_confirmed,
-                incident_date=sanitize_incident_date_value(
-                    (timing_src.incident_date if timing_src else None)
-                    or prev_draft_state.incident_date
-                ),
-                incident_duration=sanitize_incident_duration_value(
-                    (timing_src.incident_duration if timing_src else None)
-                    or prev_draft_state.incident_duration
-                ),
-                reference_number=(
-                    (timing_src.reference_number if timing_src else "")
-                    or prev_draft_state.reference_number
-                ),
-                desired_outcome=(
-                    (timing_src.desired_outcome if timing_src else "")
-                    or prev_draft_state.desired_outcome
-                ),
-                sensitive=prev_draft_state.sensitive,
-                identity_hiding=prev_draft_state.identity_hiding,
-                attachment_ids=draft_att_ids[:10],
-                submission_ref=prev_draft_state.submission_ref,
-                missing_fields=[],
-                known_facts=merged_facts,
-            )
-            recomputed_missing = recompute_draft_missing_fields(
-                next_draft_state,
-                llm_missing_fields=(
-                    None
                     if (
-                        suppressed_source_preview_for_new_draft
-                        or created_fresh_draft_this_turn
-                        or bool(patches)
+                        created_fresh_draft_this_turn
+                        and prev_draft_state.version == 1
+                        and not applied_patch_to_active
                     )
-                    else list(llm_response.missing_fields[:12])
-                ),
-                blocked_for_coherence=blocked_for_coherence,
-                coherence_fields=(
-                    list(coherence_verdict_out.problematic_fields)
-                    if (blocked_for_coherence and coherence_verdict_out is not None)
-                    else None
-                ),
-            )
-            next_draft_state = next_draft_state.model_copy(
-                update={
-                    "missing_fields": recomputed_missing,
-                    "label": next_draft_state.label or derive_draft_label(next_draft_state),
-                }
-            )
-            next_drafts[next_draft_id_val] = next_draft_state
-            if next_draft_id_val not in next_draft_order:
-                next_draft_order.append(next_draft_id_val)
-            next_active_task: Literal["none", "grievance_drafting", "ui_guidance"] = (
-                "grievance_drafting" if still_collecting else "none"
-            )
+                    else (
+                        prev_draft_state.version
+                        if applied_patch_to_active and grievance_draft is None
+                        else prev_draft_state.version + 1
+                    )
+                )
+                timing_src = (
+                    grievance_draft
+                    if grievance_draft is not None
+                    else (meta_draft if not applied_patch_to_active else None)
+                )
+                next_draft_state = GrievanceDraftProgressState(
+                    draft_id=next_draft_id_val,
+                    version=next_version,
+                    label=next_label_val,
+                    active=still_collecting,
+                    stage=next_stage,
+                    lifecycle_stage=lifecycle_stage,
+                    evidence_policy=computed_evidence_policy,
+                    evidence_status=ev_status,  # type: ignore[arg-type]
+                    qa_rounds=min(prev_draft_state.qa_rounds + 1, 20),
+                    category_id=next_cat_id,
+                    category_name=next_cat_name,
+                    subcategory=next_subcat,
+                    department_name=next_dept_name,
+                    district_name=prev_draft_state.district_name,
+                    jurisdiction_id="" if clear_loc else verified_jur_val,
+                    taluka_name="" if clear_loc else verified_tal_val,
+                    locality=(
+                        ""
+                        if clear_loc
+                        else (verified_loc_val or safe_confirmed_gps_addr)
+                    ),
+                    latitude=None if clear_implausible_loc else gps_lat,
+                    longitude=None if clear_implausible_loc else gps_lng,
+                    accuracy_metres=None if clear_implausible_loc else gps_acc,
+                    location_captured_at=None if clear_implausible_loc else gps_ts,
+                    location_source=resolved_location_source,  # type: ignore[arg-type]
+                    location_confirmed=resolved_location_confirmed,
+                    incident_date=sanitize_incident_date_value(
+                        (timing_src.incident_date if timing_src else None)
+                        or prev_draft_state.incident_date
+                    ),
+                    incident_duration=sanitize_incident_duration_value(
+                        (timing_src.incident_duration if timing_src else None)
+                        or prev_draft_state.incident_duration
+                    ),
+                    reference_number=(
+                        (timing_src.reference_number if timing_src else "")
+                        or prev_draft_state.reference_number
+                    ),
+                    desired_outcome=(
+                        (timing_src.desired_outcome if timing_src else "")
+                        or prev_draft_state.desired_outcome
+                    ),
+                    sensitive=prev_draft_state.sensitive,
+                    identity_hiding=prev_draft_state.identity_hiding,
+                    attachment_ids=draft_att_ids[:10],
+                    submission_ref=prev_draft_state.submission_ref,
+                    missing_fields=[],
+                    known_facts=merged_facts,
+                )
+                recomputed_missing = recompute_draft_missing_fields(
+                    next_draft_state,
+                    llm_missing_fields=(
+                        None
+                        if (
+                            suppressed_source_preview_for_new_draft
+                            or created_fresh_draft_this_turn
+                            or bool(patches)
+                        )
+                        else list(llm_response.missing_fields[:12])
+                    ),
+                    blocked_for_coherence=blocked_for_coherence,
+                    coherence_fields=(
+                        list(coherence_verdict_out.problematic_fields)
+                        if (blocked_for_coherence and coherence_verdict_out is not None)
+                        else None
+                    ),
+                )
+                next_draft_state = next_draft_state.model_copy(
+                    update={
+                        "missing_fields": recomputed_missing,
+                        "label": next_draft_state.label or derive_draft_label(next_draft_state),
+                    }
+                )
+                next_drafts[next_draft_id_val] = next_draft_state
+                if next_draft_id_val not in next_draft_order:
+                    next_draft_order.append(next_draft_id_val)
+                next_active_task: Literal["none", "grievance_drafting", "ui_guidance"] = (
+                    "grievance_drafting" if still_collecting else "none"
+                )
         else:
             next_draft_state = (
                 prev_draft_state
@@ -3015,6 +3650,23 @@ class SupportTurnLangGraphRunner:
                 or next_guidance_state.status in {"GUIDING", "WAITING_FOR_USER"}
                 else (session.conversation_state.active_task if next_draft_state.active else "none")
             )
+
+        # Pre-commit validation: verify persisted draft invariants and ensure reply never
+        # claims an update/completion succeeded when a patch was rejected or ambiguous.
+        next_drafts, final_reply, force_clarify_ambiguous = (
+            _validate_persisted_drafts_before_commit(
+                drafts=next_drafts,
+                active_draft_id=next_active_draft_id,
+                rejected_events=rejected_patch_events,
+                reply=final_reply,
+                locale=llm_response.language,
+            )
+        )
+        if next_active_draft_id and next_active_draft_id in next_drafts:
+            next_draft_state = next_drafts[next_active_draft_id]
+        if force_clarify_ambiguous:
+            grievance_draft = None
+            client_action = "none"
 
         attach_uploaded_files_to_form = False
         turn_attachments = state.get("turn_attachments", [])

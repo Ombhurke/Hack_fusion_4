@@ -1380,39 +1380,20 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
             },
           ])
           if (nextResp.grievance_draft?.ready_to_prefill) {
-            return handleAgentResponseArbitration(
-              {
-                intent: nextResp.intent,
-                replyText: nextResp.reply,
-                grievanceDraft: nextResp.grievance_draft,
-                draftState: nextResp.draft_state,
-                clientAction: nextResp.client_action,
-              },
-              activeSid,
-              activeTok,
-              true,
-              {
-                draftId: nextResp.active_draft_id ?? activeDraftIdRef.current,
-                draftVersion: nextResp.draft_version ?? activeDraftVersionRef.current,
-                sessionId: gpsSessionId,
-                epoch: gpsEpoch,
-              },
-            ).then(async () => {
-              const readyFlow = await buildFlowFromBackendDraft(
-                nextResp.grievance_draft!,
-                detected.gpsLocation,
-                nextResp.attach_uploaded_files_to_form ?? true,
-              )
-              if (
-                nextResp.client_action === 'prompt_evidence_upload' &&
-                readyFlow.stagedFiles.length === 0
-              ) {
-                setDraftFlow({ ...readyFlow, step: 'asking_photo_choice' })
-                return { draftPromptKind: 'photo_choice' }
-              }
-              await finalizeAndFillRaiseGrievance(readyFlow)
-              return {}
-            })
+            const readyFlow = await buildFlowFromBackendDraft(
+              nextResp.grievance_draft,
+              detected.gpsLocation,
+              nextResp.attach_uploaded_files_to_form ?? true,
+            )
+            if (
+              nextResp.client_action === 'prompt_evidence_upload' &&
+              readyFlow.stagedFiles.length === 0
+            ) {
+              setDraftFlow({ ...readyFlow, step: 'asking_photo_choice' })
+              return { draftPromptKind: 'photo_choice' }
+            }
+            await finalizeAndFillRaiseGrievance(readyFlow)
+            return {}
           }
         } catch {
           // Keep user message state cleanly usable if follow-up failed

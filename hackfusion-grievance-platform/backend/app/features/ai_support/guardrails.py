@@ -404,8 +404,12 @@ def build_system_prompt(preferred_language: SupportedLocale) -> str:
         '"known_facts": {}, "location_evidence_text": "<exact phrase from current citizen '
         'message backing this draft location, or null>", "reuse_location_from_draft_id": null}. '
         "Emit the existing draft's update_existing patch FIRST with its exact target_draft_id "
-        "and expected_version, and put ONLY the new draft's own grounded fields in the "
-        "create_new patch (leave unknown fields null — NEVER reuse fields from the old draft). "
+        "and expected_version (taken from CONVERSATION DRAFTS — which may be a suspended draft, "
+        "NOT necessarily the active draft!), and put ONLY the new draft's own grounded fields "
+        "in the create_new patch (leave unknown fields null — NEVER reuse fields from the old "
+        "draft). If a citizen repeats 'start the separate <issue> grievance' and an open draft "
+        "for that issue already appears in CONVERSATION DRAFTS, use switch_draft / "
+        "update_existing with its draft_id instead of create_new. "
         "Use task_transition='switch_draft' with target_draft_id to resume a suspended draft, "
         "'cancel_current' to drop the active draft, and 'correct_active' to revise the active "
         "draft. NEVER ask again for a desired_outcome or confirmed location already marked set "
