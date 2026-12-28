@@ -161,6 +161,7 @@ class WhatsAppMediaRetryResponse(BaseModel):
     outcome: Literal[
         "recovered",
         "already_recovered",
+        "already_in_progress",
         "credential_blocked",
         "failed_fetch",
         "failed_upload",

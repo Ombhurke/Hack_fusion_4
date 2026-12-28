@@ -174,6 +174,8 @@ class _StrictCanonicalDB:
             fc = self.field_contacts.get(str(p[0]))
             if not fc:
                 return _Res([])
+            if "SELECT is_active, whatsapp_phone_valid," in q:
+                return _Res([(fc["is_active"], fc["whatsapp_phone_valid"], fc["whatsapp_opt_in_status"], fc["preferred_channel"], fc["whatsapp_phone"], fc["department_id"])])
             if "department_id::text" in q:
                 return _Res([(fc["id"], fc["department_id"], fc["whatsapp_phone"], fc["whatsapp_phone_valid"], fc["whatsapp_opt_in_status"])])
             if not fc["is_active"]:
@@ -300,7 +302,7 @@ class _StrictCanonicalDB:
             pr = self.prefs.get(str(p[0]))
             if not pr:
                 return _Res([])
-            return _Res([(pr["whatsapp_verified"], pr["whatsapp_opt_in"], pr.get("verification_requests_enabled", True), pr.get("milestone_events_enabled", True))])
+            return _Res([(pr["whatsapp_verified"], pr["whatsapp_opt_in"], pr.get("verification_requests_enabled", True), pr.get("milestone_events_enabled", True), pr.get("whatsapp_e164"))])
 
         if "SELECT is_active, whatsapp_phone_valid, whatsapp_opt_in_status, preferred_channel" in q:
             fc = self.field_contacts.get(str(p[0]))
@@ -541,6 +543,39 @@ class _StrictCanonicalDB:
                     rows.append((cyc["cycle_id"], cyc["grievance_id"], g["tracking_ref"], g["citizen_user_id"], pr["whatsapp_e164"], cyc["epoch"], cyc["citizen_due_at"], sid))
             return _Res(rows)
 
+        if "SELECT wd.grievance_id::text, wd.department_id::text, wd.case_epoch" in q:
+            d = self.dispatches.get(str(p[0]))
+            if not d:
+                return _Res([])
+            g = self.grievances[d["grievance_id"]]
+            cyc = self.cycles.get(d["consultation_cycle_id"]) if d["consultation_cycle_id"] else None
+            return _Res(
+                [
+                    (
+                        d["grievance_id"],
+                        d["department_id"],
+                        d["case_epoch"],
+                        d["consultation_cycle_id"],
+                        d["work_order_id"],
+                        g.get("status", "IN_PROGRESS"),
+                        g["department_id"],
+                        self.threads.get(d["grievance_id"], 1),
+                        cyc["status"] if cyc else None,
+                        cyc["citizen_due_at"] if cyc else None,
+                    )
+                ]
+            )
+
+        if "SELECT status, citizen_due_at FROM app.v4_consultation_cycles" in q:
+            cyc = self.cycles.get(str(p[0]))
+            if not cyc:
+                return _Res([])
+            return _Res([(cyc["status"], cyc["citizen_due_at"])])
+
+        if "FROM app.v4_consultation_replies WHERE cycle_id =" in q and "server_received_at > %s" in q:
+            hits = [r for r in self.replies if r["cycle_id"] == p[0] and r["grievance_id"] == str(p[1]) and not r["is_late"] and r.get("server_received_at") and r["server_received_at"] > p[2]]
+            return _Res([(1,)] if hits else [])
+
         if "UPDATE app.v4_consultation_replies SET is_effective = false" in q:
             for r in self.replies:
                 if r["cycle_id"] == p[0] and r["grievance_id"] == str(p[1]) and not r["is_late"]:
@@ -550,7 +585,8 @@ class _StrictCanonicalDB:
         if "INSERT INTO app.v4_consultation_replies" in q:
             rid = str(p[0])
             if not any(r["reply_id"] == rid for r in self.replies):
-                self.replies.append({"reply_id": rid, "cycle_id": p[1], "grievance_id": str(p[2]), "outcome": p[5], "is_late": bool(p[7]), "is_effective": bool(p[8])})
+                self.replies.append({"reply_id": rid, "cycle_id": p[1], "grievance_id": str(p[2]), "outcome": p[5], "server_received_at": p[6], "is_late": bool(p[7]), "is_effective": bool(p[8])})
+                return _Res([(rid,)])
             return _Res([])
 
         if "FROM app.grievances g LEFT JOIN app.departments d ON d.id = g.department_id LEFT JOIN app.citizen_notification_preferences" in q or "FROM app.grievances g LEFT JOIN app.citizen_notification_preferences" in q:
@@ -661,6 +697,7 @@ def test_canonical_three_flows_and_guards(monkeypatch: Any) -> None:
         yield db
 
     monkeypatch.setattr(wa_repo, "open_backend_service_transaction", _tx)
+    monkeypatch.setattr(wa_repo, "_is_within_24h_service_window", lambda *_a, **_kw: True)
     monkeypatch.setattr(wa_router_mod, "open_backend_service_transaction", _tx)
     monkeypatch.setattr(wa_router_mod, "open_rls_transaction", lambda _uid, settings=None: _tx(cfg))
 

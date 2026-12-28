@@ -19,7 +19,7 @@ from app.features.ai_case.guardrails import inspect_untrusted_text
 TRACKING_REF_RE = re.compile(r"\bLS-\d{4}-[A-Z0-9]{4,12}\b", re.IGNORECASE)
 VERIFY_PAYLOAD_RE = re.compile(r"^verify:([A-Za-z0-9._-]+):(YES|NO)$", re.IGNORECASE)
 
-_YES_TOKENS = frozenset({"yes", "y", "resolved", "fixed", "done", "ok", "हो", "होय", "हाँ", "हां", "हा"})
+_YES_TOKENS = frozenset({"yes", "y", "resolved", "fixed", "हो", "होय", "हाँ", "हां", "हा"})
 _NO_TOKENS = frozenset({"no", "n", "not resolved", "unresolved", "still broken", "नाही", "नहीं", "नही"})
 _ETA_RE = re.compile(r"\b(eta|by\s+(?:tomorrow|monday|tuesday|wednesday|thursday|friday|\d{1,2}\s*(?:am|pm))|within\s+\d+\s*(?:hours?|days?))\b", re.IGNORECASE)
 _PROGRESS_RE = re.compile(r"\b(in\s+progress|work\s+started|crew\s+on\s+site|repairing|excavation)\b", re.IGNORECASE)
@@ -36,6 +36,7 @@ class OpenContractorDispatch:
     case_version: int
     outbound_message_sids: frozenset[str]
     contact_e164: str
+    task_revision: int | None = None
 
 
 @dataclass(frozen=True)
@@ -46,6 +47,10 @@ class ContractorCorrelationResult:
         "prompt_injection_blocked",
         "unmatched_sender_or_case",
         "late_reply_stale_epoch",
+        "stale_reply_id",
+        "wrong_case",
+        "conflicting_identifiers",
+        "stale_task_revision",
     ]
     matched: OpenContractorDispatch | None
     reply_stage: Literal[
@@ -87,8 +92,13 @@ def correlate_contractor_reply(
     original_replied_sid: str | None,
     open_dispatches: list[OpenContractorDispatch],
     expected_epoch_by_case: dict[str, int] | None = None,
+    expected_task_revision_by_task: dict[str, int] | None = None,
 ) -> ContractorCorrelationResult:
-    """Correlate contractor WhatsApp reply strictly by reply SID / sender / exact case ref."""
+    """Correlate contractor WhatsApp reply strictly by reply SID / exact case ref / sender.
+
+    NEVER falls back to the only open case when an explicit case ref, quoted-message ID,
+    or identifier pair is invalid, stale, unknown, or contradictory.
+    """
     stage, blocked = classify_contractor_reply_stage(body_text)
     if blocked:
         return ContractorCorrelationResult(
@@ -107,42 +117,89 @@ def correlate_contractor_reply(
             reason="Sender phone number is not linked to any open authorized dispatch.",
         )
 
-    selected: OpenContractorDispatch | None = None
-    # 1. Exact provider reply-to MessageSid match.
-    if original_replied_sid:
-        sid_hits = [d for d in sender_matches if original_replied_sid in d.outbound_message_sids]
-        if len(sid_hits) == 1:
-            selected = sid_hits[0]
+    clean_reply_sid = (original_replied_sid or "").strip() or None
+    refs_in_text = {r.upper() for r in TRACKING_REF_RE.findall(body_text or "")}
 
-    # 2. Explicit tracking ref in message body.
-    if selected is None:
-        refs_in_text = {r.upper() for r in TRACKING_REF_RE.findall(body_text or "")}
-        if refs_in_text:
-            ref_hits = [d for d in sender_matches if d.tracking_ref.upper() in refs_in_text]
-            if len(ref_hits) == 1:
-                selected = ref_hits[0]
-            elif len(ref_hits) > 1:
-                return ContractorCorrelationResult(
-                    outcome="ambiguous_ask_ref",
-                    matched=None,
-                    reply_stage=stage,  # type: ignore[arg-type]
-                    clarification_prompt="Multiple open cases matched. Please reply with one exact tracking reference (e.g. LS-2026-XXXXX).",
-                    reason="Multiple tracking references matched open dispatches.",
-                )
-
-    # 3. Single unambiguous open dispatch for this verified sender.
-    if selected is None:
-        if len(sender_matches) == 1:
-            selected = sender_matches[0]
-        else:
-            ref_list = ", ".join(d.tracking_ref for d in sender_matches[:5])
+    sid_selected: OpenContractorDispatch | None = None
+    if clean_reply_sid is not None:
+        sid_hits = [d for d in sender_matches if clean_reply_sid in d.outbound_message_sids]
+        if len(sid_hits) == 0:
+            return ContractorCorrelationResult(
+                outcome="stale_reply_id",
+                matched=None,
+                reply_stage=stage,  # type: ignore[arg-type]
+                clarification_prompt=(
+                    "We could not match the quoted message to an active dispatch. "
+                    "Please reply directly to the latest work order message with the exact tracking reference."
+                ),
+                reason="Quoted provider message ID does not match any active authorized dispatch.",
+            )
+        if len(sid_hits) > 1:
             return ContractorCorrelationResult(
                 outcome="ambiguous_ask_ref",
                 matched=None,
                 reply_stage=stage,  # type: ignore[arg-type]
-                clarification_prompt=f"Please reply with the exact case reference ({ref_list}) so we route your update accurately.",
-                reason="Shared phone number has multiple simultaneous open cases; refusing to guess.",
+                clarification_prompt="Multiple open dispatches matched this reply. Please specify one tracking reference.",
+                reason="Quoted provider message ID matched multiple active dispatches.",
             )
+        sid_selected = sid_hits[0]
+
+    ref_selected: OpenContractorDispatch | None = None
+    if refs_in_text:
+        ref_hits = [d for d in sender_matches if d.tracking_ref.upper() in refs_in_text]
+        if len(ref_hits) == 0:
+            return ContractorCorrelationResult(
+                outcome="wrong_case",
+                matched=None,
+                reply_stage=stage,  # type: ignore[arg-type]
+                clarification_prompt=(
+                    "The referenced case does not match any open authorized work order assigned to this number."
+                ),
+                reason=f"Explicit tracking reference(s) {sorted(refs_in_text)} do not match any open dispatch for sender.",
+            )
+        if len(ref_hits) > 1:
+            return ContractorCorrelationResult(
+                outcome="ambiguous_ask_ref",
+                matched=None,
+                reply_stage=stage,  # type: ignore[arg-type]
+                clarification_prompt="Multiple open cases matched. Please reply with one exact tracking reference (e.g. LS-2026-XXXXX).",
+                reason="Multiple tracking references matched open dispatches.",
+            )
+        ref_selected = ref_hits[0]
+
+    # Contradictory explicit identifiers must ALWAYS fail closed (never guess one over the other!).
+    if sid_selected is not None and ref_selected is not None:
+        if (
+            sid_selected.case_id != ref_selected.case_id
+            or sid_selected.work_order_task_id != ref_selected.work_order_task_id
+            or sid_selected.epoch != ref_selected.epoch
+        ):
+            return ContractorCorrelationResult(
+                outcome="conflicting_identifiers",
+                matched=None,
+                reply_stage=stage,  # type: ignore[arg-type]
+                clarification_prompt=(
+                    f"Quoted message ({sid_selected.tracking_ref}) conflicts with the reference in your text "
+                    f"({ref_selected.tracking_ref}). Please send a separate reply for the intended case."
+                ),
+                reason="Quoted provider message ID contradicts explicit tracking reference in body.",
+            )
+        selected = sid_selected
+    elif sid_selected is not None:
+        selected = sid_selected
+    elif ref_selected is not None:
+        selected = ref_selected
+    elif len(sender_matches) == 1:
+        selected = sender_matches[0]
+    else:
+        ref_list = ", ".join(d.tracking_ref for d in sender_matches[:5])
+        return ContractorCorrelationResult(
+            outcome="ambiguous_ask_ref",
+            matched=None,
+            reply_stage=stage,  # type: ignore[arg-type]
+            clarification_prompt=f"Please reply with the exact case reference ({ref_list}) so we route your update accurately.",
+            reason="Shared phone number has multiple simultaneous open cases; refusing to guess.",
+        )
 
     # Reject stale-epoch reply cleanly (retain for review, never mutate current state).
     if expected_epoch_by_case:
@@ -153,6 +210,20 @@ def correlate_contractor_reply(
                 matched=selected,
                 reply_stage=stage,  # type: ignore[arg-type]
                 reason=f"Reply belongs to stale epoch {selected.epoch} (current={live_ep}).",
+            )
+
+    # Reject stale task revision cleanly when known.
+    if expected_task_revision_by_task and selected.task_revision is not None:
+        live_rev = expected_task_revision_by_task.get(selected.work_order_task_id)
+        if live_rev is not None and selected.task_revision < live_rev:
+            return ContractorCorrelationResult(
+                outcome="stale_task_revision",
+                matched=selected,
+                reply_stage=stage,  # type: ignore[arg-type]
+                reason=(
+                    f"Reply belongs to stale task revision {selected.task_revision} "
+                    f"(current={live_rev})."
+                ),
             )
 
     return ContractorCorrelationResult(
@@ -185,6 +256,10 @@ class CitizenVerificationParseResult:
         "ambiguous_multiple_cycles",
         "unmatched_sender",
         "prompt_injection_blocked",
+        "stale_button_payload",
+        "stale_reply_id",
+        "wrong_case",
+        "conflicting_identifiers",
     ]
     cycle: PendingVerificationCycle | None
     canonical_feedback: Literal["resolved", "not_resolved"] | None
@@ -213,7 +288,11 @@ def correlate_citizen_verification_reply(
     received_at: datetime,
     pending_cycles: list[PendingVerificationCycle],
 ) -> CitizenVerificationParseResult:
-    """Map citizen WhatsApp YES/NO reply strictly to exact citizen, grievance, and cycle."""
+    """Map citizen WhatsApp YES/NO reply strictly to exact citizen, grievance, and cycle.
+
+    NEVER falls back to the only pending cycle when an explicit button payload, quoted
+    message ID, or tracking reference is stale, invalid, unknown, or contradictory.
+    """
     if body_text and not inspect_untrusted_text(body_text).allowed:
         return CitizenVerificationParseResult(
             outcome="prompt_injection_blocked",
@@ -233,47 +312,114 @@ def correlate_citizen_verification_reply(
             reason="No active verification cycle found for this verified WhatsApp number.",
         )
 
-    selected: PendingVerificationCycle | None = None
+    clean_btn = (button_payload or "").strip() or None
+    clean_reply_sid = (original_replied_sid or "").strip() or None
+    refs = {r.upper() for r in TRACKING_REF_RE.findall(body_text or "")}
+
+    btn_selected: PendingVerificationCycle | None = None
     answer: Literal["YES", "NO", "AMBIGUOUS"] = "AMBIGUOUS"
+    if clean_btn is not None:
+        m = VERIFY_PAYLOAD_RE.match(clean_btn)
+        if not m:
+            return CitizenVerificationParseResult(
+                outcome="stale_button_payload",
+                cycle=None,
+                canonical_feedback=None,
+                counts_toward_deadline=False,
+                clarification_prompt=(
+                    "This button reply is invalid or expired. Please reply with your case reference "
+                    "followed by YES or NO, or respond in the citizen portal."
+                ),
+                reason="Malformed or unsupported verification button payload.",
+            )
+        target_cycle_id, btn_ans = m.group(1), m.group(2).upper()
+        hits = [c for c in sender_cycles if c.cycle_id == target_cycle_id]
+        if len(hits) != 1:
+            return CitizenVerificationParseResult(
+                outcome="stale_button_payload",
+                cycle=None,
+                canonical_feedback=None,
+                counts_toward_deadline=False,
+                clarification_prompt=(
+                    "This verification button belongs to a closed or expired request. "
+                    "Please check your citizen portal for the current active verification."
+                ),
+                reason="Button payload cycle_id does not match any active pending cycle for sender.",
+            )
+        btn_selected = hits[0]
+        answer = "YES" if btn_ans == "YES" else "NO"
 
-    # 1. Exact quick-reply button payload: verify:{cycle_id}:{YES|NO}
-    if button_payload:
-        m = VERIFY_PAYLOAD_RE.match(button_payload.strip())
-        if m:
-            target_cycle_id, btn_ans = m.group(1), m.group(2).upper()
-            hits = [c for c in sender_cycles if c.cycle_id == target_cycle_id]
-            if len(hits) == 1:
-                selected = hits[0]
-                answer = "YES" if btn_ans == "YES" else "NO"
+    sid_selected: PendingVerificationCycle | None = None
+    if clean_reply_sid is not None:
+        hits = [c for c in sender_cycles if clean_reply_sid in c.outbound_message_sids]
+        if len(hits) != 1:
+            return CitizenVerificationParseResult(
+                outcome="stale_reply_id",
+                cycle=None,
+                canonical_feedback=None,
+                counts_toward_deadline=False,
+                clarification_prompt=(
+                    "We could not match the quoted message to an active verification request. "
+                    "Please reply with your case reference followed by YES or NO."
+                ),
+                reason="Quoted provider message ID does not match any active pending cycle for sender.",
+            )
+        sid_selected = hits[0]
 
-    # 2. Reply context (OriginalRepliedMessageSid)
-    if selected is None and original_replied_sid:
-        hits = [c for c in sender_cycles if original_replied_sid in c.outbound_message_sids]
-        if len(hits) == 1:
-            selected = hits[0]
-
-    # 3. Tracking ref inside text
-    if selected is None:
-        refs = {r.upper() for r in TRACKING_REF_RE.findall(body_text or "")}
-        if refs:
-            hits = [c for c in sender_cycles if c.tracking_ref.upper() in refs]
-            if len(hits) == 1:
-                selected = hits[0]
-
-    # 4. Standalone YES/NO accepted ONLY if exactly one eligible pending cycle exists.
-    if selected is None:
-        if len(sender_cycles) == 1:
-            selected = sender_cycles[0]
-        else:
-            ref_list = ", ".join(c.tracking_ref for c in sender_cycles[:5])
+    ref_selected: PendingVerificationCycle | None = None
+    if refs:
+        hits = [c for c in sender_cycles if c.tracking_ref.upper() in refs]
+        if len(hits) == 0:
+            return CitizenVerificationParseResult(
+                outcome="wrong_case",
+                cycle=None,
+                canonical_feedback=None,
+                counts_toward_deadline=False,
+                clarification_prompt=(
+                    "The referenced case does not match any active verification request for this number."
+                ),
+                reason=f"Explicit tracking reference(s) {sorted(refs)} do not match any active pending cycle.",
+            )
+        if len(hits) > 1:
             return CitizenVerificationParseResult(
                 outcome="ambiguous_multiple_cycles",
                 cycle=None,
                 canonical_feedback=None,
                 counts_toward_deadline=False,
-                clarification_prompt=f"You have multiple pending checks ({ref_list}). Reply with the case reference followed by YES or NO.",
-                reason="Standalone reply rejected because multiple pending verification cycles exist.",
+                clarification_prompt="Multiple verification requests matched. Please reply with one case reference followed by YES or NO.",
+                reason="Multiple tracking references matched active pending cycles.",
             )
+        ref_selected = hits[0]
+
+    # Reject contradictory explicit identifiers (button vs quoted SID vs explicit text ref).
+    explicit_choices = [c for c in (btn_selected, sid_selected, ref_selected) if c is not None]
+    if explicit_choices:
+        distinct_cycle_ids = {c.cycle_id for c in explicit_choices}
+        if len(distinct_cycle_ids) > 1:
+            return CitizenVerificationParseResult(
+                outcome="conflicting_identifiers",
+                cycle=None,
+                canonical_feedback=None,
+                counts_toward_deadline=False,
+                clarification_prompt=(
+                    "Your reply references conflicting verification requests. "
+                    "Please reply separately with one exact case reference followed by YES or NO."
+                ),
+                reason="Explicit button/reply-SID/tracking-ref identifiers point to different cycles.",
+            )
+        selected = explicit_choices[0]
+    elif len(sender_cycles) == 1:
+        selected = sender_cycles[0]
+    else:
+        ref_list = ", ".join(c.tracking_ref for c in sender_cycles[:5])
+        return CitizenVerificationParseResult(
+            outcome="ambiguous_multiple_cycles",
+            cycle=None,
+            canonical_feedback=None,
+            counts_toward_deadline=False,
+            clarification_prompt=f"You have multiple pending checks ({ref_list}). Reply with the case reference followed by YES or NO.",
+            reason="Standalone reply rejected because multiple pending verification cycles exist.",
+        )
 
     if answer == "AMBIGUOUS":
         answer = _parse_yes_no_text(body_text)

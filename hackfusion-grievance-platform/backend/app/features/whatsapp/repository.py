@@ -1562,66 +1562,126 @@ def process_inbound_whatsapp_job(
             )
             if parsed.cycle is not None and parsed.canonical_feedback in {"resolved", "not_resolved"}:
                 cyc = parsed.cycle
-                is_late = parsed.outcome == "late_response_stored_separately"
-                canonical_outcome = "confirm" if parsed.canonical_feedback == "resolved" else "unresolved"
-                reply_id = f"wa-rep-{uuid.uuid5(uuid.NAMESPACE_URL, message_sid).hex[:16]}"
-                if not is_late:
+                # Lock cycle row atomically to prevent concurrent feedback races & verify deadline/status.
+                cyc_lock = conn.execute(
+                    """
+                    SELECT status, citizen_due_at
+                    FROM app.v4_consultation_cycles
+                    WHERE cycle_id = %s
+                    FOR UPDATE
+                    """,
+                    (cyc.cycle_id,),
+                ).fetchone()
+                if cyc_lock is not None and str(cyc_lock[0] or "").upper() != "ACTIVE":
+                    pj["flow_kind"] = "uncorrelated"
                     conn.execute(
                         """
-                        UPDATE app.v4_consultation_replies
-                        SET is_effective = false
-                        WHERE cycle_id = %s AND grievance_id = %s::uuid
-                          AND is_effective = true AND is_late = false
+                        UPDATE app.twilio_webhook_events
+                        SET processing_status = 'UNMATCHED',
+                            grievance_id = %s::uuid,
+                            error_code = 'cycle_not_active',
+                            payload_json = %s::jsonb,
+                            processed_at = now()
+                        WHERE id = %s::uuid
                         """,
-                        (cyc.cycle_id, cyc.grievance_id),
+                        (cyc.grievance_id, json.dumps(pj), ev_id),
                     )
-                conn.execute(
-                    """
-                    INSERT INTO app.v4_consultation_replies (
-                        reply_id, cycle_id, grievance_id, owner_user_id, epoch,
-                        outcome, server_received_at, is_late, is_effective, note
-                    ) VALUES (
-                        %s, %s, %s::uuid, %s::uuid, %s,
-                        %s, %s, %s, %s, %s
+                    result.update({"outcome": "cycle_not_active", "cycle_id": cyc.cycle_id})
+                else:
+                    effective_due = cyc_lock[1] if (cyc_lock is not None and cyc_lock[1] is not None) else cyc.citizen_due_at
+                    is_late = (received_at > effective_due) or (parsed.outcome == "late_response_stored_separately")
+                    canonical_outcome = "confirm" if parsed.canonical_feedback == "resolved" else "unresolved"
+                    reply_id = f"wa-rep-{uuid.uuid5(uuid.NAMESPACE_URL, message_sid).hex[:16]}"
+                    is_superseded_by_newer = False
+                    if not is_late:
+                        newer_row = conn.execute(
+                            """
+                            SELECT 1
+                            FROM app.v4_consultation_replies
+                            WHERE cycle_id = %s
+                              AND grievance_id = %s::uuid
+                              AND is_late = false
+                              AND server_received_at > %s
+                            LIMIT 1
+                            """,
+                            (cyc.cycle_id, cyc.grievance_id, received_at),
+                        ).fetchone()
+                        if newer_row is not None:
+                            # Reordered older delivery: preserve in history as non-effective!
+                            is_superseded_by_newer = True
+                        else:
+                            conn.execute(
+                                """
+                                UPDATE app.v4_consultation_replies
+                                SET is_effective = false
+                                WHERE cycle_id = %s AND grievance_id = %s::uuid
+                                  AND is_effective = true AND is_late = false
+                                """,
+                                (cyc.cycle_id, cyc.grievance_id),
+                            )
+                    ins_effective = (not is_late) and (not is_superseded_by_newer)
+                    rep_ins = conn.execute(
+                        """
+                        INSERT INTO app.v4_consultation_replies (
+                            reply_id, cycle_id, grievance_id, owner_user_id, epoch,
+                            outcome, server_received_at, is_late, is_effective, note
+                        ) VALUES (
+                            %s, %s, %s::uuid, %s::uuid, %s,
+                            %s, %s, %s, %s, %s
+                        )
+                        ON CONFLICT (reply_id) DO NOTHING
+                        RETURNING reply_id
+                        """,
+                        (
+                            reply_id,
+                            cyc.cycle_id,
+                            cyc.grievance_id,
+                            cyc.citizen_user_id,
+                            cyc.epoch,
+                            canonical_outcome,
+                            received_at,
+                            is_late,
+                            ins_effective,
+                            body_text[:400] or f"WhatsApp button: {button_payload}",
+                        ),
+                    ).fetchone()
+                    pj["flow_kind"] = "citizen_verification"
+                    pj["cycle_id"] = cyc.cycle_id
+                    if is_superseded_by_newer:
+                        pj["reordered_older_reply"] = True
+                    conn.execute(
+                        """
+                        UPDATE app.twilio_webhook_events
+                        SET processing_status = 'PROCESSED',
+                            grievance_id = %s::uuid,
+                            payload_json = %s::jsonb,
+                            processed_at = now()
+                        WHERE id = %s::uuid
+                        """,
+                        (cyc.grievance_id, json.dumps(pj), ev_id),
                     )
-                    ON CONFLICT (reply_id) DO NOTHING
-                    """,
-                    (
-                        reply_id,
-                        cyc.cycle_id,
-                        cyc.grievance_id,
-                        cyc.citizen_user_id,
-                        cyc.epoch,
-                        canonical_outcome,
-                        received_at,
-                        is_late,
-                        not is_late,
-                        body_text[:400] or f"WhatsApp button: {button_payload}",
-                    ),
-                )
-                pj["flow_kind"] = "citizen_verification"
-                pj["cycle_id"] = cyc.cycle_id
-                conn.execute(
-                    """
-                    UPDATE app.twilio_webhook_events
-                    SET processing_status = 'PROCESSED',
-                        grievance_id = %s::uuid,
-                        payload_json = %s::jsonb,
-                        processed_at = now()
-                    WHERE id = %s::uuid
-                    """,
-                    (cyc.grievance_id, json.dumps(pj), ev_id),
-                )
-                post_commit_consultation_args = {
-                    "cycle_id": cyc.cycle_id,
-                    "case_id": cyc.grievance_id,
-                    "reply_id": reply_id,
-                    "epoch": cyc.epoch,
-                    "outcome": canonical_outcome,
-                    "is_late": is_late,
-                    "note": body_text[:300],
-                }
-                result.update({"outcome": parsed.outcome, "cycle_id": cyc.cycle_id, "reply_id": reply_id})
+                    if rep_ins is not None and (ins_effective or is_late):
+                        post_commit_consultation_args = {
+                            "cycle_id": cyc.cycle_id,
+                            "case_id": cyc.grievance_id,
+                            "reply_id": reply_id,
+                            "epoch": cyc.epoch,
+                            "outcome": canonical_outcome,
+                            "is_late": is_late,
+                            "note": body_text[:300],
+                        }
+                    result.update(
+                        {
+                            "outcome": (
+                                "reordered_older_preserved"
+                                if is_superseded_by_newer
+                                else ("late_response_stored_separately" if is_late else parsed.outcome)
+                            ),
+                            "cycle_id": cyc.cycle_id,
+                            "reply_id": reply_id,
+                            "is_effective": ins_effective,
+                        }
+                    )
             else:
                 proc_st = "FAILED" if parsed.outcome == "prompt_injection_blocked" else "UNMATCHED"
                 pj["flow_kind"] = "clarification" if parsed.clarification_prompt else "uncorrelated"
@@ -1708,6 +1768,57 @@ def process_inbound_whatsapp_job(
                 assessment_obj: Any | None = None
                 interp_summary_value: str
                 if use_model_assessment:
+                    # Load real outbound question, prior replies, and current cursor for context-rich assessment.
+                    outbound_ctx: str | None = None
+                    prior_ctx: list[str] = []
+                    cur_cursor: str | None = None
+                    try:
+                        ob_row = conn.execute(
+                            """
+                            SELECT body_text
+                            FROM app.whatsapp_dispatches
+                            WHERE grievance_id = %s::uuid
+                              AND flow_kind = 'contractor_coordination'
+                              AND status IN ('SENT', 'DELIVERED', 'READ')
+                            ORDER BY created_at DESC
+                            LIMIT 1
+                            """,
+                            (match.case_id,),
+                        ).fetchone()
+                        if ob_row and ob_row[0]:
+                            outbound_ctx = str(ob_row[0])[:1200]
+                        pr_rows = conn.execute(
+                            """
+                            SELECT interpretation, body_text
+                            FROM app.field_work_communications
+                            WHERE grievance_id = %s::uuid
+                              AND direction = 'inbound'
+                              AND case_epoch = %s
+                              AND idempotency_key <> %s
+                            ORDER BY created_at DESC
+                            LIMIT 5
+                            """,
+                            (match.case_id, match.epoch, f"wa-comm:{message_sid}"),
+                        ).fetchall()
+                        prior_ctx = [
+                            f"[{pr[0] or 'update'}] {str(pr[1] or '')[:220]}"
+                            for pr in reversed(pr_rows)
+                            if pr[1]
+                        ]
+                        t_cur = conn.execute(
+                            """
+                            SELECT checkpoint_cursor
+                            FROM app.v4_workflow_threads
+                            WHERE grievance_id = %s::uuid OR case_id = %s
+                            LIMIT 1
+                            """,
+                            (match.case_id, match.case_id),
+                        ).fetchone()
+                        if t_cur and t_cur[0]:
+                            cur_cursor = str(t_cur[0])
+                    except Exception:
+                        pass
+
                     assessment = assess_inbound_reply_with_model(
                         subject=f"WhatsApp reply {match.tracking_ref}",
                         body_text=body_text,
@@ -1717,6 +1828,9 @@ def process_inbound_whatsapp_job(
                         valid_attachment_count=valid_media,
                         rejected_attachment_count=failed_media,
                         evidence_policy=policy,
+                        outbound_question_context=outbound_ctx,
+                        previous_replies_context=prior_ctx or None,
+                        current_stage_cursor=cur_cursor,
                         current_epoch=match.epoch,
                         settings=settings,
                     )
@@ -1742,10 +1856,16 @@ def process_inbound_whatsapp_job(
                     summary_text = f"WhatsApp contractor update ({corr.reply_stage}); proof not verified."
                     interp_summary_value = summary_text
 
+                model_uncertain_or_failed = assessment_obj is not None and (
+                    assessment_obj.assessment_source == "model_unavailable_pending_review"
+                    or assessment_obj.semantic_intent in {"ambiguous_or_vague", "unclassifiable_model_failed"}
+                    or assessment_obj.effect_mode == "hold_no_advance"
+                )
                 should_block_wake = (
                     is_closed_case
                     or assessment_category in _NON_WAKING_ASSESSMENT_CATEGORIES
                     or comm_interp in {"auto_reply_ignored", "spoofed_or_ambiguous"}
+                    or model_uncertain_or_failed
                 )
                 retain_completion_wait = (
                     not should_block_wake
@@ -1760,6 +1880,8 @@ def process_inbound_whatsapp_job(
                             and comm_interp in {"acknowledgment", "work_in_progress"}
                         )
                     )
+                ) or (
+                    model_uncertain_or_failed and not is_closed_case
                 )
 
                 # Detect contradictory later evidence across BOTH email and WhatsApp channels
@@ -2107,15 +2229,19 @@ def dispatch_queued_whatsapp_outbox(
                 pr = conn.execute(
                     """
                     SELECT whatsapp_verified, whatsapp_opt_in,
-                           verification_requests_enabled, milestone_events_enabled
+                           verification_requests_enabled, milestone_events_enabled,
+                           whatsapp_e164
                     FROM app.citizen_notification_preferences
                     WHERE user_id = %s::uuid
                     LIMIT 1
                     """,
                     (str(rec_user_id),),
                 ).fetchone()
+                current_cit_phone = normalize_e164(str(pr[4])) if (pr is not None and len(pr) > 4 and pr[4]) else None
                 if pr is None or not bool(pr[0]) or not bool(pr[1]):
                     block_reason = "CITIZEN_NOT_OPTED_IN_OR_UNVERIFIED"
+                elif current_cit_phone is not None and current_cit_phone != normalize_e164(str(to_e164)):
+                    block_reason = "RECIPIENT_PHONE_CHANGED_OR_MISMATCH"
                 elif flow_kind == "citizen_verification" and not bool(pr[2]):
                     block_reason = "CITIZEN_VERIFICATION_DISABLED"
                 elif flow_kind == "milestone_notification" and not bool(pr[3]):
@@ -2123,13 +2249,15 @@ def dispatch_queued_whatsapp_outbox(
             elif flow_kind == "contractor_coordination" and rec_contact_id:
                 cr = conn.execute(
                     """
-                    SELECT is_active, whatsapp_phone_valid, whatsapp_opt_in_status, preferred_channel
+                    SELECT is_active, whatsapp_phone_valid, whatsapp_opt_in_status,
+                           preferred_channel, whatsapp_phone, department_id::text
                     FROM app.field_contacts
                     WHERE id = %s::uuid
                     LIMIT 1
                     """,
                     (str(rec_contact_id),),
                 ).fetchone()
+                cur_ct_phone = normalize_e164(str(cr[4])) if (cr is not None and len(cr) > 4 and cr[4]) else None
                 if (
                     cr is None
                     or not bool(cr[0])
@@ -2138,6 +2266,8 @@ def dispatch_queued_whatsapp_outbox(
                     or str(cr[3] or "email") not in {"whatsapp", "both"}
                 ):
                     block_reason = "CONTACT_WHATSAPP_NOT_VERIFIED_OR_CONSENTED"
+                elif cur_ct_phone is not None and cur_ct_phone != normalize_e164(str(to_e164)):
+                    block_reason = "CONTACT_PHONE_CHANGED_OR_MISMATCH"
 
             if block_reason is None:
                 sw_row = conn.execute(
@@ -2151,6 +2281,51 @@ def dispatch_queued_whatsapp_outbox(
                 ).fetchone()
                 if sw_row is not None and str(sw_row[0] or "active") == "opted_out":
                     block_reason = "RECIPIENT_OPTED_OUT"
+
+            within_24h = False
+            if block_reason is None:
+                within_24h = _is_within_24h_service_window(
+                    conn, from_address=str(from_addr), recipient_e164=str(to_e164)
+                )
+                # No Meta templates policy: refuse outbound Meta Cloud sends outside the 24h window.
+                if settings.whatsapp_provider == "meta_cloud" and not within_24h:
+                    block_reason = "OUTSIDE_24H_WINDOW_NO_TEMPLATES"
+
+            # Recheck live case status, epoch, department scope & active cycle/task immediately before send.
+            if block_reason is None and flow_kind in {"contractor_coordination", "citizen_verification"}:
+                meta_row = conn.execute(
+                    """
+                    SELECT wd.grievance_id::text, wd.department_id::text, wd.case_epoch,
+                           wd.consultation_cycle_id, wd.work_order_id,
+                           g.status, g.department_id::text, t.epoch,
+                           c.status, c.citizen_due_at
+                    FROM app.whatsapp_dispatches wd
+                    JOIN app.grievances g ON g.id = wd.grievance_id
+                    LEFT JOIN app.v4_workflow_threads t
+                      ON t.grievance_id = wd.grievance_id OR t.case_id = wd.grievance_id::text
+                    LEFT JOIN app.v4_consultation_cycles c
+                      ON c.cycle_id = wd.consultation_cycle_id
+                    WHERE wd.id = %s::uuid
+                    LIMIT 1
+                    """,
+                    (str(disp_id),),
+                ).fetchone()
+                if meta_row is not None:
+                    (
+                        _mgid, m_dept, m_epoch, m_cyc_id, _m_wo,
+                        g_status, g_dept, live_epoch, cyc_status, cyc_due,
+                    ) = meta_row
+                    if str(g_status or "").upper() in {"CLOSED", "RESOLVED", "CANCELLED", "REJECTED"}:
+                        block_reason = "CASE_TERMINAL"
+                    elif m_dept and g_dept and str(m_dept) != str(g_dept):
+                        block_reason = "DEPARTMENT_SCOPE_MISMATCH"
+                    elif m_epoch is not None and live_epoch is not None and int(m_epoch) != int(live_epoch):
+                        block_reason = "STALE_CASE_EPOCH"
+                    elif flow_kind == "citizen_verification" and m_cyc_id:
+                        if str(cyc_status or "").upper() != "ACTIVE":
+                            block_reason = "VERIFICATION_CYCLE_NOT_ACTIVE"
+                        elif cyc_due is not None and cyc_due <= datetime.now(UTC):
+                            block_reason = "VERIFICATION_CYCLE_EXPIRED"
 
             if block_reason is not None:
                 conn.execute(
@@ -2174,9 +2349,6 @@ def dispatch_queued_whatsapp_outbox(
                 )
                 continue
 
-            within_24h = _is_within_24h_service_window(
-                conn, from_address=str(from_addr), recipient_e164=str(to_e164)
-            )
             next_attempt = int(attempts or 0) + 1
             conn.execute(
                 """
@@ -2226,22 +2398,53 @@ def dispatch_queued_whatsapp_outbox(
         tpl_name = item["tpl_ref"] if settings.whatsapp_provider == "meta_cloud" else None
         next_attempt = item["next_attempt"]
 
-        res = wa_transport.send_message(
-            OutboundWhatsAppRequest(
-                to_e164=item["to_e164"],
-                flow_kind=flow_kind,  # type: ignore[arg-type]
-                idempotency_key=item["idem"],
-                body_text=item["body_text"],
-                template_sid=tpl_sid,
-                template_name=tpl_name,
-                template_language=item["tpl_lang"],
-                template_variables=tpl_vars,
-                interactive_buttons=interactive_btns,
-                within_24h_window=item["within_24h"],
-                status_callback_url=cb_url,
-                tracking_ref=item["tracking_ref"],
+        try:
+            res = wa_transport.send_message(
+                OutboundWhatsAppRequest(
+                    to_e164=item["to_e164"],
+                    flow_kind=flow_kind,  # type: ignore[arg-type]
+                    idempotency_key=item["idem"],
+                    body_text=item["body_text"],
+                    template_sid=tpl_sid,
+                    template_name=tpl_name,
+                    template_language=item["tpl_lang"],
+                    template_variables=tpl_vars,
+                    interactive_buttons=interactive_btns,
+                    within_24h_window=item["within_24h"],
+                    status_callback_url=cb_url,
+                    tracking_ref=item["tracking_ref"],
+                )
             )
-        )
+        except Exception as send_exc:
+            # Uncertain provider outcome (timeout/network reset): mark UNKNOWN, NEVER blindly resend!
+            err_label = f"TRANSPORT_UNCERTAIN:{type(send_exc).__name__}"[:64]
+            with open_backend_service_transaction(settings) as conn:
+                conn.execute(
+                    """
+                    UPDATE app.whatsapp_dispatches
+                    SET status = 'UNKNOWN',
+                        provider_error_code = %s,
+                        provider_error_message = 'Uncertain provider acceptance; manual reconciliation required before resend.',
+                        attempt_count = %s,
+                        next_retry_at = NULL,
+                        updated_at = now()
+                    WHERE id = %s::uuid
+                    """,
+                    (err_label, next_attempt, disp_id),
+                )
+                conn.execute(
+                    """
+                    INSERT INTO app.whatsapp_dispatch_attempts (
+                        dispatch_id, attempt_number, status, provider_error_code,
+                        provider_error_message, reserved_cost_usd, finished_at
+                    ) VALUES (
+                        %s::uuid, %s, 'UNKNOWN', %s,
+                        'Uncertain provider acceptance after transport exception.', %s, now()
+                    )
+                    """,
+                    (disp_id, next_attempt, err_label, item["est_cost"]),
+                )
+            continue
         with open_backend_service_transaction(settings) as conn:
             if res.ok and res.provider_message_sid:
                 final_status = _safe_attempt_status(res.delivery_status)
@@ -3077,16 +3280,107 @@ def recover_inbound_whatsapp_media(
             )
             continue
 
+        # Phase 1b: Atomic concurrency-safe in-flight claim under FOR UPDATE (prevents duplicate retry races).
+        claim_token = uuid.uuid4().hex[:12]
+        claim_now = datetime.now(UTC)
+        claim_expires = claim_now + timedelta(seconds=90)
+        already_busy = False
+        already_done_pj: dict[str, Any] | None = None
+        with open_backend_service_transaction(settings) as conn:
+            lock_row = conn.execute(
+                "SELECT payload_json FROM app.twilio_webhook_events WHERE id = %s::uuid FOR UPDATE",
+                (wh_id,),
+            ).fetchone()
+            lock_pj = dict(lock_row[0]) if (lock_row and isinstance(lock_row[0], dict)) else dict(pj)
+            rec_map_chk = lock_pj.get("recovered_media")
+            if isinstance(rec_map_chk, dict) and isinstance(rec_map_chk.get(media_id), dict) and str(rec_map_chk[media_id].get("validation_status") or "") == "VALIDATED":
+                already_done_pj = lock_pj
+            else:
+                inflight_map = lock_pj.get("media_recovery_inflight")
+                if not isinstance(inflight_map, dict):
+                    inflight_map = {}
+                existing_claim = inflight_map.get(att_id)
+                if isinstance(existing_claim, dict) and existing_claim.get("expires_at"):
+                    exp_dt = _parse_iso_dt(existing_claim.get("expires_at"), claim_now - timedelta(seconds=1))
+                    if exp_dt > claim_now:
+                        already_busy = True
+                if not already_busy:
+                    inflight_map[att_id] = {
+                        "token": claim_token,
+                        "started_at": claim_now.isoformat(),
+                        "expires_at": claim_expires.isoformat(),
+                        "actor_user_id": actor_user_id,
+                    }
+                    lock_pj["media_recovery_inflight"] = inflight_map
+                    conn.execute(
+                        "UPDATE app.twilio_webhook_events SET payload_json = %s::jsonb WHERE id = %s::uuid",
+                        (json.dumps(lock_pj), wh_id),
+                    )
+                    pj = lock_pj
+
+        if already_done_pj is not None:
+            done_view = build_inbound_attachment_view(
+                att_row=att_tuple,
+                payload_json=already_done_pj,
+                event_processing_status=ev_proc,
+                event_error_code=ev_err,
+                event_communication_id=ev_comm_id,
+                comm_delivery_status=comm_deliv,
+                comm_interpretation=comm_interp,
+            )
+            results.append(
+                WhatsAppMediaRetryResponse(
+                    attachment_id=att_id,
+                    outcome="already_recovered",
+                    effective_status="VALIDATED",
+                    retry_count=done_view.retry_count,
+                    max_retries=MAX_MEDIA_RECOVERY_ATTEMPTS,
+                    message="Attachment already recovered and validated in private storage.",
+                    attachment=done_view,
+                )
+            )
+            continue
+
+        if already_busy:
+            results.append(
+                WhatsAppMediaRetryResponse(
+                    attachment_id=att_id,
+                    outcome="already_in_progress",
+                    effective_status=pre_view.effective_status,
+                    retry_count=pre_view.retry_count,
+                    max_retries=MAX_MEDIA_RECOVERY_ATTEMPTS,
+                    message="A recovery attempt for this attachment is already in progress.",
+                    attachment=pre_view,
+                )
+            )
+            continue
+
         # Phase 2: External Meta fetch + decode + EXIF strip + private upload (OUTSIDE DB tx!).
-        rec = fetch_validate_and_store_meta_media(
-            media_id=media_id,
-            filename=pre_view.filename,
-            declared_mime_type=pre_view.declared_mime_type or "application/octet-stream",
-            department_id=dept_uuid,
-            transport=wa_transport,
-            storage_gateway=storage_gateway,
-            settings=settings,
-        )
+        try:
+            rec = fetch_validate_and_store_meta_media(
+                media_id=media_id,
+                filename=pre_view.filename,
+                declared_mime_type=pre_view.declared_mime_type or "application/octet-stream",
+                department_id=dept_uuid,
+                transport=wa_transport,
+                storage_gateway=storage_gateway,
+                settings=settings,
+            )
+        except Exception as exc:
+            rec = {
+                "provider_media_id": media_id,
+                "filename": pre_view.filename,
+                "declared_mime_type": pre_view.declared_mime_type,
+                "size_bytes": 0,
+                "exif_stripped": False,
+                "validation_status": "FAILED_FETCH",
+                "rejection_reason": f"Media recovery error: {type(exc).__name__}"[:240],
+                "credential_blocked": False,
+                "retryable": True,
+                "fetch_stage": "metadata",
+                "proof_verified": False,
+                "semantic_relevance": "unassessed",
+            }
         now_iso = datetime.now(UTC).isoformat()
         rec_status = str(rec["validation_status"])
         cred_blocked = bool(rec.get("credential_blocked", False))
@@ -3136,6 +3430,14 @@ def recover_inbound_whatsapp_media(
                 cur_attempts = []
             cur_attempts.append(attempt_record)
             cur_pj["media_recovery_attempts"] = cur_attempts
+            # Always release our in-flight claim atomically in Phase 3.
+            inflight_rel = cur_pj.get("media_recovery_inflight")
+            if isinstance(inflight_rel, dict) and inflight_rel.get(att_id, {}).get("token") == claim_token:
+                inflight_rel.pop(att_id, None)
+                if inflight_rel:
+                    cur_pj["media_recovery_inflight"] = inflight_rel
+                else:
+                    cur_pj.pop("media_recovery_inflight", None)
 
             if rec_status == "VALIDATED":
                 rec_map = cur_pj.get("recovered_media")
