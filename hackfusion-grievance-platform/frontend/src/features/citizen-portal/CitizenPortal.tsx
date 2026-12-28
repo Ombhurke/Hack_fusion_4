@@ -891,7 +891,11 @@ const CitizenPortalContent: React.FC<PortalBridgeCallbacks> = ({
             }}
             onCancel={() => {
               setAutoResumeDraft(false)
+              setJustSubmittedRef(null)
               navigateTo('dashboard')
+              if (typeof window !== 'undefined' && window.history?.replaceState) {
+                window.history.replaceState({}, '', '/portal')
+              }
             }}
           />
         )

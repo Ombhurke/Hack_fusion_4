@@ -30,7 +30,7 @@ export interface ChatEntry {
   canDraftGrievance?: boolean
   draftActiveQa?: boolean
   draftOfferLiveLocation?: boolean
-  draftPromptKind?: 'taluka' | 'address' | 'photo_choice' | 'upload_photo'
+  draftPromptKind?: 'taluka' | 'address' | 'photo_choice' | 'upload_photo' | 'review_draft'
 }
 
 export type DraftWizardStep =
@@ -40,6 +40,7 @@ export type DraftWizardStep =
   | 'asking_address'
   | 'asking_photo_choice'
   | 'uploading_photo'
+  | 'reviewing_draft'
 
 export interface AgentDraftFlowState {
   step: DraftWizardStep

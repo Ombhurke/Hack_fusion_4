@@ -175,6 +175,30 @@ export async function fetchMyGrievances(
   return apiRequest<GrievanceListResponse>(`/api/v1/grievances?${qs.toString()}`)
 }
 
+export interface WardQueueStatusResponse {
+  grievance_id: string
+  tracking_ref: string
+  canonical_status: string
+  status_label: string
+  processing_stage: string
+  department_name: string
+  taluka_name: string | null
+  queue_position: number | null
+  total_in_ward_queue: number | null
+  queue_available: boolean
+  contractor_status: string | null
+  expected_visit_window: string | null
+  latest_update_text: string | null
+  latest_update_at: string | null
+  sla_due_at: string | null
+}
+
+export async function fetchWardQueueStatus(refOrId: string): Promise<WardQueueStatusResponse> {
+  return apiRequest<WardQueueStatusResponse>(
+    `/api/v1/grievances/${encodeURIComponent(refOrId)}/queue-status`,
+  )
+}
+
 export async function fetchGrievanceDetail(refOrId: string): Promise<GrievanceDetail> {
   return apiRequest<GrievanceDetail>(`/api/v1/grievances/${encodeURIComponent(refOrId)}`)
 }
@@ -881,11 +905,24 @@ export async function fetchOfficerGrievanceDetail(
   }
 }
 
+export interface PortalRoleFlags {
+  is_admin: boolean
+  is_officer: boolean
+}
+
+export async function fetchPortalRoleFlags(): Promise<PortalRoleFlags> {
+  const resp = await authorizedFetch('/api/v1/role')
+  const data = (await resp.json()) as { is_admin?: boolean; is_officer?: boolean }
+  return {
+    is_admin: Boolean(data.is_admin),
+    is_officer: Boolean(data.is_officer),
+  }
+}
+
 export async function checkIsActiveOfficer(): Promise<boolean> {
   try {
-    const resp = await authorizedFetch('/api/v1/role')
-    const data = (await resp.json()) as { is_officer?: boolean }
-    return Boolean(data.is_officer)
+    const flags = await fetchPortalRoleFlags()
+    return flags.is_officer
   } catch (err) {
     if (err instanceof LokSunoApiError && (err.status === 403 || err.status === 404)) {
       return false

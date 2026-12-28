@@ -1,6 +1,7 @@
 import React from 'react'
 import type { LanguageCode } from '../../types/citizen'
 import { EVIDENCE_INPUT_ACCEPT } from '../evidence/evidence-utils'
+import { DraftReviewSubmitCard } from './DraftReviewSubmitCard'
 import { PublicInformationCard } from './PublicInformationCard'
 import {
   type AgentDraftFlowState,
@@ -26,11 +27,13 @@ interface SupportMessageBubbleListProps {
   onTriggerDraftWorkflow: (seedDraft?: PrefilledGrievanceDraft | null) => void
   onOpenPrefilledDraft?: (draft: PrefilledGrievanceDraft) => Promise<void>
   onShareLiveLocation?: () => Promise<void>
+  onSubmitManualLocation?: (locationText: string) => Promise<void>
   onSelectTaluka: (taluka: string) => void
   onRetryLocationForAddress: () => Promise<void>
   onPhotoChoice: (wantPhoto: boolean) => Promise<void>
   onDraftPhotoSelected: (e: React.ChangeEvent<HTMLInputElement>) => void
   onFinalizeAndFillRaiseGrievance: (flow: AgentDraftFlowState) => Promise<void>
+  onOpenInlineReview?: (flow: AgentDraftFlowState) => void
   onSendMessage: (
     overrideText?: string,
     tourHint?: string,
@@ -38,29 +41,111 @@ interface SupportMessageBubbleListProps {
   ) => Promise<void>
 }
 
-function inferQuickReplyOptions(content: string): string[] {
-  const low = content.toLowerCase()
-  const hasQuestion = low.includes('?') || low.includes('specify') || low.includes('whether') || low.includes('choose')
-  if (!hasQuestion) return []
+const _DURATION_RE =
+  /\b(when\b[^?.]{0,36}\bstart(?:ed)?|how\s+long|since\s+when|duration|how\s+many\s+days)\b/i
+const _ACTION_ASK_RE =
+  /\b(repair|resolution|outcome|action|fix|done\s+to\s+resolve|like\s+taken|like\s+for\s+this)\b/i
 
-  if (low.includes('pipeline') || low.includes('irregular') || low.includes('water quality') || (low.includes('water') && low.includes('leak'))) {
-    return ['Pipeline leakage', 'Irregular water supply', 'Water quality concern', 'Other']
+const _CATEGORY_SUBTYPES: Array<{ match: RegExp; options: string[] }> = [
+  {
+    match: /\b(pipeline|irregular|water\s+quality|low\s+pressure)\b|\bwater\b(?!.*waterlogging)/i,
+    options: ['Pipeline leakage', 'Irregular water supply', 'Water quality concern', 'Other'],
+  },
+  {
+    match: /\b(electric(?:ity|al)?|streetlight|street\s+light|wire|power\s+cut|transformer)\b/i,
+    options: ['Streetlight not working', 'Exposed electrical wire / hazard', 'Frequent power cut', 'Other'],
+  },
+  {
+    match: /\b(pothole|waterlogging)\b|\broad\b[^?.]{0,30}\b(damage|repair|surface|broken)\b/i,
+    options: ['Road pothole', 'Damaged road surface', 'Waterlogging on road', 'Other'],
+  },
+  {
+    match: /\b(drain(?:age)?|sewer|gutter|manhole)\b/i,
+    options: ['Blocked drainage', 'Sewer overflow', 'Broken drain cover', 'Other'],
+  },
+  {
+    match: /\b(garbage|waste|sanitation|dustbin|cleanliness|dumping)\b/i,
+    options: ['Garbage not collected', 'Open dumping', 'Overflowing dustbin', 'Other'],
+  },
+  {
+    match: /\b(mosquito|fogging|stray|dead\s+animal)\b/i,
+    options: ['Fogging / mosquito issue', 'Dead animal removal', 'Stray animal hazard', 'Other'],
+  },
+  {
+    match: /\b(encroach(?:ment)?|illegal\s+construction|noise|unsafe\s+(?:building|structure))\b/i,
+    options: ['Illegal encroachment', 'Noise pollution', 'Unsafe structure', 'Other'],
+  },
+  {
+    match: /\b(tree|park|footpath|branch)\b/i,
+    options: ['Fallen tree / branch', 'Damaged footpath', 'Park maintenance', 'Other'],
+  },
+  {
+    match: /\b(bill(?:ing)?|tax|certificate|ration|pds|pension)\b/i,
+    options: ['Wrong billing / tax', 'Pending certificate', 'Ration / PDS issue', 'Other'],
+  },
+]
+
+const _DURATION_OPTIONS = ['Started today', '2–3 days', 'About a week', 'More than 2 weeks']
+const _ACTION_OPTIONS = ['Immediate repair', 'Site inspection', 'Clean / clear the area', 'Other']
+
+export function inferQuickReplyOptions(
+  content: string,
+  history: ChatEntry[] = [],
+  locationAlreadyProvided = false,
+): string[] {
+  const low = content.toLowerCase()
+  if (!low.includes('?') && !low.includes('specify') && !low.includes('whether')) {
+    return []
   }
-  if (low.includes('pothole') || (low.includes('road') && (low.includes('damage') || low.includes('repair')))) {
-    return ['Road pothole', 'Damaged road surface', 'Waterlogging on road', 'Other']
+
+  // Strict step-by-step order: (1) Location → (2) Issue subtype → (3) Timeline → (4) Action
+  if (!locationAlreadyProvided) {
+    return []
   }
-  if (low.includes('drain') || low.includes('sewer') || low.includes('gutter')) {
-    return ['Blocked drainage', 'Sewer overflow', 'Broken drain cover', 'Other']
+
+  // Track what the citizen already answered so we never repeat finished steps
+  const citizenTexts = history
+    .filter((h) => h.role === 'citizen')
+    .map((h) => h.content.toLowerCase())
+  const allCitizen = citizenTexts.join(' | ')
+
+  const alreadyPickedSubtype = _CATEGORY_SUBTYPES.some((cat) =>
+    cat.options
+      .filter((o) => o !== 'Other')
+      .some((opt) => allCitizen.includes(opt.toLowerCase())),
+  )
+  const alreadyPickedDuration =
+    /\b(started\s+today|2\s*[–-]\s*3\s*days|about\s+a\s+week|more\s+than\s+2\s+weeks|\d+\s*(?:day|week|month|hour)s?\b|yesterday|last\s+(?:night|week|month))\b/i.test(
+      allCitizen,
+    )
+
+  // Step 2: Issue subtype (only after location, until picked)
+  if (!alreadyPickedSubtype) {
+    for (const cat of _CATEGORY_SUBTYPES) {
+      if (cat.match.test(low)) return cat.options
+    }
+    const parenMatch = /\((?:for example|such as|e\.g\.)[,:\s]+([^)]+)\)/i.exec(content)
+    if (parenMatch?.[1]) {
+      const parsed = parenMatch[1]
+        .split(/,\s*|\s+or\s+/i)
+        .map((s) => s.replace(/^(a|an|the)\s+/i, '').trim())
+        .filter((s) => s.length >= 3 && s.length <= 42)
+        .slice(0, 3)
+        .map((s) => s.charAt(0).toUpperCase() + s.slice(1))
+      if (parsed.length >= 2) return [...parsed, 'Other']
+    }
   }
-  if (low.includes('street light') || low.includes('streetlight') || low.includes('electricity') || low.includes('power')) {
-    return ['Streetlight not working', 'Frequent power cut', 'Damaged electric pole/wire', 'Other']
+
+  // Step 3: Duration / timeline (only after location & subtype, until answered)
+  if (_DURATION_RE.test(low) && !alreadyPickedDuration) {
+    return _DURATION_OPTIONS
   }
-  if (low.includes('garbage') || low.includes('waste') || low.includes('sanitation')) {
-    return ['Garbage not collected', 'Open dumping', 'Overflowing dustbin', 'Other']
+
+  // Step 4: Resolution / desired action
+  if (_ACTION_ASK_RE.test(low)) {
+    return _ACTION_OPTIONS
   }
-  if (low.includes('when this started') || low.includes('how long') || low.includes('duration')) {
-    return ['Started today', '2–3 days', 'About a week', 'More than 2 weeks']
-  }
+
   return []
 }
 
@@ -82,13 +167,27 @@ export const SupportMessageBubbleList: React.FC<SupportMessageBubbleListProps> =
   onTriggerDraftWorkflow,
   onOpenPrefilledDraft,
   onShareLiveLocation,
+  onSubmitManualLocation,
   onSelectTaluka,
   onRetryLocationForAddress,
   onPhotoChoice,
   onDraftPhotoSelected,
   onFinalizeAndFillRaiseGrievance,
+  onOpenInlineReview,
   onSendMessage,
-}) => (
+}) => {
+  const [manualLocMsgId, setManualLocMsgId] = React.useState<string | null>(null)
+  const [manualLocText, setManualLocText] = React.useState('')
+  const locationAlreadyProvided =
+    Boolean(draftFlow.locality.trim() || draftFlow.gpsLocation) ||
+    messages.some(
+      (h) =>
+        h.role === 'citizen' &&
+        /^(use my live gps location:|the issue is located at:|issue location:)/i.test(
+          h.content.trim(),
+        ),
+    )
+  return (
   <div className={variant === 'inline' ? 'space-y-4 rounded-2xl border border-[var(--ls-divider)] bg-[var(--ls-surface)] p-4 text-sm shadow-xs sm:p-5' : 'flex-1 space-y-3 overflow-y-auto p-3 text-xs'}>
     {messages.length === 0 && variant !== 'inline' && (
       <p className="rounded-lg border border-[var(--ls-border)] bg-stone-50 p-3 text-[var(--ls-muted)]">
@@ -188,14 +287,79 @@ export const SupportMessageBubbleList: React.FC<SupportMessageBubbleListProps> =
           </div>
         )}
 
-        {m.draftOfferLiveLocation && onShareLiveLocation && (
-          <button
-            type="button"
-            onClick={() => void onShareLiveLocation()}
-            className="rounded border border-[#15803d] bg-[#f0fdf4] px-2.5 py-1 text-[11px] font-semibold text-[#14532d] hover:bg-[#dcfce7]"
-          >
-            Use Live Location
-          </button>
+        {m.draftOfferLiveLocation &&
+          !locationAlreadyProvided &&
+          m.id === messages[messages.length - 1]?.id &&
+          onShareLiveLocation && (
+          <div className="w-full max-w-[440px] space-y-2">
+            <div className="flex flex-wrap gap-1.5">
+              <button
+                type="button"
+                onClick={() => void onShareLiveLocation()}
+                className="rounded border border-[#15803d] bg-[#f0fdf4] px-2.5 py-1 text-[11px] font-semibold text-[#14532d] hover:bg-[#dcfce7]"
+              >
+                Use Live Location
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setManualLocMsgId((prev) => (prev === m.id ? null : m.id))
+                  setManualLocText('')
+                }}
+                className={`rounded border px-2.5 py-1 text-[11px] font-medium transition ${
+                  manualLocMsgId === m.id
+                    ? 'border-[var(--ls-brand)] bg-[#E3F1FC] text-[var(--ls-brand)]'
+                    : 'border-[var(--ls-divider)] bg-[var(--ls-surface)] text-[var(--ls-ink)] hover:border-[var(--ls-brand)] hover:text-[var(--ls-brand)]'
+                }`}
+              >
+                Enter location manually
+              </button>
+            </div>
+            {manualLocMsgId === m.id && (
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault()
+                  const trimmed = manualLocText.trim()
+                  if (!trimmed) return
+                  setManualLocMsgId(null)
+                  setManualLocText('')
+                  if (onSubmitManualLocation) {
+                    void onSubmitManualLocation(trimmed)
+                  } else {
+                    void onSendMessage(`The issue is located at: ${trimmed}`)
+                  }
+                }}
+                className="flex flex-wrap items-center gap-1.5 rounded-xl border border-[var(--ls-divider)] bg-white p-2 shadow-2xs"
+              >
+                <input
+                  type="text"
+                  autoFocus
+                  value={manualLocText}
+                  onChange={(e) => setManualLocText(e.target.value)}
+                  placeholder="Exact street, ward, landmark, taluka..."
+                  aria-label="Enter issue location manually"
+                  className="ls-no-inner-outline min-w-[180px] flex-1 bg-transparent px-2 py-1 text-xs text-[var(--ls-ink)] placeholder:text-[var(--ls-muted)] focus:outline-none"
+                />
+                <button
+                  type="submit"
+                  disabled={!manualLocText.trim() || loading}
+                  className="rounded-lg bg-[var(--ls-brand)] px-3 py-1 text-[11px] font-semibold text-[var(--ls-on-brand)] hover:bg-[var(--ls-brand-hover)] disabled:opacity-45"
+                >
+                  Use Location
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setManualLocMsgId(null)
+                    setManualLocText('')
+                  }}
+                  className="rounded-lg px-2 py-1 text-[11px] text-[var(--ls-muted)] hover:text-[var(--ls-ink)]"
+                >
+                  Cancel
+                </button>
+              </form>
+            )}
+          </div>
         )}
 
         {!m.draftPromptKind &&
@@ -311,7 +475,7 @@ export const SupportMessageBubbleList: React.FC<SupportMessageBubbleListProps> =
               onClick={() => void onPhotoChoice(false)}
               className="rounded border border-[#14213d]/30 bg-white px-2.5 py-1 text-[11px] font-medium text-[#14213d] hover:bg-stone-100"
             >
-              No, fill form now
+              No, continue without file
             </button>
           </div>
         )}
@@ -337,12 +501,18 @@ export const SupportMessageBubbleList: React.FC<SupportMessageBubbleListProps> =
               </button>
               <button
                 type="button"
-                onClick={() => void onFinalizeAndFillRaiseGrievance(draftFlow)}
+                onClick={() => {
+                  if (onOpenInlineReview) {
+                    onOpenInlineReview(draftFlow)
+                  } else {
+                    void onFinalizeAndFillRaiseGrievance(draftFlow)
+                  }
+                }}
                 className="rounded bg-[#15803d] px-3 py-1 text-[11px] font-semibold text-white hover:bg-[#166534]"
               >
                 {draftFlow.stagedFiles.length > 0
-                  ? `Fill Grievance Form (${draftFlow.stagedFiles.length})`
-                  : 'Skip & Fill Grievance Form'}
+                  ? `Continue to Review (${draftFlow.stagedFiles.length})`
+                  : 'Continue to Review'}
               </button>
             </div>
             {draftFlow.photoError && <p className="text-[11px] text-red-700">{draftFlow.photoError}</p>}
@@ -373,16 +543,24 @@ export const SupportMessageBubbleList: React.FC<SupportMessageBubbleListProps> =
           </div>
         )}
 
+        {m.draftPromptKind === 'review_draft' && draftFlow.step === 'reviewing_draft' && (
+          <DraftReviewSubmitCard
+            flow={draftFlow}
+            onUpdateFlow={setDraftFlow}
+            onEditInForm={(nextFlow) => void onFinalizeAndFillRaiseGrievance(nextFlow)}
+          />
+        )}
+
         {m.role === 'assistant' &&
           m.id === messages[messages.length - 1]?.id &&
           !loading &&
-          inferQuickReplyOptions(m.content).length > 0 && (
+          inferQuickReplyOptions(m.content, messages, locationAlreadyProvided).length > 0 && (
             <div
               className="flex flex-wrap gap-1.5"
               role="group"
               aria-label="Suggested quick replies"
             >
-              {inferQuickReplyOptions(m.content).map((opt) => (
+              {inferQuickReplyOptions(m.content, messages, locationAlreadyProvided).map((opt) => (
                 <button
                   key={opt}
                   type="button"
@@ -442,4 +620,5 @@ export const SupportMessageBubbleList: React.FC<SupportMessageBubbleListProps> =
       </p>
     )}
   </div>
-)
+  )
+}
