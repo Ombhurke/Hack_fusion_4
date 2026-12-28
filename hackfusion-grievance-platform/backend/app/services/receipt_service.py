@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import io
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -89,6 +90,8 @@ _RECEIPT_STRINGS: dict[LanguageCode, Mapping[str, str]] = {
         "reference_number": "Related Reference / Application No.",
         "desired_outcome": "Requested Resolution / Outcome",
         "description": "Original Complaint Description",
+        "evidence_heading": "Submitted Evidence / Attachments",
+        "no_evidence": "No supporting photos or documents were attached at submission.",
         "acknowledgement_heading": "Acknowledgement",
         "acknowledgement_body": (
             "Your grievance has been recorded on the LokSuno platform under tracking "
@@ -124,6 +127,8 @@ _RECEIPT_STRINGS: dict[LanguageCode, Mapping[str, str]] = {
         "reference_number": "संबंधित संदर्भ / आवेदन संख्या",
         "desired_outcome": "अपेक्षित समाधान",
         "description": "मूल शिकायत विवरण",
+        "evidence_heading": "संलग्न प्रमाण / दस्तावेज़",
+        "no_evidence": "पंजीकरण के समय कोई फोटो या दस्तावेज़ संलग्न नहीं किया गया।",
         "acknowledgement_heading": "पावती सूचना",
         "acknowledgement_body": (
             "आपकी शिकायत संदर्भ संख्या {ref} के अंतर्गत LokSuno पोर्टल पर दर्ज कर ली गई है। "
@@ -158,6 +163,8 @@ _RECEIPT_STRINGS: dict[LanguageCode, Mapping[str, str]] = {
         "reference_number": "संबंधित संदर्भ / अर्ज क्रमांक",
         "desired_outcome": "अपेक्षित निवारण",
         "description": "मूळ तक्रारीचे वर्णन",
+        "evidence_heading": "जोडलेले पुरावे / कागदपत्रे",
+        "no_evidence": "नोंदणी करताना कोणताही फोटो किंवा कागदपत्र जोडलेले नाही.",
         "acknowledgement_heading": "पावती सूचना",
         "acknowledgement_body": (
             "तुमची तक्रार संदर्भ क्रमांक {ref} अंतर्गत LokSuno पोर्टलवर नोंदवली गेली आहे. "
@@ -363,6 +370,7 @@ def build_grievance_receipt_pdf(
     detail: GrievanceDetailResponse,
     profile: CitizenProfileResponse,
     language: str | None = None,
+    evidence_images: Mapping[str, bytes] | None = None,
 ) -> bytes:
     """Render a citizen-only Unicode acknowledgement PDF receipt from persisted data."""
     lang = _normalize_language(language or profile.preferred_language)
@@ -550,6 +558,81 @@ def build_grievance_receipt_pdf(
     wrapped_description = " ".join(safe_tokens)
     pdf.multi_cell(180, 5.8, wrapped_description, align="L", wrapmode="WORD")
     pdf.ln(5)
+
+    # Submitted Evidence / Attachments section
+    if pdf.get_y() > 240:
+        pdf.add_page()
+    pdf.set_font("LokSunoBody", "B", 11)
+    pdf.set_text_color(*_NAVY_RGB)
+    pdf.cell(0, 6.5, labels["evidence_heading"], new_x="LMARGIN", new_y="NEXT")
+    pdf.set_draw_color(*_NAVY_RGB)
+    pdf.line(15, pdf.get_y(), 195, pdf.get_y())
+    pdf.ln(3)
+
+    attachments = list(getattr(detail, "attachments", None) or [])
+    if not attachments:
+        pdf.set_font("LokSunoBody", "", 9.5)
+        pdf.set_text_color(*_SLATE_MUTED)
+        pdf.multi_cell(180, 5.2, labels["no_evidence"], align="L")
+    else:
+        for idx, att in enumerate(attachments, start=1):
+            fname = sanitize_receipt_text(
+                getattr(att, "original_filename", None) or getattr(att, "file_name", None),
+                f"Attachment {idx}",
+            )
+            mime_raw = (
+                getattr(att, "verified_mime_type", None)
+                or getattr(att, "mime_type", None)
+                or ""
+            )
+            mime = sanitize_receipt_text(
+                mime_raw.split("/")[-1].upper() if "/" in mime_raw else mime_raw,
+                "FILE",
+            )
+            size_bytes = getattr(att, "file_size_bytes", None)
+            if size_bytes is None:
+                size_bytes = getattr(att, "size_bytes", None)
+            if isinstance(size_bytes, int) and size_bytes >= 0:
+                if size_bytes >= 1024 * 1024:
+                    size_label = f"{size_bytes / (1024 * 1024):.1f} MB"
+                elif size_bytes >= 1024:
+                    size_label = f"{size_bytes / 1024:.0f} KB"
+                else:
+                    size_label = f"{size_bytes} B"
+            else:
+                size_label = ""
+            meta = f"{mime} · {size_label}" if size_label else mime
+            _write_key_value_row(pdf, "LokSunoBody", f"Evidence #{idx}", f"{fname} ({meta})")
+
+            att_id = str(getattr(att, "id", ""))
+            img_bytes = (evidence_images or {}).get(att_id)
+            if img_bytes and mime_raw.lower().startswith("image/"):
+                if pdf.get_y() > 210:
+                    pdf.add_page()
+                try:
+                    img_y = pdf.get_y() + 1.5
+                    img_stream = io.BytesIO(img_bytes)
+                    # Decode with PIL into clean PNG/JPEG so fpdf2 handles all JPEG/WEBP variants reliably
+                    try:
+                        from PIL import Image
+
+                        with Image.open(img_stream) as pil_img:
+                            rgb_img = pil_img.convert("RGB")
+                            rgb_img.thumbnail((900, 900))
+                            out_buf = io.BytesIO()
+                            rgb_img.save(out_buf, format="JPEG", quality=85)
+                            out_buf.seek(0)
+                            pdf.image(out_buf, x=18, y=img_y, w=56, h=42, keep_aspect_ratio=True)
+                    except ImportError:
+                        img_stream.seek(0)
+                        pdf.image(img_stream, x=18, y=img_y, w=56, h=42, keep_aspect_ratio=True)
+                    pdf.set_y(min(img_y + 44, 258))
+                    pdf.ln(2)
+                except Exception as exc:
+                    import logging
+
+                    logging.getLogger(__name__).warning("Receipt image embed failed: %s", exc)
+    pdf.ln(3)
 
     # Acknowledgement & Mandatory Legal Notice Block
     if pdf.get_y() > 240:

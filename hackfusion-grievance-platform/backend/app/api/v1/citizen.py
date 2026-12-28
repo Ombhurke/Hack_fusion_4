@@ -78,6 +78,7 @@ from app.services import (
     geocoding_service,
     grievance_intake_service,
     receipt_service,
+    ward_queue_service,
 )
 from app.services.evidence_service import StorageGateway, get_storage_gateway
 from app.services.service_area_service import ServiceAreaProvider, get_service_area_provider
@@ -234,6 +235,19 @@ def read_my_grievance_detail(
     return citizen_service.get_citizen_grievance_detail(citizen, ref_or_id, settings)
 
 
+@router.get(
+    "/grievances/{ref_or_id}/queue-status",
+    response_model=ward_queue_service.WardQueueStatusResponse,
+)
+def read_my_grievance_queue_status(
+    ref_or_id: str,
+    citizen: AuthenticatedCitizen = Depends(get_current_citizen),
+    settings: Settings = Depends(get_settings),
+) -> ward_queue_service.WardQueueStatusResponse:
+    """Return real Live Ward Queue status for a citizen-owned grievance."""
+    return ward_queue_service.get_citizen_ward_queue_status(citizen, ref_or_id, settings)
+
+
 @router.get("/grievances/{ref_or_id}/receipt.pdf")
 def download_my_grievance_receipt(
     ref_or_id: str,
@@ -243,11 +257,49 @@ def download_my_grievance_receipt(
     """Generate and stream an acknowledgement PDF receipt for a citizen-owned grievance."""
     detail = citizen_service.get_citizen_grievance_detail(citizen, ref_or_id, settings)
     profile = citizen_service.get_citizen_profile(citizen, settings)
+
+    # Securely fetch verified image evidence bytes strictly for this citizen-owned grievance
+    evidence_images: dict[str, bytes] = {}
+    if detail.attachments and settings.database_url and settings.supabase_url and settings.supabase_secret_key:
+        from app.core.database import open_rls_transaction
+
+        try:
+            with open_rls_transaction(citizen.user_id, settings=settings) as conn:
+                rows = conn.execute(
+                    """
+                    SELECT id, storage_bucket, storage_object_key, verified_mime_type
+                    FROM app.grievance_attachments
+                    WHERE grievance_id = %s AND deleted_at IS NULL
+                    ORDER BY created_at ASC;
+                    """,
+                    (detail.id,),
+                ).fetchall()
+            for att_id, bucket, obj_key, mime_type in rows:
+                if mime_type and str(mime_type).lower() in {"image/jpeg", "image/png", "image/webp"}:
+                    try:
+                        evidence_images[str(att_id)] = evidence_service.download_storage_object_server_side(
+                            settings=settings,
+                            bucket=str(bucket),
+                            object_key=str(obj_key),
+                            timeout_seconds=10.0,
+                        )
+                    except Exception as img_exc:
+                        import logging
+
+                        logging.getLogger(__name__).warning(
+                            "Receipt evidence download failed for %s: %s", att_id, img_exc
+                        )
+        except Exception as db_exc:
+            import logging
+
+            logging.getLogger(__name__).warning("Receipt evidence lookup failed: %s", db_exc)
+
     try:
         pdf_bytes = receipt_service.build_grievance_receipt_pdf(
             detail=detail,
             profile=profile,
             language=profile.preferred_language,
+            evidence_images=evidence_images,
         )
     except Exception as exc:
         raise HTTPException(
@@ -699,13 +751,25 @@ def read_citizen_role_flags(
     citizen: AuthenticatedCitizen = Depends(get_current_citizen),
     settings: Settings = Depends(get_settings),
 ) -> dict[str, bool]:
-    """Return non-error role check for the authenticated user without 403 log noise."""
+    """Return non-error role flags for the authenticated user without 403 log noise."""
     from app.features.officer_dashboard import service as officer_dashboard_service
+    from app.services import admin_service
+
+    is_admin = False
+    try:
+        admin_service.verify_admin_session(citizen, settings)
+        is_admin = True
+    except HTTPException as exc:
+        if exc.status_code != status.HTTP_403_FORBIDDEN:
+            raise
+
+    if is_admin:
+        return {"is_admin": True, "is_officer": True}
 
     try:
         officer_dashboard_service.get_officer_context(citizen, settings)
-        return {"is_officer": True}
+        return {"is_admin": False, "is_officer": True}
     except HTTPException as exc:
         if exc.status_code == status.HTTP_403_FORBIDDEN:
-            return {"is_officer": False}
+            return {"is_admin": False, "is_officer": False}
         raise

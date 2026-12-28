@@ -545,12 +545,12 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
 
   return (
     <div className="mx-auto w-full max-w-6xl space-y-6">
-      <div className="flex flex-wrap items-start justify-between gap-4 border-b border-slate-200 pb-5">
+      <div className="flex flex-wrap items-start justify-between gap-4 border-b border-[var(--ls-divider)] pb-5">
         <div className="min-w-0">
-          <h1 className="text-2xl font-semibold tracking-tight text-slate-900">
+          <h1 className="ls-serif text-2xl font-bold tracking-tight text-[var(--ls-ink)] sm:text-[30px]">
             {isFirstTimeSetup ? t('profile.firstTimeTitle') : 'Account settings'}
           </h1>
-          <p className="mt-1 text-sm text-slate-600">
+          <p className="mt-1 text-sm text-[var(--ls-muted)]">
             {isFirstTimeSetup
               ? 'Complete your contact and home area details to unlock grievance submission.'
               : 'Manage verified contact details, personal information, home area, security, and privacy consent.'}
@@ -560,7 +560,7 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
           <button
             type="button"
             onClick={onBack}
-            className="inline-flex shrink-0 items-center gap-2 rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-800 transition-colors hover:bg-slate-50"
+            className="inline-flex shrink-0 items-center gap-2 rounded-lg border border-[var(--ls-border)] bg-white px-4 py-2 text-sm font-medium text-[var(--ls-ink)] transition-colors hover:bg-[var(--ls-surface-paper)]"
           >
             <span aria-hidden="true">&larr;</span>
             <span>{t('common.backToDashboard')}</span>
@@ -571,7 +571,7 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
       {/* Completion & Verification Overview Strip */}
       <section
         aria-label="Profile verification status"
-        className="rounded-xl border border-slate-200 bg-white p-5"
+        className="rounded-xl border border-[var(--ls-border)] bg-[var(--ls-surface)] p-5"
       >
         <div className="flex flex-wrap items-center justify-between gap-4">
           <div className="space-y-1">

@@ -299,6 +299,49 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
   const draftFileInputRef = useRef<HTMLInputElement | null>(null)
   const latestGpsRef = useRef<AgentGpsPayload | null>(null)
   const gpsRejectedRef = useRef<boolean | null>(null)
+  const evidenceDecisionRef = useRef<'pending' | 'attached' | 'declined'>('pending')
+  const getEffectiveEvidenceDecision = (
+    history: ChatEntry[] = messages,
+  ): 'pending' | 'attached' | 'declined' => {
+    if (evidenceDecisionRef.current !== 'pending') return evidenceDecisionRef.current
+    if (typeof window !== 'undefined' && activeSessionIdRef.current) {
+      const stored = window.sessionStorage.getItem(
+        `loksuno_sahayak_ev_decision:${activeSessionIdRef.current}`,
+      )
+      if (stored === 'declined' || stored === 'attached') {
+        evidenceDecisionRef.current = stored
+        return stored
+      }
+    }
+    if (
+      history.some(
+        (m) => m.role === 'citizen' && /^no,\s*(continue without file|fill form now)/i.test(m.content.trim()),
+      )
+    ) {
+      evidenceDecisionRef.current = 'declined'
+      return 'declined'
+    }
+    if (
+      history.some(
+        (m) => m.role === 'citizen' && /^yes,\s*upload photo/i.test(m.content.trim()),
+      )
+    ) {
+      evidenceDecisionRef.current = 'attached'
+      return 'attached'
+    }
+    return 'pending'
+  }
+  const setEvidenceDecision = (next: 'pending' | 'attached' | 'declined') => {
+    evidenceDecisionRef.current = next
+    if (typeof window !== 'undefined' && activeSessionIdRef.current) {
+      const key = `loksuno_sahayak_ev_decision:${activeSessionIdRef.current}`
+      if (next === 'pending') {
+        window.sessionStorage.removeItem(key)
+      } else {
+        window.sessionStorage.setItem(key, next)
+      }
+    }
+  }
   const pinnedSpeechVoiceNameRef = useRef<string | null>(null)
   const micResumeTimerRef = useRef<number | null>(null)
   const recordingRef = useRef(false)
@@ -1029,6 +1072,7 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
     ])
     latestGpsRef.current = null
     gpsRejectedRef.current = null
+    evidenceDecisionRef.current = 'pending'
     sessionAttachableFilesRef.current = []
     setDraftFlow(INITIAL_DRAFT_FLOW)
     if (!onNewGrievancePage) {
@@ -1292,14 +1336,43 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
       ? mergeUniqueFiles(draftFlow.stagedFiles, sessionAttachableFilesRef.current)
       : draftFlow.stagedFiles
 
+    // Guard against corrupt location-only strings leaking into title
+    const rawTitle = (draft.title ?? '').trim()
+    const isCorruptTitle =
+      !rawTitle ||
+      /^(issue location:|the issue is located at:|use my live gps location:|location:)/i.test(
+        rawTitle,
+      )
+    const fallbackIssueMsg = messages.find(
+      (m) =>
+        m.role === 'citizen' &&
+        m.content.trim().length >= 4 &&
+        !/^(issue location:|the issue is located at:|use my live gps location:|location:|started today|2–3 days|about a week|more than 2 weeks|yes, upload|no, fill)/i.test(
+          m.content.trim(),
+        ),
+    )
+    const safeTitle = isCorruptTitle
+      ? fallbackIssueMsg?.content.trim().slice(0, 100) ||
+        draft.category_name ||
+        draft.category_hint ||
+        rawTitle
+      : rawTitle
+    const safeCategoryMatch =
+      matchedCategory ??
+      matchCategoryFromCatalog(`${safeTitle} ${draft.description}`, categories, {
+        categoryHint: draft.category_name || draft.category_hint || draft.subcategory,
+        departmentHint: draft.department_name,
+      })
+
     return {
       step: 'idle',
-      title: draft.title,
+      title: safeTitle,
       description: draft.description,
-      categoryName: matchedCategory?.category_name ?? draft.category_name ?? draft.category_hint ?? '',
-      categoryId: matchedCategory?.category_id ?? draft.category_id ?? '',
-      categoryHint: draft.subcategory || draft.category_hint || matchedCategory?.subcategory,
-      departmentHint: draft.department_name || matchedCategory?.responsible_department_name,
+      categoryName:
+        safeCategoryMatch?.category_name ?? draft.category_name ?? draft.category_hint ?? '',
+      categoryId: safeCategoryMatch?.category_id ?? draft.category_id ?? '',
+      categoryHint: draft.subcategory || draft.category_hint || safeCategoryMatch?.subcategory,
+      departmentHint: draft.department_name || safeCategoryMatch?.responsible_department_name,
       jurisdictionId:
         matchedJurisdiction?.id ??
         draft.jurisdiction_id ??
@@ -1323,15 +1396,68 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
     }
   }
 
+  const handleOpenInlineReview = (flow: AgentDraftFlowState) => {
+    clearActiveHighlight()
+    setGuidanceState(null)
+    setDraftFlow({ ...flow, step: 'reviewing_draft', photoError: null })
+    setMessages((prev) => {
+      if (prev.length > 0 && prev[prev.length - 1]?.draftPromptKind === 'review_draft') {
+        return prev
+      }
+      return [
+        ...prev,
+        {
+          id: nextId('review-draft'),
+          role: 'assistant',
+          content: 'Please review your grievance details below and confirm to submit.',
+          draftPromptKind: 'review_draft',
+        },
+      ]
+    })
+  }
+
   const handleOpenPrefilledDraft = async (draft: PrefilledGrievanceDraft) => {
     const flow = await buildFlowFromBackendDraft(draft)
-    await finalizeAndFillRaiseGrievance(flow)
+    if (flow.stagedFiles.length === 0 && getEffectiveEvidenceDecision() === 'pending') {
+      setDraftFlow({ ...flow, step: 'asking_photo_choice' })
+      setMessages((prev) => {
+        if (prev.some((m) => m.draftPromptKind === 'photo_choice')) {
+          return prev
+        }
+        return [
+          ...prev,
+          {
+            id: nextId('ask-photo-opt'),
+            role: 'assistant',
+            content:
+              'Before we review your grievance, would you like to attach an optional evidence photo or PDF document?',
+            draftPromptKind: 'photo_choice',
+          },
+        ]
+      })
+      return
+    }
+    handleOpenInlineReview(flow)
+  }
+
+  const handleSubmitManualLocation = async (locationText: string) => {
+    const clean = locationText.trim()
+    if (!clean || loading) return
+    // Explicit manual location overrides any earlier live GPS or cached address.
+    gpsRejectedRef.current = true
+    savedAddressDeclinedRef.current = true
+    latestGpsRef.current = null
+    setDraftFlow((prev) => ({
+      ...prev,
+      locality: clean,
+      gpsLocation: null,
+    }))
+    await handleSend(`The issue is located at: ${clean}`)
   }
 
   const handleShareLiveLocation = async () => {
     if (loading) return
     // Explicit user click always requests a fresh device GPS fix — never reuse an old chat/cached location.
-    const COARSE_GPS_ACCURACY_METRES = 200
     gpsRejectedRef.current = false
     savedAddressDeclinedRef.current = false
     latestGpsRef.current = null
@@ -1353,34 +1479,18 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
             : null
         const coordFallback = `${freshGps.latitude.toFixed(5)}, ${freshGps.longitude.toFixed(5)}`
         const autoLocality = detected.addressText || coordFallback
-        const isCoarseEstimate = accuracy !== null && accuracy > COARSE_GPS_ACCURACY_METRES
-
-        if (isCoarseEstimate) {
-          // Desktop browsers without GPS hardware often return coarse ISP/IP guesses (e.g. ±500m).
-          // Do NOT save to memory or auto-confirm as the user's real location.
-          latestGpsRef.current = null
-          setMessages((prev) => [
-            ...prev,
-            {
-              id: nextId('gps-coarse'),
-              role: 'assistant',
-              content: `Your browser only returned an approximate network/IP location: "${detected.fullDisplayAddress || autoLocality}" (±${Math.round(accuracy)}m). Because this is often inaccurate on desktop/Wi-Fi, I have NOT saved or confirmed it. Please type your exact Taluka, street, or landmark manually.`,
-            },
-          ])
-        } else {
-          gpsRejectedRef.current = false
-          if (detected.addressText) {
-            saveCitizenDraftMemory({ locality: detected.addressText }, activeUserId)
-          }
-          latestGpsRef.current = freshGps
-          setDraftFlow((prev) => ({
-            ...prev,
-            locality: autoLocality,
-            gpsLocation: freshGps,
-          }))
-          const acc = accuracy !== null ? ` (±${Math.round(accuracy)}m)` : ''
-          followUpPrompt = `Use my live GPS location: ${detected.fullDisplayAddress || autoLocality}${acc}`
+        gpsRejectedRef.current = false
+        if (detected.addressText) {
+          saveCitizenDraftMemory({ locality: detected.addressText }, activeUserId)
         }
+        latestGpsRef.current = freshGps
+        setDraftFlow((prev) => ({
+          ...prev,
+          locality: autoLocality,
+          gpsLocation: freshGps,
+        }))
+        const acc = accuracy !== null ? ` (±${Math.round(accuracy)}m)` : ''
+        followUpPrompt = `Use my live GPS location: ${detected.fullDisplayAddress || autoLocality}${acc}`
       } else {
         gpsRejectedRef.current = true
         latestGpsRef.current = null
@@ -1424,6 +1534,7 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
       sessionId: string
       epoch: number
     },
+    evidenceAlreadyPrompted = false,
   ): Promise<{ draftPromptKind?: ChatEntry['draftPromptKind'] }> => {
     const isDraftMode = Boolean(
       outcome.draftState?.active ||
@@ -1479,26 +1590,9 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
         return {}
       }
       if (detected.locationOn && (detected.addressText || detected.gpsLocation)) {
-        const autoAccuracy =
-          typeof detected.gpsLocation?.accuracyMetres === 'number' &&
-          Number.isFinite(detected.gpsLocation.accuracyMetres)
-            ? detected.gpsLocation.accuracyMetres
-            : null
         const autoLocality =
           detected.addressText ||
           `${detected.gpsLocation!.latitude.toFixed(5)}, ${detected.gpsLocation!.longitude.toFixed(5)}`
-        if (autoAccuracy !== null && autoAccuracy > 200) {
-          latestGpsRef.current = null
-          setMessages((prev) => [
-            ...prev,
-            {
-              id: nextId('gps-coarse'),
-              role: 'assistant',
-              content: `Your browser only returned an approximate network/IP location: "${detected.fullDisplayAddress || autoLocality}" (±${Math.round(autoAccuracy)}m). Because desktop/Wi-Fi estimates are often wrong, I did NOT save or confirm it. Please type your exact Taluka, street, or landmark manually.`,
-            },
-          ])
-          return {}
-        }
         gpsRejectedRef.current = false
         // Only save human-readable addresses into persistent memory (never raw lat, lng).
         if (detected.addressText) {
@@ -1670,33 +1764,35 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
         undefined,
         outcome.attachUploadedFilesToForm ?? true,
       )
-      if (
-        outcome.clientAction === 'prompt_evidence_upload' &&
-        readyFlow.stagedFiles.length === 0
-      ) {
+      const hasEvidence = readyFlow.stagedFiles.length > 0
+      const currentEvDecision = getEffectiveEvidenceDecision()
+      const alreadyDecided = currentEvDecision !== 'pending' || hasEvidence
+      if (hasEvidence && currentEvDecision === 'pending') {
+        setEvidenceDecision('attached')
+      }
+      if (!alreadyDecided) {
         setDraftFlow({ ...readyFlow, step: 'asking_photo_choice' })
+        if (!evidenceAlreadyPrompted) {
+          setMessages((prev) => {
+            if (prev.length > 0 && prev[prev.length - 1]?.draftPromptKind === 'photo_choice') {
+              return prev
+            }
+            return [
+              ...prev,
+              {
+                id: nextId('ask-photo-opt'),
+                role: 'assistant',
+                content:
+                  'Before we review your grievance, would you like to attach an optional evidence photo or PDF document?',
+                draftPromptKind: 'photo_choice',
+              },
+            ]
+          })
+        }
         return { draftPromptKind: 'photo_choice' }
       }
-      if (
-        outcome.clientAction !== 'prefill_grievance_form' &&
-        readyFlow.stagedFiles.length === 0
-      ) {
-        setDraftFlow({ ...readyFlow, step: 'asking_photo_choice' })
-        setMessages((prev) => [
-          ...prev,
-          {
-            id: nextId('ask-photo-opt'),
-            role: 'assistant',
-            content:
-              'Before we review your grievance, would you like to attach an optional evidence photo (JPG, PNG, or WEBP)?',
-            draftPromptKind: 'photo_choice',
-          },
-        ])
-        return { draftPromptKind: 'photo_choice' }
-      }
-      if (outcome.clientAction === 'prefill_grievance_form' || outcome.grievanceDraft.ready_to_prefill) {
-        await finalizeAndFillRaiseGrievance(readyFlow)
-      }
+      handleOpenInlineReview(readyFlow)
+      return { draftPromptKind: 'review_draft' }
     }
 
     return {}
@@ -2011,11 +2107,12 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
       {
         id: nextId('u-photo'),
         role: 'citizen',
-        content: wantsPhoto ? 'Yes, upload photo' : 'No, fill form now',
+        content: wantsPhoto ? 'Yes, upload photo' : 'No, continue without file',
       },
     ])
     if (!wantsPhoto) {
-      await finalizeAndFillRaiseGrievance(draftFlow)
+      setEvidenceDecision('declined')
+      handleOpenInlineReview(draftFlow)
       return
     }
     setDraftFlow((prev) => ({ ...prev, step: 'uploading_photo', photoError: null }))
@@ -2025,7 +2122,7 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
         id: nextId('prompt-upload'),
         role: 'assistant',
         content:
-          'Please upload your photo(s) below (JPG, PNG, or WEBP up to 10 MB). When ready, click "Fill Grievance Form".',
+          'Please upload your photo(s) or PDF document(s) below (JPG, PNG, WEBP, or PDF up to 10 MB). When ready, click "Continue to Review".',
         draftPromptKind: 'upload_photo',
       },
     ])
@@ -2035,6 +2132,7 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
     const chosen = Array.from(event.target.files ?? [])
     event.target.value = ''
     if (chosen.length === 0) return
+    setEvidenceDecision('attached')
 
     setDraftFlow((prev) => {
       const remaining = Math.max(0, MAX_EVIDENCE_FILES_PER_GRIEVANCE - prev.stagedFiles.length)
@@ -2290,7 +2388,7 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
                 id: nextId('prompt-upload'),
                 role: 'assistant',
                 content:
-                  'Please upload your photo(s) below (JPG, PNG, or WEBP up to 10 MB). When ready, click "Fill Grievance Form".',
+                  'Please upload your photo(s) or PDF document(s) below (JPG, PNG, WEBP, or PDF up to 10 MB). When ready, click "Fill Grievance Form".',
                 draftPromptKind: 'upload_photo',
               },
             ])
@@ -2510,12 +2608,32 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
           looksLikeDraftOfferReply(resp.reply) ||
           looksLikeCivicProblem(trimmed))
       const entryId = resp.message_id
+      const citizenHistoryText = `${trimmed} ${messages
+        .filter((m) => m.role === 'citizen')
+        .map((m) => m.content)
+        .join(' ')}`
+      const hasDurationAnswer =
+        /\b(started\s+today|2\s*[–-]\s*3\s*days|about\s+a\s+week|more\s+than\s+2\s+weeks|\d+\s*(?:day|week|month|hour)s?\b|yesterday|last\s+(?:night|week|month))\b/i.test(
+          citizenHistoryText,
+        )
+      const draftNeedsDurationFirst = Boolean(
+        resp.grievance_draft?.ready_to_prefill && !hasDurationAnswer,
+      )
+      const shouldPromptEvidence = Boolean(
+        resp.grievance_draft?.ready_to_prefill &&
+          !draftNeedsDurationFirst &&
+          getEffectiveEvidenceDecision() === 'pending' &&
+          sessionAttachableFilesRef.current.length === 0 &&
+          draftFlow.stagedFiles.length === 0,
+      )
       setMessages((prev) => [
         ...prev,
         {
           id: entryId,
           role: 'assistant',
-          content: resp.reply,
+          content: draftNeedsDurationFirst
+            ? 'How long has this issue been happening?'
+            : resp.reply,
           intent: resp.intent,
           citations: resp.citations,
           suggestedActions: resp.suggested_actions,
@@ -2523,22 +2641,20 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
           publicInformation: resp.public_information ?? null,
           tourId: detectedTour,
           canDraftGrievance: canOfferDraft,
-          draftActiveQa: isActiveQa,
-          draftOfferLiveLocation: offersLocation,
+          draftActiveQa: draftNeedsDurationFirst ? true : isActiveQa,
+          draftOfferLiveLocation: draftNeedsDurationFirst ? false : offersLocation,
           attachmentWarning:
             failedAttachmentNotices.length > 0
               ? `Could not attach/process: ${failedAttachmentNotices.join('; ')}. Please upload manually on the grievance form.`
               : undefined,
-          draftPromptKind:
-            (resp.client_action === 'prompt_evidence_upload' ||
-              (resp.grievance_draft?.ready_to_prefill &&
-                sessionAttachableFilesRef.current.length === 0)) &&
-            resp.grievance_draft?.ready_to_prefill
-              ? 'photo_choice'
-              : undefined,
+          draftPromptKind: shouldPromptEvidence ? 'photo_choice' : undefined,
           errorRetryText: resp.error?.retryable ? trimmed : undefined,
         },
       ])
+
+      if (draftNeedsDurationFirst) {
+        return
+      }
 
       await handleAgentResponseArbitration(
         {
@@ -2560,6 +2676,7 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
           sessionId: activeSid,
           epoch: requestEpoch,
         },
+        shouldPromptEvidence,
       )
     } catch (err) {
       const detail = err instanceof Error && err.message.trim() ? ` (${err.message.trim()})` : ''
@@ -2672,6 +2789,7 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
     setMessages(conv.messages)
     latestGpsRef.current = null
     gpsRejectedRef.current = null
+    evidenceDecisionRef.current = 'pending'
     setDraftFlow(INITIAL_DRAFT_FLOW)
   }
 
@@ -2697,6 +2815,7 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
     setAudioUrl(null)
     latestGpsRef.current = null
     gpsRejectedRef.current = null
+    evidenceDecisionRef.current = 'pending'
     savedAddressDeclinedRef.current = false
     sessionAttachableFilesRef.current = []
     setPendingAttachments([])
@@ -3345,7 +3464,9 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
       <div
         data-support-companion-root="true"
         data-private-content="true"
-        className="notranslate mx-auto w-full max-w-[780px] space-y-6"
+        className={`notranslate mx-auto w-full space-y-4 ${
+          hasConversation && showHistoryMenu ? 'max-w-[1060px]' : 'max-w-[780px]'
+        }`}
       >
         {!hasConversation ? (
           <>
@@ -3420,7 +3541,7 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
                     }
                   }}
                   placeholder="Describe your issue..."
-                  className="w-full resize-none bg-transparent text-sm text-[var(--ls-ink)] placeholder:text-[var(--ls-muted)] focus:outline-none sm:text-base"
+                  className="ls-no-inner-outline w-full resize-none bg-transparent text-sm text-[var(--ls-ink)] placeholder:text-[var(--ls-muted)] focus:outline-none sm:text-base"
                 />
                 <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--ls-divider)] pt-2.5">
                   <div className="flex flex-wrap items-center gap-1.5">
@@ -3493,6 +3614,33 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
               </form>
             </div>
 
+            <div
+              role="group"
+              aria-label="Quick start civic issues"
+              className="flex flex-wrap items-center justify-center gap-2"
+            >
+              {[
+                { label: 'Water Supply', prompt: 'I want to report a water supply issue' },
+                { label: 'Roads & Potholes', prompt: 'I want to report a road or pothole issue' },
+                { label: 'Electricity / Streetlight', prompt: 'I want to report an electricity or streetlight issue' },
+                { label: 'Drainage & Sewer', prompt: 'I want to report a drainage or sewer issue' },
+                { label: 'Garbage & Sanitation', prompt: 'I want to report a garbage or sanitation issue' },
+                { label: 'Public Health', prompt: 'I want to report a public health or mosquito issue' },
+                { label: 'Encroachment / Noise', prompt: 'I want to report an encroachment or noise issue' },
+                { label: 'Billing / Certificate', prompt: 'I want to report a billing or certificate issue' },
+              ].map((item) => (
+                <button
+                  key={item.label}
+                  type="button"
+                  disabled={loading}
+                  onClick={() => void handleSend(item.prompt)}
+                  className="rounded-full border border-[var(--ls-divider)] bg-[var(--ls-surface)] px-3.5 py-1.5 text-xs font-medium text-[var(--ls-ink)] shadow-2xs transition hover:border-[var(--ls-brand)] hover:bg-[#E3F1FC] hover:text-[var(--ls-brand)] disabled:opacity-50"
+                >
+                  {item.label}
+                </button>
+              ))}
+            </div>
+
             <div className="flex flex-wrap items-center justify-center gap-4 text-sm">
               <button
                 type="button"
@@ -3512,6 +3660,32 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
             {belowComposerSlot}
           </>
         ) : (
+          <div className="space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div
+                role="group"
+                aria-label="Grievance filing mode"
+                className="inline-flex items-center rounded-full border border-[var(--ls-divider)] bg-[var(--ls-surface)] p-1 shadow-2xs"
+              >
+                <span className="rounded-full bg-[var(--ls-brand)] px-3.5 py-1 text-xs font-semibold text-[var(--ls-on-brand)]">
+                  Automated (Sahayak AI)
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (onOpenManualForm) {
+                      onOpenManualForm()
+                      return
+                    }
+                    requestCitizenPortalNewGrievance(onNavigateRoute)
+                  }}
+                  className="rounded-full px-3.5 py-1 text-xs font-medium text-[var(--ls-ink-secondary)] transition hover:text-[var(--ls-brand)]"
+                >
+                  Manual Form
+                </button>
+              </div>
+            </div>
+
           <section
             aria-label="Sahayak AI Assistant"
             className="flex flex-col gap-3 md:flex-row md:items-start md:gap-4"
@@ -3621,16 +3795,6 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
                     <option value="hi">HI</option>
                     <option value="mr">MR</option>
                   </select>
-                  {onOpenManualForm ? (
-                    <button
-                      type="button"
-                      onClick={onOpenManualForm}
-                      title="Fill a grievance form instead"
-                      className="rounded-lg border border-[var(--ls-divider)] bg-white px-2.5 py-1.5 text-xs font-medium text-[#24586D] hover:bg-[var(--ls-hover)]"
-                    >
-                      Form
-                    </button>
-                  ) : null}
                   <button
                     type="button"
                     onClick={() => {
@@ -3697,11 +3861,13 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
                   onTriggerDraftWorkflow={triggerDraftWorkflowFromButton}
                   onOpenPrefilledDraft={handleOpenPrefilledDraft}
                   onShareLiveLocation={handleShareLiveLocation}
+                  onSubmitManualLocation={handleSubmitManualLocation}
                   onSelectTaluka={handleSelectTalukaAnswer}
                   onRetryLocationForAddress={handleRetryLocationForAddress}
                   onPhotoChoice={handlePhotoChoice}
                   onDraftPhotoSelected={handleDraftPhotoSelected}
                   onFinalizeAndFillRaiseGrievance={finalizeAndFillRaiseGrievance}
+                  onOpenInlineReview={handleOpenInlineReview}
                   onSendMessage={handleSend}
                 />
 
@@ -3756,7 +3922,7 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
                       value={input}
                       onChange={(e) => setInput(e.target.value)}
                       placeholder="Reply to Sahayak..."
-                      className="w-full bg-transparent px-1 py-1 text-sm text-[var(--ls-ink)] placeholder:text-[var(--ls-muted)] focus:outline-none"
+                      className="ls-no-inner-outline w-full bg-transparent px-1 py-1 text-sm text-[var(--ls-ink)] placeholder:text-[var(--ls-muted)] focus:outline-none"
                     />
                     <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
                       <div className="flex flex-wrap items-center gap-1.5">
@@ -3820,6 +3986,7 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
             )}
             </div>
           </section>
+          </div>
         )}
       </div>
     )

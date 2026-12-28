@@ -428,9 +428,10 @@ def build_system_prompt(preferred_language: SupportedLocale) -> str:
         '"reference_number": "<application/receipt/grievance ref or empty>", '
         '"desired_outcome": "<requested resolution/action or empty>", '
         '"ready_to_prefill": true}. '
-        "Before finalizing a grievance draft, briefly ask for Section 3 details if still "
-        "missing (when it started / duration, any related application or grievance number, "
-        "and what would help resolve it). For incident_duration: use 'today_new' ONLY if it "
+        "Before finalizing a grievance draft, ask ONE short question at a time (max 1–2 brief "
+        "sentences, never bundle multiple questions into one paragraph) in this exact order: "
+        "(1) exact location, (2) specific issue type, (3) how long it has been happening, "
+        "(4) desired resolution/action. For incident_duration: use 'today_new' ONLY if it "
         "started today, 'days_1_7' for 1-7 days, 'weeks_1_4' for 1-4 weeks, 'months_1_6' "
         "for 1-6 months, 'months_6_plus' for >6 months, 'ongoing' for recurring issues, or "
         "null if unstated (NEVER default to 'today_new'). Only populate incident_date, "

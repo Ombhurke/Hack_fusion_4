@@ -4,6 +4,7 @@ import {
   type StagedEvidenceItem,
 } from '../../components/EvidenceAttachmentSection'
 import { LocationPicker } from '../../components/LocationPicker'
+import { SubmissionProgressCard } from '../../components/SubmissionProgressCard'
 import {
   MAX_EVIDENCE_FILES_PER_GRIEVANCE,
   validateClientEvidenceFile,
@@ -119,6 +120,11 @@ export const NewGrievanceScreen: React.FC<NewGrievanceScreenProps> = ({
   const [dismissedMismatchKey, setDismissedMismatchKey] = useState<string | null>(null)
   const [confirmedRouting, setConfirmedRouting] = useState(false)
   const [isSubmitting, setIsSubmitting] = useState(false)
+  const [submitAnim, setSubmitAnim] = useState<{
+    step: 1 | 2 | 3
+    trackingRef: string
+    departmentName: string
+  } | null>(null)
   const [recoverySubmission, setRecoverySubmission] = useState<{
     created: GrievanceDetail
     attachments: GrievanceAttachmentItem[]
@@ -262,6 +268,18 @@ export const NewGrievanceScreen: React.FC<NewGrievanceScreenProps> = ({
       setInvalidField(null)
       hasUserEditedRef.current = true
       dismissExistingDraftBanner()
+      const hasIssue = Boolean(draft.title.trim() && (draft.categoryName || draft.categoryId))
+      const hasLoc = Boolean(draft.jurisdictionId && draft.locality.trim())
+      const hasDesc = Boolean(draft.description.trim())
+      if (hasIssue && hasLoc && hasDesc) {
+        setActiveStep(4)
+      } else if (hasIssue && hasLoc) {
+        setActiveStep(3)
+      } else if (hasIssue) {
+        setActiveStep(2)
+      } else {
+        setActiveStep(1)
+      }
       setDraftAnnouncement(t('offlineDraft.resumedAnnouncement'))
     },
     [dismissExistingDraftBanner, t],
@@ -1321,6 +1339,31 @@ export const NewGrievanceScreen: React.FC<NewGrievanceScreenProps> = ({
         return
       }
 
+      const reducedMotion =
+        typeof window !== 'undefined' &&
+        typeof window.matchMedia === 'function' &&
+        window.matchMedia('(prefers-reduced-motion: reduce)').matches
+      if (!reducedMotion) {
+        setSubmitAnim({
+          step: 1,
+          trackingRef: created.tracking_ref,
+          departmentName: created.department_name,
+        })
+        await new Promise((r) => window.setTimeout(r, 700))
+        setSubmitAnim({
+          step: 2,
+          trackingRef: created.tracking_ref,
+          departmentName: created.department_name,
+        })
+        await new Promise((r) => window.setTimeout(r, 750))
+        setSubmitAnim({
+          step: 3,
+          trackingRef: created.tracking_ref,
+          departmentName: created.department_name,
+        })
+        await new Promise((r) => window.setTimeout(r, 700))
+      }
+
       onCreated({
         ...created,
         attachments: [...(created.attachments ?? []), ...uploadedAttachments],
@@ -1420,6 +1463,16 @@ export const NewGrievanceScreen: React.FC<NewGrievanceScreenProps> = ({
   const handleRemoveStagedFile = (localId: string) => {
     setStagedEvidence((prev) => prev.filter((item) => item.localId !== localId))
     setEvidenceValidationMsg(null)
+  }
+
+  if (submitAnim) {
+    return (
+      <SubmissionProgressCard
+        step={submitAnim.step}
+        trackingRef={submitAnim.trackingRef}
+        departmentName={submitAnim.departmentName}
+      />
+    )
   }
 
   return (

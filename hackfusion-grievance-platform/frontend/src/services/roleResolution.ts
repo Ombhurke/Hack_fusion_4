@@ -1,5 +1,4 @@
-import { verifyAdminMe } from './adminApi'
-import { checkIsActiveOfficer, LokSunoApiError } from './loksunoApi'
+import { fetchPortalRoleFlags, LokSunoApiError } from './loksunoApi'
 
 export type ResolvedPortalRole = 'admin' | 'officer' | 'citizen'
 
@@ -70,19 +69,11 @@ export function classifyRoleLookupError(err: unknown): RoleLookupError {
  */
 export async function resolveAuthenticatedPortalRole(): Promise<ResolvedPortalRole> {
   try {
-    const adminMe = await verifyAdminMe()
-    if (adminMe?.is_admin) {
+    const flags = await fetchPortalRoleFlags()
+    if (flags.is_admin) {
       return 'admin'
     }
-  } catch (err) {
-    if (!isExplicitDeniedStatus(err)) {
-      throw classifyRoleLookupError(err)
-    }
-  }
-
-  try {
-    const isOfficer = await checkIsActiveOfficer()
-    return isOfficer ? 'officer' : 'citizen'
+    return flags.is_officer ? 'officer' : 'citizen'
   } catch (err) {
     if (isExplicitDeniedStatus(err)) {
       return 'citizen'

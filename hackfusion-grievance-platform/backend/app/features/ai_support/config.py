@@ -24,7 +24,7 @@ def _read_shared_env_fallback() -> dict[str, str]:
             for k, v in dotenv_values(env_path).items():
                 if v is not None and v.strip():
                     merged[k] = v.strip()
-    for key in ("LLM_PROVIDER", "LLM_API_KEY", "LLM_MODEL"):
+    for key in ("LLM_PROVIDER", "LLM_API_KEY", "LLM_MODEL", "GEMINI_API_KEY"):
         val = os.environ.get(key)
         if val is not None and val.strip():
             merged[key] = val.strip()
@@ -108,6 +108,8 @@ class AiSupportSettings(BaseSettings):
             self.model = shared["LLM_MODEL"]
         if not self.api_key and shared.get("LLM_API_KEY"):
             self.api_key = shared["LLM_API_KEY"]
+        elif not self.api_key and self.provider == "gemini" and shared.get("GEMINI_API_KEY"):
+            self.api_key = shared["GEMINI_API_KEY"]
         if self.provider == "gemini" and self.base_url == OPENAI_DEFAULT_BASE_URL:
             self.base_url = GEMINI_OPENAI_BASE_URL
         return self
