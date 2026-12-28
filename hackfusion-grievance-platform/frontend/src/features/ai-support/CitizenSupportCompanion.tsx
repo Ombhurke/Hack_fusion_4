@@ -1191,7 +1191,6 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
   const handleShareLiveLocation = async () => {
     if (loading) return
     // Explicit user click always requests a fresh device GPS fix — never reuse an old chat/cached location.
-    const COARSE_GPS_ACCURACY_METRES = 200
     gpsRejectedRef.current = false
     savedAddressDeclinedRef.current = false
     latestGpsRef.current = null
@@ -1213,34 +1212,18 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
             : null
         const coordFallback = `${freshGps.latitude.toFixed(5)}, ${freshGps.longitude.toFixed(5)}`
         const autoLocality = detected.addressText || coordFallback
-        const isCoarseEstimate = accuracy !== null && accuracy > COARSE_GPS_ACCURACY_METRES
-
-        if (isCoarseEstimate) {
-          // Desktop browsers without GPS hardware often return coarse ISP/IP guesses (e.g. ±500m).
-          // Do NOT save to memory or auto-confirm as the user's real location.
-          latestGpsRef.current = null
-          setMessages((prev) => [
-            ...prev,
-            {
-              id: nextId('gps-coarse'),
-              role: 'assistant',
-              content: `Your browser only returned an approximate network/IP location: "${detected.fullDisplayAddress || autoLocality}" (±${Math.round(accuracy)}m). Because this is often inaccurate on desktop/Wi-Fi, I have NOT saved or confirmed it. Please type your exact Taluka, street, or landmark manually.`,
-            },
-          ])
-        } else {
-          gpsRejectedRef.current = false
-          if (detected.addressText) {
-            saveCitizenDraftMemory({ locality: detected.addressText }, activeUserId)
-          }
-          latestGpsRef.current = freshGps
-          setDraftFlow((prev) => ({
-            ...prev,
-            locality: autoLocality,
-            gpsLocation: freshGps,
-          }))
-          const acc = accuracy !== null ? ` (±${Math.round(accuracy)}m)` : ''
-          followUpPrompt = `Use my live GPS location: ${detected.fullDisplayAddress || autoLocality}${acc}`
+        gpsRejectedRef.current = false
+        if (detected.addressText) {
+          saveCitizenDraftMemory({ locality: detected.addressText }, activeUserId)
         }
+        latestGpsRef.current = freshGps
+        setDraftFlow((prev) => ({
+          ...prev,
+          locality: autoLocality,
+          gpsLocation: freshGps,
+        }))
+        const acc = accuracy !== null ? ` (±${Math.round(accuracy)}m)` : ''
+        followUpPrompt = `Use my live GPS location: ${detected.fullDisplayAddress || autoLocality}${acc}`
       } else {
         gpsRejectedRef.current = true
         latestGpsRef.current = null
@@ -1339,26 +1322,9 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
         return {}
       }
       if (detected.locationOn && (detected.addressText || detected.gpsLocation)) {
-        const autoAccuracy =
-          typeof detected.gpsLocation?.accuracyMetres === 'number' &&
-          Number.isFinite(detected.gpsLocation.accuracyMetres)
-            ? detected.gpsLocation.accuracyMetres
-            : null
         const autoLocality =
           detected.addressText ||
           `${detected.gpsLocation!.latitude.toFixed(5)}, ${detected.gpsLocation!.longitude.toFixed(5)}`
-        if (autoAccuracy !== null && autoAccuracy > 200) {
-          latestGpsRef.current = null
-          setMessages((prev) => [
-            ...prev,
-            {
-              id: nextId('gps-coarse'),
-              role: 'assistant',
-              content: `Your browser only returned an approximate network/IP location: "${detected.fullDisplayAddress || autoLocality}" (±${Math.round(autoAccuracy)}m). Because desktop/Wi-Fi estimates are often wrong, I did NOT save or confirm it. Please type your exact Taluka, street, or landmark manually.`,
-            },
-          ])
-          return {}
-        }
         gpsRejectedRef.current = false
         // Only save human-readable addresses into persistent memory (never raw lat, lng).
         if (detected.addressText) {
@@ -3018,7 +2984,9 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
       <div
         data-support-companion-root="true"
         data-private-content="true"
-        className="notranslate mx-auto w-full max-w-[780px] space-y-6"
+        className={`notranslate mx-auto w-full space-y-4 ${
+          hasConversation && showHistoryMenu ? 'max-w-[1060px]' : 'max-w-[780px]'
+        }`}
       >
         {!hasConversation ? (
           <>
@@ -3093,7 +3061,7 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
                     }
                   }}
                   placeholder="Describe your issue..."
-                  className="w-full resize-none bg-transparent text-sm text-[var(--ls-ink)] placeholder:text-[var(--ls-muted)] focus:outline-none sm:text-base"
+                  className="ls-no-inner-outline w-full resize-none bg-transparent text-sm text-[var(--ls-ink)] placeholder:text-[var(--ls-muted)] focus:outline-none sm:text-base"
                 />
                 <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--ls-divider)] pt-2.5">
                   <div className="flex flex-wrap items-center gap-1.5">
@@ -3185,6 +3153,32 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
             {belowComposerSlot}
           </>
         ) : (
+          <div className="space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div
+                role="group"
+                aria-label="Grievance filing mode"
+                className="inline-flex items-center rounded-full border border-[var(--ls-divider)] bg-[var(--ls-surface)] p-1 shadow-2xs"
+              >
+                <span className="rounded-full bg-[var(--ls-brand)] px-3.5 py-1 text-xs font-semibold text-[var(--ls-on-brand)]">
+                  Automated (Sahayak AI)
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (onOpenManualForm) {
+                      onOpenManualForm()
+                      return
+                    }
+                    requestCitizenPortalNewGrievance(onNavigateRoute)
+                  }}
+                  className="rounded-full px-3.5 py-1 text-xs font-medium text-[var(--ls-ink-secondary)] transition hover:text-[var(--ls-brand)]"
+                >
+                  Manual Form
+                </button>
+              </div>
+            </div>
+
           <section
             aria-label="Sahayak AI Assistant"
             className="flex flex-col gap-3 md:flex-row md:items-start md:gap-4"
@@ -3294,16 +3288,6 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
                     <option value="hi">HI</option>
                     <option value="mr">MR</option>
                   </select>
-                  {onOpenManualForm ? (
-                    <button
-                      type="button"
-                      onClick={onOpenManualForm}
-                      title="Fill a grievance form instead"
-                      className="rounded-lg border border-[var(--ls-divider)] bg-white px-2.5 py-1.5 text-xs font-medium text-[#24586D] hover:bg-[var(--ls-hover)]"
-                    >
-                      Form
-                    </button>
-                  ) : null}
                   <button
                     type="button"
                     onClick={() => {
@@ -3429,7 +3413,7 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
                       value={input}
                       onChange={(e) => setInput(e.target.value)}
                       placeholder="Reply to Sahayak..."
-                      className="w-full bg-transparent px-1 py-1 text-sm text-[var(--ls-ink)] placeholder:text-[var(--ls-muted)] focus:outline-none"
+                      className="ls-no-inner-outline w-full bg-transparent px-1 py-1 text-sm text-[var(--ls-ink)] placeholder:text-[var(--ls-muted)] focus:outline-none"
                     />
                     <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
                       <div className="flex flex-wrap items-center gap-1.5">
@@ -3493,6 +3477,7 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
             )}
             </div>
           </section>
+          </div>
         )}
       </div>
     )

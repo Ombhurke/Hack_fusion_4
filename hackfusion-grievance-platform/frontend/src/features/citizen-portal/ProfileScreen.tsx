@@ -6,7 +6,6 @@ import { NATIVE_LANGUAGES } from '../../i18n/locales'
 import { updateAccountPassword } from '../../services/authService'
 import { LokSunoApiError, updateMyProfile } from '../../services/loksunoApi'
 import type { CitizenProfile, JurisdictionItem, LanguageCode } from '../../types/citizen'
-import { ConsentPreferencesPanel } from '../consent'
 
 interface ProfileScreenProps {
   profile: CitizenProfile
@@ -202,44 +201,46 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
           ) : null}
         </div>
 
-        <div
-          className={
-            isFirstTimeSetup
-              ? 'mx-auto w-full max-w-2xl'
-              : 'grid grid-cols-1 gap-6 lg:grid-cols-12 items-start'
-          }
-        >
-          <section
-            className={`rounded-xl border border-[var(--ls-border)] bg-white p-6 sm:p-8 ${
-              isFirstTimeSetup ? '' : 'lg:col-span-5'
-            }`}
+        <form onSubmit={(e) => void handleSubmit(e)} noValidate>
+          <div
+            className={
+              isFirstTimeSetup
+                ? 'mx-auto w-full max-w-2xl space-y-6'
+                : 'grid grid-cols-1 items-start gap-6 lg:grid-cols-12'
+            }
           >
-          <ProfilePhotoUploader
-            initials={(displayName.trim() || profile.email || 'LS').slice(0, 2).toUpperCase()}
-            displayName={displayName.trim() || profile.email}
-            userId={profile.id}
-          />
-        {errorMessage ? (
-          <p
-            id={errorId}
-            role="alert"
-            className="mb-4 rounded-md border border-red-300 bg-[#FDECEC] px-3 py-2 text-xs text-red-900"
-          >
-            {errorMessage}
-          </p>
-        ) : null}
+            <section
+              className={`space-y-5 rounded-xl border border-[var(--ls-border)] bg-[var(--ls-surface)] p-6 shadow-xs sm:p-7 ${
+                isFirstTimeSetup ? '' : 'lg:col-span-5'
+              }`}
+            >
+              <ProfilePhotoUploader
+                initials={(displayName.trim() || profile.email || 'LS').slice(0, 2).toUpperCase()}
+                displayName={displayName.trim() || profile.email}
+                userId={profile.id}
+              />
 
-        {successMessage && !isFirstTimeSetup ? (
-          <p
-            role="status"
-            aria-live="polite"
-            className="mb-4 rounded-md border border-emerald-300 bg-[#E6F4EA] px-3 py-2 text-xs text-[#166534]"
-          >
-            {successMessage}
-          </p>
-        ) : null}
+              {errorMessage ? (
+                <p
+                  id={errorId}
+                  role="alert"
+                  className="rounded-md border border-red-300 bg-[#FDECEC] px-3 py-2 text-xs text-red-900"
+                >
+                  {errorMessage}
+                </p>
+              ) : null}
 
-        <form onSubmit={(e) => void handleSubmit(e)} className="space-y-4" noValidate>
+              {successMessage && !isFirstTimeSetup ? (
+                <p
+                  role="status"
+                  aria-live="polite"
+                  className="rounded-md border border-emerald-300 bg-[#E6F4EA] px-3 py-2 text-xs text-[#166534]"
+                >
+                  {successMessage}
+                </p>
+              ) : null}
+
+              <div className="space-y-4">
           <div>
             <label htmlFor={emailId} className="block text-sm font-semibold text-[var(--ls-ink)]">
               {t('profile.emailLabel')}
@@ -409,7 +410,15 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
             </fieldset>
           ) : null}
 
-          <fieldset className="space-y-3 rounded-lg border border-[var(--ls-border)] bg-[var(--ls-surface-paper)]/70 p-4">
+              </div>
+            </section>
+
+            <section
+              className={`space-y-5 rounded-xl border border-[var(--ls-border)] bg-[var(--ls-surface)] p-6 shadow-xs sm:p-7 ${
+                isFirstTimeSetup ? '' : 'lg:col-span-7'
+              }`}
+            >
+              <fieldset className="space-y-4 rounded-lg border border-[var(--ls-border)] bg-[var(--ls-surface-paper)]/70 p-4 sm:p-5">
             <legend className="px-1 text-xs font-semibold uppercase tracking-wide text-[var(--ls-muted)]">
               {t('profile.optionalContactSectionTitle')}
             </legend>
@@ -551,33 +560,27 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
             </div>
           </fieldset>
 
-          <p className="rounded-md border border-amber-300 bg-[#FDF2D6]/60 px-3.5 py-2.5 text-xs text-[var(--ls-ink)]">
-            {t('profile.roleNotice')}
-          </p>
+              <p className="rounded-md border border-amber-300 bg-[#FDF2D6]/60 px-3.5 py-2.5 text-xs text-[var(--ls-ink)]">
+                {t('profile.roleNotice')}
+              </p>
 
-          <div className="pt-2">
-            <button
-              type="submit"
-              disabled={isSaving}
-              aria-busy={isSaving}
-              className="rounded-md bg-[var(--ls-brand-800)] px-5 py-2.5 text-sm font-semibold text-white hover:bg-[var(--ls-brand-700)] disabled:opacity-50"
-            >
-              {isSaving
-                ? t('profile.saving')
-                : isFirstTimeSetup
-                  ? t('profile.saveAndContinue')
-                  : t('profile.saveChanges')}
-            </button>
+              <div className="flex justify-end pt-1">
+                <button
+                  type="submit"
+                  disabled={isSaving}
+                  aria-busy={isSaving}
+                  className="rounded-md bg-[var(--ls-brand-800)] px-6 py-2.5 text-sm font-semibold text-white hover:bg-[var(--ls-brand-700)] disabled:opacity-50"
+                >
+                  {isSaving
+                    ? t('profile.saving')
+                    : isFirstTimeSetup
+                      ? t('profile.saveAndContinue')
+                      : t('profile.saveChanges')}
+                </button>
+              </div>
+            </section>
           </div>
         </form>
-      </section>
-
-        {!isFirstTimeSetup ? (
-          <div className="space-y-6 lg:col-span-7">
-            <ConsentPreferencesPanel />
-          </div>
-        ) : null}
-      </div>
     </div>
   )
 }

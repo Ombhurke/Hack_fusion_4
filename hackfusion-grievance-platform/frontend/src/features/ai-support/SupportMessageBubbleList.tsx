@@ -89,7 +89,7 @@ export const SupportMessageBubbleList: React.FC<SupportMessageBubbleListProps> =
   onFinalizeAndFillRaiseGrievance,
   onSendMessage,
 }) => (
-  <div className={variant === 'inline' ? 'space-y-4 py-2 text-sm' : 'flex-1 space-y-3 overflow-y-auto p-3 text-xs'}>
+  <div className={variant === 'inline' ? 'space-y-4 rounded-2xl border border-[var(--ls-divider)] bg-[var(--ls-surface)] p-4 text-sm shadow-xs sm:p-5' : 'flex-1 space-y-3 overflow-y-auto p-3 text-xs'}>
     {messages.length === 0 && variant !== 'inline' && (
       <p className="rounded-lg border border-[var(--ls-border)] bg-stone-50 p-3 text-[var(--ls-muted)]">
         Ask in English, Hindi, or Marathi about filing a grievance, checking status, departments, or
@@ -105,7 +105,7 @@ export const SupportMessageBubbleList: React.FC<SupportMessageBubbleListProps> =
           className={`max-w-[88%] whitespace-pre-wrap leading-relaxed ${
             m.role === 'citizen'
               ? variant === 'inline'
-                ? 'rounded-2xl border border-[#D4E2E7] bg-[#EDF3F5] px-4 py-2.5 text-[#0F172A]'
+                ? 'rounded-2xl border border-[#C2DCF3] bg-[#E3F1FC] px-4 py-2.5 text-[#12263A]'
                 : 'rounded-lg bg-[#24586D] px-3 py-2 text-white'
               : variant === 'inline'
                 ? 'rounded-xl bg-transparent px-1 py-1 text-[#1E293B]'
