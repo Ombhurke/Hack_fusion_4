@@ -54,6 +54,75 @@ class Settings(BaseSettings):
     # Authoritative deployment geographic metadata (statewide Maharashtra scope; no fixed district)
     deployment_district_name: str = ""
     deployment_state_name: str = "Maharashtra"
+    # When True, enforces strict HackFusion 4.0 compliance profile:
+    # - disables admin department_routing_overrides (category_master is strictly canonical)
+    # - restricts active intake/routing geography to the 16 supplied Nanded talukas
+    hackfusion_strict_profile: bool = False
+
+    # Citizen Phone OTP Verification & Staged Rollout Policy
+    # Fail-closed by default: no Twilio credit spent or SMS sent unless BOTH
+    # phone_otp_enabled=True and phone_otp_send_enabled=True with real credentials.
+    phone_otp_enabled: bool = False
+    phone_otp_send_enabled: bool = False
+    phone_otp_provider: Literal["unavailable", "twilio_verify", "supabase_auth"] = "unavailable"
+    twilio_account_sid: str | None = None
+    twilio_auth_token: str | None = None
+    twilio_verify_service_sid: str | None = None
+    phone_otp_ttl_seconds: int = 600
+    phone_otp_resend_cooldown_seconds: int = 60
+    phone_otp_max_attempts: int = 5
+    phone_otp_hourly_limit: int = 5
+
+    # Shared WhatsApp Integration (fail-closed defaults; NEVER spends credits or sends unless BOTH
+    # whatsapp_enabled=True and whatsapp_send_enabled=True with real server-side credentials).
+    # Provider: "twilio" (default for compatibility) or "meta_cloud" (Meta WhatsApp Cloud API).
+    whatsapp_enabled: bool = False
+    whatsapp_send_enabled: bool = False
+    whatsapp_provider: Literal["twilio", "meta_cloud"] = "twilio"
+    twilio_api_key_sid: str | None = None
+    twilio_api_key_secret: str | None = None
+    twilio_webhook_auth_token: str | None = None
+    twilio_whatsapp_sender: str | None = None
+    twilio_whatsapp_webhook_base_url: str | None = None
+    twilio_whatsapp_template_contractor_sid: str | None = None
+    twilio_whatsapp_template_verification_sid: str | None = None
+    twilio_whatsapp_template_status_sid: str | None = None
+    # Meta WhatsApp Cloud API (server-side only; never expose secrets to frontend or logs)
+    # Graph API v27.0 is the current latest supported version (v21.0 retires Jan 21, 2027).
+    meta_whatsapp_access_token: str | None = None
+    meta_whatsapp_phone_number_id: str | None = None
+    meta_whatsapp_display_number: str | None = None
+    meta_whatsapp_app_secret: str | None = None
+    meta_whatsapp_verify_token: str | None = None
+    meta_whatsapp_graph_api_version: str = "v27.0"
+    meta_whatsapp_business_account_id: str | None = None
+    meta_whatsapp_template_contractor_name: str | None = None
+    meta_whatsapp_template_verification_name: str | None = None
+    meta_whatsapp_template_status_name: str | None = None
+    meta_whatsapp_template_language: str = "en"
+    meta_whatsapp_media_allowed_hosts: str = "lookaside.fbsbx.com,graph.facebook.com"
+    meta_whatsapp_estimated_unit_cost_usd: float = 0.0040
+    # Shared WhatsApp guardrails & budgets
+    whatsapp_max_messages_per_day: int = 50
+    whatsapp_max_messages_per_case_per_day: int = 5
+    # Optional hard total outbound cap across a controlled test run (never resets at midnight UTC).
+    whatsapp_max_total_outbound_messages: int | None = None
+    # Optional comma-separated exact E.164 recipient allowlist (fail-closed when non-empty).
+    whatsapp_recipient_allowlist: str = ""
+    whatsapp_media_max_bytes: int = 10_485_760
+    whatsapp_media_allowed_hosts: str = "api.twilio.com,media.twiliocdn.com"
+    whatsapp_spend_cap_usd: float = 1.50
+    whatsapp_estimated_unit_cost_usd: float = 0.0085
+    # Staged enrollment rollout:
+    # - "optional": existing & new citizens can submit once profile fields + email are complete;
+    #               phone_verified stays strictly false until real OTP is completed.
+    # - "new_users_only": accounts created before citizen_enrollment_cutoff_at retain access;
+    #                     new enrollments MUST verify phone OTP before submitting.
+    # - "required": strict gate — all citizens MUST verify phone OTP before submitting.
+    citizen_phone_verification_policy: Literal["optional", "new_users_only", "required"] = (
+        "optional"
+    )
+    citizen_enrollment_cutoff_at: str | None = None
 
     # Hosted Supabase & database separation (POC-01 / M1)
     supabase_project_ref: str | None = None

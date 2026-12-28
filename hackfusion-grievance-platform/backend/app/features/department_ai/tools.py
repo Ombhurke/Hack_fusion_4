@@ -651,15 +651,19 @@ class PostgresDepartmentCaseDataReader:
             cat_rows = conn.execute(
                 """
                 SELECT cm.category_id, cm.category_name, cm.subcategory, cm.sla_days,
-                       cm.default_priority, cm.sensitive, cm.auto_resolution_allowed
+                       cm.default_priority, cm.sensitive, cm.auto_resolution_allowed,
+                       COALESCE(cm.policy_note, '')
                 FROM app.category_master cm
                 WHERE cm.responsible_department_id = %s
                 ORDER BY cm.category_id ASC
-                LIMIT 20
+                LIMIT 30
                 """,
                 (ctx.department_id,),
             ).fetchall()
-        sops = [dict(s) for s in retrieve_officer_sops(ctx.source_department_id)]
+        sops = [
+            {**dict(s), "authority_kind": "department_sop_document"}
+            for s in retrieve_officer_sops(ctx.source_department_id)
+        ]
         categories = [
             {
                 "category_id": r[0],
@@ -669,11 +673,15 @@ class PostgresDepartmentCaseDataReader:
                 "default_priority": r[4],
                 "sensitive": bool(r[5]),
                 "auto_resolution_allowed": bool(r[6]),
+                "policy_note": str(r[7] or ""),
+                "authority_kind": "category_policy_master",
+                "authority_source": "app.category_master",
             }
             for r in cat_rows
         ]
         if topic:
             q = topic.strip().lower()
+            q_tokens = {tok for tok in q.replace("/", " ").split() if len(tok) >= 3 and tok not in {"the", "and", "for", "sla", "policy"}}
             filtered_sops = [
                 s
                 for s in sops
@@ -681,7 +689,38 @@ class PostgresDepartmentCaseDataReader:
             ]
             if filtered_sops:
                 sops = filtered_sops
-        return [{"department_sops": sops, "category_sla_policies": categories}]
+            if q_tokens:
+                scored_cats = sorted(
+                    categories,
+                    key=lambda c: sum(
+                        1
+                        for tok in q_tokens
+                        if tok in f"{c['category_id']} {c['category_name']} {c['subcategory']} {c['policy_note']}".lower()
+                    ),
+                    reverse=True,
+                )
+                matched = [
+                    c
+                    for c in scored_cats
+                    if sum(
+                        1
+                        for tok in q_tokens
+                        if tok in f"{c['category_id']} {c['category_name']} {c['subcategory']} {c['policy_note']}".lower()
+                    )
+                    > 0
+                ]
+                if matched:
+                    categories = matched
+        return [
+            {
+                "authority_note": (
+                    "category_sla_policies (app.category_master) is authoritative for SLA and routing; "
+                    "department_sops are separate operational documents; historical precedents are advisory only."
+                ),
+                "category_sla_policies": categories,
+                "department_sops": sops,
+            }
+        ]
 
     def evaluate_scoped_sla(
         self, ctx: PinnedToolExecutionContext, ref_or_id: str

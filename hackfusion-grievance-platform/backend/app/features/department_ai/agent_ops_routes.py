@@ -384,10 +384,10 @@ def _resolve_authoritative_feedback_role(
     Never trusts client-supplied roles or dashboard list visibility.
     """
     from app.core.config import get_settings
-    from app.core.database import open_backend_service_transaction
+    from app.core.database import open_rls_transaction
 
     dept_norm = department_code.strip().upper()
-    with open_backend_service_transaction(get_settings()) as conn:
+    with open_rls_transaction(actor_user_id, settings=get_settings()) as conn:
         dept_row = conn.execute(
             """
             SELECT id FROM app.departments WHERE UPPER(source_department_id) = %s LIMIT 1
@@ -459,6 +459,11 @@ def submit_agent_feedback(
             rejection_reason=payload.rejection_reason,
             source_refs=list(payload.source_refs),
         )
+    except psycopg.errors.InsufficientPrivilege as exc:
+        raise HTTPException(
+            status_code=403,
+            detail="Database authorization denied reading departmental memory.",
+        ) from exc
     except psycopg.errors.UndefinedTable as exc:
         raise HTTPException(
             status_code=503,
@@ -515,6 +520,11 @@ def get_agent_feedback_analytics(
             )
     try:
         return PostgresAgentFeedbackRepository().analytics(department_code=department_id)
+    except psycopg.errors.InsufficientPrivilege as exc:
+        raise HTTPException(
+            status_code=403,
+            detail="Database authorization denied reading departmental memory.",
+        ) from exc
     except psycopg.errors.UndefinedTable as exc:
         raise HTTPException(
             status_code=503,
@@ -558,6 +568,11 @@ def promote_agent_feedback(
             department_code=payload.department_id,
             reviewer_user_id=actor.user_id,
         )
+    except psycopg.errors.InsufficientPrivilege as exc:
+        raise HTTPException(
+            status_code=403,
+            detail="Database authorization denied reading departmental memory.",
+        ) from exc
     except psycopg.errors.UndefinedTable as exc:
         raise HTTPException(
             status_code=503,
@@ -1233,6 +1248,11 @@ def list_approved_agent_memory(
             include_sensitive=False,
             limit=limit,
         )
+    except psycopg.errors.InsufficientPrivilege as exc:
+        raise HTTPException(
+            status_code=403,
+            detail="Database authorization denied reading departmental memory.",
+        ) from exc
     except psycopg.errors.UndefinedTable as exc:
         raise HTTPException(
             status_code=503,
@@ -1281,6 +1301,11 @@ def revoke_approved_agent_memory(
             memory_id=mem_uuid,
             department_id=dept_uuid,
         )
+    except psycopg.errors.InsufficientPrivilege as exc:
+        raise HTTPException(
+            status_code=403,
+            detail="Database authorization denied reading departmental memory.",
+        ) from exc
     except psycopg.errors.UndefinedTable as exc:
         raise HTTPException(
             status_code=503,
@@ -1563,6 +1588,11 @@ def list_admin_memory_explorer(
             limit=limit,
             offset=offset,
         )
+    except psycopg.errors.InsufficientPrivilege as exc:
+        raise HTTPException(
+            status_code=403,
+            detail="Database authorization denied reading departmental memory.",
+        ) from exc
     except psycopg.errors.UndefinedTable as exc:
         raise HTTPException(
             status_code=503,
@@ -1609,6 +1639,11 @@ def list_admin_memory_receipts(
             limit=limit,
             offset=offset,
         )
+    except psycopg.errors.InsufficientPrivilege as exc:
+        raise HTTPException(
+            status_code=403,
+            detail="Database authorization denied reading departmental memory.",
+        ) from exc
     except psycopg.errors.UndefinedTable as exc:
         raise HTTPException(
             status_code=503,
@@ -1667,6 +1702,11 @@ def review_admin_memory_record(
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except psycopg.errors.InsufficientPrivilege as exc:
+        raise HTTPException(
+            status_code=403,
+            detail="Database authorization denied reading departmental memory.",
+        ) from exc
     except psycopg.errors.UndefinedTable as exc:
         raise HTTPException(
             status_code=503,

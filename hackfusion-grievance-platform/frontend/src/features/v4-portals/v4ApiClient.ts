@@ -655,6 +655,15 @@ export interface MatchedDirectoryContactDto {
   designation: string
   fieldTeam: string
   email: string
+  emailValid?: boolean
+  allowedChannels?: string[]
+  preferredChannel?: 'email' | 'whatsapp' | 'both'
+  whatsappPhoneMasked?: string | null
+  whatsappPhoneValid?: boolean
+  whatsappOptInStatus?: string
+  whatsappWindowActive?: boolean
+  whatsappReady?: boolean
+  whatsappBlockedReason?: string | null
   jurisdictionLabel?: string | null
   zoneOrWard?: string | null
   responsibilities: string
@@ -736,6 +745,9 @@ export interface CoordinationAttachmentDetailDto {
 
 export interface CoordinationCommunicationDto {
   commId: string
+  channel?: 'email' | 'whatsapp'
+  providerLabel?: string | null
+  maskedCounterparty?: string | null
   direction: string
   deliveryStatus: string
   senderEmail?: string | null
@@ -928,6 +940,8 @@ export interface V4CoordinationSnapshotDto {
   evidenceItems?: CoordinationEvidenceItemDto[]
   proofSummary?: CoordinationProofSummaryDto | null
   consultationSummary?: CoordinationConsultationSummaryDto | null
+  whatsappPreviewText?: string | null
+  whatsappPreviewLang?: string
   nextRequiredAction: string
 }
 
@@ -945,6 +959,10 @@ export interface ApproveAndSendDraftResponseDto {
   ackDueIso?: string | null
   commitmentDueIso?: string | null
   errorDetail?: string | null
+  selectedChannel?: 'email' | 'whatsapp' | 'both'
+  whatsappDispatchId?: string | null
+  whatsappStatus?: string | null
+  gmailNotice?: string | null
 }
 
 export interface SyncRepliesResponseDto {
@@ -1014,9 +1032,12 @@ export async function saveCaseCoordinationDraft(params: {
 export async function approveAndSendCoordinationDraft(params: {
   role: 'officer' | 'supervisor' | 'admin'
   caseId: string
-  outboundEmailId: string
+  outboundEmailId?: string | null
+  contactDbId?: string | null
+  selectedChannel?: 'email' | 'whatsapp' | 'both'
   subject?: string
   bodyText?: string
+  whatsappBodyText?: string
   ackDueHours?: number
   commitmentDueHours?: number
   officerConfirmationNote?: string
@@ -1030,9 +1051,12 @@ export async function approveAndSendCoordinationDraft(params: {
     {
       method: 'POST',
       body: JSON.stringify({
-        outboundEmailId: params.outboundEmailId,
+        outboundEmailId: params.outboundEmailId ?? null,
+        contactDbId: params.contactDbId ?? null,
+        selectedChannel: params.selectedChannel ?? 'email',
         subject: params.subject ?? null,
         bodyText: params.bodyText ?? null,
+        whatsappBodyText: params.whatsappBodyText ?? null,
         ackDueHours: params.ackDueHours ?? 24,
         commitmentDueHours: params.commitmentDueHours ?? 72,
         officerConfirmationNote: params.officerConfirmationNote ?? '',

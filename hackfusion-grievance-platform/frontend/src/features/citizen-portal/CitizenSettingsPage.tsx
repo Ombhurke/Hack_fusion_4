@@ -7,6 +7,7 @@ import { PortalLayout } from '../../layouts/PortalLayout'
 import { getCurrentCitizenSession, signOutCitizenSession } from '../../services/authService'
 import { navigateSpa } from '../ai-support/tourEngine'
 import { ConsentPreferencesPanel } from '../consent'
+import { WhatsAppPreferenceCard } from '../notifications/WhatsAppPreferenceCard'
 import { CitizenEmailClaimPanel } from './CitizenEmailClaimPanel'
 
 type SettingsSectionId = 'all' | 'privacy' | 'language' | 'claim'
@@ -144,7 +145,12 @@ const CitizenSettingsContent: React.FC = () => {
           </div>
         ) : null}
 
-        {section === 'all' || section === 'privacy' ? <ConsentPreferencesPanel /> : null}
+        {section === 'all' || section === 'privacy' ? (
+          <div className="space-y-4">
+            <ConsentPreferencesPanel />
+            <WhatsAppPreferenceCard />
+          </div>
+        ) : null}
 
         {section === 'all' || section === 'claim' ? (
           <CitizenEmailClaimPanel

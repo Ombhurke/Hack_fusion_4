@@ -3,6 +3,7 @@ import { clearGoogleTranslation } from '../i18n/googleTranslate'
 import {
   clearAllCitizenDraftBridges,
 } from '../features/ai-support/grievanceDraftBridge'
+import { purgeAllChatHistory } from '../features/ai-support/chatHistoryStorage'
 import { clearAllStoredAvatars } from './avatarStorage'
 import {
   getMagicLinkRedirectUrl,
@@ -800,6 +801,7 @@ export async function signOutCitizenSession(): Promise<{ ok: boolean; error?: Au
   inFlightCallbackPromise = null
   clearGoogleTranslation()
   clearAllCitizenDraftBridges()
+  purgeAllChatHistory()
   clearAllStoredAvatars()
   if (typeof window !== 'undefined') {
     try {

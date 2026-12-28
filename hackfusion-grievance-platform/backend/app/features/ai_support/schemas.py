@@ -339,6 +339,78 @@ class SupportSessionResponse(StrictSupportModel):
     messages: list[SupportMessageRecord] = Field(default_factory=list)
 
 
+class SupportSessionListItem(StrictSupportModel):
+    """Compact non-sensitive summary of a citizen's durable server-side support session."""
+
+    session_id: uuid.UUID
+    status: SessionStatus
+    preferred_language: SupportedLocale
+    title: str
+    message_count: int = Field(default=0, ge=0)
+    active_draft_id: str | None = None
+    draft_version: int | None = None
+    draft_summaries: list[GrievanceDraftSummary] = Field(default_factory=list)
+    last_activity_at: datetime
+    expires_at: datetime
+
+
+class DraftEditableFieldsPatch(StrictSupportModel):
+    """Allowlisted mutable draft fields for scoped manual/contextual-assistant patches."""
+
+    title: str | None = Field(default=None, max_length=200)
+    description: str | None = Field(default=None, max_length=5000)
+    category_id: str | None = Field(default=None, max_length=64)
+    subcategory: str | None = Field(default=None, max_length=160)
+    jurisdiction_id: str | None = Field(default=None, max_length=64)
+    locality: str | None = Field(default=None, max_length=200)
+    incident_date: str | None = Field(default=None, max_length=16)
+    incident_duration: str | None = Field(default=None, max_length=32)
+    reference_number: str | None = Field(default=None, max_length=100)
+    desired_outcome: str | None = Field(default=None, max_length=500)
+
+
+class DraftFieldPatchRequest(StrictSupportModel):
+    """Version-fenced selective field patch bound to a single draft in a citizen session."""
+
+    expected_version: int = Field(..., ge=1)
+    source: Literal["manual_form", "sahayak_instruction"] = "manual_form"
+    fields: DraftEditableFieldsPatch
+    confirm_sensitive_change: bool = False
+    patch_reason: str | None = Field(default=None, max_length=200)
+
+
+class DraftFieldPatchResponse(StrictSupportModel):
+    """Result of validating or applying a selective draft field patch."""
+
+    session_id: uuid.UUID
+    draft_id: str
+    draft_version: int
+    patch_id: str
+    applied: bool
+    is_selective_edit: bool = True
+    requires_confirmation: bool = False
+    confirmation_reasons: list[str] = Field(default_factory=list)
+    ambiguous: bool = False
+    ambiguity_note: str | None = None
+    changed_fields: list[str] = Field(default_factory=list)
+    before_snapshot: dict[str, str | None] = Field(default_factory=dict)
+    after_snapshot: dict[str, str | None] = Field(default_factory=dict)
+    validation_errors: list[str] = Field(default_factory=list)
+    assistant_reply: str | None = None
+    draft_state: GrievanceDraftProgressState
+    draft_summaries: list[GrievanceDraftSummary] = Field(default_factory=list)
+
+
+class ProposeDraftEditRequest(StrictSupportModel):
+    """Natural-language selective edit request bound to a single draft version."""
+
+    expected_version: int = Field(..., ge=1)
+    instruction: str = Field(..., min_length=2, max_length=2000)
+    current_form_snapshot: DraftEditableFieldsPatch | None = None
+    confirm_sensitive_change: bool = False
+    language_hint: SupportedLocale | None = None
+
+
 class ObservedElementRect(StrictSupportModel):
     x: int = 0
     y: int = 0

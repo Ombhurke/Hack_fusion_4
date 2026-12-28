@@ -230,6 +230,32 @@ def get_admin_summary(
             ).fetchone()
             conn.execute("RELEASE SAVEPOINT admin_sum_v2_sp;")
             if row is not None and len(row) >= 8:
+                effective_unstaffed = int(row[7])
+                if settings.hackfusion_strict_profile:
+                    from app.core.database import open_backend_service_transaction
+                    from app.services.canonical_catalog_service import (
+                        CANONICAL_NANDED_16_NORMALIZED,
+                    )
+
+                    with open_backend_service_transaction(settings) as svc_conn:
+                        strict_row = svc_conn.execute(
+                            """
+                            SELECT COUNT(*)::int
+                            FROM app.department_jurisdictions dj
+                            JOIN app.jurisdictions j ON j.id = dj.jurisdiction_id
+                            WHERE j.jurisdiction_level = 'TALUKA'
+                              AND LOWER(j.name) = ANY(%s)
+                              AND NOT EXISTS (
+                                  SELECT 1 FROM app.staff_assignments sa
+                                  WHERE sa.department_id = dj.department_id
+                                    AND sa.is_active = true
+                                    AND (sa.expires_at IS NULL OR sa.expires_at > now())
+                                    AND (sa.jurisdiction_id IS NULL OR sa.jurisdiction_id = dj.jurisdiction_id)
+                              )
+                            """,
+                            (sorted(CANONICAL_NANDED_16_NORMALIZED),),
+                        ).fetchone()
+                    effective_unstaffed = int(strict_row[0]) if strict_row else 0
                 return AdminSummaryResponse(
                     total_users=int(row[0]),
                     total_staff=int(row[1]),
@@ -238,7 +264,7 @@ def get_admin_summary(
                     active_officers=int(row[4]),
                     platform_admins=int(row[5]),
                     pending_invites=int(row[6]),
-                    unstaffed_scopes=int(row[7]),
+                    unstaffed_scopes=effective_unstaffed,
                 )
         except errors.UndefinedFunction:
             conn.execute("ROLLBACK TO SAVEPOINT admin_sum_v2_sp;")
@@ -528,9 +554,21 @@ def get_admin_options(
             """
         ).fetchall()
 
+    from app.services.canonical_catalog_service import is_canonical_nanded_taluka
+
+    filtered_jurs = [
+        r
+        for r in jur_rows
+        if not settings.hackfusion_strict_profile
+        or (str(r[3]) == "TALUKA" and is_canonical_nanded_taluka(str(r[2])))
+    ]
+    allowed_jur_ids = {r[0] for r in filtered_jurs}
+
     dept_jur_map: dict[UUID, list[UUID]] = {}
     for pair in dept_jur_rows:
         if pair and len(pair) >= 2:
+            if settings.hackfusion_strict_profile and pair[1] not in allowed_jur_ids:
+                continue
             dept_jur_map.setdefault(pair[0], []).append(pair[1])
 
     return AdminOptionsResponse(
@@ -550,7 +588,7 @@ def get_admin_options(
                 name=str(r[2]),
                 jurisdiction_level=str(r[3]),
             )
-            for r in jur_rows
+            for r in filtered_jurs
         ],
     )
 
@@ -564,6 +602,62 @@ def get_admin_unstaffed_scopes(
     """Return real department/jurisdiction pairs without any effective active staff assignment."""
     with open_rls_transaction(actor.user_id, settings=settings) as conn:
         _require_active_platform_admin(conn, actor.user_id)
+        if settings.hackfusion_strict_profile:
+            from app.core.database import open_backend_service_transaction
+            from app.services.canonical_catalog_service import CANONICAL_NANDED_16_NORMALIZED
+
+            nanded_names = sorted(CANONICAL_NANDED_16_NORMALIZED)
+            with open_backend_service_transaction(settings) as svc_conn:
+                cnt_row = svc_conn.execute(
+                    """
+                    SELECT COUNT(*)::int
+                    FROM app.department_jurisdictions dj
+                    JOIN app.jurisdictions j ON j.id = dj.jurisdiction_id
+                    WHERE j.jurisdiction_level = 'TALUKA'
+                      AND LOWER(j.name) = ANY(%s)
+                      AND NOT EXISTS (
+                          SELECT 1 FROM app.staff_assignments sa
+                          WHERE sa.department_id = dj.department_id
+                            AND sa.is_active = true
+                            AND (sa.expires_at IS NULL OR sa.expires_at > now())
+                            AND (sa.jurisdiction_id IS NULL OR sa.jurisdiction_id = dj.jurisdiction_id)
+                      )
+                    """,
+                    (nanded_names,),
+                ).fetchone()
+                total = int(cnt_row[0]) if cnt_row else 0
+                rows = svc_conn.execute(
+                    """
+                    SELECT d.id, d.department_name, j.id, j.name
+                    FROM app.department_jurisdictions dj
+                    JOIN app.departments d ON d.id = dj.department_id
+                    JOIN app.jurisdictions j ON j.id = dj.jurisdiction_id
+                    WHERE j.jurisdiction_level = 'TALUKA'
+                      AND LOWER(j.name) = ANY(%s)
+                      AND NOT EXISTS (
+                          SELECT 1 FROM app.staff_assignments sa
+                          WHERE sa.department_id = dj.department_id
+                            AND sa.is_active = true
+                            AND (sa.expires_at IS NULL OR sa.expires_at > now())
+                            AND (sa.jurisdiction_id IS NULL OR sa.jurisdiction_id = dj.jurisdiction_id)
+                      )
+                    ORDER BY d.source_department_id ASC, j.name ASC
+                    LIMIT %s
+                    """,
+                    (nanded_names, max(1, min(int(limit), 500))),
+                ).fetchall()
+            return AdminUnstaffedScopesResponse(
+                items=[
+                    AdminUnstaffedScopeItem(
+                        department_id=r[0],
+                        department_name=str(r[1]),
+                        jurisdiction_id=r[2],
+                        jurisdiction_name=str(r[3]),
+                    )
+                    for r in rows
+                ],
+                total=total,
+            )
         try:
             rows = conn.execute(
                 """
@@ -612,6 +706,7 @@ def _execute_staff_appointment_in_tx(
     expires_at: datetime | None,
     audit_action: str,
     reason: str | None,
+    strict_nanded: bool = False,
 ) -> UUID:
     clean_jur = (jurisdiction_code or "").strip() or None
     if role == "officer" and not clean_jur:
@@ -619,6 +714,22 @@ def _execute_staff_appointment_in_tx(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="Officer role assignment requires a valid jurisdiction_code.",
         )
+
+    if strict_nanded and clean_jur:
+        from app.services.canonical_catalog_service import is_canonical_nanded_taluka
+
+        j_chk = conn.execute(
+            "SELECT name, jurisdiction_level FROM app.jurisdictions WHERE jurisdiction_code = %s LIMIT 1;",
+            (clean_jur,),
+        ).fetchone()
+        if j_chk is None or str(j_chk[1]) != "TALUKA" or not is_canonical_nanded_taluka(str(j_chk[0])):
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail=(
+                    f"Jurisdiction '{clean_jur}' is outside the 16 canonical Nanded "
+                    "talukas permitted in strict HackFusion mode."
+                ),
+            )
 
     if role == "officer":
         assert clean_jur is not None
@@ -748,6 +859,7 @@ def appoint_existing_officer(
             expires_at=clean_expiry,
             audit_action="ADMIN_APPOINT_OFFICER",
             reason=clean_reason,
+            strict_nanded=settings.hackfusion_strict_profile,
         )
 
     return AdminOfficerActionResponse(
@@ -793,7 +905,7 @@ def invite_and_appoint_officer(
         if clean_jur:
             dept_check = conn.execute(
                 """
-                SELECT d.id, j.id
+                SELECT d.id, j.id, j.name
                 FROM app.departments d
                 JOIN app.department_jurisdictions dj ON dj.department_id = d.id
                 JOIN app.jurisdictions j ON j.id = dj.jurisdiction_id
@@ -811,6 +923,17 @@ def invite_and_appoint_officer(
                         f"jurisdiction '{clean_jur}'."
                     ),
                 )
+            if settings.hackfusion_strict_profile:
+                from app.services.canonical_catalog_service import is_canonical_nanded_taluka
+
+                if not is_canonical_nanded_taluka(str(dept_check[2])):
+                    raise HTTPException(
+                        status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                        detail=(
+                            f"Jurisdiction '{dept_check[2]}' is outside the 16 canonical Nanded "
+                            "talukas permitted in strict HackFusion mode."
+                        ),
+                    )
         else:
             dept_only = conn.execute(
                 "SELECT id FROM app.departments WHERE source_department_id = %s LIMIT 1;",

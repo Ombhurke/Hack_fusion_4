@@ -50,20 +50,34 @@ class CatalogSnapshot:
     jurisdictions: tuple[CatalogJurisdictionEntry, ...] = ()
 
 
+_CACHE_STRICT_PROFILE: bool | None = None
+
+
 def load_catalog_snapshot(
     *,
     settings: Settings | None = None,
     citizen: AuthenticatedCitizen | None = None,
 ) -> CatalogSnapshot:
-    """Load public categories, responsible departments, and jurisdictions safely."""
-    global _CACHE_TS, _CACHE_SNAPSHOT
+    """Load public categories, responsible departments, and jurisdictions safely.
+
+    Cache is keyed by `hackfusion_strict_profile` so toggling strict Nanded-16 mode
+    never returns stale unrestricted talukas.
+    """
+    global _CACHE_TS, _CACHE_SNAPSHOT, _CACHE_STRICT_PROFILE
+    cfg = settings or get_settings()
+    strict_mode = bool(cfg.hackfusion_strict_profile)
     now = time.monotonic()
-    if _CACHE_SNAPSHOT is not None and (now - _CACHE_TS) < _CATALOG_TTL_SECONDS:
+    if (
+        _CACHE_SNAPSHOT is not None
+        and _CACHE_STRICT_PROFILE == strict_mode
+        and (now - _CACHE_TS) < _CATALOG_TTL_SECONDS
+    ):
         return _CACHE_SNAPSHOT
 
-    cfg = settings or get_settings()
     if not cfg.database_url:
         return CatalogSnapshot()
+
+    from app.services.canonical_catalog_service import is_canonical_nanded_taluka
 
     try:
         tx = (
@@ -80,8 +94,8 @@ def load_catalog_snapshot(
                     COALESCE(cm.subcategory, ''),
                     COALESCE(d.source_department_id, ''),
                     d.department_name,
-                    COALESCE(cm.sla_days, 7),
-                    COALESCE(cm.default_priority, 'MEDIUM')
+                    cm.sla_days,
+                    cm.default_priority
                 FROM app.category_master cm
                 JOIN app.departments d ON d.id = cm.responsible_department_id
                 ORDER BY cm.category_id ASC
@@ -94,10 +108,15 @@ def load_catalog_snapshot(
                 FROM app.jurisdictions
                 WHERE jurisdiction_level = 'TALUKA'
                 ORDER BY name ASC
-                LIMIT 50;
+                LIMIT 400;
                 """
             ).fetchall()
 
+        filtered_jurs = [
+            r
+            for r in jur_rows
+            if not strict_mode or is_canonical_nanded_taluka(str(r[2]))
+        ]
         snap = CatalogSnapshot(
             categories=tuple(
                 CatalogCategoryEntry(
@@ -110,6 +129,7 @@ def load_catalog_snapshot(
                     default_priority=str(r[6]),
                 )
                 for r in cat_rows
+                if r[5] is not None and int(r[5]) > 0
             ),
             jurisdictions=tuple(
                 CatalogJurisdictionEntry(
@@ -118,10 +138,11 @@ def load_catalog_snapshot(
                     name=str(r[2]),
                     jurisdiction_level=str(r[3]),
                 )
-                for r in jur_rows
+                for r in filtered_jurs
             ),
         )
         _CACHE_SNAPSHOT = snap
+        _CACHE_STRICT_PROFILE = strict_mode
         _CACHE_TS = now
         return snap
     except Exception:

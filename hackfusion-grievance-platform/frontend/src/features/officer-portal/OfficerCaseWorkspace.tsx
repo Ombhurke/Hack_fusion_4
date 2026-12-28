@@ -42,6 +42,7 @@ import { InternalOfficerNotesPanel } from '../internal-notes'
 import { ReassignmentPanel, type OfficerOption } from '../reassignment'
 import { featureAuthFetch } from '../sharedAuthFetch'
 import { SlaBreakdownCard } from '../sla-monitoring'
+import { WhatsAppChannelStatusPanel } from '../agent-operations/WhatsAppChannelStatusPanel'
 import { StatusTransitionPanel } from '../status-transitions'
 import {
   fetchOfficerResolutionContext,
@@ -137,7 +138,7 @@ export const OfficerCaseWorkspace: React.FC<OfficerCaseWorkspaceProps> = ({
   }
 
   const [activeTab, setActiveTab] = useState<WorkspaceTab>('overview')
-  const [commChannel, setCommChannel] = useState<'email' | 'citizen' | 'internal'>('email')
+  const [commChannel, setCommChannel] = useState<'email' | 'whatsapp' | 'citizen' | 'internal'>('email')
   const [staffOptions, setStaffOptions] = useState<OfficerOption[]>([])
   const [caseDetailMeta, setCaseDetailMeta] = useState<OfficerCaseDetailMetadata | null>(null)
   const [resolutionCtx, setResolutionCtx] = useState<OfficerResolutionContextResponse | null>(null)
@@ -146,6 +147,7 @@ export const OfficerCaseWorkspace: React.FC<OfficerCaseWorkspaceProps> = ({
   const [v4Auth, setV4Auth] = useState<{ userId: string; token: string } | null>(null)
   const [v4Snapshot, setV4Snapshot] = useState<V4CoordinationSnapshotDto | null>(null)
   const [v4RefreshTick, setV4RefreshTick] = useState(0)
+  const coordSeqRef = React.useRef(0)
   const [woBusy, setWoBusy] = useState(false)
   const [woRationale, setWoRationale] = useState('')
   const [woMessage, setWoMessage] = useState<{ kind: 'ok' | 'error'; text: string } | null>(null)
@@ -191,18 +193,20 @@ export const OfficerCaseWorkspace: React.FC<OfficerCaseWorkspaceProps> = ({
     }
   }, [item.id])
 
-  // Load authoritative V4 snapshot once per case/refresh so sticky header & tabs stay consistent
+  // Load authoritative V4 snapshot once per case/refresh with sequence fencing
   useEffect(() => {
     if (!v4Auth?.token) return
     const controller = new AbortController()
+    const seq = ++coordSeqRef.current
+    const targetCaseId = item.id
     let active = true
     void fetchCaseCoordination({
       role: v4Role,
-      caseId: item.id,
+      caseId: targetCaseId,
       authToken: v4Auth.token,
       signal: controller.signal,
     }).then((res) => {
-      if (!active || controller.signal.aborted) return
+      if (!active || controller.signal.aborted || seq !== coordSeqRef.current) return
       if (res.ok) {
         setV4Snapshot(res.data)
       } else if (res.kind !== 'unavailable') {
@@ -255,7 +259,7 @@ export const OfficerCaseWorkspace: React.FC<OfficerCaseWorkspaceProps> = ({
     return () => {
       active = false
     }
-  }, [item.tracking_ref])
+  }, [item.tracking_ref, v4RefreshTick])
 
   useEffect(() => {
     let active = true
@@ -341,6 +345,19 @@ export const OfficerCaseWorkspace: React.FC<OfficerCaseWorkspaceProps> = ({
       return
     }
     setWoRationale('')
+    setV4Snapshot((prev) =>
+      prev && prev.caseId === item.id
+        ? {
+            ...prev,
+            workOrderStatus: res.data.status,
+            workOrderRevision: res.data.taskRevision,
+            workOrderOfficerReviewed: res.data.officerReviewed,
+            workOrderOwningOfficerId: res.data.owningOfficerId,
+            threadStatus: res.data.threadStatus,
+            checkpointCursor: res.data.checkpointCursor,
+          }
+        : prev,
+    )
     setWoMessage({
       kind: 'ok',
       text: `Work order updated to ${res.data.status}.`,
@@ -795,9 +812,10 @@ export const OfficerCaseWorkspace: React.FC<OfficerCaseWorkspaceProps> = ({
               {(
                 [
                   ['email', 'Field Email Thread'],
+                  ['whatsapp', 'WhatsApp'],
                   ['citizen', 'Citizen Thread'],
                   ['internal', 'Internal Notes'],
-                ] as Array<['email' | 'citizen' | 'internal', string]>
+                ] as Array<['email' | 'whatsapp' | 'citizen' | 'internal', string]>
               ).map(([ch, label]) => (
                 <button
                   key={ch}
@@ -830,6 +848,10 @@ export const OfficerCaseWorkspace: React.FC<OfficerCaseWorkspaceProps> = ({
               <p className="rounded border border-slate-200 bg-slate-50 p-3 text-xs text-slate-600">
                 Sign in with an active officer session to access Gmail coordination.
               </p>
+            ) : null}
+
+            {commChannel === 'whatsapp' ? (
+              <WhatsAppChannelStatusPanel caseId={item.id} />
             ) : null}
 
             {commChannel === 'internal' ? (

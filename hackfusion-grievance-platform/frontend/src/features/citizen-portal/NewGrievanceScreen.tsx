@@ -14,7 +14,7 @@ import {
   resolveSubcategoryLabel,
 } from '../../i18n/controlledCatalog'
 import { useLocale } from '../../i18n/localeContextState'
-import { getCurrentCitizenSession } from '../../services/authService'
+import { getCurrentAccessToken, getCurrentCitizenSession } from '../../services/authService'
 import {
   createGrievance,
   LokSunoApiError,
@@ -47,10 +47,16 @@ import {
   AGENT_DRAFT_READY_EVENT,
   clearAgentPrefillDraft,
   consumeAgentPrefillFiles,
+  DRAFT_PATCH_CONFIRM_EVENT,
+  DRAFT_PATCHED_EVENT,
   loadAgentPrefillFiles,
   peekAgentPrefillDraft,
+  requestOpenSahayakOverlay,
+  setActiveBoundFormSnapshot,
   type AgentFilledGrievanceDraft,
 } from '../ai-support/grievanceDraftBridge'
+import { patchSupportDraft } from '../ai-support/supportApi'
+import type { DraftFieldPatchResponse } from '../ai-support/supportTypes'
 import {
   ConfirmRoutingLabel,
   GrievancePolicySummaryCard,
@@ -128,6 +134,24 @@ export const NewGrievanceScreen: React.FC<NewGrievanceScreenProps> = ({
   const [draftAnnouncement, setDraftAnnouncement] = useState('')
   const [agentPrefilledApplied, setAgentPrefilledApplied] = useState(false)
   const [agentPrefilledLocationMissing, setAgentPrefilledLocationMissing] = useState(false)
+  const [boundDraftMeta, setBoundDraftMeta] = useState<{
+    sessionId: string
+    draftId: string
+    draftVersion: number
+  } | null>(null)
+  const [lastPatchPreview, setLastPatchPreview] = useState<{
+    patchId: string
+    changedFields: string[]
+    beforeSnapshot: Record<string, string | null>
+    afterSnapshot: Record<string, string | null>
+  } | null>(null)
+  const [pendingPatchConfirm, setPendingPatchConfirm] = useState<{
+    fields: Record<string, string | null>
+    reasons: string[]
+    beforeSnapshot: Record<string, string | null>
+    afterSnapshot: Record<string, string | null>
+  } | null>(null)
+  const [patchStatusMsg, setPatchStatusMsg] = useState<string | null>(null)
   const [activeStep, setActiveStep] = useState<1 | 2 | 3 | 4>(1)
   const [showOptionalDetails, setShowOptionalDetails] = useState(false)
   const [confirmingDiscard, setConfirmingDiscard] = useState(false)
@@ -413,6 +437,277 @@ export const NewGrievanceScreen: React.FC<NewGrievanceScreenProps> = ({
     setDraftAnnouncement(t('offlineDraft.discardedAnnouncement'))
   }
 
+  useEffect(() => {
+    if (!boundDraftMeta) {
+      setActiveBoundFormSnapshot(null)
+      return
+    }
+    setActiveBoundFormSnapshot({
+      userId: effectiveBridgeUserId ?? null,
+      sessionId: boundDraftMeta.sessionId,
+      draftId: boundDraftMeta.draftId,
+      draftVersion: boundDraftMeta.draftVersion,
+      fields: {
+        title: title.trim() || null,
+        description: description.trim() || null,
+        category_id: selectedCategoryId || null,
+        jurisdiction_id: jurisdictionId || null,
+        locality: locality.trim() || null,
+        incident_date: incidentDate || null,
+        incident_duration: incidentDuration || null,
+        reference_number: referenceNumber.trim() || null,
+        desired_outcome: desiredOutcome.trim() || null,
+      },
+    })
+  }, [
+    boundDraftMeta,
+    description,
+    desiredOutcome,
+    effectiveBridgeUserId,
+    incidentDate,
+    incidentDuration,
+    jurisdictionId,
+    locality,
+    referenceNumber,
+    selectedCategoryId,
+    title,
+  ])
+
+  useEffect(() => {
+    return () => {
+      setActiveBoundFormSnapshot(null)
+    }
+  }, [])
+
+  // Re-resolve category_id cleanly when catalog finishes loading after initial agent prefill
+  useEffect(() => {
+    if (categories.length === 0 || selectedCategoryId || !selectedCategoryName) return
+    const matches = categories.filter(
+      (c) => c.category_name.toLowerCase() === selectedCategoryName.trim().toLowerCase(),
+    )
+    if (matches.length === 1) {
+      setSelectedCategoryId(matches[0].category_id)
+    }
+  }, [categories, selectedCategoryId, selectedCategoryName])
+
+  const applyIncomingDraftPatch = useCallback(
+    (resp: DraftFieldPatchResponse) => {
+      if (!resp.applied) return
+      const next = resp.draft_state
+      setBoundDraftMeta({
+        sessionId: resp.session_id,
+        draftId: resp.draft_id,
+        draftVersion: resp.draft_version,
+      })
+      const nextTitle =
+        resp.changed_fields.includes('title') && typeof resp.after_snapshot.title === 'string'
+          ? resp.after_snapshot.title
+          : title
+      const nextDesc =
+        resp.changed_fields.includes('description') &&
+        typeof resp.after_snapshot.description === 'string'
+          ? resp.after_snapshot.description
+          : description
+      const nextCatId = resp.changed_fields.includes('category_id')
+        ? next.category_id || ''
+        : selectedCategoryId
+      const nextCatName = resp.changed_fields.includes('category_id')
+        ? next.category_name || ''
+        : selectedCategoryName
+      const nextJurId = resp.changed_fields.includes('jurisdiction_id')
+        ? next.jurisdiction_id || ''
+        : jurisdictionId
+      const nextLoc = resp.changed_fields.includes('locality')
+        ? next.locality || ''
+        : locality
+      const nextIncDate = resp.changed_fields.includes('incident_date')
+        ? (next.incident_date ?? '')
+        : incidentDate
+      const nextIncDur = resp.changed_fields.includes('incident_duration')
+        ? ((next.incident_duration as IncidentDurationCode | '') ?? '')
+        : incidentDuration
+      const nextRefNum = resp.changed_fields.includes('reference_number')
+        ? (next.reference_number ?? '')
+        : referenceNumber
+      const nextOutcome = resp.changed_fields.includes('desired_outcome')
+        ? (next.desired_outcome ?? '')
+        : desiredOutcome
+
+      for (const field of resp.changed_fields) {
+        if (field === 'title' && typeof resp.after_snapshot.title === 'string') {
+          setTitle(resp.after_snapshot.title)
+        } else if (field === 'description' && typeof resp.after_snapshot.description === 'string') {
+          setDescription(resp.after_snapshot.description)
+        } else if (field === 'category_id') {
+          setSelectedCategoryId(next.category_id || '')
+          setSelectedCategoryName(next.category_name || '')
+          setConfirmedRouting(false)
+        } else if (field === 'jurisdiction_id') {
+          setJurisdictionId(next.jurisdiction_id || '')
+        } else if (field === 'locality') {
+          setLocality(next.locality || '')
+        } else if (field === 'incident_date') {
+          setIncidentDate(next.incident_date ?? '')
+        } else if (field === 'incident_duration') {
+          setIncidentDuration((next.incident_duration as IncidentDurationCode | '') ?? '')
+        } else if (field === 'reference_number') {
+          setReferenceNumber(next.reference_number ?? '')
+        } else if (field === 'desired_outcome') {
+          setDesiredOutcome(next.desired_outcome ?? '')
+        }
+      }
+      // Keep sessionStorage prefill draft synced so navigating away/back or reload keeps the exact patched fields + version
+      const existingPrefill = peekAgentPrefillDraft(effectiveBridgeUserId)
+      if (existingPrefill && typeof window !== 'undefined') {
+        const updatedPrefill: AgentFilledGrievanceDraft = {
+          ...existingPrefill,
+          sessionId: resp.session_id,
+          draftId: resp.draft_id,
+          draftVersion: resp.draft_version,
+          title: nextTitle,
+          description: nextDesc,
+          categoryId: nextCatId,
+          categoryName: nextCatName,
+          jurisdictionId: nextJurId,
+          locality: nextLoc,
+          incidentDate: nextIncDate || undefined,
+          incidentDuration: nextIncDur || undefined,
+          referenceNumber: nextRefNum || undefined,
+          desiredOutcome: nextOutcome || undefined,
+        }
+        const scopeKey = effectiveBridgeUserId ? `user:${effectiveBridgeUserId}` : '__anon__'
+        try {
+          window.sessionStorage.setItem(
+            scopeKey === '__anon__'
+              ? 'loksuno_sahayak_prefill_v1'
+              : `loksuno_sahayak_prefill_v1:${scopeKey}`,
+            JSON.stringify(updatedPrefill),
+          )
+        } catch {
+          // ignore quota error
+        }
+      }
+      hasUserEditedRef.current = true
+      setLastPatchPreview({
+        patchId: resp.patch_id,
+        changedFields: resp.changed_fields,
+        beforeSnapshot: resp.before_snapshot,
+        afterSnapshot: resp.after_snapshot,
+      })
+      setPendingPatchConfirm(null)
+      setPatchStatusMsg(null)
+      setDraftAnnouncement(
+        `Updated ${resp.changed_fields.join(', ')} on draft version ${resp.draft_version}.`,
+      )
+    },
+    [
+      description,
+      desiredOutcome,
+      effectiveBridgeUserId,
+      incidentDate,
+      incidentDuration,
+      jurisdictionId,
+      locality,
+      referenceNumber,
+      selectedCategoryId,
+      selectedCategoryName,
+      title,
+    ],
+  )
+
+  const applyBoundDraftPatch = useCallback(
+    async (fields: Record<string, string | null>, confirmSensitive = false) => {
+      if (!boundDraftMeta) return
+      setPatchStatusMsg(null)
+      try {
+        const token = await getCurrentAccessToken()
+        const resp = await patchSupportDraft(
+          boundDraftMeta.sessionId,
+          boundDraftMeta.draftId,
+          {
+            expected_version: boundDraftMeta.draftVersion,
+            source: 'sahayak_instruction',
+            fields,
+            confirm_sensitive_change: confirmSensitive,
+          },
+          token,
+          null,
+        )
+        if (resp.validation_errors.length > 0) {
+          setPatchStatusMsg(resp.validation_errors.join(' '))
+          return
+        }
+        if (resp.requires_confirmation) {
+          setPendingPatchConfirm({
+            fields,
+            reasons: resp.confirmation_reasons,
+            beforeSnapshot: resp.before_snapshot,
+            afterSnapshot: resp.after_snapshot,
+          })
+          return
+        }
+        applyIncomingDraftPatch(resp)
+        if (typeof window !== 'undefined') {
+          window.dispatchEvent(
+            new CustomEvent('loksuno:draft-form-synced', {
+              detail: {
+                session_id: resp.session_id,
+                draft_id: resp.draft_id,
+                draft_version: resp.draft_version,
+                title:
+                  typeof resp.after_snapshot.title === 'string'
+                    ? resp.after_snapshot.title
+                    : null,
+                description:
+                  typeof resp.after_snapshot.description === 'string'
+                    ? resp.after_snapshot.description
+                    : null,
+                changed_fields: resp.changed_fields,
+              },
+            }),
+          )
+        }
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Could not update draft.'
+        setPatchStatusMsg(msg)
+      }
+    },
+    [applyIncomingDraftPatch, boundDraftMeta],
+  )
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return
+    const onPatched = (ev: Event) => {
+      const detail = (ev as CustomEvent<DraftFieldPatchResponse>).detail
+      if (!detail || !boundDraftMeta) return
+      if (detail.session_id !== boundDraftMeta.sessionId) return
+      if (detail.draft_id !== boundDraftMeta.draftId) return
+      applyIncomingDraftPatch(detail)
+    }
+    const onConfirmNeeded = (ev: Event) => {
+      const detail = (ev as CustomEvent<DraftFieldPatchResponse>).detail
+      if (!detail || !boundDraftMeta) return
+      if (detail.session_id !== boundDraftMeta.sessionId) return
+      if (detail.draft_id !== boundDraftMeta.draftId) return
+      const pendingFields: Record<string, string | null> = {}
+      for (const k of detail.changed_fields) {
+        pendingFields[k] = detail.after_snapshot[k] ?? null
+      }
+      setPendingPatchConfirm({
+        fields: pendingFields,
+        reasons: detail.confirmation_reasons,
+        beforeSnapshot: detail.before_snapshot,
+        afterSnapshot: detail.after_snapshot,
+      })
+    }
+    window.addEventListener(DRAFT_PATCHED_EVENT, onPatched)
+    window.addEventListener(DRAFT_PATCH_CONFIRM_EVENT, onConfirmNeeded)
+    return () => {
+      window.removeEventListener(DRAFT_PATCHED_EVENT, onPatched)
+      window.removeEventListener(DRAFT_PATCH_CONFIRM_EVENT, onConfirmNeeded)
+    }
+  }, [applyIncomingDraftPatch, boundDraftMeta])
+
   const geolocation = useBrowserGeolocation()
   const { applyAgentGpsLocation } = geolocation
 
@@ -441,6 +736,13 @@ export const NewGrievanceScreen: React.FC<NewGrievanceScreenProps> = ({
       const resolvedJurisdictionId = matchedJurisdiction?.id ?? draft.jurisdictionId
 
       const sanitizedLocality = sanitizeLocalityText(draft.locality)
+      if (draft.sessionId && draft.draftId && typeof draft.draftVersion === 'number') {
+        setBoundDraftMeta({
+          sessionId: draft.sessionId,
+          draftId: draft.draftId,
+          draftVersion: draft.draftVersion,
+        })
+      }
       setTitle(draft.title)
       setSelectedCategoryName(resolvedCategoryName)
       setSelectedCategoryId(resolvedCategoryId)
@@ -1126,7 +1428,7 @@ export const NewGrievanceScreen: React.FC<NewGrievanceScreenProps> = ({
         {draftAnnouncement}
       </p>
 
-      <div>
+      <div className="flex flex-wrap items-center justify-between gap-2">
         <button
           type="button"
           onClick={onCancel}
@@ -1135,7 +1437,125 @@ export const NewGrievanceScreen: React.FC<NewGrievanceScreenProps> = ({
           <span aria-hidden="true">←</span>
           <span>{t('nav.dashboard')}</span>
         </button>
+
+        <div className="flex flex-wrap items-center gap-2">
+          {boundDraftMeta ? (
+            <span className="inline-flex items-center gap-1.5 rounded-md border border-slate-200 bg-slate-50 px-2.5 py-1 font-mono text-[11px] text-slate-700">
+              <span>Draft bound</span>
+              <span className="text-slate-400">·</span>
+              <span>v{boundDraftMeta.draftVersion}</span>
+            </span>
+          ) : null}
+          <button
+            type="button"
+            onClick={() =>
+              requestOpenSahayakOverlay({
+                sessionId: boundDraftMeta?.sessionId ?? null,
+                draftId: boundDraftMeta?.draftId ?? null,
+                draftVersion: boundDraftMeta?.draftVersion ?? null,
+                mode: 'dock',
+                prompt: boundDraftMeta
+                  ? 'Help me update a specific field on this draft without changing the other fields.'
+                  : 'Help me fill out this grievance form step by step.',
+              })
+            }
+            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-800 transition-colors hover:border-[#24586D] hover:text-[#24586D]"
+          >
+            Ask Sahayak
+          </button>
+        </div>
       </div>
+
+      {patchStatusMsg ? (
+        <div
+          role="status"
+          aria-live="polite"
+          className="rounded-lg border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-xs text-slate-800"
+        >
+          {patchStatusMsg}
+        </div>
+      ) : null}
+
+      {pendingPatchConfirm ? (
+        <div
+          role="region"
+          aria-label="Confirm sensitive draft update"
+          className="space-y-2.5 rounded-lg border border-amber-300 bg-amber-50 p-4 text-xs text-amber-950"
+        >
+          <p className="font-semibold">Confirm requested change</p>
+          <ul className="list-disc space-y-1 pl-4">
+            {pendingPatchConfirm.reasons.map((r) => (
+              <li key={r}>{r}</li>
+            ))}
+          </ul>
+          <div className="space-y-1 rounded border border-amber-200 bg-white p-2.5 font-mono text-[11px] text-slate-700">
+            {Object.keys(pendingPatchConfirm.fields).map((key) => (
+              <div key={key} className="flex flex-wrap gap-1.5">
+                <span className="font-semibold">{key}:</span>
+                <span className="line-through text-slate-500">
+                  {pendingPatchConfirm.beforeSnapshot[key] ?? '(empty)'}
+                </span>
+                <span aria-hidden="true">→</span>
+                <span className="text-slate-900">
+                  {pendingPatchConfirm.afterSnapshot[key] ?? '(empty)'}
+                </span>
+              </div>
+            ))}
+          </div>
+          <div className="flex gap-2">
+            <button
+              type="button"
+              onClick={() => void applyBoundDraftPatch(pendingPatchConfirm.fields, true)}
+              className="rounded-md bg-[#24586D] px-3 py-1.5 text-xs font-medium text-white hover:bg-[#1E4B5D]"
+            >
+              Confirm change
+            </button>
+            <button
+              type="button"
+              onClick={() => setPendingPatchConfirm(null)}
+              className="rounded-md border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+            >
+              Cancel
+            </button>
+          </div>
+        </div>
+      ) : null}
+
+      {lastPatchPreview && lastPatchPreview.changedFields.length > 0 ? (
+        <div
+          role="status"
+          aria-live="polite"
+          className="space-y-2 rounded-lg border border-slate-200 bg-white px-4 py-3 text-xs text-slate-800"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="font-medium text-slate-900">
+              Updated {lastPatchPreview.changedFields.join(', ')} (other fields and attachments preserved)
+            </span>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  const revert: Record<string, string | null> = {}
+                  for (const key of lastPatchPreview.changedFields) {
+                    revert[key] = lastPatchPreview.beforeSnapshot[key] ?? null
+                  }
+                  void applyBoundDraftPatch(revert, true)
+                }}
+                className="font-medium text-[#24586D] underline"
+              >
+                Undo
+              </button>
+              <button
+                type="button"
+                onClick={() => setLastPatchPreview(null)}
+                className="text-slate-500 hover:text-slate-800"
+              >
+                Dismiss
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : null}
 
       {agentPrefilledApplied ? (
         <div
@@ -1479,7 +1899,17 @@ export const NewGrievanceScreen: React.FC<NewGrievanceScreenProps> = ({
             <div>
               <button
                 type="button"
-                onClick={onCancel}
+                onClick={() =>
+                  requestOpenSahayakOverlay({
+                    sessionId: boundDraftMeta?.sessionId ?? null,
+                    draftId: boundDraftMeta?.draftId ?? null,
+                    draftVersion: boundDraftMeta?.draftVersion ?? null,
+                    mode: 'dock',
+                    prompt: boundDraftMeta
+                      ? 'Help me update a specific field on this draft without changing the other fields.'
+                      : 'Help me fill out this grievance form step by step.',
+                  })
+                }
                 className="inline-flex items-center gap-1.5 text-xs font-medium text-[#24586D] hover:underline"
               >
                 <span aria-hidden="true">✦</span>
@@ -1885,7 +2315,9 @@ export const NewGrievanceScreen: React.FC<NewGrievanceScreenProps> = ({
                   <dd translate="no" className="notranslate mt-0.5 text-sm font-medium text-[var(--ls-ink)]">
                     {selectedEntry
                       ? `${resolveCategoryLabel(selectedEntry.category_id, selectedEntry.category_name, nativeLanguage)} / ${resolveSubcategoryLabel(selectedEntry.category_id, selectedEntry.subcategory, nativeLanguage)} · ${selectedEntry.responsible_department_name}`
-                      : '-'}
+                      : catalogLoading && selectedCategoryId
+                        ? 'Loading responsible department...'
+                        : '-'}
                   </dd>
                 </div>
                 <button

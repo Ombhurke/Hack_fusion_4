@@ -409,7 +409,11 @@ def register_default_v4_a03_postgres_handler(
                        g.sla_due_at,
                        g.assigned_officer_id::text,
                        g.jurisdiction_id::text,
-                       dar.config_snapshot
+                       dar.config_snapshot,
+                       g.created_at,
+                       g.status,
+                       g.critical_ack_due_at,
+                       g.version
                 FROM app.grievances g
                 JOIN app.category_master cm ON cm.category_id = g.category_id
                 JOIN app.departments d ON d.id = g.department_id
@@ -453,6 +457,10 @@ def register_default_v4_a03_postgres_handler(
             jur_uuid = str(row[22]) if row[22] is not None else None
             canonical_sla_due_at = row[20]
             assigned_officer_id = str(row[21]) if row[21] is not None else None
+            canonical_created_at = row[24]
+            canonical_status = str(row[25] or "SUBMITTED")
+            canonical_critical_ack_due_at = row[26]
+            canonical_grievance_version = int(row[27] or 1)
             raw_snap = row[23]
             snap_dict = (
                 _json.loads(raw_snap)
@@ -467,27 +475,54 @@ def register_default_v4_a03_postgres_handler(
             )
 
             # Real permission-scoped PostgreSQL read providers (zero PII sent externally).
+            # Every branch DB call is serialized with a lock and isolated in its own SAVEPOINT
+            # so a single branch error (e.g. InsufficientPrivilege on historical_grievances)
+            # can NEVER leave the shared transaction in InFailedSqlTransaction or race on `conn`.
+            import threading as _threading
+            from typing import Any as _Any
+
+            _conn_lock = _threading.Lock()
+
+            def _run_with_savepoint(sp_name: str, fn: _Any) -> _Any:
+                with _conn_lock:
+                    conn.execute(f"SAVEPOINT {sp_name}")
+                    try:
+                        val = fn()
+                        conn.execute(f"RELEASE SAVEPOINT {sp_name}")
+                        return val
+                    except Exception:
+                        try:
+                            conn.execute(f"ROLLBACK TO SAVEPOINT {sp_name}")
+                            conn.execute(f"RELEASE SAVEPOINT {sp_name}")
+                        except Exception:
+                            pass
+                        raise
+
             def _pg_evidence_reader(inp: InvestigationIntakeInput) -> BranchReadResult:
-                att_rows = conn.execute(
-                    """
-                    SELECT id::text, COALESCE(verified_mime_type, declared_mime_type, 'unknown')
-                    FROM app.grievance_attachments
-                    WHERE grievance_id = %s::uuid AND deleted_at IS NULL
-                    ORDER BY created_at
-                    LIMIT 20
-                    """,
-                    (inp.case_id,),
-                ).fetchall()
-                proof_rows = conn.execute(
-                    """
-                    SELECT evidence_id, upload_state
-                    FROM app.v4_proof_evidence
-                    WHERE case_id = %s::uuid
-                    ORDER BY received_at DESC
-                    LIMIT 20
-                    """,
-                    (inp.case_id,),
-                ).fetchall()
+                def _do() -> tuple[list[_Any], list[_Any]]:
+                    att_rows = conn.execute(
+                        """
+                        SELECT id::text, COALESCE(verified_mime_type, declared_mime_type, 'unknown')
+                        FROM app.grievance_attachments
+                        WHERE grievance_id = %s::uuid AND deleted_at IS NULL
+                        ORDER BY created_at
+                        LIMIT 20
+                        """,
+                        (inp.case_id,),
+                    ).fetchall()
+                    proof_rows = conn.execute(
+                        """
+                        SELECT evidence_id, upload_state
+                        FROM app.v4_proof_evidence
+                        WHERE case_id = %s::uuid
+                        ORDER BY received_at DESC
+                        LIMIT 20
+                        """,
+                        (inp.case_id,),
+                    ).fetchall()
+                    return att_rows, proof_rows
+
+                att_rows, proof_rows = _run_with_savepoint("sp_a03_evidence", _do)
                 refs = [f"attachment:{r[0]}" for r in att_rows] + [
                     f"proof:{r[0]}" for r in proof_rows
                 ]
@@ -510,43 +545,121 @@ def register_default_v4_a03_postgres_handler(
                     cost_units=0.0,
                 )
 
+            hist_durations_hours: list[float] = []
+            hist_cited_ids: list[str] = []
+            hist_retrieval_mode: list[str] = ["db_historical_calendar_days"]
+            hist_pgvec_used: list[bool] = [False]
+
             def _pg_history_reader(inp: InvestigationIntakeInput) -> HistoricalOutcomeSummary:
-                h_row = conn.execute(
-                    """
-                    SELECT count(*),
-                           avg(EXTRACT(EPOCH FROM (updated_at - created_at)) / 86400.0)
-                    FROM app.grievances
-                    WHERE department_id = %s::uuid
-                      AND category_id = %s
-                      AND id <> %s::uuid
-                      AND status IN ('RESOLVED', 'CLOSED')
-                    """,
-                    (dept_uuid, inp.category_id, inp.case_id),
-                ).fetchone()
-                cnt = int(h_row[0] or 0) if h_row else 0
-                avg_d = float(h_row[1]) if (h_row and h_row[1] is not None) else None
+                """Read actual elapsed calendar-day durations and semantic precedents.
+
+                Keeps synthetic historical corpus strictly separate from active `app.grievances`,
+                excludes sensitive/identity-hiding and unresolved rows, computes duration strictly
+                from `resolution_date - submission_date` (NEVER `sla_days`), and ranks cited
+                resolved precedents using `app.historical_embeddings` (`pgvector`) when populated.
+                """
+                hist_rows = _run_with_savepoint(
+                    "sp_a03_history",
+                    lambda: conn.execute(
+                        """
+                        SELECT
+                            h.grievance_id,
+                            (h.resolution_date - h.submission_date)::float8 AS actual_calendar_days
+                        FROM app.historical_grievances h
+                        WHERE h.source_department_id = %s
+                          AND h.category_id = %s
+                          AND h.status IN ('Resolved', 'Closed')
+                          AND h.resolution_date IS NOT NULL
+                          AND h.resolution_date >= h.submission_date
+                          AND h.sensitive = false
+                          AND h.identity_hiding = false
+                        ORDER BY h.resolution_date DESC, h.grievance_id ASC
+                        LIMIT 50
+                        """,
+                        (inp.department_code, inp.category_id),
+                    ).fetchall(),
+                )
+                durations = [float(r[1]) for r in hist_rows if r[1] is not None]
+                hist_durations_hours.clear()
+                hist_durations_hours.extend(d * 24.0 for d in durations)
+                fallback_cited = [str(r[0]) for r in hist_rows[:5] if r[0]]
+                semantic_cited: list[str] = []
+                if not (inp.is_sensitive or inp.identity_hiding):
+                    try:
+                        from app.core.config import get_settings as _get_hist_settings
+                        from app.features.department_ai.embedding_client import (
+                            HttpxEmbeddingTransport,
+                        )
+                        from app.features.department_ai.historical_case_retrieval import (
+                            load_pgvector_historical_embeddings,
+                            retrieve_historical_with_abstention,
+                        )
+
+                        _hs = _get_hist_settings()
+                        pg_entries = _run_with_savepoint(
+                            "sp_a03_hist_pgvec",
+                            lambda: load_pgvector_historical_embeddings(
+                                conn,
+                                model_name=_hs.embedding_model,
+                                model_version=_hs.embedding_version,
+                                department_code=inp.department_code,
+                                include_open_for_classification=False,
+                            ),
+                        )
+                        if pg_entries:
+                            emb_transport = HttpxEmbeddingTransport(_hs)
+                            if emb_transport.is_configured():
+                                sem_res = retrieve_historical_with_abstention(
+                                    query=f"{inp.title} {inp.description[:300]}",
+                                    department_id=inp.department_code,
+                                    index_entries=pg_entries,
+                                    transport=emb_transport,
+                                    top_k=5,
+                                    allow_cross_department_for_triage=False,
+                                    include_open_for_classification=False,
+                                )
+                                if not sem_res.abstained and sem_res.references:
+                                    semantic_cited = [r.grievance_id for r in sem_res.references]
+                                    hist_retrieval_mode[0] = sem_res.retrieval_mode
+                                    hist_pgvec_used[0] = sem_res.retrieval_mode in {
+                                        "semantic_vector",
+                                        "hybrid_semantic_lexical",
+                                    }
+                    except Exception:
+                        semantic_cited = []
+                hist_cited_ids.clear()
+                hist_cited_ids.extend(semantic_cited if semantic_cited else fallback_cited)
+                cnt = len(durations)
+                avg_d = (sum(durations) / cnt) if cnt else None
+                refs_suffix = f":refs={','.join(hist_cited_ids)}" if hist_cited_ids else ":no_match"
                 return HistoricalOutcomeSummary(
                     sample_count=cnt,
                     avg_resolution_days=round(avg_d, 2) if avg_d is not None else None,
-                    source_ref=f"app.grievances:{inp.department_code}:{inp.category_id}",
+                    source_ref=(
+                        f"app.historical_grievances:calendar_days:"
+                        f"{inp.department_code}:{inp.category_id}{refs_suffix}"
+                    ),
                 )
 
             def _pg_sop_reader(
                 _q: str | None, inp: InvestigationIntakeInput
             ) -> list[dict[str, object]]:
-                rows = conn.execute(
-                    """
-                    SELECT id::text, source_key, title, source_type, version
-                    FROM app.department_knowledge_sources
-                    WHERE department_id = %s::uuid
-                      AND is_active = true
-                      AND deleted_at IS NULL
-                      AND revoked_at IS NULL
-                    ORDER BY updated_at DESC
-                    LIMIT 5
-                    """,
-                    (dept_uuid,),
-                ).fetchall()
+                rows = _run_with_savepoint(
+                    "sp_a03_sops",
+                    lambda: conn.execute(
+                        """
+                        SELECT id::text, source_key, title, source_type, version
+                        FROM app.department_knowledge_sources
+                        WHERE department_id = %s::uuid
+                          AND is_active = true
+                          AND deleted_at IS NULL
+                          AND revoked_at IS NULL
+                        ORDER BY updated_at DESC
+                        LIMIT 5
+                        """,
+                        (dept_uuid,),
+                    ).fetchall(),
+                )
                 return [
                     {
                         "sop_id": str(r[1] or r[0]),
@@ -557,29 +670,49 @@ def register_default_v4_a03_postgres_handler(
                     for r in rows
                 ]
 
+            related_candidate_rows: list[dict[str, object]] = []
+
             def _pg_related_reader(inp: InvestigationIntakeInput) -> list[dict[str, object]]:
-                rel_rows = conn.execute(
-                    """
-                    SELECT g.tracking_ref, g.status, COALESCE(g.broad_locality, '')
-                    FROM app.grievances g
-                    WHERE g.department_id = %s::uuid
-                      AND g.category_id = %s
-                      AND g.id <> %s::uuid
-                      AND (%s::uuid IS NULL OR g.jurisdiction_id = %s::uuid)
-                      AND g.status NOT IN ('CLOSED', 'REJECTED', 'WITHDRAWN')
-                    ORDER BY g.created_at DESC
-                    LIMIT 5
-                    """,
-                    (dept_uuid, inp.category_id, inp.case_id, jur_uuid, jur_uuid),
-                ).fetchall()
-                return [
-                    {
-                        "incident_id": str(r[0]),
-                        "status": str(r[1]),
-                        "broad_locality": str(r[2]),
+                rel_rows = _run_with_savepoint(
+                    "sp_a03_related",
+                    lambda: conn.execute(
+                        """
+                        SELECT g.id::text, g.tracking_ref, g.title, COALESCE(g.public_summary, ''),
+                               g.status, COALESCE(g.broad_locality, ''), g.created_at, g.sla_due_at
+                        FROM app.grievances g
+                        WHERE g.department_id = %s::uuid
+                          AND g.category_id = %s
+                          AND g.id <> %s::uuid
+                          AND (%s::uuid IS NULL OR g.jurisdiction_id = %s::uuid)
+                          AND g.status NOT IN ('CLOSED', 'REJECTED', 'WITHDRAWN')
+                        ORDER BY g.created_at DESC
+                        LIMIT 5
+                        """,
+                        (dept_uuid, inp.category_id, inp.case_id, jur_uuid, jur_uuid),
+                    ).fetchall(),
+                )
+                related_candidate_rows.clear()
+                items: list[dict[str, object]] = []
+                for r in rel_rows:
+                    entry = {
+                        "case_id": str(r[0]),
+                        "tracking_ref": str(r[1]),
+                        "title": str(r[2] or ""),
+                        "description": str(r[3] or ""),
+                        "status": str(r[4]),
+                        "broad_locality": "" if (inp.is_sensitive or inp.identity_hiding) else str(r[5]),
+                        "created_at": r[6],
+                        "sla_due_at": r[7],
                     }
-                    for r in rel_rows
-                ]
+                    related_candidate_rows.append(entry)
+                    items.append(
+                        {
+                            "incident_id": str(r[1]),
+                            "status": str(r[4]),
+                            "broad_locality": entry["broad_locality"],
+                        }
+                    )
+                return items
 
             def _pg_ownership_reader(inp: InvestigationIntakeInput) -> list[OwnerRecord]:
                 if assigned_officer_id:
@@ -815,6 +948,276 @@ def register_default_v4_a03_postgres_handler(
             mem_proposal_status = prop_res.status
             mem_proposal_id = prop_res.memory_id
 
+        from app.features.sla.risk import compute_duration_stats, predict_sla_deadline_risk
+        from app.features.sla_escalation.service import classify_escalation
+        from app.features.specialists.runtime_bridge import (
+            build_specialist_handoff_receipt,
+            observe_specialist_step,
+            persist_specialist_audit_event,
+        )
+        from app.features.v4_incidents.matching import evaluate_candidate_match
+        from app.features.v4_incidents.schemas import IncidentReportCandidate
+
+        dept_code_str = str(row[6])
+        case_id_str = str(ctx.job.case_id)
+        ep_num = int(ctx.thread.epoch)
+        now_utc = datetime.now(UTC)
+        mem_branch = next((b for b in out.fanout_results if b.branch == "historical_outcomes"), None)
+        rel_branch = next((b for b in out.fanout_results if b.branch == "related_incidents"), None)
+
+        # 1. Real deterministic SLA deadline risk using canonical row fields
+        #    (created_at, status, critical_ack_due_at, sla_due_at) — NEVER submitted_at=now
+        #    and NEVER conflating civic severity (out.risk_level) with SLA risk.
+        hist_stats = compute_duration_stats(
+            hist_durations_hours,
+            source_label=f"app.historical_grievances:calendar_days:{dept_code_str}:{intake.category_id}",
+        )
+        sla_pred = predict_sla_deadline_risk(
+            submitted_at=canonical_created_at if isinstance(canonical_created_at, datetime) else now_utc,
+            sla_due_at=canonical_sla_due_at,
+            reference_now=now_utc,
+            canonical_status=canonical_status,
+            historical_stats=hist_stats,
+        )
+        esc_decision = classify_escalation(
+            now=now_utc,
+            canonical_status=canonical_status,
+            priority=out.risk_level,
+            sla_due_at=canonical_sla_due_at,
+            critical_ack_due_at=canonical_critical_ack_due_at,
+            risk_prediction=sla_pred,
+        )
+        esc_tier = esc_decision[0] if esc_decision else None
+        esc_trigger = esc_decision[1] if esc_decision else None
+        sla_dedup_key = (
+            f"sla-alert:{case_id_str}:e{ep_num}:{esc_tier or sla_pred.risk_level}"
+            if (esc_decision is not None or sla_pred.risk_level in {"APPROACHING", "AT_RISK", "OVERDUE"})
+            else None
+        )
+        # Idempotently persist qualifying pre-deadline / overdue alerts into app.sla_escalations
+        # (reusing existing table and UNIQUE idempotency_key; zero duplicate jobs).
+        esc_persist_status = "not_triggered"
+        esc_row_id: str | None = None
+        if esc_decision is not None and sla_dedup_key is not None:
+            try:
+                conn.execute("SAVEPOINT sp_a03_sla_esc")
+                ins_row = conn.execute(
+                    """
+                    INSERT INTO app.sla_escalations (
+                        grievance_id, escalation_tier, trigger_kind, idempotency_key
+                    )
+                    VALUES (%s::uuid, %s, %s, %s)
+                    ON CONFLICT (idempotency_key) DO NOTHING
+                    RETURNING id::text
+                    """,
+                    (grievance_uuid, esc_tier, esc_trigger, sla_dedup_key),
+                ).fetchone()
+                conn.execute("RELEASE SAVEPOINT sp_a03_sla_esc")
+                if ins_row is not None and ins_row[0]:
+                    esc_persist_status = "persisted"
+                    esc_row_id = str(ins_row[0])
+                else:
+                    esc_persist_status = "deduplicated"
+            except Exception as _esc_exc:
+                try:
+                    conn.execute("ROLLBACK TO SAVEPOINT sp_a03_sla_esc")
+                    conn.execute("RELEASE SAVEPOINT sp_a03_sla_esc")
+                except Exception:
+                    pass
+                esc_persist_status = f"unavailable:{type(_esc_exc).__name__}"
+
+        sla_risk_assessment = {
+            "risk_level": sla_pred.risk_level,
+            "basis": sla_pred.basis,
+            "canonical_status": canonical_status,
+            "sample_size": sla_pred.sample_size,
+            "duration_basis": "calendar_days",
+            "median_resolution_hours": sla_pred.median_resolution_hours,
+            "p75_resolution_hours": sla_pred.p75_resolution_hours,
+            "p90_resolution_hours": sla_pred.p90_resolution_hours,
+            "case_age_hours": sla_pred.case_age_hours,
+            "remaining_hours": sla_pred.remaining_hours,
+            "sla_window_hours": sla_pred.sla_window_hours,
+            "is_ml_model": False,
+            "uses_llm": False,
+            "escalation_tier": esc_tier,
+            "trigger_kind": esc_trigger,
+            "dedup_key": sla_dedup_key,
+            "escalation_persist_status": esc_persist_status,
+            "escalation_row_id": esc_row_id,
+            "explanation": sla_pred.explanation,
+        }
+
+        # 2. Real structural/geo/time incident matching over loaded live sibling candidates.
+        masked_geo = bool(intake.is_sensitive or intake.identity_hiding)
+        matched_refs: list[str] = []
+        uncertain_refs: list[str] = []
+        src_cand = IncidentReportCandidate(
+            case_id=grievance_uuid,
+            tracking_ref=intake.tracking_ref,
+            department_code=dept_code_str,
+            category_id=intake.category_id,
+            title=intake.title,
+            description=intake.description,
+            locality=None if masked_geo else intake.locality,
+            asset_id=intake.asset_id,
+            occurred_at=now_utc,
+            case_due_at=canonical_sla_due_at or (now_utc + timedelta(days=intake.sla_days)),
+        )
+        for raw_sib in related_candidate_rows:
+            sib_ts = raw_sib.get("created_at")
+            sib_occurred = sib_ts if isinstance(sib_ts, datetime) else now_utc
+            sib_due = raw_sib.get("sla_due_at")
+            sib_cand = IncidentReportCandidate(
+                case_id=str(raw_sib["case_id"]),
+                tracking_ref=str(raw_sib["tracking_ref"]),
+                department_code=dept_code_str,
+                category_id=intake.category_id,
+                title=str(raw_sib.get("title") or ""),
+                description=str(raw_sib.get("description") or ""),
+                locality=None if masked_geo else (str(raw_sib.get("broad_locality") or "") or None),
+                occurred_at=sib_occurred,
+                case_due_at=sib_due if isinstance(sib_due, datetime) else (sib_occurred + timedelta(days=intake.sla_days)),
+            )
+            expl = evaluate_candidate_match(src_cand, sib_cand)
+            if expl.classification in {"LIKELY_DUPLICATE", "SHARED_INCIDENT"}:
+                matched_refs.append(str(raw_sib["tracking_ref"]))
+            elif expl.requires_review:
+                uncertain_refs.append(str(raw_sib["tracking_ref"]))
+
+        # 3. Emit honest specialist receipts (actual tools invoked, confidence=None for deterministic),
+        #    observe real tracing spans (never claiming delivery when disabled), and persist AI_SYSTEM audit events.
+        mem_tools: list[str] = []
+        if mem_branch is not None:
+            mem_tools.append("app.historical_grievances.calendar_days_query")
+        if hist_pgvec_used[0]:
+            mem_tools.append("pgvector.historical_embeddings_search")
+        if mem_recall.status != "outage":
+            mem_tools.append("scoped_memory.recall_memories")
+        mem_status = (
+            "FAILED"
+            if (mem_branch and mem_branch.status in {"UNAVAILABLE", "TIMED_OUT"})
+            else ("DEGRADED" if mem_recall.status == "outage" else "COMPLETED")
+        )
+        effective_mem_mode = hist_retrieval_mode[0]
+        with observe_specialist_step(
+            "case_memory_agent",
+            case_id=case_id_str,
+            department_id=dept_code_str,
+            settings=get_settings(),
+            extra_metadata={
+                "retrieval_mode": effective_mem_mode,
+                "pgvector_used": hist_pgvec_used[0],
+                "sample_size": len(hist_durations_hours),
+            },
+        ) as mem_obs:
+            mem_trace_ok = bool(mem_obs is not None and getattr(mem_obs, "trace_id", None))
+            mem_receipt = build_specialist_handoff_receipt(
+                specialist_id="case_memory_agent",
+                case_id=case_id_str,
+                department_id=dept_code_str,
+                epoch=ep_num,
+                version=int(row[19] or 1),
+                specialist_revision="v4-a03-v2",
+                idempotency_key=f"v4-a03:{grievance_uuid}:e{ep_num}:case_memory_agent",
+                status=mem_status,
+                model="pgvector+db-history+scoped-memory-v1" if hist_pgvec_used[0] else "db-history+scoped-memory-v1",
+                confidence=None,
+                summary=(
+                    f"History samples={len(hist_durations_hours)} (calendar_days), "
+                    f"cited={len(hist_cited_ids)} ({effective_mem_mode}), "
+                    f"memory_recalled={len(mem_recall.items)}, "
+                    f"memory_status={mem_recall.status}."
+                ),
+                policy_gate="MEMORY_ADVISORY_ONLY",
+                tools_invoked=mem_tools,
+                source_ids=list(hist_cited_ids[:5]) + [f"memory:{m['id']}" for m in mem_recall.items[:4]],
+                retrieval_mode=effective_mem_mode,
+                trace_delivered=mem_trace_ok,
+            )
+
+        inc_status = (
+            "FAILED"
+            if (rel_branch and rel_branch.status in {"UNAVAILABLE", "TIMED_OUT"})
+            else ("HELD_FOR_REVIEW" if (masked_geo or uncertain_refs) else "COMPLETED")
+        )
+        with observe_specialist_step(
+            "incident_intelligence_agent",
+            case_id=case_id_str,
+            department_id=dept_code_str,
+            settings=get_settings(),
+            extra_metadata={"matched_count": len(matched_refs), "uncertain_count": len(uncertain_refs), "masked": masked_geo},
+        ) as inc_obs:
+            inc_trace_ok = bool(inc_obs is not None and getattr(inc_obs, "trace_id", None))
+            inc_receipt = build_specialist_handoff_receipt(
+                specialist_id="incident_intelligence_agent",
+                case_id=case_id_str,
+                department_id=dept_code_str,
+                epoch=ep_num,
+                version=int(row[19] or 1),
+                specialist_revision="v4-a03-v2",
+                idempotency_key=f"v4-a03:{grievance_uuid}:e{ep_num}:incident_intelligence_agent",
+                status=inc_status,
+                model="v4-incidents-structural-matcher-v1",
+                confidence=None,
+                summary=(
+                    f"Evaluated {len(related_candidate_rows)} live sibling(s): "
+                    f"matched={len(matched_refs)}, uncertain={len(uncertain_refs)}, "
+                    f"masked={masked_geo}."
+                ),
+                policy_gate="INCIDENT_ZERO_SILENT_MERGE",
+                tools_invoked=["v4_incidents.evaluate_candidate_match"] if related_candidate_rows else [],
+                source_ids=matched_refs[:6] + uncertain_refs[:6],
+                trace_delivered=inc_trace_ok,
+            )
+
+        with observe_specialist_step(
+            "predictive_intelligence_agent",
+            case_id=case_id_str,
+            department_id=dept_code_str,
+            settings=get_settings(),
+            extra_metadata={"sla_risk_level": sla_pred.risk_level, "sample_size": sla_pred.sample_size, "uses_llm": False},
+        ) as pred_obs:
+            pred_trace_ok = bool(pred_obs is not None and getattr(pred_obs, "trace_id", None))
+            pred_receipt = build_specialist_handoff_receipt(
+                specialist_id="predictive_intelligence_agent",
+                case_id=case_id_str,
+                department_id=dept_code_str,
+                epoch=ep_num,
+                version=int(row[19] or 1),
+                specialist_revision="v4-a03-v2",
+                idempotency_key=f"v4-a03:{grievance_uuid}:e{ep_num}:predictive_intelligence_agent",
+                status="COMPLETED",
+                model="deterministic-sla-risk-v1",
+                confidence=None,
+                summary=(
+                    f"SLA risk={sla_pred.risk_level} (basis={sla_pred.basis}, "
+                    f"n={sla_pred.sample_size}, civic_severity={out.risk_level}, "
+                    f"escalation={esc_tier or 'none'})."
+                ),
+                policy_gate=f"SLA_RISK_{sla_pred.risk_level}",
+                tools_invoked=["sla.compute_duration_stats", "sla.predict_sla_deadline_risk", "sla_escalation.classify_escalation"],
+                source_ids=[sla_dedup_key] if sla_dedup_key else [],
+                alert_dedup_key=sla_dedup_key,
+                trace_delivered=pred_trace_ok,
+            )
+
+        a03_receipts = [mem_receipt, inc_receipt, pred_receipt]
+        for _rcpt in a03_receipts:
+            _rcpt["version"] = canonical_grievance_version
+            _aud_res = persist_specialist_audit_event(
+                conn,
+                grievance_uuid=UUID(grievance_uuid),
+                receipt=_rcpt,
+                target_table="app.v4_investigation_runs",
+                target_id=inv_run_id,
+                fallback_settings=get_settings(),
+            )
+            _rcpt["audit_persist_status"] = _aud_res.status
+            _rcpt["audit_event_id"] = str(_aud_res.event_id) if _aud_res.event_id else None
+            if _aud_res.error_code:
+                _rcpt["audit_error_code"] = _aud_res.error_code
+
         checkpoint_payload = {
             "investigation_run_id": inv_run_id,
             "c2_packet_id": out.c2_packet.packet_id,
@@ -836,7 +1239,12 @@ def register_default_v4_a03_postgres_handler(
             ],
             "eligible_officer_pool_count": len(eligible_officer_rows),
             "risk_level": out.risk_level,
-            "department_code": str(row[6]),
+            "sla_risk_assessment": sla_risk_assessment,
+            "sla_alert_dedup_key": sla_dedup_key,
+            "incident_matched_refs": matched_refs,
+            "incident_uncertain_refs": uncertain_refs,
+            "specialist_receipts": a03_receipts,
+            "department_code": dept_code_str,
             "official_sla_due_at": (
                 canonical_sla_due_at.isoformat() if canonical_sla_due_at is not None else None
             ),
@@ -1230,9 +1638,28 @@ def register_default_v4_a04_a05_plan_handler(
             )
             prev_payload = dict(ctx.thread.checkpoint_payload or {})
             prev_payload.pop("advance_to_graph_revision", None)
+            from app.features.specialists.runtime_bridge import build_specialist_handoff_receipt
+
+            prior_rcpts = list(prev_payload.get("specialist_receipts") or [])
+            prior_rcpts.append(
+                build_specialist_handoff_receipt(
+                    specialist_id="incident_intelligence_agent",
+                    case_id=str(ctx.job.case_id),
+                    department_id=str(dept_code),
+                    version=int(ctx.thread.epoch),
+                    status="COMPLETED",
+                    model="v4-a04-a05-planner-v1",
+                    confidence=0.95,
+                    summary=f"Incident={inc_key}, eligibility={elig_outcome}, work_order={task_id} ({wo_status}).",
+                    policy_gate="A04_A05_PLAN_JOIN",
+                    tools_invoked=["incident.propose_link"],
+                    source_ids=[inc_key, task_id],
+                )
+            )
             prev_payload.update(
                 {
                     "investigation_run_id": inv_run_id,
+                    "specialist_receipts": prior_rcpts[-20:],
                     "incident_id": inc_key,
                     "incident_uuid": incident_uuid,
                     "eligibility_decision_id": elig_id,
@@ -1357,9 +1784,52 @@ def register_default_v4_a07_dispatch_prep_handler(
 
             prev_payload = dict(ctx.thread.checkpoint_payload or {})
             prev_payload.pop("advance_to_graph_revision", None)
+            from app.features.specialists.runtime_bridge import (
+                build_specialist_handoff_receipt,
+                observe_specialist_step,
+                persist_specialist_audit_event,
+            )
+
+            prior_a07_rcpts = list(prev_payload.get("specialist_receipts") or [])
+            a07_tools = ["v4_work_order_events.insert"] if wo_row is not None else []
+            with observe_specialist_step(
+                "action_coordination_agent",
+                case_id=str(ctx.job.case_id),
+                department_id=str(prev_payload.get("department_code") or "UNMAPPED"),
+                settings=settings,
+                extra_metadata={"dispatch_state": dispatch_state, "automatic_send": False},
+            ) as a07_obs:
+                a07_rcpt = build_specialist_handoff_receipt(
+                    specialist_id="action_coordination_agent",
+                    case_id=str(ctx.job.case_id),
+                    department_id=str(prev_payload.get("department_code") or "UNMAPPED"),
+                    epoch=int(ctx.thread.epoch),
+                    version=int(prev_payload.get("pinned_revision_number") or 1),
+                    specialist_revision="v4-a07-v2",
+                    idempotency_key=f"v4-a07:{gid}:e{ctx.thread.epoch}:action_coordination_agent",
+                    status="COMPLETED",
+                    model="v4-a07-dispatch-prep-v1",
+                    confidence=None,
+                    summary=f"Prepared {dispatch_state} (email_delivery_mode={delivery_mode}, automatic_send=False).",
+                    policy_gate="ACTION_NO_AUTO_EXTERNAL_SEND",
+                    tools_invoked=a07_tools,
+                    source_ids=[str(wo_row[1])] if wo_row is not None else [],
+                    trace_delivered=bool(a07_obs is not None and getattr(a07_obs, "trace_id", None)),
+                )
+            from uuid import UUID as _UUID
+
+            persist_specialist_audit_event(
+                conn,
+                grievance_uuid=_UUID(gid),
+                receipt=a07_rcpt,
+                target_table="app.v4_workflow_threads",
+                target_id=str(ctx.thread.thread_id),
+            )
+            prior_a07_rcpts.append(a07_rcpt)
             prev_payload.update(
                 {
                     "dispatch_state": dispatch_state,
+                    "specialist_receipts": prior_a07_rcpts[-20:],
                     "mailbox_status": mb_status,
                     "email_delivery_mode": delivery_mode,
                     "delivery_mode_notice": delivery_notice,

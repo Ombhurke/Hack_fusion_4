@@ -6,6 +6,8 @@ import type {
   CitizenMessageKind,
   CitizenProfile,
   CitizenResolutionViewResponse,
+  ContactVerificationAvailability,
+  ContactVerificationChallenge,
   ConversationPageResponse,
   CorrectionRequestItem,
   CreateGrievancePayload,
@@ -66,11 +68,15 @@ const API_BASE_URL = (
 
 export class LokSunoApiError extends Error {
   status: number
+  code?: string
+  detail?: unknown
 
-  constructor(status: number, message: string) {
+  constructor(status: number, message: string, code?: string, detail?: unknown) {
     super(message)
     this.name = 'LokSunoApiError'
     this.status = status
+    this.code = code
+    this.detail = detail
   }
 }
 
@@ -107,10 +113,19 @@ async function authorizedFetch(path: string, init: RequestInit = {}): Promise<Re
       response.status >= 500
         ? `The LokSuno server encountered an internal error (HTTP ${response.status}). Please try again or check the server logs.`
         : 'Request failed. Please review your input and try again.'
+    let code: string | undefined
+    let parsedDetail: unknown
     try {
       const errBody = (await response.json()) as { detail?: unknown }
+      parsedDetail = errBody.detail
       if (typeof errBody.detail === 'string' && errBody.detail.trim()) {
         message = errBody.detail
+      } else if (errBody.detail && typeof errBody.detail === 'object' && !Array.isArray(errBody.detail)) {
+        const detailObj = errBody.detail as { code?: unknown; message?: unknown }
+        if (typeof detailObj.code === 'string') code = detailObj.code
+        if (typeof detailObj.message === 'string' && detailObj.message.trim()) {
+          message = detailObj.message
+        }
       } else if (Array.isArray(errBody.detail) && errBody.detail.length > 0) {
         const first = errBody.detail[0] as { msg?: unknown }
         if (typeof first?.msg === 'string') {
@@ -120,7 +135,7 @@ async function authorizedFetch(path: string, init: RequestInit = {}): Promise<Re
     } catch {
       // Ignore non-JSON error bodies
     }
-    throw new LokSunoApiError(response.status, message)
+    throw new LokSunoApiError(response.status, message, code, parsedDetail)
   }
 
   return response
@@ -144,8 +159,38 @@ export async function updateMyProfile(
   })
 }
 
+export async function fetchContactVerificationStatus(): Promise<
+  ContactVerificationAvailability[]
+> {
+  return apiRequest<ContactVerificationAvailability[]>('/api/v1/me/contact/verification-status')
+}
+
+export async function requestContactVerification(payload: {
+  channel: 'phone' | 'email'
+  target_value: string
+}): Promise<ContactVerificationChallenge> {
+  return apiRequest<ContactVerificationChallenge>('/api/v1/me/contact/verify/request', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  })
+}
+
+export async function confirmContactVerification(payload: {
+  challenge_id: string
+  code: string
+}): Promise<ContactVerificationChallenge> {
+  return apiRequest<ContactVerificationChallenge>('/api/v1/me/contact/verify/confirm', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  })
+}
+
 export async function fetchCategoryCatalog(): Promise<CategoryMasterItem[]> {
   return apiRequest<CategoryMasterItem[]>('/api/v1/catalog/categories')
+}
+
+export async function fetchDistrictCatalog(): Promise<JurisdictionItem[]> {
+  return apiRequest<JurisdictionItem[]>('/api/v1/catalog/districts')
 }
 
 export async function fetchJurisdictionCatalog(): Promise<JurisdictionItem[]> {

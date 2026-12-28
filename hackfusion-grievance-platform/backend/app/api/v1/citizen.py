@@ -34,6 +34,9 @@ from app.schemas.citizen import (
     CitizenHeatmapResponse,
     CitizenMapLayersResponse,
     CitizenProfileResponse,
+    ConfirmContactVerificationPayload,
+    ContactVerificationAvailabilityResponse,
+    ContactVerificationChallengeResponse,
     CreateGrievanceRequest,
     EvidenceSignedUrlResponse,
     ForwardGeocodeResponse,
@@ -43,6 +46,7 @@ from app.schemas.citizen import (
     GrievanceListResponse,
     JurisdictionItem,
     RadiusSearchResponse,
+    RequestContactVerificationPayload,
     ReverseGeocodeResponse,
     UpdateCitizenProfileRequest,
 )
@@ -68,6 +72,7 @@ from app.schemas.service_area import DepartmentCatalogItem, DepartmentServiceAre
 from app.services import (
     citizen_service,
     communication_service,
+    contact_verification_service,
     evidence_service,
     feedback_dispute_service,
     geocoding_service,
@@ -110,6 +115,57 @@ def read_category_master(
 ) -> list[CategoryMasterItem]:
     """Return approved category master rows with read-only department and SLA policy."""
     return citizen_service.list_categories(citizen, settings)
+
+
+@router.get(
+    "/me/contact/verification-status",
+    response_model=list[ContactVerificationAvailabilityResponse],
+)
+def read_contact_verification_availability(
+    _citizen: AuthenticatedCitizen = Depends(get_current_citizen),
+    settings: Settings = Depends(get_settings),
+) -> list[ContactVerificationAvailabilityResponse]:
+    """Return honest runtime availability for email and mobile OTP verification."""
+    return [
+        contact_verification_service.get_email_verification_availability(settings),
+        contact_verification_service.get_phone_otp_availability(settings),
+    ]
+
+
+@router.post(
+    "/me/contact/verify/request",
+    response_model=ContactVerificationChallengeResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+def request_my_contact_verification(
+    payload: RequestContactVerificationPayload,
+    citizen: AuthenticatedCitizen = Depends(get_current_citizen),
+    settings: Settings = Depends(get_settings),
+) -> ContactVerificationChallengeResponse:
+    """Initiate a contact verification challenge (fails closed when OTP provider unavailable)."""
+    return contact_verification_service.request_contact_verification(citizen, payload, settings)
+
+
+@router.post(
+    "/me/contact/verify/confirm",
+    response_model=ContactVerificationChallengeResponse,
+)
+def confirm_my_contact_verification(
+    payload: ConfirmContactVerificationPayload,
+    citizen: AuthenticatedCitizen = Depends(get_current_citizen),
+    settings: Settings = Depends(get_settings),
+) -> ContactVerificationChallengeResponse:
+    """Confirm a contact verification OTP code before switching verified contact."""
+    return contact_verification_service.confirm_contact_verification(citizen, payload, settings)
+
+
+@router.get("/catalog/districts", response_model=list[JurisdictionItem])
+def read_district_jurisdictions(
+    citizen: AuthenticatedCitizen = Depends(get_current_citizen),
+    settings: Settings = Depends(get_settings),
+) -> list[JurisdictionItem]:
+    """Return approved district jurisdictions from PostgreSQL."""
+    return citizen_service.list_district_jurisdictions(citizen, settings)
 
 
 @router.get("/catalog/jurisdictions", response_model=list[JurisdictionItem])

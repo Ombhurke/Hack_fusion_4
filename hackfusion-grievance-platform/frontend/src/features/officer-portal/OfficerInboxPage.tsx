@@ -168,6 +168,12 @@ const OfficerInboxContent: React.FC<OfficerInboxPageProps> = ({ initialSection =
   const [drawerLoading, setDrawerLoading] = useState(false)
   const [drawerError, setDrawerError] = useState<string | null>(null)
   const [selectedCase, setSelectedCase] = useState<OfficerQueueCaseCardItem | null>(null)
+  const drawerRequestSeqRef = React.useRef(0)
+  const selectedCaseRefRef = React.useRef<string | null>(null)
+
+  useEffect(() => {
+    selectedCaseRefRef.current = selectedCase?.tracking_ref ?? null
+  }, [selectedCase])
 
   useEffect(() => {
     let active = true
@@ -183,20 +189,35 @@ const OfficerInboxContent: React.FC<OfficerInboxPageProps> = ({ initialSection =
     }
   }, [])
 
-  const openGrievanceCase = useCallback(async (trackingRefOrId: string) => {
-    setDrawerOpen(true)
-    setDrawerLoading(true)
-    setDrawerError(null)
-    try {
-      const detail = await fetchOfficerGrievanceDetail(trackingRefOrId)
-      setSelectedCase(mapDetailToQueueCard(detail))
-    } catch (err) {
-      setSelectedCase(null)
-      setDrawerError(err instanceof Error ? err.message : 'Unable to load authorized case detail.')
-    } finally {
-      setDrawerLoading(false)
-    }
-  }, [])
+  const openGrievanceCase = useCallback(
+    async (trackingRefOrId: string, opts?: { silent?: boolean }) => {
+      const seq = ++drawerRequestSeqRef.current
+      if (!opts?.silent) {
+        setDrawerOpen(true)
+        setDrawerLoading(true)
+        setDrawerError(null)
+      }
+      try {
+        const detail = await fetchOfficerGrievanceDetail(trackingRefOrId)
+        if (seq !== drawerRequestSeqRef.current) return
+        setSelectedCase(mapDetailToQueueCard(detail))
+        setDrawerError(null)
+      } catch (err) {
+        if (seq !== drawerRequestSeqRef.current) return
+        if (!opts?.silent) {
+          setSelectedCase(null)
+          setDrawerError(
+            err instanceof Error ? err.message : 'Unable to load authorized case detail.',
+          )
+        }
+      } finally {
+        if (seq === drawerRequestSeqRef.current && !opts?.silent) {
+          setDrawerLoading(false)
+        }
+      }
+    },
+    [],
+  )
 
   useEffect(() => {
     if (typeof window === 'undefined') return
@@ -800,7 +821,13 @@ const OfficerInboxContent: React.FC<OfficerInboxPageProps> = ({ initialSection =
             <OfficerCaseWorkspace
               item={selectedCase}
               onClose={() => setDrawerOpen(false)}
-              onCaseUpdated={() => void loadUnifiedInboxFeeds()}
+              onCaseUpdated={() => {
+                const activeRef = selectedCaseRefRef.current
+                if (activeRef) {
+                  void openGrievanceCase(activeRef, { silent: true })
+                }
+                void loadUnifiedInboxFeeds()
+              }}
             />
           </div>
         )}

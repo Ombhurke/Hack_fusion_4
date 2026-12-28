@@ -126,6 +126,8 @@ def should_escalate_to_supervisor(triage: GrievanceTriageRunRecord) -> bool:
 def build_classifier_messages(
     grievance: GrievanceClassificationInput,
     catalogue: ClassificationCatalogue,
+    *,
+    advisory_history: Any | None = None,
 ) -> list[ModelTurnMessage]:
     """Build structured prompts containing ONLY the live DB catalogue and complaint facts."""
     jur_by_id = catalogue.jurisdiction_by_id()
@@ -200,11 +202,43 @@ def build_classifier_messages(
         '"service_guidelines": [str], "confidence": float}'
     )
 
+    advisory_examples: list[dict[str, Any]] = []
+    retrieval_meta: dict[str, Any] = {
+        "retrieval_mode": "unavailable",
+        "is_vector_retrieval": False,
+        "advisory_only": True,
+        "source_scope": "pre_routing_cross_dept_synthetic_history",
+    }
+    if advisory_history is not None:
+        mode = str(getattr(advisory_history, "retrieval_mode", "unavailable"))
+        retrieval_meta = {
+            "retrieval_mode": mode,
+            "is_vector_retrieval": mode in {"semantic_vector", "hybrid_semantic_lexical"},
+            "abstained": bool(getattr(advisory_history, "abstained", True)),
+            "advisory_only": True,
+            "source_scope": "pre_routing_cross_dept_synthetic_history",
+        }
+        for ref in getattr(advisory_history, "references", ()) or ():
+            advisory_examples.append(
+                {
+                    "grievance_id": ref.grievance_id,
+                    "category_id": ref.category_id,
+                    "department_code": ref.department_id,
+                    "score": ref.score,
+                    "usage_role": ref.usage_role,
+                    "retrieval_mode": ref.retrieval_mode,
+                    "is_authoritative_policy": False,
+                    "data_origin": "SYNTHETIC_DEMO",
+                }
+            )
+
     user_payload = {
         "catalogue_version": catalogue.catalogue_version,
         "departments": dept_blocks,
         "categories": cat_blocks,
         "jurisdictions": all_jurisdictions,
+        "advisory_historical_examples": advisory_examples,
+        "advisory_retrieval_metadata": retrieval_meta,
         "grievance": {
             "tracking_ref": grievance.tracking_ref,
             "title": grievance.title,
@@ -581,7 +615,48 @@ class GrievanceClassificationService:
             model = "intake-fastpath-v1"
         else:
             provider, model = resolve_classifier_provider_and_model(self._settings)
-            messages = build_classifier_messages(grievance, catalogue)
+            advisory_hist = None
+            try:
+                from app.core.database import open_backend_service_transaction
+                from app.features.department_ai.embedding_client import HttpxEmbeddingTransport
+                from app.features.department_ai.historical_case_retrieval import (
+                    load_pgvector_historical_embeddings,
+                    retrieve_historical_with_abstention,
+                )
+
+                pg_entries = []
+                emb_transport = None
+                try:
+                    with open_backend_service_transaction(self._settings) as hconn:
+                        pg_entries = load_pgvector_historical_embeddings(
+                            hconn,
+                            model_name=self._settings.embedding_model,
+                            model_version=self._settings.embedding_version,
+                            include_open_for_classification=True,
+                        )
+                    if pg_entries:
+                        cand_t = HttpxEmbeddingTransport(self._settings)
+                        if cand_t.is_configured():
+                            emb_transport = cand_t
+                except Exception:
+                    pg_entries = []
+                    emb_transport = None
+
+                advisory_hist = retrieve_historical_with_abstention(
+                    query=f"{grievance.title} {grievance.description[:300]}",
+                    top_k=3,
+                    index_entries=pg_entries or None,
+                    transport=emb_transport,
+                    allow_cross_department_for_triage=True,
+                    include_open_for_classification=True,
+                )
+            except Exception:
+                advisory_hist = None
+            messages = build_classifier_messages(
+                grievance,
+                catalogue,
+                advisory_history=advisory_hist,
+            )
 
             try:
                 turn = self._transport.complete_turn(
@@ -763,6 +838,7 @@ class GrievanceClassificationService:
         identity_hiding: bool = False,
         preferred_language: str = "en",
         attempt_number: int = 1,
+        raise_on_db_constraint: bool = False,
     ) -> GrievanceTriageRunRecord | None:
         """Classify newly submitted citizen grievance safely alongside intake persistence."""
         base_key = f"classify:{grievance_id}:v1"
@@ -809,12 +885,16 @@ class GrievanceClassificationService:
             # log safely so worker failures remain diagnosable without breaking citizen creation.
             import logging
 
+            import psycopg.errors
+
             logging.getLogger("loksuno.classification").exception(
                 "Classification failed for grievance %s (%s): %s",
                 grievance_id,
                 idempotency_key,
                 type(exc).__name__,
             )
+            if raise_on_db_constraint and isinstance(exc, psycopg.errors.CheckViolation):
+                raise
             return None
 
     def classify_grievance_for_staff(

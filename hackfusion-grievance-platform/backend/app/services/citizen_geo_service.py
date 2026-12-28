@@ -105,8 +105,12 @@ def get_citizen_map_layers(
         if row[6] is not None and row[7] is not None
     ]
 
+    from app.services.canonical_catalog_service import is_canonical_nanded_taluka
+
     taluka_boundaries: list[MapBoundaryFeatureItem] = []
     for row in taluka_rows:
+        if settings.hackfusion_strict_profile and not is_canonical_nanded_taluka(str(row[2])):
+            continue
         raw_geojson = row[3]
         if not raw_geojson:
             continue

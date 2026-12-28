@@ -1452,7 +1452,20 @@ export const OfficerWorkQueueContent: React.FC<OfficerWorkQueueContentProps> = (
                     key={selectedCase.id}
                     item={selectedCase}
                     onClose={handleCloseCaseWorkspace}
-                    onCaseUpdated={() => void loadQueue()}
+                    onCaseUpdated={() => {
+                      const activeRef = selectedCase.tracking_ref
+                      void loadQueue()
+                      void fetchOfficerGrievanceDetail(
+                        activeRef,
+                        authSession?.userId ?? undefined,
+                      )
+                        .then((fresh) => {
+                          setSelectedCase((cur) =>
+                            cur && cur.tracking_ref === activeRef ? fresh : cur,
+                          )
+                        })
+                        .catch(() => undefined)
+                    }}
                   />
                 ) : undefined
               }

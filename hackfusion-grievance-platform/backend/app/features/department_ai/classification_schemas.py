@@ -20,6 +20,7 @@ ValidationOutcome = Literal[
 DispatchStatus = Literal[
     "NOT_ELIGIBLE",
     "DISPATCHED_TO_EMPLOYEE",
+    "MANAGED_BY_V4_WORKFLOW",
     "EMPLOYEE_MISSING",
     "EMPLOYEE_UNPUBLISHED",
     "EMPLOYEE_PAUSED",

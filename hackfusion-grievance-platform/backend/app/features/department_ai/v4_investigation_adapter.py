@@ -107,7 +107,11 @@ def build_intake_from_classification(
 def build_default_history_reader(
     reference_records: list[HistoricalCaseReference] | None = None,
 ):
-    """Wrap `search_historical_grievances` cleanly as an A03 historical outcome provider."""
+    """Wrap `search_historical_grievances` cleanly as an A03 historical outcome provider.
+
+    Uses actual elapsed calendar days (`resolution_date - submission_date`) from resolved/closed
+    non-sensitive historical cases — NEVER substitutes configured `sla_days` as duration.
+    """
 
     def _reader(intake: InvestigationIntakeInput) -> HistoricalOutcomeSummary:
         refs = (
@@ -116,15 +120,25 @@ def build_default_history_reader(
             else search_historical_grievances(
                 query=f"{intake.title} {intake.description[:120]}",
                 department_id=intake.department_code,
-                limit=5,
+                top_k=5,
             )
         )
-        sla_samples = [float(r.sla_days) for r in refs if r.sla_days is not None]
-        avg_days = (sum(sla_samples) / len(sla_samples)) if sla_samples else None
+        # Only resolved/closed precedents carry actual elapsed resolution duration.
+        duration_samples = [
+            float(r.actual_resolution_days)
+            for r in refs
+            if r.usage_role == "resolution_precedent" and r.actual_resolution_days is not None
+        ]
+        avg_days = (sum(duration_samples) / len(duration_samples)) if duration_samples else None
+        cited_ids = [r.grievance_id for r in refs]
         return HistoricalOutcomeSummary(
-            sample_count=len(refs),
+            sample_count=len(duration_samples),
             avg_resolution_days=round(avg_days, 2) if avg_days is not None else None,
-            source_ref="historical_case_retrieval",
+            source_ref=(
+                f"historical_case_retrieval:calendar_days:refs={','.join(cited_ids)}"
+                if cited_ids
+                else "historical_case_retrieval:calendar_days:no_match"
+            ),
         )
 
     return _reader

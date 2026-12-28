@@ -505,6 +505,7 @@ def execute_bulk_assignment(
                                 reason_code="BULK_ASSIGNED",
                                 safe_note=payload.assignment_reason,
                             ),
+                            settings=settings,
                         )
                     else:
                         cur.execute(

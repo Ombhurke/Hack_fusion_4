@@ -124,6 +124,11 @@ def resolve_staff_scopes(conn: Connection[Any], user_id: uuid.UUID) -> list[Staf
             )
             rows = cur.fetchall()
 
+    from app.core.config import get_settings
+    from app.services.canonical_catalog_service import is_canonical_nanded_taluka
+
+    strict_nanded = bool(get_settings().hackfusion_strict_profile)
+
     scopes: list[StaffScopeItem] = []
     saw_expired = False
     for row in rows:
@@ -131,6 +136,10 @@ def resolve_staff_scopes(conn: Connection[Any], user_id: uuid.UUID) -> list[Staf
             exp = row[8] if row[8].tzinfo else row[8].replace(tzinfo=UTC)
             if exp <= now:
                 saw_expired = True
+                continue
+        # Prevent stale/cached outside-Nanded officer assignments from retaining access in strict mode.
+        if strict_nanded and str(row[1]) == "officer" and row[6] is not None:
+            if not is_canonical_nanded_taluka(str(row[6])):
                 continue
         scopes.append(
             StaffScopeItem(
@@ -392,7 +401,7 @@ def get_officer_grievance_detail(
                     reporter_contact_hint=priv_row[2],
                 )
 
-        # D3 enrichment: honest nullable SLA risk, latest policy decision & active dispute flag.
+        # D3 enrichment: authoritative SLA risk, policy decision, triage confidence & dispute flag.
         sla_risk_level: str | None = None
         sla_risk_basis: str | None = None
         sla_risk_explanation: str | None = None
@@ -403,6 +412,7 @@ def get_officer_grievance_detail(
             "UNASSIGNED_SAFE_QUEUE" if assigned_officer_id is None else "ASSIGNED_OFFICER"
         )
         has_active_dispute: bool | None = None
+        ai_confidence: float | None = None
 
         if isinstance(conn, Connection) or getattr(conn, "_d3_ops_strict", False):
             from psycopg import errors as pg_errors
@@ -482,6 +492,95 @@ def get_officer_grievance_detail(
                 with conn.cursor() as cur:
                     cur.execute("ROLLBACK TO SAVEPOINT d3_detail_disp")
 
+            # Authoritative latest classification / confidence & V4 policy fallback when
+            # app.operational_policy_decisions has no explicit D3 row yet.
+            try:
+                with conn.cursor() as cur:
+                    cur.execute("SAVEPOINT d3_detail_triage")
+                    cur.execute(
+                        """
+                        SELECT classification_status, recommended_category_id,
+                               recommended_department_code, recommended_priority,
+                               confidence, requires_human_review, review_reasons,
+                               dispatch_status
+                        FROM app.grievance_triage_runs
+                        WHERE grievance_id = %s
+                        ORDER BY (classification_status = 'VALIDATED') DESC, created_at DESC
+                        LIMIT 1
+                        """,
+                        (row[0],),
+                    )
+                    tr_row = cur.fetchone()
+                    cur.execute("RELEASE SAVEPOINT d3_detail_triage")
+                if tr_row is not None:
+                    if tr_row[4] is not None:
+                        ai_confidence = float(tr_row[4])
+                    tr_status = str(tr_row[0] or "")
+                    tr_cat = str(tr_row[1] or row[7] or "")
+                    tr_dept = str(tr_row[2] or "")
+                    tr_needs_review = bool(tr_row[5])
+                    raw_reasons = tr_row[6]
+                    reasons_list = raw_reasons if isinstance(raw_reasons, list) else []
+                    if not policy_rule_code and tr_status == "VALIDATED":
+                        policy_rule_code = f"CAT:{tr_cat}" + (f" ({tr_dept})" if tr_dept else "")
+                    if not policy_outcome:
+                        if bool(row[16]) or identity_hiding:
+                            policy_outcome = "REQUIRES_SUPERVISOR_REVIEW"
+                        elif tr_status == "VALIDATED" and not tr_needs_review:
+                            policy_outcome = "ELIGIBLE"
+                        elif tr_status == "VALIDATED":
+                            policy_outcome = "UNCERTAIN_NEEDS_REVIEW"
+                    if not policy_review_reason:
+                        if bool(row[16]) or identity_hiding:
+                            policy_review_reason = (
+                                "Sensitive or identity-hiding grievance always requires authorized human review regardless of AI confidence."
+                            )
+                        elif reasons_list:
+                            policy_review_reason = "; ".join(str(x) for x in reasons_list[:4])
+            except (
+                pg_errors.UndefinedTable,
+                pg_errors.UndefinedColumn,
+                pg_errors.InsufficientPrivilege,
+            ):
+                with conn.cursor() as cur:
+                    cur.execute("ROLLBACK TO SAVEPOINT d3_detail_triage")
+
+            # Enforce invariant: sensitive / identity-hiding cases NEVER skip human review.
+            if bool(row[16]) or identity_hiding:
+                policy_outcome = "REQUIRES_SUPERVISOR_REVIEW"
+                if not policy_review_reason:
+                    policy_review_reason = (
+                        "Sensitive or identity-hiding grievance always requires authorized human review regardless of AI confidence."
+                    )
+
+            try:
+                with conn.cursor() as cur:
+                    cur.execute("SAVEPOINT d3_detail_v4_thread")
+                    cur.execute(
+                        """
+                        SELECT checkpoint_cursor, checkpoint_payload->>'eligibility_outcome',
+                               checkpoint_payload->>'next_permitted_action'
+                        FROM app.v4_workflow_threads
+                        WHERE grievance_id = %s
+                        ORDER BY updated_at DESC
+                        LIMIT 1
+                        """,
+                        (row[0],),
+                    )
+                    v4_row = cur.fetchone()
+                    cur.execute("RELEASE SAVEPOINT d3_detail_v4_thread")
+                if v4_row is not None and not accountable_queue.startswith("ASSIGNED"):
+                    cur_stage = str(v4_row[0] or "")
+                    if cur_stage:
+                        accountable_queue = cur_stage
+            except (
+                pg_errors.UndefinedTable,
+                pg_errors.UndefinedColumn,
+                pg_errors.InsufficientPrivilege,
+            ):
+                with conn.cursor() as cur:
+                    cur.execute("ROLLBACK TO SAVEPOINT d3_detail_v4_thread")
+
     return OfficerGrievanceDetailResponse(
         id=row[0],
         tracking_ref=row[1],
@@ -525,8 +624,8 @@ def get_officer_grievance_detail(
         policy_review_reason=policy_review_reason,
         accountable_queue=accountable_queue,
         has_active_dispute=has_active_dispute,
-        # Never invent upstream AI confidence or sentiment when D1 has not supplied them.
-        ai_confidence=None,
+        # Show authoritative upstream triage confidence when supplied; never fabricate sentiment.
+        ai_confidence=ai_confidence,
         ai_sentiment=None,
     )
 

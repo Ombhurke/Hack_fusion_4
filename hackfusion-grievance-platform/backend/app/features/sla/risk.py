@@ -294,6 +294,9 @@ def load_category_historical_durations(
                     WHERE category_id = %s
                       AND department_id = %s
                       AND UPPER(COALESCE(priority, '')) = UPPER(%s)
+                      AND status IN ('Resolved', 'Closed')
+                      AND sensitive = false
+                      AND identity_hiding = false
                       AND submission_date IS NOT NULL
                       AND resolution_date IS NOT NULL
                       AND resolution_date >= submission_date
@@ -309,6 +312,9 @@ def load_category_historical_durations(
                     ) / 3600.0
                     FROM app.historical_grievances
                     WHERE category_id = %s
+                      AND status IN ('Resolved', 'Closed')
+                      AND sensitive = false
+                      AND identity_hiding = false
                       AND submission_date IS NOT NULL
                       AND resolution_date IS NOT NULL
                       AND resolution_date >= submission_date
