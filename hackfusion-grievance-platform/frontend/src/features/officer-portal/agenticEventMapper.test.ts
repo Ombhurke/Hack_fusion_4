@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { deduplicateAndSortEvents, type SharedDomainEvent } from './agenticApi'
-import { deriveStationStates } from './agenticEventMapper'
+import { WORKFLOW_STATIONS, classifyEventToStation, deriveStationStates, hasRejectionOrReassignment } from './agenticEventMapper'
 
 function makeEvent(overrides: Partial<SharedDomainEvent>): SharedDomainEvent {
   return {
@@ -72,5 +72,72 @@ describe('Dual-Mode Agentic Event Mapper', () => {
     const states = deriveStationStates([approval])
     expect(states.officer_approval.state).toBe('review_required')
     expect(states.officer_approval.eventCount).toBe(1)
+  })
+
+  it('routes officer evidence_approved/rejected to officer_approval and detects timeout/reassignment', () => {
+    const approved = makeEvent({
+      event_id: 'ev-ev-ok',
+      event_type: 'contractor.evidence_approved',
+      source_group: 'group4_work_order',
+      status: 'APPROVED',
+    })
+    expect(classifyEventToStation(approved)).toBe('officer_approval')
+
+    const timeout = makeEvent({
+      event_id: 'ev-to',
+      event_type: 'contractor.assignment.timeout',
+      source_group: 'group4_work_order',
+      status: 'TIMEOUT',
+    })
+    expect(classifyEventToStation(timeout)).toBe('contractor_comms')
+    expect(hasRejectionOrReassignment([timeout])).toBe(true)
+
+    const reassigned = makeEvent({
+      event_id: 'ev-ra',
+      event_type: 'contractor.reassigned',
+      source_group: 'group4_work_order',
+      status: 'REASSIGNED',
+    })
+    expect(classifyEventToStation(reassigned)).toBe('contractor_discovery')
+    expect(hasRejectionOrReassignment([reassigned])).toBe(true)
+  })
+})
+
+describe('Nine workflow models', () => {
+  const work = (event_type: string, status: string) => makeEvent({
+    event_type, source_group: 'group4_work_order', status,
+  })
+
+  it('keeps sent, accepted, citizen confirmation and resolution delivery independent', () => {
+    const sent = work('ASSIGNMENT_DISPATCH', 'SENT')
+    const accepted = work('contractor.assignment.accepted', 'ACCEPTED')
+    const update = work('CITIZEN_CONTRACTOR_CONFIRMED', 'DELIVERED')
+    const states = deriveStationStates([sent, accepted, update], 'RESOLVED')
+    expect(states.contractor_comms.state).toBe('processing')
+    expect(states.acceptance.state).toBe('completed')
+    expect(states.assignment_notice.state).toBe('completed')
+    expect(states.citizen_notification.state).toBe('idle')
+    expect(deriveStationStates([work('CITIZEN_COMPLETED', 'FAILED')]).citizen_notification.state).toBe('failed')
+  })
+
+  it('uses recorded work transitions and never treats completion as proof approval', () => {
+    const events = ['IN_PROGRESS', 'COMPLETION_SUBMITTED', 'COMPLETED'].map((status) => ({
+      ...work('contractor.assignment.updated', status), contractor_response: status,
+    }))
+    const states = deriveStationStates(events)
+    expect(states.field_ops.state).toBe('completed')
+    expect(states.evidence_verification.state).toBe('completed')
+    expect(states.officer_approval.state).toBe('idle')
+    expect(states.acceptance.state).toBe('idle')
+  })
+
+  it('keeps all nine models idle on unknown events and clears the retry path on acceptance', () => {
+    const states = deriveStationStates([work('unknown', 'recorded')])
+    expect(new Set(WORKFLOW_STATIONS.map(({ id }) => id)).size).toBe(9)
+    for (const { id } of WORKFLOW_STATIONS) expect(states[id].state).toBe('idle')
+    expect(hasRejectionOrReassignment([
+      work('contractor.assignment.timeout', 'TIMEOUT'),
+      work('contractor.assignment.accepted', 'ACCEPTED'),
+    ])).toBe(false)
   })
 })

@@ -15,6 +15,7 @@ import { fetchAgentRegistry, type AgentRegistryResponse } from '../agent-operati
 import { navigateSpa } from '../ai-support/tourEngine'
 import { CitizenLoginPage } from '../public/AuthPages'
 import {
+  contractorMilestones,
   deduplicateAndSortEvents,
   fetchIntegrationStatus,
   fetchUnifiedTimeline,
@@ -25,10 +26,12 @@ import {
 import {
   STATE_VISUALS,
   WORKFLOW_STATIONS,
+  workflowStage,
   deriveStationStates,
+  hasRejectionOrReassignment,
   type StationId,
 } from './agenticEventMapper'
-import { inferFieldCategory } from './digitalTwinStations'
+import { fetchContractorWorkspace } from '../contractor-portal/contractorApi'
 import { fetchOfficerCommandCenter, type OfficerCommandCenterResponse } from './group2Api'
 import { getOfficerNavItems, getOfficerUserMenuItems } from './officerNav'
 import { getCachedOfficerIsAdmin } from './officerScopeCache'
@@ -62,7 +65,13 @@ export const AgenticCommandCenterContent: React.FC = () => {
 
   const [selectedStation, setSelectedStation] = useState<StationId>('ai_understanding')
   const [sourceFilter, setSourceFilter] = useState<'all' | SourceGroup>('all')
+  const [deptFilter, setDeptFilter] = useState<string>('')
+  const [priorityFilter, setPriorityFilter] = useState<string>('')
   const [expandedEventId, setExpandedEventId] = useState<string | null>(null)
+  const [isFullscreen, setIsFullscreen] = useState(false)
+  const [replayIndex, setReplayIndex] = useState<number | null>(null)
+  const [replayPlaying, setReplayPlaying] = useState(false)
+  const [replaySpeed, setReplaySpeed] = useState<1 | 2>(1)
   const [autoSync, setAutoSync] = useState(true)
   const [reducedMotion, setReducedMotion] = useState(() =>
     typeof window !== 'undefined' && typeof window.matchMedia === 'function'
@@ -90,7 +99,9 @@ export const AgenticCommandCenterContent: React.FC = () => {
     }
   }, [])
 
+  const requestId = useRef(0)
   const loadSnapshot = useCallback(async (grievanceRefOverride?: string) => {
+    const current = ++requestId.current
     setSyncing(true)
     setLoadError(null)
     try {
@@ -100,6 +111,7 @@ export const AgenticCommandCenterContent: React.FC = () => {
         fetchIntegrationStatus(),
       ])
 
+      if (current !== requestId.current) return
       let nextRef = grievanceRefOverride ?? ''
       if (ccRes.status === 'fulfilled') {
         setCcData(ccRes.value)
@@ -119,10 +131,19 @@ export const AgenticCommandCenterContent: React.FC = () => {
       if (nextRef) {
         setSelectedRef((prev) => prev || nextRef)
         try {
-          const tl = await fetchUnifiedTimeline(nextRef)
-          setEvents(deduplicateAndSortEvents(tl.events))
+          const [tl, workspace] = await Promise.all([
+            fetchUnifiedTimeline(nextRef),
+            fetchContractorWorkspace({ grievanceRefOrId: nextRef }).catch(() => null),
+          ])
+          if (current !== requestId.current) return
+          const records = tl.events.filter((event) => event.grievance_id === tl.grievance_id)
+          const milestones = workspace ? contractorMilestones(workspace, tl.grievance_id, records) : []
+          setEvents(deduplicateAndSortEvents([...records, ...milestones]))
+          if (!workspace) setLoadError('Contractor communications and evidence unavailable.')
           setTimelineError(tl.data_available ? null : tl.unavailable_reason)
         } catch (err) {
+          if (current !== requestId.current) return
+          setEvents([])
           setTimelineError(err instanceof Error ? err.message : 'Unable to load unified timeline.')
         }
       } else {
@@ -130,7 +151,7 @@ export const AgenticCommandCenterContent: React.FC = () => {
       }
       setLastSyncedAt(new Date().toISOString())
     } finally {
-      setSyncing(false)
+      if (current === requestId.current) setSyncing(false)
     }
   }, [])
 
@@ -190,11 +211,67 @@ export const AgenticCommandCenterContent: React.FC = () => {
     return Array.from(map.values())
   }, [ccData])
 
-  const activeGrievance = availableGrievances.find((g) => g.ref === selectedRef) || availableGrievances[0] || null
-  const activeFieldCategory = useMemo(
-    () => inferFieldCategory(activeGrievance?.title, activeGrievance?.dept),
-    [activeGrievance?.title, activeGrievance?.dept],
-  )
+  const filteredGrievances = useMemo(() => {
+    return availableGrievances.filter((g) => {
+      if (deptFilter && (g.dept ?? '') !== deptFilter) return false
+      if (priorityFilter && (g.priority ?? '').toUpperCase() !== priorityFilter) return false
+      return true
+    })
+  }, [availableGrievances, deptFilter, priorityFilter])
+
+  const uniqueDepts = useMemo(() => {
+    const s = new Set<string>()
+    for (const g of availableGrievances) if (g.dept) s.add(g.dept)
+    return Array.from(s).sort()
+  }, [availableGrievances])
+
+  const activeGrievance =
+    filteredGrievances.find((g) => g.ref === selectedRef) ||
+    availableGrievances.find((g) => g.ref === selectedRef) ||
+    (!selectedRef && filteredGrievances[0]) ||
+    null
+  // Real historical replay slice — NEVER triggers any backend mutations
+  const visibleEvents = useMemo(() => {
+    if (replayIndex === null) return events
+    return events.slice(0, Math.max(0, Math.min(replayIndex + 1, events.length)))
+  }, [events, replayIndex])
+
+  useEffect(() => {
+    if (!replayPlaying || replayIndex === null || events.length === 0) return
+    const timer = window.setInterval(() => {
+      setReplayIndex((prev) => {
+        if (prev === null || prev >= events.length - 1) {
+          setReplayPlaying(false)
+          return events.length - 1
+        }
+        const next = prev + 1
+        const stage = workflowStage(events[next])
+        if (stage) setSelectedStation(stage)
+        return next
+      })
+    }, 1600 / replaySpeed)
+    return () => window.clearInterval(timer)
+  }, [replayPlaying, replayIndex, events, replaySpeed])
+
+  const toggleFullscreen = useCallback(() => {
+    const el = rootRef.current
+    if (!el || typeof document === 'undefined') return
+    if (document.fullscreenElement) {
+      void document.exitFullscreen?.()
+      setIsFullscreen(false)
+    } else if (el.requestFullscreen) {
+      void el.requestFullscreen().then(() => setIsFullscreen(true)).catch(() => setIsFullscreen((v) => !v))
+    } else {
+      setIsFullscreen((v) => !v)
+    }
+  }, [])
+
+  useEffect(() => {
+    const onFs = () => setIsFullscreen(Boolean(document.fullscreenElement))
+    document.addEventListener('fullscreenchange', onFs)
+    return () => document.removeEventListener('fullscreenchange', onFs)
+  }, [])
+
   const selectedStationIdx = WORKFLOW_STATIONS.findIndex((s) => s.id === selectedStation)
   const stepStation = (delta: number) => {
     const nextIdx = (selectedStationIdx + delta + WORKFLOW_STATIONS.length) % WORKFLOW_STATIONS.length
@@ -202,20 +279,21 @@ export const AgenticCommandCenterContent: React.FC = () => {
   }
 
   const stationStates = useMemo(
-    () => deriveStationStates(events, activeGrievance?.status ?? null),
-    [events, activeGrievance?.status],
+    () => deriveStationStates(visibleEvents, replayIndex === null ? activeGrievance?.status : null),
+    [visibleEvents, activeGrievance?.status, replayIndex],
   )
+  const hasRejection = useMemo(() => hasRejectionOrReassignment(visibleEvents), [visibleEvents])
 
   const selectedStationData = stationStates[selectedStation]
   const selectedSpec = STATE_VISUALS[selectedStationData.state]
 
   const filteredEvents = useMemo(
-    () => (sourceFilter === 'all' ? events : events.filter((ev) => ev.source_group === sourceFilter)),
-    [events, sourceFilter],
+    () => (sourceFilter === 'all' ? visibleEvents : visibleEvents.filter((ev) => ev.source_group === sourceFilter)),
+    [visibleEvents, sourceFilter],
   )
 
   const completedStages = useMemo(
-    () => Object.values(stationStates).filter((s) => s.state === 'completed').length,
+    () => WORKFLOW_STATIONS.filter(({ id }) => stationStates[id].state === 'completed').length,
     [stationStates],
   )
 
@@ -243,7 +321,14 @@ export const AgenticCommandCenterContent: React.FC = () => {
       onSignOut={() => void signOutAndRedirectToLogin('/officer/agentic')}
       showEmergencyCall={false}
     >
-      <div ref={rootRef} className="space-y-5">
+      <div
+        ref={rootRef}
+        className={`space-y-5 ${
+          isFullscreen
+            ? 'fixed inset-0 z-50 overflow-y-auto bg-[var(--ls-canvas)] p-4 sm:p-6'
+            : ''
+        }`}
+      >
         {/* A. TOP OPERATIONS HEADER */}
         <section className="ls-agentic-panel flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[var(--ls-divider)] bg-[var(--ls-surface)] p-4 shadow-xs">
           <div className="flex flex-wrap items-center gap-3">
@@ -341,8 +426,10 @@ export const AgenticCommandCenterContent: React.FC = () => {
                 stationStates={stationStates}
                 selectedStationId={selectedStation}
                 onSelectStation={setSelectedStation}
-                fieldCategory={activeFieldCategory}
+                hasRejection={hasRejection}
                 reducedMotion={reducedMotion}
+                onToggleFullscreen={toggleFullscreen}
+                isFullscreen={isFullscreen}
               />
             </Suspense>
 
@@ -439,13 +526,44 @@ export const AgenticCommandCenterContent: React.FC = () => {
                 </p>
               ) : (
                 <>
+                  <div className="grid grid-cols-2 gap-2">
+                    <select
+                      aria-label="Filter grievances by department"
+                      value={deptFilter}
+                      onChange={(e) => setDeptFilter(e.target.value)}
+                      className="rounded-lg border border-[var(--ls-divider)] bg-[var(--ls-canvas)] px-2 py-1.5 text-[11px] text-[var(--ls-ink)]"
+                    >
+                      <option value="">All Departments</option>
+                      {uniqueDepts.map((d) => (
+                        <option key={d} value={d}>{d}</option>
+                      ))}
+                    </select>
+                    <select
+                      aria-label="Filter grievances by priority"
+                      value={priorityFilter}
+                      onChange={(e) => setPriorityFilter(e.target.value)}
+                      className="rounded-lg border border-[var(--ls-divider)] bg-[var(--ls-canvas)] px-2 py-1.5 text-[11px] text-[var(--ls-ink)]"
+                    >
+                      <option value="">All Priorities</option>
+                      {['CRITICAL', 'HIGH', 'MEDIUM', 'LOW'].map((p) => (
+                        <option key={p} value={p}>{p}</option>
+                      ))}
+                    </select>
+                  </div>
                   <select
                     aria-label="Select grievance for digital twin inspection"
                     value={selectedRef}
-                    onChange={(e) => setSelectedRef(e.target.value)}
+                    onChange={(e) => {
+                      requestId.current++
+                      setEvents([])
+                      setSelectedStation('ai_understanding')
+                      setSelectedRef(e.target.value)
+                      setReplayIndex(null)
+                      setReplayPlaying(false)
+                    }}
                     className="w-full rounded-lg border border-[var(--ls-divider)] bg-[var(--ls-canvas)] px-3 py-2 text-xs font-medium text-[var(--ls-ink)]"
                   >
-                    {availableGrievances.map((g) => (
+                    {filteredGrievances.map((g) => (
                       <option key={g.ref} value={g.ref}>
                         {g.ref} — {g.title.slice(0, 42)}
                       </option>
@@ -568,6 +686,50 @@ export const AgenticCommandCenterContent: React.FC = () => {
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-1.5">
+              {events.length > 0 ? (
+                <div className="mr-2 inline-flex items-center gap-1 rounded-full border border-[var(--ls-divider)] bg-[var(--ls-surface-subtle)] px-2 py-0.5 text-[11px]">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (replayIndex === null) {
+                        setReplayIndex(0)
+                        const stage = workflowStage(events[0])
+                        if (stage) setSelectedStation(stage)
+                        setReplayPlaying(true)
+                      } else {
+                        setReplayPlaying((v) => !v)
+                      }
+                    }}
+                    className="rounded-full bg-[var(--ls-brand)] px-2.5 py-0.5 font-semibold text-[var(--ls-on-brand)]"
+                  >
+                    {replayPlaying ? 'Pause Replay' : replayIndex === null ? 'Replay History' : 'Resume'}
+                  </button>
+                  {replayIndex !== null ? (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => setReplaySpeed((s) => (s === 1 ? 2 : 1))}
+                        className="px-1.5 font-mono font-semibold text-[var(--ls-ink)]"
+                      >
+                        {replaySpeed}x
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setReplayPlaying(false)
+                          setReplayIndex(null)
+                        }}
+                        className="px-1.5 font-semibold text-[var(--ls-brand)] hover:underline"
+                      >
+                        Live
+                      </button>
+                      <span className="font-mono text-[10px] text-[var(--ls-muted)]">
+                        {replayIndex + 1}/{events.length}
+                      </span>
+                    </>
+                  ) : null}
+                </div>
+              ) : null}
               {(
                 [
                   { id: 'all', label: 'All' },

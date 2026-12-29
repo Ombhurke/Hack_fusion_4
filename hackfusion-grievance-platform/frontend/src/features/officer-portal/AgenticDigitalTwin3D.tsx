@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react'
+import gsap from 'gsap'
 import * as THREE from 'three'
 import {
   STATE_VISUALS,
@@ -7,10 +8,8 @@ import {
   type StationRuntimeState,
 } from './agenticEventMapper'
 import {
-  buildSmartCityBackdrop,
   buildStationModel,
-  createCityMaterials,
-  type FieldCategory,
+  createStationMaterials,
   type StationBuildResult,
 } from './digitalTwinStations'
 
@@ -18,8 +17,10 @@ interface AgenticDigitalTwin3DProps {
   stationStates: Record<StationId, StationRuntimeState>
   selectedStationId: StationId
   onSelectStation: (id: StationId) => void
-  fieldCategory?: FieldCategory
+  hasRejection?: boolean
   reducedMotion?: boolean
+  onToggleFullscreen?: () => void
+  isFullscreen?: boolean
 }
 
 function isWebGLSupported(): boolean {
@@ -35,14 +36,19 @@ export const AgenticDigitalTwin3D: React.FC<AgenticDigitalTwin3DProps> = ({
   stationStates,
   selectedStationId,
   onSelectStation,
-  fieldCategory = 'water',
+  hasRejection = false,
   reducedMotion = false,
+  onToggleFullscreen,
+  isFullscreen = false,
 }) => {
   const mountRef = useRef<HTMLDivElement | null>(null)
   const [viewMode, setViewMode] = useState<'3d' | '2d'>(() =>
     typeof window !== 'undefined' && isWebGLSupported() ? '3d' : '2d',
   )
   const [paused, setPaused] = useState(false)
+  const [showRoutes, setShowRoutes] = useState(true)
+  const [showComms, setShowComms] = useState(true)
+  const [showLabels, setShowLabels] = useState(true)
   const [hoveredStation, setHoveredStation] = useState<{
     id: StationId
     x: number
@@ -54,16 +60,33 @@ export const AgenticDigitalTwin3D: React.FC<AgenticDigitalTwin3DProps> = ({
   const stateRef = useRef(stationStates)
   const selectedRef = useRef(selectedStationId)
   const onSelectRef = useRef(onSelectStation)
-  const categoryRef = useRef<FieldCategory>(fieldCategory)
+  const rejectionRef = useRef(hasRejection)
+  const routesRef = useRef(showRoutes)
+  const commsRef = useRef(showComms)
+  const labels = useRef(new Map<StationId, HTMLButtonElement>())
   const reducedRef = useRef(reducedMotion)
   const pausedRef = useRef(paused)
 
   useEffect(() => { stateRef.current = stationStates }, [stationStates])
   useEffect(() => { selectedRef.current = selectedStationId }, [selectedStationId])
   useEffect(() => { onSelectRef.current = onSelectStation }, [onSelectStation])
-  useEffect(() => { categoryRef.current = fieldCategory }, [fieldCategory])
+  useEffect(() => { rejectionRef.current = hasRejection }, [hasRejection])
+  useEffect(() => { routesRef.current = showRoutes }, [showRoutes])
+  useEffect(() => { commsRef.current = showComms }, [showComms])
+
   useEffect(() => { reducedRef.current = reducedMotion }, [reducedMotion])
   useEffect(() => { pausedRef.current = paused }, [paused])
+
+  const focusRef = useRef<(() => void) | null>(null)
+  const resetRef = useRef<(() => void) | null>(null)
+
+  useEffect(() => {
+    if (focusSignal > 0) focusRef.current?.()
+  }, [focusSignal])
+
+  useEffect(() => {
+    if (resetSignal > 0) resetRef.current?.()
+  }, [resetSignal])
 
   useEffect(() => {
     if (viewMode !== '3d') return
@@ -77,11 +100,13 @@ export const AgenticDigitalTwin3D: React.FC<AgenticDigitalTwin3DProps> = ({
     const scene = new THREE.Scene()
     scene.fog = new THREE.FogExp2(isDark ? 0x17191c : 0xe9f3fc, 0.013)
 
-    const camera = new THREE.PerspectiveCamera(37, width / height, 0.1, 160)
-    const camTarget = new THREE.Vector3(0, 0.6, 0.2)
-    let targetYaw = 0.05
-    let targetPitch = 0.56
-    let targetDist = 19.2
+    const camera = new THREE.PerspectiveCamera(26, width / height, 0.1, 160)
+    const camTarget = new THREE.Vector3(0, 0.72, 0.35)
+    let targetYaw = 0
+    let targetPitch = 0.78
+    const overviewDistance = () => Math.max(17.3, 36 / camera.aspect)
+    let overview = true
+    let targetDist = overviewDistance()
     let curYaw = targetYaw
     let curPitch = targetPitch
     let curDist = targetDist
@@ -97,7 +122,7 @@ export const AgenticDigitalTwin3D: React.FC<AgenticDigitalTwin3DProps> = ({
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2))
     renderer.setSize(width, height)
     renderer.shadowMap.enabled = true
-    renderer.shadowMap.type = THREE.PCFSoftShadowMap
+    renderer.shadowMap.type = THREE.PCFShadowMap
     container.appendChild(renderer.domElement)
     renderer.domElement.style.display = 'block'
     renderer.domElement.style.width = '100%'
@@ -107,11 +132,11 @@ export const AgenticDigitalTwin3D: React.FC<AgenticDigitalTwin3DProps> = ({
     const hemi = new THREE.HemisphereLight(
       isDark ? 0x7aa6ba : 0xf7fbff,
       isDark ? 0x1e2125 : 0xb8d1e7,
-      1.1,
+      1.65,
     )
     scene.add(hemi)
 
-    const key = new THREE.DirectionalLight(0xffffff, 1.45)
+    const key = new THREE.DirectionalLight(0xffffff, 2.25)
     key.position.set(13, 22, 13)
     key.castShadow = true
     key.shadow.mapSize.set(1024, 1024)
@@ -127,9 +152,7 @@ export const AgenticDigitalTwin3D: React.FC<AgenticDigitalTwin3DProps> = ({
     rim.position.set(-15, 10, -11)
     scene.add(rim)
 
-    const mats = createCityMaterials(isDark)
-    scene.add(buildSmartCityBackdrop(isDark, mats))
-
+    const mats = createStationMaterials(isDark)
     // Build all 9 recognizable workflow stations
     const hitTargets: THREE.Object3D[] = []
     const builtStations = new Map<StationId, StationBuildResult>()
@@ -153,10 +176,10 @@ export const AgenticDigitalTwin3D: React.FC<AgenticDigitalTwin3DProps> = ({
     for (let i = 0; i < WORKFLOW_STATIONS.length - 1; i++) {
       const a = WORKFLOW_STATIONS[i]
       const b = WORKFLOW_STATIONS[i + 1]
-      const start = new THREE.Vector3(a.pos[0], 0.82, a.pos[2])
-      const end = new THREE.Vector3(b.pos[0], 0.82, b.pos[2])
+      const start = new THREE.Vector3(a.pos[0], 0.1, a.pos[2])
+      const end = new THREE.Vector3(b.pos[0], 0.1, b.pos[2])
       const mid = start.clone().lerp(end, 0.5)
-      mid.y += 1.15
+      mid.y += 0.06
       const curve = new THREE.QuadraticBezierCurve3(start, mid, end)
       const tubeMat = new THREE.MeshBasicMaterial({
         color: isDark ? 0x6ea8bc : 0x1d5b79,
@@ -165,6 +188,10 @@ export const AgenticDigitalTwin3D: React.FC<AgenticDigitalTwin3DProps> = ({
       })
       const tube = new THREE.Mesh(new THREE.TubeGeometry(curve, 24, 0.036, 6, false), tubeMat)
       scene.add(tube)
+      const arrow = new THREE.Mesh(new THREE.ConeGeometry(0.135, 0.3, 12), tubeMat)
+      curve.getPointAt(0.5, arrow.position)
+      arrow.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), curve.getTangentAt(0.5))
+      scene.add(arrow)
 
       const pulse = new THREE.Mesh(
         new THREE.SphereGeometry(0.115, 10, 10),
@@ -176,10 +203,10 @@ export const AgenticDigitalTwin3D: React.FC<AgenticDigitalTwin3DProps> = ({
 
     // Contractor rejection / reassignment detour arc (Discovery <-> Comms)
     const discMeta = WORKFLOW_STATIONS.find((s) => s.id === 'contractor_discovery')!
-    const commMeta = WORKFLOW_STATIONS.find((s) => s.id === 'contractor_comms')!
+    const commMeta = WORKFLOW_STATIONS.find((s) => s.id === 'acceptance')!
     const detourCurve = new THREE.QuadraticBezierCurve3(
       new THREE.Vector3(commMeta.pos[0], 1.5, commMeta.pos[2]),
-      new THREE.Vector3((commMeta.pos[0] + discMeta.pos[0]) / 2, 3.2, (commMeta.pos[2] + discMeta.pos[2]) / 2),
+      new THREE.Vector3((commMeta.pos[0] + discMeta.pos[0]) / 2, 2.5, -4.5),
       new THREE.Vector3(discMeta.pos[0], 1.1, discMeta.pos[2]),
     )
     const detourMat = new THREE.MeshBasicMaterial({ color: 0xd9822b, transparent: true, opacity: 0.8 })
@@ -197,6 +224,7 @@ export const AgenticDigitalTwin3D: React.FC<AgenticDigitalTwin3DProps> = ({
     let lastY = 0
 
     const onPointerDown = (e: PointerEvent) => {
+      renderer.domElement.setPointerCapture(e.pointerId)
       dragging = true
       panning = e.button === 2 || e.shiftKey
       moved = false
@@ -252,7 +280,8 @@ export const AgenticDigitalTwin3D: React.FC<AgenticDigitalTwin3DProps> = ({
     }
     const onWheel = (e: WheelEvent) => {
       e.preventDefault()
-      targetDist = THREE.MathUtils.clamp(targetDist + e.deltaY * 0.011, 8.5, 27)
+      overview = false
+      targetDist = THREE.MathUtils.clamp(targetDist + e.deltaY * 0.011, 5, Math.max(35, overviewDistance()))
     }
     const onContextMenu = (e: MouseEvent) => e.preventDefault()
 
@@ -263,18 +292,20 @@ export const AgenticDigitalTwin3D: React.FC<AgenticDigitalTwin3DProps> = ({
     renderer.domElement.addEventListener('wheel', onWheel, { passive: false })
     renderer.domElement.addEventListener('contextmenu', onContextMenu)
 
-    if (focusSignal > 0) {
+    // Expose smooth GSAP camera focus/reset without rebuilding WebGL context
+    focusRef.current = () => {
       const meta = WORKFLOW_STATIONS.find((s) => s.id === selectedRef.current)
-      if (meta) {
-        camTarget.set(meta.pos[0], 0.9, meta.pos[2])
-        targetDist = 10.6
-      }
+      if (!meta) return
+      gsap.to(camTarget, { x: meta.pos[0], y: 0.9, z: meta.pos[2], overwrite: true, duration: reducedRef.current ? 0 : 0.65, ease: 'power3.out' })
+      overview = false
+      targetDist = 8.6
     }
-    if (resetSignal > 0) {
-      targetYaw = 0.05
-      targetPitch = 0.56
-      targetDist = 19.2
-      camTarget.set(0, 0.6, 0.2)
+    resetRef.current = () => {
+      overview = true
+      targetYaw = 0
+      targetPitch = 0.78
+      targetDist = overviewDistance()
+      gsap.to(camTarget, { x: 0, y: 0.72, z: 0.35, overwrite: true, duration: reducedRef.current ? 0 : 0.65, ease: 'power3.out' })
     }
 
     const resizeObs = new ResizeObserver(() => {
@@ -282,10 +313,12 @@ export const AgenticDigitalTwin3D: React.FC<AgenticDigitalTwin3DProps> = ({
       const h = Math.max(container.clientHeight, 280)
       camera.aspect = w / h
       camera.updateProjectionMatrix()
+      if (overview) targetDist = overviewDistance()
       renderer.setSize(w, h)
     })
     resizeObs.observe(container)
 
+    const projected = new THREE.Vector3()
     let rafId = 0
     let elapsed = 0
     let lastTime = performance.now()
@@ -307,10 +340,10 @@ export const AgenticDigitalTwin3D: React.FC<AgenticDigitalTwin3DProps> = ({
         curLook.z + Math.cos(curYaw) * Math.cos(curPitch) * curDist,
       )
       camera.lookAt(curLook)
+      camera.updateMatrixWorld()
 
       const states = stateRef.current
       const selId = selectedRef.current
-      const cat = categoryRef.current
       const rm = reducedRef.current || pausedRef.current
 
       for (const [id, built] of builtStations.entries()) {
@@ -321,50 +354,37 @@ export const AgenticDigitalTwin3D: React.FC<AgenticDigitalTwin3DProps> = ({
 
         built.beaconMat.color.setHex(spec.colorHex)
         built.beaconMat.emissive.setHex(spec.colorHex)
-        built.beaconMat.emissiveIntensity = isActive ? 0.85 : 0.25
+        const processing = st.state === 'processing' && !rm
+        built.beaconMat.emissiveIntensity = processing ? 0.75 + Math.sin(elapsed * 3) * 0.4 : isActive ? 0.65 : 0.15
         built.haloMat.opacity = isSel ? 0.95 : isActive ? 0.48 : 0.16
         built.haloMat.color.setHex(isSel ? 0x06b6d4 : spec.colorHex)
         built.haloMesh.scale.setScalar(isSel ? 1.09 : 1)
 
-        if (!rm) {
-          if (built.animParts.spinner) built.animParts.spinner.rotation.y = elapsed * (isActive ? 1.4 : 0.45)
-          if (built.animParts.floater) built.animParts.floater.rotation.y = elapsed * 0.85
-          if (built.animParts.scanBar) built.animParts.scanBar.position.y = 0.85 + Math.sin(elapsed * 2.4) * 0.35
-        }
-
-        // Category-specific Field Operations 3D scene switcher
-        if (built.animParts.fieldGroups) {
-          for (const key of Object.keys(built.animParts.fieldGroups) as FieldCategory[]) {
-            built.animParts.fieldGroups[key].visible = key === cat
-          }
-        }
-
-        // Contractor rejection visual on map pins
-        if (built.animParts.contractorMarkers && id === 'contractor_discovery') {
-          const isRejected =
-            states.contractor_comms?.contractorResponse?.toUpperCase() === 'REJECTED'
-          built.animParts.contractorMarkers.forEach((pin, idx) => {
-            const mat = pin.material as THREE.MeshStandardMaterial
-            if (isRejected && idx === 0) {
-              mat.color.setHex(0xdc2626)
-              mat.emissive?.setHex(0xef4444)
-            } else if (isRejected && idx === 1) {
-              mat.color.setHex(0xd9822b)
-              mat.emissive?.setHex(0xf59e0b)
-            }
-          })
+        const label = labels.current.get(id)
+        if (label) {
+          projected.set(built.group.position.x, 0, built.group.position.z + 1.38).project(camera)
+          label.hidden = projected.z > 1 || projected.z < -1 || (!overview && curDist < 10 && !isSel)
+          label.style.left = (projected.x + 1) * 50 + '%'
+          label.style.top = (1 - projected.y) * 50 + '%'
         }
       }
 
-      // Show rejection/fallback detour arc ONLY when real backend response is REJECTED
-      detourTube.visible =
-        states.contractor_comms?.contractorResponse?.toUpperCase() === 'REJECTED'
+      // Show rejection/fallback detour arc ONLY when real backend events indicate rejection/timeout/reassignment
+      detourTube.visible = commsRef.current && rejectionRef.current
 
       for (const p of pulses) {
-        const fromActive = states[p.fromId]?.state !== 'idle'
-        const toActive = states[p.toId]?.state !== 'idle'
-        p.mesh.visible = fromActive || toActive
-        p.tubeMat.opacity = p.mesh.visible ? 0.55 : 0.18
+        const isCommPath = ['contractor_comms', 'assignment_notice', 'citizen_notification'].includes(p.toId) || p.fromId === 'contractor_comms'
+        const layerOn = isCommPath ? commsRef.current : routesRef.current
+        const from = states[p.fromId]
+        const to = states[p.toId]
+        const origin = from.events.at(-1)
+        const destination = to.events.at(-1)
+        const sameAssignment = !origin?.assignment_id || !destination?.assignment_id || origin.assignment_id === destination.assignment_id
+        const connected = origin && destination && sameAssignment && from.state !== 'failed'
+          && Date.parse(origin.occurred_at) <= Date.parse(destination.occurred_at)
+        p.mesh.visible = layerOn && Boolean(connected) && to.state === 'processing'
+        p.tubeMat.opacity = !layerOn ? 0 : connected ? 0.85 : 0.3
+        p.tubeMat.color.setHex(connected ? STATE_VISUALS[to.state].colorHex : 0x7195ac)
         if (p.mesh.visible) {
           const progress = rm ? 0.5 : (elapsed * 0.36 + p.offset) % 1
           p.curve.getPointAt(progress, p.mesh.position)
@@ -377,6 +397,9 @@ export const AgenticDigitalTwin3D: React.FC<AgenticDigitalTwin3DProps> = ({
 
     return () => {
       cancelAnimationFrame(rafId)
+      gsap.killTweensOf(camTarget)
+      focusRef.current = null
+      resetRef.current = null
       renderer.domElement.removeEventListener('pointerdown', onPointerDown)
       renderer.domElement.removeEventListener('pointermove', onPointerMove)
       renderer.domElement.removeEventListener('pointerup', onPointerUp)
@@ -393,7 +416,7 @@ export const AgenticDigitalTwin3D: React.FC<AgenticDigitalTwin3DProps> = ({
       renderer.dispose()
       if (renderer.domElement.parentNode === container) container.removeChild(renderer.domElement)
     }
-  }, [viewMode, focusSignal, resetSignal])
+  }, [viewMode])
 
   const hoveredMeta = hoveredStation
     ? WORKFLOW_STATIONS.find((s) => s.id === hoveredStation.id)
@@ -410,13 +433,49 @@ export const AgenticDigitalTwin3D: React.FC<AgenticDigitalTwin3DProps> = ({
             {viewMode === '3d' ? '3D Civic Operations Digital Twin' : '2D Workflow Map (Fallback)'}
           </span>
           <span className="rounded-full border border-[var(--ls-divider)] bg-[var(--ls-surface)] px-2 py-0.5 font-mono text-[10px] font-semibold uppercase text-[var(--ls-brand)]">
-            Scene: {fieldCategory}
+            9 stages
           </span>
         </div>
 
         <div className="flex flex-wrap items-center gap-1.5">
           {viewMode === '3d' ? (
             <>
+              <button
+                type="button"
+                onClick={() => setShowRoutes((v) => !v)}
+                aria-pressed={showRoutes}
+                className={`rounded-md border px-2 py-1 text-[10px] font-semibold transition ${
+                  showRoutes
+                    ? 'border-[var(--ls-brand)] bg-[var(--ls-selected)] text-[var(--ls-brand)]'
+                    : 'border-[var(--ls-divider)] bg-[var(--ls-surface)] text-[var(--ls-muted)]'
+                }`}
+              >
+                Routes
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowComms((v) => !v)}
+                aria-pressed={showComms}
+                className={`rounded-md border px-2 py-1 text-[10px] font-semibold transition ${
+                  showComms
+                    ? 'border-[var(--ls-brand)] bg-[var(--ls-selected)] text-[var(--ls-brand)]'
+                    : 'border-[var(--ls-divider)] bg-[var(--ls-surface)] text-[var(--ls-muted)]'
+                }`}
+              >
+                Comms
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowLabels((v) => !v)}
+                aria-pressed={showLabels}
+                className={`rounded-md border px-2 py-1 text-[10px] font-semibold transition ${
+                  showLabels
+                    ? 'border-cyan-600 bg-cyan-50 text-cyan-800'
+                    : 'border-[var(--ls-divider)] bg-[var(--ls-surface)] text-[var(--ls-muted)]'
+                }`}
+              >
+                Labels
+              </button>
               <button
                 type="button"
                 onClick={() => setPaused((v) => !v)}
@@ -429,16 +488,25 @@ export const AgenticDigitalTwin3D: React.FC<AgenticDigitalTwin3DProps> = ({
                 onClick={() => setFocusSignal((n) => n + 1)}
                 className="rounded-md border border-[var(--ls-divider)] bg-[var(--ls-surface)] px-2.5 py-1 text-[11px] font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-hover)]"
               >
-                Focus Selected
+                Focus
               </button>
               <button
                 type="button"
                 onClick={() => setResetSignal((n) => n + 1)}
                 className="rounded-md border border-[var(--ls-divider)] bg-[var(--ls-surface)] px-2.5 py-1 text-[11px] font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-hover)]"
               >
-                Reset View
+                Reset
               </button>
             </>
+          ) : null}
+          {onToggleFullscreen ? (
+            <button
+              type="button"
+              onClick={onToggleFullscreen}
+              className="rounded-md border border-[var(--ls-divider)] bg-[var(--ls-surface)] px-2.5 py-1 text-[11px] font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-hover)]"
+            >
+              {isFullscreen ? 'Exit Fullscreen' : 'Fullscreen'}
+            </button>
           ) : null}
           <button
             type="button"
@@ -452,12 +520,36 @@ export const AgenticDigitalTwin3D: React.FC<AgenticDigitalTwin3DProps> = ({
 
       {/* 3D Viewport or Accessible 2D Grid */}
       {viewMode === '3d' ? (
-        <div className="relative">
+        <div className="relative overflow-hidden @container">
           <div
             ref={mountRef}
-            className="h-[360px] w-full cursor-grab active:cursor-grabbing sm:h-[430px] lg:h-[470px]"
-            aria-label="Interactive 3D smart civic city showing 9 operational grievance stations"
+            className={`w-full cursor-grab active:cursor-grabbing ${
+              isFullscreen
+                ? 'h-[calc(100vh-230px)] min-h-[420px]'
+                : 'h-[360px] sm:h-[430px] lg:h-[470px]'
+            }`}
+            aria-label="Interactive 3D grievance workflow with nine stations"
           />
+          {showLabels && WORKFLOW_STATIONS.map(({ id, order, shortLabel, label }) => {
+            const status = STATE_VISUALS[stationStates[id].state]
+            return (
+              <button
+                key={id}
+                ref={(node) => {
+                  if (node) labels.current.set(id, node)
+                  else labels.current.delete(id)
+                }}
+                type="button"
+                aria-label={label + ' · ' + status.label}
+                aria-pressed={selectedStationId === id}
+                onClick={() => onSelectStation(id)}
+                className="absolute -translate-x-1/2 -translate-y-1/2 whitespace-nowrap rounded-full border border-[var(--ls-divider)] bg-[var(--ls-surface)] px-2 py-1 text-[11px] font-semibold text-[var(--ls-ink)] shadow-sm aria-pressed:border-[var(--ls-brand)] aria-pressed:bg-[var(--ls-selected)]"
+              >
+                <span style={{ color: '#' + status.colorHex.toString(16).padStart(6, '0') }}>{status.icon}</span>
+                {' '}{order}<span className="hidden @[730px]:inline"> · {shortLabel}</span>
+              </button>
+            )
+          })}
           {hoveredStation && hoveredMeta && hoveredState ? (
             <div
               className="pointer-events-none absolute z-20 rounded-xl border border-[var(--ls-divider)] bg-[var(--ls-surface)]/95 px-3 py-2 text-xs shadow-lg backdrop-blur-md"
@@ -474,8 +566,8 @@ export const AgenticDigitalTwin3D: React.FC<AgenticDigitalTwin3DProps> = ({
               </p>
             </div>
           ) : null}
-          <p className="pointer-events-none absolute bottom-2 left-3 rounded-full border border-[var(--ls-divider)] bg-[var(--ls-surface)]/80 px-2.5 py-0.5 font-mono text-[10px] text-[var(--ls-muted)] backdrop-blur-sm">
-            Drag to orbit · Shift+drag to pan · Scroll to zoom · Click any station
+          <p className="pointer-events-none absolute bottom-2 left-3 rounded-full border border-[var(--ls-divider)] bg-[var(--ls-surface)]/82 px-2.5 py-0.5 font-mono text-[10px] text-[var(--ls-muted)] backdrop-blur-sm">
+            Illustrative models · Recorded activity · Drag orbit · Shift+drag pan · Scroll zoom
           </p>
         </div>
       ) : (

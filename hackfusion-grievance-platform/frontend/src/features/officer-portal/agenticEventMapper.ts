@@ -1,9 +1,9 @@
 import type { SharedDomainEvent } from './agenticApi'
 
 export type StationId =
-  | 'intake'
+  | 'acceptance'
   | 'ai_understanding'
-  | 'department_routing'
+  | 'assignment_notice'
   | 'contractor_discovery'
   | 'contractor_comms'
   | 'field_ops'
@@ -31,15 +31,15 @@ export interface WorkflowStationMeta {
 }
 
 export const WORKFLOW_STATIONS: WorkflowStationMeta[] = [
-  { id: 'intake', order: 1, label: 'Grievance Intake Hub', shortLabel: 'Intake', role: 'Citizen report & metadata', pos: [-6.4, 0, -2.6], accent: '#1d5b79' },
-  { id: 'ai_understanding', order: 2, label: 'AI Understanding Center', shortLabel: 'AI Analysis', role: 'Classification & sensitivity', pos: [-3.4, 0, -3.2], accent: '#0e7490' },
-  { id: 'department_routing', order: 3, label: 'Department Routing Hub', shortLabel: 'Routing', role: 'Policy & SLA assignment', pos: [0.0, 0, -2.8], accent: '#1d5b79' },
-  { id: 'contractor_discovery', order: 4, label: 'Contractor Discovery Center', shortLabel: 'Discovery', role: 'Proximity & skill match', pos: [3.4, 0, -2.4], accent: '#0e7490' },
-  { id: 'contractor_comms', order: 5, label: 'Contractor Communication Hub', shortLabel: 'Comms', role: 'Email · WhatsApp · Call', pos: [5.4, 0, 0.8], accent: '#0891b2' },
-  { id: 'field_ops', order: 6, label: 'Field Operations Zone', shortLabel: 'Fieldwork', role: 'Accepted repair execution', pos: [2.2, 0, 2.8], accent: '#1d5b79' },
-  { id: 'evidence_verification', order: 7, label: 'Evidence Verification Center', shortLabel: 'Evidence', role: 'Photo, GPS & EXIF proof', pos: [-1.4, 0, 2.9], accent: '#0e7490' },
-  { id: 'officer_approval', order: 8, label: 'Officer Approval Center', shortLabel: 'Officer Gate', role: 'Authoritative human review', pos: [-4.4, 0, 1.8], accent: '#8a5415' },
-  { id: 'citizen_notification', order: 9, label: 'Citizen Notification Center', shortLabel: 'Citizen', role: 'Updates & verified closure', pos: [-6.6, 0, 0.2], accent: '#206444' },
+  { id: 'ai_understanding', order: 1, label: 'Analyze Grievance', shortLabel: 'Analysis', role: 'Department AI execution', pos: [-6.5, 0, -2.15], accent: '#0e7490' },
+  { id: 'contractor_discovery', order: 2, label: 'Select Contractor', shortLabel: 'Selection', role: 'Contractor selection and assignment records', pos: [-3.25, 0, -2.15], accent: '#0e7490' },
+  { id: 'contractor_comms', order: 3, label: 'Automated Contractor Message', shortLabel: 'Dispatch', role: 'Email, WhatsApp and phone attempts', pos: [0.0, 0, -2.15], accent: '#0e7490' },
+  { id: 'acceptance', order: 4, label: 'Contractor Acceptance', shortLabel: 'Response', role: 'Acceptance, refusal or timeout', pos: [3.25, 0, -2.15], accent: '#0e7490' },
+  { id: 'assignment_notice', order: 5, label: 'Citizen Assignment Notification', shortLabel: 'Citizen update', role: 'Contractor confirmation message', pos: [6.5, 0, -2.15], accent: '#0e7490' },
+  { id: 'field_ops', order: 6, label: 'Work Execution', shortLabel: 'Fieldwork', role: 'Work started and progress', pos: [4.875, 0, 2.15], accent: '#0e7490' },
+  { id: 'evidence_verification', order: 7, label: 'Evidence Submission', shortLabel: 'Evidence', role: 'Completion evidence uploaded', pos: [1.625, 0, 2.15], accent: '#0e7490' },
+  { id: 'officer_approval', order: 8, label: 'Evidence Approval', shortLabel: 'Approval', role: 'Recorded officer or agent decisions', pos: [-1.625, 0, 2.15], accent: '#0e7490' },
+  { id: 'citizen_notification', order: 9, label: 'Resolution Notification', shortLabel: 'Resolution', role: 'Citizen completion message', pos: [-4.875, 0, 2.15], accent: '#0e7490' },
 ]
 
 export interface StationRuntimeState {
@@ -53,49 +53,74 @@ export interface StationRuntimeState {
   contractorResponse: string | null
 }
 
-function classifyEventToStation(ev: SharedDomainEvent): StationId {
-  const t = ev.event_type.toLowerCase()
-  if (ev.source_group === 'group2_approval' || t.includes('approval') || t.includes('verified')) {
-    return 'officer_approval'
+function transition(ev: SharedDomainEvent) {
+  return String(ev.payload?.to_status ?? ev.contractor_response ?? ev.status ?? '').toUpperCase()
+}
+
+export function classifyEventToStation(ev: SharedDomainEvent): StationId | null {
+  const type = ev.event_type.toLowerCase()
+  if (type === 'citizen_contractor_confirmed') return 'assignment_notice'
+  if (type === 'citizen_completed') return 'citizen_notification'
+  if (ev.source_group === 'group2_approval') {
+    return !ev.payload?.action_type || ev.payload.action_type === 'VERIFY_RESOLUTION' ? 'officer_approval' : null
   }
-  if (t.includes('evidence') || t.includes('photo') || t.includes('exif')) {
-    return 'evidence_verification'
+  if (/evidence_(approved|rejected)/.test(type)) return 'officer_approval'
+  if (ev.source_group === 'group3_agent') return type.startsWith('agent.execution.') ? 'ai_understanding' : null
+  const status = transition(ev)
+  if (type === 'contractor.assignment.updated') {
+    if (status === 'COMPLETION_SUBMITTED') return 'evidence_verification'
+    if (['IN_PROGRESS', 'ON_HOLD', 'COMPLETED', 'OVERDUE'].includes(status)) return 'field_ops'
   }
-  if (t.includes('notify') || t.includes('notification') || t.includes('closed') || t.includes('resolved')) {
-    return 'citizen_notification'
+  if (type === 'contractor.assignment.timeout' && ev.payload?.to_status === 'OVERDUE') return 'field_ops'
+  if (/work_started|fieldwork/.test(type)) return 'field_ops'
+  if (/evidence_submitted|completion_submitted/.test(type)) return 'evidence_verification'
+  if (/assignment[._](accepted|declined|rejected|timeout)|acknowledgement.received|confirmation_expired/.test(type)
+    || ['ACCEPTED', 'DECLINED', 'REJECTED', 'TIMEOUT', 'EXPIRED'].includes(status)) return 'contractor_comms'
+  if (/assignment_dispatch|phone_fallback|invite_sent|acknowledgement.requested/.test(type)) return 'contractor_comms'
+  if (/discover|reassigned|assignment[._](created|updated)/.test(type)) return 'contractor_discovery'
+  return null
+}
+
+// Contractor replies belong to the communications history but have a separate model.
+export function workflowStage(ev: SharedDomainEvent): StationId | null {
+  const id = classifyEventToStation(ev)
+  if (id === 'contractor_comms' && (/accepted|declined|rejected|timeout|expired|acknowledgement.received/i.test(ev.event_type)
+    || ['ACCEPTED', 'DECLINED', 'REJECTED', 'TIMEOUT', 'EXPIRED'].includes(transition(ev)))) return 'acceptance'
+  return id
+}
+
+function eventState(ev: SharedDomainEvent, id: StationId): StationState {
+  const status = (ev.delivery_status || transition(ev)).toUpperCase()
+  const type = ev.event_type.toLowerCase()
+  if (/FAIL|REJECT|DECLIN|TIMEOUT|EXPIRED|OVERDUE|CANCEL|DENIED/.test(status)
+    || /failed|declined|rejected|timeout|expired/.test(type)) return 'failed'
+  if (id === 'contractor_comms' || id === 'assignment_notice' || id === 'citizen_notification') {
+    if (status === 'DELIVERED') return 'completed'
+    if (status === 'SENT') return 'processing'
+    return 'waiting'
   }
-  if (t.includes('work_started') || t.includes('field') || t.includes('in_progress')) {
-    return 'field_ops'
+  if (id === 'acceptance') return status === 'ACCEPTED' || type.endsWith('accepted') ? 'completed' : 'waiting'
+  if (id === 'officer_approval') return status === 'APPROVED' || type.endsWith('evidence_approved') ? 'completed' : 'review_required'
+  if (id === 'evidence_verification') return 'completed'
+  if (id === 'contractor_discovery' && (ev.contractor_id || ev.assignment_id)) return 'completed'
+  if (status === 'COMPLETED' || type === 'agent.execution.completed') return 'completed'
+  if (status === 'ON_HOLD' || status.includes('PENDING')) return 'waiting'
+  return 'processing'
+}
+
+export function hasRejectionOrReassignment(events: SharedDomainEvent[]): boolean {
+  for (const ev of [...events].reverse()) {
+    const stage = workflowStage(ev)
+    if (stage === 'acceptance') return eventState(ev, stage) === 'failed'
+    if (stage === 'contractor_discovery') return Boolean(ev.payload?.previous_work_order_id) || /reassigned/i.test(ev.event_type) || transition(ev) === 'REASSIGNED'
   }
-  if (
-    t.includes('email') ||
-    t.includes('whatsapp') ||
-    t.includes('call') ||
-    t.includes('invite') ||
-    t.includes('comm') ||
-    t.includes('rejected') ||
-    t.includes('accepted') ||
-    ev.delivery_status !== null ||
-    ev.contractor_response !== null
-  ) {
-    return 'contractor_comms'
-  }
-  if (t.includes('discover') || t.includes('assignment_created') || t.includes('work_order') || t.includes('contractor')) {
-    return 'contractor_discovery'
-  }
-  if (t.includes('rout') || t.includes('department') || t.includes('sla')) {
-    return 'department_routing'
-  }
-  if (ev.source_group === 'group3_agent' || t.includes('ai') || t.includes('agent') || t.includes('classif')) {
-    return 'ai_understanding'
-  }
-  return 'intake'
+  return false
 }
 
 export function deriveStationStates(
   events: SharedDomainEvent[],
   canonicalStatus?: string | null,
-): Record<StationId, StationRuntimeState> {
+) {
   const map = {} as Record<StationId, StationRuntimeState>
   for (const meta of WORKFLOW_STATIONS) {
     map[meta.id] = {
@@ -111,27 +136,25 @@ export function deriveStationStates(
   }
 
   for (const ev of events) {
-    const sid = classifyEventToStation(ev)
+    const sid = workflowStage(ev)
+    if (!sid) continue
     const bucket = map[sid]
     bucket.events.push(ev)
     bucket.eventCount += 1
     bucket.lastEventAt = ev.occurred_at
-    if (ev.delivery_status) bucket.deliveryStatus = ev.delivery_status
-    if (ev.contractor_response) bucket.contractorResponse = ev.contractor_response
+    bucket.deliveryStatus = ev.delivery_status
+    bucket.contractorResponse = sid === 'acceptance' ? ev.contractor_response : null
 
-    const statusLower = (ev.status || '').toLowerCase()
-    const typeLower = ev.event_type.toLowerCase()
-    if (typeLower.includes('fail') || statusLower.includes('fail') || statusLower.includes('reject')) {
-      bucket.state = sid === 'contractor_comms' ? 'waiting' : 'failed'
-    } else if (typeLower.includes('escalat') || statusLower.includes('escalat')) {
-      bucket.state = 'escalated'
-    } else if (statusLower.includes('pending') || statusLower.includes('waiting') || statusLower.includes('review')) {
-      bucket.state = 'review_required'
-    } else if (statusLower.includes('running') || statusLower.includes('progress')) {
-      bucket.state = 'processing'
-    } else {
-      bucket.state = 'completed'
+    bucket.state = eventState(ev, sid)
+    if (sid === 'acceptance' && bucket.state === 'failed') {
+      map.contractor_comms.state = 'waiting'
+      map.contractor_comms.contractorResponse = ev.contractor_response
+      map.contractor_comms.lastSummary = 'Contractor response requires follow-up.'
     }
+    if (sid === 'acceptance' && bucket.state === 'completed') {
+      map.contractor_comms.contractorResponse = ev.contractor_response
+    }
+
 
     const summaryRaw = ev.payload?.summary
     bucket.lastSummary =
@@ -140,31 +163,12 @@ export function deriveStationStates(
         : `${ev.event_type} (${ev.status || 'recorded'})`
   }
 
-  // Honest baseline illumination for the intake station when a real grievance record is selected
-  if (canonicalStatus) {
-    const statusUp = canonicalStatus.toUpperCase()
-    if (map.intake.eventCount === 0) {
-      map.intake.state = 'completed'
-      map.intake.lastSummary = `Grievance record active (status: ${canonicalStatus}).`
-    }
-    if (
-      (statusUp === 'PENDING_REVIEW' || statusUp === 'AWAITING_VERIFICATION') &&
-      map.officer_approval.state === 'idle'
-    ) {
-      map.officer_approval.state = 'review_required'
-      map.officer_approval.lastSummary = `Case is currently ${canonicalStatus.replace(/_/g, ' ')} — officer decision required.`
-    }
-    if (statusUp === 'IN_PROGRESS' && map.field_ops.state === 'idle') {
-      map.field_ops.state = 'processing'
-      map.field_ops.lastSummary = 'Grievance is marked IN_PROGRESS.'
-    }
-    if ((statusUp === 'RESOLVED' || statusUp === 'CLOSED') && map.citizen_notification.state === 'idle') {
-      map.citizen_notification.state = 'completed'
-      map.citizen_notification.lastSummary = `Grievance reached ${canonicalStatus}.`
-    }
+  // Retain the intake lookup for consumers of the original mapper.
+  const intake = {
+    state: canonicalStatus ? 'completed' : 'idle',
+    status: canonicalStatus ?? null,
   }
-
-  return map
+  return { ...map, intake }
 }
 
 export const STATE_VISUALS: Record<
@@ -178,7 +182,7 @@ export const STATE_VISUALS: Record<
     icon: '○',
   },
   processing: {
-    label: 'Processing',
+    label: 'In progress',
     colorHex: 0x06b6d4,
     badgeClass: 'border-cyan-300 bg-cyan-50 text-cyan-800',
     icon: '◎',
