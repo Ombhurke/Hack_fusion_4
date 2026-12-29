@@ -12,7 +12,7 @@ import json
 import time
 from collections import Counter
 from dataclasses import dataclass, field
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -204,6 +204,8 @@ def evaluate_effective_policy(
     """Compute the authoritative `EffectivePolicyDecision` with zero silent fallbacks."""
     cid = (category_id or "").strip().upper()
     clean_taluka = " ".join((taluka_name or "").strip().split())
+    if isinstance(submitted_date, datetime):
+        submitted_date = submitted_date.date()
 
     cat = snapshot.categories.get(cid)
     if cat is None:
