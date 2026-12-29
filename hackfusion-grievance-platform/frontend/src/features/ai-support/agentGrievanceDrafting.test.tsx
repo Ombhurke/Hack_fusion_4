@@ -1016,7 +1016,7 @@ describe('LokSuno Sahayak interactive grievance pre-filling', () => {
 
     // Sahayak remains open so voice playback is not cut off after prefill
     expect(
-      screen.getByRole('button', { name: /Close LokSuno Support Assistant/i }),
+      screen.getByRole('button', { name: /Minimise assistant/i }),
     ).toBeInTheDocument()
     expect(
       screen.getByText(/You rejected location access, so I left the Locality \/ Area field blank/i),
