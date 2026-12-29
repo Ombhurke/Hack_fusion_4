@@ -2284,6 +2284,9 @@ def process_contractor_voice_fallback_job(
         return {"outcome": "blocked_unknown_reconcile", "called": False, "idempotency_key": idempotency_key}
     if cur_status != "PENDING_CONFIRMATION":
         return {"outcome": "ASSIGNMENT_NO_LONGER_PENDING", "called": False, "idempotency_key": idempotency_key}
+    # Never treat missing or "unresolved" policy version as authorization!
+    if not policy_ver.strip() or policy_ver.strip().lower() == "unresolved":
+        return {"outcome": "MISSING_POLICY_VERSION", "called": False, "idempotency_key": idempotency_key}
 
     e164, valid_phone = normalize_e164_phone(phone)
     cmd = CommunicationCommand(
@@ -2297,7 +2300,7 @@ def process_contractor_voice_fallback_job(
         recipient_ref=str(aid),
         case_version=expected_case_ver,
         workflow_epoch=expected_epoch,
-        policy_version=policy_ver or "unresolved",
+        policy_version=policy_ver.strip(),
         order_version=expected_order_ver,
         contractor_assignment_id=aid,
         consent_confirmed=voice_consent_active,
@@ -2307,7 +2310,7 @@ def process_contractor_voice_fallback_job(
         cmd,
         current_case_version=cur_case_ver,
         current_workflow_epoch=cur_epoch,
-        current_policy_version=policy_ver or "unresolved",
+        current_policy_version=policy_ver.strip(),
         current_order_version=cur_order_ver,
         recipient_verified=bool(valid_phone and e164 and voice_consent_active),
     )
@@ -2439,7 +2442,7 @@ def sweep_confirmation_timeouts_and_calls(
                     "case_version": case_ver,
                     "workflow_epoch": wf_epoch,
                     "order_version": order_ver,
-                    "policy_version": "unresolved",
+                    "policy_version": None,
                     "objective_type": "contractor_confirmation",
                     "attempt_number": attempt_num,
                 }

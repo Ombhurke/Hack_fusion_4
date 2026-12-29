@@ -81,7 +81,19 @@ class _QueueConn:
         if "current_setting('role')" in sql:
             row = ("authenticated", "")
         elif "contractor_contact_id" in sql:
-            row = (DEPT_ID, 7, CITIZEN_ID, CONTACT_ID, 3)
+            row = (
+                DEPT_ID,
+                7,
+                CITIZEN_ID,
+                CONTACT_ID,
+                3,
+                "verified",
+                1,
+                True,
+                True,
+                "+919876543210",
+                "+919876543210",
+            )
         elif "RETURNING id::text" in sql:
             row = (str(uuid.uuid4()),)
         elif "SUM(" in sql.upper() or "COUNT(" in sql.upper():
@@ -96,7 +108,7 @@ class _QueueConn:
 
 
 DEPT_ID, CITIZEN_ID, CONTACT_ID = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
-ASSIGNMENT_ID, GRIEVANCE_ID = uuid.uuid4(), uuid.uuid4()
+ASSIGNMENT_ID, GRIEVANCE_ID, OFFICER_ID = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
 
 
 def _queue(conn: _QueueConn, settings: Settings, **overrides: object) -> DeliveryOutcome:
@@ -108,6 +120,11 @@ def _queue(conn: _QueueConn, settings: Settings, **overrides: object) -> Deliver
         "to_phone": "9876543210",
         "body_text": "Work order",
         "idempotency_key": "assign:1:contractor:whatsapp",
+        "policy_version": "v1",
+        "expected_case_version": 7,
+        "expected_workflow_epoch": 3,
+        "expected_order_version": 1,
+        "approved_by_user_id": OFFICER_ID,
     }
     fields.update(overrides)
     return queue_meta_whatsapp(conn, settings, **fields)  # type: ignore[arg-type]
@@ -185,6 +202,11 @@ def test_service_routes_by_provider() -> None:
         "grievance_id": GRIEVANCE_ID,
         "tracking_ref": "LS-TEST-1",
         "idempotency_key": "k",
+        "policy_version": "v1",
+        "expected_case_version": 7,
+        "expected_workflow_epoch": 3,
+        "expected_order_version": 1,
+        "approved_by_user_id": OFFICER_ID,
     }
     args = {"to_phone": "9876543210", "body_text": "Hi", **fields}
     assert _send_whatsapp(conn, _meta_settings(), dispatcher, **args).delivery_status == "QUEUED"

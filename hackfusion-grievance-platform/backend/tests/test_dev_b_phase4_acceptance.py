@@ -69,11 +69,16 @@ def _policy(
 
 
 def test_4a_queue_meta_whatsapp_enforces_lab_mock_receipt_without_send() -> None:
-    cfg = Settings(_env_file=None, whatsapp_enabled=False, whatsapp_send_enabled=False)  # type: ignore[call-arg]
+    lab_cfg = Settings(  # type: ignore[call-arg]
+        _env_file=None,
+        hackfusion_strict_profile=True,
+        whatsapp_enabled=False,
+        whatsapp_send_enabled=False,
+    )
     conn = MagicMock()
     out = queue_meta_whatsapp(
         conn,
-        cfg,
+        lab_cfg,
         audience="CONTRACTOR",
         assignment_id=uuid.uuid4(),
         grievance_id=uuid.uuid4(),
@@ -82,6 +87,8 @@ def test_4a_queue_meta_whatsapp_enforces_lab_mock_receipt_without_send() -> None
         body_text="Work order test",
         idempotency_key="cmd-mock-001",
         policy_version="v1",
+        expected_case_version=2,
+        expected_workflow_epoch=1,
         lab_mock_only=True,
         mock_webhook_id="mock_wh_99",
     )
@@ -92,10 +99,99 @@ def test_4a_queue_meta_whatsapp_enforces_lab_mock_receipt_without_send() -> None
     # Must persist an honest lab-mode receipt row (never passed off as live delivery).
     assert any("app.contractor_communication_logs" in str(c.args[0]) for c in conn.execute.call_args_list)
 
+    # Caller CANNOT self-select lab_mock_only when server forbids it (strict off or live send on).
+    non_lab_cfg = Settings(  # type: ignore[call-arg]
+        _env_file=None,
+        hackfusion_strict_profile=False,
+        whatsapp_enabled=False,
+        whatsapp_send_enabled=False,
+    )
+    forbid_strict = queue_meta_whatsapp(
+        conn,
+        non_lab_cfg,
+        audience="CONTRACTOR",
+        assignment_id=uuid.uuid4(),
+        grievance_id=uuid.uuid4(),
+        tracking_ref="LS-2026-MOCK-DENY1",
+        to_phone="+919665486040",
+        body_text="Blocked",
+        idempotency_key="cmd-mock-deny-1",
+        policy_version="v1",
+        expected_case_version=1,
+        expected_workflow_epoch=1,
+        lab_mock_only=True,
+        mock_webhook_id="mock_wh_deny1",
+    )
+    assert forbid_strict.delivery_status == "FAILED"
+    assert forbid_strict.error_code == "LAB_MOCK_MODE_FORBIDDEN"
+
+    live_send_cfg = Settings(  # type: ignore[call-arg]
+        _env_file=None,
+        hackfusion_strict_profile=True,
+        whatsapp_enabled=True,
+        whatsapp_send_enabled=True,
+    )
+    forbid_live = queue_meta_whatsapp(
+        conn,
+        live_send_cfg,
+        audience="CONTRACTOR",
+        assignment_id=uuid.uuid4(),
+        grievance_id=uuid.uuid4(),
+        tracking_ref="LS-2026-MOCK-DENY2",
+        to_phone="+919665486040",
+        body_text="Blocked",
+        idempotency_key="cmd-mock-deny-2",
+        policy_version="v1",
+        expected_case_version=1,
+        expected_workflow_epoch=1,
+        lab_mock_only=True,
+        mock_webhook_id="mock_wh_deny2",
+    )
+    assert forbid_live.delivery_status == "FAILED"
+    assert forbid_live.error_code == "LAB_MOCK_MODE_FORBIDDEN"
+
+    # Missing or "unresolved" policy_version rejected (never defaulted).
+    no_pol = queue_meta_whatsapp(
+        conn,
+        lab_cfg,
+        audience="CONTRACTOR",
+        assignment_id=uuid.uuid4(),
+        grievance_id=uuid.uuid4(),
+        tracking_ref="LS-2026-MOCK-NOPOL",
+        to_phone="+919665486040",
+        body_text="Blocked",
+        idempotency_key="cmd-mock-nopol",
+        policy_version="unresolved",
+        expected_case_version=1,
+        expected_workflow_epoch=1,
+        lab_mock_only=True,
+        mock_webhook_id="mock_wh_nopol",
+    )
+    assert no_pol.delivery_status == "FAILED"
+    assert no_pol.error_code == "MISSING_POLICY_VERSION"
+
+    # Missing expected_case_version / workflow_epoch rejected (never defaulted to 1).
+    no_ver = queue_meta_whatsapp(
+        conn,
+        lab_cfg,
+        audience="CONTRACTOR",
+        assignment_id=uuid.uuid4(),
+        grievance_id=uuid.uuid4(),
+        tracking_ref="LS-2026-MOCK-NOVER",
+        to_phone="+919665486040",
+        body_text="Blocked",
+        idempotency_key="cmd-mock-nover",
+        policy_version="v1",
+        lab_mock_only=True,
+        mock_webhook_id="mock_wh_nover",
+    )
+    assert no_ver.delivery_status == "FAILED"
+    assert no_ver.error_code == "MISSING_EXPECTED_VERSION_BINDING"
+
     # Missing assignment_id on lab mock contractor origin fails closed.
     bad = queue_meta_whatsapp(
         conn,
-        cfg,
+        lab_cfg,
         audience="CONTRACTOR",
         assignment_id=None,
         grievance_id=uuid.uuid4(),
@@ -103,11 +199,90 @@ def test_4a_queue_meta_whatsapp_enforces_lab_mock_receipt_without_send() -> None
         to_phone="+919665486040",
         body_text="Bad",
         idempotency_key="cmd-mock-002",
+        policy_version="v1",
+        expected_case_version=1,
+        expected_workflow_epoch=1,
         lab_mock_only=True,
         mock_webhook_id="mock_wh_100",
     )
     assert bad.delivery_status == "FAILED"
     assert bad.error_code == "MISSING_ASSIGNMENT_ID"
+
+
+def test_4a_live_queue_rejects_destination_phone_mismatch_and_unresolved_policy() -> None:
+    live_cfg = Settings(  # type: ignore[call-arg]
+        _env_file=None,
+        whatsapp_enabled=True,
+        whatsapp_send_enabled=True,
+        whatsapp_provider="meta_cloud",
+        meta_whatsapp_access_token="tok-test",
+        meta_whatsapp_phone_number_id="123456",
+        meta_whatsapp_display_number="+919665486040",
+        meta_whatsapp_app_secret="test-app-secret",
+    )
+    gid = uuid.uuid4()
+    aid = uuid.uuid4()
+    cid = uuid.uuid4()
+    dept = uuid.uuid4()
+    cit = uuid.uuid4()
+
+    def _make_conn(fc_phone: str) -> MagicMock:
+        c = MagicMock()
+        tx = MagicMock()
+        tx.__enter__ = MagicMock(return_value=None)
+        tx.__exit__ = MagicMock(return_value=False)
+        c.transaction.return_value = tx
+        c.execute.side_effect = [
+            MagicMock(fetchone=MagicMock(return_value=("authenticated", ""))),  # previous role
+            MagicMock(),  # set_role worker
+            MagicMock(
+                fetchone=MagicMock(
+                    return_value=(dept, 2, cit, cid, 1, "verified", 3, False, False, fc_phone, "")
+                )
+            ),
+            MagicMock(),  # restore role
+        ]
+        return c
+
+    # Mismatched destination number vs authorized DB contact MUST fail closed.
+    mismatch = queue_meta_whatsapp(
+        _make_conn("+919665486040"),
+        live_cfg,
+        audience="CONTRACTOR",
+        assignment_id=aid,
+        grievance_id=gid,
+        tracking_ref="LS-2026-DEST1",
+        to_phone="+919999999999",
+        body_text="Wrong destination",
+        idempotency_key="cmd-dest-mismatch",
+        policy_version="v2",
+        expected_case_version=2,
+        expected_workflow_epoch=1,
+        expected_order_version=3,
+        approved_by_user_id=uuid.uuid4(),
+    )
+    assert mismatch.delivery_status == "FAILED"
+    assert mismatch.error_code == "DESTINATION_PHONE_MISMATCH"
+
+    # Matching destination but "unresolved" policy_version MUST fail closed.
+    unresolved = queue_meta_whatsapp(
+        _make_conn("+919665486040"),
+        live_cfg,
+        audience="CONTRACTOR",
+        assignment_id=aid,
+        grievance_id=gid,
+        tracking_ref="LS-2026-POL1",
+        to_phone="+919665486040",
+        body_text="Unresolved policy",
+        idempotency_key="cmd-pol-unresolved",
+        policy_version="unresolved",
+        expected_case_version=2,
+        expected_workflow_epoch=1,
+        expected_order_version=3,
+        approved_by_user_id=uuid.uuid4(),
+    )
+    assert unresolved.delivery_status == "FAILED"
+    assert unresolved.error_code == "MISSING_POLICY_VERSION"
 
 
 def test_4a_waiver_request_requires_explicit_policy_flag_and_reason() -> None:
@@ -180,6 +355,21 @@ def test_4a_voice_worker_loads_outbox_and_db_snapshot_and_is_registered(
     # Missing dedicated voice consent blocks call honestly (contractor phone != voice consent!).
     nocons = _run_with_row(("LS-2026-VJOB1", 2, 1, 3, "PENDING_CONFIRMATION", "", "+919665486040", "opted_in"))
     assert nocons["outcome"] in {"RECIPIENT_NOT_VERIFIED", "CONSENT_REQUIRED"} and nocons["called"] is False
+
+    # Missing or "unresolved" policy_version in outbox payload fails closed.
+    bad_pol_payload = {**outbox_payload, "policy_version": "unresolved"}
+    bad_pol = _run_with_row(
+        ("LS-2026-VJOB1", 2, 1, 3, "PENDING_CONFIRMATION", "", "+919665486040", "opted_in"),
+        ob_payload=bad_pol_payload,
+    )
+    assert bad_pol["outcome"] == "MISSING_POLICY_VERSION" and bad_pol["called"] is False
+
+    none_pol_payload = {**outbox_payload, "policy_version": None}
+    none_pol = _run_with_row(
+        ("LS-2026-VJOB1", 2, 1, 3, "PENDING_CONFIRMATION", "", "+919665486040", "opted_in"),
+        ob_payload=none_pol_payload,
+    )
+    assert none_pol["outcome"] == "MISSING_POLICY_VERSION" and none_pol["called"] is False
 
 
 # ---- 4B: Shared incident execution, safe fanout & C001 V1->V2->V3->V4 policy evolution ----
