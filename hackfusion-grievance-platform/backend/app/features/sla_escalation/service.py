@@ -483,8 +483,8 @@ def get_grievance_escalation_history(
         resolve_staff_scopes(conn, actor.user_id)
         g_row = conn.execute(
             f"""
-            SELECT id, tracking_ref
-            FROM app.grievances
+            SELECT g.id, g.tracking_ref
+            FROM app.grievances g
             WHERE {where_clause};
             """,
             (lookup_val,),
