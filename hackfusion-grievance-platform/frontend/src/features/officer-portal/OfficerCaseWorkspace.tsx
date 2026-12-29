@@ -494,9 +494,9 @@ export const OfficerCaseWorkspace: React.FC<OfficerCaseWorkspaceProps> = ({
             <button
               type="button"
               onClick={onClose}
-              className="rounded border border-slate-300 bg-white px-2 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50 lg:hidden"
+              className="rounded border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50"
             >
-              ← Inbox
+              &larr; Back to Grievances
             </button>
             <span
               translate="no"
@@ -535,20 +535,13 @@ export const OfficerCaseWorkspace: React.FC<OfficerCaseWorkspaceProps> = ({
             >
               Ask AI Companion
             </a>
-            <button
-              type="button"
-              onClick={onClose}
-              className="hidden rounded border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50 lg:inline-flex"
-            >
-              {t('officerQueue.closePreview')}
-            </button>
           </div>
         </div>
 
         <h2
           translate="no"
           data-private-content="true"
-          className="notranslate truncate text-base font-medium text-slate-900"
+          className="notranslate text-base font-medium text-slate-900"
         >
           {item.title}
         </h2>

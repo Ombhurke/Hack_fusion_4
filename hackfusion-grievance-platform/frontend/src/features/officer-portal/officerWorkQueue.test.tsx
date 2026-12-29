@@ -656,4 +656,36 @@ describe('LokSuno O7 Department Work Queue UI', () => {
     expect(screen.getByText('Gateway timeout while searching queue.')).toBeInTheDocument()
     expect(screen.queryByText('LS-2026-W001')).not.toBeInTheDocument()
   })
+
+  it('opens grievance in a full dedicated page without side-by-side list and returns cleanly on Back to Grievances', async () => {
+    window.history.replaceState({}, '', '/officer/grievances')
+    mockSignedInOfficer()
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = typeof input === 'string' ? input : input.toString()
+      if (url.includes('/staff') || url.includes('/notes') || url.includes('/assignment') || url.includes('/transitions')) {
+        return new Response(JSON.stringify({ items: [], notes: [], staff: [], allowed_transitions: [] }), { status: 200 })
+      }
+      if (url.includes('/sla')) {
+        return new Response(JSON.stringify({}), { status: 404 })
+      }
+      return new Response(JSON.stringify(sampleQueueResponse()), { status: 200 })
+    })
+
+    render(<OfficerWorkQueuePage />)
+    expect(await screen.findByText('LS-2026-W001')).toBeInTheDocument()
+    expect(screen.getByLabelText('Search cases')).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Open case' }))
+
+    expect(await screen.findByRole('region', { name: 'Authorized queue case summary' })).toBeInTheDocument()
+    expect(screen.queryByLabelText('Search cases')).not.toBeInTheDocument()
+    expect(window.location.pathname).toBe('/officer/grievances/LS-2026-W001')
+
+    fireEvent.click(screen.getAllByRole('button', { name: /Back to Grievances/i })[0])
+
+    expect(await screen.findByLabelText('Search cases')).toBeInTheDocument()
+    expect(screen.queryByRole('region', { name: 'Authorized queue case summary' })).not.toBeInTheDocument()
+    expect(window.location.pathname).toBe('/officer/grievances')
+  })
 })
