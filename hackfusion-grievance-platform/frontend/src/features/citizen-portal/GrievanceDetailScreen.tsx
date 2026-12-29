@@ -27,6 +27,7 @@ import {
 } from '../ai-case'
 import { CitizenCorrectionSection } from './CitizenCorrectionSection'
 import { LiveWardQueueCard } from './LiveWardQueueCard'
+import { CitizenVoiceActionCard } from '../voice/VoicePortalWidgets'
 
 interface GrievanceDetailScreenProps {
   detail: GrievanceDetail | null
@@ -640,6 +641,11 @@ export const GrievanceDetailScreen: React.FC<GrievanceDetailScreenProps> = ({
       <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-12">
         <div className="space-y-6 lg:col-span-5">
           <LiveWardQueueCard trackingRef={detail.tracking_ref} />
+
+          <CitizenVoiceActionCard
+            trackingRef={detail.tracking_ref}
+            canonicalStatus={detail.canonical_status}
+          />
 
           <CitizenActivityTimeline
             trackingRef={detail.tracking_ref}

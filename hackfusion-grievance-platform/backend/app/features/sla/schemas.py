@@ -24,6 +24,8 @@ class SlaBreakdownResponse(BaseModel):
     working_days: list[int]
     holidays_skipped: list[date]
     non_working_days_skipped: int
+    holiday_calendar_configured: bool = False
+    sla_calendar_basis: str = "default_mon_fri_no_holidays"
     sla_due_at: datetime
     critical_ack_due_at: datetime | None
     sla_health: str

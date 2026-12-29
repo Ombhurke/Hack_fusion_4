@@ -136,7 +136,8 @@ def get_grievance_sla_breakdown(
                     g.critical_ack_due_at,
                     g.sla_calendar_version,
                     g.created_at,
-                    g.resolved_at
+                    g.resolved_at,
+                    g.category_id
                 FROM app.grievances g
                 JOIN app.category_master cm ON cm.category_id = g.category_id
                 WHERE {where_sql}
@@ -163,6 +164,14 @@ def get_grievance_sla_breakdown(
 
         cal_version, tz_name, working_days, is_24x7 = _load_department_calendar(conn, department_id)
         holidays = _load_state_holidays(conn, created_at.date())
+        from app.features.sla.risk import load_category_historical_durations
+
+        hist_stats = load_category_historical_durations(
+            conn,
+            category_id=str(row[11]),
+            department_id=department_id,
+            priority=priority,
+        )
 
     computed = compute_sla_deadlines(
         created_at,
@@ -184,6 +193,16 @@ def get_grievance_sla_breakdown(
     )
     remaining_hours = round((effective_due - now).total_seconds() / 3600.0, 2)
 
+    holiday_calendar_configured = len(holidays) > 0
+    if is_24x7:
+        sla_calendar_basis = "24x7_calendar_days"
+    elif cal_version != "DEFAULT-IST-V1" and holiday_calendar_configured:
+        sla_calendar_basis = "configured_working_days_with_holidays"
+    elif cal_version != "DEFAULT-IST-V1":
+        sla_calendar_basis = "configured_working_days_no_holidays"
+    else:
+        sla_calendar_basis = "default_mon_fri_no_holidays"
+
     return SlaBreakdownResponse(
         grievance_id=row[0],
         tracking_ref=row[1],
@@ -196,6 +215,8 @@ def get_grievance_sla_breakdown(
         working_days=list(working_days),
         holidays_skipped=list(computed.holidays_skipped),
         non_working_days_skipped=computed.non_working_days_skipped,
+        holiday_calendar_configured=holiday_calendar_configured,
+        sla_calendar_basis=sla_calendar_basis,
         sla_due_at=effective_due,
         critical_ack_due_at=effective_ack,
         sla_health=health,
@@ -206,6 +227,7 @@ def get_grievance_sla_breakdown(
             now,
             canonical_status=canonical_status,
             resolved_at=resolved_at,
+            historical_stats=hist_stats,
         ),
     )
 

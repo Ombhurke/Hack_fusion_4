@@ -1,0 +1,456 @@
+"""FastAPI router mounting Stage 7 Voice Integration under /api/v1/voice.
+
+Default dependencies wire the real `PostgresCoreCaseReader`, `PostgresIntakeDependencies`,
+`PostgresStatusReader`, `CoreWhatsAppHandoffAdapter`, and durable `SqliteVoiceBridgeStore`
+(or `PostgresVoiceBridgeStore` once the additive migration is approved and applied).
+"""
+
+from __future__ import annotations
+
+import json
+import uuid
+from functools import lru_cache
+
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
+
+from app.core.auth import AuthenticatedCitizen, get_current_citizen
+from app.core.config import Settings, get_settings
+from app.core.database import open_rls_transaction
+from app.features.voice_bridge.adapters import (
+    CoreInboundIntakeAdapter,
+    CoreInboundStatusAdapter,
+    CoreWhatsAppHandoffAdapter,
+    PostgresCoreCaseReader,
+    PostgresEmployeeReviewSink,
+    PostgresIntakeDependencies,
+    PostgresStatusReader,
+)
+from app.features.voice_bridge.contracts import (
+    CitizenVoiceSessionRequest,
+    ConfirmVoiceDraftSubmitRequest,
+    OfficerSuggestionDecisionRequest,
+    OfficerVoiceSessionRequest,
+    VoiceAdminOperationsResponse,
+    VoiceCallSuggestionRequest,
+    VoiceCaseOverviewResponse,
+    VoiceClarificationResultInput,
+    VoiceIntakeDraftRequest,
+    VoiceIntakeDraftResponse,
+    VoiceReadinessResponse,
+    VoiceSessionBindRequest,
+    VoiceSessionTokenResponse,
+    VoiceToolConsentRequest,
+    VoiceToolStatusRequest,
+    VoiceToolWhatsAppHandoffRequest,
+    VoiceVerificationResultInput,
+)
+from app.features.voice_bridge.service import VoiceIntegrationService
+from app.features.voice_bridge.store import create_default_voice_store
+from app.services import admin_service, officer_queue_service
+
+router = APIRouter(prefix="/voice", tags=["voice-bridge"])
+
+
+@lru_cache(maxsize=4)
+def _build_default_service_cached(db_backend: str, db_path: str) -> VoiceIntegrationService:
+    settings = get_settings()
+    _ = (db_backend, db_path)
+    return VoiceIntegrationService(
+        case_reader=PostgresCoreCaseReader(settings),
+        intake_adapter=CoreInboundIntakeAdapter(deps=PostgresIntakeDependencies()),
+        status_adapter=CoreInboundStatusAdapter(reader=PostgresStatusReader()),
+        wa_adapter=CoreWhatsAppHandoffAdapter(),
+        review_sink=PostgresEmployeeReviewSink(settings),
+        store=create_default_voice_store(settings),
+    )
+
+
+def get_voice_integration_service(
+    settings: Settings = Depends(get_settings),
+) -> VoiceIntegrationService:
+    return _build_default_service_cached(
+        settings.voice_bridge_store_backend,
+        settings.voice_bridge_db_path,
+    )
+
+
+def get_officer_department_scope(
+    actor: AuthenticatedCitizen = Depends(get_current_citizen),
+    settings: Settings = Depends(get_settings),
+) -> tuple[AuthenticatedCitizen, set[str]]:
+    """Verify active officer/supervisor role & load authoritative department IDs/codes from DB."""
+    with open_rls_transaction(actor.user_id, settings=settings) as conn:
+        scopes = officer_queue_service._load_active_staff_scope(conn, actor.user_id)
+    allowed: set[str] = set()
+    for dept in scopes:
+        allowed.add(str(dept.department_id))
+        if dept.department_code:
+            allowed.add(str(dept.department_code))
+    return actor, allowed
+
+
+def require_voice_admin(
+    actor: AuthenticatedCitizen = Depends(get_current_citizen),
+    settings: Settings = Depends(get_settings),
+) -> AuthenticatedCitizen:
+    """Verify active platform administrator access using canonical admin_service."""
+    admin_service.verify_admin_session(actor, settings)
+    return actor
+
+
+def _validate_requested_dept(department_id: str | None, allowed: set[str]) -> str | None:
+    if department_id is not None and department_id not in allowed:
+        raise HTTPException(status_code=403, detail="Cross-department access denied.")
+    return department_id
+
+
+def _extract_tool_cap(
+    x_voice_objective_cap: str | None = Header(default=None),
+    x_voice_inbound_cap: str | None = Header(default=None),
+) -> str | None:
+    return x_voice_objective_cap or x_voice_inbound_cap
+
+
+@router.get("/readiness", response_model=VoiceReadinessResponse)
+def get_voice_readiness(
+    settings: Settings = Depends(get_settings),
+    svc: VoiceIntegrationService = Depends(get_voice_integration_service),
+) -> VoiceReadinessResponse:
+    return VoiceReadinessResponse(**svc.get_readiness(settings))
+
+
+@router.post("/citizen/session", response_model=VoiceSessionTokenResponse)
+def create_citizen_voice_session(
+    payload: CitizenVoiceSessionRequest,
+    citizen: AuthenticatedCitizen = Depends(get_current_citizen),
+    settings: Settings = Depends(get_settings),
+    svc: VoiceIntegrationService = Depends(get_voice_integration_service),
+) -> VoiceSessionTokenResponse:
+    res = svc.issue_scoped_token(
+        settings,
+        actor_user_id=citizen.user_id,
+        actor_role="citizen",
+        department_id=None,
+        objective_type=payload.mode,
+        case_ref=payload.case_ref,
+        case_version=payload.case_version,
+        cycle_id=payload.cycle_id,
+        language=payload.language,
+        consent_confirmed=payload.consent_confirmed,
+        identity_verified=True,  # Verified via Supabase JWT!
+        reserve_budget=True,
+        mint_live_url=True,
+    )
+    return VoiceSessionTokenResponse(**res)
+
+
+@router.post("/sessions/{session_id}/bind")
+def bind_voice_session_conversation(
+    session_id: str,
+    payload: VoiceSessionBindRequest,
+    actor: AuthenticatedCitizen = Depends(get_current_citizen),
+    svc: VoiceIntegrationService = Depends(get_voice_integration_service),
+) -> dict:
+    return svc.bind_session_conversation(
+        session_id,
+        payload.conversation_id,
+        actor_user_id=actor.user_id,
+    )
+
+
+@router.post("/sessions/{session_id}/end")
+def end_voice_session(
+    session_id: str,
+    actor: AuthenticatedCitizen = Depends(get_current_citizen),
+    svc: VoiceIntegrationService = Depends(get_voice_integration_service),
+) -> dict:
+    return svc.end_session(session_id, actor_user_id=actor.user_id)
+
+
+@router.post("/citizen/drafts", response_model=VoiceIntakeDraftResponse)
+def save_citizen_voice_draft(
+    payload: VoiceIntakeDraftRequest,
+    citizen: AuthenticatedCitizen = Depends(get_current_citizen),
+    settings: Settings = Depends(get_settings),
+    svc: VoiceIntegrationService = Depends(get_voice_integration_service),
+) -> VoiceIntakeDraftResponse:
+    return VoiceIntakeDraftResponse(**svc.save_confirmed_voice_draft(settings, citizen, payload))
+
+
+@router.post("/citizen/drafts/{draft_id}/confirm-submit", response_model=VoiceIntakeDraftResponse)
+def confirm_submit_citizen_voice_draft(
+    draft_id: str,
+    payload: ConfirmVoiceDraftSubmitRequest,
+    citizen: AuthenticatedCitizen = Depends(get_current_citizen),
+    settings: Settings = Depends(get_settings),
+    svc: VoiceIntegrationService = Depends(get_voice_integration_service),
+) -> VoiceIntakeDraftResponse:
+    res = svc.confirm_submit_voice_draft(
+        settings,
+        citizen,
+        draft_id,
+        human_confirmed=payload.human_confirmed,
+        idempotency_key=payload.idempotency_key,
+    )
+    return VoiceIntakeDraftResponse(**res)
+
+
+@router.get("/officer/cases/{case_ref}", response_model=VoiceCaseOverviewResponse)
+def get_officer_voice_case(
+    case_ref: str,
+    department_id: str | None = Query(default=None),
+    officer_scope: tuple[AuthenticatedCitizen, set[str]] = Depends(get_officer_department_scope),
+    svc: VoiceIntegrationService = Depends(get_voice_integration_service),
+) -> VoiceCaseOverviewResponse:
+    _officer, allowed = officer_scope
+    verified_dept = _validate_requested_dept(department_id, allowed)
+    return VoiceCaseOverviewResponse(
+        **svc.get_officer_case_overview(
+            case_ref,
+            officer_department_id=verified_dept,
+            allowed_department_ids=allowed,
+        )
+    )
+
+
+@router.post("/officer/cases/{case_ref}/suggest")
+def suggest_officer_voice_call(
+    case_ref: str,
+    payload: VoiceCallSuggestionRequest,
+    department_id: str | None = Query(default=None),
+    officer_scope: tuple[AuthenticatedCitizen, set[str]] = Depends(get_officer_department_scope),
+    settings: Settings = Depends(get_settings),
+    svc: VoiceIntegrationService = Depends(get_voice_integration_service),
+) -> dict:
+    _officer, allowed = officer_scope
+    verified_dept = _validate_requested_dept(department_id, allowed)
+    return svc.suggest_call(
+        settings,
+        case_ref=case_ref,
+        officer_department_id=verified_dept,
+        allowed_department_ids=allowed,
+        req=payload,
+    )
+
+
+@router.post("/officer/suggestions/{suggestion_id}/decision")
+def decide_officer_voice_suggestion(
+    suggestion_id: str,
+    payload: OfficerSuggestionDecisionRequest,
+    department_id: str | None = Query(default=None),
+    officer_scope: tuple[AuthenticatedCitizen, set[str]] = Depends(get_officer_department_scope),
+    settings: Settings = Depends(get_settings),
+    svc: VoiceIntegrationService = Depends(get_voice_integration_service),
+) -> dict:
+    officer, allowed = officer_scope
+    verified_dept = _validate_requested_dept(department_id, allowed)
+    return svc.decide_suggestion(
+        settings,
+        suggestion_id=suggestion_id,
+        officer_department_id=verified_dept,
+        allowed_department_ids=allowed,
+        decided_by_user_id=officer.user_id,
+        decision=payload.decision,
+        note=payload.note,
+    )
+
+
+@router.post("/officer/cases/{case_ref}/session", response_model=VoiceSessionTokenResponse)
+def create_officer_voice_session(
+    case_ref: str,
+    payload: OfficerVoiceSessionRequest,
+    department_id: str | None = Query(default=None),
+    officer_scope: tuple[AuthenticatedCitizen, set[str]] = Depends(get_officer_department_scope),
+    settings: Settings = Depends(get_settings),
+    svc: VoiceIntegrationService = Depends(get_voice_integration_service),
+) -> VoiceSessionTokenResponse:
+    officer, allowed = officer_scope
+    verified_dept = _validate_requested_dept(department_id, allowed)
+    overview = svc.get_officer_case_overview(
+        case_ref,
+        officer_department_id=verified_dept,
+        allowed_department_ids=allowed,
+    )
+    res = svc.issue_scoped_token(
+        settings,
+        actor_user_id=officer.user_id,
+        actor_role="officer",
+        department_id=verified_dept or overview.get("department_id"),
+        objective_type=payload.mode,
+        case_ref=case_ref,
+        case_version=payload.case_version,
+        cycle_id=payload.cycle_id,
+        language=payload.language,
+        consent_confirmed=payload.consent_confirmed,
+        identity_verified=True,
+        reserve_budget=True,
+        mint_live_url=True,
+    )
+    return VoiceSessionTokenResponse(**res)
+
+
+# ---- Unified capability-scoped tools shared by PSTN phone & browser voice ----
+
+
+@router.post("/tools/context")
+def tool_voice_context(
+    cap: str | None = Depends(_extract_tool_cap),
+    settings: Settings = Depends(get_settings),
+    svc: VoiceIntegrationService = Depends(get_voice_integration_service),
+) -> dict:
+    svc.assert_enabled(settings)
+    sess = svc.verify_tool_capability(cap)
+    case_ref = sess.get("case_ref")
+    obj = svc.source_adapter.load_objective(case_ref) if (case_ref and svc.source_adapter) else None
+    return {
+        "session_id": sess["session_id"],
+        "objective_type": sess["objective_type"],
+        "language": sess.get("language", "en"),
+        "consent_confirmed": bool(sess.get("consent_confirmed")),
+        "identity_verified": bool(sess.get("identity_verified")),
+        "objective": obj,
+    }
+
+
+@router.post("/tools/consent")
+def tool_voice_consent(
+    payload: VoiceToolConsentRequest,
+    cap: str | None = Depends(_extract_tool_cap),
+    settings: Settings = Depends(get_settings),
+    svc: VoiceIntegrationService = Depends(get_voice_integration_service),
+) -> dict:
+    svc.assert_enabled(settings)
+    sess = svc.verify_tool_capability(cap)
+    updated = svc.store.mark_session_consent(sess["session_id"], payload.consent_confirmed)
+    if not payload.consent_confirmed:
+        svc.end_session(sess["session_id"], final_outcome="released")
+    return {"session_id": sess["session_id"], "consent_confirmed": bool(updated and updated.get("consent_confirmed"))}
+
+
+@router.post("/tools/clarification")
+def tool_voice_clarification(
+    payload: VoiceClarificationResultInput,
+    cap: str | None = Depends(_extract_tool_cap),
+    settings: Settings = Depends(get_settings),
+    svc: VoiceIntegrationService = Depends(get_voice_integration_service),
+) -> dict:
+    sess = svc.verify_tool_capability(cap)
+    if not sess.get("consent_confirmed"):
+        raise HTTPException(status_code=403, detail="Explicit session consent required.")
+    if sess.get("case_ref") and sess["case_ref"] != payload.case_ref:
+        raise HTTPException(status_code=403, detail="Capability not scoped to requested case_ref.")
+    return svc.ingest_clarification_result(settings, payload)
+
+
+@router.post("/tools/verification")
+def tool_voice_verification(
+    payload: VoiceVerificationResultInput,
+    cap: str | None = Depends(_extract_tool_cap),
+    settings: Settings = Depends(get_settings),
+    svc: VoiceIntegrationService = Depends(get_voice_integration_service),
+) -> dict:
+    sess = svc.verify_tool_capability(cap)
+    if not sess.get("consent_confirmed"):
+        raise HTTPException(status_code=403, detail="Explicit session consent required.")
+    if sess.get("case_ref") and sess["case_ref"] != payload.case_ref:
+        raise HTTPException(status_code=403, detail="Capability not scoped to requested case_ref.")
+    if sess.get("cycle_id") and str(sess["cycle_id"]) != payload.cycle_id:
+        raise HTTPException(status_code=403, detail="Capability not scoped to requested verification cycle.")
+    return svc.ingest_verification_result(settings, payload)
+
+
+@router.post("/tools/intake", response_model=VoiceIntakeDraftResponse)
+def tool_voice_intake_draft(
+    payload: VoiceIntakeDraftRequest,
+    cap: str | None = Depends(_extract_tool_cap),
+    settings: Settings = Depends(get_settings),
+    svc: VoiceIntegrationService = Depends(get_voice_integration_service),
+) -> VoiceIntakeDraftResponse:
+    sess = svc.verify_tool_capability(cap)
+    if not sess.get("consent_confirmed") or not sess.get("identity_verified") or not sess.get("actor_user_id"):
+        raise HTTPException(status_code=401, detail="Verified identity and explicit consent required for draft creation.")
+    citizen = AuthenticatedCitizen(user_id=uuid.UUID(str(sess["actor_user_id"])), email=None)
+    return VoiceIntakeDraftResponse(**svc.save_confirmed_voice_draft(settings, citizen, payload))
+
+
+@router.post("/tools/status")
+def tool_voice_status(
+    payload: VoiceToolStatusRequest,
+    cap: str | None = Depends(_extract_tool_cap),
+    settings: Settings = Depends(get_settings),
+    svc: VoiceIntegrationService = Depends(get_voice_integration_service),
+) -> dict:
+    svc.assert_enabled(settings)
+    sess = svc.verify_tool_capability(cap)
+    if not sess.get("consent_confirmed") or not sess.get("identity_verified") or not sess.get("actor_user_id"):
+        raise HTTPException(status_code=401, detail="Verified identity required before case status disclosure.")
+    citizen = AuthenticatedCitizen(user_id=uuid.UUID(str(sess["actor_user_id"])), email=None)
+    return svc.status_adapter.get_citizen_safe_status(
+        settings,
+        citizen=citizen,
+        grievance_id=uuid.UUID(payload.grievance_id),
+    )
+
+
+@router.post("/tools/whatsapp-handoff")
+def tool_voice_whatsapp_handoff(
+    payload: VoiceToolWhatsAppHandoffRequest,
+    cap: str | None = Depends(_extract_tool_cap),
+    settings: Settings = Depends(get_settings),
+    svc: VoiceIntegrationService = Depends(get_voice_integration_service),
+) -> dict:
+    svc.assert_enabled(settings)
+    sess = svc.verify_tool_capability(cap)
+    if not sess.get("consent_confirmed") or not sess.get("identity_verified"):
+        raise HTTPException(status_code=401, detail="Verified identity and session consent required.")
+    return svc.evaluate_whatsapp_handoff(
+        settings,
+        recipient_e164=payload.recipient_e164,
+        explicit_channel_consent=payload.explicit_channel_consent,
+        has_verified_consented_whatsapp=False,
+    )
+
+
+# ---- Admin Voice Operations (genuine persisted data, department-filtered) ----
+
+
+@router.get("/admin/operations", response_model=VoiceAdminOperationsResponse)
+def get_admin_voice_operations(
+    department_id: str | None = Query(default=None),
+    limit: int = Query(default=40, ge=1, le=100),
+    _admin: AuthenticatedCitizen = Depends(require_voice_admin),
+    settings: Settings = Depends(get_settings),
+    svc: VoiceIntegrationService = Depends(get_voice_integration_service),
+) -> VoiceAdminOperationsResponse:
+    return VoiceAdminOperationsResponse(**svc.get_admin_operations(settings, department_id=department_id, limit=limit))
+
+
+@router.get("/admin/events")
+def get_admin_voice_events(
+    department_id: str | None = Query(default=None),
+    limit: int = Query(default=40, ge=1, le=100),
+    _admin: AuthenticatedCitizen = Depends(require_voice_admin),
+    svc: VoiceIntegrationService = Depends(get_voice_integration_service),
+) -> dict:
+    return {"events": svc.list_admin_events(department_id=department_id, limit=limit)}
+
+
+@router.post("/webhooks/callback")
+async def voice_provider_callback(
+    request: Request,
+    settings: Settings = Depends(get_settings),
+    svc: VoiceIntegrationService = Depends(get_voice_integration_service),
+) -> dict:
+    raw = await request.body()
+    if len(raw) > 2_000_000:
+        raise HTTPException(status_code=413, detail="Callback payload too large.")
+    try:
+        parsed = json.loads(raw or b"{}")
+    except ValueError:
+        raise HTTPException(status_code=400, detail="Invalid JSON callback payload.") from None
+    return svc.handle_provider_callback(
+        settings,
+        signature_header=request.headers.get("elevenlabs-signature", ""),
+        raw_body=raw,
+        payload=parsed,
+    )

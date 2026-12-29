@@ -692,11 +692,19 @@ class PostgresWorkspaceDataProvider(WorkspaceCaseDataProvider):
             elif t_status == "READY" and is_staff:
                 next_action = f"Queued for V4 step ({t_cursor or 'pending'})"
             elif not is_staff:
-                next_action = (
-                    "Department verification and resolution work in progress"
-                    if str(g_row[2]) not in {"RESOLVED", "CLOSED"}
-                    else "Review resolution details and provide feedback"
-                )
+                canon_st = str(g_row[2] or "").upper()
+                if canon_st in {"RESOLVED", "CLOSED"}:
+                    next_action = "Review resolution details and provide feedback"
+                elif canon_st == "SUBMITTED":
+                    next_action = "Submitted — awaiting initial department routing"
+                elif canon_st == "TRIAGE_PENDING":
+                    next_action = "Under initial review — awaiting department routing and officer review"
+                    if not blocker_summary:
+                        blocker_summary = (
+                            "Initial automated routing is pending or requires manual officer review."
+                        )
+                else:
+                    next_action = "Department verification and resolution work in progress"
 
             if wo_row is not None and is_staff and wo_row[8]:
                 if canonical_assigned:

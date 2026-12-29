@@ -119,6 +119,7 @@ class _EmailIntakeRepoMixin:
         *,
         department_id: UUID | None = None,
         grievance_id: UUID | None = None,
+        include_uncorrelated: bool = False,
         limit: int = 50,
     ) -> list[EmailIntakeItemView]:
         with self._open_rls(actor_user_id, self._settings) as conn:
@@ -131,6 +132,38 @@ class _EmailIntakeRepoMixin:
             if grievance_id is not None:
                 clauses.append("i.grievance_id = %s")
                 params.append(str(grievance_id))
+            elif not include_uncorrelated:
+                # Privacy guard: never surface unrelated personal mailbox notifications as
+                # actionable staged mail. Only return items correlated to a department case,
+                # an authorized outbound/communication thread, a grievance reference, or an
+                # explicitly classified civic complaint / review-required intake item.
+                clauses.append(
+                    """(
+                        i.grievance_id IS NOT NULL
+                        OR i.processing_status IN (
+                            'TRIAGED', 'AWAITING_CLAIM', 'NEEDS_IDENTITY_REVIEW',
+                            'CONVERTED_TO_GRIEVANCE', 'FAILED_ATTACHMENT'
+                        )
+                        OR i.is_complaint = true
+                        OR i.subject ~* '\\[?LS-[0-9]{4}-[A-Z0-9]{6,10}\\]?'
+                        OR (
+                            i.provider_thread_id IS NOT NULL
+                            AND (
+                                EXISTS (
+                                    SELECT 1 FROM app.department_email_outbound o
+                                    WHERE o.department_id = i.department_id
+                                      AND o.provider_thread_id = i.provider_thread_id
+                                )
+                                OR EXISTS (
+                                    SELECT 1 FROM app.field_work_communications c
+                                    WHERE c.department_id = i.department_id
+                                      AND c.grievance_id IS NOT NULL
+                                      AND c.provider_thread_id = i.provider_thread_id
+                                )
+                            )
+                        )
+                    )"""
+                )
             where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
             params.append(limit)
             rows = conn.execute(

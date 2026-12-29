@@ -36,6 +36,17 @@ def read_health(settings: Settings = Depends(get_settings)) -> HealthResponse:
     )
 
 
+@router.get(
+    "/compliance/profile",
+    summary="Explicit HackFusion strict-profile activation status",
+)
+def read_compliance_profile(settings: Settings = Depends(get_settings)) -> dict[str, object]:
+    """Expose explicit strict-profile and Nanded-16 taluka restriction status."""
+    from app.services.canonical_catalog_service import get_profile_activation_status
+
+    return get_profile_activation_status(settings)
+
+
 @router.get("/ready", response_model=ReadinessResponse, summary="Service readiness probe")
 def read_readiness(
     response: Response,

@@ -254,14 +254,22 @@ def reassign_grievance(
             if strict_db and next_status != current_status:
                 with conn.cursor() as cur:
                     # Preserve original sla_due_at and critical_ack_due_at; update status via O3.
+                    # Capture locked post-update version after trigger bump (client check passed above).
                     cur.execute(
                         """
                         UPDATE app.grievances
                         SET assigned_officer_id = %s,
                             updated_at = %s
                         WHERE id = %s
+                        RETURNING version
                         """,
                         (payload.new_officer_id, now, grievance_id),
+                    )
+                    post_upd_row = cur.fetchone()
+                    post_update_version = (
+                        int(post_upd_row[0])
+                        if (post_upd_row and post_upd_row[0] is not None)
+                        else current_version
                     )
                     cur.execute(
                         """
@@ -313,8 +321,9 @@ def reassign_grievance(
                         to_status=next_status,  # type: ignore[arg-type]
                         reason_code="REASSIGNED",
                         safe_note=payload.reassignment_reason,
-                        expected_version=current_version,
+                        expected_version=post_update_version,
                     ),
+                    settings=settings,
                 )
             else:
                 with conn.cursor() as cur:

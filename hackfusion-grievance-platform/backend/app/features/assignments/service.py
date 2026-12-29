@@ -558,6 +558,8 @@ def assign_grievance(
         try:
             if strict_db and next_status != current_status:
                 # Explicitly preserve sla_due_at / critical_ack_due_at; transition status via O3.
+                # Capture the locked post-update version so the trigger's bump doesn't cause a
+                # false 409 inside apply_status_transition_in_tx (client lock already passed above).
                 with conn.cursor() as cur:
                     cur.execute(
                         """
@@ -565,8 +567,15 @@ def assign_grievance(
                         SET assigned_officer_id = %s,
                             updated_at = %s
                         WHERE id = %s
+                        RETURNING version
                         """,
                         (payload.assigned_officer_id, now, grievance_id),
+                    )
+                    post_upd_row = cur.fetchone()
+                    post_update_version = (
+                        int(post_upd_row[0])
+                        if (post_upd_row and post_upd_row[0] is not None)
+                        else current_version
                     )
                     cur.execute(
                         """
@@ -618,8 +627,9 @@ def assign_grievance(
                         to_status=next_status,  # type: ignore[arg-type]
                         reason_code="OFFICER_ASSIGNED",
                         safe_note=reason,
-                        expected_version=current_version,
+                        expected_version=post_update_version,
                     ),
+                    settings=settings,
                 )
             else:
                 with conn.cursor() as cur:

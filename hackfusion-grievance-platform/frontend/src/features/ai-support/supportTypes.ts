@@ -229,6 +229,68 @@ export interface SupportSessionResponse {
   messages: SupportMessageRecord[]
 }
 
+export interface SupportSessionListItem {
+  session_id: string
+  status: 'ACTIVE' | 'CLOSED' | 'EXPIRED'
+  preferred_language: SupportedLocale
+  title: string
+  message_count: number
+  active_draft_id?: string | null
+  draft_version?: number | null
+  draft_summaries: GrievanceDraftSummary[]
+  last_activity_at: string
+  expires_at: string
+}
+
+export interface DraftEditableFieldsPatch {
+  title?: string | null
+  description?: string | null
+  category_id?: string | null
+  subcategory?: string | null
+  jurisdiction_id?: string | null
+  locality?: string | null
+  incident_date?: string | null
+  incident_duration?: string | null
+  reference_number?: string | null
+  desired_outcome?: string | null
+}
+
+export interface DraftFieldPatchRequest {
+  expected_version: number
+  source: 'manual_form' | 'sahayak_instruction'
+  fields: DraftEditableFieldsPatch
+  confirm_sensitive_change?: boolean
+  patch_reason?: string | null
+}
+
+export interface DraftFieldPatchResponse {
+  session_id: string
+  draft_id: string
+  draft_version: number
+  patch_id: string
+  applied: boolean
+  is_selective_edit?: boolean
+  requires_confirmation: boolean
+  confirmation_reasons: string[]
+  ambiguous?: boolean
+  ambiguity_note?: string | null
+  changed_fields: string[]
+  before_snapshot: Record<string, string | null>
+  after_snapshot: Record<string, string | null>
+  validation_errors: string[]
+  assistant_reply?: string | null
+  draft_state: GrievanceDraftProgressState
+  draft_summaries: GrievanceDraftSummary[]
+}
+
+export interface ProposeDraftEditRequest {
+  expected_version: number
+  instruction: string
+  current_form_snapshot?: DraftEditableFieldsPatch | null
+  confirm_sensitive_change?: boolean
+  language_hint?: SupportedLocale | null
+}
+
 export interface GuideInstruction {
   action: 'start_tour'
   tour_id: string

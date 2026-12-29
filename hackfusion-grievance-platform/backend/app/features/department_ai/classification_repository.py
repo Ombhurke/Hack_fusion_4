@@ -112,7 +112,13 @@ class ClassificationRepository(Protocol):
     ) -> tuple[UUID, str, UUID | None, UUID | None, UUID | None]: ...
 
 
-def _load_catalogue_in_conn(conn: Any) -> ClassificationCatalogue:
+def _load_catalogue_in_conn(
+    conn: Any,
+    *,
+    strict_hackfusion_profile: bool = False,
+) -> ClassificationCatalogue:
+    from app.services.canonical_catalog_service import is_canonical_nanded_taluka
+
     jur_rows = conn.execute(
         """
         SELECT j.id, j.jurisdiction_code, j.name, j.jurisdiction_level
@@ -128,6 +134,11 @@ def _load_catalogue_in_conn(conn: Any) -> ClassificationCatalogue:
             jurisdiction_level=str(r[3]),
         )
         for r in jur_rows
+        if (
+            not strict_hackfusion_profile
+            or str(r[3]).upper() != "TALUKA"
+            or is_canonical_nanded_taluka(str(r[2]))
+        )
     ]
 
     dj_rows = conn.execute(
@@ -143,7 +154,7 @@ def _load_catalogue_in_conn(conn: Any) -> ClassificationCatalogue:
         ).fetchone()[0]
     )
 
-    if has_split_tables:
+    if has_split_tables and not strict_hackfusion_profile:
         dept_rows = conn.execute(
             """
             SELECT d.id, d.source_department_id, d.department_name, d.service_scope
@@ -171,7 +182,7 @@ def _load_catalogue_in_conn(conn: Any) -> ClassificationCatalogue:
         for r in dept_rows
     ]
 
-    if has_split_tables:
+    if has_split_tables and not strict_hackfusion_profile:
         cat_rows = conn.execute(
             """
             SELECT
@@ -246,7 +257,7 @@ def _load_catalogue_in_conn(conn: Any) -> ClassificationCatalogue:
     ]
 
     routing_overrides: list[CatalogueRoutingOverride] = []
-    if has_split_tables:
+    if has_split_tables and not strict_hackfusion_profile:
         ov_rows = conn.execute(
             """
             SELECT category_id, jurisdiction_id, target_department_id, effective_from
@@ -455,14 +466,20 @@ class PostgresClassificationRepository:
 
     def load_catalogue(self, actor_user_id: UUID) -> ClassificationCatalogue:
         with open_rls_transaction(actor_user_id, self._settings) as conn:
-            return _load_catalogue_in_conn(conn)
+            return _load_catalogue_in_conn(
+                conn,
+                strict_hackfusion_profile=self._settings.hackfusion_strict_profile,
+            )
 
     def load_catalogue_for_system(self) -> ClassificationCatalogue:
         """Trusted backend-only catalogue load for system workflow orchestration."""
         from app.core.database import open_backend_service_transaction
 
         with open_backend_service_transaction(self._settings) as conn:
-            return _load_catalogue_in_conn(conn)
+            return _load_catalogue_in_conn(
+                conn,
+                strict_hackfusion_profile=self._settings.hackfusion_strict_profile,
+            )
 
     def load_grievance_for_classification(
         self, actor_user_id: UUID, ref_or_id: str
@@ -659,7 +676,10 @@ class PostgresClassificationRepository:
                 """
             ).fetchall()
 
-            catalogue = _load_catalogue_in_conn(conn)
+            catalogue = _load_catalogue_in_conn(
+                conn,
+                strict_hackfusion_profile=self._settings.hackfusion_strict_profile,
+            )
             return StaffTriageQueueResponse(
                 items=[_row_to_triage_run(r) for r in rows],
                 work_items=[_row_to_work_item(w) for w in wi_rows],
@@ -728,7 +748,10 @@ class PostgresClassificationRepository:
                 )
                 for e in ev_rows
             ]
-            catalogue = _load_catalogue_in_conn(conn)
+            catalogue = _load_catalogue_in_conn(
+                conn,
+                strict_hackfusion_profile=self._settings.hackfusion_strict_profile,
+            )
             return StaffTriageDetailResponse(
                 triage_run=triage_rec,
                 work_item=work_item,

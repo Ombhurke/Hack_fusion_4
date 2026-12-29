@@ -82,14 +82,14 @@ export const SplitWorkspace: React.FC<SplitWorkspaceProps> = ({
   }
 
   const scrollPaneCls = independentScroll
-    ? 'min-w-0 lg:h-[calc(100vh-144px)] lg:overflow-y-auto lg:overscroll-contain'
+    ? 'min-w-0 lg:h-full lg:min-h-0 lg:overflow-y-auto lg:overscroll-contain'
     : 'min-w-0'
 
   if (resizable && hasDetail && !hasInspector) {
     return (
       <div
         ref={containerRef}
-        className={`flex min-w-0 flex-col lg:flex-row lg:items-stretch ${className}`}
+        className={`flex min-w-0 flex-col lg:h-full lg:min-h-0 lg:flex-row lg:items-stretch ${className}`}
       >
         <section
           className={`${hideListWhenDetailOnNarrow ? 'hidden lg:block' : ''} shrink-0 ${scrollPaneCls} lg:w-[var(--ls-split-left)] lg:pr-2`}
@@ -108,10 +108,10 @@ export const SplitWorkspace: React.FC<SplitWorkspaceProps> = ({
           tabIndex={0}
           onPointerDown={handlePointerDown}
           onKeyDown={handleKeyDown}
-          className="hidden w-2 shrink-0 cursor-col-resize items-center justify-center rounded transition-colors hover:bg-slate-200/70 focus:bg-[#24586D]/20 focus:outline-none lg:flex"
+          className="hidden w-2 shrink-0 cursor-col-resize items-center justify-center rounded transition-colors hover:bg-[var(--ls-hover)] focus:bg-[var(--ls-selected)] focus:outline-none lg:flex"
           title="Drag or use arrow keys to resize panes"
         >
-          <span className="h-12 w-px bg-slate-300" aria-hidden="true" />
+          <span className="h-12 w-px bg-[var(--ls-divider)]" aria-hidden="true" />
         </div>
 
         <section className={`min-w-0 flex-1 ${scrollPaneCls} lg:pl-2`}>{detailPane}</section>
@@ -126,7 +126,7 @@ export const SplitWorkspace: React.FC<SplitWorkspaceProps> = ({
       : 'grid-cols-1 lg:grid-cols-[minmax(320px,420px)_minmax(0,1fr)]'
 
   return (
-    <div className={`grid min-w-0 gap-4 ${gridCols} ${className}`}>
+    <div className={`grid min-w-0 gap-4 lg:h-full lg:min-h-0 ${gridCols} ${className}`}>
       <section className={`${hasDetail && hideListWhenDetailOnNarrow ? 'hidden lg:block' : ''} ${scrollPaneCls}`}>
         {listPane}
       </section>

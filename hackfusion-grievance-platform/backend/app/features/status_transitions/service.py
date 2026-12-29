@@ -698,6 +698,27 @@ def apply_status_transition_in_tx(
             ),
             allow_unprovisioned_fallback=False,
         )
+
+        # Optional milestone WhatsApp outbox row (savepoint-isolated so WhatsApp never
+        # blocks or breaks committed status transitions or in-app notifications).
+        if settings is not None and settings.whatsapp_enabled:
+            try:
+                from app.features.whatsapp.repository import (
+                    enqueue_milestone_whatsapp_if_enabled_in_tx,
+                )
+
+                with conn.transaction():
+                    enqueue_milestone_whatsapp_if_enabled_in_tx(
+                        conn,
+                        settings,
+                        grievance_id=str(grievance_id),
+                        tracking_ref=tracking_ref,
+                        status_history_id=str(history_id),
+                        to_status=payload.to_status,
+                        case_version=next_version,
+                    )
+            except Exception:
+                pass
     except HTTPException:
         raise
     except (errors.InsufficientPrivilege, AuditPersistenceError) as exc:

@@ -2,6 +2,7 @@ import React from 'react'
 import { WorkspaceShell } from '../../components/WorkspaceShell'
 import { Button, InlineNotice, StatusBadge } from '../../components/ui'
 import { navigateSpa } from '../ai-support/tourEngine'
+import { WhatsAppChannelStatusPanel } from '../agent-operations/WhatsAppChannelStatusPanel'
 import { AdminAuthStateView } from './AdminAuthGate'
 import { getAdminNavItems } from './adminNav'
 import { useAdminSessionGate } from './useAdminSessionGate'
@@ -48,6 +49,8 @@ export const AdminSettingsPage: React.FC = () => {
             </Button>
           </div>
         </section>
+
+        <WhatsAppChannelStatusPanel />
       </div>
     </WorkspaceShell>
   )

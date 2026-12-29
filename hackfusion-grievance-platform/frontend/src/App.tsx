@@ -54,6 +54,11 @@ const AdminExecutionExplorerPage = lazy(() =>
     default: m.AdminExecutionExplorerPage,
   })),
 )
+const AdminLiveOfficePage = lazy(() =>
+  import('./features/agent-operations/pixel-workspace/AdminLiveOfficePage').then((m) => ({
+    default: m.AdminLiveOfficePage,
+  })),
+)
 const PublicTraceViewerPage = lazy(() =>
   import('./features/agent-operations/PublicTraceViewerPage').then((m) => ({
     default: m.PublicTraceViewerPage,
@@ -453,6 +458,14 @@ export function App() {
     }
     if (pathname.startsWith('/admin/settings')) {
       return <AdminSettingsPage key="admin-settings" />
+    }
+    if (pathname.startsWith('/admin/live-office')) {
+      return (
+        <AdminLiveOfficePage
+          key="admin-live-office"
+          initialDepartmentId={searchParams.get('dept')}
+        />
+      )
     }
     if (pathname.startsWith('/admin/executions/')) {
       const rawRunId = pathname.slice('/admin/executions/'.length).split('/')[0]

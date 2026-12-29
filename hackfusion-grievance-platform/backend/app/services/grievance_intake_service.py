@@ -94,61 +94,30 @@ def load_category_policy(
     category_id: str,
     subcategory: str | None = None,
     jurisdiction_id: uuid.UUID | None = None,
+    strict_hackfusion_profile: bool = False,
 ) -> CategoryPolicySnapshot:
-    """Load authoritative policy row from app.category_master + effective split overrides."""
-    jur_str = str(jurisdiction_id) if jurisdiction_id else None
-    cat_row = conn.execute(
-        """
-        SELECT
-            cm.category_id,
-            cm.category_name,
-            cm.subcategory,
-            COALESCE(ov.target_department_id, cm.responsible_department_id) AS eff_dept_id,
-            d.department_name,
-            d.is_exempt_24x7,
-            cm.sla_days,
-            cm.sensitive,
-            cm.identity_hiding,
-            cm.default_priority,
-            cm.auto_resolution_allowed
-        FROM app.category_master cm
-        LEFT JOIN LATERAL (
-            SELECT o.target_department_id
-            FROM app.department_routing_overrides o
-            WHERE o.category_id = cm.category_id
-              AND o.is_active = true
-              AND o.effective_from <= now()
-              AND (
-                  o.jurisdiction_id IS NULL
-                  OR (%s::uuid IS NOT NULL AND o.jurisdiction_id = %s::uuid)
-              )
-            ORDER BY (o.jurisdiction_id IS NOT NULL) DESC, o.effective_from DESC
-            LIMIT 1
-        ) ov ON true
-        JOIN app.departments d ON d.id = COALESCE(ov.target_department_id,
-            cm.responsible_department_id)
-        WHERE cm.category_id = %s;
-        """,
-        (jur_str, jur_str, category_id.strip()),
-    ).fetchone()
-    if cat_row is None or (subcategory is not None and cat_row[2] != subcategory):
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-            detail="Selected category and subcategory combination is invalid.",
-        )
+    """Load authoritative policy row via `canonical_catalog_service` (zero silent defaults)."""
+    from app.services.canonical_catalog_service import load_authoritative_category_policy
 
+    auth = load_authoritative_category_policy(
+        conn,
+        category_id=category_id,
+        subcategory=subcategory,
+        jurisdiction_id=jurisdiction_id,
+        strict_hackfusion_profile=strict_hackfusion_profile,
+    )
     return CategoryPolicySnapshot(
-        category_id=str(cat_row[0]),
-        category_name=str(cat_row[1]),
-        subcategory=str(cat_row[2]),
-        department_id=cat_row[3],
-        department_name=str(cat_row[4]),
-        is_exempt_24x7=bool(cat_row[5]),
-        sla_days=int(cat_row[6]),
-        sensitive=bool(cat_row[7]),
-        identity_hiding=bool(cat_row[8]),
-        default_priority=str(cat_row[9]),
-        auto_resolution_allowed=bool(cat_row[10]),
+        category_id=auth.category_id,
+        category_name=auth.category_name,
+        subcategory=auth.subcategory,
+        department_id=auth.responsible_department_id,
+        department_name=auth.department_name,
+        is_exempt_24x7=auth.is_exempt_24x7,
+        sla_days=auth.sla_days,
+        sensitive=auth.sensitive,
+        identity_hiding=auth.identity_hiding,
+        default_priority=auth.default_priority,
+        auto_resolution_allowed=auth.auto_resolution_allowed,
     )
 
 
@@ -777,12 +746,16 @@ def create_manual_grievance_idempotent(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="Please complete your citizen profile before raising a grievance.",
             )
+        from app.services.citizen_service import assert_citizen_submission_eligible
+
+        assert_citizen_submission_eligible(conn, citizen.user_id, settings)
 
         category = load_category_policy(
             conn,
             category_id=payload.category_id,
             subcategory=payload.subcategory,
             jurisdiction_id=payload.jurisdiction_id,
+            strict_hackfusion_profile=settings.hackfusion_strict_profile,
         )
 
         juris_row = conn.execute(
@@ -800,6 +773,10 @@ def create_manual_grievance_idempotent(
             )
 
         jurisdiction_id, taluka_name = juris_row
+        if settings.hackfusion_strict_profile:
+            from app.services.canonical_catalog_service import require_canonical_nanded_taluka
+
+            require_canonical_nanded_taluka(str(taluka_name), strict=True)
         preferred_language = str(profile[1] or "en")
         reporter_name = str(profile[0]).strip()
 

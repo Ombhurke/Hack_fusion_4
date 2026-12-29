@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react'
 import {
   deleteSavedConversation,
   loadSavedConversations,
+  purgeUserChatHistory,
   upsertSavedConversation,
   type SavedSahayakConversation,
 } from './chatHistoryStorage'
@@ -20,6 +21,7 @@ import {
   MAX_EVIDENCE_FILES_PER_GRIEVANCE,
   validateClientEvidenceFile,
 } from '../evidence/evidence-utils'
+import { CitizenVoiceActionCard } from '../voice/VoicePortalWidgets'
 import {
   cleanCitizenIssueStatement,
   extractAiDraftFromMessages,
@@ -35,6 +37,9 @@ import {
 } from './agentDraftEngine'
 import {
   type AgentGpsPayload,
+  DRAFT_PATCH_CONFIRM_EVENT,
+  DRAFT_PATCHED_EVENT,
+  getActiveBoundFormSnapshot,
   loadCitizenDraftMemory,
   publishAgentPrefillDraft,
   requestCitizenPortalNewGrievance,
@@ -68,7 +73,9 @@ import {
   cancelHandoffTicket,
   controlGuidanceSession,
   createSupportSession,
+  listSupportSessions,
   observeGuidanceProgress,
+  proposeDraftEdit,
   requestCallback,
   requestHumanHandoff,
   resumeSupportSession,
@@ -353,6 +360,7 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
   const [voiceStatus, setVoiceStatus] = useState<'idle' | 'initializing' | 'listening' | 'speaking'>(
     'idle',
   )
+  const [showVoiceCallCard, setShowVoiceCallCard] = useState(false)
   const idCounterRef = useRef(0)
   const nextId = (prefix: string) => {
     idCounterRef.current += 1
@@ -408,8 +416,167 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
   }, [])
 
   // Restore session on mount so minimize/reopen & page navigation preserve conversation
+  const resumeReqSeqRef = useRef(0)
+
+  const applyAuthoritativeSession = React.useCallback(
+    (
+      res: Awaited<ReturnType<typeof resumeSupportSession>>,
+      tok: string | null,
+    ) => {
+      syncSessionId(res.session_id)
+      setAnonToken(tok)
+      setLocale(res.preferred_language)
+      if (typeof window !== 'undefined') {
+        window.sessionStorage.setItem(
+          SESSION_STORAGE_KEY,
+          JSON.stringify({ sessionId: res.session_id, anonToken: tok }),
+        )
+      }
+      const savedGuidance = res.conversation_state?.guidance_state
+      if (
+        savedGuidance &&
+        ['GUIDING', 'WAITING_FOR_USER', 'REPLANNING', 'PAUSED'].includes(savedGuidance.status)
+      ) {
+        setGuidanceState(savedGuidance)
+      } else {
+        setGuidanceState(null)
+      }
+      const convState = res.conversation_state ?? null
+      const resumedSummaries = Array.isArray(res.draft_summaries)
+        ? res.draft_summaries
+        : []
+      const resolvedActiveDraftId =
+        res.active_draft_id !== undefined
+          ? res.active_draft_id
+          : (convState?.active_draft_id ?? null)
+
+      const activeDraftState =
+        (resolvedActiveDraftId && convState?.drafts?.[resolvedActiveDraftId]) ||
+        convState?.draft_state ||
+        null
+      const activeSummary = resolvedActiveDraftId
+        ? resumedSummaries.find((s) => s.draft_id === resolvedActiveDraftId)
+        : undefined
+      const hasActiveOrNonIdleDraft = Boolean(
+        resolvedActiveDraftId ||
+          activeDraftState?.active ||
+          (activeDraftState?.stage && activeDraftState.stage !== 'idle'),
+      )
+      const resolvedDraftVersion =
+        res.draft_version !== undefined
+          ? res.draft_version
+          : hasActiveOrNonIdleDraft
+            ? (activeDraftState?.version ?? activeSummary?.version ?? null)
+            : null
+      syncDraftMeta(
+        resumedSummaries,
+        resolvedActiveDraftId,
+        typeof resolvedDraftVersion === 'number' && resolvedDraftVersion >= 1
+          ? resolvedDraftVersion
+          : null,
+      )
+
+      if (activeDraftState && hasActiveOrNonIdleDraft) {
+        const { flow, confirmedGps } = buildHydratedDraftFlow(
+          INITIAL_DRAFT_FLOW,
+          activeDraftState,
+        )
+        latestGpsRef.current = confirmedGps
+        setDraftFlow((prev) => ({
+          ...flow,
+          categories: prev.categories,
+          jurisdictions: prev.jurisdictions,
+        }))
+      } else {
+        latestGpsRef.current = null
+        setDraftFlow((prev) => ({
+          ...INITIAL_DRAFT_FLOW,
+          categories: prev.categories,
+          jurisdictions: prev.jurisdictions,
+        }))
+      }
+
+      const lastAssistantIdx = (() => {
+        for (let i = res.messages.length - 1; i >= 0; i -= 1) {
+          if (res.messages[i].role !== 'citizen') return i
+        }
+        return -1
+      })()
+
+      const restoredMessages: ChatEntry[] = res.messages.map((m, idx) => {
+        const isLatestAssistant = idx === lastAssistantIdx
+        const attachActiveCard =
+          isLatestAssistant &&
+          activeDraftState &&
+          hasActiveOrNonIdleDraft &&
+          activeDraftState.lifecycle_stage !== 'submitted' &&
+          activeDraftState.lifecycle_stage !== 'cancelled'
+        const promptKind =
+          attachActiveCard && activeDraftState.stage === 'gathering_info'
+            ? !activeDraftState.location_confirmed &&
+              activeDraftState.missing_fields?.some((f) =>
+                ['locality', 'taluka_name', 'location', 'jurisdiction_id'].includes(f),
+              )
+              ? ('address' as const)
+              : undefined
+            : attachActiveCard &&
+                activeDraftState.stage === 'ready_to_prefill' &&
+                activeDraftState.evidence_status === 'not_decided' &&
+                (activeDraftState.attachment_ids?.length ?? 0) === 0
+              ? ('photo_choice' as const)
+              : undefined
+        return {
+          id: m.message_id,
+          role: m.role === 'citizen' ? 'citizen' : 'assistant',
+          content: m.content,
+          intent: m.intent ?? undefined,
+          citations: m.citations,
+          draftActiveQa: Boolean(
+            attachActiveCard && activeDraftState.stage === 'gathering_info',
+          ),
+          draftPromptKind: promptKind,
+          grievanceDraft:
+            attachActiveCard && activeDraftState.stage === 'ready_to_prefill'
+              ? {
+                  title:
+                    activeDraftState.known_facts?.title ||
+                    activeDraftState.label ||
+                    'Grievance draft',
+                  description:
+                    activeDraftState.known_facts?.description || m.content,
+                  category_id: activeDraftState.category_id || undefined,
+                  category_name: activeDraftState.category_name || undefined,
+                  category_hint: activeDraftState.category_name || undefined,
+                  department_name: activeDraftState.department_name || undefined,
+                  jurisdiction_id: activeDraftState.jurisdiction_id || undefined,
+                  taluka_name: activeDraftState.taluka_name || undefined,
+                  locality: activeDraftState.locality || undefined,
+                  location_source: activeDraftState.location_source,
+                  location_confirmed: activeDraftState.location_confirmed,
+                  incident_date: activeDraftState.incident_date ?? undefined,
+                  incident_duration: activeDraftState.incident_duration ?? undefined,
+                  reference_number: activeDraftState.reference_number || undefined,
+                  desired_outcome: activeDraftState.desired_outcome || undefined,
+                  ready_to_prefill: true,
+                }
+              : undefined,
+          attachments: m.attachments?.map((att) => ({
+            filename: att.filename,
+            fileKind: att.file_kind,
+            status: att.analysis_status,
+            errorReason: att.error_reason,
+          })),
+        }
+      })
+      setMessages(restoredMessages)
+    },
+    [syncDraftMeta, syncSessionId],
+  )
+
+  // Restore session on mount so minimize/reopen & page navigation preserve conversation
   useEffect(() => {
     let cancelled = false
+    const reqSeq = ++resumeReqSeqRef.current
     const raw =
       typeof window !== 'undefined' ? window.sessionStorage.getItem(SESSION_STORAGE_KEY) : null
     if (!raw) return
@@ -425,81 +592,12 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
         }
         try {
           const res = await resumeSupportSession(saved.sessionId, jwt, saved.anonToken)
-          if (cancelled) return
-          syncSessionId(res.session_id)
-          setAnonToken(saved.anonToken ?? null)
-          setLocale(res.preferred_language)
-          const savedGuidance = res.conversation_state?.guidance_state
-          if (
-            savedGuidance &&
-            ['GUIDING', 'WAITING_FOR_USER', 'REPLANNING', 'PAUSED'].includes(savedGuidance.status)
-          ) {
-            setGuidanceState(savedGuidance)
-          }
-          // Hydrate authoritative drafts, active draft ID/version, and location provenance on reload
-          const convState = res.conversation_state ?? null
-          const resumedSummaries = Array.isArray(res.draft_summaries)
-            ? res.draft_summaries
-            : []
-          const resolvedActiveDraftId =
-            res.active_draft_id !== undefined
-              ? res.active_draft_id
-              : (convState?.active_draft_id ?? null)
-
-          const activeDraftState =
-            (resolvedActiveDraftId && convState?.drafts?.[resolvedActiveDraftId]) ||
-            convState?.draft_state ||
-            null
-          const activeSummary = resolvedActiveDraftId
-            ? resumedSummaries.find((s) => s.draft_id === resolvedActiveDraftId)
-            : undefined
-          const hasActiveOrNonIdleDraft = Boolean(
-            resolvedActiveDraftId ||
-              activeDraftState?.active ||
-              (activeDraftState?.stage && activeDraftState.stage !== 'idle'),
-          )
-          const resolvedDraftVersion =
-            res.draft_version !== undefined
-              ? res.draft_version
-              : hasActiveOrNonIdleDraft
-                ? (activeDraftState?.version ?? activeSummary?.version ?? null)
-                : null
-          syncDraftMeta(
-            resumedSummaries,
-            resolvedActiveDraftId,
-            typeof resolvedDraftVersion === 'number' && resolvedDraftVersion >= 1
-              ? resolvedDraftVersion
-              : null,
-          )
-
-          if (activeDraftState && hasActiveOrNonIdleDraft) {
-            const { flow, confirmedGps } = buildHydratedDraftFlow(
-              INITIAL_DRAFT_FLOW,
-              activeDraftState,
-            )
-            latestGpsRef.current = confirmedGps
-            setDraftFlow((prev) => ({
-              ...flow,
-              categories: prev.categories,
-              jurisdictions: prev.jurisdictions,
-            }))
-          }
-          setMessages(
-            res.messages.map((m) => ({
-              id: m.message_id,
-              role: m.role === 'citizen' ? 'citizen' : 'assistant',
-              content: m.content,
-              citations: m.citations,
-              attachments: m.attachments?.map((att) => ({
-                filename: att.filename,
-                fileKind: att.file_kind,
-                status: att.analysis_status,
-                errorReason: att.error_reason,
-              })),
-            })),
-          )
+          if (cancelled || reqSeq !== resumeReqSeqRef.current) return
+          applyAuthoritativeSession(res, saved.anonToken ?? null)
         } catch {
-          window.sessionStorage.removeItem(SESSION_STORAGE_KEY)
+          if (!cancelled && reqSeq === resumeReqSeqRef.current) {
+            window.sessionStorage.removeItem(SESSION_STORAGE_KEY)
+          }
         }
       })()
     } catch {
@@ -508,20 +606,59 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
     return () => {
       cancelled = true
     }
-  }, [resolveActiveAuthToken, syncDraftMeta, syncSessionId])
+  }, [applyAuthoritativeSession, resolveActiveAuthToken])
 
   useEffect(() => {
     if (typeof window === 'undefined') return
     const handleOpenEvent = (event: Event) => {
-      const detail = (event as CustomEvent<{ prompt?: string }>).detail
+      const detail = (
+        event as CustomEvent<{
+          prompt?: string
+          draftId?: string | null
+          draftVersion?: number | null
+          sessionId?: string | null
+        }>
+      ).detail
       setIsOpen(true)
+      if (detail?.sessionId && detail.sessionId !== activeSessionIdRef.current) {
+        const reqSeq = ++resumeReqSeqRef.current
+        void resolveActiveAuthToken().then((jwt) => {
+          if (!jwt) return
+          void resumeSupportSession(detail.sessionId!, jwt, null)
+            .then((res) => {
+              if (reqSeq !== resumeReqSeqRef.current) return
+              applyAuthoritativeSession(res, null)
+              if (detail.draftId) {
+                syncDraftMeta(res.draft_summaries ?? [], detail.draftId, detail.draftVersion ?? null)
+              }
+            })
+            .catch(() => {
+              // Keep current state safely
+            })
+        })
+      } else if (detail?.draftId) {
+        syncDraftMeta(
+          undefined,
+          detail.draftId,
+          typeof detail.draftVersion === 'number' ? detail.draftVersion : undefined,
+        )
+      }
       if (detail?.prompt) {
         setInput(detail.prompt)
       }
     }
+    const handleEscape = (event: KeyboardEvent) => {
+      if (event.key === 'Escape' && variant !== 'inline' && isOpen) {
+        setIsOpen(false)
+      }
+    }
     window.addEventListener('loksuno:open-sahayak', handleOpenEvent)
-    return () => window.removeEventListener('loksuno:open-sahayak', handleOpenEvent)
-  }, [])
+    window.addEventListener('keydown', handleEscape)
+    return () => {
+      window.removeEventListener('loksuno:open-sahayak', handleOpenEvent)
+      window.removeEventListener('keydown', handleEscape)
+    }
+  }, [applyAuthoritativeSession, isOpen, resolveActiveAuthToken, syncDraftMeta, variant])
 
   const ensureSession = async (
     forceNew = false,
@@ -870,6 +1007,11 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
         createdAt: new Date().toISOString(),
         source: 'sahayak_agent',
         ...(activeUserId ? { userId: activeUserId } : {}),
+        ...(activeSessionIdRef.current ? { sessionId: activeSessionIdRef.current } : {}),
+        ...(activeDraftIdRef.current ? { draftId: activeDraftIdRef.current } : {}),
+        ...(typeof activeDraftVersionRef.current === 'number'
+          ? { draftVersion: activeDraftVersionRef.current }
+          : {}),
         title: flow.title,
         description: flow.description,
         categoryName: flow.categoryName,
@@ -1790,6 +1932,11 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
               )
               .catch(() => ({ reply: null, draft: null }))
 
+      const hasManualSeedLocation = Boolean(
+        resolvedSeed?.taluka_name?.trim() ||
+          resolvedSeed?.taluka_hint?.trim() ||
+          resolvedSeed?.locality?.trim(),
+      )
       const [categories, jurisdictions, detected, aiDraftRes] = await Promise.all([
         hasToken
           ? fetchCategoryCatalog().catch(() => [] as CategoryMasterItem[])
@@ -1797,15 +1944,18 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
         hasToken
           ? fetchJurisdictionCatalog().catch(() => [] as JurisdictionItem[])
           : Promise.resolve([] as JurisdictionItem[]),
-        tryAutoDetectCurrentAddress(locale, hasToken),
+        hasManualSeedLocation
+          ? Promise.resolve({ addressText: undefined as string | undefined, fullDisplayAddress: undefined as string | undefined, gpsLocation: null })
+          : tryAutoDetectCurrentAddress(locale, hasToken),
         fetchAiDraftPromise,
       ])
       const effectiveSeed = resolvedSeed ?? aiDraftRes.draft
       const aiDraftReplyText = aiDraftRes.reply
 
+      // Prioritize citizen-supplied manual locality over auto-detected GPS.
       const locality =
-        detected.addressText?.trim() ||
         effectiveSeed?.locality?.trim() ||
+        detected.addressText?.trim() ||
         ''
 
       const talukaSearchCorpus = [
@@ -2011,8 +2161,69 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
     })
   }
 
+  // Keep assistant overlay draft summary title/version in sync with parent form patch & Undo receipts.
+  useEffect(() => {
+    if (typeof window === 'undefined') return
+    const onFormSynced = (ev: Event) => {
+      const d = (
+        ev as CustomEvent<{
+          session_id: string
+          draft_id: string
+          draft_version: number
+          title: string | null
+          changed_fields: string[]
+        }>
+      ).detail
+      if (!d || !d.draft_id) return
+      setDraftSummaries((prev) =>
+        prev.map((item) => {
+          if (item.draft_id !== d.draft_id) return item
+          return {
+            ...item,
+            draft_version: d.draft_version,
+            ...(d.changed_fields.includes('title') && d.title ? { title: d.title } : {}),
+          }
+        }),
+      )
+      setDraftFlow((prev) =>
+        d.changed_fields.includes('title') && d.title ? { ...prev, title: d.title } : prev,
+      )
+    }
+    window.addEventListener('loksuno:draft-form-synced', onFormSynced)
+    return () => window.removeEventListener('loksuno:draft-form-synced', onFormSynced)
+  }, [])
+
   const triggerDraftWorkflowFromButton = (seedDraft?: PrefilledGrievanceDraft | null) => {
     if (loading) return
+    const persistedReady = Boolean(
+      seedDraft &&
+        seedDraft.title &&
+        seedDraft.title.trim().length >= 3 &&
+        seedDraft.description &&
+        seedDraft.description.trim().length >= 20 &&
+        !isBoilerplateDraftDescription(seedDraft.description),
+    )
+    if (persistedReady && seedDraft) {
+      // Reopen exact persisted draft directly without calling GPS or re-running the LLM.
+      void finalizeAndFillRaiseGrievance({
+        step: 'idle',
+        title: seedDraft.title ?? '',
+        description: seedDraft.description ?? '',
+        categoryName: seedDraft.category_name ?? '',
+        categoryId: seedDraft.category_id ?? '',
+        categoryHint: seedDraft.subcategory ?? seedDraft.category_hint,
+        departmentHint: seedDraft.department_name,
+        jurisdictionId: seedDraft.jurisdiction_id ?? '',
+        talukaName: seedDraft.taluka_name ?? seedDraft.taluka_hint ?? '',
+        locality: seedDraft.locality ?? '',
+        gpsLocation: null,
+        stagedFiles: [],
+        photoError: null,
+        categories: draftFlow.categories,
+        jurisdictions: draftFlow.jurisdictions,
+      })
+      return
+    }
     const entry: ChatEntry = {
       id: nextId('u-draft'),
       role: 'citizen',
@@ -2236,6 +2447,57 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
       let activeSid = sid
       let activeTok = tok
       const liveObs = captureSafePageObservation()
+
+      // When a grievance draft is bound to the open NewGrievanceScreen form, route natural-language
+      // messages through the typed selective edit proposal endpoint FIRST so requested single-field
+      // edits never trigger full re-prefill or overwrite unrequested fields.
+      const boundSnap = getActiveBoundFormSnapshot(activeUserId)
+      const isOnReportForm =
+        typeof window !== 'undefined' &&
+        (window.location.pathname.startsWith('/portal/report') ||
+          new URLSearchParams(window.location.search).get('view') === 'new_grievance')
+      if (
+        isOnReportForm &&
+        boundSnap &&
+        boundSnap.sessionId === activeSid &&
+        filesToSend.length === 0
+      ) {
+        const editRes = await proposeDraftEdit(
+          boundSnap.sessionId,
+          boundSnap.draftId,
+          {
+            expected_version: boundSnap.draftVersion,
+            instruction: trimmed,
+            current_form_snapshot: boundSnap.fields,
+            language_hint: locale,
+          },
+          jwt,
+          activeTok,
+        )
+        if (editRes.is_selective_edit) {
+          syncDraftMeta(editRes.draft_summaries, editRes.draft_id, editRes.draft_version)
+          if (editRes.applied) {
+            window.dispatchEvent(new CustomEvent(DRAFT_PATCHED_EVENT, { detail: editRes }))
+          } else if (editRes.requires_confirmation) {
+            window.dispatchEvent(new CustomEvent(DRAFT_PATCH_CONFIRM_EVENT, { detail: editRes }))
+          }
+          setMessages((prev) => [
+            ...prev,
+            {
+              id: nextId('edit-reply'),
+              role: 'assistant',
+              content:
+                editRes.assistant_reply ||
+                (editRes.applied
+                  ? 'Draft updated selectively.'
+                  : 'No fields were changed.'),
+              intent: 'support.draft_field_patch',
+            },
+          ])
+          return
+        }
+      }
+
       let resp: Awaited<ReturnType<typeof sendSupportMessage>>
       const clientCtx = buildClientSupportContext()
       const requestEpoch = draftEpochRef.current
@@ -2440,26 +2702,93 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
   const [showHistoryMenu, setShowHistoryMenu] = useState(false)
 
   useEffect(() => {
+    let active = true
+    // Purge previous user's local chat cache on account switch
+    if (prevUserIdRef.current && prevUserIdRef.current !== activeUserId) {
+      purgeUserChatHistory(prevUserIdRef.current)
+    }
     setSavedChats(loadSavedConversations(activeUserId))
-  }, [activeUserId])
+    // Rehydrate recent conversations from canonical backend even when localStorage is empty
+    void (async () => {
+      const jwt = await resolveActiveAuthToken()
+      if (!jwt || !active) return
+      try {
+        const serverSessions = await listSupportSessions(jwt, 20)
+        if (!active || !Array.isArray(serverSessions)) return
+        setSavedChats((localList) => {
+          const bySession = new Map<string, SavedSahayakConversation>()
+          for (const loc of localList) {
+            if (loc.sessionId) bySession.set(loc.sessionId, loc)
+          }
+          const merged: SavedSahayakConversation[] = []
+          for (const s of serverSessions) {
+            const existing = bySession.get(s.session_id)
+            merged.push({
+              id: existing?.id ?? `srv-${s.session_id}`,
+              sessionId: s.session_id,
+              title: s.title || existing?.title || 'Conversation',
+              activeDraftId: s.active_draft_id ?? existing?.activeDraftId ?? null,
+              draftVersion: s.draft_version ?? existing?.draftVersion ?? null,
+              messageCount: s.message_count,
+              messages: existing?.messages ?? [],
+              updatedAt: new Date(s.last_activity_at).getTime() || Date.now(),
+              expiresAt: new Date(s.expires_at).getTime() || Date.now() + 86_400_000,
+            })
+            bySession.delete(s.session_id)
+          }
+          for (const remaining of bySession.values()) {
+            merged.push(remaining)
+          }
+          return merged.sort((a, b) => b.updatedAt - a.updatedAt).slice(0, 20)
+        })
+      } catch {
+        // Offline or unauthenticated; keep expiring local cache only
+      }
+    })()
+    return () => {
+      active = false
+    }
+  }, [activeUserId, resolveActiveAuthToken])
 
   useEffect(() => {
     if (messages.length === 0) return
     const updated = upsertSavedConversation(activeUserId, {
       id: currentHistoryIdRef.current,
       sessionId: sessionId,
+      activeDraftId: activeDraftIdRef.current,
+      draftVersion: activeDraftVersionRef.current,
       messages,
     })
     setSavedChats(updated)
-  }, [activeUserId, messages, sessionId])
+  }, [activeUserId, activeDraftId, messages, sessionId])
 
-  const handleResumeConversation = (conv: SavedSahayakConversation) => {
+  const handleResumeConversation = async (conv: SavedSahayakConversation) => {
+    const reqSeq = ++resumeReqSeqRef.current
     cancelSpeechWithState(true)
     currentHistoryIdRef.current = conv.id
-    syncSessionId(conv.sessionId)
-    setMessages(conv.messages)
     setShowHandoff(false)
     setShowHistoryMenu(false)
+
+    if (conv.sessionId) {
+      setLoading(true)
+      try {
+        const jwt = await resolveActiveAuthToken()
+        const res = await resumeSupportSession(conv.sessionId, jwt, null)
+        if (reqSeq !== resumeReqSeqRef.current) return
+        applyAuthoritativeSession(res, null)
+        return
+      } catch {
+        if (reqSeq !== resumeReqSeqRef.current) return
+        // Fall back honestly to preview cache if server resume fails temporarily
+      } finally {
+        if (reqSeq === resumeReqSeqRef.current) {
+          setLoading(false)
+        }
+      }
+    }
+
+    syncSessionId(conv.sessionId)
+    setMessages(conv.messages)
     latestGpsRef.current = null
     gpsRejectedRef.current = null
     evidenceDecisionRef.current = 'pending'
@@ -3264,6 +3593,13 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
                     </button>
                     <button
                       type="button"
+                      onClick={() => setShowVoiceCallCard((prev) => !prev)}
+                      className="ml-1 text-xs font-medium text-[var(--ls-muted)] underline-offset-2 hover:text-[#24586D] hover:underline"
+                    >
+                      {showVoiceCallCard ? 'Hide voice call' : 'Voice call'}
+                    </button>
+                    <button
+                      type="button"
                       onClick={() => {
                         snapshotVoicePlaybackBeforeHide()
                         setShowHandoff(true)
@@ -3286,6 +3622,12 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
                 </div>
               </form>
             </div>
+
+            {showVoiceCallCard ? (
+              <div className="w-full">
+                <CitizenVoiceActionCard modeOverride="inbound_intake" compact />
+              </div>
+            ) : null}
 
             <div
               role="group"
@@ -3668,26 +4010,34 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
   return (
     <div
       data-support-companion-root="true"
-      className="fixed bottom-[4.5rem] right-3 z-40 flex flex-col items-end gap-2 sm:bottom-5 sm:right-5"
+      className={
+        isOpen
+          ? 'fixed inset-x-0 bottom-0 z-40 flex flex-col items-end lg:inset-y-0 lg:left-auto lg:right-0 lg:w-[400px]'
+          : 'fixed bottom-[4.5rem] right-3 z-40 flex flex-col items-end gap-2 sm:bottom-5 sm:right-5'
+      }
     >
       {isOpen && (
         <section
+          role="dialog"
+          aria-modal="false"
           aria-label="LokSuno Citizen Support Companion"
-          className="flex w-[calc(100vw-2rem)] max-h-[78vh] flex-col overflow-hidden rounded-2xl border border-[#e5e5e5] bg-white shadow-2xl sm:w-[396px]"
+          className="flex h-[78dvh] w-full flex-col overflow-hidden rounded-t-2xl border border-slate-200 bg-white shadow-xl lg:h-dvh lg:w-[400px] lg:rounded-none lg:border-y-0 lg:border-r-0 lg:border-l"
         >
           {/* Header */}
-          <header className="flex items-center justify-between border-b border-[#fca311]/30 bg-[#14213d] px-4 py-3.5 text-white">
+          <header className="flex items-center justify-between border-b border-slate-200 bg-slate-900 px-4 py-3 text-white">
             <div className="flex items-center gap-2.5">
-              <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-[#fca311] text-[#000000] shadow-xs">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="h-4 w-4" aria-hidden="true">
+              <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-[#24586D] text-white">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" className="h-4 w-4" aria-hidden="true">
                   <path d="M12 3a7 7 0 0 1 7 7v4a3 3 0 0 1-3 3h-1l-3 3-3-3H8a3 3 0 0 1-3-3v-4a7 7 0 0 1 7-7Z" />
                   <circle cx="9.5" cy="10.5" r="1" fill="currentColor" />
                   <circle cx="14.5" cy="10.5" r="1" fill="currentColor" />
                 </svg>
               </span>
-              <div>
-                <h2 className="text-sm font-semibold tracking-tight leading-tight">LokSuno Sahayak</h2>
-                <p className="text-[11px] text-[#e5e5e5]/85">{pageMeta.context.page_title}</p>
+              <div className="min-w-0">
+                <h2 className="text-sm font-semibold leading-tight tracking-tight">LokSuno Sahayak</h2>
+                <p className="truncate text-[11px] text-slate-300">
+                  {activeDraftId ? `Draft bound · ${pageMeta.context.page_title}` : pageMeta.context.page_title}
+                </p>
               </div>
             </div>
 
@@ -3885,7 +4235,7 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
                     disabled={loading}
                     aria-label="Attach photos or PDF"
                     title="Attach photos or PDF receipt (up to 5 files, 10 MB each)"
-                    className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-[#e5e5e5] bg-white text-[#14213d] transition hover:border-[#fca311] hover:bg-[#fffbeb] disabled:opacity-45"
+                    className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-700 transition-colors hover:border-[#24586D] hover:text-[#24586D] disabled:opacity-45"
                   >
                     <svg viewBox="0 0 20 20" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="1.75" aria-hidden="true">
                       <path
@@ -3893,6 +4243,23 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
                         strokeLinecap="round"
                         strokeLinejoin="round"
                       />
+                    </svg>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void handleShareLiveLocation()}
+                    disabled={loading}
+                    aria-label="Use Live Location"
+                    title="Share live device GPS location (explicit consent required)"
+                    className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-700 transition-colors hover:border-[#24586D] hover:text-[#24586D] disabled:opacity-45"
+                  >
+                    <svg viewBox="0 0 20 20" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="1.75" aria-hidden="true">
+                      <path
+                        d="M10 2.5a5.5 5.5 0 0 1 5.5 5.5c0 4-5.5 9.5-5.5 9.5S4.5 12 4.5 8A5.5 5.5 0 0 1 10 2.5Z"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                      />
+                      <circle cx="10" cy="8" r="2" />
                     </svg>
                   </button>
                   <input
@@ -3951,8 +4318,10 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
         </section>
       )}
 
-      {/* Minimal contextual Sahayak trigger (hidden when page provides a dedicated contextual button) */}
-      {!hideLauncherButton && <MiniBotLauncher isOpen={isOpen} onClick={handleToggleOpen} />}
+      {/* Minimal contextual Sahayak trigger (hidden while docked/open or when page provides a dedicated button) */}
+      {!hideLauncherButton && !isOpen && (
+        <MiniBotLauncher isOpen={isOpen} onClick={handleToggleOpen} />
+      )}
     </div>
   )
 }

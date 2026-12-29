@@ -1,6 +1,14 @@
 import type { GrievanceLocationSubmission } from '../features/location/location-types'
 
 export type LanguageCode = 'en' | 'hi' | 'mr'
+export type ResidencyStatusCode = 'resident_citizen' | 'nri_overseas' | 'non_resident_visitor'
+export type GenderCode = 'female' | 'male' | 'non_binary' | 'prefer_not_to_say'
+export type IdentityVerificationLevel =
+  | 'none'
+  | 'email'
+  | 'phone'
+  | 'email_and_phone'
+  | 'government_verified'
 
 export type IncidentDurationCode =
   | 'today_new'
@@ -35,14 +43,33 @@ export interface CitizenProfile {
   display_name: string | null
   preferred_language: LanguageCode
   profile_complete: boolean
+  profile_fields_complete?: boolean
+  submission_eligible?: boolean
+  phone_verification_required?: boolean
+  phone_verification_policy?: 'optional' | 'new_users_only' | 'required'
+  missing_profile_requirements?: string[]
   account_role: 'citizen'
+  country_code?: string
+  residency_status?: ResidencyStatusCode | null
+  gender?: GenderCode | null
   contact_phone?: string | null
+  verified_phone_e164?: string | null
   home_jurisdiction_id?: string | null
   home_taluka_name?: string | null
-  home_locality?: string | null
-  home_postal_code?: string | null
+  home_district_jurisdiction_id?: string | null
   home_district_name?: string
   home_state_name?: string
+  home_locality?: string | null
+  home_postal_code?: string | null
+  street_address?: string | null
+  email_verified?: boolean
+  email_verified_at?: string | null
+  phone_verified?: boolean
+  phone_verified_at?: string | null
+  identity_verification_level?: IdentityVerificationLevel
+  phone_otp_available?: boolean
+  phone_otp_unavailable_reason?: string | null
+  schema_extended?: boolean
   created_at?: string | null
   updated_at?: string | null
 }
@@ -50,10 +77,35 @@ export interface CitizenProfile {
 export interface UpdateCitizenProfilePayload {
   display_name: string
   preferred_language: LanguageCode
+  country_code?: string | null
+  residency_status?: ResidencyStatusCode | null
+  gender?: GenderCode | null
   contact_phone?: string | null
+  home_state_name?: string | null
+  home_district_jurisdiction_id?: string | null
   home_jurisdiction_id?: string | null
   home_locality?: string | null
   home_postal_code?: string | null
+  street_address?: string | null
+}
+
+export interface ContactVerificationAvailability {
+  channel: 'phone' | 'email'
+  available: boolean
+  provider: string
+  reason?: string | null
+  assistance_path: string
+}
+
+export interface ContactVerificationChallenge {
+  challenge_id: string
+  channel: 'phone' | 'email'
+  target_masked: string
+  status: 'PENDING' | 'VERIFIED' | 'EXPIRED' | 'LOCKED' | 'CANCELLED'
+  expires_at: string
+  resend_available_at: string
+  attempts_remaining: number
+  message: string
 }
 
 export interface CategoryMasterItem {
@@ -74,6 +126,9 @@ export interface JurisdictionItem {
   jurisdiction_code: string
   name: string
   jurisdiction_level: string
+  parent_jurisdiction_id?: string | null
+  district_name?: string | null
+  state_code?: string | null
 }
 
 export interface CreateGrievancePayload {

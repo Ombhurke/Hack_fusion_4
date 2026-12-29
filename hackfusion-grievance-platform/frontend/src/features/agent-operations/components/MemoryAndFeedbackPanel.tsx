@@ -118,9 +118,11 @@ export const MemoryAndFeedbackPanel: React.FC<MemoryAndFeedbackPanelProps> = ({
       } catch (err) {
         if (signal?.aborted) return
         const msg = err instanceof Error ? err.message : 'Unable to load departmental memory.'
+        // Never render stale/empty "no records" as success when a DB/permission error occurred.
+        setExplorer(null)
+        setMemories([])
         if (msg.includes('503') || msg.toLowerCase().includes('migration')) {
           setUnavailableMsg(msg)
-          setMemories([])
         } else {
           setError(msg)
         }

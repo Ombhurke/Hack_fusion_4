@@ -16,6 +16,7 @@ export function getAdminNavItems(activePath: string): WorkspaceNavItem[] {
   const isGovernance = activePath.startsWith('/admin/governance')
   const isSettings = activePath.startsWith('/admin/settings')
   const isExecutions = activePath.startsWith('/admin/executions')
+  const isLiveOffice = activePath.startsWith('/admin/live-office')
   const isOperations =
     !isPeople &&
     !isAiStudio &&
@@ -23,6 +24,7 @@ export function getAdminNavItems(activePath: string): WorkspaceNavItem[] {
     !isGovernance &&
     !isSettings &&
     !isExecutions &&
+    !isLiveOffice &&
     (activePath === '/admin' ||
       activePath === '/admin/' ||
       activePath.startsWith('/admin/operations'))
@@ -34,6 +36,13 @@ export function getAdminNavItems(activePath: string): WorkspaceNavItem[] {
       href: '/admin/operations',
       active: isOperations,
       icon: React.createElement(NavIconActivity),
+    },
+    {
+      id: 'live_office',
+      label: 'Live Office',
+      href: '/admin/live-office',
+      active: isLiveOffice,
+      icon: React.createElement(NavIconBuilding),
     },
     {
       id: 'executions',

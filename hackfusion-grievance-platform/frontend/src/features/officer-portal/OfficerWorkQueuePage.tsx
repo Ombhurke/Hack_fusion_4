@@ -1275,21 +1275,21 @@ export const OfficerWorkQueueContent: React.FC<OfficerWorkQueueContentProps> = (
           )}
 
           {!loadError && isSplitPaneOpen && (
-            <div aria-label={t('officerQueue.heading')} className="space-y-2">
+            <div aria-label={t('officerQueue.heading')} className="space-y-2.5">
               {isLoading ? (
                 <div
                   role="status"
                   aria-label={t('officerQueue.loading')}
-                  className="rounded-lg border border-slate-200 bg-white p-4 text-xs text-slate-500"
+                  className="rounded-[var(--ls-radius-panel)] border border-[var(--ls-divider)] bg-[var(--ls-surface)] p-5 text-base text-[var(--ls-muted)]"
                 >
                   {t('officerQueue.loading')}
                 </div>
               ) : displayedItems.length === 0 ? (
-                <div className="rounded-lg border border-slate-200 bg-white p-6 text-center">
-                  <p className="text-xs font-medium text-slate-900">
+                <div className="rounded-[var(--ls-radius-panel)] border border-[var(--ls-divider)] bg-[var(--ls-surface)] p-6 text-center">
+                  <p className="text-base font-medium text-[var(--ls-ink)]">
                     {t('officerQueue.emptyTitle')}
                   </p>
-                  <p className="mt-1 text-[11px] text-slate-500">{t('officerQueue.emptyBody')}</p>
+                  <p className="mt-1.5 text-sm text-[var(--ls-muted)]">{t('officerQueue.emptyBody')}</p>
                 </div>
               ) : (
                 <ul className="space-y-2">
@@ -1301,16 +1301,16 @@ export const OfficerWorkQueueContent: React.FC<OfficerWorkQueueContentProps> = (
                           type="button"
                           onClick={() => handleOpenCase(row)}
                           aria-pressed={isSelected}
-                          className={`w-full space-y-1.5 rounded-lg border p-3 text-left transition-colors focus:outline-none focus:ring-2 focus:ring-[#24586D] ${
+                          className={`min-h-[44px] w-full space-y-2 rounded-[var(--ls-radius-panel)] border p-3.5 text-left transition-colors focus:outline-none focus:ring-2 focus:ring-[var(--ls-focus-ring)] ${
                             isSelected
-                              ? 'border-[#24586D] bg-[#F2F7F9]/70'
-                              : 'border-slate-200 bg-white hover:border-slate-300 hover:bg-slate-50'
+                              ? 'border-[var(--ls-brand)] bg-[var(--ls-selected)]'
+                              : 'border-[var(--ls-divider)] bg-[var(--ls-surface)] hover:border-[var(--ls-border-strong)] hover:bg-[var(--ls-hover)]'
                           }`}
                         >
-                          <div className="flex flex-wrap items-center justify-between gap-1.5">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
                             <span
                               translate="no"
-                              className="notranslate font-mono text-[11px] font-medium text-[#24586D]"
+                              className="notranslate font-mono text-sm font-semibold text-[var(--ls-brand)]"
                             >
                               {row.tracking_ref}
                             </span>
@@ -1326,11 +1326,11 @@ export const OfficerWorkQueueContent: React.FC<OfficerWorkQueueContentProps> = (
                           <p
                             translate="no"
                             data-private-content="true"
-                            className="notranslate line-clamp-2 break-words text-[13px] font-medium leading-snug text-slate-900"
+                            className="notranslate line-clamp-2 break-words text-base font-medium leading-snug text-[var(--ls-ink)]"
                           >
                             {row.title}
                           </p>
-                          <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[11px] text-slate-600">
+                          <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-sm text-[var(--ls-ink-secondary)]">
                             {row.priority ? (
                               <StatusBadge
                                 label={translatePriorityLevel(tDynamic, row.priority)}
@@ -1344,7 +1344,7 @@ export const OfficerWorkQueueContent: React.FC<OfficerWorkQueueContentProps> = (
                                   ? 'Assigned'
                                   : 'Unassigned'}
                             </span>
-                            <span className="font-mono tabular-nums text-slate-500">
+                            <span className="font-mono tabular-nums text-[var(--ls-muted)]">
                               {row.sla_due_at
                                 ? `SLA ${formatDateTime(row.sla_due_at)}`
                                 : t('officerQueue.slaMissing')}
@@ -1373,24 +1373,24 @@ export const OfficerWorkQueueContent: React.FC<OfficerWorkQueueContentProps> = (
               <div
                 role="status"
                 aria-label={t('officerQueue.loading')}
-                className="rounded-[var(--ls-radius-panel)] border border-[var(--ls-divider)] bg-[var(--ls-surface)] p-6 text-xs text-[var(--ls-muted)]"
+                className="rounded-[var(--ls-radius-panel)] border border-[var(--ls-divider)] bg-[var(--ls-surface)] p-6 text-base text-[var(--ls-muted)]"
               >
                 {t('officerQueue.loading')}
               </div>
             }
             emptyState={
               <div className="rounded-[var(--ls-radius-panel)] border border-[var(--ls-divider)] bg-[var(--ls-surface)] p-8 text-center">
-                <p className="text-sm font-medium text-[var(--ls-ink)]">
+                <p className="text-base font-medium text-[var(--ls-ink)]">
                   {t('officerQueue.emptyTitle')}
                 </p>
-                <p className="mt-1 text-xs text-[var(--ls-muted)]">{t('officerQueue.emptyBody')}</p>
+                <p className="mt-1.5 text-sm text-[var(--ls-muted)]">{t('officerQueue.emptyBody')}</p>
               </div>
             }
           />
           )}
 
           {queueData && queueData.total_count > 0 && (
-            <div className="flex flex-wrap items-center justify-between gap-3 rounded-[var(--ls-radius-panel)] border border-[var(--ls-divider)] bg-[var(--ls-surface)] px-4 py-2.5 text-xs text-[var(--ls-ink)]">
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-[var(--ls-radius-panel)] border border-[var(--ls-divider)] bg-[var(--ls-surface)] px-4 py-3 text-sm text-[var(--ls-ink)]">
               <span>
                 {t('officerQueue.paginationRange', {
                   start: startIndex,
@@ -1447,8 +1447,9 @@ export const OfficerWorkQueueContent: React.FC<OfficerWorkQueueContentProps> = (
         userLabel={authSession.email}
         onSignOut={() => void signOutAndRedirectToLogin()}
         helpHref="/help"
+        lockedViewport
       >
-        <div className="space-y-4">
+        <div className="flex min-h-0 flex-1 flex-col gap-3">
           {directCaseLoading &&
             directLoadedForRef !== targetTrackingRef &&
             !(
@@ -1487,6 +1488,7 @@ export const OfficerWorkQueueContent: React.FC<OfficerWorkQueueContentProps> = (
               independentScroll={layoutMode === 'list' && isSplitPaneOpen}
               listWidthPx={prefs.listPaneWidthPx}
               onListWidthChange={(w) => updatePref('listPaneWidthPx', w)}
+              className="min-h-0 flex-1"
               listPane={listPane}
               detailPane={
                 selectedCase ? (
@@ -1494,7 +1496,20 @@ export const OfficerWorkQueueContent: React.FC<OfficerWorkQueueContentProps> = (
                     key={selectedCase.id}
                     item={selectedCase}
                     onClose={handleCloseCaseWorkspace}
-                    onCaseUpdated={() => void loadQueue()}
+                    onCaseUpdated={() => {
+                      const activeRef = selectedCase.tracking_ref
+                      void loadQueue()
+                      void fetchOfficerGrievanceDetail(
+                        activeRef,
+                        authSession?.userId ?? undefined,
+                      )
+                        .then((fresh) => {
+                          setSelectedCase((cur) =>
+                            cur && cur.tracking_ref === activeRef ? fresh : cur,
+                          )
+                        })
+                        .catch(() => undefined)
+                    }}
                   />
                 ) : undefined
               }

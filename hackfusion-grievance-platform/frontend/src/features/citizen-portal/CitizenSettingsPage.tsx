@@ -6,14 +6,19 @@ import { useLocale } from '../../i18n/localeContextState'
 import { PortalLayout } from '../../layouts/PortalLayout'
 import { getCurrentCitizenSession, signOutCitizenSession } from '../../services/authService'
 import { navigateSpa } from '../ai-support/tourEngine'
+import { ConsentPreferencesPanel } from '../consent'
+import { WhatsAppPreferenceCard } from '../notifications/WhatsAppPreferenceCard'
 import { CitizenEmailClaimPanel } from './CitizenEmailClaimPanel'
 
-type SettingsSectionId = 'all' | 'language' | 'claim'
+type SettingsSectionId = 'all' | 'language' | 'privacy' | 'claim'
 
 function readInitialSection(): SettingsSectionId {
   if (typeof window === 'undefined') return 'all'
   const raw = new URLSearchParams(window.location.search).get('section')?.trim().toLowerCase() ?? ''
-  if (raw === 'language' || raw === 'accessibility' || raw === 'notifications') return 'language'
+  if (raw === 'language' || raw === 'accessibility') return 'language'
+  if (raw === 'privacy' || raw === 'consent' || raw === 'notifications' || raw === 'whatsapp') {
+    return 'privacy'
+  }
   if (raw === 'claim' || raw === 'email_claim') return 'claim'
   return 'all'
 }
@@ -62,7 +67,7 @@ const CitizenSettingsContent: React.FC = () => {
               {t('citizenSettings.title')}
             </h1>
             <p className="mt-1 text-sm text-[var(--ls-muted)]">
-              Manage your language, accessibility preferences, data-processing consent, and emailed grievance claims.
+              Manage your language, accessibility preferences, data-processing consent, WhatsApp notifications, and emailed grievance claims.
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
@@ -89,6 +94,7 @@ const CitizenSettingsContent: React.FC = () => {
             [
               ['all', 'All settings'],
               ['language', 'Language'],
+              ['privacy', 'Privacy & WhatsApp'],
               ['claim', 'Claim Emailed Grievance'],
             ] as const
           ).map(([id, label]) => {
@@ -128,6 +134,13 @@ const CitizenSettingsContent: React.FC = () => {
               <LanguageSelector />
             </div>
           </section>
+        ) : null}
+
+        {section === 'all' || section === 'privacy' ? (
+          <div className="space-y-4">
+            <ConsentPreferencesPanel />
+            <WhatsAppPreferenceCard />
+          </div>
         ) : null}
 
         {section === 'all' || section === 'claim' ? (

@@ -171,7 +171,16 @@ class MatchedDirectoryContactView(BaseModel):
     fullName: str
     designation: str
     fieldTeam: str
-    email: str
+    email: str = ""
+    emailValid: bool = True
+    allowedChannels: list[str] = Field(default_factory=lambda: ["email"])
+    preferredChannel: Literal["email", "whatsapp", "both"] = "email"
+    whatsappPhoneMasked: str | None = None
+    whatsappPhoneValid: bool = False
+    whatsappOptInStatus: str = "unknown"
+    whatsappWindowActive: bool = False
+    whatsappReady: bool = False
+    whatsappBlockedReason: str | None = None
     jurisdictionLabel: str | None = None
     zoneOrWard: str | None = None
     responsibilities: str
@@ -247,6 +256,9 @@ class CoordinationCommunicationView(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     commId: str
+    channel: Literal["email", "whatsapp"] = "email"
+    providerLabel: str | None = None
+    maskedCounterparty: str | None = None
     direction: str
     deliveryStatus: str
     senderEmail: str | None = None
@@ -415,6 +427,8 @@ class V4CoordinationSnapshot(BaseModel):
     evidenceItems: list[Any] = Field(default_factory=list)
     proofSummary: CoordinationProofSummaryView | None = None
     consultationSummary: CoordinationConsultationSummaryView | None = None
+    whatsappPreviewText: str | None = None
+    whatsappPreviewLang: str = "en"
     nextRequiredAction: str
 
 
@@ -589,9 +603,12 @@ class CreateCoordinationDraftRequest(BaseModel):
 class ApproveAndSendDraftRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    outboundEmailId: str = Field(min_length=4, max_length=128)
+    outboundEmailId: str | None = Field(default=None, min_length=4, max_length=128)
+    contactDbId: str | None = Field(default=None, min_length=4, max_length=128)
+    selectedChannel: Literal["email", "whatsapp", "both"] = "email"
     subject: str | None = Field(default=None, max_length=220)
     bodyText: str | None = Field(default=None, max_length=8000)
+    whatsappBodyText: str | None = Field(default=None, max_length=1600)
     ackDueHours: int = Field(default=24, ge=1, le=168)
     commitmentDueHours: int = Field(default=72, ge=1, le=720)
     officerConfirmationNote: str = Field(default="", max_length=500)
@@ -601,18 +618,22 @@ class ApproveAndSendDraftResponse(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     caseId: str
-    outboundEmailId: str
-    commId: str
+    outboundEmailId: str = ""
+    commId: str = ""
     dispatchId: str | None = None
     sendStatus: str
     providerMessageId: str | None = None
     providerThreadId: str | None = None
-    rfc822MessageId: str
+    rfc822MessageId: str = ""
     threadStatus: str
     checkpointCursor: str
     ackDueIso: str | None = None
     commitmentDueIso: str | None = None
     errorDetail: str | None = None
+    selectedChannel: Literal["email", "whatsapp", "both"] = "email"
+    whatsappDispatchId: str | None = None
+    whatsappStatus: str | None = None
+    gmailNotice: str | None = None
 
 
 class SyncRepliesResponse(BaseModel):
@@ -680,15 +701,20 @@ def rank_directory_contacts(
     locality: str | None,
     priority: str,
     selected_contact_id: str | None = None,
+    active_whatsapp_windows: set[str] | None = None,
+    whatsapp_enabled: bool = False,
+    whatsapp_send_enabled: bool = False,
+    whatsapp_contractor_template_ready: bool = False,
 ) -> tuple[Literal["matched", "ambiguous", "not_found"], str, list[MatchedDirectoryContactView]]:
     """Score active directory contacts strictly on role, responsibilities, categories & scope.
 
-    Never scores or deduplicates on email address (multiple distinct contacts may share one).
+    Supports Email-only, WhatsApp-only, and Dual-channel contacts. Never scores or
+    deduplicates on email address or phone number.
     """
     if not raw_contacts:
         return (
             "not_found",
-            "No active valid-email directory contacts exist for this department.",
+            "No active directory contacts exist for this department.",
             [],
         )
 
@@ -771,6 +797,40 @@ def rank_directory_contacts(
         if not reasons:
             reasons.append("Active department directory entry (no specific keyword overlap)")
 
+        from app.features.whatsapp.signature import mask_e164
+
+        email_raw = str(row.get("email") or "").strip().lower()
+        email_valid = bool(row.get("email_valid", bool(email_raw)))
+        wa_phone = str(row.get("whatsapp_phone") or "").strip() or None
+        wa_valid = bool(row.get("whatsapp_phone_valid", False) and wa_phone)
+        wa_opt_in = str(row.get("whatsapp_opt_in_status") or "unknown")
+        raw_allowed = row.get("allowed_channels")
+        if isinstance(raw_allowed, str):
+            try:
+                raw_allowed = json.loads(raw_allowed)
+            except Exception:
+                raw_allowed = None
+        allowed_channels = (
+            [str(x) for x in raw_allowed if str(x) in {"email", "whatsapp"}]
+            if isinstance(raw_allowed, list)
+            else (["email"] if email_valid else (["whatsapp"] if wa_valid else []))
+        )
+        pref_raw = str(row.get("preferred_channel") or "email").strip().lower()
+        pref_channel: Literal["email", "whatsapp", "both"] = (
+            pref_raw if pref_raw in {"email", "whatsapp", "both"} else "email"  # type: ignore[assignment]
+        )
+        win_open = bool(wa_phone and active_whatsapp_windows and wa_phone in active_whatsapp_windows)
+        wa_blocked: str | None = None
+        if not wa_phone or not wa_valid:
+            wa_blocked = "No valid WhatsApp number"
+        elif wa_opt_in != "opted_in":
+            wa_blocked = f"Consent {wa_opt_in}"
+        elif not whatsapp_enabled or not whatsapp_send_enabled:
+            wa_blocked = "WhatsApp sending disabled"
+        elif not win_open and not whatsapp_contractor_template_ready:
+            wa_blocked = "24h window closed · contractor must message first"
+        wa_ready = wa_blocked is None
+
         ranked.append(
             MatchedDirectoryContactView(
                 dbId=str(row["id"]),
@@ -778,7 +838,16 @@ def rank_directory_contacts(
                 fullName=full_name,
                 designation=designation,
                 fieldTeam=field_team,
-                email=str(row["email"]).strip().lower(),
+                email=email_raw,
+                emailValid=email_valid,
+                allowedChannels=allowed_channels or ["email"],
+                preferredChannel=pref_channel,
+                whatsappPhoneMasked=mask_e164(wa_phone) if wa_phone else None,
+                whatsappPhoneValid=wa_valid,
+                whatsappOptInStatus=wa_opt_in,
+                whatsappWindowActive=win_open,
+                whatsappReady=wa_ready,
+                whatsappBlockedReason=wa_blocked,
                 jurisdictionLabel=str(jurisdiction_label) if jurisdiction_label else None,
                 zoneOrWard=str(zone_or_ward) if zone_or_ward else None,
                 responsibilities=responsibilities,
@@ -927,7 +996,9 @@ class PostgresV4LifecycleCoordinator:
                        g.assigned_officer_id::text, g.version,
                        g.category_id,
                        (COALESCE(g.is_sensitive, false) OR COALESCE(cm.sensitive, false)),
-                       cm.subcategory, cm.policy_note
+                       cm.subcategory, cm.policy_note,
+                       COALESCE(g.identity_hiding, false),
+                       COALESCE(g.preferred_language, 'en')
                 FROM app.grievances g
                 JOIN app.departments d ON d.id = g.department_id
                 LEFT JOIN app.category_master cm ON cm.category_id = g.category_id
@@ -964,8 +1035,39 @@ class PostgresV4LifecycleCoordinator:
                 "is_sensitive": bool(g_row[15]),
                 "subcategory": str(g_row[16]) if g_row[16] else None,
                 "policy_note": str(g_row[17]) if g_row[17] else None,
+                "identity_hiding": bool(g_row[18]) if len(g_row) > 18 else False,
+                "preferred_language": str(g_row[19] or "en") if len(g_row) > 19 else "en",
                 "top_role": top_role,
             }
+
+    def _build_shared_work_order_content(
+        self,
+        g: dict[str, Any],
+        *,
+        work_order_task_id: str,
+        work_order_title: str | None,
+        evidence_required: str,
+    ) -> Any:
+        """Build the single typed case-grounded `WorkOrderMessageContent` shared across channels."""
+        from app.features.whatsapp.templates import build_work_order_content
+
+        return build_work_order_content(
+            tracking_ref=g["tracking_ref"],
+            work_order_id=work_order_task_id,
+            department_code=g["department_code"],
+            department_name=g["department_name"],
+            priority=g["priority"],
+            title=g["title"],
+            public_summary=g.get("public_summary"),
+            broad_taluka=g.get("broad_taluka"),
+            broad_locality=g.get("broad_locality"),
+            work_order_title=work_order_title,
+            evidence_required=evidence_required,
+            sla_due_at=g.get("sla_due_at"),
+            lang=str(g.get("preferred_language") or "en"),
+            is_sensitive=bool(g.get("is_sensitive", False)),
+            identity_hiding=bool(g.get("identity_hiding", False)),
+        )
 
     def _mailbox_health(self, conn: Any, department_id: str) -> CoordinationMailboxHealthView:
         mode = (getattr(self._settings, "email_delivery_mode", "disabled") or "disabled").lower()
@@ -1016,11 +1118,13 @@ class PostgresV4LifecycleCoordinator:
             """
             SELECT id::text, document_version_id::text, sheet_name, row_number,
                    full_name, email, designation, field_team, responsibilities,
-                   jurisdiction_label, zone_or_ward, extra_attributes
+                   jurisdiction_label, zone_or_ward, extra_attributes,
+                   email_valid, whatsapp_phone, whatsapp_phone_valid,
+                   allowed_channels, preferred_channel, whatsapp_opt_in_status
             FROM app.field_contacts
             WHERE department_id = %s::uuid
               AND is_active = true
-              AND email_valid = true
+              AND (email_valid = true OR whatsapp_phone_valid = true)
             ORDER BY row_number ASC
             """,
             (department_id,),
@@ -1038,6 +1142,12 @@ class PostgresV4LifecycleCoordinator:
             "jurisdiction_label",
             "zone_or_ward",
             "extra_attributes",
+            "email_valid",
+            "whatsapp_phone",
+            "whatsapp_phone_valid",
+            "allowed_channels",
+            "preferred_channel",
+            "whatsapp_opt_in_status",
         )
         return [dict(zip(keys, r, strict=True)) for r in rows]
 
@@ -1075,6 +1185,32 @@ class PostgresV4LifecycleCoordinator:
             selected_contact_id = str(wo_row[3]) if (wo_row and wo_row[3]) else None
 
             raw_contacts = self._load_active_contacts(conn, dept_id)
+            active_wa_windows: set[str] = set()
+            if raw_contacts:
+                from_addr = (
+                    (self._settings.meta_whatsapp_phone_number_id or "").strip()
+                    if self._settings.whatsapp_provider == "meta_cloud"
+                    else (self._settings.twilio_whatsapp_sender or "").strip()
+                )
+                try:
+                    w_rows = conn.execute(
+                        """
+                        SELECT recipient_address
+                        FROM app.whatsapp_service_windows
+                        WHERE expires_at > now()
+                          AND opt_out_status <> 'opted_out'
+                          AND (%s = '' OR from_address = %s)
+                        """,
+                        (from_addr, from_addr),
+                    ).fetchall()
+                    active_wa_windows = {str(r[0]) for r in w_rows if r and r[0]}
+                except Exception:
+                    active_wa_windows = set()
+            wa_tpl_ready = bool(
+                (self._settings.meta_whatsapp_template_contractor_name or "").strip()
+                if self._settings.whatsapp_provider == "meta_cloud"
+                else (self._settings.twilio_whatsapp_template_contractor_sid or "").strip()
+            )
             match_status, match_note, ranked_contacts = rank_directory_contacts(
                 raw_contacts,
                 title=g["title"],
@@ -1083,6 +1219,10 @@ class PostgresV4LifecycleCoordinator:
                 locality=g["broad_locality"],
                 priority=g["priority"],
                 selected_contact_id=selected_contact_id,
+                active_whatsapp_windows=active_wa_windows,
+                whatsapp_enabled=bool(self._settings.whatsapp_enabled),
+                whatsapp_send_enabled=bool(self._settings.whatsapp_send_enabled),
+                whatsapp_contractor_template_ready=wa_tpl_ready,
             )
             mailbox = self._mailbox_health(conn, dept_id)
 
@@ -1203,7 +1343,8 @@ class PostgresV4LifecycleCoordinator:
                 SELECT id::text, direction, delivery_status, sender_email, recipient_email,
                        subject, body_text, interpretation, interpretation_summary,
                        quarantine_reason, provider_thread_id, rfc822_message_id,
-                       in_reply_to, attachments_json, sent_at, created_at
+                       in_reply_to, attachments_json, sent_at, created_at,
+                       channel, provider, sender_address, recipient_address, received_at
                 FROM app.field_work_communications
                 WHERE grievance_id = %s::uuid
                 ORDER BY created_at DESC
@@ -1281,9 +1422,36 @@ class PostgresV4LifecycleCoordinator:
                     if str(cr[1]) == "inbound"
                     else None
                 )
+                from app.features.whatsapp.signature import mask_e164
+
+                row_channel: Literal["email", "whatsapp"] = (
+                    "whatsapp" if str(cr[16] or "email") == "whatsapp" else "email"
+                )
+                row_provider = str(cr[17] or ("gmail" if row_channel == "email" else "whatsapp"))
+                raw_counterparty = (
+                    str(cr[19] or cr[4] or "")
+                    if str(cr[1]) == "outbound"
+                    else str(cr[18] or cr[3] or "")
+                )
+                masked_cp = (
+                    mask_e164(raw_counterparty)
+                    if row_channel == "whatsapp" and raw_counterparty
+                    else (raw_counterparty or None)
+                )
                 communications.append(
                     CoordinationCommunicationView(
                         commId=str(cr[0]),
+                        channel=row_channel,
+                        providerLabel=(
+                            "Meta Cloud"
+                            if row_channel == "whatsapp"
+                            and (
+                                parsed_meta.get("whatsapp_provider") == "meta_cloud"
+                                or "[meta_cloud]" in (display_summary or "")
+                            )
+                            else row_provider
+                        ),
+                        maskedCounterparty=masked_cp,
                         direction=str(cr[1]),
                         deliveryStatus=str(cr[2]),
                         senderEmail=str(cr[3]) if cr[3] else None,
@@ -1354,9 +1522,13 @@ class PostgresV4LifecycleCoordinator:
                             if isinstance(ad, dict)
                         ],
                         receivedAtIso=(
-                            str(parsed_meta.get("received_at_iso"))
-                            if parsed_meta.get("received_at_iso")
-                            else None
+                            cr[20].isoformat()
+                            if len(cr) > 20 and cr[20]
+                            else (
+                                str(parsed_meta.get("received_at_iso"))
+                                if parsed_meta.get("received_at_iso")
+                                else None
+                            )
                         ),
                         quarantineReason=str(cr[9]) if cr[9] else None,
                         providerThreadId=str(cr[10]) if cr[10] else None,
@@ -1367,6 +1539,46 @@ class PostgresV4LifecycleCoordinator:
                         createdAtIso=cr[15].isoformat(),
                     )
                 )
+
+            # Merge outbound/queued/blocked WhatsApp dispatches into unified chronological history.
+            try:
+                from app.features.whatsapp.signature import mask_e164
+
+                wa_rows = conn.execute(
+                    """
+                    SELECT id::text, flow_kind, provider, status, recipient_address,
+                           body_text, provider_message_sid, provider_error_code,
+                           sent_at, delivered_at, read_at, created_at
+                    FROM app.whatsapp_dispatches
+                    WHERE grievance_id = %s::uuid
+                    ORDER BY created_at DESC
+                    LIMIT 25
+                    """,
+                    (gid,),
+                ).fetchall()
+                for wr in wa_rows:
+                    w_status = str(wr[3] or "QUEUED").upper()
+                    mapped_deliv = "SENT" if w_status in {"SENT", "DELIVERED", "READ"} else w_status
+                    communications.append(
+                        CoordinationCommunicationView(
+                            commId=f"wa-disp-{wr[0]}",
+                            channel="whatsapp",
+                            providerLabel="Meta Cloud" if str(wr[2]) == "meta_cloud" else str(wr[2]),
+                            maskedCounterparty=mask_e164(wr[4]),
+                            direction="outbound",
+                            deliveryStatus=mapped_deliv,
+                            subject=f"WhatsApp {str(wr[1] or 'dispatch').replace('_', ' ')} ({w_status})",
+                            bodyText=str(wr[5] or ""),
+                            interpretationSummary=(
+                                f"Blocked: {wr[7]}" if wr[7] else f"WhatsApp status: {w_status}"
+                            ),
+                            providerThreadId=str(wr[6]) if wr[6] else None,
+                            sentAtIso=wr[8].isoformat() if wr[8] else None,
+                            createdAtIso=wr[11].isoformat(),
+                        )
+                    )
+            except Exception:
+                pass
 
             c_row = conn.execute(
                 """
@@ -1601,6 +1813,16 @@ class PostgresV4LifecycleCoordinator:
             else []
         )
 
+        from app.features.whatsapp.templates import render_contractor_whatsapp_message
+
+        wo_content_preview = self._build_shared_work_order_content(
+            g,
+            work_order_task_id=(str(wo_row[0]) if wo_row else f"wo-{g['tracking_ref']}"),
+            work_order_title=(str(wo_row[5]) if (wo_row and wo_row[5]) else None),
+            evidence_required=raw_pol.missing_proof_guidance,
+        )
+        wa_preview_text = render_contractor_whatsapp_message(wo_content_preview)
+
         return V4CoordinationSnapshot(
             caseId=gid,
             trackingRef=g["tracking_ref"],
@@ -1632,6 +1854,8 @@ class PostgresV4LifecycleCoordinator:
             evidenceItems=[ei.model_dump() for ei in evidence_items],
             proofSummary=proof_summary,
             consultationSummary=consult_summary,
+            whatsappPreviewText=wa_preview_text,
+            whatsappPreviewLang=wo_content_preview.lang,
             nextRequiredAction=next_req,
         )
 
@@ -2436,19 +2660,433 @@ class PostgresV4LifecycleCoordinator:
 
         return dispatch_id, thread_status, cursor
 
+    def _approve_and_send_whatsapp_only(
+        self,
+        actor: AuthenticatedCitizen,
+        g: dict[str, Any],
+        req: ApproveAndSendDraftRequest,
+        *,
+        now: datetime,
+        ack_due_at: datetime,
+        commitment_due_at: datetime,
+    ) -> ApproveAndSendDraftResponse:
+        """Canonical approved work-order dispatch via WhatsApp alone (no fake email receipt)."""
+        from app.features.whatsapp.repository import enqueue_contractor_whatsapp_if_enabled_in_tx
+        from app.features.whatsapp.service import is_recipient_allowlisted
+        from app.features.whatsapp.signature import mask_e164
+
+        gid = g["id"]
+        dept_id = g["department_id"]
+        if not req.contactDbId:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail="Select a department contact before dispatching via WhatsApp.",
+            )
+        if not (self._settings.whatsapp_enabled and self._settings.whatsapp_send_enabled):
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="WhatsApp sending is currently disabled.",
+            )
+
+        with open_backend_service_transaction(self._settings) as conn:
+            mailbox = self._mailbox_health(conn, dept_id)
+            gmail_notice = (
+                None
+                if mailbox.canSendLive
+                else (mailbox.disabledReason or "Gmail mailbox unavailable; dispatched via WhatsApp only.")
+            )
+            fc_row = conn.execute(
+                """
+                SELECT id::text, document_version_id::text, full_name,
+                       whatsapp_phone, whatsapp_phone_valid, allowed_channels,
+                       preferred_channel, whatsapp_opt_in_status,
+                       COALESCE(extra_attributes->>'contact_id', 'ROW-' || row_number::text)
+                FROM app.field_contacts
+                WHERE id = %s::uuid
+                  AND department_id = %s::uuid
+                  AND is_active = true
+                LIMIT 1
+                """,
+                (req.contactDbId, dept_id),
+            ).fetchone()
+            if fc_row is None:
+                raise HTTPException(
+                    status_code=status.HTTP_404_NOT_FOUND,
+                    detail="Active department contact not found.",
+                )
+            (
+                fc_uuid,
+                fc_ver,
+                _fc_name,
+                wa_phone,
+                wa_valid,
+                raw_allowed,
+                pref_ch,
+                wa_opt_in,
+                contact_code,
+            ) = fc_row
+            allowed_list = (
+                json.loads(raw_allowed)
+                if isinstance(raw_allowed, str)
+                else (list(raw_allowed) if isinstance(raw_allowed, list) else [])
+            )
+            if (
+                str(pref_ch or "email") not in {"whatsapp", "both"}
+                and "whatsapp" not in [str(x) for x in allowed_list]
+            ):
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail="Selected contact is not enabled for WhatsApp coordination.",
+                )
+            if not wa_phone or not bool(wa_valid):
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail="Selected contact has no valid WhatsApp phone number.",
+                )
+            if str(wa_opt_in or "unknown") != "opted_in":
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail="Selected contact has not granted WhatsApp consent.",
+                )
+            if not is_recipient_allowlisted(self._settings, str(wa_phone)):
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail="Selected contact is outside WHATSAPP_RECIPIENT_ALLOWLIST.",
+                )
+
+            from_addr = (
+                (self._settings.meta_whatsapp_phone_number_id or "").strip()
+                if self._settings.whatsapp_provider == "meta_cloud"
+                else (self._settings.twilio_whatsapp_sender or "").strip()
+            )
+            sw_row = conn.execute(
+                """
+                SELECT expires_at, opt_out_status
+                FROM app.whatsapp_service_windows
+                WHERE recipient_address = %s
+                  AND (%s = '' OR from_address = %s)
+                ORDER BY expires_at DESC
+                LIMIT 1
+                """,
+                (str(wa_phone), from_addr, from_addr),
+            ).fetchone()
+            win_open = bool(
+                sw_row is not None
+                and str(sw_row[1] or "active") != "opted_out"
+                and sw_row[0] is not None
+                and sw_row[0] > now
+            )
+            tpl_ready = bool(
+                (self._settings.meta_whatsapp_template_contractor_name or "").strip()
+                if self._settings.whatsapp_provider == "meta_cloud"
+                else (self._settings.twilio_whatsapp_template_contractor_sid or "").strip()
+            )
+            if not win_open and not tpl_ready:
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail="24h inbound service window is closed and no approved contractor template is configured.",
+                )
+
+            # Enforce work-order approval gate (never bypass A06 officer approval!)
+            wo_row = conn.execute(
+                """
+                SELECT id::text, task_id, task_revision, status, officer_reviewed, incident_id
+                FROM app.v4_work_order_tasks
+                WHERE case_id = %s
+                ORDER BY updated_at DESC
+                LIMIT 1
+                FOR UPDATE
+                """,
+                (gid,),
+            ).fetchone()
+            if wo_row is None or not bool(wo_row[4]):
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail="Approve the internal work order before dispatching to a contractor.",
+                )
+            wo_pk, wo_task_id, wo_rev, _wo_status, _wo_rev_ok, inc_id = (
+                str(wo_row[0]),
+                str(wo_row[1]),
+                int(wo_row[2] or 1),
+                str(wo_row[3]),
+                bool(wo_row[4]),
+                str(wo_row[5]) if wo_row[5] else None,
+            )
+
+            t_row = conn.execute(
+                """
+                SELECT id::text, epoch, checkpoint_cursor, checkpoint_payload
+                FROM app.v4_workflow_threads
+                WHERE grievance_id = %s::uuid OR case_id = %s
+                ORDER BY updated_at DESC
+                LIMIT 1
+                FOR UPDATE
+                """,
+                (gid, gid),
+            ).fetchone()
+            tid = str(t_row[0]) if t_row else None
+            wa_epoch = int(t_row[1]) if t_row else 1
+            cur_cursor = str(t_row[2] or "") if t_row else ""
+            raw_cp = t_row[3] if t_row else {}
+
+            from app.features.v4_workspace.reply_lifecycle import resolve_case_evidence_policy
+
+            wo_pol = resolve_case_evidence_policy(
+                department_code=g["department_code"],
+                category_id=g.get("category_id"),
+                subcategory=g.get("subcategory"),
+                case_title=g["title"],
+                policy_note=g.get("policy_note"),
+            )
+            wo_title_row = conn.execute(
+                "SELECT title FROM app.v4_work_order_tasks WHERE id = %s::uuid",
+                (wo_pk,),
+            ).fetchone()
+            wo_content = self._build_shared_work_order_content(
+                g,
+                work_order_task_id=wo_task_id,
+                work_order_title=(str(wo_title_row[0]) if (wo_title_row and wo_title_row[0]) else None),
+                evidence_required=wo_pol.missing_proof_guidance,
+            )
+            approved_override = (req.whatsappBodyText or req.bodyText or "").strip() or None
+            wa_status, wa_result = enqueue_contractor_whatsapp_if_enabled_in_tx(
+                conn,
+                self._settings,
+                grievance_id=gid,
+                tracking_ref=g["tracking_ref"],
+                department_id=dept_id,
+                contact_id=str(fc_uuid),
+                work_order_task_id=wo_task_id,
+                workflow_epoch=wa_epoch,
+                case_version=int(g["version"]),
+                summary=g["title"],
+                proof_required_label=wo_pol.missing_proof_guidance,
+                work_order_content=wo_content,
+                approved_body_override=approved_override,
+            )
+            if wa_status not in {"reserved", "duplicate"}:
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail=f"WhatsApp dispatch blocked: {wa_result}",
+                )
+            wa_dispatch_id = str(wa_result)
+            masked_phone = mask_e164(str(wa_phone)) or "whatsapp"
+            digest = hashlib.sha256(
+                f"wa:{gid}:{wo_task_id}:{wa_epoch}:{wa_dispatch_id}".encode()
+            ).hexdigest()
+            synthetic_corr_id = f"<wa-dispatch-{wa_dispatch_id}@loksuno.local>"
+            dedup_key = f"disp-wa:{gid}:{wo_task_id}:e{wa_epoch}:r{wo_rev}"
+
+            d_row = conn.execute(
+                """
+                INSERT INTO app.v4_dispatch_records (
+                    work_order_id, task_id, case_id, incident_id, department_id,
+                    dispatch_dedup_key, responsible_party_id, recipient_email,
+                    contact_version, message_version, message_digest,
+                    send_mode, send_status, rfc822_message_id,
+                    ack_due_at, commitment_due_at,
+                    pinned_epoch, pinned_task_revision,
+                    channel, whatsapp_dispatch_id
+                ) VALUES (
+                    %s, %s, %s, %s, %s,
+                    %s, %s, %s,
+                    %s, 'v1', %s,
+                    'TWILIO_WHATSAPP', 'QUEUED', %s,
+                    %s, %s,
+                    %s, %s,
+                    'whatsapp', %s::uuid
+                )
+                ON CONFLICT (dispatch_dedup_key) DO UPDATE
+                SET whatsapp_dispatch_id = COALESCE(
+                        EXCLUDED.whatsapp_dispatch_id,
+                        app.v4_dispatch_records.whatsapp_dispatch_id
+                    ),
+                    updated_at = now()
+                RETURNING id::text
+                """,
+                (
+                    wo_pk,
+                    wo_task_id,
+                    gid,
+                    inc_id,
+                    dept_id,
+                    dedup_key,
+                    str(contact_code),
+                    f"whatsapp:{masked_phone}",
+                    str(fc_ver),
+                    digest,
+                    synthetic_corr_id,
+                    ack_due_at,
+                    commitment_due_at,
+                    wa_epoch,
+                    wo_rev,
+                    wa_dispatch_id,
+                ),
+            ).fetchone()
+            dispatch_id = str(d_row[0]) if d_row else None
+
+            conn.execute(
+                """
+                UPDATE app.v4_work_order_tasks
+                SET responsible_party_id = %s,
+                    status = CASE
+                        WHEN status IN ('COMPLETED', 'CANCELLED') THEN status
+                        ELSE 'DISPATCHED'
+                    END,
+                    dispatch_dedup_key = COALESCE(dispatch_dedup_key, %s),
+                    updated_at = now()
+                WHERE id = %s::uuid
+                """,
+                (str(contact_code), dedup_key, wo_pk),
+            )
+
+            # Do NOT claim awaiting contractor response until Meta actually accepts the dispatch!
+            cursor = "a07:DISPATCH_PENDING_ACCEPTANCE"
+            if tid and cur_cursor not in {
+                "a07:DISPATCH_PENDING_ACCEPTANCE",
+                "a07:AWAITING_FIELD_RESPONSE",
+                "a07:FIELD_TEAM_ACKNOWLEDGED",
+                "a07:REPLY_CLAIMS_COMPLETION",
+                "a07:REPLY_NEEDS_OFFICER_ACTION",
+                "a07:PROOF_READY_FOR_VERIFICATION",
+                "b05:AWAITING_CITIZEN_VERIFICATION",
+                "a08:OFFICER_RESOLVED",
+                "b07:ESCALATED_FOR_INDEPENDENT_REVIEW",
+            }:
+                cp = (
+                    json.loads(raw_cp)
+                    if isinstance(raw_cp, str)
+                    else (dict(raw_cp) if raw_cp else {})
+                )
+                cp.update(
+                    {
+                        "dispatch_id": dispatch_id,
+                        "whatsapp_dispatch_id": wa_dispatch_id,
+                        "responsible_party_id": str(contact_code),
+                        "channel": "whatsapp",
+                        "ack_due_at": ack_due_at.isoformat(),
+                        "commitment_due_at": commitment_due_at.isoformat(),
+                        "next_permitted_action": "AWAIT_PROVIDER_ACCEPTANCE",
+                    }
+                )
+                conn.execute(
+                    """
+                    UPDATE app.v4_workflow_waits
+                    SET status = 'CANCELLED', woken_at = now()
+                    WHERE thread_id = %s::uuid
+                      AND status = 'WAITING'
+                      AND pinned_epoch = %s
+                      AND (
+                          (resume_event_kind = 'FIELD_PROOF_OR_DISPATCH_RESULT' AND task_id IS NULL)
+                          OR (resume_event_kind = 'contractor.reply_correlated' AND task_id = %s)
+                      )
+                    """,
+                    (tid, wa_epoch, wo_task_id),
+                )
+                conn.execute(
+                    """
+                    INSERT INTO app.v4_workflow_waits (
+                        thread_id, case_id, incident_id, cycle_id,
+                        task_id, dispatch_id,
+                        wait_kind, resume_event_kind, pinned_epoch,
+                        pinned_graph_revision, wake_at, status
+                    ) VALUES (
+                        %s::uuid, %s, %s, %s,
+                        %s, %s::uuid,
+                        'EVENT_OR_TIMER', 'contractor.reply_correlated', %s,
+                        'v4-a07-dispatch-prep-v1', %s, 'WAITING'
+                    )
+                    """,
+                    (
+                        tid,
+                        gid,
+                        inc_id,
+                        f"ack:{dispatch_id or wo_task_id}",
+                        wo_task_id,
+                        dispatch_id,
+                        wa_epoch,
+                        ack_due_at,
+                    ),
+                )
+                conn.execute(
+                    """
+                    UPDATE app.v4_workflow_threads
+                    SET status = 'WAITING',
+                        checkpoint_cursor = %s,
+                        checkpoint_payload = %s::jsonb,
+                        revision = revision + 1,
+                        active_lease_owner = NULL,
+                        lease_until = NULL,
+                        updated_at = now()
+                    WHERE id = %s::uuid
+                    """,
+                    (cursor, json.dumps(cp), tid),
+                )
+            elif cur_cursor:
+                cursor = cur_cursor
+
+        if g["status"] == "ASSIGNED":
+            try:
+                transition_grievance_status(
+                    actor,
+                    gid,
+                    TransitionRequest(
+                        to_status="IN_PROGRESS",
+                        reason_code="DISPATCHED_TO_FIELD_TEAM",
+                        safe_note=f"Work order dispatched via WhatsApp to {contact_code}.",
+                        expected_version=g["version"],
+                    ),
+                    self._settings,
+                )
+            except Exception as exc:
+                logger.warning("Canonical ASSIGNED->IN_PROGRESS deferred for %s: %s", gid, exc)
+
+        return ApproveAndSendDraftResponse(
+            caseId=gid,
+            outboundEmailId="",
+            commId="",
+            dispatchId=dispatch_id,
+            sendStatus="QUEUED",
+            rfc822MessageId=synthetic_corr_id,
+            threadStatus="WAITING",
+            checkpointCursor=cursor,
+            ackDueIso=ack_due_at.isoformat(),
+            commitmentDueIso=commitment_due_at.isoformat(),
+            selectedChannel="whatsapp",
+            whatsappDispatchId=wa_dispatch_id,
+            whatsappStatus=wa_status,
+            gmailNotice=gmail_notice,
+        )
+
     def approve_and_send_draft(
         self,
         actor: AuthenticatedCitizen,
         case_id: str,
         req: ApproveAndSendDraftRequest,
     ) -> ApproveAndSendDraftResponse:
-        """Officer approves & dispatches an editable draft through existing Gmail integration."""
+        """Officer approves & dispatches via Email, WhatsApp-only, or Both on the single workflow."""
         g = self._authorize_staff_case(actor, case_id, require_write=True)
         gid = g["id"]
         dept_id = g["department_id"]
         now = datetime.now(UTC)
         ack_due_at = now + timedelta(hours=req.ackDueHours)
         commitment_due_at = now + timedelta(hours=req.commitmentDueHours)
+
+        if req.selectedChannel == "whatsapp":
+            return self._approve_and_send_whatsapp_only(
+                actor,
+                g,
+                req,
+                now=now,
+                ack_due_at=ack_due_at,
+                commitment_due_at=commitment_due_at,
+            )
+
+        if not req.outboundEmailId:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail="outboundEmailId is required when sending via Email or Both.",
+            )
 
         reconcile_only_view: dict[str, Any] | None = None
         needs_uncertain_reconcile = False
@@ -2719,6 +3357,82 @@ class PostgresV4LifecycleCoordinator:
             except Exception as exc:
                 logger.warning("Canonical ASSIGNED->IN_PROGRESS deferred for %s: %s", gid, exc)
 
+        # Independent shared-channel WhatsApp dispatch (contact preference + verified + consent).
+        # Runs only when selectedChannel is 'both' so 'email'-only choice never sends WhatsApp.
+        # Shares the single durable contractor.reply_correlated wait and never breaks Gmail flow.
+        wa_disp_id: str | None = None
+        wa_disp_status: str | None = None
+        if req.selectedChannel == "both" and self._settings.whatsapp_enabled:
+            try:
+                from app.features.whatsapp.repository import (
+                    enqueue_contractor_whatsapp_if_enabled_in_tx,
+                )
+
+                with open_backend_service_transaction(self._settings) as wa_conn:
+                    ep_row = wa_conn.execute(
+                        "SELECT epoch FROM app.v4_workflow_threads WHERE grievance_id = %s::uuid OR case_id = %s ORDER BY updated_at DESC LIMIT 1",
+                        (gid, gid),
+                    ).fetchone()
+                    wa_epoch = int(ep_row[0]) if ep_row else 1
+                    # Resolve exact app.field_contacts.id UUID (contact_id may be a directory code like D003-WA-TEST-01).
+                    fc_row = wa_conn.execute(
+                        """
+                        SELECT id::text
+                        FROM app.field_contacts
+                        WHERE department_id = %s::uuid
+                          AND is_active = true
+                          AND (
+                              id::text = %s
+                              OR extra_attributes->>'contact_id' = %s
+                          )
+                        ORDER BY row_number ASC
+                        LIMIT 1
+                        """,
+                        (dept_id, str(contact_id or ""), str(contact_id or "")),
+                    ).fetchone()
+                    resolved_contact_uuid = str(fc_row[0]) if fc_row else contact_id
+                    from app.features.v4_workspace.reply_lifecycle import (
+                        resolve_case_evidence_policy,
+                    )
+
+                    wo_pol = resolve_case_evidence_policy(
+                        department_code=g["department_code"],
+                        category_id=g.get("category_id"),
+                        subcategory=g.get("subcategory"),
+                        case_title=g["title"],
+                        policy_note=g.get("policy_note"),
+                    )
+                    dual_wo_task_id = fwt_id or dispatch_id or f"disp-{req.outboundEmailId[:8]}"
+                    wo_t_row = wa_conn.execute(
+                        "SELECT title FROM app.v4_work_order_tasks WHERE case_id = %s ORDER BY updated_at DESC LIMIT 1",
+                        (gid,),
+                    ).fetchone()
+                    wo_content = self._build_shared_work_order_content(
+                        g,
+                        work_order_task_id=dual_wo_task_id,
+                        work_order_title=(str(wo_t_row[0]) if (wo_t_row and wo_t_row[0]) else None),
+                        evidence_required=wo_pol.missing_proof_guidance,
+                    )
+                    wa_disp_status, wa_out = enqueue_contractor_whatsapp_if_enabled_in_tx(
+                        wa_conn,
+                        self._settings,
+                        grievance_id=gid,
+                        tracking_ref=g["tracking_ref"],
+                        department_id=dept_id,
+                        contact_id=resolved_contact_uuid,
+                        work_order_task_id=dual_wo_task_id,
+                        workflow_epoch=wa_epoch,
+                        case_version=int(g["version"]),
+                        summary=g["title"],
+                        proof_required_label=wo_pol.missing_proof_guidance,
+                        work_order_content=wo_content,
+                        approved_body_override=(req.whatsappBodyText or "").strip() or None,
+                    )
+                    if wa_disp_status in {"reserved", "duplicate"}:
+                        wa_disp_id = wa_out
+            except Exception as exc:
+                logger.warning("WhatsApp contractor outbox enqueue deferred for %s: %s", gid, exc)
+
         return ApproveAndSendDraftResponse(
             caseId=gid,
             outboundEmailId=req.outboundEmailId,
@@ -2732,6 +3446,9 @@ class PostgresV4LifecycleCoordinator:
             checkpointCursor=cursor,
             ackDueIso=ack_due_at.isoformat() if send_ok else None,
             commitmentDueIso=commitment_due_at.isoformat() if send_ok else None,
+            selectedChannel=req.selectedChannel,
+            whatsappDispatchId=wa_disp_id,
+            whatsappStatus=wa_disp_status,
             errorDetail=sent_view.error_detail,
         )
 
@@ -3176,6 +3893,60 @@ class PostgresV4LifecycleCoordinator:
                 )
             except Exception as exc:
                 logger.warning("Canonical IN_PROGRESS->RESOLUTION_PENDING_REVIEW deferred: %s", exc)
+
+        # Enqueue optional citizen WhatsApp YES/NO verification bound to exact cycle_id.
+        # ContentVariables["4"] carries cycle_id for Twilio quick-reply payloads.
+        if not recovered_existing and self._settings.whatsapp_enabled:
+            try:
+                from app.features.whatsapp.repository import (
+                    enqueue_citizen_verification_whatsapp_if_enabled_in_tx,
+                )
+
+                with open_backend_service_transaction(self._settings) as wa_conn:
+                    cit_row = wa_conn.execute(
+                        "SELECT citizen_user_id::text, department_id::text FROM app.grievances WHERE id = %s::uuid LIMIT 1",
+                        (gid,),
+                    ).fetchone()
+                    if cit_row and cit_row[0]:
+                        enqueue_citizen_verification_whatsapp_if_enabled_in_tx(
+                            wa_conn,
+                            self._settings,
+                            grievance_id=gid,
+                            tracking_ref=g["tracking_ref"],
+                            department_id=str(cit_row[1]) if cit_row[1] else None,
+                            citizen_user_id=str(cit_row[0]),
+                            cycle_id=cycle_id,
+                            issue_short=g["title"],
+                            deadline_label=citizen_due.strftime("%d %b %Y"),
+                            workflow_epoch=epoch,
+                            case_version=int(g["version"]),
+                        )
+            except Exception as exc:
+                logger.warning("WhatsApp citizen verification enqueue deferred for %s: %s", gid, exc)
+
+        # Optional Department AI Employee suggestion for citizen resolution verification voice call.
+        # Strictly disabled when VOICE_INTEGRATION_ENABLED=false; never blocks V4 or places calls.
+        if not recovered_existing and self._settings.voice_integration_enabled:
+            try:
+                from app.features.voice_bridge.service import (
+                    emit_ai_employee_voice_suggestion_safely,
+                )
+
+                emit_ai_employee_voice_suggestion_safely(
+                    self._settings,
+                    case_ref=g["tracking_ref"],
+                    objective_type="resolution_verification",
+                    reason_code="VERIFICATION_CYCLE_OPENED",
+                    reason_summary=f"Verify resolution for {g['title'][:120]} before deadline.",
+                    cycle_id=cycle_id,
+                    questions=[
+                        "Has the reported problem actually been resolved at your location?",
+                        "If not resolved or partial, what issue still remains?",
+                    ],
+                    deadline_at=citizen_due.isoformat(),
+                )
+            except Exception as exc:
+                logger.warning("Voice verification suggestion deferred for %s: %s", gid, exc)
 
         return CoordinationConsultationSummaryView(
             cycleId=cycle_id,
@@ -3656,6 +4427,55 @@ class PostgresV4LifecycleCoordinator:
                     """,
                     (rationale, gid),
                 )
+
+            # Non-disruptive Evidence & Verification observation + AI_SYSTEM audit receipt
+            # (never alters closure gate, human review, or approval outcomes).
+            from app.features.specialists.runtime_bridge import (
+                build_specialist_handoff_receipt,
+                observe_specialist_step,
+                persist_specialist_audit_event,
+            )
+
+            with observe_specialist_step(
+                "evidence_verification_agent",
+                case_id=gid,
+                department_id=str(g["department_code"]),
+                settings=self._settings,
+                extra_metadata={
+                    "decision": req.decision,
+                    "verified_proof_count": verified_proof_count,
+                    "adequate_inbound_count": adequate_inbound_count,
+                },
+            ) as ev_obs:
+                ev_rcpt = build_specialist_handoff_receipt(
+                    specialist_id="evidence_verification_agent",
+                    case_id=gid,
+                    department_id=str(g["department_code"]),
+                    epoch=cur_epoch,
+                    version=int(g.get("version") or 1),
+                    specialist_revision="v4-decision-v2",
+                    idempotency_key=f"v4-final:{gid}:e{cur_epoch}:{req.decision}",
+                    status="COMPLETED" if req.decision == "RESOLVE" else "HELD_FOR_REVIEW",
+                    model="officer-decision+evidence-gate-v1",
+                    confidence=None,
+                    summary=(
+                        f"Final officer decision={req.decision}; official_status={new_official_status}; "
+                        f"verified_proof={verified_proof_count}; adequate_inbound={adequate_inbound_count}."
+                    ),
+                    policy_gate="FINAL_RESOLUTION_GATE",
+                    tools_invoked=["evidence_verification.count_verified_relevant_evidence"],
+                    source_ids=[x for x in (cur_cycle_id, review_packet_id) if x],
+                    trace_delivered=bool(ev_obs is not None and getattr(ev_obs, "trace_id", None)),
+                )
+            _ev_aud = persist_specialist_audit_event(
+                conn,
+                grievance_uuid=UUID(gid),
+                receipt=ev_rcpt,
+                target_table="app.grievances",
+                target_id=gid,
+            )
+            ev_rcpt["audit_persist_status"] = _ev_aud.status
+            ev_rcpt["audit_event_id"] = str(_ev_aud.event_id) if _ev_aud.event_id else None
 
         return FinalOfficerDecisionResponse(
             caseId=gid,
