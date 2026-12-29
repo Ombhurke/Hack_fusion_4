@@ -535,7 +535,14 @@ def _sync_schedule_and_assignment_in_tx(
 
     raw_tok = secrets.token_urlsafe(24)
     tok_hash = hashlib.sha256(raw_tok.encode("utf-8")).hexdigest()
-    assign_status = "PENDING_CONFIRMATION" if await_confirmation else "ACCEPTED"
+    # IMPORTANT (P0): await_confirmation=False is a policy-authorized confirmation waiver,
+    # NEVER an explicit contractor acceptance. Keep assignment_status='PENDING_CONFIRMATION'
+    # and confirmed_at=NULL until the contractor explicitly acknowledges.
+    waiver_note = (
+        None
+        if await_confirmation
+        else f"CONFIRMATION_WAIVED by {actor_user_id} at {datetime.now(UTC).isoformat()}"
+    )
     a_row = conn.execute(
         """
         INSERT INTO app.contractor_assignments (
@@ -544,13 +551,12 @@ def _sync_schedule_and_assignment_in_tx(
             assignment_status, work_instructions, visit_date,
             visit_window_start, visit_window_end,
             resolution_deadline, confirmation_deadline,
-            confirmation_token_hash, reassigned_from_id,
-            confirmed_at, phone_fallback_max_attempts
+            confirmation_token_hash, confirmation_decision_note,
+            reassigned_from_id, confirmed_at, phone_fallback_max_attempts
         )
         VALUES (
-            %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,
-            CASE WHEN %s = 'ACCEPTED' THEN now() ELSE NULL END,
-            %s
+            %s, %s, %s, %s, %s, 'PENDING_CONFIRMATION', %s, %s, %s, %s, %s, %s, %s, %s, %s,
+            NULL, %s
         )
         RETURNING id;
         """,
@@ -560,7 +566,6 @@ def _sync_schedule_and_assignment_in_tx(
             contractor_contact_id,
             schedule_id,
             actor_user_id,
-            assign_status,
             work_instructions,
             visit_date,
             visit_window_start,
@@ -568,8 +573,8 @@ def _sync_schedule_and_assignment_in_tx(
             resolution_deadline,
             confirmation_deadline,
             tok_hash,
+            waiver_note,
             existing_assignment_id,
-            assign_status,
             max(1, max_call_retries),
         ),
     ).fetchone()
@@ -1769,8 +1774,18 @@ def assign_contractor_to_work_order(
             max_call_retries=settings.contractor_call_max_retries,
         )
 
+        # IMPORTANT (P0): await_confirmation=False records a confirmation waiver metadata entry
+        # on status='ASSIGNED' with accepted_at=NULL — NEVER claims ACCEPTED without explicit
+        # contractor acknowledgement.
+        confirmation_waived = not payload.await_confirmation
+        waiver_at_iso = datetime.now(UTC).isoformat() if confirmation_waived else None
+        waiver_reason = (
+            (payload.note.strip() or "Policy-authorized confirmation waiver.")
+            if confirmation_waived
+            else None
+        )
         target_st: WorkOrderStatus = (
-            "AWAITING_CONFIRMATION" if payload.await_confirmation else "ACCEPTED"
+            "AWAITING_CONFIRMATION" if payload.await_confirmation else "ASSIGNED"
         )
         conn.execute(
             """
@@ -1786,10 +1801,6 @@ def assign_contractor_to_work_order(
                 visit_window_end = %s,
                 confirmation_deadline = %s,
                 resolution_deadline = %s,
-                accepted_at = CASE
-                    WHEN %s = 'ACCEPTED' THEN COALESCE(accepted_at, now())
-                    ELSE accepted_at
-                END,
                 version = version + 1,
                 updated_at = now()
             WHERE id = %s;
@@ -1806,7 +1817,6 @@ def assign_contractor_to_work_order(
                 payload.visit_window_end,
                 conf_dl,
                 res_dl,
-                target_st,
                 wo_id,
             ),
         )
@@ -1822,7 +1832,11 @@ def assign_contractor_to_work_order(
             new_contractor_id=con_id,
             actor_user_id=actor.user_id,
             actor_role=actor_role,
-            reason=payload.note.strip() or f"Assigned contractor {con_name}.",
+            reason=(
+                f"CONFIRMATION_WAIVED: {waiver_reason}"
+                if confirmation_waived
+                else (payload.note.strip() or f"Assigned contractor {con_name}.")
+            ),
         )
 
         record_audit_event(
@@ -1831,13 +1845,28 @@ def assign_contractor_to_work_order(
                 grievance_id=g_id,
                 actor_user_id=actor.user_id,
                 actor_kind=staff_actor_kind(actor_role),
-                action="work_order.contractor_assigned",
+                action=(
+                    "work_order.confirmation_waived"
+                    if confirmation_waived
+                    else "work_order.contractor_assigned"
+                ),
                 target_table="app.work_orders",
                 target_id=str(wo_id),
                 safe_metadata={
                     "work_order_number": wo_num,
                     "contractor_contact_id": str(con_id),
                     "new_status": target_st,
+                    "confirmation_waived": confirmation_waived,
+                    "contractor_acknowledged": False,
+                    **(
+                        {
+                            "waiver_reason": waiver_reason,
+                            "waiver_actor_id": str(actor.user_id),
+                            "waiver_at": waiver_at_iso,
+                        }
+                        if confirmation_waived
+                        else {}
+                    ),
                 },
             ),
         )
@@ -1867,6 +1896,17 @@ def assign_contractor_to_work_order(
                 "visit_window_start": payload.visit_window_start.isoformat(),
                 "visit_window_end": payload.visit_window_end.isoformat(),
                 "await_confirmation": payload.await_confirmation,
+                "confirmation_waived": confirmation_waived,
+                "contractor_acknowledged": False,
+                **(
+                    {
+                        "waiver_reason": waiver_reason,
+                        "waiver_actor_id": str(actor.user_id),
+                        "waiver_at": waiver_at_iso,
+                    }
+                    if confirmation_waived
+                    else {}
+                ),
             },
         )
         if payload.await_confirmation:
