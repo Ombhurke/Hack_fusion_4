@@ -3,7 +3,7 @@ import { InlineNotice, StatusBadge } from '../../../components/ui'
 import { navigateSpa } from '../../ai-support/tourEngine'
 import { STATE_VISUALS, WORKFLOW_STATIONS, type StationId, type StationRuntimeState } from '../agenticEventMapper'
 import type { Pick } from './cityEngine'
-import { currentStage, INFRA_LABELS, infraFor, OPERATIONAL_LABELS, operationalState, stageLabel, type PlacedCase } from './cityModel'
+import { confirmedIncident, currentStage, INFRA_LABELS, infraFor, OPERATIONAL_LABELS, operationalState, stageLabel, type PlacedCase } from './cityModel'
 import { EvidenceCompare } from './EvidenceCompare'
 import { humanize, SEVERITY_TONE } from './format'
 import type { CityCase, Execution, Incident, OperationsEvent, Overview } from './operationsApi'
@@ -47,9 +47,12 @@ export const GrievanceInspector: React.FC<{
   executionError: string | null
   incidents: Incident[]
   replaying?: boolean
+  /** Cases that a person linked to the same incident, this one included. */
+  linked?: CityCase[]
+  onShowLinked?: () => void
   onOpenIncident: (id: string) => void
   onClose: () => void
-}> = ({ record: c, execution, executionError, incidents, replaying = false, onOpenIncident, onClose }) => {
+}> = ({ record: c, execution, executionError, incidents, replaying = false, linked = [], onShowLinked, onOpenIncident, onClose }) => {
   const [comparing, setComparing] = useState(false)
   const history = execution?.events ?? c.recent_events
   const lastRun = history.filter((e) => e.category === 'ai_execution').at(-1)
@@ -67,12 +70,14 @@ export const GrievanceInspector: React.FC<{
           ['Department', c.department_name],
           ['Category', c.category_name],
           ['Status', humanize(c.status)],
+          ['Policy version', c.policy_version],
+          ['Confirmed incident', c.shared_incident_id ? `Shared with ${linked.length - 1} other ${linked.length === 2 ? 'case' : 'cases'} here` : 'None'],
           ['Current stage', stageLabel(currentStage(history))],
           ['Location', LOCATION[c.location_basis](c.area_label)],
           ['Resolution due', <Age at={c.sla_due_at} missing="No deadline recorded" />],
           ['Last update', <Age at={c.updated_at} />],
         ]} />
-        <div className="mt-3"><Link to={`/officer/grievances/${encodeURIComponent(c.tracking_ref)}`}>Open the case workspace</Link></div>
+        <div className="mt-3 flex flex-wrap items-center gap-3">{linked.length > 1 ? <SmallButton onClick={onShowLinked}>Select all linked cases</SmallButton> : null}<Link to={`/officer/grievances/${encodeURIComponent(c.tracking_ref)}`}>Open the case workspace</Link></div>
       </Panel>
       <Panel title="Contractor and work order">
         {c.contractor ? (
@@ -183,6 +188,34 @@ export const ObjectInspector: React.FC<{
     </Panel>
   )
 }
+
+const tally = (values: string[]) =>
+  [...values.reduce((m, v) => m.set(v, (m.get(v) ?? 0) + 1), new Map<string, number>())].sort((a, b) => b[1] - a[1]).map(([v, n]) => `${v} ${n}`).join(', ')
+
+/** Several selected cases. It compares them and offers no bulk decision. */
+export const GroupInspector: React.FC<{ cases: CityCase[]; onOpen: (id: string) => void; onRemove: (id: string) => void; onClose: () => void }> = ({ cases, onOpen, onRemove, onClose }) => (
+  <Panel title={`${cases.length} selected`} note={confirmedIncident(cases) ? 'A person linked these cases to one incident.' : 'Selected together. This does not mean that they share a cause.'} action={<SmallButton onClick={onClose}>Done</SmallButton>}>
+    {cases.length ? (
+      <>
+        <Facts rows={[
+          ['Priority', tally(cases.map((c) => humanize(c.priority)))],
+          ['Status', tally(cases.map((c) => OPERATIONAL_LABELS[operationalState(c)]))],
+          ['Department', tally(cases.map((c) => c.department_name))],
+          ['Area', tally(cases.map((c) => c.area_label ?? 'Not recorded'))],
+          ['With an incident', cases.filter((c) => c.incident_count).length],
+        ]} />
+        <ul className="mt-3 max-h-80 divide-y divide-[var(--ls-divider)] overflow-y-auto border-t border-[var(--ls-divider)]">
+          {cases.map((c) => (
+            <li key={c.grievance_id} className="flex items-center justify-between gap-2 py-2">
+              <button type="button" onClick={() => onOpen(c.grievance_id)} className="text-left text-xs font-semibold text-[var(--ls-brand)] hover:underline">{c.tracking_ref}</button>
+              <SmallButton aria-label={`Remove ${c.tracking_ref}`} onClick={() => onRemove(c.grievance_id)}>Remove</SmallButton>
+            </li>
+          ))}
+        </ul>
+      </>
+    ) : <Empty>Choose grievances in the city to compare them.</Empty>}
+  </Panel>
+)
 
 export const CaseList: React.FC<{ cases: CityCase[]; onSelect: (id: string) => void }> = ({ cases, onSelect }) =>
   cases.length ? (

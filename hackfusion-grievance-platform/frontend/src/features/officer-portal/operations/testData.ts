@@ -15,7 +15,7 @@ export function cityCase(over: Partial<CityCase> = {}): CityCase {
   return {
     grievance_id: 'g1', tracking_ref: 'LS-SYNTH-1', title: 'Synthetic leak', category_id: 'C003', category_name: 'Water Supply',
     department_id: 'd1', department_name: 'Water Supply Department', priority: 'HIGH', status: 'IN_PROGRESS', is_sensitive: false,
-    area_label: 'Area A', location_basis: 'area_only', sla_due_at: null, created_at: '2026-12-01T00:00:00Z', updated_at: '2026-12-01T00:00:00Z',
+    area_label: 'Area A', taluka: null, policy_version: null, shared_incident_id: null, location_basis: 'area_only', sla_due_at: null, created_at: '2026-12-01T00:00:00Z', updated_at: '2026-12-01T00:00:00Z',
     contractor: null, evidence: { citizen_attachments: 0, completion_items: 0, pending_review: 0, approved: 0, rejected: 0, last_submitted_at: null },
     pending_approvals: 0, incident_severity: null, incident_count: 0, next_permitted_action: 'Assign an eligible contractor or field team.', recent_events: [], ...over,
   }
@@ -32,6 +32,6 @@ export function incident(over: Partial<Incident> = {}): Incident {
     grievance_id: 'g1', tracking_ref: 'LS-SYNTH-1', department_id: 'd1', department_name: 'Water Supply Department', workflow_id: null, work_order_id: null,
     source_table: 'app.workflow_jobs', source_record_id: 'j1', source_event: 'lease_expired', detected_at: '2026-12-01T00:00:00Z', last_successful_activity_at: null,
     evidence: [{ label: 'Job type', value: 'department_employee_work' }], recommended_action: 'Retry the job once.', authority_level: 2,
-    recovery_operation: 'RETRY_JOB', recovery_target_id: 'j1', condition_active: true, recorded: true, history: [], ...over,
+    recovery_operation: 'RETRY_JOB', recovery_target_id: 'j1', condition_active: true, escalation_level: 0, review_due_at: null, assigned_reviewer_role: null, human_intervention_required: false, recorded: true, history: [], ...over,
   }
 }

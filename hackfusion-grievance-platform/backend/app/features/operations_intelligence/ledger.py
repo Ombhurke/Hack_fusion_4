@@ -39,6 +39,9 @@ class LedgerIncident:
     detected_at: datetime
     resolved_at: datetime | None = None
     recoveries: int = 0
+    escalation_level: int = 0
+    review_due_at: datetime | None = None
+    reviewer_role: str | None = None
     history: list[dict[str, Any]] = field(default_factory=list)
 
 
@@ -100,15 +103,19 @@ def fold(rows: list[dict[str, Any]]) -> dict[str, LedgerIncident]:
         if kind in {DETECTED, UPDATED, REOPENED}:
             incident.finding = payload
         if kind == REOPENED:
-            incident.detected_at, incident.resolved_at, incident.recoveries = (
-                row["occurred_at"],
-                None,
-                0,
-            )
+            incident.detected_at, incident.resolved_at = row["occurred_at"], None
+            incident.recoveries = incident.escalation_level = 0
+            incident.review_due_at = incident.reviewer_role = None
         if kind == RESOLVED:
             incident.resolved_at = row["occurred_at"]
         if kind == RECOVERY:
             incident.recoveries += 1
+        if kind == ESCALATED:
+            packet = payload.get("packet") or {}
+            due = packet.get("review_due_at")
+            incident.escalation_level = int(packet.get("level") or 1)
+            incident.review_due_at = datetime.fromisoformat(due) if due else None
+            incident.reviewer_role = (packet.get("assigned_reviewer") or {}).get("role")
         incident.status = _STATUS_AFTER.get(kind, incident.status)
         incident.history.append(
             {

@@ -128,20 +128,25 @@ export function placeCases(cases: CityCase[]): { placed: PlacedCase[]; districts
   })
   const home = new Map(districts.map((d) => [d.label, d]))
   const used = new Map<string, number>()
+  // Cases that a person linked to one incident stand together, so they form one group.
+  const together = new Map<string, Anchor>()
   const ordered = [...cases].sort((a, b) => a.created_at.localeCompare(b.created_at) || a.grievance_id.localeCompare(b.grievance_id))
   const placed = ordered.map((record): PlacedCase => {
     const infra = infraFor(record.category_name)
     const district = record.location_basis === 'unavailable' ? undefined : home.get(record.area_label ?? '')
     const pool = district ? ANCHORS[infra] : PLAZA
     const from = district ?? { x: -20, z: 11 }
-    let best = pool[0]
+    const bond = record.shared_incident_id ? `${record.shared_incident_id}|${district?.label}|${infra}` : ''
+    const held = together.get(bond)
+    let best = held ?? pool[0]
     let bestScore = Infinity
-    for (const anchor of pool) {
+    for (const anchor of held ? [] : pool) {
       const key = `${anchor.id}:${anchor.x}:${anchor.z}`
       const score = Math.hypot(anchor.x - from.x, anchor.z - from.z) + (used.get(key) ?? 0) * 1000
       if (score < bestScore) { best = anchor; bestScore = score }
     }
     const key = `${best.id}:${best.x}:${best.z}`
+    if (bond) together.set(bond, best)
     const stacked = used.get(key) ?? 0
     used.set(key, stacked + 1)
     const x = best.x + (best.axis === 'x' ? stacked * 3 : 0)
@@ -202,6 +207,7 @@ export function crewOnSite(events: OperationsEvent[]) {
 }
 
 export interface CityFilters {
+  taluka: string
   department: string
   category: string
   priority: string
@@ -212,7 +218,7 @@ export interface CityFilters {
   to: string
 }
 export const NO_FILTERS: CityFilters = {
-  department: '', category: '', priority: '', stage: '', state: '', contractor: '', from: '', to: '',
+  taluka: '', department: '', category: '', priority: '', stage: '', state: '', contractor: '', from: '', to: '',
 }
 
 export function filterCases(cases: CityCase[], f: CityFilters, now = Date.now()) {
@@ -221,7 +227,8 @@ export function filterCases(cases: CityCase[], f: CityFilters, now = Date.now())
   const to = f.to ? new Date(`${f.to}T23:59:59.999`).getTime() : Infinity
   return cases.filter((c) => {
     const created = Date.parse(c.created_at)
-    return (!f.department || c.department_id === f.department)
+    return (!f.taluka || c.taluka === f.taluka)
+      && (!f.department || c.department_id === f.department)
       && (!f.category || c.category_name === f.category)
       && (!f.priority || c.priority === f.priority)
       && (!f.contractor || c.contractor?.name === f.contractor)
@@ -251,6 +258,12 @@ export function clusterPoints(points: ScreenPoint[], radius: number, pinned?: st
     }
   }
   return clusters
+}
+
+/** The incident that every case shares, or null. Closeness on the map is never an incident. */
+export function confirmedIncident(cases: CityCase[]): string | null {
+  const id = cases[0]?.shared_incident_id ?? null
+  return cases.length > 1 && cases.every((c) => c.shared_incident_id === id) ? id : null
 }
 
 export type Motion = 'arrive' | 'send' | 'success' | 'alert' | 'pulse'

@@ -136,6 +136,14 @@ class _EmailOutboundMixin:
                 status_code=status.HTTP_409_CONFLICT,
                 detail="Department mailbox is not connected for outbound delivery.",
             )
+        from app.features.operations_intelligence.controls import channel_paused
+
+        # The email stays approved, so it can be sent after the pause.
+        if channel_paused(self._settings, "EMAIL"):
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Email sending is paused. Try again after the pause ends.",
+            )
 
         from app.core.email_delivery_policy import (
             EmailDeliveryBlockedError,

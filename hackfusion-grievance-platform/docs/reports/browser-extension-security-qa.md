@@ -26,6 +26,7 @@
 ## Checked, no change needed
 
 - Scanning starts only from the user's click, shows its progress, and reads labels, not typed text.
+- A labelled `.txt` file is read inside the browser (`extension/local.js`). A test confirms that no request is made.
 - No code path submits a form. There is no telemetry, and form data is not logged.
 - Text from pages, documents and the API is inserted as text, never as HTML.
 

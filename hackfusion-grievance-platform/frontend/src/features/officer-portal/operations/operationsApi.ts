@@ -5,7 +5,8 @@ import type { SharedDomainEvent } from '../agenticApi'
 export type Severity = 'LOW' | 'MEDIUM' | 'HIGH' | 'CRITICAL'
 export type SyncStatus = 'live' | 'delayed' | 'stale' | 'unavailable' | 'failed'
 export type IncidentStatus = 'OPEN' | 'ACKNOWLEDGED' | 'RECOVERY_REQUESTED' | 'ESCALATED' | 'RESOLVED'
-export type IncidentOperation = 'ACKNOWLEDGE' | 'RETRY_JOB' | 'STOP_JOB' | 'ESCALATE' | 'RESOLVE'
+export type RecoveryOperation = 'RETRY_JOB' | 'STOP_JOB' | 'PAUSE_CHANNEL' | 'LOWER_CONCURRENCY'
+export type IncidentOperation = 'ACKNOWLEDGE' | RecoveryOperation | 'ESCALATE' | 'RESOLVE'
 export const EVENT_CATEGORIES = [
   'grievance', 'ai_execution', 'tool', 'contractor', 'work_order',
   'communication', 'evidence', 'approval', 'community', 'incident',
@@ -42,9 +43,14 @@ export interface Incident {
   evidence: { label: string; value: string }[]
   recommended_action: string
   authority_level: 1 | 2 | 3
-  recovery_operation: 'RETRY_JOB' | 'STOP_JOB' | null
+  recovery_operation: RecoveryOperation | null
   recovery_target_id: string | null
   condition_active: boolean
+  /** 0 when not escalated, 2 is the highest. */
+  escalation_level: number
+  review_due_at: string | null
+  assigned_reviewer_role: string | null
+  human_intervention_required: boolean
   recorded: boolean
   history: {
     sequence: number
@@ -239,6 +245,10 @@ export interface CityCase {
   status: string
   is_sensitive: boolean
   area_label: string | null
+  taluka: string | null
+  policy_version: string | null
+  /** Set only for a link that a person confirmed. */
+  shared_incident_id: string | null
   location_basis: 'assignment_location' | 'area_only' | 'unavailable'
   sla_due_at: string | null
   created_at: string
@@ -328,3 +338,89 @@ export interface ReconcileResult {
   auto_resolution_skipped: boolean
 }
 export const reconcileIncidents = () => request<ReconcileResult>('/incidents/reconcile', { method: 'POST' })
+
+const post = <T,>(path: string, body: unknown) =>
+  request<T>(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
+
+export type ControlTarget = 'EMAIL' | 'WHATSAPP' | 'VOICE' | 'AI_JOBS'
+export interface ControlRequest {
+  operation: 'PAUSE_CHANNEL' | 'LOWER_CONCURRENCY' | 'LIFT'
+  target: ControlTarget
+  reason: string
+  minutes?: number
+  concurrency_limit?: number
+}
+export interface ControlList {
+  generated_at: string
+  items: {
+    target: ControlTarget
+    operation: 'PAUSE_CHANNEL' | 'LOWER_CONCURRENCY'
+    concurrency_limit: number | null
+    started_at: string
+    expires_at: string
+    reason: string
+    audit_reference: string | null
+  }[]
+  may_change: boolean
+  configured_concurrency: number
+}
+export const fetchControls = (signal?: AbortSignal) => request<ControlList>('/controls', { signal })
+export const changeControl = (body: ControlRequest) => post<{ message: string; expires_at: string | null }>('/controls', body)
+
+/** The bounds of the AI employee settings. The server checks them again. */
+export const LIMIT_BOUNDS = {
+  max_steps_per_run: [1, 25], max_tool_calls_per_run: [1, 50], max_daily_runs: [1, 5000],
+  max_tokens_per_run: [512, 64000], timeout_seconds: [5, 300],
+} as const
+export type LimitName = keyof typeof LIMIT_BOUNDS
+export interface ConfigChanges {
+  model_name?: string
+  instructions?: string
+  remove_tools?: string[]
+  limits?: Partial<Record<LimitName, number>>
+}
+export interface ConfigProposal {
+  proposal_id: string
+  department_id: string
+  department_name: string | null
+  status: 'PENDING' | 'APPROVED' | 'REJECTED' | 'FAILED' | 'ROLLED_BACK'
+  reason: string
+  differences: { field: string; before: string; after: string }[]
+  previous_revision: number | null
+  published_revision: number | null
+  proposed_at: string
+  decided_at: string | null
+  decision_note: string | null
+}
+export interface ConfigEmployee {
+  department_id: string
+  department_name: string
+  employee_name: string
+  model_provider: string
+  model_name: string
+  instructions: string
+  tools: string[]
+  limits: Partial<Record<LimitName, number>>
+  draft_version: number
+  published_revision: number | null
+}
+export interface ProposalList {
+  generated_at: string
+  items: ConfigProposal[]
+  employees: ConfigEmployee[]
+  may_propose: boolean
+  may_decide: boolean
+}
+export const fetchProposals = (signal?: AbortSignal) => request<ProposalList>('/config-proposals', { signal })
+export const createProposal = (body: { department_id: string; changes: ConfigChanges; reason: string }) => post<ConfigProposal>('/config-proposals', body)
+export const decideProposal = (id: string, decision: 'approve' | 'reject' | 'rollback', reason: string) =>
+  post<ConfigProposal>(`/config-proposals/${encodeURIComponent(id)}/decision`, { decision, reason })
+
+export interface CostReport {
+  generated_at: string
+  period_start: string
+  period_days: number
+  items: { key: string; label: string; value: number | null; unit: string; limit: number | null; note: string }[]
+  unavailable_sources: string[]
+}
+export const fetchCosts = (days: number, signal?: AbortSignal) => request<CostReport>(`/costs?period_days=${days}`, { signal })

@@ -10,11 +10,15 @@ from fastapi import APIRouter, Depends, HTTPException, Path, Query
 
 from app.core.auth import AuthenticatedCitizen, get_current_citizen
 from app.core.config import Settings, get_settings
-from app.features.department_ai.dependencies import get_department_operations_service
+from app.features.department_ai.dependencies import (
+    get_department_ai_service,
+    get_department_operations_service,
+)
 from app.features.department_ai.operations_service import DepartmentOperationsService
+from app.features.department_ai.service import DepartmentAiService
+from app.features.operations_intelligence import config_proposals, controls, service
 from app.features.operations_intelligence import schemas as sc
-from app.features.operations_intelligence import service
-from app.features.operations_intelligence.repository import EventFilter
+from app.features.operations_intelligence.repository import EventFilter, resolve_scope
 
 operations_router = APIRouter(prefix="/officer/operations", tags=["operations-intelligence"])
 
@@ -117,3 +121,50 @@ def read_city(
     actor: Actor, settings: Config, limit: Annotated[int, Query(ge=1, le=500)] = 300
 ) -> sc.CityResponse:
     return service.get_city(actor, settings, limit)
+
+
+@operations_router.get("/costs", response_model=sc.CostResponse)
+def read_costs(
+    actor: Actor, settings: Config, period_days: Annotated[int, Query(ge=1, le=90)] = 7
+) -> sc.CostResponse:
+    return service.get_costs(actor, settings, period_days)
+
+
+@operations_router.get("/controls", response_model=sc.ControlListResponse)
+def read_controls(actor: Actor, settings: Config) -> sc.ControlListResponse:
+    return controls.list_controls(actor, settings)
+
+
+@operations_router.post("/controls", response_model=sc.ControlResponse)
+def change_control(
+    payload: sc.ControlRequest, actor: Actor, settings: Config
+) -> sc.ControlResponse:
+    scope = resolve_scope(actor, settings)
+    return controls.change_control(
+        actor, settings, payload, is_platform_admin=scope.is_platform_admin
+    )
+
+
+@operations_router.get("/config-proposals", response_model=sc.ConfigProposalListResponse)
+def read_config_proposals(actor: Actor, settings: Config) -> sc.ConfigProposalListResponse:
+    return config_proposals.list_proposals(actor, settings)
+
+
+@operations_router.post("/config-proposals", response_model=sc.ConfigProposal, status_code=201)
+def create_config_proposal(
+    payload: sc.ConfigProposalRequest, actor: Actor, settings: Config
+) -> sc.ConfigProposal:
+    return config_proposals.propose(actor, settings, payload)
+
+
+@operations_router.post(
+    "/config-proposals/{proposal_id}/decision", response_model=sc.ConfigProposal
+)
+def decide_config_proposal(
+    proposal_id: uuid.UUID,
+    payload: sc.ConfigDecisionRequest,
+    actor: Actor,
+    settings: Config,
+    employees: Annotated[DepartmentAiService, Depends(get_department_ai_service)],
+) -> sc.ConfigProposal:
+    return config_proposals.decide(actor, settings, employees, proposal_id, payload)

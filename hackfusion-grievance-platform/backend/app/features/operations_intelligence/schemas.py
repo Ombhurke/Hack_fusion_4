@@ -23,11 +23,26 @@ IncidentCategory = Literal[
     "REPEATED_ASSIGNMENT_FAILURE",
     "EVENT_SYNC_FAILURE",
     "INCONSISTENT_PROJECTION",
+    "MAILBOX_UNAVAILABLE",
+    "MEDIA_PROCESSING_FAILED",
+    "CALL_OUTCOME_UNCERTAIN",
+    "CHANNEL_CREDENTIAL_FAILURE",
+    "MESSAGE_NOT_DELIVERED",
 ]
 Severity = Literal["LOW", "MEDIUM", "HIGH", "CRITICAL"]
 IncidentStatus = Literal["OPEN", "ACKNOWLEDGED", "RECOVERY_REQUESTED", "ESCALATED", "RESOLVED"]
 SyncStatus = Literal["live", "delayed", "stale", "unavailable", "failed"]
-OperationName = Literal["ACKNOWLEDGE", "RETRY_JOB", "STOP_JOB", "ESCALATE", "RESOLVE"]
+RecoveryOperation = Literal["RETRY_JOB", "STOP_JOB", "PAUSE_CHANNEL", "LOWER_CONCURRENCY"]
+OperationName = Literal[
+    "ACKNOWLEDGE",
+    "RETRY_JOB",
+    "STOP_JOB",
+    "PAUSE_CHANNEL",
+    "LOWER_CONCURRENCY",
+    "ESCALATE",
+    "RESOLVE",
+]
+ControlTarget = Literal["EMAIL", "WHATSAPP", "VOICE", "AI_JOBS"]
 EventCategory = Literal[
     "grievance",
     "ai_execution",
@@ -84,9 +99,15 @@ class Incident(_Model):
     evidence: list[EvidenceFact] = Field(default_factory=list)
     recommended_action: str
     authority_level: Literal[1, 2, 3]
-    recovery_operation: Literal["RETRY_JOB", "STOP_JOB"] | None = None
+    recovery_operation: RecoveryOperation | None = None
     recovery_target_id: str | None = None
     condition_active: bool = True
+    escalation_level: int = Field(default=0, description="0 when not escalated, 2 is the highest.")
+    review_due_at: datetime | None = None
+    assigned_reviewer_role: str | None = None
+    human_intervention_required: bool = Field(
+        default=False, description="The highest review level passed its deadline or has nobody."
+    )
     recorded: bool = Field(description="False when detected now but not yet written to the ledger.")
     history: list[IncidentHistoryEntry] = Field(default_factory=list)
 
@@ -114,6 +135,129 @@ class ReconcileResponse(_Model):
 class IncidentActionRequest(_Model):
     operation: OperationName
     reason: str = Field(min_length=3, max_length=240)
+    minutes: int = Field(default=60, ge=15, le=240, description="For a pause or lower concurrency.")
+
+
+class ControlRequest(_Model):
+    operation: Literal["PAUSE_CHANNEL", "LOWER_CONCURRENCY", "LIFT"]
+    target: ControlTarget
+    reason: str = Field(min_length=3, max_length=240)
+    minutes: int = Field(default=60, ge=15, le=240)
+    concurrency_limit: int | None = Field(default=None, ge=1, le=32)
+
+
+class ActiveControl(_Model):
+    target: ControlTarget
+    operation: Literal["PAUSE_CHANNEL", "LOWER_CONCURRENCY"]
+    concurrency_limit: int | None = None
+    started_at: datetime
+    expires_at: datetime
+    reason: str
+    audit_reference: str | None = None
+
+
+class ControlListResponse(_Model):
+    generated_at: datetime
+    items: list[ActiveControl]
+    may_change: bool
+    configured_concurrency: int
+
+
+class ControlResponse(_Model):
+    target: ControlTarget
+    operation: str
+    expires_at: datetime | None
+    audit_reference: str | None
+    message: str
+
+
+class ConfigLimits(_Model):
+    """Only the limits to change. The bounds are those of the AI employee settings."""
+
+    max_steps_per_run: int | None = Field(default=None, ge=1, le=25)
+    max_tool_calls_per_run: int | None = Field(default=None, ge=1, le=50)
+    max_daily_runs: int | None = Field(default=None, ge=1, le=5000)
+    max_tokens_per_run: int | None = Field(default=None, ge=512, le=64000)
+    timeout_seconds: int | None = Field(default=None, ge=5, le=300)
+
+
+class ConfigChanges(_Model):
+    model_provider: str | None = Field(default=None, max_length=40)
+    model_name: str | None = Field(default=None, min_length=1, max_length=120)
+    instructions: str | None = Field(default=None, max_length=24576)
+    remove_tools: list[str] = Field(default_factory=list, max_length=50)
+    limits: ConfigLimits | None = None
+
+
+class ConfigProposalRequest(_Model):
+    department_id: uuid.UUID
+    changes: ConfigChanges
+    reason: str = Field(min_length=10, max_length=500)
+
+
+class ConfigDecisionRequest(_Model):
+    decision: Literal["approve", "reject", "rollback"]
+    reason: str = Field(min_length=3, max_length=240)
+
+
+class ConfigDiff(_Model):
+    field: str
+    before: str
+    after: str
+
+
+class ConfigProposal(_Model):
+    proposal_id: uuid.UUID
+    department_id: str
+    department_name: str | None
+    status: Literal["PENDING", "APPROVED", "REJECTED", "FAILED", "ROLLED_BACK"]
+    reason: str
+    differences: list[ConfigDiff]
+    base_draft_version: int
+    previous_revision: int | None
+    published_revision: int | None = None
+    proposed_at: datetime
+    decided_at: datetime | None = None
+    decision_note: str | None = None
+    audit_reference: str | None = None
+
+
+class ConfigEmployee(_Model):
+    department_id: str
+    department_name: str
+    employee_name: str
+    model_provider: str
+    model_name: str
+    instructions: str
+    tools: list[str]
+    limits: dict[str, int]
+    draft_version: int
+    published_revision: int | None
+
+
+class ConfigProposalListResponse(_Model):
+    generated_at: datetime
+    items: list[ConfigProposal]
+    employees: list[ConfigEmployee]
+    may_propose: bool
+    may_decide: bool
+
+
+class CostLine(_Model):
+    key: str
+    label: str
+    value: float | None
+    unit: Literal["requests", "tokens", "usd", "calls", "messages", "count"]
+    limit: float | None = None
+    note: str
+
+
+class CostResponse(_Model):
+    generated_at: datetime
+    period_start: datetime
+    period_days: int
+    items: list[CostLine]
+    unavailable_sources: list[str] = Field(default_factory=list)
 
 
 class IncidentActionResponse(_Model):
@@ -306,6 +450,7 @@ class ExecutionResponse(_Model):
     grievance_id: str
     tracking_ref: str
     status: str
+    policy_version: str | None = None
     stages: list[ExecutionStage]
     traces: list[ExecutionTrace]
     receipts: list[ToolReceipt]
@@ -346,6 +491,11 @@ class CityGrievance(_Model):
     status: str
     is_sensitive: bool
     area_label: str | None
+    taluka: str | None = None
+    policy_version: str | None = None
+    shared_incident_id: str | None = Field(
+        default=None, description="Set only for a link that a person confirmed."
+    )
     location_basis: Literal["assignment_location", "area_only", "unavailable"]
     sla_due_at: datetime | None
     created_at: datetime

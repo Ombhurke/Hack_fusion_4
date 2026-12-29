@@ -88,7 +88,7 @@ def compute_metrics(
     messages = [c for c in communications if within(c["activity_at"]) and c["direction"] == "out"]
     attempted = [c for c in messages if c["status"] in {"SENT", "DELIVERED", "READ", "FAILED"}]
     delivered = sum(c["status"] in {"DELIVERED", "READ"} for c in attempted)
-    unknown = sum(c["status"] in {"UNKNOWN", "SENDING", "QUEUED"} for c in messages)
+    unknown = sum(c["status"] in {"UNKNOWN", "UNCERTAIN", "SENDING", "QUEUED"} for c in messages)
     reviewed = [e for e in evidence if within(e.get("reviewed_at"))]
     settled = [g for g in grievances if within(g.get("resolved_at")) and g.get("sla_due_at")]
     on_time = sum(

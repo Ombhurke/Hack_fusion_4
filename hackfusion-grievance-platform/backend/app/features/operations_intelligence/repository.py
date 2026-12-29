@@ -30,6 +30,8 @@ logger = logging.getLogger("loksuno.operations_intelligence")
 # shortcut: one read covers at most 5000 grievances, page the scope when a deployment exceeds it.
 SCOPE_LIMIT = 5000
 _LEDGER_LOCK = "loksuno.manager_incident_ledger"
+# Incidents, channel controls and configuration proposals share one append-only event family.
+MANAGER_PREFIX = "manager."
 
 
 @dataclass(frozen=True)
@@ -135,8 +137,12 @@ _SNAPSHOT_SQL: dict[str, str] = {
     "grievances": f"""
         SELECT g.id, g.id AS grievance_id, g.tracking_ref, g.department_id, g.status, g.priority,
                g.category_id, g.sla_due_at, g.resolved_at, g.created_at,
-               g.updated_at AS activity_at, d.department_name,
-               d.source_department_id AS department_code
+               g.updated_at AS activity_at, g.assigned_officer_id, d.department_name,
+               d.source_department_id AS department_code,
+               -- Read through JSON, so a database without the policy migration still works.
+               to_jsonb(g)->>'policy_version' AS policy_version,
+               (to_jsonb(g)->>'escalation_supervisor_hours')::int AS escalation_first_hours,
+               (to_jsonb(g)->>'escalation_senior_hours')::int AS escalation_final_hours
         FROM app.grievances g JOIN app.departments d ON d.id = g.department_id
         WHERE g.id {_IN_SCOPE}""",
     "jobs": f"""
@@ -198,7 +204,7 @@ _SNAPSHOT_SQL: dict[str, str] = {
         FROM app.ai_action_approvals WHERE grievance_id {_IN_SCOPE}""",
     "communication_logs": f"""
         SELECT l.id, l.grievance_id, g.department_id, l.channel, l.delivery_status AS status,
-               l.error_code, l.attempted_at AS activity_at,
+               l.error_code, l.attempted_at AS activity_at, l.assignment_id,
                CASE WHEN l.delivery_status = 'RECEIVED' THEN 'in' ELSE 'out' END AS direction,
                'app.contractor_communication_logs' AS source_table
         FROM app.contractor_communication_logs l JOIN app.grievances g ON g.id = l.grievance_id
@@ -216,7 +222,7 @@ _SNAPSHOT_SQL: dict[str, str] = {
                m.error_code, m.updated_at AS activity_at, 'out' AS direction,
                'app.department_email_outbound' AS source_table
         FROM app.department_email_outbound m
-        WHERE m.send_status IN ('SENDING', 'SENT', 'FAILED', 'UNKNOWN')
+        WHERE m.send_status IN ('SENDING', 'SENT', 'FAILED', 'UNCERTAIN')
           AND (m.grievance_id {_IN_SCOPE}
                OR (m.grievance_id IS NULL AND m.department_id {_DEPT_SCOPE}))""",
     "uncertain_tools": f"""
@@ -238,6 +244,21 @@ _SNAPSHOT_SQL: dict[str, str] = {
     "mailboxes": f"""
         SELECT id, department_id, status, last_sync_at, last_sync_error IS NOT NULL AS failing
         FROM app.department_mailbox_connections WHERE department_id {_DEPT_SCOPE}""",
+    "whatsapp_media": f"""
+        SELECT m.id, m.grievance_id, g.department_id, m.validation_status,
+               m.created_at AS activity_at
+        FROM app.whatsapp_inbound_attachments m
+        LEFT JOIN app.grievances g ON g.id = m.grievance_id
+        WHERE m.created_at > now() - interval '8 days'
+          AND (m.grievance_id {_IN_SCOPE} OR (m.grievance_id IS NULL AND %(all)s))""",
+    # Provider limits belong to the whole platform, so only platform administrators see them.
+    "provider_budgets": """
+        SELECT w.provider_name, w.requests_used, w.tokens_used, w.throttled_count,
+               w.timeout_count, w.budget_blocked_count, p.daily_request_limit, p.max_concurrency
+        FROM app.provider_budget_windows w
+        LEFT JOIN app.provider_rate_policies p ON p.provider_name = w.provider_name
+        WHERE %(all)s AND w.window_kind = 'day'
+          AND w.window_start >= date_trunc('day', now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC'""",
     "contractors": f"""
         SELECT c.id, c.full_name, c.max_concurrent_work_orders
         FROM app.field_contacts c WHERE c.department_id {_DEPT_SCOPE} AND c.is_active""",
@@ -269,13 +290,16 @@ def load_snapshot(
             ],
             uncertain_tools=rows.get("uncertain_tools", []),
             domain_events=rows.get("domain_events", []),
+            mailboxes=rows.get("mailboxes", []),
+            media=rows.get("whatsapp_media", []),
+            provider_budgets=rows.get("provider_budgets", []),
         ),
         loaded,
     )
 
 
-def _ledger_filter(alias: str) -> str:
-    return f"""({alias}.event_type LIKE '{EVENT_PREFIX}%%' AND (
+def _ledger_filter(alias: str, prefix: str = EVENT_PREFIX) -> str:
+    return f"""({alias}.event_type LIKE '{prefix}%%' AND (
         %(all)s
         OR {alias}.safe_payload->>'grievance_id' = ANY(%(ids)s::text[])
         OR ({alias}.safe_payload->>'grievance_id' IS NULL
@@ -363,7 +387,7 @@ _EVENT_SQL: dict[str, str] = {
                e.safe_payload
         FROM app.execution_events e
         WHERE e.grievance_id {_IN_SCOPE}
-          AND e.event_type NOT LIKE '{EVENT_PREFIX}%%'
+          AND e.event_type NOT LIKE '{MANAGER_PREFIX}%%'
           AND e.event_type NOT IN ('department_ai.run_started', 'department_ai.run_completed',
                                    'department_ai.run_failed')""",
     "incident_ledger": f"""
@@ -373,8 +397,9 @@ _EVENT_SQL: dict[str, str] = {
                e.safe_payload->>'work_order_id', {_NONE}, {_NONE}, e.correlation_id::text,
                COALESCE(e.safe_payload->>'outcome', 'recorded'), {_NONE}, {_NONE},
                e.safe_payload->>'severity',
-               e.safe_payload - ARRAY['fingerprint', 'grievance_id', 'department_id']
-        FROM app.execution_events e WHERE {_ledger_filter("e")}""",
+               e.safe_payload - ARRAY['fingerprint', 'grievance_id', 'department_id', 'packet',
+                                      'changes', 'before']
+        FROM app.execution_events e WHERE {_ledger_filter("e", MANAGER_PREFIX)}""",
     "ai_runs": f"""
         SELECT r.id::text || ':' || phase.name, 'agent.execution.' || phase.name, 'ai_execution',
                'group3_agent', 'app.department_ai_runs', phase.at,
@@ -468,7 +493,7 @@ _EVENT_SQL: dict[str, str] = {
                m.send_status, {_NONE}, {_NONE},
                jsonb_build_object('channel', 'EMAIL', 'error_code', m.error_code)
         FROM app.department_email_outbound m
-        WHERE m.send_status IN ('SENDING', 'SENT', 'FAILED', 'UNKNOWN')
+        WHERE m.send_status IN ('SENDING', 'SENT', 'FAILED', 'UNCERTAIN')
           AND m.grievance_id {_IN_SCOPE}""",
     "completion_evidence": f"""
         SELECT e.id::text || ':' || phase.name, 'EVIDENCE_' || phase.name, 'evidence',
@@ -711,6 +736,12 @@ def load_city(conn: psycopg.Connection[Any], scope: Scope, limit: int) -> tuple[
         SELECT g.id, g.tracking_ref, g.title, g.category_id, c.category_name, g.department_id,
                d.department_name, g.priority, g.status, g.is_sensitive, g.sla_due_at,
                g.created_at, g.updated_at, g.broad_locality, g.broad_taluka,
+               to_jsonb(g)->>'policy_version' AS policy_version,
+               (SELECT l.incident_id FROM app.incident_grievance_links l
+                JOIN app.incidents i ON i.id = l.incident_id
+                WHERE l.grievance_id = g.id AND l.link_status = 'LINKED'
+                  AND i.status IN ('OPEN', 'MONITORING')
+                ORDER BY l.updated_at DESC LIMIT 1) AS shared_incident_id,
                wo.id AS work_order_id, wo.work_order_number, wo.status AS work_order_status,
                wo.visit_date, wo.resolution_deadline, a.assignment_status,
                fc.full_name AS contractor_name, fc.organization_name,
@@ -744,3 +775,86 @@ def load_city(conn: psycopg.Connection[Any], scope: Scope, limit: int) -> tuple[
         {**scope.params, "limit": limit},
     )
     return int(total[0]) if total else 0, loaded
+
+
+def append_manager_event(
+    conn: psycopg.Connection[Any],
+    event_type: str,
+    correlation_id: uuid.UUID,
+    payload: dict[str, Any],
+    *,
+    actor_kind: str,
+    actor_id: str,
+) -> datetime:
+    return append_ledger(
+        conn,
+        LedgerWrite(event_type, str(correlation_id), payload),
+        actor_kind=actor_kind,
+        actor_id=actor_id,
+    )
+
+
+def load_manager_events(
+    conn: psycopg.Connection[Any], prefix: str, *, correlation_id: uuid.UUID | None = None
+) -> list[Row]:
+    """Rows of one manager event family, oldest first. The caller applies its own scope."""
+    with conn.cursor(row_factory=dict_row) as cur:
+        return cur.execute(
+            """
+            SELECT seq_id, event_type, correlation_id, actor_kind, actor_id, safe_payload,
+                   occurred_at
+            FROM app.execution_events
+            WHERE event_type LIKE %s
+              AND (%s::uuid IS NULL OR correlation_id = %s::uuid)
+            ORDER BY seq_id
+            """,
+            (f"{MANAGER_PREFIX}{prefix}.%", correlation_id, correlation_id),
+        ).fetchall()
+
+
+def load_reviewers(conn: psycopg.Connection[Any], department_id: str) -> list[Row]:
+    """Active staff who could review a case of this department, platform administrators last."""
+    with conn.cursor(row_factory=dict_row) as cur:
+        return cur.execute(
+            """
+            SELECT s.user_id::text AS user_id, s.role
+            FROM app.staff_assignments s
+            WHERE s.department_id = %s AND s.is_active AND s.availability_status = 'AVAILABLE'
+              AND (s.expires_at IS NULL OR s.expires_at > now())
+            UNION
+            SELECT p.user_id::text, 'platform_admin' FROM app.platform_admins p WHERE p.is_active
+            ORDER BY 2, 1
+            """,
+            (department_id,),
+        ).fetchall()
+
+
+COST_SQL: dict[str, str] = {
+    "ai_usage": """
+        SELECT w.provider_name, sum(w.requests_used)::bigint AS requests,
+               sum(w.tokens_used)::bigint AS tokens, sum(w.throttled_count)::bigint AS throttled,
+               sum(w.timeout_count)::bigint AS timeouts,
+               sum(w.budget_blocked_count)::bigint AS blocked,
+               max(p.daily_request_limit) AS daily_request_limit
+        FROM app.provider_budget_windows w
+        LEFT JOIN app.provider_rate_policies p ON p.provider_name = w.provider_name
+        WHERE w.window_kind = 'day' AND w.window_start >= %(start)s
+        GROUP BY w.provider_name ORDER BY w.provider_name""",
+    "whatsapp_costs": """
+        SELECT count(*) FILTER (WHERE status = 'committed') AS messages,
+               count(*) FILTER (WHERE status = 'committed' AND actual_usd IS NULL) AS unpriced,
+               COALESCE(sum(actual_usd) FILTER (WHERE status = 'committed'), 0) AS actual_usd,
+               COALESCE(sum(reserved_usd) FILTER (WHERE status = 'reserved'), 0) AS reserved_usd
+        FROM app.whatsapp_budget_ledger WHERE created_at >= %(start)s""",
+    "calls": """
+        SELECT count(*) AS calls FROM app.contractor_communication_logs
+        WHERE channel = 'PHONE_CALL' AND delivery_status <> 'PROVIDER_NOT_CONFIGURED'
+          AND attempted_at >= %(start)s""",
+}
+
+
+def load_costs(conn: psycopg.Connection[Any], start: datetime) -> Loaded:
+    loaded = Loaded()
+    for name, sql in COST_SQL.items():
+        _query(conn, loaded, name, sql, {"start": start})
+    return loaded

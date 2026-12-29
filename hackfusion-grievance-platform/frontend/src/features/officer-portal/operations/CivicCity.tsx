@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useImperativeHandle, useMemo, useRef, us
 import { CityMap2D } from './CityMap2D'
 import type { CityEngine, CityLayers, Pick } from './cityEngine'
 import {
-  clusterPoints, INFRA_LABELS, OPERATIONAL_LABELS, operationalState, placeCases, placeDepartments, visualFor,
+  clusterPoints, confirmedIncident, INFRA_COLORS, INFRA_LABELS, infraFor, OPERATIONAL_LABELS, operationalState, placeCases, placeDepartments, visualFor,
   type Cluster, type InfraKind, type OperationalState,
 } from './cityModel'
 import { PRIORITY_COLORS } from './format'
@@ -19,7 +19,11 @@ interface Props {
   onMotionChange: (on: boolean) => void
   fullscreen: boolean
   onToggleFullscreen: () => void
-  onPick: (pick: Pick) => void
+  /** Several cases selected together, or null when one is selected at a time. */
+  group?: string[] | null
+  onGroup?: (ids: string[] | null) => void
+  /** `add` is set when the person holds Shift or Ctrl. */
+  onPick: (pick: Pick, add?: boolean) => void
   onClearSelection: () => void
   /** Shown when the picture is history or simulated, so it cannot be mistaken for live. */
   banner?: string | null
@@ -56,12 +60,13 @@ function hasWebGL() {
 }
 
 export const CivicCity: React.FC<Props> = ({
-  cases, crews, selectedId, motion, onMotionChange, fullscreen, onToggleFullscreen, onPick, onClearSelection, banner, ref,
+  cases, crews, selectedId, motion, onMotionChange, fullscreen, onToggleFullscreen, group = null, onGroup, onPick, onClearSelection, banner, ref,
 }) => {
   const [webgl, setWebgl] = useState(hasWebGL)
   const [mode, setMode] = useState<'3d' | '2d'>(() => (webgl ? '3d' : '2d'))
   const [ready, setReady] = useState(false)
   const [layers, setLayers] = useState<CityLayers>({ routes: true, communications: false, underground: false, power: false, labels: true })
+  const [hidden, setHidden] = useState<InfraKind[]>([])
   const [layersOpen, setLayersOpen] = useState(false)
   const [clusters, setClusters] = useState<Cluster[]>([])
   const [openCluster, setOpenCluster] = useState<string[] | null>(null)
@@ -74,7 +79,13 @@ export const CivicCity: React.FC<Props> = ({
   const pins = useRef(new Map<string, HTMLElement>())
   const signature = useRef('')
 
-  const { placed, districts } = useMemo(() => placeCases(cases), [cases])
+  const { placed: everyCase, districts } = useMemo(() => placeCases(cases), [cases])
+  // Places are fixed before a layer is hidden, so the rest does not move. The selection stays visible.
+  const placed = useMemo(
+    () => everyCase.filter((p) => !hidden.includes(p.infra) || p.record.grievance_id === selectedId),
+    [everyCase, hidden, selectedId],
+  )
+  const present = useMemo(() => [...new Set(cases.map((c) => infraFor(c.category_name)))], [cases])
   const departments = useMemo(() => placeDepartments(cases), [cases])
   const byId = useMemo(() => new Map(placed.map((p) => [p.record.grievance_id, p])), [placed])
 
@@ -191,7 +202,7 @@ export const CivicCity: React.FC<Props> = ({
       onKeyDown={onKey}
     >
       {mode === '2d' ? (
-        <CityMap2D placed={placed} districts={districts} departments={departments} selectedId={selectedId} onPick={onPick} />
+        <CityMap2D placed={placed} districts={districts} departments={departments} selectedId={selectedId} group={group ?? []} onPick={onPick} />
       ) : (
         <div
           ref={mount}
@@ -221,28 +232,30 @@ export const CivicCity: React.FC<Props> = ({
               const p = byId.get(c.key)
               if (!p) return null
               if (c.ids.length > 1) {
+                const one = confirmedIncident(c.ids.flatMap((id) => byId.get(id)?.record ?? []))
                 const worst = ['CRITICAL', 'HIGH', 'MEDIUM', 'LOW'].find((level) => c.ids.some((id) => byId.get(id)?.record.priority === level)) ?? 'LOW'
                 return (
                   <span key={c.key} ref={pin(c.key)} className={`${pinBase} z-10`}>
                     <button
                       type="button"
                       onClick={() => clickCluster(c)}
-                      aria-label={`${c.ids.length} grievances here, highest priority ${worst.toLowerCase()}`}
+                      aria-label={one ? `One confirmed incident with ${c.ids.length} grievances, highest priority ${worst.toLowerCase()}` : `${c.ids.length} grievances close together, highest priority ${worst.toLowerCase()}`}
+                      title={one ? 'One confirmed incident' : 'Close together, not one incident'}
                       style={{ borderColor: PRIORITY_COLORS[worst] }}
-                      className="pointer-events-auto flex h-10 w-10 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full border-[3px] bg-white text-sm font-bold text-[#12263a] shadow-md hover:scale-105"
+                      className={`pointer-events-auto flex h-10 w-10 -translate-x-1/2 -translate-y-1/2 items-center justify-center border-[3px] text-sm font-bold shadow-md hover:scale-105 ${one ? 'rounded-lg bg-[#7a2e8e] text-white' : 'rounded-full bg-white text-[#12263a]'}`}
                     >
                       {c.ids.length}
                     </button>
                   </span>
                 )
               }
-              const chosen = c.key === selectedId
+              const chosen = c.key === selectedId || Boolean(group?.includes(c.key))
               const state = operationalState(p.record)
               return (
                 <span key={c.key} ref={pin(c.key)} className={`${pinBase} ${chosen ? 'z-20' : 'z-10'}`}>
                   <button
                     type="button"
-                    onClick={() => onPick({ kind: 'grievance', id: p.record.grievance_id })}
+                    onClick={(e) => onPick({ kind: 'grievance', id: p.record.grievance_id }, e.shiftKey || e.ctrlKey || e.metaKey)}
                     aria-pressed={chosen}
                     aria-label={`${p.record.tracking_ref}, ${p.record.priority.toLowerCase()} priority, ${INFRA_LABELS[p.infra]}, ${OPERATIONAL_LABELS[state]}`}
                     title={`${p.record.tracking_ref} · ${OPERATIONAL_LABELS[state]}`}
@@ -274,32 +287,40 @@ export const CivicCity: React.FC<Props> = ({
       )}
 
       <div className="absolute left-3 top-3 flex max-w-[calc(100%-1.5rem)] flex-wrap items-start gap-1.5">
-        <SmallButton pressed={layersOpen} aria-expanded={layersOpen} disabled={mode === '2d'} onClick={() => setLayersOpen((v) => !v)}>Layers</SmallButton>
+        <SmallButton pressed={layersOpen} aria-expanded={layersOpen} onClick={() => setLayersOpen((v) => !v)}>Layers</SmallButton>
         <SmallButton pressed={layers.routes} disabled={mode === '2d'} onClick={() => setLayers((l) => ({ ...l, routes: !l.routes }))}>Routes</SmallButton>
         <SmallButton pressed={layers.communications} disabled={mode === '2d'} onClick={() => setLayers((l) => ({ ...l, communications: !l.communications }))}>Communications</SmallButton>
         <SmallButton disabled={!selectedId || mode === '2d'} onClick={() => { const p = selectedId && byId.get(selectedId); if (p) engine.current?.focus([p]) }}>Focus</SmallButton>
+        {onGroup ? <SmallButton pressed={Boolean(group)} title="Or hold Shift or Ctrl while you choose" onClick={() => onGroup(group ? null : selectedId ? [selectedId] : [])}>Select several</SmallButton> : null}
         <SmallButton onClick={reset}>City view</SmallButton>
         <SmallButton pressed={motion} onClick={() => onMotionChange(!motion)}>Motion</SmallButton>
         <SmallButton disabled={!webgl} title={webgl ? undefined : '3D is not available in this browser'} onClick={() => setMode((m) => (m === '3d' ? '2d' : '3d'))}>{mode === '3d' ? '2D view' : '3D view'}</SmallButton>
         <SmallButton onClick={onToggleFullscreen}>{fullscreen ? 'Exit fullscreen' : 'Fullscreen'}</SmallButton>
       </div>
 
-      {layersOpen && mode === '3d' ? (
-        <fieldset className="absolute left-3 top-14 z-30 space-y-1.5 rounded-[var(--ls-radius-panel)] border border-[var(--ls-divider)] bg-[var(--ls-surface)] p-3 text-xs shadow-md">
+      {layersOpen ? (
+        <fieldset className="absolute left-3 top-14 z-30 max-h-[70%] space-y-1.5 overflow-y-auto rounded-[var(--ls-radius-panel)] border border-[var(--ls-divider)] bg-[var(--ls-surface)] p-3 text-xs shadow-md">
           <legend className="sr-only">Map layers</legend>
-          {LAYERS.map(([key, label]) => (
+          {mode === '3d' ? LAYERS.map(([key, label]) => (
             <label key={key} className="flex items-center gap-2 text-[var(--ls-ink)]">
               <input type="checkbox" checked={layers[key]} onChange={(e) => setLayers((l) => ({ ...l, [key]: e.target.checked }))} />
               {label}
+            </label>
+          )) : null}
+          {present.length ? <p className="pt-1 font-semibold text-[var(--ls-ink)]">Grievance types</p> : null}
+          {(Object.keys(INFRA_LABELS) as InfraKind[]).filter((k) => present.includes(k)).map((k) => (
+            <label key={k} className="flex items-center gap-2 text-[var(--ls-ink)]">
+              <input type="checkbox" checked={!hidden.includes(k)} onChange={(e) => setHidden((h) => (e.target.checked ? h.filter((x) => x !== k) : [...h, k]))} />
+              <span aria-hidden="true" className="h-2.5 w-2.5 rounded-full" style={{ background: INFRA_COLORS[k] }} />{INFRA_LABELS[k]}
             </label>
           ))}
         </fieldset>
       ) : null}
 
       {openCluster ? (
-        <div role="dialog" aria-label="Grievances at this spot" className="absolute right-3 top-14 z-30 w-60 rounded-[var(--ls-radius-panel)] border border-[var(--ls-divider)] bg-[var(--ls-surface)] p-3 shadow-md">
+        <div role="dialog" aria-label="Grievances close together" className="absolute right-3 top-14 z-30 w-60 rounded-[var(--ls-radius-panel)] border border-[var(--ls-divider)] bg-[var(--ls-surface)] p-3 shadow-md">
           <div className="mb-2 flex items-center justify-between text-xs font-semibold text-[var(--ls-ink)]">
-            {openCluster.length} grievances here
+            {openCluster.length} grievances close together
             <SmallButton autoFocus onClick={() => setOpenCluster(null)}>Close</SmallButton>
           </div>
           <ul className="max-h-52 space-y-1 overflow-y-auto">
@@ -320,13 +341,14 @@ export const CivicCity: React.FC<Props> = ({
       <div className="pointer-events-none absolute bottom-3 left-3 max-w-[min(70%,32rem)] space-y-1.5">
         <p role="status" className={shown ? 'inline-block rounded-md bg-white/95 px-2.5 py-1 text-xs font-semibold text-[#12263a] shadow-sm' : 'sr-only'}>{shown ? `${replayed ? 'Replayed event' : 'Latest event'}. ${shown}` : ''}</p>
         <p className="rounded-md bg-white/85 px-2.5 py-1 text-[11px] leading-snug text-[#2e4a66]">
-          Illustrative city. Grievances are grouped by recorded area, not by GPS. Vehicles, crews and routes show recorded status, not live position.
+          {everyCase.length > placed.length ? `${everyCase.length - placed.length} hidden by layers. ` : ''}Illustrative city. Grievances are grouped by recorded area, not by GPS. Vehicles, crews and routes show recorded status, not live position.
         </p>
       </div>
-      <ul aria-label="Marker icons" className="pointer-events-none absolute right-3 top-3 hidden gap-2.5 rounded-md bg-white/85 px-2.5 py-1.5 text-[11px] text-[#2e4a66] 2xl:flex">
+      <ul aria-label="Marker icons" className="pointer-events-none absolute bottom-14 right-3 hidden gap-2.5 rounded-md bg-white/85 px-2.5 py-1.5 text-[11px] text-[#2e4a66] 2xl:flex">
         {(['CRITICAL', 'HIGH', 'MEDIUM', 'LOW'] as const).map((level) => (
           <li key={level} className="flex items-center gap-1"><span className="h-2.5 w-2.5 rounded-full" style={{ background: PRIORITY_COLORS[level] }} />{level.charAt(0) + level.slice(1).toLowerCase()}</li>
         ))}
+        <li className="flex items-center gap-1"><span className="h-2.5 w-2.5 rounded-sm bg-[#7a2e8e]" />Confirmed incident</li>
       </ul>
     </div>
   )

@@ -32,7 +32,7 @@ success nor failure, and blocks retry of that case until a person reconciles it.
 
 | Area | Files |
 |---|---|
-| Backend | `backend/app/features/operations_intelligence/{schemas,detection,ledger,metrics,stages,repository,service,router}.py`; registered in `main.py`; periodic check in `jobs/workflow_worker.py` |
+| Backend | `backend/app/features/operations_intelligence/{schemas,detection,ledger,metrics,stages,repository,service,router,controls,escalation,config_proposals}.py`; registered in `main.py`; periodic check in `jobs/workflow_worker.py` |
 | Backend tests | `backend/tests/test_operations_intelligence.py`, and `..._postgres.py`, which needs a local database (`OPS_TEST_DATABASE_URL`) |
 | Frontend data | `features/officer-portal/operations/{operationsApi,useOperationsFeed,replayClock,cityModel}.ts` |
 | Frontend UI | `features/officer-portal/operations/*.tsx`, `cityEngine.ts` (three.js), `AgenticCommandCenterPage.tsx` |
@@ -46,14 +46,22 @@ success nor failure, and blocks retry of that case until a person reconciles it.
 | `GET /overview` | Live Office counters, channel health, source freshness |
 | `GET /incidents` | Current findings merged with the ledger |
 | `POST /incidents/reconcile` | Record new, changed and cleared incidents |
-| `POST /incidents/{incident_id}/actions` | Acknowledge, retry, stop, escalate, resolve |
+| `POST /incidents/{incident_id}/actions` | Acknowledge, retry, stop, pause a channel, lower concurrency, escalate, resolve |
 | `GET /briefing` | Summary, bottlenecks, SLA risk, prioritised recommendations |
 | `GET /metrics?period_days=` | Twelve metrics with period and denominator |
 | `GET /timeline` | Filterable unified event timeline with cursors |
 | `GET /grievances/{ref}/execution` | Evidence-backed stages, traces and tool receipts |
 | `GET /city` | Read model for the city |
+| `GET /costs?period_days=` | Recorded provider usage. Platform administrators only |
+| `GET, POST /controls` | List, start or end a pause or a lower job limit. Only platform administrators change one |
+| `GET, POST /config-proposals` | List or propose AI employee changes. Administrators only |
+| `POST /config-proposals/{proposal_id}/decision` | Approve, reject or roll back. Platform administrators only |
 
 ## Known boundaries
+
+- Controls and proposals are `manager.control.*` and `manager.config_proposal.*` rows in `app.execution_events`. The newest
+  row for a target decides. The worker and the senders read the controls before they send or claim work.
+- ElevenLabs and browser voice sessions are stored in a local file, so no incident can be raised for them.
 
 - `grievance_disputes`, `grievance_resolution_feedback` and `sla_escalations` are not readable by the service role, so
   they are read through the caller's own RLS transaction.

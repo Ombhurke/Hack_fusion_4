@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react'
 import { StatusBadge } from '../../../components/ui'
 import { fetchAgentRegistry, type AgentRegistryResponse } from '../../agent-operations/api'
 import { fetchIntegrationStatus, type IntegrationReadinessResponse } from '../agenticApi'
+import { ConfigProposalsPanel } from './ConfigProposalsPanel'
 import { humanize } from './format'
 import type { Overview } from './operationsApi'
 import { Age, Empty, Panel, SyncBadge } from './parts'
@@ -58,6 +59,7 @@ export const SystemsPanel: React.FC<{ overview: Overview | null; version: string
           ))}</ul>
         ) : <Empty>{loaded ? registry?.unavailable_reason ?? 'The agent registry could not be loaded.' : 'Loading…'}</Empty>}
       </Panel>
+      <ConfigProposalsPanel />
     </div>
   )
 }

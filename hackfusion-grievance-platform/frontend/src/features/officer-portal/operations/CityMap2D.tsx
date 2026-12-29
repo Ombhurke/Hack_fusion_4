@@ -1,6 +1,6 @@
 import React, { useMemo, useState } from 'react'
 import {
-  BLOCK, BLOCKS, CITY_HALF, clusterPoints, INFRA_COLORS, INFRA_LABELS, PITCH, ROAD, ROAD_LINES,
+  BLOCK, BLOCKS, CITY_HALF, clusterPoints, confirmedIncident, INFRA_COLORS, INFRA_LABELS, PITCH, ROAD, ROAD_LINES,
   type District, type InfraKind, type PlacedCase, type PlacedDepartment,
 } from './cityModel'
 import type { Pick } from './cityEngine'
@@ -12,13 +12,14 @@ interface Props {
   districts: District[]
   departments: PlacedDepartment[]
   selectedId: string | null
-  onPick: (pick: Pick) => void
+  group: string[]
+  onPick: (pick: Pick, add?: boolean) => void
 }
 
 const FULL = { x: -CITY_HALF - 6, z: -CITY_HALF - 6, size: CITY_HALF * 2 + 12 }
 
 /** The same city and records without WebGL. */
-export const CityMap2D: React.FC<Props> = ({ placed, districts, departments, selectedId, onPick }) => {
+export const CityMap2D: React.FC<Props> = ({ placed, districts, departments, selectedId, group, onPick }) => {
   const [view, setView] = useState(FULL)
   const unit = view.size / 100
   const clusters = useMemo(
@@ -42,9 +43,9 @@ export const CityMap2D: React.FC<Props> = ({ placed, districts, departments, sel
     }
     if (act[e.key]) { e.preventDefault(); act[e.key]() }
   }
-  const press = (action: () => void) => ({
-    onClick: action,
-    onKeyDown: (e: React.KeyboardEvent) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); action() } },
+  const press = (action: (add: boolean) => void) => ({
+    onClick: (e: React.MouseEvent) => action(e.shiftKey || e.ctrlKey || e.metaKey),
+    onKeyDown: (e: React.KeyboardEvent) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); action(e.shiftKey || e.ctrlKey || e.metaKey) } },
     role: 'button' as const, tabIndex: 0, style: { cursor: 'pointer' },
   })
 
@@ -84,18 +85,19 @@ export const CityMap2D: React.FC<Props> = ({ placed, districts, departments, sel
           const p = byId.get(c.ids[0])
           if (!p) return null
           if (c.ids.length > 1) {
+            const one = confirmedIncident(c.ids.flatMap((id) => byId.get(id)?.record ?? []))
             return (
-              <g key={c.key} {...press(() => zoom(0.5, { x: c.x, z: c.y }))} aria-label={`${c.ids.length} grievances close together. Zoom in.`}>
-                <circle cx={c.x} cy={c.y} r={unit * 2.3} fill="#1d5b79" stroke="#fff" strokeWidth={unit * 0.3} />
+              <g key={c.key} {...press(() => zoom(0.5, { x: c.x, z: c.y }))} aria-label={one ? `One confirmed incident with ${c.ids.length} grievances. Zoom in.` : `${c.ids.length} grievances close together. Zoom in.`}>
+                <circle cx={c.x} cy={c.y} r={unit * 2.3} fill={one ? '#7a2e8e' : '#1d5b79'} stroke="#fff" strokeWidth={unit * 0.3} />
                 <text x={c.x} y={c.y + unit * 0.7} textAnchor="middle" fontSize={unit * 2} fontWeight={700} fill="#fff">{c.ids.length}</text>
               </g>
             )
           }
           const label = `${p.record.tracking_ref}, ${p.record.priority} priority, ${INFRA_LABELS[p.infra as InfraKind]}`
           return (
-            <g key={c.key} {...press(() => onPick({ kind: 'grievance', id: p.record.grievance_id }))} aria-label={label} aria-pressed={c.key === selectedId}>
+            <g key={c.key} {...press((add) => onPick({ kind: 'grievance', id: p.record.grievance_id }, add))} aria-label={label} aria-pressed={c.key === selectedId || group.includes(c.key)}>
               <title>{label}</title>
-              <circle cx={p.x} cy={p.z} r={unit * (c.key === selectedId ? 2 : 1.4)} fill={PRIORITY_COLORS[p.record.priority] ?? '#526f8c'} stroke="#fff" strokeWidth={unit * 0.35} />
+              <circle cx={p.x} cy={p.z} r={unit * (c.key === selectedId ? 2 : 1.4)} fill={PRIORITY_COLORS[p.record.priority] ?? '#526f8c'} stroke={group.includes(c.key) ? '#12263a' : '#fff'} strokeWidth={unit * (group.includes(c.key) ? 0.6 : 0.35)} />
             </g>
           )
         })}

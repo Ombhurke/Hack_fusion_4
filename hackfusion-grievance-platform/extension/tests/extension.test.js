@@ -274,7 +274,7 @@ describe('panel consent', () => {
     await import('../sidepanel.js');
     await vi.waitFor(() => expect(document.getElementById('account-status').textContent).toBe('Not connected'));
     const [input, consent, button] = ['doc-input', 'consent-upload', 'btn-extract'].map((id) => document.getElementById(id));
-    Object.defineProperty(input, 'files', { configurable: true, value: [new File(['x'], 'a.txt', { type: 'text/plain' })] });
+    Object.defineProperty(input, 'files', { configurable: true, value: [new File(['%PDF-'], 'a.pdf', { type: 'application/pdf' })] });
     input.dispatchEvent(new Event('change'));
     expect(button.disabled).toBe(true);
     consent.checked = true; consent.dispatchEvent(new Event('change'));
@@ -285,5 +285,45 @@ describe('panel consent', () => {
     await vi.waitFor(() => expect(consent.checked).toBe(false));
     expect(button.disabled).toBe(true);
     vi.doUnmock('../api.js');
+  });
+
+  it('reads a labelled text file without a sign-in, a consent or any request', async () => {
+    document.body.innerHTML = read('sidepanel.html').replace(/<script[^>]*><\/script>/g, '');
+    const network = vi.fn();
+    vi.stubGlobal('fetch', network);
+    await import('../sidepanel.js');
+    await vi.waitFor(() => expect(document.getElementById('account-status').textContent).toBe('Not connected'));
+    const [input, button] = ['doc-input', 'btn-extract'].map((id) => document.getElementById(id));
+    const file = new File([read('sample-citizen-doc.txt')], 'details.txt', { type: 'text/plain' });
+    Object.defineProperty(input, 'files', { configurable: true, value: [file] });
+    input.dispatchEvent(new Event('change'));
+    expect([button.disabled, button.textContent]).toEqual([false, 'Read in this browser']);
+    button.click();
+    await vi.waitFor(() => expect(document.getElementById('vault-count').textContent).toBe('15'));
+    expect(network).not.toHaveBeenCalled();
+    const consent = document.getElementById('consent-upload');
+    consent.checked = true; consent.dispatchEvent(new Event('change'));
+    expect(button.textContent).toBe('Upload and extract');
+  });
+});
+
+describe('local reading', () => {
+  it('takes known labels in three languages and ignores everything else', async () => {
+    const { readLabelledText } = await import('../local.js');
+    const found = readLabelledText([
+      'Name of applicant (as on card): Test Person', 'पत्ता: चाचणी पत्ता', 'मोबाइल नंबर = 0000000000',
+      'Aadhaar No.: 0000 0000 0000', 'Password: hunter2', 'OTP: 1234', 'Meeting at 10:30', 'Full Name: Second Person', 'City:',
+    ].join('\r\n'), 'a.txt');
+    expect(found.map((f) => [f.key, f.value])).toEqual([
+      ['full_name', 'Test Person'], ['address', 'चाचणी पत्ता'], ['phone', '0000000000'], ['aadhaar_number', '0000 0000 0000'],
+    ]);
+    expect(found.map((f) => f.sensitive)).toEqual([false, false, false, true]);
+  });
+
+  it('refuses a file that is not text or not UTF-8', async () => {
+    const { readTextLocally } = await import('../local.js');
+    const file = (bytes) => new File([new Uint8Array(bytes)], 'a.txt', { type: 'text/plain' });
+    await expect(readTextLocally(file([0x25, 0x50, 0x44, 0x46, 0x2d]))).rejects.toThrow('does not match');
+    await expect(readTextLocally(file([0x4e, 0x3a, 0xff, 0xfe]))).rejects.toThrow('UTF-8');
   });
 });

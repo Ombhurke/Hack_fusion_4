@@ -1,4 +1,5 @@
 import { ApiError, extractDocument } from './api.js';
+import { isTextFile, readTextLocally } from './local.js';
 import { matchFieldsLocally } from './matcher.js';
 import { disconnect, getToken, requestConnection } from './session.js';
 import {
@@ -441,21 +442,31 @@ async function renderAccount() {
   $('btn-connect').dataset.connected = connected ? '1' : '0';
 }
 
+// A text file is read in this browser unless the person chooses to send it.
+function readsHere() {
+  return isTextFile($('doc-input').files?.[0]) && !$('consent-upload').checked;
+}
+
 function updateExtractButton() {
-  $('btn-extract').disabled = !$('doc-input').files?.[0] || !$('consent-upload').checked;
+  const here = readsHere();
+  $('btn-extract').disabled = !$('doc-input').files?.[0] || (!here && !$('consent-upload').checked);
+  $('btn-extract').textContent = here ? 'Read in this browser' : 'Upload and extract';
 }
 
 async function handleExtract() {
   const fileInput = $('doc-input');
   const file = fileInput.files?.[0];
+  const here = readsHere();
   // The consent covers one upload. It is cleared below and asked for again each time.
-  if (!file || !$('consent-upload').checked) return;
+  if (!file || (!here && !$('consent-upload').checked)) return;
 
   const btn = $('btn-extract');
   btn.disabled = true;
   btn.textContent = 'Reading the document…';
   try {
-    const { fields, source, warning } = await extractDocument(file, { allowAi: $('consent-ai').checked });
+    const { fields, source, warning } = here
+      ? await readTextLocally(file)
+      : await extractDocument(file, { allowAi: $('consent-ai').checked });
     if (fields.length > 0) {
       vaultCache = await upsertVaultFields(fields);
       renderVault();
@@ -470,7 +481,6 @@ async function handleExtract() {
   } finally {
     $('consent-upload').checked = false;
     $('consent-ai').checked = false;
-    btn.textContent = 'Upload and extract';
     updateExtractButton();
     await renderAccount();
   }

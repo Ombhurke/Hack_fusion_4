@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
-  ANCHORS, clusterPoints, createAnimationGate, crewOnSite, currentStage, filterCases, infraFor, NO_FILTERS, operationalState, placeCases, visualFor,
+  ANCHORS, clusterPoints, confirmedIncident, createAnimationGate, crewOnSite, currentStage, filterCases, infraFor, NO_FILTERS, operationalState, placeCases, visualFor,
 } from './cityModel'
 import { REPLAY_OFF, replayReducer } from './replayClock'
 import { cityCase, contractor, event } from './testData'
@@ -118,5 +118,20 @@ describe('event animation', () => {
   it('shows a crew in replay only after work started', () => {
     expect(crewOnSite([event()])).toBe(false)
     expect(crewOnSite([event(started)])).toBe(true)
+  })
+})
+
+describe('taluka and confirmed incidents', () => {
+  it('filters by taluka and leaves out a case that has none', () => {
+    const cases = [cityCase({ taluka: 'North' }), cityCase({ grievance_id: 'g2', taluka: 'South' }), cityCase({ grievance_id: 'g3' })]
+    expect(filterCases(cases, { ...NO_FILTERS, taluka: 'North' }).map((c) => c.grievance_id)).toEqual(['g1'])
+  })
+  it('calls cases one incident only when a person linked every one of them', () => {
+    const a = cityCase({ shared_incident_id: 'inc' })
+    const b = cityCase({ grievance_id: 'g2', shared_incident_id: 'inc' })
+    expect(confirmedIncident([a, b])).toBe('inc')
+    expect(confirmedIncident([a, b, cityCase({ grievance_id: 'g3' })])).toBeNull()
+    expect(confirmedIncident([cityCase(), cityCase({ grievance_id: 'g2' })])).toBeNull()
+    expect(confirmedIncident([a])).toBeNull()
   })
 })

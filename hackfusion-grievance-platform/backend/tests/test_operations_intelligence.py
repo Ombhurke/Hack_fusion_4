@@ -13,10 +13,22 @@ from fastapi.testclient import TestClient
 
 from app.core.config import Settings
 from app.features.department_ai.phase4_approval_repository import _Phase4ApprovalRepoMixin
+from app.features.operations_intelligence import controls
 from app.features.operations_intelligence import ledger as lg
+from app.features.operations_intelligence.config_proposals import differences
 from app.features.operations_intelligence.detection import Snapshot, detect
+from app.features.operations_intelligence.escalation import (
+    choose_reviewer,
+    dissent,
+    review_deadline,
+)
 from app.features.operations_intelligence.metrics import compute_metrics
-from app.features.operations_intelligence.schemas import OperationsEvent
+from app.features.operations_intelligence.schemas import (
+    ConfigChanges,
+    ConfigEmployee,
+    ConfigLimits,
+    OperationsEvent,
+)
 from app.features.operations_intelligence.service import (
     build_briefing,
     channel_health,
@@ -132,6 +144,47 @@ def healthy(**over: Any) -> Snapshot:
     return Snapshot(**({"grievances": [grievance()], "agents": [agent()]} | over))
 
 
+def mailbox(**over: Any) -> dict[str, Any]:
+    return {
+        "id": "mb",
+        "department_id": DEPT,
+        "status": "connected",
+        "last_sync_at": ago(0.1),
+        "failing": False,
+    } | over
+
+
+def media(**over: Any) -> dict[str, Any]:
+    return {
+        "id": "md",
+        "grievance_id": CASE,
+        "department_id": DEPT,
+        "validation_status": "FAILED_FETCH",
+        "activity_at": ago(1),
+    } | over
+
+
+def call(**over: Any) -> dict[str, Any]:
+    return message(channel="PHONE_CALL", status="SENT", assignment_id="assignment") | over
+
+
+def failed(channel: str, code: str) -> dict[str, Any]:
+    return message(channel=channel, status="FAILED", error_code=code)
+
+
+def blocked(code: str) -> dict[str, Any]:
+    return message(channel="WHATSAPP", status="BLOCKED", error_code=code)
+
+
+def budget(**over: Any) -> dict[str, Any]:
+    return {
+        "provider_name": "gemini",
+        "requests_used": 2000,
+        "budget_blocked_count": 3,
+        "daily_request_limit": 2000,
+    } | over
+
+
 def categories(snapshot: Snapshot) -> set[str]:
     return {f.category for f in detect(snapshot, NOW)}
 
@@ -223,6 +276,21 @@ def failed_run(minutes: int, **over: Any) -> dict[str, Any]:
         ),
         ("EVENT_SYNC_FAILURE", {"assignments": [assignment(assignment_status="ACCEPTED")]}),
         ("EVENT_SYNC_FAILURE", {"communications": [message(status="UNKNOWN")]}),
+        ("MAILBOX_UNAVAILABLE", {"mailboxes": [mailbox(status="error")]}),
+        ("MAILBOX_UNAVAILABLE", {"mailboxes": [mailbox(status="revoked")]}),
+        ("MAILBOX_UNAVAILABLE", {"mailboxes": [mailbox(failing=True)]}),
+        ("MAILBOX_UNAVAILABLE", {"mailboxes": [mailbox(last_sync_at=ago(2))]}),
+        ("MEDIA_PROCESSING_FAILED", {"media": [media()]}),
+        ("MEDIA_PROCESSING_FAILED", {"media": [media(validation_status="FAILED_UPLOAD")]}),
+        ("CALL_OUTCOME_UNCERTAIN", {"communications": [call()]}),
+        ("CHANNEL_CREDENTIAL_FAILURE", {"communications": [failed("WHATSAPP", "190")]}),
+        ("CHANNEL_CREDENTIAL_FAILURE", {"communications": [failed("EMAIL", "OAUTH_REVOKED")]}),
+        ("CHANNEL_CREDENTIAL_FAILURE", {"communications": [failed("PHONE_CALL", "20003")]}),
+        ("MESSAGE_NOT_DELIVERED", {"communications": [blocked("RECIPIENT_OPTED_OUT")]}),
+        ("MESSAGE_NOT_DELIVERED", {"communications": [blocked("OUTSIDE_24H_WINDOW_NO_TEMPLATES")]}),
+        ("MESSAGE_NOT_DELIVERED", {"communications": [failed("EMAIL", "SMTP_RECIPIENT_UNKNOWN")]}),
+        ("EVENT_SYNC_FAILURE", {"communications": [message(status="UNCERTAIN")]}),
+        ("PROVIDER_UNAVAILABLE", {"provider_budgets": [budget()]}),
         (
             "INCONSISTENT_PROJECTION",
             {
@@ -543,3 +611,149 @@ def test_bad_cursor_is_rejected(raw: str) -> None:
 def test_routes_require_sign_in(path: str) -> None:
     client = TestClient(create_app(settings=Settings(_env_file=None, database_url=None)))
     assert client.get(f"/api/v1/officer/operations/{path}").status_code in {401, 403, 503}
+
+
+def test_channel_records_in_good_order_raise_nothing() -> None:
+    snapshot = healthy(
+        assignments=[assignment(assignment_status="REJECTED", work_order_id=None)],
+        mailboxes=[mailbox(), mailbox(id="new", status="pending_oauth", last_sync_at=None)],
+        media=[media(validation_status="VALIDATED"), media(id="old", activity_at=ago(24 * 9))],
+        communications=[
+            call(),  # answered: the contractor declined
+            call(id="now", assignment_id="other", activity_at=ago(0.1)),
+            message(id="b", status="BLOCKED", error_code="RECIPIENT_OPTED_OUT", activity_at=ago(3)),
+            message(id="later"),
+        ],
+        provider_budgets=[budget(budget_blocked_count=0)],
+    )
+    assert detect(snapshot, NOW) == []
+
+
+def test_only_a_working_channel_can_be_paused() -> None:
+    unconfigured = detect(healthy(communications=[message(status="PROVIDER_NOT_CONFIGURED")]), NOW)[
+        0
+    ]
+    assert unconfigured.recovery_operation is None
+    refused = detect(healthy(communications=[failed("WHATSAPP", "190")]), NOW)[0]
+    assert (refused.recovery_operation, refused.recovery_target_id) == ("PAUSE_CHANNEL", "WHATSAPP")
+    model = detect(
+        healthy(runs=[failed_run(m, error_code="PROVIDER_TIMEOUT") for m in (1, 2, 3)]), NOW
+    )
+    provider = next(f for f in model if f.category == "PROVIDER_UNAVAILABLE")
+    assert (provider.recovery_operation, provider.recovery_target_id) == (
+        "LOWER_CONCURRENCY",
+        "AI_JOBS",
+    )
+
+
+def control_row(seq: int, kind: str, minutes: float, **payload: Any) -> dict[str, Any]:
+    return {
+        "seq_id": seq,
+        "event_type": f"manager.control.{kind}",
+        "occurred_at": ago(1),
+        "safe_payload": {
+            "target": "WHATSAPP",
+            "operation": "PAUSE_CHANNEL",
+            "expires_at": (NOW + timedelta(minutes=minutes)).isoformat(),
+        }
+        | payload,
+    }
+
+
+def test_a_control_ends_by_itself_or_when_it_is_lifted() -> None:
+    assert set(controls.fold([control_row(1, "applied", 5)], NOW)) == {"WHATSAPP"}
+    assert controls.fold([control_row(1, "applied", -1)], NOW) == {}
+    rows = [control_row(1, "applied", 60), control_row(2, "lifted", 0, expires_at=None)]
+    assert controls.fold(rows, NOW) == {}
+
+
+def test_concurrency_is_only_ever_lowered(monkeypatch: pytest.MonkeyPatch) -> None:
+    cfg = Settings(_env_file=None)
+
+    def limit(value: int) -> None:
+        row = control_row(
+            1,
+            "applied",
+            5,
+            target="AI_JOBS",
+            operation="LOWER_CONCURRENCY",
+            concurrency_limit=value,
+        )
+        monkeypatch.setattr(controls, "active_controls", lambda _: controls.fold([row], NOW))
+
+    limit(1)
+    assert controls.job_concurrency(cfg, 4) == 1
+    limit(9)
+    assert controls.job_concurrency(cfg, 4) == 4
+
+
+def test_unreadable_controls_change_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
+    def down(_: Settings) -> None:
+        raise OSError("database is down")
+
+    monkeypatch.setattr(controls, "open_backend_service_transaction", down)
+    broken = Settings(_env_file=None, database_url="postgresql://localhost/none")
+    assert controls.channel_paused(broken, "WHATSAPP") is False
+    assert controls.job_concurrency(broken, 4) == 4
+
+
+def test_reviewer_is_independent_and_missing_reviewers_are_reported() -> None:
+    people = [
+        {"user_id": "a", "role": "admin"},
+        {"user_id": "o1", "role": "officer"},
+        {"user_id": "o2", "role": "officer"},
+        {"user_id": "p", "role": "platform_admin"},
+    ]
+    first = choose_reviewer(people, level=1, excluded={"o1"})
+    assert first == {"user_id": "o2", "role": "officer"}
+    assert choose_reviewer(people, level=2, excluded={"a"}) == {
+        "user_id": "p",
+        "role": "platform_admin",
+    }
+    assert choose_reviewer(people[:1], level=1, excluded={"a"}) is None
+
+
+def test_review_deadline_follows_the_policy_of_the_case() -> None:
+    case = grievance(escalation_first_hours=6, escalation_final_hours=None)
+    assert review_deadline(case, level=1, now=NOW) == NOW + timedelta(hours=6)
+    assert review_deadline(case, level=2, now=NOW) == NOW + timedelta(hours=12)
+
+
+def test_dissent_lists_only_recorded_disagreement() -> None:
+    events = [
+        event("EVIDENCE_APPROVED", "evidence"),
+        event("EVIDENCE_REJECTED", "evidence"),
+        event("community.feedback_submitted", "community", "YES"),
+        event("community.feedback_submitted", "community", "NOT_SATISFIED"),
+    ]
+    assert [d["what"] for d in dissent(events)] == [
+        "Completion evidence was rejected",
+        "The citizen reported that the problem remains",
+    ]
+
+
+def employee(**over: Any) -> ConfigEmployee:
+    values: dict[str, Any] = {
+        "department_id": DEPT,
+        "department_name": "Synthetic",
+        "employee_name": "Assistant",
+        "model_provider": "google_gemini",
+        "model_name": "gemini-2.5-flash",
+        "instructions": "Help.",
+        "tools": ["a", "b"],
+        "limits": {"max_daily_runs": 200},
+        "draft_version": 1,
+        "published_revision": 1,
+    }
+    return ConfigEmployee(**(values | over))
+
+
+def test_a_proposal_lists_real_changes_only() -> None:
+    changes = ConfigChanges(
+        model_name="gemini-2.5-flash",
+        limits=ConfigLimits(max_daily_runs=50),
+        remove_tools=["b", "unknown"],
+    )
+    found = {d.field: (d.before, d.after) for d in differences(employee(), changes)}
+    assert found == {"max_daily_runs": ("200", "50"), "tool:b": ("allowed", "removed")}
+    assert differences(employee(), ConfigChanges()) == []

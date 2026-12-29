@@ -24,7 +24,7 @@ import {
 import { CivicCity, type CityHandle } from './operations/CivicCity'
 import { EventRow, ExecutionExplorer } from './operations/ExecutionExplorer'
 import { NO_EXPLORER_FILTERS, type ExplorerFilters } from './operations/explorerFilters'
-import { CaseList, GrievanceInspector, LifecycleBar, ObjectInspector } from './operations/Inspectors'
+import { CaseList, GrievanceInspector, GroupInspector, LifecycleBar, ObjectInspector } from './operations/Inspectors'
 import { ManagerAgentPanel } from './operations/ManagerAgentPanel'
 import { MetricsPanel } from './operations/MetricsPanel'
 import { fetchExecution, OperationsApiError, type Execution, type OperationsEvent } from './operations/operationsApi'
@@ -70,6 +70,7 @@ export const AgenticCommandCenterContent: React.FC = () => {
   const [filters, setFilters] = useState<CityFilters>(NO_FILTERS)
   const [explorer, setExplorer] = useState<ExplorerFilters>(NO_EXPLORER_FILTERS)
   const [selection, setSelection] = useState<Pick | null>(null)
+  const [group, setGroup] = useState<string[] | null>(null)
   const [stage, setStage] = useState<StationId | null>(null)
   const [incidentId, setIncidentId] = useState<string | null>(null)
   const [executions, setExecutions] = useState<Record<string, Execution | string>>({})
@@ -135,13 +136,21 @@ export const AgenticCommandCenterContent: React.FC = () => {
   const states = useMemo(() => deriveStationStates(selected ? played : []), [selected, played])
   const liveStage = selected ? currentStage(played) : null
 
-  const pick = useCallback((next: Pick) => {
+  const pick = useCallback((next: Pick, add = false) => {
     exitReplay()
     setStage(null)
+    if (next.kind === 'grievance' && (group || add)) {
+      const held = group ?? (selectedId ? [selectedId] : [])
+      setGroup(held.includes(next.id) ? held.filter((id) => id !== next.id) : [...held, next.id])
+      setSelection(null)
+      return
+    }
+    setGroup(null)
     setSelection(next)
-  }, [exitReplay])
-  const clear = useCallback(() => { exitReplay(); setStage(null); setSelection(null) }, [exitReplay])
-  const showCase = (id: string) => { setTab('city'); pick({ kind: 'grievance', id }) }
+  }, [exitReplay, group, selectedId])
+  const select = useCallback((ids: string[] | null) => { exitReplay(); setStage(null); setSelection(null); setGroup(ids) }, [exitReplay])
+  const clear = useCallback(() => select(null), [select])
+  const showCase = (id: string) => { select(null); setTab('city'); setSelection({ kind: 'grievance', id }) }
   const openIncident = (id: string) => { setIncidentId(id); setTab('manager') }
   const openTab = (next: Tab) => {
     if (next === 'explorer' && selected) setExplorer((f) => ({ ...f, grievance: selected.tracking_ref }))
@@ -178,6 +187,7 @@ export const AgenticCommandCenterContent: React.FC = () => {
 
   const incidents = feed.incidents?.items ?? []
   const caseIncidents = incidents.filter((i) => i.grievance_id === selectedId && i.condition_active && i.status !== 'RESOLVED')
+  const linked = selected?.shared_incident_id ? cases.filter((c) => c.shared_incident_id === selected.shared_incident_id) : []
   const departments = [...new Map(cases.map((c) => [c.department_id, c.department_name]))].map(([id, name]) => ({ id, name }))
   const headline = (feed.overview?.metrics ?? []).slice(0, 6)
   const attention = visible.filter((c) => c.incident_count || c.pending_approvals || c.evidence.pending_review)
@@ -256,6 +266,8 @@ export const AgenticCommandCenterContent: React.FC = () => {
                       onMotionChange={setMotion}
                       fullscreen={fullscreen}
                       onToggleFullscreen={toggleFullscreen}
+                      group={group}
+                      onGroup={select}
                       onPick={pick}
                       onClearSelection={clear}
                       banner={replaying ? 'Replay of recorded history. Not live.' : null}
@@ -276,8 +288,10 @@ export const AgenticCommandCenterContent: React.FC = () => {
                   </Panel>
                 </div>
                 <aside aria-label="Operational details" className="min-w-0">
-                  {selected ? (
-                    <GrievanceInspector key={selected.grievance_id} record={selected} execution={execution} executionError={executionError} incidents={caseIncidents} replaying={replaying} onOpenIncident={openIncident} onClose={clear} />
+                  {group ? (
+                    <GroupInspector cases={cases.filter((c) => group.includes(c.grievance_id))} onOpen={showCase} onRemove={(id) => setGroup(group.filter((x) => x !== id))} onClose={clear} />
+                  ) : selected ? (
+                    <GrievanceInspector key={selected.grievance_id} record={selected} execution={execution} executionError={executionError} incidents={caseIncidents} linked={linked} onShowLinked={() => select(linked.map((c) => c.grievance_id))} replaying={replaying} onOpenIncident={openIncident} onClose={clear} />
                   ) : selection && selection.kind !== 'grievance' ? (
                     <ObjectInspector pick={selection} cases={cases} placed={placeCases(visible).placed} incidents={incidents} overview={feed.overview} onSelectCase={(id) => pick({ kind: 'grievance', id })} onClose={clear} />
                   ) : (

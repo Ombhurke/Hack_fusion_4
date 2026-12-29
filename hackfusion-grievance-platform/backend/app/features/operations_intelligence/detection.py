@@ -23,6 +23,8 @@ VERIFICATION_LIMIT = timedelta(hours=36)
 APPROVAL_LIMIT = timedelta(hours=36)
 ASSIGNMENT_FAILURE_THRESHOLD = 2
 SYNC_GRACE = timedelta(minutes=15)
+CHANNEL_WINDOW = timedelta(days=7)
+MAILBOX_SYNC_LIMIT = timedelta(hours=1)
 
 OPEN_GRIEVANCE = {
     "SUBMITTED",
@@ -43,6 +45,8 @@ OPEN_WORK_ORDER = {
     "OVERDUE",
 }
 FAILED_ASSIGNMENT = {"REJECTED", "EXPIRED"}
+UNCERTAIN_MESSAGE = {"UNKNOWN", "UNCERTAIN", "SENDING"}
+CONTROL_TARGETS = {"EMAIL": "EMAIL", "WHATSAPP": "WHATSAPP", "PHONE_CALL": "VOICE"}
 LIVE_ASSIGNMENT = {"PENDING_CONFIRMATION", "ACCEPTED", "IN_PROGRESS", "COMPLETED"}
 PROVIDER_ERROR_MARKERS = (
     "PROVIDER",
@@ -99,6 +103,9 @@ class Snapshot:
     communications: list[Row] = field(default_factory=list)
     uncertain_tools: list[Row] = field(default_factory=list)
     domain_events: list[Row] = field(default_factory=list)
+    mailboxes: list[Row] = field(default_factory=list)
+    media: list[Row] = field(default_factory=list)
+    provider_budgets: list[Row] = field(default_factory=list)
 
 
 def aware(value: datetime | None) -> datetime | None:
@@ -136,6 +143,16 @@ def is_provider_error(code: Any) -> bool:
     return any(marker in upper for marker in PROVIDER_ERROR_MARKERS)
 
 
+# Meta 190 and Twilio 20003 mean that the provider no longer accepts the credentials.
+_CREDENTIAL_CODES = {"190", "401", "403", "20003", "535"}
+_CREDENTIAL_WORDS = ("TOKEN", "CREDENTIAL", "UNAUTHORI", "AUTH_", "OAUTH")
+
+
+def is_credential_error(code: Any) -> bool:
+    upper = str(code or "").upper()
+    return upper in _CREDENTIAL_CODES or any(word in upper for word in _CREDENTIAL_WORDS)
+
+
 def last_activity(snapshot: Snapshot) -> dict[str, datetime]:
     """Newest recorded activity for each grievance across all loaded sources."""
     latest: dict[str, datetime] = {}
@@ -164,6 +181,11 @@ def detect(snapshot: Snapshot, now: datetime) -> list[Finding]:
         *_employees(snapshot),
         *_repeated_failures(snapshot, now),
         *_providers(snapshot, now),
+        *_budgets(snapshot),
+        *_mailboxes(snapshot, now),
+        *_media(snapshot, now),
+        *_calls(snapshot, now),
+        *_messages(snapshot, now),
         *_contractor_timeouts(snapshot, now),
         *_overdue(snapshot, now),
         *_evidence(snapshot, now),
@@ -368,7 +390,10 @@ def _providers(s: Snapshot, now: datetime) -> Iterable[Finding]:
             success[c["channel"]] = max(at, success.get(c["channel"], at))
         elif at >= now - FAILURE_WINDOW and (
             c["status"] == "PROVIDER_NOT_CONFIGURED"
-            or (c["status"] == "FAILED" and is_provider_error(c.get("error_code")))
+            or (
+                c["status"] == "FAILED"
+                and (is_provider_error(c.get("error_code")) or is_credential_error(c["error_code"]))
+            )
         ):
             groups[(str(c["channel"]), str(c.get("department_id")))].append(c)
     for r in s.runs:
@@ -388,11 +413,21 @@ def _providers(s: Snapshot, now: datetime) -> Iterable[Finding]:
         if provider in success and success[provider] > newest_at:
             continue
         unconfigured = newest["status"] == "PROVIDER_NOT_CONFIGURED"
+        credentials = not unconfigured and is_credential_error(newest.get("error_code"))
+        channel = CONTROL_TARGETS.get(provider)
+        # An unconfigured channel sends nothing, so there is nothing to pause.
+        recovery = None if unconfigured else "PAUSE_CHANNEL" if channel else "LOWER_CONCURRENCY"
         yield Finding(
-            category="PROVIDER_UNAVAILABLE",
-            severity="HIGH" if len(rows) >= FAILURE_THRESHOLD else "MEDIUM",
+            category="CHANNEL_CREDENTIAL_FAILURE" if credentials else "PROVIDER_UNAVAILABLE",
+            severity="HIGH" if credentials or len(rows) >= FAILURE_THRESHOLD else "MEDIUM",
             title=f"{provider.replace('_', ' ').title()} "
-            + ("is not configured" if unconfigured else "requests are failing"),
+            + (
+                "is not configured"
+                if unconfigured
+                else "credentials were refused"
+                if credentials
+                else "requests are failing"
+            ),
             subject=f"provider:{provider}:department:{dept}",
             source_table=str(newest["source_table"]),
             source_record_id=str(newest["id"]),
@@ -400,15 +435,193 @@ def _providers(s: Snapshot, now: datetime) -> Iterable[Finding]:
             recommended_action=(
                 "Ask an administrator to configure this provider. Use another channel for now."
                 if unconfigured
+                else "Renew the credentials. Pause this channel until they work."
+                if credentials
                 else "Check the provider status and credentials. Do not resend uncertain messages."
             ),
-            authority_level=3,
+            authority_level=2 if recovery else 3,
+            recovery_operation=recovery,
+            recovery_target_id=(channel or "AI_JOBS") if recovery else None,
             department_id=None if dept == "None" else dept,
             last_successful_activity_at=success.get(provider),
             evidence=_facts(
                 failed_requests_in_24h=len(rows),
                 last_error=newest.get("error_code") or newest["status"],
                 last_failure=newest_at,
+                owner="Platform administrator",
+            ),
+        )
+
+
+def _budgets(s: Snapshot) -> Iterable[Finding]:
+    for b in s.provider_budgets:
+        if not b["budget_blocked_count"]:
+            continue
+        yield Finding(
+            category="PROVIDER_UNAVAILABLE",
+            severity="MEDIUM",
+            title=f"{str(b['provider_name']).title()} reached its request limit today",
+            subject=f"budget:{b['provider_name']}",
+            source_table="app.provider_budget_windows",
+            source_record_id=str(b["provider_name"]),
+            source_event="provider.budget_blocked",
+            recommended_action="Lower the job concurrency. Only a person may change the limit.",
+            authority_level=2,
+            recovery_operation="LOWER_CONCURRENCY",
+            recovery_target_id="AI_JOBS",
+            evidence=_facts(
+                requests_today=b["requests_used"],
+                daily_limit=b.get("daily_request_limit"),
+                owner="Platform administrator",
+            ),
+        )
+
+
+def _mailboxes(s: Snapshot, now: datetime) -> Iterable[Finding]:
+    for m in s.mailboxes:
+        synced = aware(m.get("last_sync_at"))
+        if m["status"] in {"error", "revoked", "disconnected"}:
+            title = "Department Gmail mailbox is disconnected"
+            action = "Reconnect the mailbox in department settings. Email replies are not arriving."
+            severity = "HIGH" if m["status"] == "error" else "MEDIUM"
+        elif m["status"] == "connected" and (
+            m["failing"] or (synced is not None and now - synced > MAILBOX_SYNC_LIMIT)
+        ):
+            title, severity = "Gmail history is not synchronising", "MEDIUM"
+            action = "Check the mailbox connection. New replies may be missing."
+        else:
+            continue
+        yield Finding(
+            category="MAILBOX_UNAVAILABLE",
+            severity=severity,
+            title=title,
+            subject=f"mailbox:{m['id']}",
+            source_table="app.department_mailbox_connections",
+            source_record_id=str(m["id"]),
+            source_event=f"mailbox.{m['status']}",
+            recommended_action=action,
+            authority_level=3,
+            department_id=_str(m["department_id"]),
+            last_successful_activity_at=synced,
+            evidence=_facts(
+                connection_status=m["status"],
+                last_sync=synced,
+                sync_error_recorded="yes" if m["failing"] else "no",
+                owner="Department administrator",
+            ),
+        )
+
+
+def _media(s: Snapshot, now: datetime) -> Iterable[Finding]:
+    for m in s.media:
+        at = aware(m["activity_at"])
+        if m["validation_status"] not in {"FAILED_FETCH", "FAILED_UPLOAD"} or not at:
+            continue
+        if now - at > CHANNEL_WINDOW:
+            continue
+        fetching = m["validation_status"] == "FAILED_FETCH"
+        yield Finding(
+            category="MEDIA_PROCESSING_FAILED",
+            severity="HIGH",
+            title="A WhatsApp attachment could not be "
+            + ("downloaded" if fetching else "stored safely"),
+            subject=f"media:{m['id']}",
+            source_table="app.whatsapp_inbound_attachments",
+            source_record_id=str(m["id"]),
+            source_event=f"whatsapp.media.{str(m['validation_status']).lower()}",
+            recommended_action=(
+                "Use the attachment retry on the WhatsApp page, or ask the sender to resend it. "
+                "Do not treat the evidence as received."
+            ),
+            authority_level=3,
+            grievance_id=_str(m.get("grievance_id")),
+            department_id=_str(m.get("department_id")),
+            evidence=_facts(
+                result=m["validation_status"], received_at=at, owner="Department officer"
+            ),
+        )
+
+
+def _calls(s: Snapshot, now: datetime) -> Iterable[Finding]:
+    """A call that was placed has no result until someone answers or the provider reports one."""
+    replied = {
+        str(a["id"]) for a in s.assignments if a["assignment_status"] != "PENDING_CONFIRMATION"
+    }
+    for c in s.communications:
+        at = aware(c["activity_at"])
+        if c["channel"] != "PHONE_CALL" or not at or not SYNC_GRACE < now - at < CHANNEL_WINDOW:
+            continue
+        if c["status"] not in {"SENT", "QUEUED", "SENDING", "UNKNOWN"}:
+            continue
+        if str(c.get("assignment_id")) in replied:
+            continue
+        yield Finding(
+            category="CALL_OUTCOME_UNCERTAIN",
+            severity="HIGH",
+            title="A call was placed but no outcome is recorded",
+            subject=f"call:{c['id']}",
+            source_table=str(c["source_table"]),
+            source_record_id=str(c["id"]),
+            source_event="communication.call_without_outcome",
+            recommended_action=(
+                "Check the call with the provider or the contractor. Do not call again until then."
+            ),
+            authority_level=3,
+            recovery_operation="PAUSE_CHANNEL",
+            recovery_target_id="VOICE",
+            grievance_id=_str(c.get("grievance_id")),
+            department_id=_str(c.get("department_id")),
+            evidence=_facts(call_status=c["status"], placed_at=at, owner="Department officer"),
+        )
+
+
+_BLOCK_REASONS = {
+    "RECIPIENT_OPTED_OUT": "The recipient opted out of WhatsApp. Use another channel.",
+    "OUTSIDE_24H_WINDOW_NO_TEMPLATES": (
+        "The 24-hour reply window is closed. Use an approved template or another channel."
+    ),
+    "CHANNEL_PAUSED": "The channel was paused. Send again after it resumes.",
+}
+
+
+def _messages(s: Snapshot, now: datetime) -> Iterable[Finding]:
+    """Messages that certainly did not arrive. Uncertain ones have their own rule."""
+    delivered: dict[tuple[str, str], datetime] = {}
+    for c in s.communications:
+        at = aware(c["activity_at"])
+        if at and c["status"] in {"SENT", "DELIVERED", "READ"}:
+            key = (str(c.get("grievance_id")), str(c["channel"]))
+            delivered[key] = max(at, delivered.get(key, at))
+    for c in s.communications:
+        at = aware(c["activity_at"])
+        code = str(c.get("error_code") or "")
+        if c["status"] not in {"BLOCKED", "FAILED"} or not at or now - at > CHANNEL_WINDOW:
+            continue
+        # Provider and credential faults are one incident for the channel, not one per message.
+        if is_provider_error(code) or is_credential_error(code):
+            continue
+        later = delivered.get((str(c.get("grievance_id")), str(c["channel"])))
+        if later and later > at:
+            continue
+        yield Finding(
+            category="MESSAGE_NOT_DELIVERED",
+            severity="MEDIUM",
+            title=f"{str(c['channel']).replace('_', ' ').capitalize()} message was not delivered",
+            subject=f"undelivered:{c['id']}",
+            source_table=str(c["source_table"]),
+            source_record_id=str(c["id"]),
+            source_event="communication.not_delivered",
+            recommended_action=_BLOCK_REASONS.get(
+                code, "Correct the reason, then send a new message or use another channel."
+            ),
+            authority_level=3,
+            grievance_id=_str(c.get("grievance_id")),
+            department_id=_str(c.get("department_id")),
+            evidence=_facts(
+                channel=c["channel"],
+                reason=code or c["status"],
+                attempted_at=at,
+                owner="Department officer",
             ),
         )
 
@@ -616,7 +829,10 @@ def _sync_failures(s: Snapshot, now: datetime) -> Iterable[Finding]:
         )
     for c in s.communications:
         at = aware(c["activity_at"])
-        if c["status"] not in {"UNKNOWN", "SENDING"} or not at or now - at < SYNC_GRACE:
+        if c["status"] not in UNCERTAIN_MESSAGE or not at or now - at < SYNC_GRACE:
+            continue
+        # A call has its own incident type.
+        if c["channel"] == "PHONE_CALL":
             continue
         yield Finding(
             category="EVENT_SYNC_FAILURE",

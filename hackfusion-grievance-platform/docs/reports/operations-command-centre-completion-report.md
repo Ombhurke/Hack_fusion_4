@@ -2,7 +2,7 @@
 
 30 December 2026. Manager Agent, observability, 3D civic city and browser extension.
 
-Nothing is committed, pushed or deployed. One permission-only migration file was added and has not been run on the hosted
+The first part is in commit `d71d34b`. The Olostep and remaining Dev C work is not committed. Nothing is deployed. One permission-only migration file was added and has not been run on the hosted
 database, which was only read.
 All checks used a local database built from the repository's migrations and filled with synthetic records.
 **No part is "Live verified"**, because the hosted database holds almost no operational data.
@@ -42,12 +42,12 @@ integration status; redaction, file-signature and rate-limit helpers; the office
 - `docs/planning/decision-log.md`: DEC-034 and DEC-035, both approved by the owner on 30 December 2026
 
 ## 5. Database changes
-No table or column changes. `20261230000100_fix_ai_action_approvals_update_grant.sql` adds the missing permission for deciding
+No table or column changes. `20261230000200_fix_ai_action_approvals_update_grant.sql` adds the missing permission for deciding
 AI approvals, limited to the outcome columns. The hosted database already has a wider one. Incidents are appended to the existing `app.execution_events` table. The running worker will start writing those
 rows once this code is deployed.
 
 ## 6. API contracts
-New, staff only: nine routes under `/api/v1/officer/operations` (listed in the architecture document).
+New, staff only: fifteen routes under `/api/v1/officer/operations` (listed in the architecture document).
 Consumed: officer attachments and evidence links, contractor assignments, `/officer/ai/registry`, `/officer/ai/integration-status`.
 **Breaking:** `/extension/extract-document` and `/map-fields` now need a sign-in.
 
@@ -56,7 +56,7 @@ Consumed as recorded: `grievance.*`, `agent.execution.*`, `agent.tool.*`, `agent
 `EVIDENCE_*`, `community.*`, `resolution.*` and message records. Added: `manager.incident.*`. Unknown types are listed but not animated.
 
 ## 8. Manager Agent
-Twelve incident types from fixed rules, each with evidence, a stable identity, history and an audit reference. A repeated
+Seventeen incident types from fixed rules, each with evidence, a stable identity, history and an audit reference. A repeated
 fault updates one incident; a returning fault reopens it. Officers can acknowledge and escalate. Only administrators can
 retry or stop a job, at most three times. An uncertain message or call blocks retry. Escalation stores the evidence and
 links to the authorised page; the agent cannot approve, reject, close or reassign.
@@ -66,7 +66,7 @@ Live figures with source age; 18 stages that say "No record" when nothing is rec
 timeline with ten filters; replay with play, pause, step, speed, scrub and stage jump; twelve metrics with period and sample size.
 
 ## 10. 3D city
-One city for all categories, with clustering, seven filters, city and case views, highlighted pipes, roads, poles and drains,
+One city for all categories, with clustering, eight filters, city and case views, highlighted pipes, roads, poles and drains,
 inspectable objects, layers, fullscreen, keyboard control and a working 2D map. Records have no coordinates, so cases are
 grouped by recorded area, and the screen says positions are illustrative. Crews appear only while work is recorded as in progress.
 
@@ -79,7 +79,7 @@ Sixteen findings fixed, seven items open: `docs/reports/browser-extension-securi
 ## 12. Tests
 | Check | Before | After |
 |---|---|---|
-| Backend suite | 47 failed | The same 47 failed, 1,109 passed, 46 skipped (13 of these need the local database, next row) |
+| Backend suite | 47 failed | The same 47 failed, 1,132 passed, 46 skipped (13 of these need the local database, next row) |
 | Local-database tests (run separately) | none | 13 passed, on a database rebuilt from the migrations |
 | Frontend suite with extension tests | 54 failed, 400 passed | The same 54 failed, 458 passed |
 | Backend lint | 924 problems | 922 |
@@ -100,7 +100,7 @@ Frontend production build passes. 3D code loads only when the city opens. The ba
 
 ## 14. Screenshots
 Real interface, synthetic data, in `docs/reports/operations-command-centre/`: city, case view, replay, fullscreen, 2D map,
-Manager Agent, Execution Explorer, metrics.
+Manager Agent, Execution Explorer, metrics, confirmed incidents, escalation packet, proposals and usage.
 
 ## 15. Integration verification
 A row inserted in the local database reached the open page by itself. Replay sent no write requests. An officer saw only their
@@ -119,10 +119,47 @@ existing service and was audited. Reloading rebuilt the same view.
 ## 17. Waiting on other modules
 WhatsApp, voice, Gmail and SMTP configuration; the SSE channel (DEC-026); worker access to `app.outbox_events`.
 
+## Addition: government policy monitor with Olostep
+Added to the existing policy monitor (DEC-037). Status: tested with a simulated Olostep, and **one live search was made on
+30 December 2026** with the owner's key: two notices found, one waiting for review, 15 credits. The query held no personal data.
+The key is only in the git-ignored `.env`. The background check now waits for each source's own interval; before, it contacted
+every source in every loop. Review items are kept in memory and are lost when the API restarts. See the runbook, section 5.
+
+## Addition: the remaining Dev C items
+All built. Status: integration verified (local, synthetic data). No migration was needed.
+
+| Plan item | Result |
+|---|---|
+| C0 policy version and budgets | Policy version on cases, executions and packets. An incident when a provider budget is used up |
+| C1 channel incidents | Separate incidents for a lost or stale mailbox, failed WhatsApp media, refused credentials, undelivered messages and calls without an outcome. Each names its owner and correction |
+| C1 safe remediation | Pause a channel or lower AI job concurrency, 15 to 240 minutes, platform administrator only (DEC-038). The worker and senders obey it |
+| C1 escalation packets | Policy version, attempts, evidence, dissent, blockers, earlier deadline, next permitted action and an independent reviewer. One packet per level (DEC-040) |
+| C1 configuration proposals | Propose, approve, reject and roll back (DEC-039) |
+| C2 cost counters | Recorded requests, tokens, WhatsApp cost and calls. A missing price is shown as missing, not as zero |
+| C3 city | Taluka filter, multi-select, a layer for each grievance type. Purple squares are incidents that a person confirmed; circles only mean "close together" |
+| C4 extension | A labelled text file is read in the browser and nothing is sent |
+
+The plan's acceptance test passes on the local database: failed media, a lost mailbox and an uncertain call give three separate
+incidents with exact IDs, a second check repeats nothing, the pause stays within its limit, one packet is linked once, roles are
+enforced and no other department's data appears.
+
+| Check, on the current commit | Before | After |
+|---|---|---|
+| Backend suite | 47 failed | The same 47 failed, 1,163 passed, 51 skipped |
+| Local-database tests | 13 passed | 18 passed |
+| Frontend suite with extension tests | 54 failed | The same 54 failed, 477 passed. One more test, in an untouched file, failed once under load and passed 3 of 3 times alone |
+| Types, production build, accessibility scan | pass | pass, 0 accessibility problems on 12 views |
+
+Limits:
+- ElevenLabs and browser voice sessions are kept in a local file, not the database, so the Manager Agent cannot see them.
+- A pause stops new sends. It cannot recall a message or call that has already left.
+- The city's group view compares cases. It offers no bulk decision on purpose.
+- PDF and photo reading still needs the server.
+
 ## 18. Remaining work
 1. Owner: approve the remaining incident time limits and supply the reference image.
 2. Verify with real operational data after deployment.
-3. Existing: the 47 backend and 54 frontend failures.
+3. Existing: the 47 backend and 54 frontend failures. They are the same tests with and without this work.
 4. Existing: seven WhatsApp and Twilio tables exist in the hosted database but not in the migrations, and
    `20261228001100_meta_cloud_provider_reconciliation.sql` failed on my local rebuild, which used stand-ins for those tables.
 5. Owner: decide whether to narrow the hosted approvals permission to the same columns. It currently covers the whole table.

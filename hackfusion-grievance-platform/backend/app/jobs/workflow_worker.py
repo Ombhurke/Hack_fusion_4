@@ -189,6 +189,8 @@ class PostgresWorkflowWorker:
         self._last_proactive_monotonic: float | None = None
         self._last_mailbox_poll_monotonic: float | None = None
         self._last_manager_check_monotonic: float | None = None
+        # The configured value, or a lower one while a Manager control is active.
+        self._concurrency_limit = self._max_concurrency
         self._mailbox_poll_backoff_until: dict[str, float] = {}
         self._mailbox_poll_failures: dict[str, int] = {}
         self._proactive_service: Any | None = None
@@ -402,7 +404,7 @@ class PostgresWorkflowWorker:
                     self._max_attempts,
                     self._max_attempts,
                     sorted(SUPPORTED_BACKGROUND_JOB_TYPES),
-                    self._max_concurrency,
+                    self._concurrency_limit,
                     self._per_department_concurrency,
                     self._per_provider_concurrency,
                     self._per_provider_concurrency,
@@ -1616,6 +1618,11 @@ class PostgresWorkflowWorker:
         """Drain queued outbound WhatsApp rows ONLY when live sending is explicitly enabled."""
         if not (self._settings.whatsapp_enabled and self._settings.whatsapp_send_enabled):
             return 0
+        from app.features.operations_intelligence.controls import channel_paused
+
+        # Paused messages stay queued and are sent after the pause ends.
+        if channel_paused(self._settings, "WHATSAPP"):
+            return 0
         try:
             from app.features.whatsapp.repository import dispatch_queued_whatsapp_outbox
 
@@ -1774,7 +1781,7 @@ class PostgresWorkflowWorker:
             )
             polled_count = 0
             if ai_cfg.policy_monitoring_enabled:
-                results = asyncio.run(monitor.poll_all_enabled())
+                results = asyncio.run(monitor.poll_all_enabled(only_due=True))
                 polled_count += sum(1 for r in results if r.get("review_created"))
             if ai_cfg.policy_publication_enabled:
                 polled_count += len(monitor.publish_due_scheduled())
@@ -1793,6 +1800,9 @@ class PostgresWorkflowWorker:
         """Activate due scheduled splits, sweep due staged uploads, then drain ready jobs."""
         skip_sweeps = target_grievance_id is not None or target_job_id is not None
         if not skip_sweeps:
+            from app.features.operations_intelligence.controls import job_concurrency
+
+            self._concurrency_limit = job_concurrency(self._settings, self._max_concurrency)
             try:
                 self.reconcile_stale_inline_turn_jobs()
             except Exception as exc:  # pragma: no cover - non-fatal during isolated mocks
@@ -1858,7 +1868,7 @@ class PostgresWorkflowWorker:
             self.run_manager_check()
 
         processed = 0
-        if self._max_concurrency <= 1 or skip_sweeps:
+        if self._concurrency_limit <= 1 or skip_sweeps:
             while processed < max_jobs and not self._stop_event.is_set():
                 job = (
                     self.claim_next_job(
@@ -1890,7 +1900,7 @@ class PostgresWorkflowWorker:
         # (never spawns one process per grievance).
         in_flight: dict[concurrent.futures.Future[str], ClaimedWorkflowJob] = {}
         with concurrent.futures.ThreadPoolExecutor(
-            max_workers=self._max_concurrency,
+            max_workers=self._concurrency_limit,
             thread_name_prefix="loksuno-wf",
         ) as pool:
             while not self._stop_event.is_set():
@@ -1917,7 +1927,7 @@ class PostgresWorkflowWorker:
 
                 # Claim additional jobs up to max_concurrency and max_jobs budget
                 while (
-                    len(in_flight) < self._max_concurrency
+                    len(in_flight) < self._concurrency_limit
                     and (processed + len(in_flight)) < max_jobs
                     and not self._stop_event.is_set()
                 ):

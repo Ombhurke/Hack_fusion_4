@@ -26,11 +26,18 @@ from app.features.operations_intelligence import schemas as sc
 from app.features.operations_intelligence.detection import (
     OPEN_GRIEVANCE,
     OPEN_WORK_ORDER,
+    UNCERTAIN_MESSAGE,
     Finding,
     Row,
     Snapshot,
     aware,
     detect,
+)
+from app.features.operations_intelligence.escalation import (
+    FINAL_LEVEL,
+    case_context,
+    choose_reviewer,
+    review_deadline,
 )
 from app.features.operations_intelligence.metrics import compute_metrics
 from app.features.operations_intelligence.stages import build_stages
@@ -39,12 +46,15 @@ logger = logging.getLogger("loksuno.operations_intelligence")
 
 MAX_RECOVERIES = 3
 POLICY_VERSION = "manager-agent-v1"
+_RECOVERIES = {"RETRY_JOB", "STOP_JOB", "PAUSE_CHANNEL", "LOWER_CONCURRENCY"}
 _SEVERITY_SCORE = {"CRITICAL": 40, "HIGH": 30, "MEDIUM": 20, "LOW": 10}
 _PRIORITY_SCORE = {"CRITICAL": 40, "HIGH": 30, "MEDIUM": 15, "LOW": 5}
 _AUTHORITY: dict[str, int] = {
     "ACKNOWLEDGE": 2,
     "RETRY_JOB": 2,
     "STOP_JOB": 2,
+    "PAUSE_CHANNEL": 2,
+    "LOWER_CONCURRENCY": 2,
     "ESCALATE": 3,
     "RESOLVE": 3,
 }
@@ -76,6 +86,8 @@ def _to_incident(
     departments: dict[str, str],
 ) -> sc.Incident:
     gid, dept = payload.get("grievance_id"), payload.get("department_id")
+    level = held.escalation_level if held and held.status == "ESCALATED" else 0
+    late = bool(held and held.review_due_at and held.review_due_at < now)
     return sc.Incident(
         incident_id=uuid.UUID(incident_id),
         dedup_key=payload["dedup_key"],
@@ -100,6 +112,12 @@ def _to_incident(
         recovery_operation=payload.get("recovery_operation") if active else None,
         recovery_target_id=payload.get("recovery_target_id") if active else None,
         condition_active=active,
+        escalation_level=level,
+        review_due_at=held.review_due_at if held and level else None,
+        assigned_reviewer_role=held.reviewer_role if held and level else None,
+        human_intervention_required=bool(
+            level and held and (held.reviewer_role is None or (level >= FINAL_LEVEL and late))
+        ),
         recorded=held is not None,
         history=held.history if held else [],  # type: ignore[arg-type]
     )
@@ -240,7 +258,7 @@ def act_on_incident(
     """Run one operation. Every attempt, including a refused one, leaves an audit record."""
     now = datetime.now(UTC)
     scope = repo.resolve_scope(actor, settings)
-    incidents, _, _, _ = _current(scope, settings, now)
+    incidents, snapshot, _, _ = _current(scope, settings, now)
     incident = next((i for i in incidents if i.incident_id == incident_id), None)
     if incident is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Incident not found.")
@@ -274,8 +292,7 @@ def act_on_incident(
 
     # The evidence as it stood, so whoever decides later sees what the officer saw.
     packet = (
-        _payload_from_incident(incident)
-        | {"tracking_ref": incident.tracking_ref, "department_name": incident.department_name}
+        _escalation_packet(actor, settings, scope, incident, incidents, snapshot, now)
         if operation == "ESCALATE"
         else None
     )
@@ -307,7 +324,7 @@ def act_on_incident(
             audit(conn, detail, outcome)
         return HTTPException(code, detail)
 
-    recovery = operation in {"RETRY_JOB", "STOP_JOB"}
+    recovery = operation in _RECOVERIES
     if recovery and not is_admin:
         raise refuse(403, "Only a department or platform administrator can run a recovery.")
     if recovery and (incident.recovery_target_id is None or not incident.condition_active):
@@ -318,6 +335,21 @@ def act_on_incident(
         raise refuse(409, "The fault is still present, so it cannot be marked as resolved.")
     if incident.status == "RESOLVED" and operation != "RESOLVE":
         raise refuse(409, "This incident is already resolved.")
+    if operation == "ESCALATE" and incident.escalation_level:
+        # One packet for each level, and one level for each missed deadline.
+        if incident.escalation_level >= FINAL_LEVEL:
+            raise refuse(409, "This incident is already at the highest review level.")
+        if incident.review_due_at and incident.review_due_at > now:
+            raise refuse(409, "This incident is already escalated and its review is not late.")
+
+    if operation in {"PAUSE_CHANNEL", "LOWER_CONCURRENCY"}:
+        if incident.recovery_operation != operation or not incident.condition_active:
+            raise refuse(409, "This control does not apply to this incident.")
+        # Checked before anything is recorded, so a refusal leaves only its audit record.
+        if not scope.is_platform_admin:
+            raise refuse(403, "Only a platform administrator can change a channel or concurrency.")
+        if operation == "LOWER_CONCURRENCY" and settings.workflow_worker_max_concurrency <= 1:
+            raise refuse(409, "Jobs already run one at a time.")
 
     event_type = {
         "ACKNOWLEDGE": lg.ACKNOWLEDGED,
@@ -325,6 +357,7 @@ def act_on_incident(
         "RESOLVE": lg.RESOLVED,
     }.get(operation, lg.RECOVERY)
     limit_reached = False
+    control_message = ""
     reference: str | None = None
     occurred_at = now
     with open_backend_service_transaction(settings, actor_user_id=actor.user_id) as conn:
@@ -341,6 +374,9 @@ def act_on_incident(
             )
         elif held.status == "RESOLVED" and not incident.condition_active:
             raise HTTPException(409, "This incident is already resolved.")
+        elif packet and held.status == "ESCALATED" and held.escalation_level >= packet["level"]:
+            # Someone else escalated it a moment ago.
+            raise HTTPException(409, "This incident is already escalated.")
         elif held.status == "RESOLVED":
             repo.append_ledger(
                 conn,
@@ -358,7 +394,25 @@ def act_on_incident(
     if limit_reached:
         raise refuse(409, f"The limit of {MAX_RECOVERIES} recoveries is reached. Escalate instead.")
 
-    if recovery:
+    if operation in {"PAUSE_CHANNEL", "LOWER_CONCURRENCY"}:
+        from app.features.operations_intelligence.controls import change_control
+
+        changed = change_control(
+            actor,
+            settings,
+            sc.ControlRequest(
+                operation=operation,  # type: ignore[arg-type]
+                target=incident.recovery_target_id,  # type: ignore[arg-type]
+                reason=reason,
+                minutes=request.minutes,
+                concurrency_limit=1 if operation == "LOWER_CONCURRENCY" else None,
+            ),
+            is_platform_admin=scope.is_platform_admin,
+            incident_id=str(incident_id),
+        )
+        reference = changed.audit_reference
+        control_message = changed.message
+    elif recovery:
         reference = _run_recovery(
             actor, settings, operations, incident, operation, reason, audit, write
         )
@@ -366,7 +420,9 @@ def act_on_incident(
         "ACKNOWLEDGE": "Incident acknowledged.",
         "RETRY_JOB": "The job is queued again. The incident stays open until the job recovers.",
         "STOP_JOB": "The job is stopped and moved to the dead-letter list.",
-        "ESCALATE": "Escalation recorded. Complete the change on the authorised page.",
+        "PAUSE_CHANNEL": control_message,
+        "LOWER_CONCURRENCY": control_message,
+        "ESCALATE": _escalation_message(packet),
         "RESOLVE": "Incident resolved.",
     }
     return sc.IncidentActionResponse(
@@ -382,6 +438,85 @@ def act_on_incident(
         next_step_path=next_step_path(incident) if operation == "ESCALATE" else None,
         escalation_packet=packet,
     )
+
+
+def _escalation_packet(
+    actor: AuthenticatedCitizen,
+    settings: Settings,
+    scope: repo.Scope,
+    incident: sc.Incident,
+    incidents: list[sc.Incident],
+    snapshot: Snapshot,
+    now: datetime,
+) -> dict[str, Any]:
+    level = min(incident.escalation_level + 1, FINAL_LEVEL)
+    case = next((g for g in snapshot.grievances if str(g["id"]) == incident.grievance_id), None)
+    packet = _payload_from_incident(incident) | {
+        "tracking_ref": incident.tracking_ref,
+        "department_name": incident.department_name,
+        "level": level,
+        "review_due_at": review_deadline(case, level=level, now=now).isoformat(),
+        "manager_policy_version": POLICY_VERSION,
+    }
+    excluded = {str(actor.user_id)}
+    if case:
+        excluded.add(str(case.get("assigned_officer_id")))
+        rows, _ = repo.load_events(
+            actor,
+            settings,
+            _narrow(scope, str(case["id"])),
+            repo.EventFilter(),
+            limit=HISTORY_LIMIT,
+            oldest_first=False,
+        )
+        related = [
+            (str(i.incident_id), i.title)
+            for i in incidents
+            if i.grievance_id == incident.grievance_id
+            and i.incident_id != incident.incident_id
+            and i.condition_active
+        ]
+        packet |= case_context(
+            snapshot,
+            case,
+            events=[to_event(r) for r in reversed(rows)],
+            open_incidents=related,
+            next_action=next_permitted_action(_action_facts(snapshot, case)),
+        )
+    reviewer = None
+    if incident.department_id:
+        with open_backend_service_transaction(settings) as conn:
+            people = repo.load_reviewers(conn, incident.department_id)
+        reviewer = choose_reviewer(people, level=level, excluded=excluded)
+    # A missing reviewer is shown as such. The packet never invents or grants a permission.
+    return packet | {"assigned_reviewer": reviewer}
+
+
+def _action_facts(snapshot: Snapshot, case: Row) -> Row:
+    gid = str(case["id"])
+    own = [a for a in snapshot.assignments if str(a["grievance_id"]) == gid]
+    newest = max(own, key=lambda a: a["created_at"], default=None)
+    return {
+        "status": case["status"],
+        "pending_approvals": sum(
+            a["status"] == "PENDING" and str(a["grievance_id"]) == gid for a in snapshot.approvals
+        ),
+        "pending": sum(
+            e["verification_status"] == "PENDING_REVIEW" and str(e["grievance_id"]) == gid
+            for e in snapshot.evidence
+        ),
+        "assignment_status": newest["assignment_status"] if newest else None,
+    }
+
+
+def _escalation_message(packet: dict[str, Any] | None) -> str:
+    if packet is None:
+        return ""
+    who = (packet["assigned_reviewer"] or {}).get("role")
+    due = str(packet["review_due_at"])[:16].replace("T", " ")
+    if who is None:
+        return "Escalated, but no independent reviewer is available. A person must assign one."
+    return f"Escalated to level {packet['level']} for an independent {who}, due {due} UTC."
 
 
 def _payload_from_incident(incident: sc.Incident) -> dict[str, Any]:
@@ -495,7 +630,7 @@ def channel_health(
         note=note,
         last_success_at=success,
         last_failure_at=failure,
-        uncertain_count=sum(r["status"] in {"UNKNOWN", "SENDING"} for r in rows),
+        uncertain_count=sum(r["status"] in UNCERTAIN_MESSAGE for r in rows),
     )
 
 
@@ -874,14 +1009,19 @@ def decode_cursor(raw: str | None) -> tuple[datetime, str] | None:
 def resolve_case(scope: repo.Scope, settings: Settings, reference: str) -> Row:
     with open_backend_service_transaction(settings) as conn:
         row = conn.execute(
-            "SELECT id, tracking_ref, status FROM app.grievances "
-            "WHERE tracking_ref = %s OR id::text = lower(%s)",
+            "SELECT g.id, g.tracking_ref, g.status, to_jsonb(g)->>'policy_version' "
+            "FROM app.grievances g WHERE g.tracking_ref = %s OR g.id::text = lower(%s)",
             (reference, reference),
         ).fetchone()
     # Same answer for "missing" and "not yours", so references cannot be probed.
     if row is None or not (scope.is_platform_admin or str(row[0]) in scope.grievance_ids):
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Grievance not found.")
-    return {"id": str(row[0]), "tracking_ref": str(row[1]), "status": str(row[2])}
+    return {
+        "id": str(row[0]),
+        "tracking_ref": str(row[1]),
+        "status": str(row[2]),
+        "policy_version": _text(row[3]),
+    }
 
 
 def _narrow(scope: repo.Scope, grievance_id: str) -> repo.Scope:
@@ -955,6 +1095,7 @@ def get_execution(
         grievance_id=case["id"],
         tracking_ref=case["tracking_ref"],
         status=case["status"],
+        policy_version=case["policy_version"],
         stages=[sc.ExecutionStage(**stage) for stage in build_stages(events)],
         traces=traces,
         receipts=[_receipt(t, tools) for t in tools],
@@ -1132,6 +1273,9 @@ def _city_case(
         status=row["status"],
         is_sensitive=row["is_sensitive"],
         area_label=None if row["is_sensitive"] else area,
+        taluka=None if row["is_sensitive"] else row["broad_taluka"],
+        policy_version=_text(row["policy_version"]),
+        shared_incident_id=None if row["is_sensitive"] else _text(row["shared_incident_id"]),
         location_basis="unavailable"
         if row["is_sensitive"] or not area
         else "assignment_location"
@@ -1154,4 +1298,71 @@ def _city_case(
         incident_count=len(incidents),
         next_permitted_action=next_permitted_action(row),
         recent_events=events,
+    )
+
+
+# --- Cost counters -----------------------------------------------------------------------------
+
+
+def get_costs(actor: AuthenticatedCitizen, settings: Settings, days: int) -> sc.CostResponse:
+    """Recorded usage only. A price that no provider reported is left out, never estimated."""
+    scope = repo.resolve_scope(actor, settings)
+    if not scope.is_platform_admin:
+        raise HTTPException(403, "Provider usage covers the whole platform. Ask an administrator.")
+    now = datetime.now(UTC)
+    start = (now - timedelta(days=days - 1)).replace(hour=0, minute=0, second=0, microsecond=0)
+    with open_backend_service_transaction(settings) as conn:
+        loaded = repo.load_costs(conn, start)
+    items: list[sc.CostLine] = []
+    for row in loaded.rows["ai_usage"]:
+        name = str(row["provider_name"])
+        limit = row["daily_request_limit"]
+        items += [
+            sc.CostLine(
+                key=f"{name}:requests",
+                label=f"{name.title()} requests",
+                value=float(row["requests"]),
+                unit="requests",
+                limit=float(limit * days) if limit else None,
+                note=(
+                    f"{row['blocked']} blocked by the limit, {row['throttled']} slowed by the "
+                    f"provider, {row['timeouts']} timed out."
+                ),
+            ),
+            sc.CostLine(
+                key=f"{name}:tokens",
+                label=f"{name.title()} tokens",
+                value=float(row["tokens"]),
+                unit="tokens",
+                note="Reserved before each request, then corrected. The provider's bill decides.",
+            ),
+        ]
+    for row in loaded.rows["whatsapp_costs"]:
+        priced = row["messages"] - row["unpriced"]
+        items.append(
+            sc.CostLine(
+                key="whatsapp:usd",
+                label="WhatsApp cost",
+                value=float(row["actual_usd"]) if priced else None,
+                unit="usd",
+                note=f"{row['messages']} messages, {row['unpriced']} without a reported price. "
+                f"{float(row['reserved_usd']):.2f} USD is reserved for messages in progress.",
+            )
+        )
+    for row in loaded.rows["calls"]:
+        items.append(
+            sc.CostLine(
+                key="voice:calls",
+                label="Automated calls",
+                value=float(row["calls"]),
+                unit="calls",
+                note="No call price is recorded, so no amount is shown.",
+            )
+        )
+    return sc.CostResponse(
+        generated_at=now,
+        period_start=start,
+        period_days=days,
+        items=items,
+        unavailable_sources=loaded.unavailable,
     )

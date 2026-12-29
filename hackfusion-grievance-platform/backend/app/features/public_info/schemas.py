@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import date, datetime
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -185,6 +185,43 @@ class PolicySourceRecord(StrictPublicInfoModel):
         "healthy", "source_unreachable", "low_confidence_ocr", "unconfigured"
     ] = "healthy"
     failure_streak: int = Field(default=0, ge=0)
+    # Set only for a notice that was found on a registered source.
+    parent_source_id: str | None = Field(default=None, max_length=64)
+    issuing_authority: str | None = Field(default=None, max_length=200)
+    fetched_via: Literal["direct", "olostep"] | None = None
+
+
+PolicyChangeKind = Literal["new", "updated", "withdrawn"]
+
+
+class PolicyCandidateFacts(StrictPublicInfoModel):
+    """What fixed rules found in a notice. Unverified until a reviewer checks the original."""
+
+    change_kind: PolicyChangeKind
+    title: str
+    issuing_authority: str
+    publication_date: date | None = None
+    effective_date: date | None = None
+    extract: str
+    document_hash: str
+    confidence: float = Field(ge=0.0, le=1.0, description="Share of the expected facts found.")
+    read_through: Literal["direct", "olostep"]
+    blocking_issues: list[str] = Field(default_factory=list)
+    warnings: list[str] = Field(default_factory=list)
+
+
+class PolicyDiscoveryResponse(StrictPublicInfoModel):
+    """Result of one search on one official site."""
+
+    source_id: str
+    query: str
+    found: int
+    created_review_ids: list[str]
+    already_known: int
+    ignored: int
+    unreadable: int
+    credits_used_today: int
+    daily_credit_limit: int
 
 
 class PolicyReviewItemRecord(StrictPublicInfoModel):
@@ -218,6 +255,7 @@ class PolicyReviewItemRecord(StrictPublicInfoModel):
     decided_by_user_id: str | None = None
     decision_note: str | None = None
     notifications_queued_for_version: int | None = None
+    facts: PolicyCandidateFacts | None = None
 
 
 class PublishedPolicyKnowledgeVersion(StrictPublicInfoModel):
@@ -294,4 +332,6 @@ class PublicInfoMetricsSnapshot(StrictPublicInfoModel):
     circuit_breaker_state: str = "closed"
     pending_review_count: int = 0
     published_versions_count: int = 0
+    olostep_enabled: bool = False
+    lab_dataset_authoritative: bool = True
     extra: dict[str, Any] = Field(default_factory=dict)

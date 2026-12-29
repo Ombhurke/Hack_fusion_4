@@ -7,7 +7,8 @@ fill and submit the form yourself.
 - **Saved details** stay in `chrome.storage.local`, encrypted with AES-GCM. The key is non-extractable
   and lives in IndexedDB. This does not protect against someone who controls your computer account.
 - **Scanning a page** reads field labels in that tab after you click. Nothing about the page is sent.
-- **A document you upload** goes to the LokSuno API, only after you tick the consent for that upload.
+- **A text file (`.txt`) with labels**, such as `Full Name: ...`, is read in the browser. No sign-in is needed and nothing is sent.
+- **Any other document you upload** goes to the LokSuno API, only after you tick the consent for that upload.
   It is not kept. It goes to the AI provider only if you also allow that.
 - **Voice input** uses Chrome's speech service, which may process audio on its servers.
 - **Never:** submitting a form, or reading passwords, OTPs, CAPTCHAs or PINs.
@@ -35,7 +36,8 @@ For another environment, change `config.js` and the matching entries in `manifes
    - Open `extension/test-form.html` in a browser tab
      (for a `file://` page, turn on **Allow access to file URLs** in the extension's details)
    - Click the **LokSuno** toolbar icon on that page to open the panel
-   - In **Vault**, choose **Connect account**, then upload `sample-citizen-doc.txt`
+   - In **Vault**, choose `sample-citizen-doc.txt`, then **Read in this browser**
+     (PDFs and photos need **Connect account** first)
    - In **Scan Site**, choose **Scan This Page**, then **Fill Approved Fields**
 
 ## Tests
