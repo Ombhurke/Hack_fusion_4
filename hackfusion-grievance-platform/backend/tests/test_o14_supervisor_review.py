@@ -1,13 +1,15 @@
-"""Tests for O14 Supervisor Review Queue & Decision Controls."""
+"""Tests confirming O14 Supervisor endpoints are removed and Officer review enforces 3-role RBAC."""
 
 from __future__ import annotations
 
+import importlib
 import uuid
 from collections.abc import Iterator
 from contextlib import contextmanager
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from unittest.mock import patch
 
+import pytest
 from fastapi.testclient import TestClient
 
 from app.core.auth import AuthenticatedCitizen, get_current_citizen
@@ -74,85 +76,55 @@ def _client(actor_id: uuid.UUID) -> TestClient:
     )
     app.dependency_overrides[get_current_citizen] = lambda: AuthenticatedCitizen(
         user_id=actor_id,
-        email="supervisor@nanded.gov.in",
+        email="officer@nanded.gov.in",
     )
     return TestClient(app)
 
 
-def test_o14_rejects_unauthenticated_and_plain_officer() -> None:
-    """Reject 401 anon and strictly deny 403 for plain officer/citizen callers."""
-    anon = TestClient(
-        create_app(
-            Settings(
-                app_env="test",
-                supabase_url="https://example.supabase.co",
-                supabase_project_ref="example",
-            )
-        )
-    )
-    assert anon.get("/api/v1/supervisor/review-queue").status_code == 401
+def test_o14_supervisor_routes_and_module_removed() -> None:
+    """Removed supervisor_review module and routes must stay absent (404)."""
+    with pytest.raises(ModuleNotFoundError):
+        importlib.import_module("app.features.supervisor_review.router")
 
     client = _client(uuid.uuid4())
-
-    @contextmanager
-    def _plain_officer_rls(
-        _uid: uuid.UUID, settings: Settings | None = None
-    ) -> Iterator[_FakeConnection]:
-        # Supervisor role lookup returns empty for plain officer or citizen
-        yield _FakeConnection([[]])
-
-    with patch("app.features.supervisor_review.service.open_rls_transaction", _plain_officer_rls):
-        assert client.get("/api/v1/supervisor/review-queue").status_code == 403
-        assert (
-            client.post(
-                "/api/v1/supervisor/grievances/LS-2026-S1/decision",
-                json={"decision": "APPROVE_RESOLUTION", "decision_note": "Verified fix"},
-            ).status_code
-            == 403
-        )
+    assert client.get("/api/v1/supervisor/review-queue").status_code == 404
+    assert (
+        client.post(
+            "/api/v1/supervisor/grievances/LS-2026-S1/decision",
+            json={"decision": "APPROVE_RESOLUTION", "decision_note": "Test"},
+        ).status_code
+        == 404
+    )
 
 
-def test_o14_supervisor_queue_and_approve_decision() -> None:
-    """Supervisor views pending queue and approves resolution into RESOLVED."""
+def test_o14_removed_supervisor_role_and_citizens_cannot_resolve() -> None:
+    """Callers without active officer/admin rows (including deprecated supervisor) get 403."""
     actor_id = uuid.uuid4()
-    gid = uuid.uuid4()
-    dept_id = uuid.uuid4()
-    hist_id = uuid.uuid4()
-    now = datetime.now(UTC)
     client = _client(actor_id)
 
     @contextmanager
-    def _queue_rls(_uid: uuid.UUID, settings: Settings | None = None) -> Iterator[_FakeConnection]:
-        yield _FakeConnection(
-            [
-                [("supervisor",)],
-                (1,),
-                [
-                    (
-                        gid,
-                        "LS-2026-REV1",
-                        "Substation transformer repaired",
-                        "RESOLUTION_PENDING_REVIEW",
-                        "HIGH",
-                        3,
-                        dept_id,
-                        "Electricity",
-                        "Nanded",
-                        uuid.uuid4(),
-                        now + timedelta(days=1),
-                        now,
-                    )
-                ],
-            ]
+    def _empty_staff_rls(
+        _uid: uuid.UUID, settings: Settings | None = None
+    ) -> Iterator[_FakeConnection]:
+        # Real SQL WHERE role IN ('officer', 'admin') excludes citizen & removed 'supervisor'
+        yield _FakeConnection([[]])
+
+    with patch("app.features.status_transitions.service.open_rls_transaction", _empty_staff_rls):
+        res = client.post(
+            "/api/v1/officer/grievances/LS-2026-REV1/status",
+            json={"to_status": "RESOLVED", "reason_code": "OFFICER_VERIFIED"},
         )
+    assert res.status_code == 403
 
-    with patch("app.features.supervisor_review.service.open_rls_transaction", _queue_rls):
-        res_q = client.get("/api/v1/supervisor/review-queue?filter_mode=pending_review")
 
-    assert res_q.status_code == 200
-    assert res_q.json()["total"] == 1
-    assert res_q.json()["items"][0]["tracking_ref"] == "LS-2026-REV1"
-
+def test_o14_authorized_officer_approves_resolution_into_resolved() -> None:
+    """Authorized officer commits RESOLUTION_PENDING_REVIEW -> RESOLVED via O3 transitions."""
+    actor_id = uuid.uuid4()
+    gid = uuid.uuid4()
+    hist_id = uuid.uuid4()
+    audit_id = uuid.uuid4()
+    now = datetime.now(UTC)
+    client = _client(actor_id)
     recorded: list[_FakeConnection] = []
 
     @contextmanager
@@ -161,79 +133,36 @@ def test_o14_supervisor_queue_and_approve_decision() -> None:
     ) -> Iterator[_FakeConnection]:
         conn = _FakeConnection(
             [
-                [("admin",)],
-                (gid, "LS-2026-REV1", "RESOLUTION_PENDING_REVIEW", 3, None, None),
-                (now,),
+                [("officer",)],
+                (gid, "LS-2026-REV1", "RESOLUTION_PENDING_REVIEW", 3, False, None, None),
+                (4, now),
                 (hist_id,),
-                (uuid.uuid4(),),
+                (audit_id,),
             ]
         )
         recorded.append(conn)
         yield conn
 
-    with patch("app.features.supervisor_review.service.open_rls_transaction", _approve_rls):
-        res_d = client.post(
-            "/api/v1/supervisor/grievances/LS-2026-REV1/decision",
+    with patch("app.features.status_transitions.service.open_rls_transaction", _approve_rls):
+        res = client.post(
+            "/api/v1/officer/grievances/LS-2026-REV1/status",
             json={
-                "decision": "APPROVE_RESOLUTION",
-                "decision_note": "Site photo & citizen callback verified.",
+                "to_status": "RESOLVED",
+                "reason_code": "OFFICER_VERIFIED",
+                "safe_note": "Site photo verified.",
                 "expected_version": 3,
             },
         )
-
-    assert res_d.status_code == 200
-    body = res_d.json()
+    assert res.status_code == 200
+    body = res.json()
     assert body["to_status"] == "RESOLVED"
     assert body["status_history_id"] == str(hist_id)
     audit_calls = [call for call in recorded[0].executed if "app.append_audit_event" in call[0]]
     assert len(audit_calls) == 1
     assert audit_calls[0][1][:5] == (
         gid,
-        "supervisor",
-        "supervisor.review_decision",
+        "officer",
+        "grievance.status_transition",
         "app.grievances",
         str(gid),
     )
-
-
-def test_o14_decision_version_conflict_and_invalid_state() -> None:
-    """Reject stale version with 409 and invalid transition state with 422."""
-    actor_id = uuid.uuid4()
-    gid = uuid.uuid4()
-    client = _client(actor_id)
-
-    @contextmanager
-    def _conflict_rls(
-        _uid: uuid.UUID, settings: Settings | None = None
-    ) -> Iterator[_FakeConnection]:
-        yield _FakeConnection(
-            [[("supervisor",)], (gid, "LS-2026-REV2", "RESOLUTION_PENDING_REVIEW", 5, None, None)]
-        )
-
-    with patch("app.features.supervisor_review.service.open_rls_transaction", _conflict_rls):
-        assert (
-            client.post(
-                "/api/v1/supervisor/grievances/LS-2026-REV2/decision",
-                json={
-                    "decision": "APPROVE_RESOLUTION",
-                    "decision_note": "Verified outcome",
-                    "expected_version": 2,
-                },
-            ).status_code
-            == 409
-        )
-
-    @contextmanager
-    def _bad_state_rls(
-        _uid: uuid.UUID, settings: Settings | None = None
-    ) -> Iterator[_FakeConnection]:
-        yield _FakeConnection([[("admin",)], (gid, "LS-2026-REV3", "CLOSED", 5, None, None)])
-
-    with patch("app.features.supervisor_review.service.open_rls_transaction", _bad_state_rls):
-        assert (
-            client.post(
-                "/api/v1/supervisor/grievances/LS-2026-REV3/decision",
-                json={"decision": "RETURN_TO_OFFICER", "decision_note": "Rework requested"},
-            ).status_code
-            == 422
-        )

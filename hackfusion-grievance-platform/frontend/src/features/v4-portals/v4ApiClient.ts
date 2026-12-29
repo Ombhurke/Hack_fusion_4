@@ -617,7 +617,7 @@ export interface WorkOrderDecisionResponseDto {
 }
 
 export async function submitWorkOrderDecision(params: {
-  role: 'officer' | 'supervisor' | 'admin'
+  role: 'officer' | 'admin'
   caseId: string
   taskId: string
   expectedTaskRevision: number
@@ -971,7 +971,7 @@ export interface FinalOfficerDecisionResponseDto {
 }
 
 export async function fetchCaseCoordination(params: {
-  role: 'officer' | 'supervisor' | 'admin'
+  role: 'officer' | 'admin'
   caseId: string
   authToken: string
   apiBaseUrl?: string
@@ -986,7 +986,7 @@ export async function fetchCaseCoordination(params: {
 }
 
 export async function saveCaseCoordinationDraft(params: {
-  role: 'officer' | 'supervisor' | 'admin'
+  role: 'officer' | 'admin'
   caseId: string
   contactDbId: string
   subject?: string
@@ -1012,7 +1012,7 @@ export async function saveCaseCoordinationDraft(params: {
 }
 
 export async function approveAndSendCoordinationDraft(params: {
-  role: 'officer' | 'supervisor' | 'admin'
+  role: 'officer' | 'admin'
   caseId: string
   outboundEmailId: string
   subject?: string
@@ -1042,7 +1042,7 @@ export async function approveAndSendCoordinationDraft(params: {
 }
 
 export async function syncCaseCoordinationReplies(params: {
-  role: 'officer' | 'supervisor' | 'admin'
+  role: 'officer' | 'admin'
   caseId: string
   authToken: string
   apiBaseUrl?: string
@@ -1056,7 +1056,7 @@ export async function syncCaseCoordinationReplies(params: {
 }
 
 export async function submitCaseInternalProof(params: {
-  role: 'officer' | 'supervisor' | 'admin'
+  role: 'officer' | 'admin'
   caseId: string
   note: string
   evidenceRefs?: string[]
@@ -1082,7 +1082,7 @@ export async function submitCaseInternalProof(params: {
 }
 
 export async function startCaseCitizenVerification(params: {
-  role: 'officer' | 'supervisor' | 'admin'
+  role: 'officer' | 'admin'
   caseId: string
   citizenWindowHours?: number
   authToken: string
@@ -1100,7 +1100,7 @@ export async function startCaseCitizenVerification(params: {
 }
 
 export async function ensureCaseProofPackage(params: {
-  role: 'officer' | 'supervisor' | 'admin'
+  role: 'officer' | 'admin'
   caseId: string
   noPhotoNote?: string | null
   authToken: string
@@ -1118,7 +1118,7 @@ export async function ensureCaseProofPackage(params: {
 }
 
 export async function reviewCaseEvidenceItem(params: {
-  role: 'officer' | 'supervisor' | 'admin'
+  role: 'officer' | 'admin'
   caseId: string
   sourceKind: 'v4_proof_evidence' | 'inbound_email_attachment'
   sourceRefId: string
@@ -1154,7 +1154,7 @@ export async function reviewCaseEvidenceItem(params: {
 }
 
 export async function createInboundAttachmentSignedLink(params: {
-  role: 'officer' | 'supervisor' | 'admin'
+  role: 'officer' | 'admin'
   caseId: string
   attachmentId: string
   authToken: string
@@ -1169,7 +1169,7 @@ export async function createInboundAttachmentSignedLink(params: {
 }
 
 export async function submitFinalOfficerDecision(params: {
-  role: 'officer' | 'supervisor' | 'admin'
+  role: 'officer' | 'admin'
   caseId: string
   decision: 'RESOLVE' | 'REQUEST_REWORK' | 'ESCALATE'
   rationale: string

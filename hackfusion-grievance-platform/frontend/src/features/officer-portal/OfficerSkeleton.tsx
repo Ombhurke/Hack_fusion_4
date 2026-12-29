@@ -45,11 +45,11 @@ export function OfficerContentSkeleton({ label = 'Loading...' }: OfficerSkeleton
 export function OfficerShellSkeleton({
   label = 'Loading...',
   activePath,
-  isSupervisor = false,
-}: OfficerShellSkeletonProps & { isSupervisor?: boolean }) {
+  isAdmin = false,
+}: OfficerShellSkeletonProps & { isAdmin?: boolean }) {
   const currentPath =
     activePath ?? (typeof window !== 'undefined' ? window.location.pathname : '/officer')
-  const navItems = getOfficerNavItems(currentPath, { isSupervisor })
+  const navItems = getOfficerNavItems(currentPath, { isAdmin })
 
   return (
     <div className="min-h-screen bg-[var(--ls-canvas)] text-[var(--ls-ink)]">

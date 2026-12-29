@@ -28,7 +28,7 @@ from app.features.ai_case.provider import CaseProviderAdapter, CaseProviderError
 class ActorScope(StrEnum):
     CITIZEN = "citizen"
     OFFICER = "officer"
-    SUPERVISOR = "supervisor"
+    ADMIN = "admin"
     SYSTEM = "system"
 
 

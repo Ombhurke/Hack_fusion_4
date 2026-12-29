@@ -42,7 +42,7 @@ export const OfficerAnalyticsHubContent: React.FC<OfficerAnalyticsHubPageProps> 
 }) => {
   const { t } = useLocale()
   const staffScope = useContext(StaffScopeContext)
-  const isSupervisor = Boolean(staffScope?.isSupervisor)
+  const isAdmin = Boolean(staffScope?.isAdmin)
   const [authSession, setAuthSession] = useState<CitizenAuthSession | null>(null)
   const [authChecking, setAuthChecking] = useState<boolean>(true)
   const [activeTab, setActiveTab] = useState<AnalyticsTab>(() => {
@@ -93,11 +93,11 @@ export const OfficerAnalyticsHubContent: React.FC<OfficerAnalyticsHubPageProps> 
 
   return (
     <WorkspaceShell
-      workspaceLabel={isSupervisor ? 'OFFICER & SUPERVISOR WORKSPACE' : 'OFFICER WORKSPACE'}
+      workspaceLabel="OFFICER WORKSPACE"
       breadcrumb="LOKSUNO / OFFICER / INSIGHTS"
       title="Insights"
       subtitle="Department performance, SLA scorecards, intake trends, staff workload distribution, pivot drilldowns, and geographic clusters."
-      navItems={getOfficerNavItems('/officer/insights', { isSupervisor })}
+      navItems={getOfficerNavItems('/officer/insights', { isAdmin })}
       userLabel={authSession.email}
       onSignOut={() => void signOutAndRedirectToLogin()}
       helpHref="/help"

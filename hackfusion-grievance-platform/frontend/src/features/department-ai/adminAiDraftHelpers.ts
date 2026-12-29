@@ -57,7 +57,7 @@ export function buildEmptyDraftForDepartment(
     escalation_policy: {
       approval_mode: 'strict_human_approval',
       require_human_approval_for: ['status.propose', 'assignment.propose', 'copilot_draft_reply'],
-      escalation_role: 'supervisor',
+      escalation_role: 'officer',
       sla_breach_escalate_minutes: 120,
       allow_auto_close_sensitive: false,
       allow_auto_reject: false,

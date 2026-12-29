@@ -121,7 +121,7 @@
     "fullNameLabel": "Full name",
     "fullNamePlaceholder": "Enter your full name",
     "preferredLanguageLabel": "Preferred language",
-    "roleNotice": "Account role: Citizen. Officer and supervisor access are granted separately through administrative assignment.",
+    "roleNotice": "Account role: Citizen. Officer and administrator access are granted separately through administrative assignment.",
     "saving": "Saving profile...",
     "saveAndContinue": "Save & Continue to Dashboard",
     "saveChanges": "Save Changes",
@@ -684,7 +684,7 @@
     "dueAtPrefix": "SLA due",
     "openCaseAction": "Open case",
     "forbiddenTitle": "Staff access required",
-    "forbiddenMessage": "This workspace is restricted to active officers and supervisors.",
+    "forbiddenMessage": "This workspace is restricted to active officers and administrators.",
     "loadError": "Unable to load the officer workspace.",
     "role": {
       "officer": "Department Officer",
@@ -928,7 +928,7 @@
     "subtitle": "Officer Department Work Queue",
     "authNotice": "Sign in with your provisioned officer account. Active staff assignment in LokSuno is verified by the backend.",
     "accessDeniedHeading": "Department queue access restricted",
-    "accessDeniedBody": "Your account does not currently hold an active officer or supervisor assignment required to view department grievances.",
+    "accessDeniedBody": "Your account does not currently hold an active officer or administrator assignment required to view department grievances.",
     "heading": "Department work queue",
     "scopeSummary": "Showing scoped records for {departments} ({roles}).",
     "loading": "Loading department work queue...",
@@ -1049,7 +1049,6 @@
     "loadError": "Unable to load department performance analytics.",
     "retry": "Retry",
     "provenanceLiveBadge": "Live operational data",
-    "supervisorScopeBadge": "Supervisor cross-department scope",
     "singleDeptScopeBadge": "Single-department scoped view",
     "attributionNotice": "All metrics are attributed to each grievance's current department assignment. Drafts are excluded; cohort resolution rate divides resolved or closed cases by the same intake cohort.",
     "filtersHeading": "Performance filters",
@@ -1116,7 +1115,8 @@
       "medianDuration": "Median duration",
       "prioritySplit": "Backlog priority",
       "drillIn": "Queue"
-    }
+    },
+    "multiDeptScopeBadge": "Multi-department scope"
   },
   "officerCalendar": {
     "navTab": "Calendar",
@@ -1197,7 +1197,6 @@
     "actorTypes": {
       "citizen": "Citizen",
       "officer": "Officer",
-      "supervisor": "Supervisor",
       "agent": "Agent",
       "system": "System"
     },
@@ -1360,52 +1359,6 @@
     "emptyHeading": "No scorecard data in this scope",
     "emptyBody": "Adjust the department or date filters to view scorecards."
   },
-  "supervisorReview": {
-    "eyebrow": "Supervisor Governance",
-    "heading": "Supervisor review & approval queue",
-    "filterLabel": "Queue view",
-    "forbiddenMessage": "Supervisor or administrator role assignment is required.",
-    "loadError": "Unable to load supervisor review queue.",
-    "noteRequiredError": "Enter a decision rationale of at least 5 characters.",
-    "decisionError": "Unable to record supervisor decision.",
-    "decisionSuccess": "Decision recorded for {ref}: status is now {status}.",
-    "loading": "Loading review queue...",
-    "empty": "No non-sensitive cases currently require supervisor review.",
-    "queueListLabel": "Supervisor review queue cases",
-    "reviewCaseAction": "Review case",
-    "decisionPanelTitle": "Review decision for {ref}",
-    "decisionNoteLabel": "Decision rationale",
-    "decisionNotePlaceholder": "Summarize inspection evidence or rework instructions...",
-    "approveAction": "Approve resolution",
-    "returnAction": "Return to officer",
-    "closeAction": "Close case",
-    "filters": {
-      "pending_review": "Pending resolution sign-off",
-      "reopened": "Reopened disputes",
-      "escalated": "Overdue SLA escalations",
-      "all": "All supervisor review items"
-    },
-    "disputes": {
-      "eyebrow": "Citizen Dispute Adjudication",
-      "heading": "Resolution disputes & reopen queue",
-      "filterLabel": "Dispute queue filter",
-      "loadError": "Unable to load citizen resolution disputes.",
-      "decisionError": "Unable to record dispute decision.",
-      "decisionSuccess": "Dispute decision recorded for {ref}: status is now {status}.",
-      "loading": "Loading citizen disputes...",
-      "empty": "No citizen resolution disputes match the current filter.",
-      "listLabel": "Citizen resolution disputes",
-      "reviewAction": "Adjudicate dispute",
-      "decisionPanelTitle": "Dispute decision for {ref}",
-      "acceptReopenAction": "Accept & reopen grievance",
-      "rejectAction": "Reject dispute",
-      "filters": {
-        "pending": "Pending review",
-        "reviewed": "Already adjudicated",
-        "all": "All disputes"
-      }
-    }
-  },
   "anonymisation": {
     "inspectorTitle": "Identity Anonymisation Inspector",
     "inspectorSubtitle": "Verify privacy-preserved public projections and DPDP compliance",
@@ -1481,7 +1434,7 @@
     "evaluateSummary": "Escalation sweep completed: {created} alerted, {skipped} already notified.",
     "tierFilterLabel": "Escalation tier",
     "allTiers": "All escalation tiers",
-    "migrationNotice": "Showing computed escalations; run O10 migration to persist supervisor notifications.",
+    "migrationNotice": "Showing computed escalations; run O10 migration to persist staff notifications.",
     "loading": "Scanning open grievances for SLA breaches...",
     "listLabel": "Escalated grievances",
     "empty": "No grievances currently require SLA escalation.",
@@ -1517,7 +1470,7 @@
     "savedMessage": "Internal staff note saved.",
     "noteTypeLabel": "Note category",
     "noteBodyLabel": "Internal note",
-    "noteBodyPlaceholder": "Record field findings or supervisor coordination notes (staff-only)...",
+    "noteBodyPlaceholder": "Record field findings or department coordination notes (staff-only)...",
     "submitting": "Saving...",
     "submitAction": "Add internal note",
     "loading": "Loading internal notes...",
@@ -1525,7 +1478,6 @@
     "empty": "No internal staff notes recorded yet.",
     "types": {
       "INVESTIGATION": "Field investigation",
-      "SUPERVISOR_GUIDANCE": "Supervisor guidance",
       "ESCALATION": "Escalation context",
       "HANDOFF": "Shift handoff"
     }
@@ -1625,7 +1577,7 @@
     "draftReplyHeading": "Draft Citizen Reply (Requires Officer Review)",
     "resolutionHeading": "AI Resolution Verification",
     "unresolvedPointsHeading": "Unresolved Points Identified",
-    "supervisorDashboardTitle": "Supervisor Case-Operation AI Dashboard",
+    "supervisorDashboardTitle": "Department Case-Operation AI Dashboard",
     "metricPreparedDrafts": "AI Prepared Drafts",
     "metricSubmittedDrafts": "Citizen Submitted",
     "metricTriageCount": "Triage Suggestions",

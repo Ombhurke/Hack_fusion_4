@@ -44,15 +44,14 @@ import { getAdminNavItems } from './adminNav'
 import { useAdminSessionGate } from './useAdminSessionGate'
 
 type PeopleViewTab = 'staff' | 'citizen' | 'admin'
-type StaffRoleFilter = 'all' | 'officer' | 'supervisor' | 'dept_admin'
+type StaffRoleFilter = 'all' | 'officer' | 'dept_admin'
 type StaffStatusFilter = 'all' | 'active' | 'expired' | 'inactive' | 'pending'
 type DrawerLifecycleAction = 'add_assignment' | 'change_role' | 'end_assignment'
 
 const PAGE_SIZE = 20
 const ROLE_RANK: Record<AdminStaffRole, number> = {
   officer: 1,
-  supervisor: 2,
-  admin: 3,
+  admin: 2,
 }
 const EMAIL_RE = /^[^@\s]+@[^@\s]+\.[^@\s]+$/
 
@@ -60,8 +59,6 @@ function getStaffRoleLabel(role: AdminStaffRole): string {
   switch (role) {
     case 'admin':
       return 'Dept Admin'
-    case 'supervisor':
-      return 'Supervisor'
     default:
       return 'Officer'
   }
@@ -990,7 +987,6 @@ export const AdminPeoplePage: React.FC<AdminPeoplePageProps> = ({
                   >
                     <option value="all">All staff roles</option>
                     <option value="officer">Officers</option>
-                    <option value="supervisor">Supervisors</option>
                     <option value="dept_admin">Department admins</option>
                   </Select>
 
@@ -1303,7 +1299,6 @@ export const AdminPeoplePage: React.FC<AdminPeoplePageProps> = ({
                         >
                           <option value="">Select role</option>
                           <option value="officer">Officer</option>
-                          <option value="supervisor">Supervisor</option>
                           <option value="admin">Department Admin</option>
                         </Select>
                       )}
@@ -1691,7 +1686,6 @@ export const AdminPeoplePage: React.FC<AdminPeoplePageProps> = ({
                     >
                       <option value="">Select role</option>
                       <option value="officer">Officer</option>
-                      <option value="supervisor">Supervisor</option>
                       <option value="admin">Department Admin</option>
                     </Select>
                   )}

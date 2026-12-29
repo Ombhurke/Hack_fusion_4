@@ -35,9 +35,10 @@ def test_p6_get_permission_matrix() -> None:
     res = client.get("/api/v1/access/matrix")
     assert res.status_code == 200
     data = res.json()
-    assert len(data["tiers"]) == 4
+    assert len(data["tiers"]) == 3
     roles = [t["role"] for t in data["tiers"]]
-    assert roles == ["citizen", "officer", "supervisor", "admin"]
+    assert roles == ["citizen", "officer", "admin"]
+    assert "supervisor" not in roles
     assert data["total_permissions"] >= 10
 
 
@@ -277,10 +278,23 @@ def test_p6_non_admin_provisioning_raises_403() -> None:
             "/api/v1/access/provision-staff",
             json={
                 "target_user_id": str(target_id),
-                "assigned_role": "supervisor",
+                "assigned_role": "admin",
                 "department_id": str(uuid.uuid4()),
                 "action": "PROMOTE",
                 "reason": "Attempted privilege escalation",
             },
         )
     assert res.status_code == 403
+
+    # Removed 'supervisor' role in payload rejected -> 422
+    res_sup = client.post(
+        "/api/v1/access/provision-staff",
+        json={
+            "target_user_id": str(target_id),
+            "assigned_role": "supervisor",
+            "department_id": str(uuid.uuid4()),
+            "action": "PROMOTE",
+            "reason": "Deprecated supervisor role attempt",
+        },
+    )
+    assert res_sup.status_code == 422

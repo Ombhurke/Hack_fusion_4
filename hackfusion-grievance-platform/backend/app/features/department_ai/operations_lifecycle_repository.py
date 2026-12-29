@@ -145,7 +145,7 @@ class _OperationsLifecycleMixin:
             FROM app.staff_assignments
             WHERE user_id = %s AND is_active = true
               AND (expires_at IS NULL OR expires_at > now())
-              AND role IN ('officer', 'supervisor', 'admin')
+              AND role IN ('officer', 'admin')
               AND department_id IS NOT NULL
             """,
             (str(actor_user_id),),
@@ -168,7 +168,7 @@ class _OperationsLifecycleMixin:
     def _resolve_privileged_staff_scope(
         self, conn: Any, actor_user_id: UUID
     ) -> tuple[bool, list[tuple[UUID, UUID | None]]]:
-        """Require platform admin or active unexpired supervisor/admin scope."""
+        """Require platform admin or active unexpired department admin scope."""
         row = conn.execute("SELECT app.is_platform_admin(%s)", (str(actor_user_id),)).fetchone()
         if row and bool(row[0]):
             return True, []
@@ -178,7 +178,7 @@ class _OperationsLifecycleMixin:
             FROM app.staff_assignments
             WHERE user_id = %s AND is_active = true
               AND (expires_at IS NULL OR expires_at > now())
-              AND role IN ('supervisor', 'admin')
+              AND role = 'admin'
               AND department_id IS NOT NULL
             """,
             (str(actor_user_id),),
@@ -187,7 +187,7 @@ class _OperationsLifecycleMixin:
         if not scopes:
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
-                detail="Active unexpired supervisor or administrator authority required.",
+                detail="Active unexpired administrator authority required.",
             )
         return False, scopes
 

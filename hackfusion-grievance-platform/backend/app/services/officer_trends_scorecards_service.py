@@ -84,7 +84,7 @@ def get_historical_trends(
     with open_rls_transaction(actor.user_id, settings) as conn:
         permitted_depts = _load_active_staff_scope(conn, actor.user_id)
         allowed_dept_ids = {d.department_id for d in permitted_depts}
-        can_compare_departments = any(d.role == "supervisor" for d in permitted_depts)
+        can_compare_departments = any(d.role == "admin" for d in permitted_depts) or len(allowed_dept_ids) > 1
 
         if query.department_id is not None and query.department_id not in allowed_dept_ids:
             raise HTTPException(

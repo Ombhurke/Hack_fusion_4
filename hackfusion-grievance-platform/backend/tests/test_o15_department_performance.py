@@ -30,14 +30,14 @@ class _InMemoryO15Store(_InMemoryO7Store):
                     "user_id": self.multi_dept_supervisor,
                     "department_id": self.dept_water,
                     "jurisdiction_id": None,
-                    "role": "supervisor",
+                    "role": "officer",
                     "is_active": True,
                 },
                 {
                     "user_id": self.multi_dept_supervisor,
                     "department_id": self.dept_roads,
                     "jurisdiction_id": None,
-                    "role": "supervisor",
+                    "role": "officer",
                     "is_active": True,
                 },
             ]
@@ -371,7 +371,7 @@ class _InMemoryO15Store(_InMemoryO7Store):
             for sa in self.staff_assignments
             if sa["user_id"] == self.current_actor_id
             and sa["is_active"]
-            and sa["role"] in ("officer", "supervisor")
+            and sa["role"] in ("officer", "admin")
         ]
         for sa in scopes:
             p_idx += 4 if sa["role"] == "officer" else 3

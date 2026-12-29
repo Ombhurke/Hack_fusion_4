@@ -35,7 +35,7 @@ def _ensure_staff(conn: Connection[Any], user_id: uuid.UUID) -> None:
             FROM app.staff_assignments
             WHERE user_id = %s
               AND is_active = true
-              AND role IN ('officer', 'supervisor', 'admin')
+              AND role IN ('officer', 'admin')
             LIMIT 1
             """,
             (user_id,),
@@ -43,7 +43,7 @@ def _ensure_staff(conn: Connection[Any], user_id: uuid.UUID) -> None:
         if cur.fetchone() is None:
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
-                detail="Active officer or supervisor role required.",
+                detail="Active officer or admin role required.",
             )
 
 

@@ -118,18 +118,26 @@ def test_o01_dept_scoped_admin_denied_on_other_department() -> None:
     assert exc.value.status_code == 403
 
 
-def test_o01_bulk_assignment_rejects_ordinary_officer() -> None:
+def test_o01_bulk_assignment_allows_officer_and_rejects_removed_supervisor_or_citizen() -> None:
     user_id = uuid.uuid4()
 
-    def handler(sql: str, params: Any) -> Any:
+    def officer_handler(sql: str, params: Any) -> Any:
         if "FROM app.staff_assignments" in sql:
             return [("officer",)]
         return []
 
-    with pytest.raises(HTTPException) as exc:
-        _resolve_actor_role(_FakeConn(handler), user_id)
-    assert exc.value.status_code == 403
-    assert "Supervisor or administrator" in str(exc.value.detail)
+    assert _resolve_actor_role(_FakeConn(officer_handler), user_id) == "officer"
+
+    for denied_rows in ([], [("supervisor",)]):
+        def denied_handler(sql: str, params: Any, _r=denied_rows) -> Any:
+            if "FROM app.staff_assignments" in sql:
+                return _r
+            return []
+
+        with pytest.raises(HTTPException) as exc:
+            _resolve_actor_role(_FakeConn(denied_handler), user_id)
+        assert exc.value.status_code == 403
+        assert "officer or administrator" in str(exc.value.detail).lower()
 
 
 # ---------------------------------------------------------------------------
@@ -300,7 +308,7 @@ def test_o03_bulk_assignment_preview_hash_blocks_stale_execute(
 
     def handler(sql: str, params: Any) -> Any:
         if "FROM app.staff_assignments" in sql:
-            return [("supervisor",)]
+            return [("admin",)]
         if "FROM app.grievances" in sql:
             return [("LS-2026-B1", state["status"], None)]
         return []
@@ -391,7 +399,7 @@ def test_a04_add_suppression_raises_503_on_missing_table(monkeypatch: pytest.Mon
 
     monkeypatch.setattr("app.features.notifications.service.open_rls_transaction", fake_tx)
     monkeypatch.setattr(
-        "app.features.notifications.service.require_governance_admin_or_supervisor",
+        "app.features.notifications.service.require_governance_admin",
         lambda conn, uid, detail="": None,
     )
     with pytest.raises(HTTPException) as exc:

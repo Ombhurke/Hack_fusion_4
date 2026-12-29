@@ -39,6 +39,7 @@ import type {
   OfficerQueueCaseCardItem,
   OfficerQueueFilters,
   OfficerWorkQueueResponse,
+  QueueSlaState,
   QueueSortOption,
 } from '../../types/officer'
 import { fetchDepartmentStaff } from '../assignments/api'
@@ -299,10 +300,10 @@ export const OfficerWorkQueueContent: React.FC<OfficerWorkQueueContentProps> = (
 
   const scopeSource = queueData ?? queueMeta
 
-  const isSupervisor = useMemo(() => {
-    if (outerStaffScope) return outerStaffScope.isSupervisor
+  const isAdmin = useMemo(() => {
+    if (outerStaffScope) return outerStaffScope.isAdmin
     const roles = scopeSource?.staff_roles ?? []
-    return roles.some((r) => ['supervisor', 'admin', 'platform_admin'].includes(r.toLowerCase()))
+    return roles.some((r) => ['admin', 'platform_admin'].includes(r.toLowerCase()))
   }, [outerStaffScope, scopeSource?.staff_roles])
 
   const effectiveStaffScope = useMemo(() => {
@@ -310,16 +311,11 @@ export const OfficerWorkQueueContent: React.FC<OfficerWorkQueueContentProps> = (
     if (!scopeSource) return null
     return {
       actorUserId: scopeSource.actor_user_id,
-      primaryRole: (isSupervisor ? 'supervisor' : 'officer') as 'supervisor' | 'officer',
-      isSupervisor,
-      isAdmin: scopeSource.staff_roles.includes('admin'),
+      primaryRole: (isAdmin ? 'admin' : 'officer') as 'admin' | 'officer',
+      isAdmin,
       assignments: scopeSource.permitted_departments.map((d) => ({
         assignment_id: `${d.department_id}:${d.jurisdiction_id ?? 'all'}`,
-        role: (d.role.toLowerCase() === 'admin'
-          ? 'admin'
-          : d.role.toLowerCase() === 'supervisor'
-            ? 'supervisor'
-            : 'officer') as 'officer' | 'supervisor' | 'admin',
+        role: (d.role.toLowerCase() === 'admin' ? 'admin' : 'officer') as 'officer' | 'admin',
         department_id: d.department_id,
         department_code: d.department_code,
         department_name: d.department_name,
@@ -329,7 +325,7 @@ export const OfficerWorkQueueContent: React.FC<OfficerWorkQueueContentProps> = (
       })),
       permittedDepartments: scopeSource.permitted_departments,
     }
-  }, [outerStaffScope, scopeSource, isSupervisor])
+  }, [outerStaffScope, scopeSource, isAdmin])
 
   const loadQueue = useCallback(
     async (silent = false) => {
@@ -688,7 +684,6 @@ export const OfficerWorkQueueContent: React.FC<OfficerWorkQueueContentProps> = (
   }
 
   const handleToggleBulkAssign = () => {
-    if (!isSupervisor) return
     const next = !showBulkAssign
     setShowBulkAssign(next)
     const firstDept = scopeSource?.permitted_departments[0]?.department_id
@@ -714,6 +709,7 @@ export const OfficerWorkQueueContent: React.FC<OfficerWorkQueueContentProps> = (
       filters.subcategory,
       filters.jurisdiction_id,
       filters.priority,
+      filters.sla_state && filters.sla_state !== 'all' ? filters.sla_state : '',
       filters.date_from,
       filters.date_to,
     ].filter(Boolean).length
@@ -1026,6 +1022,24 @@ export const OfficerWorkQueueContent: React.FC<OfficerWorkQueueContentProps> = (
                         </div>
 
                         <div>
+                          <label htmlFor={`${baseId}-sla-state`} className="block font-medium text-[var(--ls-ink)]">
+                            SLA State
+                          </label>
+                          <select
+                            id={`${baseId}-sla-state`}
+                            value={filters.sla_state ?? 'all'}
+                            onChange={(e) => updateFilter('sla_state', e.target.value as QueueSlaState)}
+                            className="mt-1 w-full rounded border border-[var(--ls-border)] bg-white px-2 py-1.5 text-xs"
+                          >
+                            <option value="all">All SLA States</option>
+                            <option value="overdue">Overdue</option>
+                            <option value="due_soon">Due Within 24h</option>
+                            <option value="on_track">On Track</option>
+                            <option value="no_sla">No SLA Set</option>
+                          </select>
+                        </div>
+
+                        <div>
                           <label htmlFor={`${baseId}-sort`} className="block font-medium text-[var(--ls-ink)]">
                             {t('officerQueue.sortLabel')}
                           </label>
@@ -1038,6 +1052,8 @@ export const OfficerWorkQueueContent: React.FC<OfficerWorkQueueContentProps> = (
                             <option value="newest">{t('officerQueue.sortNewest')}</option>
                             <option value="oldest">{t('officerQueue.sortOldest')}</option>
                             <option value="recently_updated">{t('officerQueue.sortRecentlyUpdated')}</option>
+                            <option value="priority">Priority (Critical First)</option>
+                            <option value="sla_deadline">SLA Deadline (Earliest)</option>
                             <option value="priority_oldest">{t('officerPriority.sortPriorityOldest')}</option>
                             <option value="priority_sla_due">{t('officerPriority.sortPrioritySla')}</option>
                           </select>
@@ -1121,11 +1137,9 @@ export const OfficerWorkQueueContent: React.FC<OfficerWorkQueueContentProps> = (
                   )}
                 </Popover>
 
-                {isSupervisor && (
-                  <Button size="sm" variant="secondary" onClick={handleToggleBulkAssign}>
-                    {showBulkAssign ? 'Hide Bulk Assign' : 'Bulk Assign'}
-                  </Button>
-                )}
+                <Button size="sm" variant="secondary" onClick={handleToggleBulkAssign}>
+                  {showBulkAssign ? 'Hide Bulk Assign' : 'Bulk Assign'}
+                </Button>
               </>
             )}
     </div>
@@ -1216,7 +1230,7 @@ export const OfficerWorkQueueContent: React.FC<OfficerWorkQueueContentProps> = (
             />
           )}
 
-          {isSupervisor && showBulkAssign && queueData && queueData.items.length > 0 && (
+          {showBulkAssign && queueData && queueData.items.length > 0 && (
             <BulkAssignmentPanel
               candidates={queueData.items.map((c) => ({
                 id: c.id,
@@ -1390,7 +1404,7 @@ export const OfficerWorkQueueContent: React.FC<OfficerWorkQueueContentProps> = (
   return (
     <StaffScopeContext.Provider value={effectiveStaffScope}>
       <WorkspaceShell
-        workspaceLabel={isSupervisor ? 'OFFICER & SUPERVISOR WORKSPACE' : 'OFFICER WORKSPACE'}
+        workspaceLabel="OFFICER WORKSPACE"
         breadcrumb="LOKSUNO / OFFICER / GRIEVANCES"
         title={pageTitle}
         subtitle={
@@ -1401,7 +1415,7 @@ export const OfficerWorkQueueContent: React.FC<OfficerWorkQueueContentProps> = (
               })
             : t('officerQueue.subtitle')
         }
-        navItems={getOfficerNavItems('/officer/grievances', { isSupervisor })}
+        navItems={getOfficerNavItems('/officer/grievances', { isAdmin })}
         userLabel={authSession.email}
         onSignOut={() => void signOutAndRedirectToLogin()}
         helpHref="/help"

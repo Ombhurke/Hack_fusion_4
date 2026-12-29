@@ -14,6 +14,7 @@ from app.schemas.officer_queue import (
     CanonicalStatus,
     OfficerWorkQueueResponse,
     PriorityLevel,
+    QueueSlaState,
     QueueSortOption,
 )
 from app.services import officer_queue_service
@@ -33,6 +34,7 @@ def read_department_work_queue(
     unassigned: bool = False,
     assigned_scope: AssignmentFilterScope = "all",
     priority: PriorityLevel | None = None,
+    sla_state: QueueSlaState = "all",
     date_from: date | None = None,
     date_to: date | None = None,
     search: str | None = Query(default=None, max_length=120),
@@ -53,6 +55,7 @@ def read_department_work_queue(
         unassigned=unassigned,
         assigned_scope=assigned_scope,
         priority=priority,
+        sla_state=sla_state,
         date_from=date_from,
         date_to=date_to,
         search=search,

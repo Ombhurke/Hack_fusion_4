@@ -8,7 +8,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, Field
 
-StaffRole = Literal["officer", "supervisor", "admin"]
+StaffRole = Literal["officer", "admin"]
 EffectiveAssignmentStatus = Literal["active", "expired", "revoked"]
 
 

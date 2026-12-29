@@ -18,7 +18,7 @@ from app.core.config import Settings
 from app.core.database import open_rls_transaction
 from app.features.ai_case.guardrails import redact_secrets
 from app.features.governance_auth import (
-    require_governance_admin_or_supervisor,
+    require_governance_admin,
     require_staff_or_platform_admin,
 )
 from app.features.notifications.schemas import (
@@ -37,7 +37,7 @@ _STAFF_OUTBOX_AUTH_DETAIL = (
     "is required for outbox access."
 )
 _SUPPRESSION_WRITE_AUTH_DETAIL = (
-    "Active platform administrator or supervisor authorization is required to suppress recipients."
+    "Active platform administrator authorization is required to suppress recipients."
 )
 
 
@@ -50,8 +50,6 @@ OperationalNotificationType = Literal[
     "CASE_REASSIGNED",
     "FIELD_TASK_DELEGATED",
     "SAFE_QUEUE_FALLBACK",
-    "SUPERVISOR_REVIEW_REQUESTED",
-    "SUPERVISOR_REVIEW_DECISION",
     "SLA_WARNING",
     "SLA_ESCALATION",
     "DISPUTE_SUBMITTED",
@@ -552,12 +550,12 @@ def add_suppression_entry(
     payload: SuppressionRequest,
     settings: Settings,
 ) -> SuppressionResponse:
-    """Register an address on the suppression list (platform admin or supervisor only)."""
+    """Register an address on the suppression list (platform or department admin only)."""
     clean_email = payload.email.strip().lower()
     storage_mode = "persisted"
 
     with open_rls_transaction(actor_id, settings=settings) as conn:
-        require_governance_admin_or_supervisor(
+        require_governance_admin(
             conn, actor_id, detail=_SUPPRESSION_WRITE_AUTH_DETAIL
         )
         with conn.cursor() as cur:

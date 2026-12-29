@@ -8,7 +8,7 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
-UserTier = Literal["citizen", "officer", "supervisor", "admin"]
+UserTier = Literal["citizen", "officer", "admin"]
 ProvisionAction = Literal["ASSIGN", "REVOKE", "PROMOTE", "DEMOTE"]
 
 
@@ -56,7 +56,7 @@ class StaffProvisioningRequest(BaseModel):
     """Admin request to grant, update, or scoped-revoke a staff role."""
 
     target_user_id: uuid.UUID
-    assigned_role: Literal["officer", "supervisor", "admin"]
+    assigned_role: Literal["officer", "admin"]
     department_id: uuid.UUID | None = None
     jurisdiction_id: uuid.UUID | None = None
     assignment_id: uuid.UUID | None = None

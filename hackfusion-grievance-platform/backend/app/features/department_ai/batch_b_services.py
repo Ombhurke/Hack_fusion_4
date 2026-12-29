@@ -145,8 +145,8 @@ class AgentFeedbackStore:
         approver_role: str,
         department_id: str,
     ) -> AgentFeedbackRecord:
-        if approver_role not in {"supervisor", "admin"}:
-            raise PermissionError("Only supervisor or admin may promote feedback.")
+        if approver_role != "admin":
+            raise PermissionError("Only admin may promote feedback.")
         rec = self._items.get(feedback_id)
         if rec is None:
             raise KeyError(f"Feedback record '{feedback_id}' not found.")

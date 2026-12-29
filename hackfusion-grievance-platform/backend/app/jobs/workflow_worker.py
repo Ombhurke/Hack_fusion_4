@@ -1679,6 +1679,20 @@ class PostgresWorkflowWorker:
             self.run_policy_monitor_cycle()
             self.run_v4_due_timer_sweep()
             self.run_mailbox_reply_poll_cycle()
+            try:
+                from app.features.contractor_automation.service import (
+                    sweep_confirmation_timeouts_and_calls,
+                )
+
+                sweep_confirmation_timeouts_and_calls(self._settings)
+            except Exception as exc:  # pragma: no cover - non-fatal background sweep
+                logger.debug("Skipping contractor timeout sweep: %s", exc)
+            try:
+                from app.features.work_orders.service import sweep_overdue_work_orders_system
+
+                sweep_overdue_work_orders_system(self._settings)
+            except Exception as exc:  # pragma: no cover - non-fatal background sweep
+                logger.debug("Skipping work order overdue sweep: %s", exc)
 
         processed = 0
         if self._max_concurrency <= 1 or skip_sweeps:

@@ -379,7 +379,7 @@ describe('Phase 5 Administration Workspaces', () => {
     vi.mocked(accessApi.provisionStaffRole).mockResolvedValue({
       provisioning_id: 'prov-1',
       target_user_id: CITIZEN_USER_ID,
-      new_role: 'supervisor',
+      new_role: 'admin',
       action: 'PROMOTE',
       audit_storage_mode: 'persisted',
     })
@@ -419,10 +419,10 @@ describe('Phase 5 Administration Workspaces', () => {
     fireEvent.change(await screen.findByLabelText(/^Action$/i), {
       target: { value: 'change_role' },
     })
-    fireEvent.change(screen.getByLabelText(/^Role/i), { target: { value: 'supervisor' } })
+    fireEvent.change(screen.getByLabelText(/^Role/i), { target: { value: 'admin' } })
     fireEvent.change(screen.getByLabelText(/^Department/i), { target: { value: DEPT_WATER_ID } })
     fireEvent.change(screen.getByLabelText(/Audit reason/i), {
-      target: { value: 'Zone supervisor promotion' },
+      target: { value: 'Department admin promotion' },
     })
     fireEvent.click(screen.getByRole('button', { name: /Review change/i }))
 
@@ -436,7 +436,7 @@ describe('Phase 5 Administration Workspaces', () => {
         expect.objectContaining({
           target_user_id: CITIZEN_USER_ID,
           action: 'PROMOTE',
-          assigned_role: 'supervisor',
+          assigned_role: 'admin',
           department_id: DEPT_WATER_ID,
         }),
       )

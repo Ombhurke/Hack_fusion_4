@@ -1,11 +1,11 @@
 /**
- * B09 real case-scoped API consumer for existing citizen/officer/supervisor/admin hosts.
+ * B09 real case-scoped API consumer for citizen/officer/admin hosts.
  * Zero hardcoded LS-SIM fixtures; zero client-side role toggles; stale-response protected.
  */
 
 import { useCallback, useEffect, useRef, useState } from 'react'
 
-export type ServerVerifiedV4Role = 'citizen' | 'officer' | 'supervisor' | 'admin'
+export type ServerVerifiedV4Role = 'citizen' | 'officer' | 'admin'
 
 export type V4WorkspaceFetchStatus =
   | 'idle'

@@ -34,6 +34,9 @@ class DepartmentWorkloadSummary(BaseModel):
     unassigned_grievances: int = 0
     active_grievances: int = 0
     resolved_grievances: int = 0
+    pending_review_grievances: int = 0
+    in_progress_grievances: int = 0
+    completed_grievances: int = 0
     overdue_grievances: int = 0
     on_track_grievances: int = 0
     missing_sla_grievances: int = 0
@@ -49,6 +52,9 @@ class OfficerWorkloadBucket(BaseModel):
     assigned_total: int = 0
     active_assigned: int = 0
     resolved_assigned: int = 0
+    pending_review_count: int = 0
+    in_progress_count: int = 0
+    completed_count: int = 0
     critical_count: int = 0
     high_count: int = 0
     medium_count: int = 0
@@ -106,7 +112,20 @@ class WorkloadDataAvailability(BaseModel):
     has_active_staff_assignments: bool
     staff_directory_available: bool = False
     sla_data_present: bool
+    recommendation_available: bool = False
+    recommendation_note: str = ""
     note: str
+
+
+class WorkloadAssignmentRecommendation(BaseModel):
+    """Advisory workload-balanced assignment candidate (never auto-assigns)."""
+
+    officer_key: str
+    display_label: str
+    active_assigned: int = 0
+    overdue_count: int = 0
+    is_advisory: bool = True
+    recommendation_reason: str
 
 
 class OfficerWorkloadResponse(BaseModel):
@@ -124,5 +143,6 @@ class OfficerWorkloadResponse(BaseModel):
     applied_filters: OfficerWorkloadAppliedFilters
     filter_options: OfficerQueueFilterOptions
     officer_filter_options: list[OfficerFilterOption]
+    assignment_recommendations: list[WorkloadAssignmentRecommendation] = []
     metric_definitions: dict[str, str]
     data_availability: WorkloadDataAvailability

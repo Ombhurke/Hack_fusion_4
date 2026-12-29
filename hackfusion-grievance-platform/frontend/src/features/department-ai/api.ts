@@ -7,11 +7,7 @@ import type {
   AgentTemplateCreateInput,
   AgentTemplateSummary,
   AgentTemplateVersionRecord,
-  AiActionApprovalRecord,
-  AiTaskAssignmentRecord,
   ApplyDepartmentSplitRequest,
-  ApprovalDecisionInput,
-  ApprovalDecisionResponse,
   ClaimEmailIntakeResponse,
   CnnEvaluationReport,
   ConfirmOrCorrectRoutingInput,
@@ -44,7 +40,6 @@ import type {
   OfficerConvertIntakeResponse,
   OperationsDashboardResponse,
   OutboundEmailView,
-  PaginatedApprovalsResponse,
   PaginatedWorkItemsResponse,
   PreviewDepartmentSplitRequest,
   PublishEmployeeResponse,
@@ -56,8 +51,6 @@ import type {
   StaffSupervisorOverviewResponse,
   StaffTriageDetailResponse,
   StaffTriageQueueResponse,
-  SupervisorCoordinateInput,
-  SupervisorCoordinateResponse,
   ValidationIssue,
   WorkflowJobView,
 } from './types'
@@ -334,25 +327,6 @@ export async function fetchWorkItemsPaged(params: {
   )
 }
 
-export async function fetchApprovalsPaged(params: {
-  statusFilter?: string
-  grievanceRefOrId?: string
-  limit?: number
-  offset?: number
-  signal?: AbortSignal
-} = {}): Promise<PaginatedApprovalsResponse> {
-  const query = new URLSearchParams()
-  if (params.statusFilter) query.set('status_filter', params.statusFilter)
-  if (params.grievanceRefOrId) query.set('grievance_ref_or_id', params.grievanceRefOrId)
-  if (params.limit !== undefined) query.set('limit', String(params.limit))
-  if (params.offset !== undefined) query.set('offset', String(params.offset))
-  const qs = query.toString()
-  return requestDepartmentAi<PaginatedApprovalsResponse>(
-    `/officer/ai/approvals/paged${qs ? `?${qs}` : ''}`,
-    { signal: params.signal },
-  )
-}
-
 export async function executeDepartmentWorkItem(
   workItemId: string,
   forceRetry = false,
@@ -362,48 +336,6 @@ export async function executeDepartmentWorkItem(
     {
       method: 'POST',
       body: JSON.stringify({ force_retry: forceRetry }),
-    },
-  )
-}
-
-export async function fetchSupervisorAssignments(
-  grievanceRefOrId?: string,
-): Promise<AiTaskAssignmentRecord[]> {
-  const qs = grievanceRefOrId
-    ? `?grievance_ref_or_id=${encodeURIComponent(grievanceRefOrId)}`
-    : ''
-  return requestDepartmentAi<AiTaskAssignmentRecord[]>(`/officer/ai/supervisor/assignments${qs}`)
-}
-
-export async function coordinateSupervisorTask(
-  payload: SupervisorCoordinateInput,
-): Promise<SupervisorCoordinateResponse> {
-  return requestDepartmentAi<SupervisorCoordinateResponse>('/officer/ai/supervisor/coordinate', {
-    method: 'POST',
-    body: JSON.stringify(payload),
-  })
-}
-
-export async function fetchAiApprovals(
-  statusFilter = 'all',
-  grievanceRefOrId?: string,
-): Promise<AiActionApprovalRecord[]> {
-  const params = new URLSearchParams({ status_filter: statusFilter })
-  if (grievanceRefOrId) {
-    params.set('grievance_ref_or_id', grievanceRefOrId)
-  }
-  return requestDepartmentAi<AiActionApprovalRecord[]>(`/officer/ai/approvals?${params.toString()}`)
-}
-
-export async function decideAiApproval(
-  approvalId: string,
-  payload: ApprovalDecisionInput,
-): Promise<ApprovalDecisionResponse> {
-  return requestDepartmentAi<ApprovalDecisionResponse>(
-    `/officer/ai/approvals/${encodeURIComponent(approvalId)}/decide`,
-    {
-      method: 'POST',
-      body: JSON.stringify(payload),
     },
   )
 }

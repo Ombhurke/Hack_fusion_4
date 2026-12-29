@@ -109,7 +109,7 @@ class _EmailOutboundMixin:
         if record.send_status == "PENDING_APPROVAL":
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT,
-                detail="Email send requires human supervisor approval before delivery.",
+                detail="Email send requires officer approval before delivery.",
             )
         if record.send_status == "REJECTED":
             raise HTTPException(

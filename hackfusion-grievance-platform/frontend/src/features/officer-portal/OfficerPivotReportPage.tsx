@@ -4,7 +4,7 @@ import { CitizenLoginPage } from '../public/AuthPages'
 import { WorkspaceShell } from '../../components/WorkspaceShell'
 import { LocaleProvider } from '../../i18n/LocaleContext'
 import { getOfficerNavItems } from './officerNav'
-import { getCachedOfficerIsSupervisor } from './officerScopeCache'
+import { getCachedOfficerIsAdmin } from './officerScopeCache'
 import { OfficerContentSkeleton, OfficerShellSkeleton } from './OfficerSkeleton'
 import { useLocale } from '../../i18n/localeContextState'
 import {
@@ -290,7 +290,7 @@ export const OfficerPivotReportPageContent: React.FC = () => {
       breadcrumb="LOKSUNO / OFFICER"
       title={t('officerPivot.navTab')}
       subtitle={t('officerPivot.portalSubtitle')}
-      navItems={getOfficerNavItems('/officer/analytics', { isSupervisor: getCachedOfficerIsSupervisor() })}
+      navItems={getOfficerNavItems('/officer/analytics', { isAdmin: getCachedOfficerIsAdmin() })}
       userLabel={authSession.email}
       onSignOut={() => void signOutAndRedirectToLogin()}
       helpHref="/help"

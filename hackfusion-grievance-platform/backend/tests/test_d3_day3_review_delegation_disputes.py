@@ -21,19 +21,16 @@ from app.features.notifications.service import (
     emit_operational_notification_in_tx,
     sanitize_operational_message,
 )
-from app.features.supervisor_review.schemas import (
-    SupervisorDecisionRequest,
-    SupervisorDisputeDecisionRequest,
-)
-from app.features.supervisor_review.service import (
-    apply_supervisor_decision,
-    apply_supervisor_dispute_decision,
+from app.features.status_transitions.policy_engine import (
+    OperationalEligibilityRequest,
+    evaluate_operational_eligibility,
 )
 from app.services.lifecycle_evidence_service import authorize_scoped_lifecycle_evidence_refs
 
 DEPT_A = uuid.UUID("00000000-0000-4000-8000-00000000d001")
 JUR_1 = uuid.UUID("00000000-0000-4000-8000-00000000a001")
-SUPERVISOR = uuid.UUID("00000000-0000-4000-8000-000000000301")
+ADMIN_ID = uuid.UUID("00000000-0000-4000-8000-000000000301")
+SUPERVISOR = ADMIN_ID
 OFFICER_A = uuid.UUID("00000000-0000-4000-8000-000000000201")
 CITIZEN_A = uuid.UUID("00000000-0000-4000-8000-000000000101")
 CITIZEN_B = uuid.UUID("00000000-0000-4000-8000-000000000102")
@@ -48,132 +45,50 @@ def _settings() -> Settings:
     )
 
 
-def test_day3_self_review_denied_for_supervisor_decision_and_dispute() -> None:
-    """Supervisor cannot approve their own assigned resolution or adjudicate their own dispute."""
-    audits: list[Any] = []
+def test_day3_self_review_denied_and_supervisor_role_removed() -> None:
+    """Authorized officers/admins cannot self-review; deprecated supervisor role denied."""
+    import importlib
 
-    class _Cur:
-        def __init__(self, responses: list[Any]) -> None:
-            self._responses = responses
-            self._one: Any = None
-            self._rows: Any = []
+    with pytest.raises(ModuleNotFoundError):
+        importlib.import_module("app.features.supervisor_review.service")
 
-        def __enter__(self) -> _Cur:
-            return self
+    from app.features.status_transitions.policy_engine import (
+        CategoryPolicySnapshot,
+        StaffAuthoritySnapshot,
+    )
 
-        def __exit__(self, *_a: object) -> None:
-            return None
-
-        def execute(self, sql: str, params: Any = None) -> None:
-            if "app.append_audit_event" in sql:
-                audits.append(params)
-                self._one = (uuid.uuid4(),)
-                return
-            nxt = self._responses.pop(0) if self._responses else []
-            if isinstance(nxt, list):
-                self._rows = nxt
-                self._one = nxt[0] if nxt else None
-            else:
-                self._one = nxt
-                self._rows = [nxt] if nxt else []
-
-        def fetchone(self) -> Any:
-            return self._one
-
-        def fetchall(self) -> Any:
-            return self._rows
-
-    class _Conn:
-        def __init__(self, responses: list[Any]) -> None:
-            self._responses = list(responses)
-
-        def cursor(self) -> _Cur:
-            return _Cur(self._responses)
-
-        def execute(self, sql: str, params: Any = None) -> _Cur:
-            cur = self.cursor()
-            cur.execute(sql, params)
-            return cur
-
-        @contextmanager
-        def transaction(self) -> Iterator[None]:
-            yield
-
-    actor = AuthenticatedCitizen(user_id=SUPERVISOR, email="sup@nanded.gov.in")
-
-    @contextmanager
-    def _self_case_rls(_uid: uuid.UUID, settings: Settings | None = None) -> Iterator[_Conn]:
-        yield _Conn(
-            [
-                [("supervisor",)],
-                (
-                    GID,
-                    "LS-2026-SELF1",
-                    "RESOLUTION_PENDING_REVIEW",
-                    2,
-                    None,
-                    None,
-                    DEPT_A,
-                    JUR_1,
-                    SUPERVISOR,  # assigned_officer_id == actor.user_id!
+    cat = CategoryPolicySnapshot(
+        category_id="C003",
+        category_name="Water",
+        responsible_department_id=DEPT_A,
+        sla_days=3,
+        sensitive=False,
+        identity_hiding=False,
+        default_priority="MEDIUM",
+        auto_resolution_allowed=False,
+    )
+    decision = evaluate_operational_eligibility(
+        OperationalEligibilityRequest(
+            grievance_id=GID,
+            tracking_ref="LS-2026-SELF1",
+            category_policy=cat,
+            department_id=DEPT_A,
+            jurisdiction_id=JUR_1,
+            current_status="RESOLUTION_PENDING_REVIEW",
+            requested_action="APPROVE_RESOLUTION",
+            target_status="RESOLVED",
+            actor_user_id=OFFICER_A,
+            actor_kind="officer",
+            actor_assignments=(
+                StaffAuthoritySnapshot(
+                    user_id=OFFICER_A, role="officer", department_id=DEPT_A, jurisdiction_id=JUR_1
                 ),
-            ]
+            ),
+            assigned_officer_id=OFFICER_A,
         )
-
-    with patch("app.features.supervisor_review.service.open_rls_transaction", _self_case_rls):
-        with pytest.raises(HTTPException) as exc:
-            apply_supervisor_decision(
-                actor,
-                "LS-2026-SELF1",
-                SupervisorDecisionRequest(
-                    decision="APPROVE_RESOLUTION",
-                    decision_note="Attempting to self-approve.",
-                    expected_version=2,
-                ),
-                _settings(),
-            )
-    assert exc.value.status_code == 403
-    assert "SELF_REVIEW_FORBIDDEN" in str(exc.value.detail)
-    assert len(audits) == 1
-
-    # Self-review denied on non-sensitive dispute too.
-    @contextmanager
-    def _self_dispute_rls(_uid: uuid.UUID, settings: Settings | None = None) -> Iterator[_Conn]:
-        yield _Conn(
-            [
-                [("supervisor",)],
-                (
-                    uuid.uuid4(),
-                    GID,
-                    "PENDING",
-                    "Pipe leaks",
-                    "LS-2026-SELF2",
-                    "RESOLVED",
-                    3,
-                    DEPT_A,
-                    datetime.now(UTC),
-                    JUR_1,
-                    False,
-                    SUPERVISOR,  # assigned_officer_id == actor.user_id!
-                ),
-                [("supervisor",)],
-            ]
-        )
-
-    with patch("app.features.supervisor_review.service.open_rls_transaction", _self_dispute_rls):
-        with pytest.raises(HTTPException) as exc2:
-            apply_supervisor_dispute_decision(
-                actor,
-                uuid.uuid4(),
-                SupervisorDisputeDecisionRequest(
-                    decision="REJECT",
-                    decision_note="Attempting to reject dispute on own case.",
-                ),
-                _settings(),
-            )
-    assert exc2.value.status_code == 403
-    assert "SELF_REVIEW_FORBIDDEN" in str(exc2.value.detail)
-    assert len(audits) == 2
+    )
+    assert decision.eligible is False
+    assert decision.rule_code == "SELF_REVIEW_FORBIDDEN"
 
 
 def test_day3_field_delegation_valid_and_unavailable_safe_queue_fallback() -> None:
@@ -183,7 +98,7 @@ def test_day3_field_delegation_valid_and_unavailable_safe_queue_fallback() -> No
     class _DelStore:
         _d3_ops_strict = True
 
-        def __init__(self, target_avail: str, caller_role: str = "supervisor") -> None:
+        def __init__(self, target_avail: str, caller_role: str = "admin") -> None:
             self.target_avail = target_avail
             self.caller_role = caller_role
             self.assigned: uuid.UUID | None = OFFICER_A
@@ -306,21 +221,23 @@ def test_day3_field_delegation_valid_and_unavailable_safe_queue_fallback() -> No
     assert fb_store.assigned is None
     assert fb_store.sla_due_at == sla_due
 
-    # 3. Plain officer denied supervisor delegation (403)
-    off_store = _DelStore(target_avail="AVAILABLE", caller_role="officer")
-    with patch("app.features.assignments.service.open_rls_transaction", off_store.rls):
-        with pytest.raises(HTTPException) as exc:
-            delegate_field_task(
-                AuthenticatedCitizen(user_id=OFFICER_A, email="off@nanded.gov.in"),
-                "LS-2026-DEL1",
-                FieldDelegationRequest(
-                    target_officer_id=OFFICER_A,
-                    delegation_scope="FOLLOW_UP",
-                    rationale="Unauthorized attempt.",
-                ),
-                _settings(),
-            )
-    assert exc.value.status_code == 403
+    # 3. Citizens and removed 'supervisor' role are denied field delegation (403);
+    #    officers and admins are authorized.
+    for denied_role in ("citizen", "supervisor"):
+        denied_store = _DelStore(target_avail="AVAILABLE", caller_role=denied_role)
+        with patch("app.features.assignments.service.open_rls_transaction", denied_store.rls):
+            with pytest.raises(HTTPException) as exc:
+                delegate_field_task(
+                    AuthenticatedCitizen(user_id=OFFICER_A, email="denied@nanded.gov.in"),
+                    "LS-2026-DEL1",
+                    FieldDelegationRequest(
+                        target_officer_id=OFFICER_A,
+                        delegation_scope="FOLLOW_UP",
+                        rationale="Unauthorized attempt.",
+                    ),
+                    _settings(),
+                )
+        assert exc.value.status_code == 403
 
     # 4. Safe queue endpoint preserves SLA and replays idempotently
     sq_store = _DelStore(target_avail="AVAILABLE")

@@ -6,9 +6,11 @@ import calendar
 import uuid
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta
+from typing import Any
 from zoneinfo import ZoneInfo
 
 from fastapi import HTTPException, status
+from psycopg import Connection, errors
 
 from app.core.auth import AuthenticatedCitizen
 from app.core.config import Settings
@@ -284,6 +286,60 @@ def get_officer_workload_calendar(
             """
         ).fetchall()
 
+        visit_rows: list[tuple[Any, ...]] = []
+        if isinstance(conn, Connection):
+            try:
+                with conn.cursor() as cur:
+                    cur.execute("SAVEPOINT o16_field_visits")
+                    cur.execute(
+                        f"""
+                        SELECT
+                            s.id,
+                            g.id,
+                            g.tracking_ref,
+                            g.title,
+                            g.category_id,
+                            cm.category_name,
+                            s.department_id,
+                            d.department_name,
+                            g.jurisdiction_id,
+                            j.name,
+                            g.priority,
+                            g.status,
+                            COALESCE(s.assigned_officer_id, g.assigned_officer_id),
+                            g.sla_due_at,
+                            g.is_sensitive,
+                            s.scheduled_date,
+                            s.time_window_start,
+                            s.time_window_end,
+                            fc.full_name,
+                            s.schedule_status,
+                            s.reschedule_count,
+                            fwt.workflow_state,
+                            fwt.accepted_at,
+                            fwt.due_at,
+                            fwt.reminders_sent,
+                            fwt.max_reminders
+                        FROM app.field_visit_schedules s
+                        JOIN app.grievances g ON g.id = s.grievance_id
+                        JOIN app.category_master cm ON cm.category_id = g.category_id
+                        JOIN app.departments d ON d.id = s.department_id
+                        LEFT JOIN app.jurisdictions j ON j.id = g.jurisdiction_id
+                        LEFT JOIN app.field_contacts fc ON fc.id = s.contractor_contact_id
+                        LEFT JOIN app.field_work_tasks fwt ON fwt.id = s.field_work_task_id
+                        WHERE {scope_sql}
+                          AND s.scheduled_date BETWEEN %s AND %s
+                          AND s.schedule_status <> 'CANCELLED'
+                        ORDER BY s.scheduled_date ASC, s.time_window_start ASC;
+                        """,
+                        (*scope_params, start_date, end_date),
+                    )
+                    visit_rows = cur.fetchall()
+                    cur.execute("RELEASE SAVEPOINT o16_field_visits")
+            except (errors.UndefinedTable, errors.UndefinedColumn, errors.InsufficientPrivilege):
+                with conn.cursor() as cur:
+                    cur.execute("ROLLBACK TO SAVEPOINT o16_field_visits")
+
     now_utc = datetime.now(UTC)
     events: list[OfficerCalendarEvent] = []
     seen_event_ids: set[str] = set()
@@ -416,10 +472,113 @@ def get_officer_workload_calendar(
                         )
                     )
 
+    for vr in visit_rows:
+        from app.features.officer_scheduling.service import derive_contractor_response_status
+
+        (
+            v_sid,
+            v_gid,
+            v_ref,
+            v_title,
+            v_cat_id,
+            v_cat_name,
+            v_dept_id,
+            v_dept_name,
+            v_jur_id,
+            v_jur_name,
+            v_prio,
+            v_status,
+            v_off_id,
+            v_sla_due,
+            v_sensitive,
+            v_date,
+            v_ws,
+            v_we,
+            v_con_name,
+            v_sched_status,
+            v_resched_cnt,
+            v_fw_state,
+            v_fw_acc,
+            v_fw_due,
+            v_fw_rem,
+            v_fw_max_rem,
+        ) = vr
+        ev_id = f"{v_sid}:FIELD_VISIT"
+        if ev_id in seen_event_ids:
+            continue
+        seen_event_ids.add(ev_id)
+        if v_off_id is None:
+            v_ass_state: CalendarAssignmentState = "unassigned"
+            v_ass_key = None
+            v_ass_lbl = "Unassigned"
+        elif v_off_id == actor.user_id:
+            v_ass_state = "assigned_to_me"
+            v_ass_key = scoped_officer_key(v_off_id)
+            v_ass_lbl = _privacy_officer_label(v_ass_key, is_current_actor=True)
+        else:
+            v_ass_state = "assigned_other"
+            v_ass_key = scoped_officer_key(v_off_id)
+            v_ass_lbl = _privacy_officer_label(v_ass_key, is_current_actor=False)
+
+        v_terminal = str(v_status) in TERMINAL_STATUSES
+        if v_sla_due is None:
+            v_sla_st: CalendarSlaStatus = "unavailable"
+            v_ovd = False
+        else:
+            aware_v_sla = v_sla_due if v_sla_due.tzinfo else v_sla_due.replace(tzinfo=UTC)
+            v_ovd = (not v_terminal) and (aware_v_sla < now_utc)
+            v_sla_st = "overdue" if v_ovd else "verified"
+
+        _, c_lbl, _ = derive_contractor_response_status(
+            schedule_status=str(v_sched_status),
+            reschedule_count=int(v_resched_cnt or 0),
+            has_reassignment_history=False,
+            workflow_state=str(v_fw_state) if v_fw_state else None,
+            accepted_at=v_fw_acc,
+            due_at=v_fw_due,
+            reminders_sent=int(v_fw_rem or 0),
+            max_reminders=int(v_fw_max_rem or 0),
+            outbound_sent_count=0,
+            latest_inbound_interpretation=None,
+            now_utc=now_utc,
+        )
+        win_label = f"{v_ws.strftime('%H:%M')} - {v_we.strftime('%H:%M')}"
+        ev_ts = datetime.combine(v_date, v_ws, tzinfo=CALENDAR_TZ).astimezone(UTC)
+        events.append(
+            OfficerCalendarEvent(
+                event_id=ev_id,
+                event_type="FIELD_VISIT",
+                event_date=v_date,
+                event_timestamp=ev_ts,
+                grievance_id=v_gid,
+                tracking_ref=str(v_ref),
+                title=str(v_title),
+                category_id=str(v_cat_id),
+                category_name=str(v_cat_name),
+                department_id=v_dept_id,
+                department_name=str(v_dept_name),
+                jurisdiction_id=v_jur_id,
+                jurisdiction_name=str(v_jur_name) if v_jur_name else None,
+                priority=v_prio,
+                canonical_status=v_status,
+                status_label=status_to_label(v_status),
+                assignment_state=v_ass_state,
+                assigned_officer_key=v_ass_key,
+                assigned_officer_label=v_ass_lbl,
+                sla_due_at=v_sla_due,
+                sla_status=v_sla_st,
+                is_overdue=v_ovd,
+                is_sensitive=bool(v_sensitive),
+                visit_window_label=win_label,
+                contractor_name=str(v_con_name) if v_con_name else None,
+                contractor_response_label=c_lbl if v_con_name else None,
+            )
+        )
+
     events.sort(
         key=lambda e: (
             e.event_date,
-            0 if e.event_type == "SLA_DUE" else 1,
+            0 if e.event_type == "FIELD_VISIT" else (1 if e.event_type == "SLA_DUE" else 2),
             PRIORITY_ORDER.get(e.priority, 5),
             e.tracking_ref,
         )
@@ -436,6 +595,8 @@ def get_officer_workload_calendar(
         day_sum.total_events += 1
         if ev.event_type == "SUBMISSION":
             day_sum.submission_count += 1
+        elif ev.event_type == "FIELD_VISIT":
+            day_sum.field_visit_count += 1
         else:
             day_sum.sla_due_count += 1
         if ev.is_overdue:

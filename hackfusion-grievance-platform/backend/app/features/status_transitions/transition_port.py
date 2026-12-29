@@ -37,12 +37,12 @@ class CanonicalTransitionAdapter:
         dispute_id: uuid.UUID,
         actor_user_id: uuid.UUID,
         dispute_reason: str,
-        actor_role: Literal["officer", "supervisor", "admin"] = "supervisor",
+        actor_role: Literal["officer", "admin"] = "officer",
         actor_assignments: list[_StaffAssignmentRow] | None = None,
     ) -> TransitionHookResult:
         """Transition a resolved grievance into REOPENED via the canonical O3 engine."""
-        actor_kind: Literal["officer", "supervisor"] = (
-            "supervisor" if actor_role in {"supervisor", "admin"} else "officer"
+        actor_kind: Literal["officer", "admin"] = (
+            "admin" if actor_role == "admin" else "officer"
         )
         result = apply_status_transition_in_tx(
             conn,

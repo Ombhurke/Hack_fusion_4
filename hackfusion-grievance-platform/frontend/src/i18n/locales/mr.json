@@ -1049,7 +1049,6 @@
     "loadError": "विभाग कामगिरी विश्लेषण लोड करता आले नाही.",
     "retry": "पुन्हा प्रयत्न करा",
     "provenanceLiveBadge": "थेट परिचालन डेटा",
-    "supervisorScopeBadge": "पर्यवेक्षक आंतर-विभागीय व्याप्ती",
     "singleDeptScopeBadge": "एकल-विभाग मर्यादित दृश्य",
     "attributionNotice": "सर्व आकडेवारी तक्रारीच्या सध्याच्या विभाग वाटपावर आधारित आहे. मसुदे वगळले आहेत.",
     "filtersHeading": "कामगिरी फिल्टर्स",
@@ -1116,7 +1115,8 @@
       "medianDuration": "मध्यक कालावधी",
       "prioritySplit": "प्राधान्य प्रलंबित",
       "drillIn": "रांग"
-    }
+    },
+    "multiDeptScopeBadge": "अंतर-विभागीय आंतर-विभागीय व्याप्ती"
   },
   "officerCalendar": {
     "navTab": "दिनदर्शिका",
@@ -1197,7 +1197,6 @@
     "actorTypes": {
       "citizen": "नागरिक",
       "officer": "अधिकारी",
-      "supervisor": "पर्यवेक्षक",
       "agent": "एजंट",
       "system": "सिस्टम"
     },
@@ -1360,52 +1359,6 @@
     "emptyHeading": "या व्याप्तीमध्ये कोणताही स्कोअरकार्ड डेटा नाही",
     "emptyBody": "स्कोअरकार्ड पाहण्यासाठी विभाग किंवा दिनांक फिल्टर्स बदला."
   },
-  "supervisorReview": {
-    "eyebrow": "पर्यवेक्षक नियंत्रण",
-    "heading": "पर्यवेक्षक पुनरावलोकन आणि मंजुरी रांग",
-    "filterLabel": "रांग प्रकार",
-    "forbiddenMessage": "पर्यवेक्षक किंवा प्रशासक भूमिका आवश्यक आहे.",
-    "loadError": "पर्यवेक्षक पुनरावलोकन रांग लोड करता आली नाही.",
-    "noteRequiredError": "कृपया किमान 5 अक्षरांचे निर्णयाचे कारण नमूद करा.",
-    "decisionError": "पर्यवेक्षक निर्णय नोंदवता आला नाही.",
-    "decisionSuccess": "{ref} साठी निर्णय नोंदवला: नवीन स्थिती {status}.",
-    "loading": "पुनरावलोकन रांग लोड होत आहे...",
-    "empty": "सध्या कोणत्याही तक्रारीस पर्यवेक्षक पुनरावलोकन आवश्यक नाही.",
-    "queueListLabel": "पर्यवेक्षक पुनरावलोकन तक्रारी",
-    "reviewCaseAction": "पुनरावलोकन करा",
-    "decisionPanelTitle": "{ref} साठी निर्णय",
-    "decisionNoteLabel": "निर्णयाचे कारण",
-    "decisionNotePlaceholder": "तपासणी पुरावा किंवा पुनर्कामाच्या सूचना लिहा...",
-    "approveAction": "निवारण मंजूर करा",
-    "returnAction": "अधिकाऱ्याकडे परत पाठवा",
-    "closeAction": "तक्रार बंद करा",
-    "filters": {
-      "pending_review": "निवारण मंजुरी प्रलंबित",
-      "reopened": "पुन्हा उघडलेल्या तक्रारी",
-      "escalated": "SLA मुदत संपलेल्या तक्रारी",
-      "all": "सर्व पुनरावलोकन तक्रारी"
-    },
-    "disputes": {
-      "eyebrow": "नागरिक तक्रार वाद निर्णय",
-      "heading": "निवारण वाद आणि पुन्हा उघडण्याची रांग",
-      "filterLabel": "वाद रांग प्रकार",
-      "loadError": "नागरिक निवारण वाद लोड करता आले नाहीत.",
-      "decisionError": "वाद निर्णय नोंदवता आला नाही.",
-      "decisionSuccess": "{ref} साठी वाद निर्णय नोंदवला: स्थिती आता {status} आहे.",
-      "loading": "नागरिक वाद लोड होत आहेत...",
-      "empty": "सध्याच्या फिल्टरमध्ये कोणतेही नागरिक वाद नाहीत.",
-      "listLabel": "नागरिक निवारण वाद",
-      "reviewAction": "वादाचा निर्णय घ्या",
-      "decisionPanelTitle": "{ref} साठी वाद निर्णय",
-      "acceptReopenAction": "मान्य करा आणि पुन्हा उघडा",
-      "rejectAction": "वाद नाकारा",
-      "filters": {
-        "pending": "पुनरावलोकन प्रलंबित",
-        "reviewed": "निर्णय झालेले",
-        "all": "सर्व वाद"
-      }
-    }
-  },
   "anonymisation": {
     "inspectorTitle": "ओळख निनावीकरण निरीक्षक",
     "inspectorSubtitle": "गोपनीयता-संरक्षित सार्वजनिक अंदाज आणि DPDP अनुपालनाची पडताळणी करा",
@@ -1525,7 +1478,6 @@
     "empty": "अद्याप कोणतीही अंतर्गत नोंद नाही.",
     "types": {
       "INVESTIGATION": "क्षेत्रीय तपासणी",
-      "SUPERVISOR_GUIDANCE": "पर्यवेक्षक मार्गदर्शन",
       "ESCALATION": "तातडीचा संदर्भ",
       "HANDOFF": "हस्तांतरण नोंद"
     }
@@ -1625,7 +1577,7 @@
     "draftReplyHeading": "नागरिक उत्तर मसुदा (अधिकारी पुनरावलोकन आवश्यक)",
     "resolutionHeading": "AI निवारण पडताळणी",
     "unresolvedPointsHeading": "ओळखलेले प्रलंबित मुद्दे",
-    "supervisorDashboardTitle": "पर्यवेक्षक केस-ऑपरेशन AI डॅशबोर्ड",
+    "supervisorDashboardTitle": "विभागीय केस-ऑपरेशन AI डॅशबोर्ड",
     "metricPreparedDrafts": "AI तयार मसुदे",
     "metricSubmittedDrafts": "नागरिकाने सबमिट केलेले",
     "metricTriageCount": "वर्गीकरण शिफारसी",

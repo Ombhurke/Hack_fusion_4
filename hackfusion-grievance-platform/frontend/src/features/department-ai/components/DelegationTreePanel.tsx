@@ -25,7 +25,7 @@ export const DelegationTreePanel: React.FC<DelegationTreePanelProps> = ({
   if (assignments.length === 0) {
     return (
       <p className="text-xs text-[var(--ls-ink-muted)]">
-        No supervisor task delegations have been recorded yet.
+        No task delegations have been recorded yet.
       </p>
     )
   }

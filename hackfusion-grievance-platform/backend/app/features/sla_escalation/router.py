@@ -1,4 +1,4 @@
-"""API routes for O10 Automatic SLA Escalation Rules."""
+"""API routes for O10 Automatic & Manual SLA Escalation Rules."""
 
 from __future__ import annotations
 
@@ -9,7 +9,10 @@ from app.core.config import Settings, get_settings
 from app.features.sla_escalation import service
 from app.features.sla_escalation.schemas import (
     EscalationEvaluateResponse,
+    EscalationHistoryItem,
     EscalationListResponse,
+    GrievanceEscalationHistoryResponse,
+    ManualEscalationRequest,
 )
 
 router = APIRouter(prefix="/officer/escalations", tags=["sla-escalation"])
@@ -32,3 +35,27 @@ def evaluate_escalations(
 ) -> EscalationEvaluateResponse:
     """Run escalation threshold evaluation and idempotent notification emission."""
     return service.evaluate_and_emit_escalations(actor, settings)
+
+
+@router.post("/grievances/{ref_or_id}", response_model=EscalationHistoryItem)
+def manually_escalate_grievance(
+    ref_or_id: str,
+    payload: ManualEscalationRequest,
+    actor: AuthenticatedCitizen = Depends(get_current_citizen),
+    settings: Settings = Depends(get_settings),
+) -> EscalationHistoryItem:
+    """Persist an authorized manual SLA escalation with mandatory reason & audit event."""
+    return service.manual_escalate_grievance(actor, ref_or_id, payload, settings)
+
+
+@router.get(
+    "/grievances/{ref_or_id}/history",
+    response_model=GrievanceEscalationHistoryResponse,
+)
+def read_grievance_escalation_history(
+    ref_or_id: str,
+    actor: AuthenticatedCitizen = Depends(get_current_citizen),
+    settings: Settings = Depends(get_settings),
+) -> GrievanceEscalationHistoryResponse:
+    """Return chronological SLA escalation history for one authorized grievance."""
+    return service.get_grievance_escalation_history(actor, ref_or_id, settings)

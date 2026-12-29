@@ -22,7 +22,6 @@ function outcomeTone(outcome: string | null | undefined): BadgeTone {
   if (norm === 'ELIGIBLE') return 'success'
   if (norm === 'DENIED') return 'danger'
   if (
-    norm === 'REQUIRES_SUPERVISOR_REVIEW' ||
     norm === 'UNCERTAIN_NEEDS_REVIEW' ||
     norm === 'OUT_OF_SCOPE'
   ) {

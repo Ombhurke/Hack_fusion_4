@@ -186,7 +186,7 @@ def create_grievance_record_in_tx(
     *,
     citizen_user_id: uuid.UUID,
     actor_user_id: uuid.UUID,
-    actor_kind: Literal["citizen", "officer", "supervisor", "agent", "system"],
+    actor_kind: Literal["citizen", "officer", "admin", "agent", "system"],
     category: CategoryPolicySnapshot,
     jurisdiction_id: uuid.UUID | None,
     taluka_name: str | None,

@@ -153,11 +153,11 @@ def test_a05_sensitivity_lookup_failure_blocks_before_model_call() -> None:
                 id=aid,
                 root_id=aid,
                 depth=0,
-                assignment_kind="supervisor_root",
+                assignment_kind="department_work",
                 grievance_id=self.g_id,
                 tracking_ref=kw["grievance_ref_or_id"],
                 requester_user_id=uid,
-                requester_role="supervisor",
+                requester_role="officer",
                 target_department_id=d_water,
                 workflow_run_id=uuid.uuid4(),
                 correlation_id=uuid.uuid4(),
@@ -297,8 +297,8 @@ def test_agent_ops_routes_inbox_analytics_and_sanitized_trace() -> None:
         supervisor_svc=_SupSvc(),  # type: ignore[arg-type]
         approval_svc=_ApprSvc(),  # type: ignore[arg-type]
     )
-    assert inbox.total_count == 2
-    assert inbox.pending_approvals_count == 1
+    assert inbox.total_count == 1
+    assert inbox.pending_approvals_count == 0
     assert inbox.failed_count == 1
 
     analytics = get_agent_performance_analytics(

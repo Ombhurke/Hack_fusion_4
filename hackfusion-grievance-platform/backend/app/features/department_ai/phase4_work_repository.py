@@ -89,8 +89,8 @@ class _Phase4WorkRepoMixin:
             """
             SELECT role
             FROM app.staff_assignments
-            WHERE user_id = %s AND is_active = true AND role IN ('officer', 'supervisor', 'admin')
-            ORDER BY CASE role WHEN 'admin' THEN 3 WHEN 'supervisor' THEN 2 ELSE 1 END DESC
+            WHERE user_id = %s AND is_active = true AND role IN ('officer', 'admin')
+            ORDER BY CASE role WHEN 'admin' THEN 2 ELSE 1 END DESC
             LIMIT 1
             """,
             (str(actor_user_id),),
@@ -98,7 +98,7 @@ class _Phase4WorkRepoMixin:
         if row is None:
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
-                detail="Active officer, supervisor, or admin assignment required.",
+                detail="Active officer or admin assignment required.",
             )
         return str(row[0])
 
@@ -278,12 +278,7 @@ class _Phase4WorkRepoMixin:
 
         with self._open_rls(actor_user_id, self._settings) as conn:
             role = self._require_staff(conn, actor_user_id)
-            is_supervisor_or_admin = role in {"supervisor", "admin"}
-            if clean_bucket == "pending_approvals" and not is_supervisor_or_admin:
-                raise HTTPException(
-                    status_code=status.HTTP_403_FORBIDDEN,
-                    detail="Pending approvals queue requires supervisor or administrator access.",
-                )
+            is_officer_or_admin = role in {"officer", "admin"}
 
             base_clauses: list[str] = []
             base_params: list[Any] = []
@@ -339,7 +334,7 @@ class _Phase4WorkRepoMixin:
                 active_ai=int(counts_row[0] or 0) if counts_row else 0,
                 needs_my_action=int(counts_row[1] or 0) if counts_row else 0,
                 pending_approvals=(
-                    int(counts_row[2] or 0) if (counts_row and is_supervisor_or_admin) else 0
+                    int(counts_row[2] or 0) if (counts_row and is_officer_or_admin) else 0
                 ),
                 blocked_or_failed=int(counts_row[3] or 0) if counts_row else 0,
                 completed_ai=int(counts_row[4] or 0) if counts_row else 0,
@@ -811,11 +806,11 @@ class _Phase4WorkRepoMixin:
                 requester_uid: str | None = None
             else:
                 role = self._require_staff(conn, actor_user_id)
-                if role not in {"supervisor", "admin"}:
+                if role not in {"officer", "admin"}:
                     raise HTTPException(
                         status_code=403,
                         detail=(
-                            "Supervisor or admin authority required for supervisor coordination."
+                            "Officer or admin authority required for coordination."
                         ),
                     )
                 requester_uid = str(actor_user_id)
@@ -837,7 +832,7 @@ class _Phase4WorkRepoMixin:
             if g_row is None:
                 raise HTTPException(
                     status_code=404,
-                    detail="Grievance not found or outside authorized supervisor scope.",
+                    detail="Grievance not found or outside authorized staff scope.",
                 )
             gid, dept_id, jur_id, is_sens, assigned_officer = g_row[:5]
             id_hide = bool(g_row[5]) if len(g_row) > 5 and g_row[5] is not None else bool(is_sens)
@@ -850,7 +845,7 @@ class _Phase4WorkRepoMixin:
             ):
                 raise HTTPException(
                     status_code=403,
-                    detail="Supervisor does not have clearance for unassigned sensitive grievance.",
+                    detail="Staff member does not have clearance for unassigned sensitive grievance.",
                 )
 
             existing = conn.execute(
@@ -866,7 +861,7 @@ class _Phase4WorkRepoMixin:
                 INSERT INTO app.workflow_runs (
                     grievance_id, workflow_name, status, correlation_id, started_at
                 )
-                VALUES (%s, 'supervisor_coordination', 'RUNNING', %s, now())
+                VALUES (%s, 'department_coordination', 'RUNNING', %s, now())
                 RETURNING id
                 """,
                 (str(gid), str(corr_id)),
@@ -891,7 +886,7 @@ class _Phase4WorkRepoMixin:
                     max_depth, max_children, timeout_seconds, started_at
                 )
                 VALUES (
-                    %s, %s, NULL, 0, 'supervisor_root', %s, %s, %s, %s, %s, %s, %s,
+                    %s, %s, NULL, 0, 'department_work', %s, %s, %s, %s, %s, %s, %s,
                     %s, %s, %s, %s::jsonb, 'running', %s, %s, %s, now()
                 )
                 """,

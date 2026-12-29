@@ -25,8 +25,8 @@ logger = logging.getLogger(__name__)
 
 
 def staff_actor_kind(actor_role: str) -> AuditActorKind:
-    """Map database staff role ('officer'|'supervisor'|'admin') to audit actor_kind."""
-    return "supervisor" if actor_role in {"supervisor", "admin"} else "officer"
+    """Map database staff role ('officer'|'admin') to audit actor_kind."""
+    return "admin" if actor_role == "admin" else "officer"
 
 
 class AuditPersistenceError(RuntimeError):

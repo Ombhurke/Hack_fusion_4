@@ -8,7 +8,7 @@ Invariants:
   `pinned_graph_revision='v4-b05-consultation-wait-v1'`).
 - On citizen reply (`confirm | partial | unresolved | unsure`): reconciles against exact case,
   epoch, cycle & evidence version, wakes the durable wait once, preserves history, never
-  auto-resolves, and routes disputes/uncertainty/late replies to officer/supervisor review.
+  auto-resolves, and routes disputes/uncertainty/late replies to officer/admin review.
 - On timeout (`citizen_due_at <= now()`): reconciles already-received replies first; if none,
   marks cycle `EXPIRED`, escalates to `app.v4_independent_review_entries` (idempotent), and
   NEVER auto-resolves.
@@ -444,7 +444,7 @@ def handle_consultation_timeout_wake(
                         "last_citizen_cycle_id": cycle_id,
                         "last_citizen_outcome": "timed_out",
                         "timeout_review_packet_id": review_packet_id,
-                        "next_permitted_action": "SUPERVISOR_TIMEOUT_REVIEW_REQUIRED",
+                        "next_permitted_action": "TIMEOUT_REVIEW_REQUIRED",
                     }
                 ),
                 thread_id,

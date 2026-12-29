@@ -34,7 +34,7 @@ from app.features.reassignment.schemas import (
     ReassignmentTimelineItem,
 )
 
-_ROLE_PRIORITY: dict[str, int] = {"admin": 3, "supervisor": 2, "officer": 1}
+_ROLE_PRIORITY: dict[str, int] = {"admin": 2, "officer": 1}
 
 
 def _resolve_actor_role(
@@ -55,7 +55,7 @@ def _resolve_actor_role(
                     FROM app.staff_assignments
                     WHERE user_id = %s
                       AND is_active = true
-                      AND role IN ('officer', 'supervisor', 'admin')
+                      AND role IN ('officer', 'admin')
                     """,
                     (user_id,),
                 )
@@ -70,7 +70,7 @@ def _resolve_actor_role(
                     FROM app.staff_assignments
                     WHERE user_id = %s
                       AND is_active = true
-                      AND role IN ('officer', 'supervisor', 'admin')
+                      AND role IN ('officer', 'admin')
                     """,
                     (user_id,),
                 )
@@ -83,7 +83,7 @@ def _resolve_actor_role(
                 FROM app.staff_assignments
                 WHERE user_id = %s
                   AND is_active = true
-                  AND role IN ('officer', 'supervisor', 'admin')
+                  AND role IN ('officer', 'admin')
                 """,
                 (user_id,),
             )
@@ -91,7 +91,7 @@ def _resolve_actor_role(
     if not rows:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Active officer or supervisor role required.",
+            detail="Active officer or admin role required.",
         )
     valid: list[tuple[str, uuid.UUID | None, uuid.UUID | None]] = []
     saw_expired = False
@@ -119,7 +119,7 @@ def _resolve_actor_role(
             detail=(
                 "Staff role assignment has expired."
                 if saw_expired
-                else "Active officer or supervisor role required."
+                else "Active officer or admin role required."
             ),
         )
     if any(r[0] == "admin" for r in valid):
@@ -420,7 +420,7 @@ def reassign_grievance(
         except (errors.InsufficientPrivilege, AuditPersistenceError) as exc:
             raise HTTPException(
                 status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-                detail="Database migration required for supervisor reassignment permissions.",
+                detail="Database migration required for staff reassignment permissions.",
             ) from exc
 
         response = ReassignGrievanceResponse(

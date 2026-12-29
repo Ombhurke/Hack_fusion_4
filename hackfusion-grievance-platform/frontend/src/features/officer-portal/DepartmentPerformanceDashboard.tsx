@@ -4,7 +4,7 @@ import { CitizenLoginPage } from '../public/AuthPages'
 import { WorkspaceShell } from '../../components/WorkspaceShell'
 import { LocaleProvider } from '../../i18n/LocaleContext'
 import { getOfficerNavItems } from './officerNav'
-import { getCachedOfficerIsSupervisor } from './officerScopeCache'
+import { getCachedOfficerIsAdmin } from './officerScopeCache'
 import { OfficerContentSkeleton, OfficerShellSkeleton } from './OfficerSkeleton'
 import { useLocale } from '../../i18n/localeContextState'
 import {
@@ -225,7 +225,7 @@ export const DepartmentPerformanceSection: React.FC<DepartmentPerformanceSection
                   </span>
                   <span className="rounded-full border border-[var(--ls-border)] bg-[var(--ls-surface-paper)] px-2.5 py-1 text-xs text-[var(--ls-ink)]">
                     {data?.can_compare_departments
-                      ? t('officerPerformance.supervisorScopeBadge')
+                      ? t('officerPerformance.multiDeptScopeBadge')
                       : t('officerPerformance.singleDeptScopeBadge')}
                   </span>
                 </div>
@@ -919,7 +919,7 @@ export const DepartmentPerformanceDashboardContent: React.FC = () => {
       breadcrumb="LOKSUNO / OFFICER"
       title={t('officerPerformance.navTab')}
       subtitle={t('officerPerformance.portalSubtitle')}
-      navItems={getOfficerNavItems('/officer/analytics', { isSupervisor: getCachedOfficerIsSupervisor() })}
+      navItems={getOfficerNavItems('/officer/analytics', { isAdmin: getCachedOfficerIsAdmin() })}
       userLabel={authSession.email}
       onSignOut={() => void signOutAndRedirectToLogin()}
       helpHref="/help"

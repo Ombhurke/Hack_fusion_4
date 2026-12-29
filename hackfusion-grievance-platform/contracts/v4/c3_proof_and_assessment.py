@@ -22,7 +22,7 @@ class C3EvidenceRef(StrictV4Model):
 
     evidence_id: str = Field(min_length=4, max_length=128)
     derivative_id: str | None = Field(default=None, max_length=128)
-    role_scope: Literal["citizen_owner", "officer", "supervisor", "public_safe"]
+    role_scope: Literal["citizen_owner", "officer", "admin", "public_safe"]
     content_sha256: str = Field(min_length=16, max_length=128)
     captured_or_received_at: str = Field(min_length=10, max_length=64)
     flagged_reuse: bool = False

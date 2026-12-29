@@ -1,4 +1,4 @@
-export type UserTier = 'citizen' | 'officer' | 'supervisor' | 'admin'
+export type UserTier = 'citizen' | 'officer' | 'admin'
 export type ProvisionAction = 'ASSIGN' | 'REVOKE' | 'PROMOTE' | 'DEMOTE'
 
 export interface RolePermissionEntry {
@@ -33,7 +33,7 @@ export interface AccessCheckResponse {
 
 export interface StaffProvisioningRequest {
   target_user_id: string
-  assigned_role: 'officer' | 'supervisor' | 'admin'
+  assigned_role: 'officer' | 'admin'
   department_id?: string | null
   jurisdiction_id?: string | null
   action?: ProvisionAction

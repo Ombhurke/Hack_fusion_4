@@ -29,7 +29,7 @@ import {
 
 export interface V4CoordinationPanelProps {
   caseId: string
-  role: 'officer' | 'supervisor' | 'admin'
+  role: 'officer' | 'admin'
   authToken: string
   apiBaseUrl?: string
   refreshToken: number
@@ -1308,7 +1308,7 @@ export function V4CoordinationPanel({
                 onChange={(e) => setOverrideDispute(e.target.checked)}
                 className="accent-[#24586D]"
               />
-              Supervisor override of citizen dispute
+              Override citizen dispute
             </label>
           ) : null}
           <div className="flex flex-wrap gap-2">

@@ -298,13 +298,13 @@ class _Phase4ApprovalRepoMixin:
         # Persist EXPIRED / stale-version FAILED states in a committed tx so 409 does not roll them
         # back.
         pre_error_detail: str | None = None
-        staff_role = "supervisor"
+        staff_role = "officer"
         with self._open_rls(actor_user_id, self._settings) as pre_conn:
             staff_role = self._require_staff(pre_conn, actor_user_id)
-            if staff_role not in {"supervisor", "admin"}:
+            if staff_role not in {"officer", "admin"}:
                 raise HTTPException(
                     status_code=status.HTTP_403_FORBIDDEN,
-                    detail="Supervisor or admin authority required to decide AI approvals.",
+                    detail="Officer or admin authority required to decide AI approvals.",
                 )
             pre_row = pre_conn.execute(
                 """
@@ -323,7 +323,7 @@ class _Phase4ApprovalRepoMixin:
                         """
                         UPDATE app.ai_action_approvals
                         SET status = 'EXPIRED',
-                            decision_note = 'Expired before supervisor decision.',
+                            decision_note = 'Expired before staff decision.',
                             updated_at = now()
                         WHERE id = %s AND status = 'PENDING'
                         """,
@@ -441,7 +441,7 @@ class _Phase4ApprovalRepoMixin:
                             grievance_lookup_val=grievance_id,
                             actor_user_id=actor_user_id,
                             actor_role=staff_role,
-                            actor_kind="supervisor",
+                            actor_kind="admin" if staff_role == "admin" else "officer",
                             actor_assignments=actor_assignments,
                             payload=TransitionRequest(
                                 to_status=to_status,  # type: ignore[arg-type]
@@ -475,7 +475,7 @@ class _Phase4ApprovalRepoMixin:
                             WHERE sa.user_id = %s
                               AND sa.department_id = %s
                               AND sa.is_active = true
-                              AND sa.role IN ('officer', 'supervisor', 'admin')
+                              AND sa.role IN ('officer', 'admin')
                             LIMIT 1
                             """,
                             (str(target_officer_uuid), str(dept_id)),
@@ -531,7 +531,7 @@ class _Phase4ApprovalRepoMixin:
                                 grievance_lookup_val=grievance_id,
                                 actor_user_id=actor_user_id,
                                 actor_role=staff_role,
-                                actor_kind="supervisor",
+                                actor_kind="admin" if staff_role == "admin" else "officer",
                                 actor_assignments=actor_assignments,
                                 payload=TransitionRequest(
                                     to_status="ASSIGNED",
@@ -614,7 +614,7 @@ class _Phase4ApprovalRepoMixin:
                                 grievance_lookup_val=grievance_id,
                                 actor_user_id=actor_user_id,
                                 actor_role=staff_role,
-                                actor_kind="supervisor",
+                                actor_kind="admin" if staff_role == "admin" else "officer",
                                 actor_assignments=actor_assignments,
                                 payload=TransitionRequest(
                                     to_status=target_st,  # type: ignore[arg-type]
@@ -921,7 +921,7 @@ class _Phase4ApprovalRepoMixin:
                             WHERE id = %s
                             """,
                             (
-                                f"Supervisor rejected AI proposal: {payload.decision_note}",
+                                f"Staff rejected AI proposal: {payload.decision_note}",
                                 str(row[11]),
                             ),
                         )
@@ -941,12 +941,13 @@ class _Phase4ApprovalRepoMixin:
                 conn.execute(
                     """
                     SELECT app.append_audit_event(
-                        %s::uuid, 'supervisor', %s, 'app.ai_action_approvals',
+                        %s::uuid, %s, %s, 'app.ai_action_approvals',
                         %s, 'CATEGORY_MASTER_V1', 'SUCCEEDED', %s::jsonb
                     )
                     """,
                     (
                         str(grievance_id),
+                        "admin" if staff_role == "admin" else "officer",
                         f"ai_approval.{payload.decision}d",
                         str(approval_id),
                         json.dumps({"action_type": action_type, "executed": executed}),

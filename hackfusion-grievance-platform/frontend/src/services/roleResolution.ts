@@ -62,7 +62,7 @@ export function classifyRoleLookupError(err: unknown): RoleLookupError {
 
 /**
  * Strictly determines whether the current authenticated user is a platform admin,
- * active officer/supervisor, or citizen.
+ * active officer/staff member, or citizen.
  *
  * Security rule (BL-02): a network/5xx/401 failure on admin or officer role checks
  * MUST throw RoleLookupError and must NEVER silently downgrade the user to citizen.

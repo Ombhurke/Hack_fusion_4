@@ -19,7 +19,7 @@ from app.features.v4_recurrence.service import (
 
 router = APIRouter(prefix="/v4/recurrence", tags=["v4-recurrence"])
 
-RecurrenceCallerRole = Literal["citizen_owner", "officer", "supervisor", "admin"]
+RecurrenceCallerRole = Literal["citizen_owner", "officer", "admin"]
 
 
 @dataclass(frozen=True)

@@ -1,6 +1,6 @@
 /**
- * Isolated B01 four-role harness for testing synthetic v4 scenarios across
- * citizen, officer, supervisor, and admin views at 360px and desktop widths.
+ * Isolated B01 three-role harness for testing synthetic v4 scenarios across
+ * citizen, officer, and admin views at 360px and desktop widths.
  * Visually labels simulation mode; never auto-imported into production bundles.
  */
 
@@ -25,7 +25,6 @@ export interface V4RoleHarnessProps {
 const ROLE_TABS: readonly { key: V4RoleKey; label: string }[] = [
   { key: 'citizen', label: 'Citizen' },
   { key: 'officer', label: 'Officer' },
-  { key: 'supervisor', label: 'Supervisor' },
   { key: 'admin', label: 'Admin' },
 ]
 

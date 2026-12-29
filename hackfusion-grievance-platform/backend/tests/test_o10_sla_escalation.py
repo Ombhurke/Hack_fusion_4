@@ -154,7 +154,7 @@ def test_o10_auth_and_migration_pending_fallback() -> None:
     ) -> Iterator[_FakeConnection]:
         yield _FakeConnection(
             [
-                [("supervisor",)],
+                [("admin",)],
                 [
                     (
                         gid,
@@ -251,7 +251,7 @@ def test_o10_evaluate_idempotent_emission() -> None:
     assert len(audit_calls) == 1
     assert audit_calls[0][1][:4] == (
         None,
-        "supervisor",
+        "admin",
         "sla.escalation_evaluated",
         "app.grievances",
     )

@@ -1,4 +1,4 @@
-export type StaffRole = 'officer' | 'supervisor' | 'admin'
+export type StaffRole = 'officer' | 'admin'
 
 export interface StaffScopeItem {
   assignment_id: string

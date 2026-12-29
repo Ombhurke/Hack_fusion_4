@@ -57,7 +57,7 @@ export const B6EventFeedPanel: React.FC<B6EventFeedPanelProps> = ({
           >
             <option value="all">All permitted events</option>
             <option value="public">Public only</option>
-            {canViewRestricted ? <option value="restricted">Restricted (supervisor)</option> : null}
+            {canViewRestricted ? <option value="restricted">Restricted (admin)</option> : null}
           </select>
         </div>
       </div>

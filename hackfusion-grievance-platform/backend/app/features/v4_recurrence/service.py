@@ -177,7 +177,7 @@ class RecurrenceWatchService:
             prior_resolution_id=watch.prior_resolution_id,
             prior_epoch=watch.prior_epoch,
             current_epoch=watch.prior_epoch,
-            outcome="ROUTED_TO_SUPERVISOR_REVIEW",
+            outcome="ESCALATED_UNSTAFFED_QUEUE",
             recorded_at=report.occurred_at,
             no_fanout_reopening=True,
         )

@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from datetime import UTC, date, datetime, time
 
 from fastapi import HTTPException, status
+from psycopg import Connection, errors
 
 from app.core.auth import AuthenticatedCitizen
 from app.core.config import Settings
@@ -28,6 +29,7 @@ from app.schemas.officer_workload import (
     SlaBreakdownSummary,
     SlaStateFilter,
     UnassignedWorkloadSummary,
+    WorkloadAssignmentRecommendation,
     WorkloadDataAvailability,
     WorkloadSortOption,
 )
@@ -130,6 +132,9 @@ def get_officer_workload_distribution(
     clean_officer_key = (
         query.officer_key.strip() if query.officer_key and query.officer_key.strip() else None
     )
+
+    officer_extra_counts: dict[uuid.UUID, tuple[int, int]] = {}
+    staff_roster_uuids: list[uuid.UUID] = []
 
     with open_rls_transaction(actor.user_id, settings) as conn:
         permitted_depts = _load_active_staff_scope(conn, actor.user_id)
@@ -388,7 +393,63 @@ def get_officer_workload_distribution(
             """
         ).fetchall()
 
+        if isinstance(conn, Connection):
+            try:
+                with conn.cursor() as cur:
+                    cur.execute("SAVEPOINT o8_officer_stage_counts")
+                    cur.execute(
+                        f"""
+                        SELECT
+                            g.assigned_officer_id,
+                            COUNT(*) FILTER (
+                                WHERE g.status IN (
+                                    'TRIAGE_PENDING',
+                                    'NEEDS_CLARIFICATION',
+                                    'RESOLUTION_PENDING_REVIEW'
+                                )
+                            )::int AS pending_rev,
+                            COUNT(*) FILTER (WHERE g.status = 'IN_PROGRESS')::int AS in_prog
+                        FROM app.grievances g
+                        WHERE {combined_where}
+                          AND g.assigned_officer_id IS NOT NULL
+                        GROUP BY g.assigned_officer_id;
+                        """,
+                        tuple(where_params),
+                    )
+                    for orow in cur.fetchall():
+                        officer_extra_counts[orow[0]] = (int(orow[1]), int(orow[2]))
+                    cur.execute("RELEASE SAVEPOINT o8_officer_stage_counts")
+            except (errors.UndefinedTable, errors.UndefinedColumn, errors.InsufficientPrivilege):
+                with conn.cursor() as cur:
+                    cur.execute("ROLLBACK TO SAVEPOINT o8_officer_stage_counts")
+
+            try:
+                with conn.cursor() as cur:
+                    cur.execute("SAVEPOINT o8_staff_roster")
+                    target_d_ids = (
+                        [query.department_id]
+                        if query.department_id is not None
+                        else dept_ids
+                    )
+                    cur.execute(
+                        """
+                        SELECT DISTINCT sa.user_id
+                        FROM app.staff_assignments sa
+                        WHERE sa.department_id = ANY(%s)
+                          AND sa.is_active = true
+                          AND sa.role IN ('officer', 'admin')
+                        ORDER BY sa.user_id ASC;
+                        """,
+                        (target_d_ids,),
+                    )
+                    staff_roster_uuids = [r[0] for r in cur.fetchall()]
+                    cur.execute("RELEASE SAVEPOINT o8_staff_roster")
+            except (errors.UndefinedTable, errors.UndefinedColumn, errors.InsufficientPrivilege):
+                with conn.cursor() as cur:
+                    cur.execute("ROLLBACK TO SAVEPOINT o8_staff_roster")
+
     officer_buckets: list[OfficerWorkloadBucket] = []
+    bucket_by_uuid: dict[uuid.UUID, OfficerWorkloadBucket] = {}
     for row in officer_rows:
         off_uuid = row[0]
         o_key = scoped_officer_key(off_uuid)
@@ -397,24 +458,29 @@ def get_officer_workload_distribution(
         share = (
             round((assigned_total / total_grievances) * 100.0, 1) if total_grievances > 0 else 0.0
         )
-        officer_buckets.append(
-            OfficerWorkloadBucket(
-                officer_key=o_key,
-                display_label=_privacy_officer_label(o_key, is_current_actor=is_self),
-                is_current_actor=is_self,
-                directory_available=False,
-                assigned_total=assigned_total,
-                active_assigned=int(row[2]),
-                resolved_assigned=int(row[3]),
-                critical_count=int(row[4]),
-                high_count=int(row[5]),
-                medium_count=int(row[6]),
-                low_count=int(row[7]),
-                unspecified_priority_count=int(row[8]),
-                overdue_count=int(row[9]),
-                share_of_total_percent=share,
-            )
+        p_rev, in_prog = officer_extra_counts.get(off_uuid, (0, 0))
+        resolved_val = int(row[3])
+        bucket = OfficerWorkloadBucket(
+            officer_key=o_key,
+            display_label=_privacy_officer_label(o_key, is_current_actor=is_self),
+            is_current_actor=is_self,
+            directory_available=False,
+            assigned_total=assigned_total,
+            active_assigned=int(row[2]),
+            resolved_assigned=resolved_val,
+            pending_review_count=p_rev,
+            in_progress_count=in_prog,
+            completed_count=resolved_val,
+            critical_count=int(row[4]),
+            high_count=int(row[5]),
+            medium_count=int(row[6]),
+            low_count=int(row[7]),
+            unspecified_priority_count=int(row[8]),
+            overdue_count=int(row[9]),
+            share_of_total_percent=share,
         )
+        officer_buckets.append(bucket)
+        bucket_by_uuid[off_uuid] = bucket
 
     sorted_buckets = _sort_officer_buckets(officer_buckets, query.sort)
 
@@ -451,6 +517,50 @@ def get_officer_workload_distribution(
         for r in jur_rows
     ]
 
+    pending_review_dept = (
+        status_breakdown.get("TRIAGE_PENDING", 0)
+        + status_breakdown.get("NEEDS_CLARIFICATION", 0)
+        + status_breakdown.get("RESOLUTION_PENDING_REVIEW", 0)
+    )
+    in_progress_dept = status_breakdown.get("IN_PROGRESS", 0)
+
+    recommendations: list[WorkloadAssignmentRecommendation] = []
+    candidate_pool: list[tuple[uuid.UUID, int, int]] = []
+    seen_roster = set(staff_roster_uuids) | set(bucket_by_uuid.keys())
+    for uid in seen_roster:
+        b = bucket_by_uuid.get(uid)
+        candidate_pool.append(
+            (uid, b.active_assigned if b else 0, b.overdue_count if b else 0)
+        )
+    if len(candidate_pool) >= 2:
+        candidate_pool.sort(key=lambda t: (t[1], t[2], str(t[0])))
+        for uid, act_cnt, ovd_cnt in candidate_pool[:3]:
+            o_key = scoped_officer_key(uid)
+            lbl = _privacy_officer_label(o_key, is_current_actor=(uid == actor.user_id))
+            recommendations.append(
+                WorkloadAssignmentRecommendation(
+                    officer_key=o_key,
+                    display_label=lbl,
+                    active_assigned=act_cnt,
+                    overdue_count=ovd_cnt,
+                    is_advisory=True,
+                    recommendation_reason=(
+                        f"Advisory: {act_cnt} active case(s), {ovd_cnt} overdue in department."
+                    ),
+                )
+            )
+        rec_available = True
+        rec_note = (
+            "Advisory assignment suggestions ranked by lowest active & overdue workload. "
+            "Officer confirmation is required."
+        )
+    else:
+        rec_available = False
+        rec_note = (
+            "Insufficient multi-officer roster data in current scope "
+            "for comparative assignment recommendation."
+        )
+
     sla_data_present = (overdue_cnt + on_track_cnt) > 0
     availability_note = (
         "Staff directory display names await Developer B O2 integration; "
@@ -467,6 +577,9 @@ def get_officer_workload_distribution(
             unassigned_grievances=unassigned_cnt,
             active_grievances=active_cnt,
             resolved_grievances=resolved_cnt,
+            pending_review_grievances=pending_review_dept,
+            in_progress_grievances=in_progress_dept,
+            completed_grievances=resolved_cnt,
             overdue_grievances=overdue_cnt,
             on_track_grievances=on_track_cnt,
             missing_sla_grievances=missing_sla_cnt,
@@ -521,11 +634,14 @@ def get_officer_workload_distribution(
             jurisdictions=jurisdictions,
         ),
         officer_filter_options=officer_filter_options,
+        assignment_recommendations=recommendations,
         metric_definitions=METRIC_DEFINITIONS,
         data_availability=WorkloadDataAvailability(
             has_active_staff_assignments=len(permitted_depts) > 0,
             staff_directory_available=False,
             sla_data_present=sla_data_present,
+            recommendation_available=rec_available,
+            recommendation_note=rec_note,
             note=availability_note,
         ),
     )

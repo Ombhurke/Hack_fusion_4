@@ -77,7 +77,7 @@ export function deriveNodeActivityState(
   if (replayTs !== null) {
     const nodeFinishMs = node.finished_at ? Date.parse(node.finished_at) : null
     if (nodeFinishMs === null || !Number.isFinite(nodeFinishMs) || nodeFinishMs > replayTs) {
-      if (node.assignment_kind === 'supervisor_root' && node.children_spawned > 0) {
+      if (!node.parent_id && node.children_spawned > 0) {
         return 'Delegating work'
       }
       return 'Investigating'
@@ -103,7 +103,7 @@ export function deriveNodeActivityState(
         receipts.length > 0 ? String(receipts[receipts.length - 1].tool_name ?? '') : ''
       if (lastTool === 'knowledge.retrieve') return 'Retrieving knowledge'
       if (lastTool === 'history.search') return 'Comparing historical cases'
-      if (node.assignment_kind === 'supervisor_root') return 'Understanding grievance'
+      if (!node.parent_id) return 'Understanding grievance'
       return 'Investigating'
     }
     default:
@@ -133,7 +133,7 @@ export function buildExecutionRunOptions(
   const byRunId = new Map<string, ExecutionRunOption>()
 
   for (const a of assignments) {
-    if (a.assignment_kind !== 'supervisor_root' && a.parent_id) continue
+    if (a.parent_id) continue
     const rid = a.workflow_run_id
     if (!rid || byRunId.has(rid)) continue
     const shortId = rid.slice(0, 8)

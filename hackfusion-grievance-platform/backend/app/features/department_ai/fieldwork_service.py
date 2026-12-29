@@ -158,7 +158,7 @@ class CreateFieldWorkTaskRequest(BaseModel):
     work_item_id: UUID | None = None
     employee_run_id: UUID | None = None
     owner_user_id: UUID | None = None
-    owner_role: Literal["officer", "supervisor", "field_team", "contractor"] = "officer"
+    owner_role: Literal["officer", "field_team", "contractor"] = "officer"
     priority: Literal["LOW", "MEDIUM", "HIGH", "CRITICAL"] = "MEDIUM"
     action_required: str = Field(min_length=3, max_length=600)
     reason: str = Field(default="", max_length=800)
@@ -177,7 +177,7 @@ class FieldWorkTaskActionRequest(BaseModel):
     note: str = Field(default="", max_length=1000)
     evidence_refs: list[str] = Field(default_factory=list, max_length=20)
     new_owner_user_id: UUID | None = None
-    new_owner_role: Literal["officer", "supervisor", "field_team", "contractor"] | None = None
+    new_owner_role: Literal["officer", "field_team", "contractor"] | None = None
     new_contact_id: UUID | None = None
 
 

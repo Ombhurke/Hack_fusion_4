@@ -33,7 +33,7 @@ from app.features.bulk_assignment.schemas import (
     BulkPreviewResponse,
 )
 
-_ROLE_PRIORITY: dict[str, int] = {"admin": 3, "supervisor": 2, "officer": 1}
+_ROLE_PRIORITY: dict[str, int] = {"admin": 2, "officer": 1}
 
 
 def _compute_preview_hash(
@@ -77,7 +77,7 @@ def _resolve_actor_role(
                     FROM app.staff_assignments
                     WHERE user_id = %s
                       AND is_active = true
-                      AND role IN ('officer', 'supervisor', 'admin')
+                      AND role IN ('officer', 'admin')
                     """,
                     (user_id,),
                 )
@@ -92,7 +92,7 @@ def _resolve_actor_role(
                     FROM app.staff_assignments
                     WHERE user_id = %s
                       AND is_active = true
-                      AND role IN ('officer', 'supervisor', 'admin')
+                      AND role IN ('officer', 'admin')
                     """,
                     (user_id,),
                 )
@@ -105,7 +105,7 @@ def _resolve_actor_role(
                 FROM app.staff_assignments
                 WHERE user_id = %s
                   AND is_active = true
-                  AND role IN ('officer', 'supervisor', 'admin')
+                  AND role IN ('officer', 'admin')
                 """,
                 (user_id,),
             )
@@ -113,7 +113,7 @@ def _resolve_actor_role(
     if not rows:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Active supervisor or administrator role required for bulk assignment.",
+            detail="Active officer or administrator role required for bulk assignment.",
         )
     valid: list[tuple[str, uuid.UUID | None, uuid.UUID | None]] = []
     saw_expired = False
@@ -132,7 +132,7 @@ def _resolve_actor_role(
             detail=(
                 "Staff role assignment has expired."
                 if saw_expired
-                else "Active supervisor or administrator role required for bulk assignment."
+                else "Active officer or administrator role required for bulk assignment."
             ),
         )
     has_scope_meta = any(r[1] is not None for r in valid)
@@ -152,10 +152,10 @@ def _resolve_actor_role(
     else:
         best = max((r[0] for r in valid), key=lambda role: _ROLE_PRIORITY.get(role, 0))
 
-    if best not in {"supervisor", "admin"}:
+    if best not in {"officer", "admin"}:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Supervisor or administrator authority is required for bulk assignment.",
+            detail="Officer or administrator authority is required for bulk assignment.",
         )
     return best
 
@@ -319,7 +319,7 @@ def execute_bulk_assignment(
     with open_rls_transaction(actor.user_id, settings=settings) as conn:
         strict_db = _is_strict_db(conn)
         actor_role = _resolve_actor_role(conn, actor.user_id)
-        actor_kind = "supervisor" if actor_role in {"supervisor", "admin"} else "officer"
+        actor_kind = "admin" if actor_role == "admin" else "officer"
 
         if payload.preview_hash:
             _, current_hash = _build_preview_in_tx(
@@ -615,7 +615,7 @@ def execute_bulk_assignment(
                         grievance_id=gid,
                         tracking_ref=None,
                         outcome="failed",
-                        message="Supervisor update migration pending",
+                        message="Staff update migration pending",
                     )
                 )
 

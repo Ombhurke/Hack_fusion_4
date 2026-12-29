@@ -429,7 +429,7 @@ class PostgresClassificationRepository:
         staff = conn.execute(
             """
             SELECT 1 FROM app.staff_assignments
-            WHERE user_id = %s AND is_active = true AND role IN ('officer', 'supervisor', 'admin')
+            WHERE user_id = %s AND is_active = true AND role IN ('officer', 'admin')
             LIMIT 1
             """,
             (str(actor_user_id),),
@@ -437,7 +437,7 @@ class PostgresClassificationRepository:
         if staff is None:
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
-                detail="Active officer, supervisor, or admin assignment required.",
+                detail="Active officer or admin assignment required.",
             )
 
     @staticmethod

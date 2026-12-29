@@ -61,7 +61,7 @@ class LifecycleEvidenceItem(BaseModel):
     resolution_attempt_id: uuid.UUID | None = None
     dispute_id: uuid.UUID | None = None
     uploaded_by: uuid.UUID
-    actor_role: Literal["officer", "supervisor", "admin", "citizen"]
+    actor_role: Literal["officer", "admin", "citizen"]
     original_filename: str
     verified_mime_type: str
     media_kind: LifecycleMediaKind

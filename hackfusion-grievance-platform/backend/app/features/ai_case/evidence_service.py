@@ -213,7 +213,7 @@ def ensure_b02_tool_registered(orchestrator: CaseIntelligenceOrchestrator) -> No
             RegisteredTool(
                 name=CaseDomainToolName.ANALYSE_EVIDENCE,
                 allowed_scopes=frozenset(
-                    {ActorScope.CITIZEN, ActorScope.OFFICER, ActorScope.SUPERVISOR}
+                    {ActorScope.CITIZEN, ActorScope.OFFICER, ActorScope.ADMIN}
                 ),
                 input_schema=EvidenceAnalysisRequest,
                 output_schema=EvidenceAnalysisResult,

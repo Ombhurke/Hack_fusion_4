@@ -294,7 +294,7 @@ class CanonicalDecisionEngine:
                         action_id=f"act_sup_{commit_id}",
                         logical_notice_id=f"notice_sup_{live_input.case_id}_{commit_id}",
                         channel="in_app",
-                        audience_key=f"supervisor_case:{live_input.case_id}",
+                        audience_key=f"staff_case:{live_input.case_id}",
                         visibility="staff_scoped",
                         redacted_facts={
                             "case_id": live_input.case_id,

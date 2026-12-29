@@ -247,8 +247,8 @@ def test_b06_denies_cross_department_cross_jurisdiction_and_sensitive_cases() ->
         )
         assert resp_jur.status_code == 403
 
-    # Sensitive case denied to unassigned officer and supervisor
-    sup_scope = _scope(role="supervisor", department_id=water_dept, jurisdiction_id=None)
+    # Sensitive case denied to unassigned officer and admin
+    admin_scope = _scope(role="admin", department_id=water_dept, jurisdiction_id=None)
     with (
         patch(
             "app.features.ai_case.copilot_service.open_rls_transaction",
@@ -258,7 +258,7 @@ def test_b06_denies_cross_department_cross_jurisdiction_and_sensitive_cases() ->
         ),
         patch(
             "app.features.ai_case.copilot_service.resolve_staff_scopes",
-            return_value=[sup_scope],
+            return_value=[admin_scope],
         ),
     ):
         resp_sens = client.post(

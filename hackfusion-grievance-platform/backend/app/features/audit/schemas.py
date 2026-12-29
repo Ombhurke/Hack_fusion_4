@@ -9,7 +9,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-AuditActorKind = Literal["citizen", "officer", "supervisor", "agent", "system"]
+AuditActorKind = Literal["citizen", "officer", "admin", "agent", "system"]
 AuditOutcome = Literal["SUCCEEDED", "DENIED", "FAILED"]
 
 _FORBIDDEN_METADATA_FRAGMENTS: tuple[str, ...] = (

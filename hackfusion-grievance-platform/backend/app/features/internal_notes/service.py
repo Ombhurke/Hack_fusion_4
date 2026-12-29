@@ -24,7 +24,7 @@ from app.features.internal_notes.schemas import (
     InternalNotesListResponse,
 )
 
-_ROLE_PRIORITY: dict[str, int] = {"admin": 3, "supervisor": 2, "officer": 1}
+_ROLE_PRIORITY: dict[str, int] = {"admin": 2, "officer": 1}
 
 
 def _resolve_staff_role(conn: Connection[Any], user_id: uuid.UUID) -> str:
@@ -35,7 +35,7 @@ def _resolve_staff_role(conn: Connection[Any], user_id: uuid.UUID) -> str:
             FROM app.staff_assignments
             WHERE user_id = %s
               AND is_active = true
-              AND role IN ('officer', 'supervisor', 'admin')
+              AND role IN ('officer', 'admin')
             """,
             (user_id,),
         )
@@ -43,7 +43,7 @@ def _resolve_staff_role(conn: Connection[Any], user_id: uuid.UUID) -> str:
     if not rows:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Active officer or supervisor role required for internal notes.",
+            detail="Active officer or admin role required for internal notes.",
         )
     return max((str(row[0]) for row in rows), key=lambda role: _ROLE_PRIORITY.get(role, 0))
 

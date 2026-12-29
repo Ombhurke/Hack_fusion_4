@@ -1,6 +1,6 @@
 export type AdminUserType = 'Admin' | 'Citizen' | 'Officer'
 export type AdminUserStatus = 'Active' | 'Expired' | 'Inactive' | 'Pending'
-export type AdminStaffRole = 'officer' | 'supervisor' | 'admin'
+export type AdminStaffRole = 'officer' | 'admin'
 export type EffectiveAssignmentStatus = 'active' | 'expired' | 'revoked'
 
 export interface AdminSessionStatus {

@@ -193,10 +193,11 @@ def test_dept_scoped_admin_cannot_provision_other_dept_or_when_expired(monkeypat
         "/api/v1/access/provision-staff",
         json={
             "target_user_id": str(target_id),
-            "assigned_role": "supervisor",
+            "assigned_role": "officer",
             "department_id": str(dept_a),
+            "jurisdiction_id": str(uuid.uuid4()),
             "action": "ASSIGN",
-            "reason": "Promote supervisor",
+            "reason": "Assign officer",
         },
     )
     assert r_exp.status_code == 403
@@ -207,8 +208,9 @@ def test_dept_scoped_admin_cannot_provision_other_dept_or_when_expired(monkeypat
         "/api/v1/access/provision-staff",
         json={
             "target_user_id": str(target_id),
-            "assigned_role": "supervisor",
+            "assigned_role": "officer",
             "department_id": str(dept_b),
+            "jurisdiction_id": str(uuid.uuid4()),
             "action": "ASSIGN",
             "reason": "Cross department attempt",
         },
@@ -220,13 +222,27 @@ def test_dept_scoped_admin_cannot_provision_other_dept_or_when_expired(monkeypat
         "/api/v1/access/provision-staff",
         json={
             "target_user_id": str(target_id),
-            "assigned_role": "supervisor",
+            "assigned_role": "officer",
             "department_id": str(dept_a),
+            "jurisdiction_id": str(uuid.uuid4()),
             "action": "ASSIGN",
             "reason": "Valid dept A assignment",
         },
     )
     assert r_ok.status_code == 200
+
+    # Deprecated supervisor role is rejected -> 422
+    r_sup = client.post(
+        "/api/v1/access/provision-staff",
+        json={
+            "target_user_id": str(target_id),
+            "assigned_role": "supervisor",
+            "department_id": str(dept_a),
+            "action": "ASSIGN",
+            "reason": "Removed supervisor role attempt",
+        },
+    )
+    assert r_sup.status_code == 422
 
 
 def test_directory_classification_supervisor_dept_admin_multirole_expired_and_503(
@@ -257,11 +273,11 @@ def test_directory_classification_supervisor_dept_admin_multirole_expired_and_50
                 res.fetchall.return_value = [
                     (
                         sup_id,
-                        "Sup Only",
+                        "Officer Only",
                         "sup@example.gov.in",
                         "Officer",
                         False,
-                        ["supervisor"],
+                        ["officer"],
                         d1,
                         "Dept Alpha",
                         None,
@@ -325,15 +341,16 @@ def test_directory_classification_supervisor_dept_admin_multirole_expired_and_50
     body = resp.json()
     assert body["total"] == 3
     by_email = {i["email"]: i for i in body["items"]}
-    assert by_email["sup@example.gov.in"]["staff_roles"] == ["supervisor"]
+    assert by_email["sup@example.gov.in"]["staff_roles"] == ["officer"]
     assert by_email["sup@example.gov.in"]["user_type"] != "Citizen"
     assert by_email["da@example.gov.in"]["assigned_departments"] == ["Dept Alpha", "Dept Beta"]
     assert by_email["exp@example.gov.in"]["status"] == "Expired"
 
-    # When new RPC missing, staff/supervisor/dept_admin/expired return honest 503.
+    # When new RPC missing, staff/dept_admin/expired return honest 503.
     mode["v2"] = False
-    assert client.get("/api/v1/admin/users?user_type=supervisor").status_code == 503
+    assert client.get("/api/v1/admin/users?user_type=dept_admin").status_code == 503
     assert client.get("/api/v1/admin/users?officer_status=expired").status_code == 503
+    assert client.get("/api/v1/admin/users?user_type=supervisor").status_code == 422
 
 
 def test_duplicate_invite_prevented_and_partial_failure_returns_user_id(monkeypatch) -> None:
@@ -411,12 +428,13 @@ def test_cross_portal_supervisor_citizen_and_unstaffed_scopes(monkeypatch) -> No
     def _sup_tx(_uid, settings=None):
         conn = MagicMock()
         cur = conn.cursor.return_value.__enter__.return_value
-        cur.fetchall.return_value = [("supervisor", None)]
+        cur.fetchall.return_value = [("officer", None)]
         cur.fetchone.return_value = (False,)
         yield conn
 
     monkeypatch.setattr("app.features.access_hierarchy.service.open_rls_transaction", _sup_tx)
-    assert evaluate_access(sup_id, "grievance:supervisor_review", _make_settings()).is_allowed
+    assert evaluate_access(sup_id, "grievance:view_dept", _make_settings()).is_allowed
+    assert not evaluate_access(sup_id, "grievance:supervisor_review", _make_settings()).is_allowed
     assert not evaluate_access(sup_id, "admin:manage_staff", _make_settings()).is_allowed
 
     @contextmanager

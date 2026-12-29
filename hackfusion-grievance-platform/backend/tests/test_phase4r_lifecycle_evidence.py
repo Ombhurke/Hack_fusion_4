@@ -392,9 +392,9 @@ def test_stale_resolution_version_preserves_staged_evidence_and_multi_attempt_fl
         )
     assert stale_res.status_code == 409
 
-    # Verify update_attempt_on_supervisor_decision_in_tx behavior for RETURN vs APPROVE
+    # Verify update_attempt_on_review_decision_in_tx behavior for RETURN vs APPROVE
     conn_return = _ScriptedLifecycleConn([(True,), (attempt_id,), None])
-    lifecycle_evidence_service.update_attempt_on_supervisor_decision_in_tx(
+    lifecycle_evidence_service.update_attempt_on_review_decision_in_tx(
         conn_return,  # type: ignore[arg-type]
         grievance_id=gid,
         decision="RETURN_TO_OFFICER",
@@ -406,7 +406,7 @@ def test_stale_resolution_version_preserves_staged_evidence_and_multi_attempt_fl
     assert not any("CASE_PARTICIPANTS" in sql for sql, _ in conn_return.executed)
 
     conn_approve = _ScriptedLifecycleConn([(True,), (attempt_id,), None, None])
-    lifecycle_evidence_service.update_attempt_on_supervisor_decision_in_tx(
+    lifecycle_evidence_service.update_attempt_on_review_decision_in_tx(
         conn_approve,  # type: ignore[arg-type]
         grievance_id=gid,
         decision="APPROVE_RESOLUTION",

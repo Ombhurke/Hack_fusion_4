@@ -86,9 +86,26 @@ def test_g10_auth_scope_and_date_validation() -> None:
         resp_403 = client.get("/api/v1/map/temporal-views?date_from=2026-10-01&date_to=2026-11-30")
     assert resp_403.status_code == 403
 
-    # Supervisor scoped to DEPT_A requesting DEPT_B -> 403
+    # Officer scoped to DEPT_A requesting DEPT_B -> 403
     @contextmanager
-    def _dept_a_supervisor(_uid, settings=None):
+    def _dept_a_officer(_uid, settings=None):
+        yield FakeConn(
+            lambda sql, _p: (
+                FakeCursor(rows=[("officer", DEPT_A, None)])
+                if "FROM app.staff_assignments" in sql
+                else FakeCursor(rows=[])
+            )
+        )
+
+    with patch("app.services.temporal_geo_service.open_rls_transaction", _dept_a_officer):
+        resp_cross = client.get(
+            f"/api/v1/map/temporal-views?date_from=2026-10-01&date_to=2026-11-30&department_id={DEPT_B}"
+        )
+    assert resp_cross.status_code == 403
+
+    # Removed 'supervisor' role must also be denied (403)
+    @contextmanager
+    def _removed_supervisor(_uid, settings=None):
         yield FakeConn(
             lambda sql, _p: (
                 FakeCursor(rows=[("supervisor", DEPT_A, None)])
@@ -97,17 +114,17 @@ def test_g10_auth_scope_and_date_validation() -> None:
             )
         )
 
-    with patch("app.services.temporal_geo_service.open_rls_transaction", _dept_a_supervisor):
-        resp_cross = client.get(
-            f"/api/v1/map/temporal-views?date_from=2026-10-01&date_to=2026-11-30&department_id={DEPT_B}"
+    with patch("app.services.temporal_geo_service.open_rls_transaction", _removed_supervisor):
+        resp_sup = client.get(
+            f"/api/v1/map/temporal-views?date_from=2026-10-01&date_to=2026-11-30&department_id={DEPT_A}"
         )
-    assert resp_cross.status_code == 403
+    assert resp_sup.status_code == 403
 
 
 def test_g10_temporal_aggregation_suppression_boundaries_and_comparison() -> None:
     fake_conn = FakeConn(
         lambda sql, _p: (
-            FakeCursor(rows=[("supervisor", DEPT_A, None)])
+            FakeCursor(rows=[("admin", DEPT_A, None)])
             if "FROM app.staff_assignments" in sql
             else FakeCursor(
                 rows=[

@@ -187,7 +187,7 @@ def test_o2_assign_grievance_and_reject_closed() -> None:
     assert len(audit_calls) == 1
     assert audit_calls[0][1][:5] == (
         gid,
-        "supervisor",
+        "admin",
         "grievance.assigned",
         "app.grievances",
         str(gid),

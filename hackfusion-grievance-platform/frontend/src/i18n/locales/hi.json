@@ -1049,7 +1049,6 @@
     "loadError": "विभाग प्रदर्शन विश्लेषण लोड करने में असमर्थ।",
     "retry": "पुनः प्रयास करें",
     "provenanceLiveBadge": "लाइव परिचालन डेटा",
-    "supervisorScopeBadge": "पर्यवेक्षक अंतर-विभागीय दायरा",
     "singleDeptScopeBadge": "एकल-विभाग सीमित दृश्य",
     "attributionNotice": "सभी आंकड़े शिकायत के वर्तमान विभाग आवंटन पर आधारित हैं। ड्राफ्ट शामिल नहीं हैं।",
     "filtersHeading": "प्रदर्शन फ़िल्टर",
@@ -1116,7 +1115,8 @@
       "medianDuration": "माध्य अवधि",
       "prioritySplit": "प्राथमिकता लंबित",
       "drillIn": "कतार"
-    }
+    },
+    "multiDeptScopeBadge": "अंतर-विभागीय अंतर-विभागीय दायरा"
   },
   "officerCalendar": {
     "navTab": "कैलेंडर",
@@ -1197,7 +1197,6 @@
     "actorTypes": {
       "citizen": "नागरिक",
       "officer": "अधिकारी",
-      "supervisor": "पर्यवेक्षक",
       "agent": "एजेंट",
       "system": "सिस्टम"
     },
@@ -1360,52 +1359,6 @@
     "emptyHeading": "इस दायरे में कोई स्कोरकार्ड डेटा नहीं",
     "emptyBody": "स्कोरकार्ड देखने के लिए विभाग या दिनांक फ़िल्टर बदलें।"
   },
-  "supervisorReview": {
-    "eyebrow": "पर्यवेक्षक शासन",
-    "heading": "पर्यवेक्षक समीक्षा और स्वीकृति कतार",
-    "filterLabel": "कतार दृश्य",
-    "forbiddenMessage": "पर्यवेक्षक या प्रशासक भूमिका आवश्यक है।",
-    "loadError": "पर्यवेक्षक समीक्षा कतार लोड करने में असमर्थ।",
-    "noteRequiredError": "कृपया कम से कम 5 अक्षरों का निर्णय कारण दर्ज करें।",
-    "decisionError": "पर्यवेक्षक निर्णय सहेजने में असमर्थ।",
-    "decisionSuccess": "{ref} हेतु निर्णय सहेजा गया: नई स्थिति {status}।",
-    "loading": "समीक्षा कतार लोड हो रही है...",
-    "empty": "वर्तमान में किसी प्रकरण को पर्यवेक्षक समीक्षा की आवश्यकता नहीं है।",
-    "queueListLabel": "पर्यवेक्षक समीक्षा प्रकरण",
-    "reviewCaseAction": "समीक्षा करें",
-    "decisionPanelTitle": "{ref} के लिए निर्णय",
-    "decisionNoteLabel": "निर्णय का आधार",
-    "decisionNotePlaceholder": "निरीक्षण प्रमाण या पुनः कार्य निर्देश लिखें...",
-    "approveAction": "निराकरण स्वीकृत करें",
-    "returnAction": "अधिकारी को वापस भेजें",
-    "closeAction": "प्रकरण बंद करें",
-    "filters": {
-      "pending_review": "निराकरण स्वीकृति लंबित",
-      "reopened": "पुनः खोली गई शिकायतें",
-      "escalated": "SLA समय-सीमा पार प्रकरण",
-      "all": "सभी समीक्षा प्रकरण"
-    },
-    "disputes": {
-      "eyebrow": "नागरिक विवाद निर्णय",
-      "heading": "निराकरण विवाद और पुनः खोलने की कतार",
-      "filterLabel": "विवाद कतार दृश्य",
-      "loadError": "नागरिक निराकरण विवाद लोड करने में असमर्थ।",
-      "decisionError": "विवाद निर्णय सहेजने में असमर्थ।",
-      "decisionSuccess": "{ref} के लिए विवाद निर्णय सहेजा गया: स्थिति अब {status} है।",
-      "loading": "नागरिक विवाद लोड हो रहे हैं...",
-      "empty": "वर्तमान फ़िल्टर में कोई नागरिक विवाद नहीं है।",
-      "listLabel": "नागरिक निराकरण विवाद",
-      "reviewAction": "विवाद की समीक्षा करें",
-      "decisionPanelTitle": "{ref} के लिए विवाद निर्णय",
-      "acceptReopenAction": "स्वीकार करें और पुनः खोलें",
-      "rejectAction": "विवाद अस्वीकार करें",
-      "filters": {
-        "pending": "समीक्षा लंबित",
-        "reviewed": "निर्णय पूर्ण",
-        "all": "सभी विवाद"
-      }
-    }
-  },
   "anonymisation": {
     "inspectorTitle": "पहचान अनामीकरण निरीक्षक",
     "inspectorSubtitle": "गोपनीयता-संरक्षित सार्वजनिक अनुमानों और DPDP अनुपालन की पुष्टि करें",
@@ -1525,7 +1478,6 @@
     "empty": "अभी तक कोई आंतरिक टिप्पणी दर्ज नहीं है।",
     "types": {
       "INVESTIGATION": "क्षेत्रीय जांच",
-      "SUPERVISOR_GUIDANCE": "पर्यवेक्षक निर्देश",
       "ESCALATION": "एस्केलेशन विवरण",
       "HANDOFF": "हस्तांतरण टिप्पणी"
     }
@@ -1625,7 +1577,7 @@
     "draftReplyHeading": "नागरिक उत्तर ड्राफ़्ट (अधिकारी समीक्षा आवश्यक)",
     "resolutionHeading": "AI समाधान सत्यापन",
     "unresolvedPointsHeading": "चिह्नित अनसुलझे बिंदु",
-    "supervisorDashboardTitle": "पर्यवेक्षक केस-ऑपरेशन AI डैशबोर्ड",
+    "supervisorDashboardTitle": "विभागीय केस-ऑपरेशन AI डैशबोर्ड",
     "metricPreparedDrafts": "AI तैयार ड्राफ़्ट",
     "metricSubmittedDrafts": "नागरिक द्वारा सबमिट",
     "metricTriageCount": "वर्गीकरण सुझाव",

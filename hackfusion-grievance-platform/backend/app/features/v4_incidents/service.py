@@ -472,7 +472,6 @@ class SharedIncidentCoordinator:
             cross_dept = bool(
                 viewer_department_code
                 and viewer_department_code != inc.lead_department_code
-                and viewer_role != "supervisor"
                 and viewer_role != "admin"
             )
             if cross_dept and not any(t.supervisor_approved_metadata for t in inc.tasks):
@@ -494,7 +493,7 @@ class SharedIncidentCoordinator:
                 )
             ]
             actions = ["inspect_list"]
-            if viewer_role in {"officer", "supervisor", "admin"} and not cross_dept:
+            if viewer_role in {"officer", "admin"} and not cross_dept:
                 actions.extend(["link_case", "split_case"])
                 if inc.review_required:
                     actions.append("review_ambiguous_match")

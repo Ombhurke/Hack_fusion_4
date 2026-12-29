@@ -14,7 +14,7 @@ from app.features.department_ai.classification_schemas import (
 )
 from app.features.department_ai.schemas import DepartmentAiRunRecord
 
-AssignmentKind = Literal["supervisor_root", "department_work", "consult"]
+AssignmentKind = Literal["department_work", "consult"]
 AssignmentStatus = Literal[
     "queued",
     "running",

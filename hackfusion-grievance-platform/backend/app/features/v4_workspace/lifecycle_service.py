@@ -458,11 +458,11 @@ def evaluate_final_resolution_gate(
         reasons.append(f"Grievance is already {official_status}.")
 
     if outcome_l in {"partial", "unresolved"} and not (
-        override_dispute and top_role in {"supervisor", "admin"}
+        override_dispute and top_role in {"officer", "admin"}
     ):
         reasons.append(
             f"Citizen reported '{outcome_l}' in the current verification cycle. "
-            "Request rework, escalate for review, or obtain supervisor override."
+            "Request rework, escalate for review, or apply authorized dispute override."
         )
 
     if outcome_l == "unsure" and verified_total == 0:
@@ -909,7 +909,7 @@ class PostgresV4LifecycleCoordinator:
                 WHERE sa.user_id = %s
                   AND sa.is_active = true
                   AND (sa.expires_at IS NULL OR sa.expires_at > now())
-                  AND sa.role IN ('officer', 'supervisor', 'admin')
+                  AND sa.role IN ('officer', 'admin')
                 """,
                 (actor.user_id,),
             ).fetchall()
@@ -942,7 +942,7 @@ class PostgresV4LifecycleCoordinator:
                     detail="Grievance not found or outside caller authorization scope.",
                 )
             top_role = "citizen"
-            rank = {"admin": 3, "supervisor": 2, "officer": 1}
+            rank = {"admin": 2, "officer": 1}
             if role_rows:
                 top_role = max((str(r[0]) for r in role_rows), key=lambda x: rank.get(x, 0))
             return {

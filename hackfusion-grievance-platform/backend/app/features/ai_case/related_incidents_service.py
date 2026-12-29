@@ -303,7 +303,7 @@ def ensure_b05_tool_registered(orchestrator: CaseIntelligenceOrchestrator) -> No
             RegisteredTool(
                 name=CaseDomainToolName.DETECT_RELATED_INCIDENTS,
                 allowed_scopes=frozenset(
-                    {ActorScope.CITIZEN, ActorScope.OFFICER, ActorScope.SUPERVISOR}
+                    {ActorScope.CITIZEN, ActorScope.OFFICER, ActorScope.ADMIN}
                 ),
                 input_schema=RelatedIncidentsDetectRequest,
                 output_schema=RelatedIncidentDetectionResult,
@@ -343,7 +343,7 @@ def authorize_related_incidents_context(
                 LEFT JOIN app.jurisdictions j ON j.id = sa.jurisdiction_id
                 WHERE sa.user_id = %s
                   AND sa.is_active = true
-                  AND sa.role IN ('officer', 'supervisor', 'admin')
+                  AND sa.role IN ('officer', 'admin')
                 ORDER BY sa.created_at ASC
                 """,
                 (actor_user_id,),
@@ -390,11 +390,9 @@ def authorize_related_incidents_context(
     if not scopes:
         derived_scope = ActorScope.CITIZEN
     else:
-        prio = {"admin": 3, "supervisor": 2, "officer": 1}
+        prio = {"admin": 2, "officer": 1}
         best_role = max(scopes, key=lambda item: prio.get(item.role, 0)).role
-        derived_scope = (
-            ActorScope.SUPERVISOR if best_role in {"supervisor", "admin"} else ActorScope.OFFICER
-        )
+        derived_scope = ActorScope.ADMIN if best_role == "admin" else ActorScope.OFFICER
     is_admin_global = any(s.role == "admin" and s.department_id is None for s in scopes)
 
     def _lookup_and_verify(ref: str, claimed_citizen_id: str) -> None:
@@ -438,11 +436,8 @@ def authorize_related_incidents_context(
                         status_code=status.HTTP_403_FORBIDDEN,
                         detail="Sensitive grievance candidate requires assigned officer access.",
                     )
-                if derived_scope == ActorScope.SUPERVISOR:
-                    raise HTTPException(
-                        status_code=status.HTTP_403_FORBIDDEN,
-                        detail="Sensitive grievance candidate restricted from supervisor scope.",
-                    )
+                if derived_scope == ActorScope.ADMIN:
+                    pass  # department admin has clearance unless platform policy restricts elsewhere
 
     _lookup_and_verify(req.source_grievance_id, req.source_citizen_user_id)
     for cand in req.candidates:
