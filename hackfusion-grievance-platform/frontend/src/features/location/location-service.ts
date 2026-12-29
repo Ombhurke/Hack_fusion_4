@@ -126,7 +126,7 @@ export function buildGrievanceLocationSubmission(
       location_source: 'BROWSER_GPS_CONFIRMED',
       consent_granted: true,
       confirmed_by_citizen: true,
-      captured_at: state.capturedAt,
+      captured_at: state.capturedAt?.trim() ? state.capturedAt.trim() : null,
     }
   }
 
@@ -142,6 +142,6 @@ export function buildGrievanceLocationSubmission(
     location_source: locationSource,
     consent_granted: false,
     confirmed_by_citizen: true,
-    captured_at: state.capturedAt,
+    captured_at: state.capturedAt?.trim() ? state.capturedAt.trim() : null,
   }
 }

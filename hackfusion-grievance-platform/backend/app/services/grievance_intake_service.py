@@ -58,6 +58,12 @@ class CategoryPolicySnapshot:
     identity_hiding: bool
     default_priority: str
     auto_resolution_allowed: bool
+    required_fields: tuple[str, ...] = ()
+    evidence_mode: str | None = None
+    escalation_supervisor_hours: int = 24
+    escalation_senior_hours: int = 12
+    require_review: bool = False
+    policy_version: str = "V1"
 
 
 @dataclass(frozen=True)
@@ -118,6 +124,12 @@ def load_category_policy(
         identity_hiding=auth.identity_hiding,
         default_priority=auth.default_priority,
         auto_resolution_allowed=auth.auto_resolution_allowed,
+        required_fields=auth.required_fields,
+        evidence_mode=auth.evidence_mode,
+        escalation_supervisor_hours=auth.escalation_supervisor_hours,
+        escalation_senior_hours=auth.escalation_senior_hours,
+        require_review=auth.require_review,
+        policy_version=auth.policy_version,
     )
 
 
@@ -178,6 +190,7 @@ def create_grievance_record_in_tx(
     incident_duration: str | None = None,
     reference_number: str | None = None,
     desired_outcome: str | None = None,
+    policy_answers: dict[str, Any] | None = None,
     tracking_ref_override: str | None = None,
     priority_override: str | None = None,
     status_reason_code: str = "CITIZEN_SUBMITTED",
@@ -348,6 +361,42 @@ def create_grievance_record_in_tx(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="Unable to allocate a unique grievance reference. Please try again.",
         )
+
+    if (
+        policy_answers
+        or category.policy_version != "V1"
+        or category.require_review
+        or category.evidence_mode
+    ):
+        try:
+            conn.execute("SAVEPOINT sp_grievance_v4_meta")
+            conn.execute(
+                """
+                UPDATE app.grievances
+                SET policy_answers = %s::jsonb,
+                    policy_version = %s,
+                    requires_human_review = %s,
+                    evidence_mode = %s,
+                    escalation_supervisor_hours = %s,
+                    escalation_senior_hours = %s
+                WHERE id = %s;
+                """,
+                (
+                    json.dumps(policy_answers or {}),
+                    category.policy_version,
+                    bool(category.require_review or not category.auto_resolution_allowed),
+                    category.evidence_mode,
+                    category.escalation_supervisor_hours,
+                    category.escalation_senior_hours,
+                    g_row[0],
+                ),
+            )
+            conn.execute("RELEASE SAVEPOINT sp_grievance_v4_meta")
+        except Exception:
+            try:
+                conn.execute("ROLLBACK TO SAVEPOINT sp_grievance_v4_meta")
+            except Exception:
+                pass
 
     grievance_id: uuid.UUID = g_row[0]
     tracking_ref = str(g_row[1]) if len(g_row) > 1 and g_row[1] else candidate_ref
@@ -807,6 +856,7 @@ def create_manual_grievance_idempotent(
             incident_duration=payload.incident_duration,
             reference_number=payload.reference_number,
             desired_outcome=payload.desired_outcome,
+            policy_answers=payload.policy_answers,
             status_reason_code="CITIZEN_SUBMITTED",
             status_safe_note="Grievance submitted via LokSuno citizen portal.",
             audit_action="GRIEVANCE_SUBMITTED",

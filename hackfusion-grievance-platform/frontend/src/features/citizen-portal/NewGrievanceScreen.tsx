@@ -751,7 +751,13 @@ export const NewGrievanceScreen: React.FC<NewGrievanceScreenProps> = ({
           jurisdictions,
         )
 
-      const resolvedJurisdictionId = matchedJurisdiction?.id ?? draft.jurisdictionId
+      const resolvedJurisdictionId =
+        matchedJurisdiction?.id ??
+        (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
+          draft.jurisdictionId,
+        )
+          ? draft.jurisdictionId
+          : '')
 
       const sanitizedLocality = sanitizeLocalityText(draft.locality)
       if (draft.sessionId && draft.draftId && typeof draft.draftVersion === 'number') {
