@@ -90,7 +90,7 @@ class PostgresIncidentRepository:
         actor_user_id: UUID,
         department_id: UUID | None = None,
         *,
-        allowed_roles: tuple[str, ...] = ("officer", "supervisor", "admin"),
+        allowed_roles: tuple[str, ...] = ("officer", "admin"),
     ) -> None:
         row = conn.execute("SELECT app.is_platform_admin(%s)", (str(actor_user_id),)).fetchone()
         if row and bool(row[0]):
@@ -389,7 +389,7 @@ class PostgresIncidentRepository:
                 raise HTTPException(
                     status_code=status.HTTP_403_FORBIDDEN,
                     detail=(
-                        "Cross-department incident linking requires explicit supervisor "
+                        "Cross-department incident linking requires explicit administrative "
                         "coordination."
                     ),
                 )
@@ -511,7 +511,7 @@ class PostgresIncidentRepository:
                 conn,
                 actor_user_id,
                 row_meta[0],
-                allowed_roles=("supervisor", "admin"),
+                allowed_roles=("officer", "admin"),
             )
 
         target_status: IncidentLinkStatus = {
@@ -545,7 +545,7 @@ class PostgresIncidentRepository:
             conn.execute(
                 """
                 SELECT app.append_audit_event(
-                    %s::uuid, 'supervisor', %s, 'app.incident_grievance_links',
+                    %s::uuid, 'officer', %s, 'app.incident_grievance_links',
                     %s, 'INCIDENT_LINK_REVIEW_V1', 'SUCCEEDED', %s::jsonb
                 )
                 """,

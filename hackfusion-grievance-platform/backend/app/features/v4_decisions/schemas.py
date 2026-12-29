@@ -163,7 +163,7 @@ class DecisionCommitRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     idempotency_key: str = Field(min_length=4, max_length=160)
-    actor_kind: Literal["AI_SYSTEM", "OFFICER", "SUPERVISOR", "ADMIN"]
+    actor_kind: Literal["AI_SYSTEM", "OFFICER", "ADMIN"]
     actor_id: str = Field(min_length=2, max_length=128)
     explicit_human_approval: bool = False
     rationale: str = Field(default="", max_length=600)
@@ -185,7 +185,7 @@ class DecisionCommitResult(BaseModel):
     packet_digest: str
     controlling_rule_id: DecisionRuleId
     resulting_status: DecisionOutcomeState
-    actor_kind: Literal["AI_SYSTEM", "OFFICER", "SUPERVISOR", "ADMIN"]
+    actor_kind: Literal["AI_SYSTEM", "OFFICER", "ADMIN"]
     actor_id: str
     blockers: list[DecisionBlockerDetail] = Field(default_factory=list)
     digital_effect_receipt: DigitalEffectReceipt | None = None

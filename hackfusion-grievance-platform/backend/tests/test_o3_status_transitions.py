@@ -110,11 +110,14 @@ def test_o3_rejects_unauthenticated_and_non_staff() -> None:
 
 
 def test_o3_allowed_transitions_respects_auto_resolution_policy() -> None:
-    """Plain officer cannot directly resolve when auto_resolution_allowed is False."""
+    """Authorized officers can resolve; removed supervisor role and automated actors are blocked."""
+    from app.features.status_transitions.service import _check_transition_policy
+
     actor_id = uuid.uuid4()
     gid = uuid.uuid4()
     client = _client(actor_id)
 
+    # Active authorized Officer retains resolution permission under current 3-role policy.
     @contextmanager
     def _rls(_uid: uuid.UUID, settings: Settings | None = None) -> Iterator[_FakeConnection]:
         yield _FakeConnection([[("officer",)], (gid, "LS-2026-O301", "IN_PROGRESS", 2, False)])
@@ -125,7 +128,32 @@ def test_o3_allowed_transitions_respects_auto_resolution_policy() -> None:
     assert res.status_code == 200
     targets = [item["to_status"] for item in res.json()["allowed_transitions"]]
     assert "RESOLUTION_PENDING_REVIEW" in targets
-    assert "RESOLVED" not in targets
+    assert "RESOLVED" in targets
+
+    # Automated agent/system actors remain blocked when auto_resolution_allowed=False.
+    allowed_ai, msg_ai = _check_transition_policy(
+        current_status="IN_PROGRESS",
+        target_status="RESOLVED",
+        actor_role="officer",
+        actor_kind="agent",
+        auto_resolution_allowed=False,
+    )
+    assert allowed_ai is False
+    assert msg_ai and "AUTO_RESOLUTION_DISALLOWED" in msg_ai
+
+    # Removed 'supervisor' role in DB query yields no ('officer','admin') rows -> 403.
+    @contextmanager
+    def _removed_sup_rls(
+        _uid: uuid.UUID, settings: Settings | None = None
+    ) -> Iterator[_FakeConnection]:
+        yield _FakeConnection([[]])
+
+    with patch("app.features.status_transitions.service.open_rls_transaction", _removed_sup_rls):
+        res_sup = client.post(
+            "/api/v1/officer/grievances/LS-2026-O301/status",
+            json={"to_status": "RESOLVED"},
+        )
+    assert res_sup.status_code == 403
 
 
 def test_o3_valid_transition_version_conflict_and_invalid_edge() -> None:

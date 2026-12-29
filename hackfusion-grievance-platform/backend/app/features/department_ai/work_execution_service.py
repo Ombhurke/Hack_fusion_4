@@ -142,7 +142,7 @@ def build_work_execution_system_prompt(
         "SLA risks, or policy restrictions.",
         "Never fabricate references, citations, deadlines, or unseen records.",
         "Sensitive grievances cannot be auto-closed and grievances cannot be rejected.",
-        "Operational writes require human supervisor approval; treat proposals honestly "
+        "Operational writes require human officer review; treat proposals honestly "
         "as pending approval until executed.",
     ]
     if is_sensitive or identity_hiding:
@@ -380,9 +380,9 @@ def build_investigation_plan_snapshot(
                     revision_reasons.append("new_evidence_inspected")
 
     if approval_outcome == "REJECTED":
-        revision_reasons.append("approval_rejected_by_supervisor")
+        revision_reasons.append("approval_rejected_by_staff")
         recommended_actions.append(
-            "Supervisor rejected proposed action; revise briefing or request officer guidance."
+            "Staff rejected proposed action; revise briefing or apply manual direction."
         )
     if run_status == "failed":
         revision_reasons.append("tool_or_model_execution_failed")
@@ -395,9 +395,9 @@ def build_investigation_plan_snapshot(
     if is_sensitive or identity_hiding:
         next_step = "Human officer review required (sensitive/restricted policy)."
     elif approval_outcome == "REJECTED":
-        next_step = "Proposed action rejected by supervisor; follow manual officer direction."
+        next_step = "Proposed action rejected; follow manual officer direction."
     elif run_status == "waiting_for_approval":
-        next_step = "Await human supervisor approval before executing pending actions."
+        next_step = "Await human officer review before executing pending actions."
     elif run_status == "failed":
         next_step = "Inspect failed execution error and retry safely."
     elif missing_information:
@@ -554,7 +554,7 @@ class DepartmentWorkExecutionService:
             for name, mode in tool_ctx.granted_tools.items()
             if mode in {"allow", "require_approval"}
             and name in PHASE4_TOOL_SCHEMAS
-            and name not in {"supervisor.delegate", "email_send"}
+            and name != "email_send"
         ]
         from app.features.department_ai.scoped_memory_service import (
             ScopedDepartmentMemoryService,
@@ -569,7 +569,7 @@ class DepartmentWorkExecutionService:
                     "and pending follow-ups for this grievance/department. Subordinate to "
                     "official policy. Returns conflicts or outage status honestly."
                 ),
-                input_schema={
+                parameters_schema={
                     "type": "object",
                     "properties": {
                         "query": {
@@ -588,10 +588,10 @@ class DepartmentWorkExecutionService:
                     name="propose_department_memory",
                     description=(
                         "Propose a scoped candidate memory from verified tool findings in this "
-                        "run. Always saved as pending_review for supervisor approval; never "
+                        "run. Always saved as pending_review for admin approval; never "
                         "modifies official policy or permissions."
                     ),
-                    input_schema={
+                    parameters_schema={
                         "type": "object",
                         "properties": {
                             "content": {"type": "string"},
@@ -1159,7 +1159,7 @@ class DepartmentWorkExecutionService:
                         "tool_receipts": receipts,
                         "pending_tool_calls": remaining_calls,
                         "result_summary": (
-                            f"Paused awaiting human supervisor approval ({approval.action_type})."
+                            f"Paused awaiting human officer approval ({approval.action_type})."
                             f"{pause_suffix}"
                         ),
                         "run_status": "waiting_for_approval",
@@ -1196,7 +1196,9 @@ class DepartmentWorkExecutionService:
                         "step": state["steps_used"],
                         "duration_ms": t_ms,
                         "allowed": True,
-                        "policy_outcome": "ALLOWED" if mem_res.status != "unavailable" else "UNAVAILABLE",
+                        "policy_outcome": (
+                            "ALLOWED" if mem_res.status != "unavailable" else "UNAVAILABLE"
+                        ),
                         "visibility": "department_safe",
                         "summary": (
                             f"Memory recall {mem_res.status}: {len(mem_res.items)} item(s), "
@@ -1268,7 +1270,8 @@ class DepartmentWorkExecutionService:
                         "tool_name": t_name,
                         "step": state["steps_used"],
                         "duration_ms": t_ms,
-                        "allowed": prop_res.status not in {"rejected_invalid", "rejected_stale_epoch"},
+                        "allowed": prop_res.status
+                        not in {"rejected_invalid", "rejected_stale_epoch"},
                         "policy_outcome": prop_res.status.upper(),
                         "visibility": "department_safe",
                         "summary": prop_res.reason[:240],
@@ -1492,9 +1495,9 @@ class DepartmentWorkExecutionService:
                                     isinstance(parsed_tool, dict)
                                     and parsed_tool.get("status") == "PENDING_HUMAN_APPROVAL"
                                 ):
-                                    parsed_tool["status"] = "EXECUTED_AFTER_SUPERVISOR_APPROVAL"
+                                    parsed_tool["status"] = "EXECUTED_AFTER_APPROVAL"
                                     parsed_tool["message"] = (
-                                        "Human supervisor approved and executed this action; "
+                                        "Human officer approved and executed this action; "
                                         "continue remaining workflow steps."
                                     )
                                     copied["content"] = json.dumps(parsed_tool, default=str)

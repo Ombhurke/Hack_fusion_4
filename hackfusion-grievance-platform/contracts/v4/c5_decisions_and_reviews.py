@@ -71,7 +71,7 @@ class C5ReviewDecisionReceipt(StrictV4Model):
     packet_id: str = Field(min_length=4, max_length=128)
     version: int = Field(ge=1)
     reviewer_id: str = Field(min_length=2, max_length=128)
-    reviewer_role: Literal["supervisor", "independent_reviewer", "platform_admin"]
+    reviewer_role: Literal["independent_reviewer", "platform_admin"]
     decision: ReviewDecisionKind
     decided_at: datetime
     expires_at: datetime

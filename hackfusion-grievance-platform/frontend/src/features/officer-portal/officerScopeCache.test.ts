@@ -1,29 +1,29 @@
 import { describe, expect, it } from 'vitest'
 import {
-  getCachedOfficerIsSupervisor,
+  getCachedOfficerIsAdmin,
   getCachedOfficerScope,
   invalidateOfficerScopeCache,
   setCachedOfficerScope,
 } from './officerScopeCache'
 
-describe('officerScopeCache isolation and invalidation', () => {
-  it('stores, returns, and invalidates user-scoped supervisor status cleanly', () => {
+describe('officerScopeCache', () => {
+  it('stores and invalidates admin flag synchronously within TTL', () => {
     invalidateOfficerScopeCache()
-    expect(getCachedOfficerIsSupervisor()).toBe(false)
+    expect(getCachedOfficerIsAdmin()).toBe(false)
 
-    setCachedOfficerScope('user-sup-1', {
-      actorUserId: 'user-sup-1',
-      primaryRole: 'supervisor',
-      isSupervisor: true,
-      isAdmin: false,
+    setCachedOfficerScope('user-1', {
+      actorUserId: 'user-1',
+      primaryRole: 'admin',
+      isAdmin: true,
       assignments: [],
       permittedDepartments: [],
     })
-    expect(getCachedOfficerScope()?.userId).toBe('user-sup-1')
-    expect(getCachedOfficerIsSupervisor()).toBe(true)
+
+    expect(getCachedOfficerScope()?.userId).toBe('user-1')
+    expect(getCachedOfficerIsAdmin()).toBe(true)
 
     invalidateOfficerScopeCache()
     expect(getCachedOfficerScope()).toBeNull()
-    expect(getCachedOfficerIsSupervisor()).toBe(false)
+    expect(getCachedOfficerIsAdmin()).toBe(false)
   })
 })

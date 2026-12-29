@@ -40,21 +40,15 @@ function deriveStaffScope(
     ...(permittedDepartments ?? []).map((dept) => (dept.role ?? '').toLowerCase()),
   ])
   const isAdmin = roleSet.has('admin') || roleSet.has('platform_admin')
-  const isSupervisor = isAdmin || roleSet.has('supervisor') || roleSet.has('dept_supervisor')
-  const primaryRole: StaffRole = isAdmin ? 'admin' : isSupervisor ? 'supervisor' : 'officer'
+  const primaryRole: StaffRole = isAdmin ? 'admin' : 'officer'
 
   return {
     actorUserId,
     primaryRole,
-    isSupervisor,
     isAdmin,
     assignments: (permittedDepartments ?? []).map((dept) => ({
       assignment_id: `${dept.department_id}:${dept.jurisdiction_id ?? 'all'}`,
-      role: (dept.role?.toLowerCase() === 'admin'
-        ? 'admin'
-        : dept.role?.toLowerCase() === 'supervisor'
-          ? 'supervisor'
-          : 'officer') as StaffRole,
+      role: (dept.role?.toLowerCase() === 'admin' ? 'admin' : 'officer') as StaffRole,
       department_id: dept.department_id,
       department_code: dept.department_code,
       department_name: dept.department_name,
@@ -83,7 +77,6 @@ export const OfficerRouteGuard: React.FC<{ children: React.ReactNode }> = ({ chi
       getCachedOfficerScope()?.scope ?? {
         actorUserId: '',
         primaryRole: 'officer',
-        isSupervisor: false,
         isAdmin: false,
         assignments: [],
         permittedDepartments: [],
@@ -274,10 +267,10 @@ export const OfficerRouteGuard: React.FC<{ children: React.ReactNode }> = ({ chi
   return <StaffScopeContext.Provider value={staffScope}>{children}</StaffScopeContext.Provider>
 }
 
-export const SupervisorRouteGuard: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+export const AdminStaffRouteGuard: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const scope = useStaffScope()
 
-  if (!scope.isSupervisor) {
+  if (!scope.isAdmin) {
     return (
       <div className="flex min-h-screen items-center justify-center bg-[var(--ls-canvas)] p-6">
         <section
@@ -285,11 +278,10 @@ export const SupervisorRouteGuard: React.FC<{ children: React.ReactNode }> = ({ 
           className="w-full max-w-md space-y-4 rounded-[var(--ls-radius-panel)] border border-[var(--ls-state-warning-border)] bg-[var(--ls-surface)] p-6 text-center shadow-xs"
         >
           <h1 className="text-lg font-semibold text-[var(--ls-ink)]">
-            Supervisor Access Required
+            Administrator Access Required
           </h1>
           <p className="text-sm text-[var(--ls-muted)]">
-            This team management and orchestration view is restricted to verified department
-            supervisors.
+            This agent operations view is restricted to department or platform administrators.
           </p>
           <div className="flex justify-center gap-3">
             <a

@@ -8,7 +8,7 @@ from typing import Literal
 
 from pydantic import BaseModel, Field, field_validator
 
-InternalNoteType = Literal["INVESTIGATION", "SUPERVISOR_GUIDANCE", "ESCALATION", "HANDOFF"]
+InternalNoteType = Literal["INVESTIGATION", "ESCALATION", "HANDOFF"]
 
 
 class InternalNoteCreateRequest(BaseModel):

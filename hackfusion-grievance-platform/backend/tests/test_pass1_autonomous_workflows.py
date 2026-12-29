@@ -416,7 +416,7 @@ def test_pass2_stale_evidence_invalidates_pending_approval_even_same_version(
     conn = _RecordingConn(
         [
             _FakeCursorResult(one=(False,)),  # is_platform_admin
-            _FakeCursorResult(one=("supervisor",)),  # active supervisor role
+            _FakeCursorResult(one=("officer",)),  # active staff role
             _FakeCursorResult(
                 one=("PENDING", now + timedelta(hours=1), 2, 2, g_id, now - timedelta(minutes=5))
             ),

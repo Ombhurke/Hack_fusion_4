@@ -72,7 +72,7 @@ def test_p4_normal_grievance_anonymised_safely() -> None:
             return mock_row
 
         def fetchall(self) -> list[tuple[object, ...]]:
-            return [("supervisor", None, None)]
+            return [("officer", None, None)]
 
     class _FakeConn:
         def cursor(self) -> _FakeCursor:
@@ -84,6 +84,23 @@ def test_p4_normal_grievance_anonymised_safely() -> None:
 
     with patch("app.features.identity_anonymisation.service.open_rls_transaction", _fake_rls):
         res = client.get("/api/v1/privacy/anonymised-grievance/LS-2026-CIVIC001?audience=PUBLIC")
+
+    # Removed 'supervisor' role in staff_assignments is rejected -> 403
+    class _RemovedSupCursor(_FakeCursor):
+        def fetchall(self) -> list[tuple[object, ...]]:
+            return [("supervisor", None, None)]
+
+    class _RemovedSupConn:
+        def cursor(self) -> _RemovedSupCursor:
+            return _RemovedSupCursor()
+
+    @contextmanager
+    def _sup_rls(_uid: uuid.UUID, settings: Settings | None = None) -> Iterator[_RemovedSupConn]:
+        yield _RemovedSupConn()
+
+    with patch("app.features.identity_anonymisation.service.open_rls_transaction", _sup_rls):
+        res_sup = client.get("/api/v1/privacy/anonymised-grievance/LS-2026-SENS099")
+    assert res_sup.status_code == 403
 
     assert res.status_code == 200
     data = res.json()
@@ -130,7 +147,7 @@ def test_p4_sensitive_grievance_obfuscates_title_and_identity() -> None:
             return mock_row
 
         def fetchall(self) -> list[tuple[object, ...]]:
-            return [("supervisor", None, None)]
+            return [("admin", None, None)]
 
     class _FakeConn:
         def cursor(self) -> _FakeCursor:
@@ -142,6 +159,37 @@ def test_p4_sensitive_grievance_obfuscates_title_and_identity() -> None:
 
     with patch("app.features.identity_anonymisation.service.open_rls_transaction", _fake_rls):
         res = client.get("/api/v1/privacy/anonymised-grievance/LS-2026-SENS099")
+
+    # Ordinary officer (non-admin) & removed 'supervisor' role are rejected -> 403
+    for blocked_role in ("officer", "supervisor"):
+        class _BlockedCursor(_FakeCursor):
+            def __init__(self, r: str = blocked_role) -> None:
+                self._r = r
+
+            def fetchall(self) -> list[tuple[object, ...]]:
+                return [(self._r, None, None)]
+
+        class _BlockedConn:
+            def __init__(self, r: str = blocked_role) -> None:
+                self._r = r
+
+            def cursor(self) -> _BlockedCursor:
+                return _BlockedCursor(self._r)
+
+        @contextmanager
+        def _blocked_rls(
+            _uid: uuid.UUID,
+            settings: Settings | None = None,
+            r: str = blocked_role,
+        ) -> Iterator[_BlockedConn]:
+            yield _BlockedConn(r)
+
+        with patch(
+            "app.features.identity_anonymisation.service.open_rls_transaction",
+            _blocked_rls,
+        ):
+            res_blocked = client.get("/api/v1/privacy/anonymised-grievance/LS-2026-SENS099")
+        assert res_blocked.status_code == 403
 
     assert res.status_code == 200
     data = res.json()
@@ -168,7 +216,7 @@ def test_p4_not_found_returns_404() -> None:
             return None
 
         def fetchall(self) -> list[tuple[object, ...]]:
-            return [("supervisor", None, None)]
+            return [("officer", None, None)]
 
     class _FakeConn:
         def cursor(self) -> _FakeCursor:

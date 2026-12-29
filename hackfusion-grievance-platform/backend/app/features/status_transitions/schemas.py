@@ -51,7 +51,6 @@ class AllowedTransitionOption(BaseModel):
     to_status: CanonicalStatus
     label: str
     requires_reason: bool
-    supervisor_only: bool
 
 
 class AllowedTransitionsResponse(BaseModel):

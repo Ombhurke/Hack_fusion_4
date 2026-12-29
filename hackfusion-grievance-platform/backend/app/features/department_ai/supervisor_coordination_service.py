@@ -13,8 +13,6 @@ from app.core.auth import AuthenticatedCitizen
 from app.core.config import Settings, get_settings
 from app.features.ai_case.guardrails import redact_secrets
 from app.features.department_ai.action_policy_and_execution import (
-    PHASE4_TOOL_SCHEMAS,
-    DelegateTaskArgs,
     Phase4Repository,
 )
 from app.features.department_ai.classification_repository import (
@@ -385,7 +383,6 @@ def _supervisor_tools() -> list[ToolSchemaSpec]:
                 "additionalProperties": False,
             },
         ),
-        PHASE4_TOOL_SCHEMAS["supervisor.delegate"],
     ]
 
 
@@ -546,18 +543,17 @@ class SupervisorCoordinationService:
             for d in catalogue.departments
         ]
         sys_prompt = (
-            "You are LokSuno's Supervisor AI Coordinator. Coordinate investigation across "
-            "authorized departments via inspect_work, request_update, and delegate tools.\n"
+            "You are LokSuno's Department AI Coordinator. Coordinate investigation safely using "
+            "only supported inspection tools "
+            "(supervisor.inspect_work, supervisor.request_update).\n"
             "Rules:\n"
-            "1. Decide conditionally whether multi-department delegation adds value. For simple "
-            "single-department grievances, delegate only to that one department (do NOT force "
-            "unnecessary multi-agent calls).\n"
+            "1. Do not invoke removed supervisor delegation tools; keep coordination scoped to "
+            "authorized departments and verified catalogue metadata.\n"
             "2. Use ONLY departments present in the provided catalogue; never invent department "
-            "codes or delegate duplicate tasks to the same department.\n"
-            "3. Give each delegated department a concise, scoped investigation brief.\n"
-            "4. Never fabricate outcomes or agreement — when departments disagree or one is "
+            "codes or trigger duplicate tasks.\n"
+            "3. Never fabricate outcomes or agreement — when departments disagree or one is "
             "unavailable, explicitly surface the conflict or incomplete investigation.\n"
-            "5. Never attempt to close sensitive grievances or reject grievances. Preserve "
+            "4. Never attempt to close sensitive grievances or reject grievances. Preserve "
             "sensitive/identity-hiding isolation."
         )
         user_ctx = {
@@ -582,6 +578,7 @@ class SupervisorCoordinationService:
         children: list[AiTaskAssignmentRecord] = []
         created_approvals: list[AiActionApprovalRecord] = []
         seen_delegations: dict[tuple[str, str], AiTaskAssignmentRecord] = {}
+        unsupported_tool_errors: list[str] = []
         tool_calls_used = 0
         final_summary = ""
         root_status = "completed"
@@ -687,107 +684,44 @@ class SupervisorCoordinationService:
                     continue
 
                 if tc.tool_name == "supervisor.delegate":
-                    try:
-                        d_args = DelegateTaskArgs.model_validate(tc.arguments)
-                    except Exception as exc:
-                        messages.append(
-                            ModelTurnMessage(
-                                role="tool",
-                                content=json.dumps({"allowed": False, "error": str(exc)}),
-                                tool_call_id=tc.call_id,
-                                tool_name=tc.tool_name,
-                            )
-                        )
-                        continue
-
-                    dedup_key = (
-                        d_args.target_department_code.strip().upper(),
-                        " ".join(d_args.brief.lower().split()),
+                    unsupported_msg = (
+                        "Unsupported operation: tool 'supervisor.delegate' has been removed "
+                        "and is no longer supported."
                     )
-                    if dedup_key in seen_delegations:
-                        prior_child = seen_delegations[dedup_key]
-                        messages.append(
-                            ModelTurnMessage(
-                                role="tool",
-                                content=json.dumps(
-                                    {
-                                        "assignment_id": str(prior_child.id),
-                                        "target_department_code": (
-                                            prior_child.target_department_code
-                                        ),
-                                        "status": prior_child.status,
-                                        "outcome": prior_child.outcome,
-                                        "deduplicated": True,
-                                        "result_summary": prior_child.result_summary,
-                                    },
-                                    default=str,
-                                ),
-                                tool_call_id=tc.call_id,
-                                tool_name=tc.tool_name,
-                            )
-                        )
-                        continue
-
-                    stable_key = stable_delegation_idempotency_key(
-                        grievance_id=root.grievance_id,
-                        target_department_code=d_args.target_department_code,
-                        brief=d_args.brief,
-                        case_version=case_version,
-                        workflow_run_id=root.workflow_run_id,
-                    )
-                    child = self._execute_delegated_child(
-                        actor=actor,
-                        parent=root,
-                        target_department_code=d_args.target_department_code,
-                        brief=d_args.brief,
-                        mode=d_args.mode,
-                        idem_key=stable_key,
-                        is_system_orchestrator=is_system_orchestrator,
-                    )
-                    seen_delegations[dedup_key] = child
-                    children.append(child)
-                    if child.status == "waiting_approval":
-                        root_status = "waiting_approval"
-                        root_outcome = "needs_approval"
-                        created_approvals.extend(
-                            self._repo.list_approvals(
-                                actor.user_id,
-                                status_filter="PENDING",
-                                grievance_ref_or_id=str(root.grievance_id),
-                                **(
-                                    {"is_system_orchestrator": True}
-                                    if is_system_orchestrator
-                                    else {}
-                                ),
-                            )
-                        )
-                    elif child.status in {"blocked", "failed"} and child.outcome == "denied":
-                        root_outcome = "denied"
-
-                    child_payload = {
-                        "assignment_id": str(child.id),
-                        "target_department_code": child.target_department_code,
-                        "status": child.status,
-                        "outcome": child.outcome,
-                        "outcome_detail": child.outcome_detail,
-                        "result_summary": child.result_summary,
-                        "pinned_revision_number": child.pinned_revision_number,
-                    }
+                    unsupported_tool_errors.append(unsupported_msg)
+                    root_status = "failed"
+                    root_outcome = "denied"
                     messages.append(
                         ModelTurnMessage(
                             role="tool",
-                            content=json.dumps(child_payload, default=str),
+                            content=json.dumps(
+                                {
+                                    "allowed": False,
+                                    "error_code": "UNSUPPORTED_OPERATION",
+                                    "error": unsupported_msg,
+                                }
+                            ),
                             tool_call_id=tc.call_id,
                             tool_name=tc.tool_name,
                         )
                     )
                     continue
 
+                unsupported_other = (
+                    f"Unsupported coordinator tool '{tc.tool_name}'."
+                )
+                unsupported_tool_errors.append(unsupported_other)
+                root_status = "failed"
+                root_outcome = "denied"
                 messages.append(
                     ModelTurnMessage(
                         role="tool",
                         content=json.dumps(
-                            {"allowed": False, "error": "Unsupported supervisor tool."}
+                            {
+                                "allowed": False,
+                                "error_code": "UNSUPPORTED_OPERATION",
+                                "error": unsupported_other,
+                            }
                         ),
                         tool_call_id=tc.call_id,
                         tool_name=tc.tool_name,
@@ -796,6 +730,53 @@ class SupervisorCoordinationService:
 
             if root_outcome == "budget_exhausted":
                 break
+
+        target_code = (payload.target_department_code or "").strip()
+        if (
+            target_code
+            and not unsupported_tool_errors
+            and root_outcome not in {"budget_exhausted", "provider_error", "denied"}
+        ):
+            dedup_key = (
+                target_code.upper(),
+                " ".join(payload.objective.lower().split()),
+            )
+            if dedup_key not in seen_delegations:
+                stable_key = stable_delegation_idempotency_key(
+                    grievance_id=root.grievance_id,
+                    target_department_code=target_code,
+                    brief=payload.objective,
+                    case_version=case_version,
+                    workflow_run_id=root.workflow_run_id,
+                )
+                child = self._execute_delegated_child(
+                    actor=actor,
+                    parent=root,
+                    target_department_code=target_code,
+                    brief=payload.objective,
+                    mode="work",
+                    idem_key=stable_key,
+                    is_system_orchestrator=is_system_orchestrator,
+                )
+                seen_delegations[dedup_key] = child
+                children.append(child)
+                if child.status == "waiting_approval":
+                    root_status = "waiting_approval"
+                    root_outcome = "needs_approval"
+                    created_approvals.extend(
+                        self._repo.list_approvals(
+                            actor.user_id,
+                            status_filter="PENDING",
+                            grievance_ref_or_id=str(root.grievance_id),
+                            **(
+                                {"is_system_orchestrator": True}
+                                if is_system_orchestrator
+                                else {}
+                            ),
+                        )
+                    )
+                elif child.status in {"blocked", "failed"} and child.outcome == "denied":
+                    root_outcome = "denied"
 
         # A03: Build and validate runtime action dependency plan across child findings.
         raw_actions: list[dict[str, Any]] = []
@@ -844,8 +825,16 @@ class SupervisorCoordinationService:
             )
             consolidation["requires_human_review"] = True
             consolidation["coordination_outcome"] = "human_review_required"
+        if unsupported_tool_errors:
+            consolidation["errors"] = list(unsupported_tool_errors)
+            consolidation["requires_human_review"] = True
+            consolidation["coordination_outcome"] = "failed"
+            root_status = "failed"
+            root_outcome = "denied"
+            if not final_summary:
+                final_summary = "; ".join(unsupported_tool_errors)
         # D1-16: Never fabricate waiting_approval when no approval record exists.
-        if consolidation["coordination_outcome"] == "waiting_for_approval":
+        elif consolidation["coordination_outcome"] == "waiting_for_approval":
             root_status = "waiting_approval"
             root_outcome = "needs_approval"
         elif consolidation["coordination_outcome"] == "human_review_required":
@@ -877,13 +866,16 @@ class SupervisorCoordinationService:
             final_summary = (f"{final_summary} | INCOMPLETE: {inc_codes}")[:1000]
 
         sys_kw: dict[str, Any] = {"is_system_orchestrator": True} if is_system_orchestrator else {}
+        update_kw: dict[str, Any] = {**sys_kw}
+        if unsupported_tool_errors:
+            update_kw["outcome_detail"] = "UNSUPPORTED_OPERATION"
         root = self._repo.update_assignment_state(
             actor.user_id,
             root.id,
             status=root_status,
             outcome=root_outcome,
             result_summary=final_summary,
-            **sys_kw,
+            **update_kw,
         )
         return SupervisorCoordinateResponse(
             root_assignment=root,

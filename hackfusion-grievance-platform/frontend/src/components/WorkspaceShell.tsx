@@ -6,7 +6,7 @@ import { StaffScopeContext } from '../services/staffScopeContext'
 import { EmergencyCallButton } from './EmergencyCallButton'
 import { LanguageSelector } from './LanguageSelector'
 import { LokSunoLogo } from './LokSunoLogo'
-import { NavIconActivity, NavIconWorkload } from './NavIcons'
+import { NavIconActivity } from './NavIcons'
 import { useFocusTrap } from './ui/useFocusTrap'
 
 export interface WorkspaceNavItem {
@@ -130,24 +130,11 @@ export const WorkspaceShell: React.FC<WorkspaceShellProps> = ({
       return next
     })
   }
-  const isOfficerWorkspace =
-    workspaceLabel.toUpperCase().includes('OFFICER') ||
-    workspaceLabel.toUpperCase().includes('SUPERVISOR')
+  const isOfficerWorkspace = workspaceLabel.toUpperCase().includes('OFFICER')
   const effectiveNavItems: WorkspaceNavItem[] = (() => {
-    if (!isOfficerWorkspace || !staffScope?.isSupervisor) return navItems
+    if (!isOfficerWorkspace || !staffScope?.isAdmin) return navItems
     const next = [...navItems]
     const currentPath = typeof window !== 'undefined' ? window.location.pathname : ''
-    if (!next.some((item) => item.id === 'team')) {
-      next.push({
-        id: 'team',
-        label: 'Team',
-        href: '/officer/team',
-        active:
-          currentPath.startsWith('/officer/team') ||
-          currentPath.startsWith('/officer/ai-supervisor'),
-        icon: React.createElement(NavIconWorkload),
-      })
-    }
     if (!next.some((item) => item.id === 'agent_ops')) {
       next.push({
         id: 'agent_ops',

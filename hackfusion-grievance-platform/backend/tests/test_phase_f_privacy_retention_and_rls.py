@@ -212,7 +212,7 @@ def test_public_projection_scrubs_free_text_pii_and_reports_honest_audit_mode() 
             )
 
         def fetchall(self):
-            return [("supervisor", None, None)]
+            return [("admin", None, None)]
 
     class _FakeConn:
         def cursor(self) -> _FakeCursor:

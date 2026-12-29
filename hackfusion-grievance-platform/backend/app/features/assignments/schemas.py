@@ -64,7 +64,7 @@ DelegationScope = Literal[
 
 
 class FieldDelegationRequest(BaseModel):
-    """Supervisor request to delegate a field task to an eligible available officer."""
+    """Request to delegate a field task to an eligible available officer."""
 
     target_officer_id: uuid.UUID
     delegation_scope: DelegationScope = "FIELD_INSPECTION"
@@ -94,7 +94,7 @@ class SafeQueueFallbackRequest(BaseModel):
     """Place a case in a visible accountable queue when no officer is available."""
 
     reason: str = Field(..., min_length=5, max_length=300)
-    queue_name: Literal["UNASSIGNED_SAFE_QUEUE", "SUPERVISOR_QUEUE", "SENSITIVE_REVIEW_QUEUE"] = (
+    queue_name: Literal["UNASSIGNED_SAFE_QUEUE", "SENSITIVE_REVIEW_QUEUE"] = (
         "UNASSIGNED_SAFE_QUEUE"
     )
     expected_version: int | None = Field(default=None, ge=1)

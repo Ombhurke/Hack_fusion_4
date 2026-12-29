@@ -6,7 +6,7 @@ import uuid
 from datetime import datetime
 from typing import Literal
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 EscalationTier = Literal["L1_WARNING", "L2_OVERDUE", "L2_CRITICAL_ACK"]
 
@@ -41,6 +41,34 @@ class EscalationListResponse(BaseModel):
     evaluation_mode: Literal["persisted", "computed_migration_pending"]
     total: int
     items: list[EscalationCandidateItem]
+
+
+class ManualEscalationRequest(BaseModel):
+    """Authorized manual officer SLA escalation payload with mandatory reason."""
+
+    tier: EscalationTier = "L2_OVERDUE"
+    reason: str = Field(..., min_length=5, max_length=500)
+
+
+class EscalationHistoryItem(BaseModel):
+    """Combined persisted & audit record of SLA escalation on a grievance."""
+
+    id: uuid.UUID
+    escalation_tier: str
+    trigger_kind: str
+    escalation_reason: str | None = None
+    escalated_by_role: str | None = None
+    acknowledged_at: datetime | None = None
+    created_at: datetime
+
+
+class GrievanceEscalationHistoryResponse(BaseModel):
+    """Chronological SLA escalation history for one grievance."""
+
+    grievance_id: uuid.UUID
+    tracking_ref: str
+    current_escalation_level: str | None = None
+    items: list[EscalationHistoryItem] = []
 
 
 class EscalationEvaluateResponse(BaseModel):

@@ -1,6 +1,5 @@
 export type InternalNoteType =
   | 'INVESTIGATION'
-  | 'SUPERVISOR_GUIDANCE'
   | 'ESCALATION'
   | 'HANDOFF'
 

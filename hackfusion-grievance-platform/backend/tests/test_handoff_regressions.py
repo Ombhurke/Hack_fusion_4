@@ -12,6 +12,7 @@ import httpx
 import psycopg
 import pytest
 from fastapi import HTTPException
+from fastapi.testclient import TestClient
 
 from app.core.auth import AuthenticatedCitizen, _verify_via_auth_server
 from app.core.config import Settings
@@ -54,11 +55,7 @@ from app.features.status_transitions.service import (
     apply_status_transition_in_tx,
     get_allowed_transitions,
 )
-from app.features.supervisor_review.schemas import SupervisorDisputeDecisionRequest
-from app.features.supervisor_review.service import (
-    apply_supervisor_dispute_decision,
-    list_supervisor_disputes,
-)
+from app.main import create_app
 from app.schemas.admin import AdminInviteOfficerRequest
 from app.schemas.citizen import CreateGrievanceRequest
 from app.services import admin_service, report_export_service
@@ -133,231 +130,26 @@ def test_u01_u03_resolution_verification_confidence_and_cross_script_parity() ->
 
 
 # ---------------------------------------------------------------------------
-# U05: Supervisor Dispute Review Queue & Atomic ACCEPT_REOPEN / REJECT
+# U05: Removed Supervisor Dispute Endpoints & 3-Role Boundary Verification
 # ---------------------------------------------------------------------------
 
 
-def test_u05_supervisor_dispute_queue_and_atomic_decision() -> None:
-    actor = AuthenticatedCitizen(user_id=uuid.uuid4(), email="sup@loksuno.gov")
-    dept_id = uuid.uuid4()
-    other_dept_id = uuid.uuid4()
-    gid = uuid.uuid4()
-    dispute_id = uuid.uuid4()
-    hist_id = uuid.uuid4()
-    now = datetime.now(UTC)
-    queries: list[str] = []
+def test_u05_supervisor_dispute_routes_removed_and_supervisor_denied() -> None:
+    import importlib
 
-    class _DisputeCursor:
-        def __init__(self, row=None, rows=None):
-            self._row = row
-            self._rows = rows or []
+    with pytest.raises(ModuleNotFoundError):
+        importlib.import_module("app.features.supervisor_review.service")
 
-        def __enter__(self):
-            return self
-
-        def __exit__(self, *args):
-            return False
-
-        def execute(self, sql: str, params=None):
-            queries.append(" ".join(sql.split()))
-            if "FROM app.grievance_disputes gd" in sql and "COUNT" in sql:
-                self._row = (1,)
-                return self
-            if "FROM app.grievance_disputes gd" in sql and "ORDER BY" in sql:
-                self._rows = [
-                    (
-                        dispute_id,
-                        gid,
-                        "LS-2026-DISP1",
-                        "Water valve leak",
-                        "RESOLVED",
-                        "RESOLVED",
-                        "WORK_NOT_DONE",
-                        "Valve still leaking today",
-                        "PENDING",
-                        dept_id,
-                        "Water Supply",
-                        "Nanded",
-                        None,
-                        None,
-                        None,
-                        now,
-                    )
-                ]
-                return self
-            if "FROM app.grievance_disputes gd" in sql and "FOR UPDATE" in sql:
-                self._row = (
-                    dispute_id,
-                    gid,
-                    "PENDING",
-                    "WORK_NOT_DONE",
-                    "LS-2026-DISP1",
-                    "RESOLVED",
-                    2,
-                    dept_id,
-                    now,
-                    None,
-                    False,
-                    None,
-                )
-                return self
-            if "FROM app.grievances g" in sql and "FOR UPDATE" in sql:
-                self._row = (
-                    gid,
-                    "LS-2026-DISP1",
-                    "RESOLVED",
-                    2,
-                    False,
-                    now,
-                    None,
-                    dept_id,
-                    None,
-                    False,
-                )
-                return self
-            if "FROM app.staff_assignments" in sql and "department_id = %s::uuid" not in sql:
-                self._row = ("supervisor", dept_id, None)
-                self._rows = [("supervisor", dept_id, None)]
-                return self
-            if "FROM app.staff_assignments" in sql and "department_id = %s::uuid" in sql:
-                req_dept = params[1] if params and len(params) > 1 else None
-                self._rows = [("supervisor",)] if req_dept == dept_id else []
-                self._row = ("supervisor",) if req_dept == dept_id else None
-                return self
-            if "INSERT INTO app.grievance_status_history" in sql:
-                self._row = (hist_id, now)
-                return self
-            if "UPDATE app.grievances" in sql:
-                self._row = (3, now)
-                return self
-            if "UPDATE app.grievance_disputes" in sql:
-                self._row = (now,)
-                return self
-            self._row = None
-            self._rows = []
-            return self
-
-        def fetchone(self):
-            return self._row
-
-        def fetchall(self):
-            return self._rows
-
-    class _DisputeConn:
-        def cursor(self):
-            return _DisputeCursor()
-
-        def execute(self, sql: str, params=None):
-            return _DisputeCursor().execute(sql, params)
-
-    @contextmanager
-    def _fake_rls(_uid, settings=None):
-        yield _DisputeConn()
-
-    with (
-        patch("app.features.supervisor_review.service.open_rls_transaction", _fake_rls),
-        patch("app.features.supervisor_review.service.record_audit_event"),
-        patch("app.features.status_transitions.service.record_audit_event"),
-    ):
-        listed = list_supervisor_disputes(actor, Settings())
-        assert listed.total == 1
-        assert listed.items[0].dispute_id == dispute_id
-
-        decision = apply_supervisor_dispute_decision(
-            actor,
-            dispute_id,
-            SupervisorDisputeDecisionRequest(
-                decision="ACCEPT_REOPEN",
-                decision_note="Verified leakage continues; reopening for field repair.",
-                expected_version=2,
-            ),
-            Settings(),
+    client = TestClient(
+        create_app(
+            Settings(
+                app_env="test",
+                supabase_url="https://example.supabase.co",
+                supabase_project_ref="example",
+            )
         )
-        assert decision.review_status == "ACCEPTED_REOPENED"
-        assert decision.to_status == "REOPENED"
-        assert decision.status_history_id == hist_id
-        assert any("closed_at = %s" in q or "closed_at = NULL" in q for q in queries)
-
-        # Cross-department dispute rejects supervisor with 403
-        class _CrossDeptCursor(_DisputeCursor):
-            def execute(self, sql: str, params=None):
-                res = super().execute(sql, params)
-                if "FROM app.grievance_disputes gd" in sql and "FOR UPDATE" in sql:
-                    self._row = (
-                        dispute_id,
-                        gid,
-                        "PENDING",
-                        "WORK_NOT_DONE",
-                        "LS-2026-DISP2",
-                        "RESOLVED",
-                        2,
-                        other_dept_id,
-                        now,
-                    )
-                return res
-
-        class _CrossDeptConn:
-            def cursor(self):
-                return _CrossDeptCursor()
-
-        @contextmanager
-        def _fake_cross_rls(_uid, settings=None):
-            yield _CrossDeptConn()
-
-        with patch("app.features.supervisor_review.service.open_rls_transaction", _fake_cross_rls):
-            with pytest.raises(HTTPException) as exc:
-                apply_supervisor_dispute_decision(
-                    actor,
-                    dispute_id,
-                    SupervisorDisputeDecisionRequest(
-                        decision="REJECT",
-                        decision_note="Attempting cross-dept rejection",
-                    ),
-                    Settings(),
-                )
-            assert exc.value.status_code == 403
-
-        # Sensitive case dispute rejects non-admin unassigned supervisor (403)
-        class _SensitiveCursor(_DisputeCursor):
-            def execute(self, sql: str, params=None):
-                res = super().execute(sql, params)
-                if "FROM app.grievance_disputes gd" in sql and "FOR UPDATE" in sql:
-                    self._row = (
-                        dispute_id,
-                        gid,
-                        "PENDING",
-                        "WORK_NOT_DONE",
-                        "LS-2026-SENSDISP",
-                        "CLOSED",
-                        2,
-                        dept_id,
-                        now,
-                        None,
-                        True,
-                        uuid.uuid4(),
-                    )
-                return res
-
-        class _SensitiveConn:
-            def cursor(self):
-                return _SensitiveCursor()
-
-        @contextmanager
-        def _fake_sens_rls(_uid, settings=None):
-            yield _SensitiveConn()
-
-        with patch("app.features.supervisor_review.service.open_rls_transaction", _fake_sens_rls):
-            with pytest.raises(HTTPException) as exc_sens:
-                apply_supervisor_dispute_decision(
-                    actor,
-                    dispute_id,
-                    SupervisorDisputeDecisionRequest(
-                        decision="ACCEPT_REOPEN",
-                        decision_note="Should require admin or assigned supervisor.",
-                    ),
-                    Settings(),
-                )
-            assert exc_sens.value.status_code == 403
+    )
+    assert client.get("/api/v1/supervisor/disputes").status_code == 404
 
 
 # ---------------------------------------------------------------------------
@@ -545,7 +337,7 @@ def test_o02_o03_status_transition_scopes_role_per_department_and_clears_closed_
                 if "FROM app.staff_assignments" in sql:
                     self._rows = [
                         ("officer", dept_a, None),
-                        ("supervisor", dept_b, None),
+                        ("admin", dept_b, None),
                     ]
                     return self
                 if "FROM app.grievances" in sql and "FOR UPDATE" in sql:
@@ -599,7 +391,8 @@ def test_o02_o03_status_transition_scopes_role_per_department_and_clears_closed_
 
     officer_in_a = AuthenticatedCitizen(user_id=uuid.uuid4(), email="multi@loksuno.gov")
 
-    # In dept_a, user is only an 'officer' -> RESOLVED/CLOSED disallowed from NEEDS_CLARIFICATION
+    # In dept_a, from NEEDS_CLARIFICATION -> RESOLVED is disallowed by transition graph
+    # (and removed 'supervisor' role is rejected with 403).
     conn_a = _ScopedConn(dept_a, "NEEDS_CLARIFICATION")
 
     @contextmanager
@@ -609,20 +402,22 @@ def test_o02_o03_status_transition_scopes_role_per_department_and_clears_closed_
     with patch("app.features.status_transitions.service.open_rls_transaction", _rls_a):
         opts = get_allowed_transitions(officer_in_a, "LS-2026-OPT", Settings())
         opt_targets = {o.to_status for o in opts.allowed_transitions}
-        assert "CLOSED" not in opt_targets
         assert "RESOLVED" not in opt_targets
 
-        with pytest.raises(HTTPException) as exc_403:
+        with pytest.raises(HTTPException) as exc_denied:
             apply_status_transition_in_tx(
                 conn_a,
                 grievance_lookup_sql="UPPER(g.tracking_ref) = UPPER(%s)",
                 grievance_lookup_val="LS-2026-NEE",
                 actor_user_id=officer_in_a.user_id,
-                payload=TransitionRequest(to_status="CLOSED", safe_note="Closing without citizen"),
+                payload=TransitionRequest(
+                    to_status="RESOLVED",
+                    safe_note="Cannot resolve directly from clarification",
+                ),
             )
-        assert exc_403.value.status_code == 403
+        assert exc_denied.value.status_code == 422
 
-    # In dept_b, user is 'supervisor' -> REOPENED succeeds and clears closed_at = None
+    # In dept_b, user is active 'admin' -> REOPENED succeeds and clears closed_at = None
     conn_b = _ScopedConn(dept_b, "RESOLVED")
     with patch("app.features.status_transitions.service.record_audit_event"):
         res = apply_status_transition_in_tx(
@@ -1241,14 +1036,14 @@ def test_o05_o06_pdf_fails_closed_on_font_error_and_restores_persisted_export_sc
     def _fake_rls(_uid, settings=None):
         yield _DbConn()
 
-    transferred_supervisor = [
-        MagicMock(role="supervisor", department_id=dept_b, jurisdiction_id=None)
+    transferred_admin = [
+        MagicMock(role="admin", department_id=dept_b, jurisdiction_id=None)
     ]
     with (
         patch("app.services.report_export_service.open_rls_transaction", _fake_rls),
         patch(
             "app.services.report_export_service._load_active_staff_scope",
-            return_value=transferred_supervisor,
+            return_value=transferred_admin,
         ),
     ):
         with pytest.raises(HTTPException) as exc_scope:
@@ -1405,9 +1200,9 @@ def test_o07_single_tool_approval_resumes_from_checkpoint_to_completion() -> Non
     resumed_out = svc.execute_work_item(actor, wi_id, is_system_worker=True)
     assert resumed_out.work_item.status == "COMPLETED"
     assert "completed" in (resumed_out.result_summary or "").lower()
-    # Second model call saw EXECUTED_AFTER_SUPERVISOR_APPROVAL
+    # Second model call saw EXECUTED_AFTER_APPROVAL
     resumed_msgs = transport.complete_turn.call_args_list[1].kwargs["messages"]
-    assert any("EXECUTED_AFTER_SUPERVISOR_APPROVAL" in m.content for m in resumed_msgs)
+    assert any("EXECUTED_AFTER_APPROVAL" in m.content for m in resumed_msgs)
 
 
 def test_cors_preflight_allows_idempotency_key_and_actor_scope_headers() -> None:

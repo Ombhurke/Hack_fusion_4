@@ -95,7 +95,7 @@ def test_durable_report_export_survives_process_store_clear_and_verifies_sha256(
     def _fake_rls(_uid: uuid.UUID, _settings: Settings | None = None):
         yield _FakeConn()
 
-    scopes = _staff_scope("supervisor")
+    scopes = _staff_scope("admin")
     with (
         patch("app.services.report_export_service.open_rls_transaction", _fake_rls),
         patch(

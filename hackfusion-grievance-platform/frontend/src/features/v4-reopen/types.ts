@@ -2,7 +2,7 @@ export type V4DisputePolicyProfile = 'municipality' | 'contest';
 
 export type V4ReopenOutcomeKind =
   | 'REOPENED_NEW_EPOCH'
-  | 'ROUTED_TO_SUPERVISOR_REVIEW'
+  | 'ROUTED_TO_STAFF_REVIEW'
   | 'REJECTED_STALE_OR_DUPLICATE'
   | 'ESCALATED_UNSTAFFED_QUEUE';
 

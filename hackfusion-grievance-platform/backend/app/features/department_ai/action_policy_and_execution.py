@@ -32,7 +32,6 @@ PHASE4_OPERATIONAL_TOOLS = frozenset(
         "assignment.propose",
         "copilot_draft_reply",
         "verify_resolution",
-        "supervisor.delegate",
     }
 )
 
@@ -108,28 +107,20 @@ PHASE4_TOOL_SCHEMAS: dict[str, ToolSchemaSpec] = {
     "copilot_draft_reply": ToolSchemaSpec(
         name="copilot_draft_reply",
         description=(
-            "Draft an official citizen-facing response update for human supervisor approval."
+            "Draft an official citizen-facing response update for human officer approval."
         ),
         parameters_schema=DraftReplyArgs.model_json_schema(),
     ),
     "verify_resolution": ToolSchemaSpec(
         name="verify_resolution",
-        description="Submit resolution verification proposal for human supervisor approval.",
+        description="Submit resolution verification proposal for human officer review.",
         parameters_schema=VerifyResolutionArgs.model_json_schema(),
-    ),
-    "supervisor.delegate": ToolSchemaSpec(
-        name="supervisor.delegate",
-        description=(
-            "Delegate a bounded sub-task for a grievance to an appropriate target department AI "
-            "employee within authorized department and jurisdiction permissions."
-        ),
-        parameters_schema=DelegateTaskArgs.model_json_schema(),
     ),
     "email_send": ToolSchemaSpec(
         name="email_send",
         description=(
-            "Draft an outbound reply via the department's authorized Gmail mailbox for "
-            "mandatory human supervisor approval before sending."
+            "Draft an outbound reply via the department's authorized mailbox for "
+            "human officer review before sending."
         ),
         parameters_schema=SendEmailArgs.model_json_schema(),
     ),
@@ -205,7 +196,7 @@ def evaluate_propose_action_policy(
                 requires_human_approval=False,
                 error_code="SENSITIVE_AUTO_CLOSE_FORBIDDEN",
                 reason=(
-                    "Mandatory policy prohibits AI employees or supervisors from automatically "
+                    "Mandatory policy prohibits AI employees from automatically "
                     "closing or resolving sensitive/identity-hiding grievances."
                 ),
             )
@@ -222,7 +213,7 @@ def evaluate_propose_action_policy(
                 permitted=True,
                 requires_human_approval=True,
                 action_type="PROPOSE_STATUS_TRANSITION",
-                reason="Category policy requires human supervisor sign-off before closure.",
+                reason="Category policy requires human officer sign-off before closure.",
             )
         needs_gate = (
             tool_grant_mode == "require_approval"
@@ -235,7 +226,7 @@ def evaluate_propose_action_policy(
             permitted=True,
             requires_human_approval=needs_gate,
             action_type="PROPOSE_STATUS_TRANSITION",
-            reason="Status transition proposal gated for supervisor approval.",
+            reason="Status transition proposal queued for human officer review.",
         )
 
     if tool_name == "assignment.propose":
@@ -272,7 +263,7 @@ def evaluate_propose_action_policy(
             permitted=True,
             requires_human_approval=True,
             action_type="VERIFY_RESOLUTION",
-            reason="Resolution verification requires human supervisor sign-off.",
+            reason="Resolution verification requires human officer sign-off.",
         )
 
     if tool_name == "email_send":

@@ -34,7 +34,7 @@ def test_f8_07_open_case_statuses_cover_canonical_workflow() -> None:
     assert "ESCALATED" not in _OPEN_CASE_STATUSES
 
 
-def test_f8_02_decide_incident_link_requires_supervisor_and_passes_actor_id() -> None:
+def test_f8_02_decide_incident_link_requires_officer_or_admin_and_passes_actor_id() -> None:
     repo = PostgresIncidentRepository(Settings(database_url="postgresql://synthetic/test"))
     actor_id = uuid.uuid4()
     link_id = uuid.uuid4()
@@ -64,9 +64,10 @@ def test_f8_02_decide_incident_link_requires_supervisor_and_passes_actor_id() ->
                 return _FakeRes((False,))
             if "FROM app.staff_assignments" in sql:
                 calls.append({"sql": sql, "params": params})
-                # Confirm supervisor/admin only (plain officer excluded) AND expires_at checked
+                # Confirm 3-role policy: supervisor excluded, expires_at checked
                 assert "expires_at IS NULL OR expires_at > now()" in sql
-                assert "officer" not in params[1]
+                assert "supervisor" not in params[1]
+                assert set(params[1]) == {"officer", "admin"}
                 return _FakeRes((1,))
             return _FakeRes((link_id,))
 

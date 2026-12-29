@@ -183,7 +183,7 @@ def test_o12_create_and_read_internal_notes() -> None:
     def _read_rls(_uid: uuid.UUID, settings: Settings | None = None) -> Iterator[_FakeConnection]:
         yield _FakeConnection(
             [
-                [("supervisor",)],
+                [("admin",)],
                 (gid, "LS-2026-N12"),
                 (),  # SAVEPOINT
                 [(note_id, gid, actor_id, "INVESTIGATION", "Contractor check", now)],

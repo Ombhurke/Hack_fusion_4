@@ -16,7 +16,7 @@ from app.features.v4_coverage.service import CoverageEvaluationResult
 
 router = APIRouter(prefix="/v4/coverage", tags=["v4-coverage"])
 
-CoverageCallerRole = Literal["citizen_owner", "officer", "supervisor", "admin"]
+CoverageCallerRole = Literal["citizen_owner", "officer", "admin"]
 
 
 @dataclass(frozen=True)

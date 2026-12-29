@@ -120,7 +120,7 @@ function computeDraftDiffs(
     escalation_role?: string
     approval_mode?: string
   }
-  const baseEscalation = String(basePolicy.escalation_role ?? 'supervisor')
+  const baseEscalation = String(basePolicy.escalation_role ?? 'officer')
   pushIfChanged('Escalation role', baseEscalation, draft.escalation_policy.escalation_role)
   const baseApproval = String(basePolicy.approval_mode ?? 'strict_human_approval')
   pushIfChanged('Approval mode', baseApproval, draft.escalation_policy.approval_mode)
@@ -193,7 +193,7 @@ export function AdminEmployeeEditorSections({
         escalation_policy: {
           ...draft.escalation_policy,
           approval_mode: 'strict_human_approval',
-          escalation_role: 'supervisor',
+          escalation_role: 'officer',
           allow_auto_close_sensitive: false,
           allow_auto_reject: false,
           bypass_human_review_on_sensitive: false,
@@ -214,7 +214,6 @@ export function AdminEmployeeEditorSections({
           { tool_name: 'analyse_evidence', permission_mode: 'allow', scope_patterns: [], constraints: {} },
           { tool_name: 'detect_related_incidents', permission_mode: 'allow', scope_patterns: [], constraints: {} },
           { tool_name: 'evaluate_sla_followup', permission_mode: 'allow', scope_patterns: [], constraints: {} },
-          { tool_name: 'supervisor.delegate', permission_mode: 'allow', scope_patterns: [], constraints: {} },
           { tool_name: 'assignment.propose', permission_mode: 'require_approval', scope_patterns: [], constraints: {} },
           { tool_name: 'status.propose', permission_mode: 'require_approval', scope_patterns: [], constraints: {} },
           { tool_name: 'copilot_draft_reply', permission_mode: 'require_approval', scope_patterns: [], constraints: {} },
@@ -229,7 +228,7 @@ export function AdminEmployeeEditorSections({
         escalation_policy: {
           approval_mode: 'strict_human_approval',
           require_human_approval_for: ['status.propose', 'assignment.propose', 'copilot_draft_reply', 'verify_resolution'],
-          escalation_role: 'supervisor',
+          escalation_role: 'officer',
           sla_breach_escalate_minutes: 30,
           allow_auto_close_sensitive: false,
           allow_auto_reject: false,
@@ -253,7 +252,6 @@ export function AdminEmployeeEditorSections({
         { tool_name: 'recommend_triage', permission_mode: 'allow', scope_patterns: [], constraints: {} },
         { tool_name: 'detect_related_incidents', permission_mode: 'allow', scope_patterns: [], constraints: {} },
         { tool_name: 'evaluate_sla_followup', permission_mode: 'allow', scope_patterns: [], constraints: {} },
-        { tool_name: 'supervisor.delegate', permission_mode: 'allow', scope_patterns: [], constraints: {} },
         { tool_name: 'assignment.propose', permission_mode: 'require_approval', scope_patterns: [], constraints: {} },
         { tool_name: 'status.propose', permission_mode: 'require_approval', scope_patterns: [], constraints: {} },
         { tool_name: 'copilot_draft_reply', permission_mode: 'require_approval', scope_patterns: [], constraints: {} },
@@ -263,7 +261,7 @@ export function AdminEmployeeEditorSections({
       escalation_policy: {
         approval_mode: 'strict_human_approval',
         require_human_approval_for: ['status.propose', 'assignment.propose', 'copilot_draft_reply', 'incident.propose_link', 'verify_resolution'],
-        escalation_role: 'supervisor',
+        escalation_role: 'officer',
         sla_breach_escalate_minutes: 120,
         allow_auto_close_sensitive: false,
         allow_auto_reject: false,
@@ -838,7 +836,7 @@ export function AdminEmployeeEditorSections({
                   }
                   className="mt-1 w-full rounded-[var(--ls-radius-control)] border border-[var(--ls-border-strong)] bg-[var(--ls-surface)] px-3 py-2 text-xs"
                 >
-                  <option value="supervisor">Department Supervisor</option>
+                  <option value="officer">Department Officer</option>
                   <option value="admin">Platform Admin</option>
                 </select>
               </div>
@@ -879,7 +877,7 @@ export function AdminEmployeeEditorSections({
                 </li>
                 <li>
                   <code className="font-mono text-[var(--ls-ink)]">SENSITIVE_AUTO_CLOSE_FORBIDDEN</code>{' '}
-                  — Sensitive grievances cannot be closed or resolved without human supervisor review.
+                  — Sensitive grievances cannot be closed or resolved without human officer review.
                 </li>
               </ul>
             </div>

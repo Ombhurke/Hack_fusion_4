@@ -31,8 +31,8 @@ export function invalidateOfficerScopeCache(): void {
   cachedOfficerScope = null
 }
 
-export function getCachedOfficerIsSupervisor(): boolean {
-  return getCachedOfficerScope()?.scope.isSupervisor ?? false
+export function getCachedOfficerIsAdmin(): boolean {
+  return getCachedOfficerScope()?.scope.isAdmin ?? false
 }
 
 subscribeCitizenAuthState((nextSession) => {

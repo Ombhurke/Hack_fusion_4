@@ -120,9 +120,6 @@ export const InternalOfficerNotesPanel: React.FC<InternalOfficerNotesPanelProps>
             className="mt-1 w-full rounded-md border border-[var(--ls-border)] bg-white px-3 py-2 text-sm text-[var(--ls-ink)]"
           >
             <option value="INVESTIGATION">{t('internalNotes.types.INVESTIGATION')}</option>
-            <option value="SUPERVISOR_GUIDANCE">
-              {t('internalNotes.types.SUPERVISOR_GUIDANCE')}
-            </option>
             <option value="ESCALATION">{t('internalNotes.types.ESCALATION')}</option>
             <option value="HANDOFF">{t('internalNotes.types.HANDOFF')}</option>
           </select>

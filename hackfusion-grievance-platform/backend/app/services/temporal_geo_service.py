@@ -1,7 +1,7 @@
 """G10 Time-based Geographic Views — server-side spatial-temporal aggregation.
 
 Aggregates grievance counts strictly at jurisdiction level in Asia/Kolkata,
-enforces active staff authorization (officer/supervisor/admin) and department/
+enforces active staff authorization (officer/admin) and department/
 jurisdiction scope, excludes sensitive/identity-hiding records, enforces k=5
 suppression, separates LIVE_OPERATIONAL vs SYNTHETIC_DEMO data, and never
 fabricates point coordinates or missing boundary polygons.
@@ -85,24 +85,24 @@ def _load_staff_scope(conn, user_id: UUID) -> StaffScope:
         SELECT role, department_id, jurisdiction_id
         FROM app.staff_assignments
         WHERE user_id = %s
-          AND is_active = true;
+          AND is_active = true
+          AND role IN ('officer', 'admin');
         """,
         (user_id,),
     ).fetchall()
 
-    if not rows:
+    valid_rows = [r for r in rows if r and str(r[0]) in {"officer", "admin"}]
+    if not valid_rows:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Active officer, supervisor, or admin assignment required.",
+            detail="Active officer or admin assignment required.",
         )
 
-    roles = {str(r[0]) for r in rows}
-    top_role = (
-        "admin" if "admin" in roles else ("supervisor" if "supervisor" in roles else "officer")
-    )
-    dept_ids = {r[1] for r in rows if r[1] is not None}
-    jur_ids = {r[2] for r in rows if r[2] is not None}
-    has_unrestricted_jur = any(r[2] is None for r in rows) or top_role == "admin"
+    roles = {str(r[0]) for r in valid_rows}
+    top_role = "admin" if "admin" in roles else "officer"
+    dept_ids = {r[1] for r in valid_rows if r[1] is not None}
+    jur_ids = {r[2] for r in valid_rows if r[2] is not None}
+    has_unrestricted_jur = any(r[2] is None for r in valid_rows) or top_role == "admin"
     return StaffScope(
         role=top_role,
         department_ids=dept_ids,

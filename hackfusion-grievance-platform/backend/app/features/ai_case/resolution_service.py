@@ -268,7 +268,7 @@ def ensure_b08_tool_registered(orchestrator: CaseIntelligenceOrchestrator) -> No
             RegisteredTool(
                 name=CaseDomainToolName.VERIFY_RESOLUTION,
                 allowed_scopes=frozenset(
-                    {ActorScope.CITIZEN, ActorScope.OFFICER, ActorScope.SUPERVISOR}
+                    {ActorScope.CITIZEN, ActorScope.OFFICER, ActorScope.ADMIN}
                 ),
                 input_schema=ResolutionVerifyRequest,
                 output_schema=ResolutionVerificationResult,
@@ -366,9 +366,7 @@ def authorize_and_hydrate_resolution_verify_request(
                 )
             primary_role = pick_primary_role(scopes)
             actor_scope = (
-                ActorScope.SUPERVISOR
-                if primary_role in {"supervisor", "admin"}
-                else ActorScope.OFFICER
+                ActorScope.ADMIN if primary_role == "admin" else ActorScope.OFFICER
             )
 
         # Fetch original citizen attachment IDs (strictly separated from completion evidence).

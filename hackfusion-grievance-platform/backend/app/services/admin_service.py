@@ -34,7 +34,7 @@ from app.schemas.admin import (
 )
 
 _EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
-_VALID_STAFF_ROLES = {"officer", "supervisor", "admin"}
+_VALID_STAFF_ROLES = {"officer", "admin"}
 
 
 def _require_active_platform_admin(conn: Connection[Any], user_id: UUID) -> None:
@@ -260,7 +260,7 @@ def list_admin_users(
     settings: Settings,
     *,
     user_type: Literal[
-        "all", "staff", "citizen", "officer", "supervisor", "dept_admin", "admin"
+        "all", "staff", "citizen", "officer", "dept_admin", "admin"
     ] = "all",
     officer_status: Literal["all", "active", "expired", "inactive", "pending"] = "all",
     department_id: UUID | None = None,
@@ -327,7 +327,7 @@ def list_admin_users(
         except errors.UndefinedFunction:
             conn.execute("ROLLBACK TO SAVEPOINT admin_list_people_sp;")
 
-        if user_type in {"staff", "supervisor", "dept_admin"} or officer_status in {
+        if user_type in {"staff", "dept_admin"} or officer_status in {
             "expired",
             "pending",
         }:
@@ -608,7 +608,7 @@ def _execute_staff_appointment_in_tx(
     target_user_id: UUID,
     source_department_id: str,
     jurisdiction_code: str | None,
-    role: Literal["officer", "supervisor", "admin"],
+    role: Literal["officer", "admin"],
     expires_at: datetime | None,
     audit_action: str,
     reason: str | None,

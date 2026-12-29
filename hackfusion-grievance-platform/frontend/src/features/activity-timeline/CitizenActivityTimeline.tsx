@@ -17,7 +17,7 @@ interface CitizenActivityTimelineProps {
 }
 
 function normalizeRole(raw: string): TimelineActorRole {
-  if (raw === 'citizen' || raw === 'officer' || raw === 'supervisor' || raw === 'agent') {
+  if (raw === 'citizen' || raw === 'officer' || raw === 'agent') {
     return raw
   }
   return 'system'

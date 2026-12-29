@@ -22,7 +22,7 @@ from contracts.v4 import CitizenConsultationOutcome, ContractRejectionError
 
 router = APIRouter(prefix="/v4/consultation", tags=["v4-consultation"])
 
-ConsultationRole = Literal["citizen_owner", "officer", "supervisor", "admin"]
+ConsultationRole = Literal["citizen_owner", "officer", "admin"]
 
 
 @dataclass(frozen=True)

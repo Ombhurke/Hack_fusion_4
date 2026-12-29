@@ -2,7 +2,6 @@ export interface AllowedTransitionOption {
   to_status: string
   label: string
   requires_reason: boolean
-  supervisor_only: boolean
 }
 
 export interface AllowedTransitionsResponse {

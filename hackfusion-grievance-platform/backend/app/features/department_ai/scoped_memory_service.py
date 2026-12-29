@@ -181,7 +181,7 @@ class ScopedMemoryQuery:
     current_case_version: int | None = None
     query_text: str = ""
     run_id: UUID | None = None
-    actor_kind: Literal["ai_employee", "officer", "supervisor", "admin", "system_worker"] = "ai_employee"
+    actor_kind: Literal["ai_employee", "officer", "admin", "system_worker"] = "ai_employee"
     actor_user_id: UUID | None = None
     include_sensitive: bool = False
     allowed_types: tuple[MemoryType, ...] | None = None
@@ -505,7 +505,7 @@ class ScopedDepartmentMemoryService:
         run_id: UUID | None = None,
         expires_at: datetime | None = None,
         is_sensitive: bool = False,
-        actor_kind: Literal["ai_employee", "officer", "supervisor", "admin", "system_worker"] = "ai_employee",
+        actor_kind: Literal["ai_employee", "officer", "admin", "system_worker"] = "ai_employee",
         actor_user_id: UUID | None = None,
     ) -> MemoryProposalResult:
         """Persist a scoped memory candidate or validated system fact with anti-poisoning guards."""
@@ -545,7 +545,7 @@ class ScopedDepartmentMemoryService:
                 else "ai_interpretation"
             )
             # Even if the model requested 'authoritative_policy' or 'approved_instruction',
-            # cap strictly to untrusted pending_review until a human supervisor/admin approves.
+            # cap strictly to untrusted pending_review until a human admin approves.
             effective_review = "pending_review"
             effective_approved = False
             receipt_action = "proposed"
@@ -704,7 +704,7 @@ class ScopedDepartmentMemoryService:
                     else (
                         f"Saved verified {memory_type} fact from {clean_ref}."
                         if effective_approved
-                        else f"Proposed {memory_type} memory candidate pending supervisor review."
+                        else f"Proposed {memory_type} memory candidate pending admin review."
                     )
                 )
                 rcpt_id = self._record_receipt_in_tx(
@@ -754,7 +754,7 @@ class ScopedDepartmentMemoryService:
         department_id: UUID,
         department_code: str,
         reviewer_user_id: UUID,
-        reviewer_role: Literal["supervisor", "admin"],
+        reviewer_role: Literal["admin"],
         decision: Literal["approve", "reject", "revoke"],
         reason: str,
         promote_to_instruction: bool = False,

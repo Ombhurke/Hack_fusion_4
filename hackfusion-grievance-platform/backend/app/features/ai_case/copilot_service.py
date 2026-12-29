@@ -224,7 +224,7 @@ def authorize_copilot_case_context(
                     "unassigned officers."
                 ),
             )
-        if primary_role in {"supervisor", "admin"}:
+        if primary_role == "admin":
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail=(
@@ -267,9 +267,7 @@ def authorize_copilot_case_context(
                 detail="Department code does not match authoritative grievance department.",
             )
 
-    derived_scope = (
-        ActorScope.SUPERVISOR if primary_role in {"supervisor", "admin"} else ActorScope.OFFICER
-    )
+    derived_scope = ActorScope.ADMIN if primary_role == "admin" else ActorScope.OFFICER
     authorized_req = req.model_copy(
         update={
             "grievance_id": str(g_id),
@@ -288,14 +286,14 @@ def _handle_copilot_brief(
 ) -> OfficerCopilotBrief:
     req = CopilotBriefRequest.model_validate(inp)
 
-    if context.actor_scope not in {ActorScope.OFFICER, ActorScope.SUPERVISOR}:
+    if context.actor_scope not in {ActorScope.OFFICER, ActorScope.ADMIN}:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Active staff scope required for copilot brief.",
         )
 
     # Enforce officer assignment isolation: an officer can only access assigned cases
-    # unless acting as supervisor.
+    # unless acting as admin.
     if context.actor_scope == ActorScope.OFFICER and (
         not req.assigned_officer_user_id or req.assigned_officer_user_id != context.actor_user_id
     ):
@@ -357,7 +355,7 @@ def ensure_b06_tools_registered(orchestrator: CaseIntelligenceOrchestrator) -> N
         orchestrator.registry.register(
             RegisteredTool(
                 name=CaseDomainToolName.COPILOT_SUMMARISE_CASE,
-                allowed_scopes=frozenset({ActorScope.OFFICER, ActorScope.SUPERVISOR}),
+                allowed_scopes=frozenset({ActorScope.OFFICER, ActorScope.ADMIN}),
                 input_schema=CopilotBriefRequest,
                 output_schema=OfficerCopilotBrief,
                 handler=lambda inp, ctx: _handle_copilot_brief(inp, ctx, orchestrator),

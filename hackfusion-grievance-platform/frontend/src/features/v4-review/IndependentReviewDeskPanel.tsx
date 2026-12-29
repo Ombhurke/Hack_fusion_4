@@ -56,7 +56,7 @@ export function IndependentReviewDeskPanel({
 
       {status === 'HOLD_NO_REVIEWER' ? (
         <p role="alert" className="rounded border border-amber-300 bg-amber-50 p-3 text-xs text-amber-950">
-          No eligible non-conflicted independent reviewer available. Case held with due supervisor action.
+          No eligible non-conflicted independent reviewer available. Case held for independent action.
         </p>
       ) : null}
 

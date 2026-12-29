@@ -16,7 +16,7 @@ from contracts.v4 import C7NotificationReceipt
 
 router = APIRouter(prefix="/v4/notices", tags=["v4-notices"])
 
-NoticeCallerRole = Literal["citizen_owner", "officer", "supervisor", "admin"]
+NoticeCallerRole = Literal["citizen_owner", "officer", "admin"]
 
 
 @dataclass(frozen=True)

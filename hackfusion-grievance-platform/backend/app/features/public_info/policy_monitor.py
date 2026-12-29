@@ -355,7 +355,7 @@ def _is_authorized_reviewer(
     actor: AuthenticatedCitizen,
     settings: AiSupportSettings,
 ) -> bool:
-    """Enforce reviewer RBAC (explicit allowlist, bootstrap admin, or DB admin/supervisor)."""
+    """Enforce reviewer RBAC (explicit allowlist, bootstrap admin, or DB admin)."""
     allowed_ids = {
         uid.strip() for uid in settings.public_info_reviewer_user_ids.split(",") if uid.strip()
     }
@@ -383,7 +383,7 @@ def _is_authorized_reviewer(
                 staff_row = conn.execute(
                     """
                     SELECT 1 FROM app.staff_assignments
-                    WHERE user_id = %s AND is_active = true AND role IN ('supervisor', 'admin')
+                    WHERE user_id = %s AND is_active = true AND role = 'admin'
                     """,
                     (actor.user_id,),
                 ).fetchone()

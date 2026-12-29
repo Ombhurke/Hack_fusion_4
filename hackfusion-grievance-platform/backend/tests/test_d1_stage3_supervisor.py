@@ -23,11 +23,14 @@ from app.features.department_ai.model_client import (
 from app.features.department_ai.phase4_schemas import (
     AiTaskAssignmentRecord,
     DepartmentWorkExecutionRecord,
+    StaffSupervisorOverviewResponse,
     SupervisorCoordinateRequest,
 )
 from app.features.department_ai.supervisor_coordination_service import (
     SupervisorCoordinationService,
+    _supervisor_tools,
     build_supervisor_consolidation,
+    stable_delegation_idempotency_key,
 )
 from app.features.department_ai.tools import (
     Phase2ToolExecutor,
@@ -128,11 +131,11 @@ class _FakePhase4Repo:
             root_id=aid,
             parent_id=None,
             depth=0,
-            assignment_kind="supervisor_root",
+            assignment_kind="department_work",
             grievance_id=self.g_id,
             tracking_ref=kw["grievance_ref_or_id"],
             requester_user_id=actor_user_id,
-            requester_role="supervisor",
+            requester_role="officer",
             target_department_id=primary_id,
             workflow_run_id=uuid.uuid4(),
             correlation_id=uuid.uuid4(),
@@ -161,7 +164,7 @@ class _FakePhase4Repo:
             target_department_id=self._dept_ids[code],
             target_department_code=code,
             requester_user_id=actor_user_id,
-            requester_role="supervisor",
+            requester_role="officer",
             workflow_run_id=uuid.uuid4(),
             correlation_id=uuid.uuid4(),
             idempotency_key=kw["idempotency_key"],
@@ -209,6 +212,16 @@ class _FakePhase4Repo:
     def list_execution_events(self, *_a: Any, **_kw: Any) -> list[Any]:
         return []
 
+    def get_staff_overview(
+        self, _actor: uuid.UUID, *, grievance_ref_or_id: str | None = None
+    ) -> StaffSupervisorOverviewResponse:
+        return StaffSupervisorOverviewResponse(
+            work_items=[],
+            assignments=list(self.assignments.values()),
+            approvals=[],
+            execution_events=[],
+        )
+
 
 def _make_setup(outcomes: dict[str, tuple[str, str]], turns: list[ModelTurnResponse]):
     d_water = uuid.uuid4()
@@ -240,13 +253,13 @@ def _make_setup(outcomes: dict[str, tuple[str, str]], turns: list[ModelTurnRespo
 
 
 def test_scenario_1_single_dept_and_scenario_6_deduplicated_delegation() -> None:
-    svc, _repo, exec_stub = _make_setup(
-        {
-            "Inspect water tank pressure": (
-                "COMPLETED",
-                "Low pressure confirmed; valve reset recommended.",
-            )
-        },
+    tool_names = [spec.name for spec in _supervisor_tools()]
+    assert "supervisor.delegate" not in tool_names
+    assert tool_names == ["supervisor.inspect_work", "supervisor.request_update"]
+
+    # Attempting to call removed 'supervisor.delegate' tool fails safely without delegating.
+    svc_removed, _repo_removed, exec_removed = _make_setup(
+        {},
         [
             ModelTurnResponse(
                 text="",
@@ -261,125 +274,168 @@ def test_scenario_1_single_dept_and_scenario_6_deduplicated_delegation() -> None
                             "mode": "work",
                         },
                     ),
-                    # Duplicate delegation with identical dept + brief must NOT re-execute!
+                ],
+            ),
+            ModelTurnResponse(text=""),
+        ],
+    )
+    bad_res = svc_removed.coordinate_task(
+        AuthenticatedCitizen(user_id=uuid.uuid4(), email="off@example.com"),
+        SupervisorCoordinateRequest(
+            grievance_ref_or_id="LS-2026-S1",
+            objective="Inspect water tank pressure",
+        ),
+    )
+    assert len(bad_res.child_assignments) == 0
+    assert len(exec_removed.calls) == 0
+    assert bad_res.root_assignment.status == "failed"
+    assert bad_res.root_assignment.outcome == "denied"
+    assert bad_res.root_assignment.outcome_detail == "UNSUPPORTED_OPERATION"
+    assert bad_res.consolidation is not None
+    assert bad_res.consolidation["coordination_outcome"] == "failed"
+    assert any("supervisor.delegate" in e for e in bad_res.consolidation["errors"])
+
+    # Supported department AI coordination uses inspect_work and target_department_code cleanly.
+    svc, _repo, exec_stub = _make_setup(
+        {
+            "Inspect water tank pressure": (
+                "COMPLETED",
+                "Low pressure confirmed; valve reset recommended.",
+            )
+        },
+        [
+            ModelTurnResponse(
+                text="",
+                tool_calls=[
                     ModelToolCall(
-                        call_id="c2",
-                        tool_name="supervisor.delegate",
-                        arguments={
-                            "grievance_ref_or_id": "LS-2026-S1",
-                            "target_department_code": "WATER",
-                            "brief": "Inspect  water  tank  pressure",
-                            "mode": "work",
-                        },
-                    ),
+                        call_id="insp-1",
+                        tool_name="supervisor.inspect_work",
+                        arguments={},
+                    )
                 ],
             ),
             ModelTurnResponse(text="Single department WATER completed inspection."),
         ],
     )
     res = svc.coordinate_task(
-        AuthenticatedCitizen(user_id=uuid.uuid4(), email="sup@example.com"),
+        AuthenticatedCitizen(user_id=uuid.uuid4(), email="off@example.com"),
         SupervisorCoordinateRequest(
-            grievance_ref_or_id="LS-2026-S1", objective="Check water pressure complaint."
+            grievance_ref_or_id="LS-2026-S1",
+            objective="Inspect water tank pressure",
+            target_department_code="WATER",
         ),
     )
     assert len(res.child_assignments) == 1
     assert len(exec_stub.calls) == 1
     assert res.root_assignment.status == "completed"
+    # Identical stable delegation idempotency key produces identical digest
+    k1 = stable_delegation_idempotency_key(
+        grievance_id=res.root_assignment.grievance_id,
+        target_department_code="WATER",
+        brief="Inspect water tank pressure",
+        case_version=1,
+        workflow_run_id=res.root_assignment.workflow_run_id,
+    )
+    k2 = stable_delegation_idempotency_key(
+        grievance_id=res.root_assignment.grievance_id,
+        target_department_code=" water ",
+        brief="Inspect  water   tank pressure",
+        case_version=1,
+        workflow_run_id=res.root_assignment.workflow_run_id,
+    )
+    assert k1 == k2
 
 
 def test_scenario_2_multi_dept_and_scenario_3_conflict_detection() -> None:
-    svc, _repo, _exec = _make_setup(
+    svc, repo, _exec = _make_setup(
         {
             "Check sewage overflow": ("COMPLETED", "This belongs to another department (ROADS)."),
             "Check road damage near school": ("COMPLETED", "Not our department; sewage issue."),
         },
-        [
-            ModelTurnResponse(
-                text="",
-                tool_calls=[
-                    ModelToolCall(
-                        call_id="d1",
-                        tool_name="supervisor.delegate",
-                        arguments={
-                            "grievance_ref_or_id": "LS-2026-S2",
-                            "target_department_code": "WATER",
-                            "brief": "Check sewage overflow",
-                            "mode": "work",
-                        },
-                    ),
-                    ModelToolCall(
-                        call_id="d2",
-                        tool_name="supervisor.delegate",
-                        arguments={
-                            "grievance_ref_or_id": "LS-2026-S2",
-                            "target_department_code": "ROADS",
-                            "brief": "Check road damage near school",
-                            "mode": "consult",
-                        },
-                    ),
-                ],
-            ),
-            ModelTurnResponse(text="Departments disagree on ownership."),
-        ],
+        [ModelTurnResponse(text="Departments disagree on ownership.")],
     )
-    res = svc.coordinate_task(
-        AuthenticatedCitizen(user_id=uuid.uuid4(), email="sup@example.com"),
-        SupervisorCoordinateRequest(
-            grievance_ref_or_id="LS-2026-S2",
-            objective="Sewage overflow damaging a road near a school.",
-        ),
+    actor = AuthenticatedCitizen(user_id=uuid.uuid4(), email="off@example.com")
+    root = repo.create_supervisor_root_assignment(
+        actor.user_id,
+        grievance_ref_or_id="LS-2026-S2",
+        brief="Sewage overflow damaging a road near a school.",
+        idempotency_key="multi-root-s2",
+        max_depth=2,
+        max_children=4,
+        timeout_seconds=45,
     )
-    assert len(res.child_assignments) == 2
-    assert res.root_assignment.status == "blocked"
-    assert res.consolidation is not None
-    assert res.consolidation["coordination_outcome"] == "human_review_required"
-    assert "CONFLICTS:" in (res.root_assignment.result_summary or "")
+    c1 = svc._execute_delegated_child(
+        actor=actor,
+        parent=root,
+        target_department_code="WATER",
+        brief="Check sewage overflow",
+        mode="work",
+        idem_key="child-s2-water",
+    )
+    c2 = svc._execute_delegated_child(
+        actor=actor,
+        parent=root,
+        target_department_code="ROADS",
+        brief="Check road damage near school",
+        mode="consult",
+        idem_key="child-s2-roads",
+    )
+    consolidation = build_supervisor_consolidation(
+        primary_department_id=root.target_department_id,
+        children=[c1, c2],
+        approvals_count=0,
+        supervisor_summary="Departments disagree on ownership.",
+    )
+    assert len([c1, c2]) == 2
+    assert consolidation["coordination_outcome"] == "human_review_required"
+    assert consolidation["requires_human_review"] is True
+    assert len(consolidation["conflicts"]) >= 2
 
 
 def test_scenario_4_partial_failure_preserves_completed_child() -> None:
-    svc, _repo, _exec = _make_setup(
+    svc, repo, _exec = _make_setup(
         {
             "Check sewage overflow": ("COMPLETED", "Drainage blockage located near gate."),
             "Inspect road slab": ("BLOCKED_EMPLOYEE_UNAVAILABLE", "No active ROADS AI employee."),
         },
-        [
-            ModelTurnResponse(
-                text="",
-                tool_calls=[
-                    ModelToolCall(
-                        call_id="p1",
-                        tool_name="supervisor.delegate",
-                        arguments={
-                            "grievance_ref_or_id": "LS-2026-S4",
-                            "target_department_code": "WATER",
-                            "brief": "Check sewage overflow",
-                            "mode": "work",
-                        },
-                    ),
-                    ModelToolCall(
-                        call_id="p2",
-                        tool_name="supervisor.delegate",
-                        arguments={
-                            "grievance_ref_or_id": "LS-2026-S4",
-                            "target_department_code": "ROADS",
-                            "brief": "Inspect road slab",
-                            "mode": "consult",
-                        },
-                    ),
-                ],
-            ),
-            ModelTurnResponse(text="WATER finished; ROADS unavailable."),
-        ],
+        [ModelTurnResponse(text="WATER finished; ROADS unavailable.")],
     )
-    res = svc.coordinate_task(
-        AuthenticatedCitizen(user_id=uuid.uuid4(), email="sup@example.com"),
-        SupervisorCoordinateRequest(
-            grievance_ref_or_id="LS-2026-S4", objective="Drainage and road check."
-        ),
+    actor = AuthenticatedCitizen(user_id=uuid.uuid4(), email="off@example.com")
+    root = repo.create_supervisor_root_assignment(
+        actor.user_id,
+        grievance_ref_or_id="LS-2026-S4",
+        brief="Drainage and road check.",
+        idempotency_key="partial-root-s4",
+        max_depth=2,
+        max_children=4,
+        timeout_seconds=45,
     )
-    assert "INCOMPLETE: ROADS" in (res.root_assignment.result_summary or "")
-    completed = [c for c in res.child_assignments if c.status == "completed"]
+    c1 = svc._execute_delegated_child(
+        actor=actor,
+        parent=root,
+        target_department_code="WATER",
+        brief="Check sewage overflow",
+        mode="work",
+        idem_key="child-s4-water",
+    )
+    c2 = svc._execute_delegated_child(
+        actor=actor,
+        parent=root,
+        target_department_code="ROADS",
+        brief="Inspect road slab",
+        mode="consult",
+        idem_key="child-s4-roads",
+    )
+    consolidation = build_supervisor_consolidation(
+        primary_department_id=root.target_department_id,
+        children=[c1, c2],
+        approvals_count=0,
+        supervisor_summary="WATER finished; ROADS unavailable.",
+    )
+    assert consolidation["coordination_outcome"] == "partially_complete"
+    assert consolidation["completed_departments"] == ["WATER"]
+    assert [d["department_code"] for d in consolidation["incomplete_departments"]] == ["ROADS"]
+    completed = [c for c in (c1, c2) if c.status == "completed"]
     assert len(completed) == 1
     assert completed[0].target_department_code == "WATER"
 

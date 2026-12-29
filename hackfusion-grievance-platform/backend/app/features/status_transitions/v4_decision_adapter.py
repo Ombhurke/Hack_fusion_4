@@ -79,14 +79,14 @@ class V4DecisionTransitionAdapter:
         grievance_id: uuid.UUID,
         commit: DecisionCommitResult,
         actor_user_id: uuid.UUID,
-        actor_role: Literal["officer", "supervisor", "admin"] = "officer",
+        actor_role: Literal["officer", "admin"] = "officer",
         actor_assignments: list[_StaffAssignmentRow] | None = None,
     ) -> uuid.UUID:
         """Persist a committed v4 RESOLVED outcome via O3's canonical transition engine."""
-        actor_kind: Literal["officer", "supervisor", "system"] = (
+        actor_kind: Literal["officer", "admin", "system"] = (
             "system"
             if commit.actor_kind == "AI_SYSTEM"
-            else ("supervisor" if actor_role in {"supervisor", "admin"} else "officer")
+            else ("admin" if actor_role == "admin" else "officer")
         )
         payload = map_commit_to_transition_request(commit)
         result = apply_status_transition_in_tx(

@@ -25,7 +25,7 @@ import {
 import { DepartmentEmailIntakePanel } from './components/DepartmentEmailIntakePanel'
 import { OfficerKnowledgeCitationsPanel } from './components/OfficerKnowledgeCitationsPanel'
 import { RunActivityPanel } from './components/RunActivityPanel'
-import { SupervisorWorkAndDelegationSection } from './components/SupervisorOverviewPanels'
+import { DepartmentWorkItemsPanel } from './components/DepartmentWorkItemsPanel'
 import { ToolActivityList } from './components/ToolActivityList'
 import type {
   DepartmentAiThreadDetailResponse,
@@ -58,7 +58,7 @@ function formatHealthStatus(
 
 export function OfficerAiCapabilitiesPage() {
   const staffScope = useContext(StaffScopeContext)
-  const isSupervisor = Boolean(staffScope?.isSupervisor)
+  const isAdmin = Boolean(staffScope?.isAdmin)
   const [userEmail, setUserEmail] = useState<string | null>(null)
 
   const [data, setData] = useState<OfficerAiCapabilitiesResponse | null>(null)
@@ -375,11 +375,11 @@ export function OfficerAiCapabilitiesPage() {
 
   return (
     <WorkspaceShell
-      workspaceLabel={isSupervisor ? 'OFFICER & SUPERVISOR WORKSPACE' : 'OFFICER WORKSPACE'}
+      workspaceLabel="OFFICER WORKSPACE"
       breadcrumb="LOKSUNO / OFFICER / AI COMPANION"
       title="AI Companion"
       subtitle="Consult your department AI assistant with grievance context, review work items, and search SOP knowledge."
-      navItems={getOfficerNavItems('/officer/ai', { isSupervisor })}
+      navItems={getOfficerNavItems('/officer/ai', { isAdmin })}
       userLabel={userEmail}
       onSignOut={() => void signOutAndRedirectToLogin()}
     >
@@ -490,7 +490,7 @@ export function OfficerAiCapabilitiesPage() {
               </div>
 
               {activeTab === 'work_delegation' && (
-                <SupervisorWorkAndDelegationSection onOpenGrievance={openGrievance} />
+                <DepartmentWorkItemsPanel onOpenGrievance={openGrievance} />
               )}
 
               {activeTab === 'knowledge' && (

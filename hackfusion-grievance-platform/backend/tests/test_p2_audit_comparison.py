@@ -197,7 +197,7 @@ def test_p2_mocked_p1_provider_diff_allowlist_escaping_and_pagination() -> None:
             "grievance_id": str(store.g_water_id),
             "event_type": "MODERATION_CORRECTION",
             "actor_id": str(store.supervisor_water),
-            "actor_type": "supervisor",
+            "actor_type": "admin",
             "occurred_at": "2026-11-10T09:00:00Z",
             "changed_fields": [
                 "priority",

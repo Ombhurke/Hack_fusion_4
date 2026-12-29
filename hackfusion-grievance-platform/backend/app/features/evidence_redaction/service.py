@@ -127,11 +127,6 @@ def _authorize_staff_attachment_in_conn(
                     status_code=status.HTTP_403_FORBIDDEN,
                     detail="Sensitive evidence requires assigned officer or admin authority.",
                 )
-            if primary_role == "supervisor":
-                raise HTTPException(
-                    status_code=status.HTTP_403_FORBIDDEN,
-                    detail="Sensitive grievance evidence is restricted from supervisor access.",
-                )
 
     if not object_key or not sha256_val:
         raise HTTPException(

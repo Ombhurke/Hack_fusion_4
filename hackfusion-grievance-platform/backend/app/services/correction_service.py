@@ -111,7 +111,7 @@ class DatabaseP1AuditWriter:
         decision_reason: str,
         correlation_id: str,
     ) -> str:
-        actor_kind = actor_type if actor_type in {"citizen", "officer", "supervisor"} else "officer"
+        actor_kind = actor_type if actor_type in {"citizen", "officer", "admin"} else "officer"
         event_id = record_audit_event(
             conn,  # type: ignore[arg-type]
             AuditEventInput(
@@ -589,7 +589,7 @@ def review_correction_request(
         permitted_depts = _load_active_staff_scope(conn, actor.user_id)
         scope_sql, scope_params = _build_scope_predicates(actor.user_id, permitted_depts, None)
         actor_role = (
-            "supervisor" if any(d.role == "supervisor" for d in permitted_depts) else "officer"
+            "admin" if any(d.role == "admin" for d in permitted_depts) else "officer"
         )
 
         row = conn.execute(

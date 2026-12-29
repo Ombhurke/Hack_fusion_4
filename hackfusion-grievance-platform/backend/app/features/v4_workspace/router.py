@@ -32,7 +32,7 @@ from app.features.v4_workspace.lifecycle_service import (
     V4CoordinationSnapshot,
 )
 
-WorkspaceRole = Literal["citizen", "officer", "supervisor", "admin"]
+WorkspaceRole = Literal["citizen", "officer", "admin"]
 
 router = APIRouter(prefix="/v4/workspace", tags=["v4-workspace"])
 
@@ -233,7 +233,7 @@ def submit_work_order_decision(
     caller: WorkspaceCallerScope = Depends(get_workspace_caller_scope),
     provider: WorkspaceCaseDataProvider = Depends(get_workspace_data_provider),
 ) -> WorkOrderDecisionResponse:
-    if role not in {"officer", "supervisor", "admin"} or role != caller.verified_role:
+    if role not in {"officer", "admin"} or role != caller.verified_role:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Only authorized department staff may decide work orders.",
@@ -258,7 +258,7 @@ def get_lifecycle_coordinator(
 
 
 def _assert_staff_role(role: WorkspaceRole, caller: WorkspaceCallerScope) -> None:
-    if role not in {"officer", "supervisor", "admin"} or role != caller.verified_role:
+    if role not in {"officer", "admin"} or role != caller.verified_role:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Only authorized department staff may access coordination controls.",

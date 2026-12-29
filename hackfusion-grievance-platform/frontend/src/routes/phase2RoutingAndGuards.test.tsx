@@ -6,7 +6,7 @@ import { StatusPill } from '../components/StatusPill'
 import { StatusBadge, STATUS_TONE_STYLES } from '../components/ui'
 import { CitizenPortal } from '../features/citizen-portal/CitizenPortal'
 import { CitizenRouteGuard } from '../features/citizen-portal/CitizenRouteGuard'
-import { OfficerRouteGuard, SupervisorRouteGuard } from '../features/officer-portal/OfficerRouteGuard'
+import { AdminStaffRouteGuard, OfficerRouteGuard } from '../features/officer-portal/OfficerRouteGuard'
 import { OfficerWorkQueuePage } from '../features/officer-portal/OfficerWorkQueuePage'
 import { getAdminNavItems } from '../features/admin/adminNav'
 import { getOfficerNavItems } from '../features/officer-portal/officerNav'
@@ -108,7 +108,8 @@ describe('Phase 2 Navigation, Route Compatibility, and Guard Boundaries', () => 
     expect(resolveOfficerTrackingRef('/officer/audit', '?ref=LS-2026-OFF3')).toBe('LS-2026-OFF3')
 
     expect(mapOfficerReviewTab('sla')).toBe('escalations')
-    expect(mapOfficerReviewTab('disputes')).toBe('closure_disputes')
+    expect(mapOfficerReviewTab('reviews')).toBe('corrections')
+    expect(mapOfficerReviewTab('disputes')).toBe('triage')
     expect(mapOfficerAnalyticsTab('explore')).toBe('pivot')
     expect(mapOfficerAnalyticsTab('geography')).toBe('map')
     expect(mapOfficerAiTab('activity')).toBe('work_delegation')
@@ -120,14 +121,14 @@ describe('Phase 2 Navigation, Route Compatibility, and Guard Boundaries', () => 
     expect(getAdminNavItems('/admin/ai-employees').find((i) => i.id === 'ai_studio')?.active).toBe(true)
     expect(getAdminNavItems('/admin/settings').find((i) => i.id === 'settings')?.active).toBe(true)
 
-    const officerNav = getOfficerNavItems('/officer/ai/operations', { isSupervisor: false })
+    const officerNav = getOfficerNavItems('/officer/ai/operations', { isAdmin: false })
     expect(officerNav.some((i) => i.id === 'team')).toBe(false)
     expect(officerNav.some((i) => i.id === 'agent_ops')).toBe(false)
 
-    const supervisorNav = getOfficerNavItems('/officer/ai/operations', { isSupervisor: true })
-    expect(supervisorNav.some((i) => i.id === 'team')).toBe(true)
-    expect(supervisorNav.find((i) => i.id === 'agent_ops')?.active).toBe(true)
-    expect(supervisorNav.find((i) => i.id === 'ai')?.active).toBe(false)
+    const adminNav = getOfficerNavItems('/officer/ai/operations', { isAdmin: true })
+    expect(adminNav.some((i) => i.id === 'team')).toBe(false)
+    expect(adminNav.find((i) => i.id === 'agent_ops')?.active).toBe(true)
+    expect(adminNav.find((i) => i.id === 'ai')?.active).toBe(false)
   })
 
   it('rejects open redirects, callback loops, and cross-portal return destinations', () => {
@@ -251,7 +252,7 @@ describe('Phase 2 Navigation, Route Compatibility, and Guard Boundaries', () => 
     expect(screen.queryByText('PRIVATE ASSISTANT CONTENT')).not.toBeInTheDocument()
   })
 
-  it('prevents non-supervisor officers from rendering SupervisorTeam content and distinguishes 503 errors', async () => {
+  it('prevents non-admin officers from rendering AdminStaffRouteGuard content and distinguishes 503 errors', async () => {
     vi.spyOn(authService, 'processAuthCallbackAndRestoreSession').mockResolvedValue({
       session: {
         email: 'officer@example.com',
@@ -276,16 +277,16 @@ describe('Phase 2 Navigation, Route Compatibility, and Guard Boundaries', () => 
 
     const guardRender = render(
       <OfficerRouteGuard>
-        <SupervisorRouteGuard>
-          <div>SUPERVISOR SECRET PANEL</div>
-        </SupervisorRouteGuard>
+        <AdminStaffRouteGuard>
+          <div>ADMIN AGENT OPS SECRET PANEL</div>
+        </AdminStaffRouteGuard>
       </OfficerRouteGuard>,
     )
 
     await waitFor(() => {
-      expect(screen.getByRole('heading', { name: /Supervisor Access Required/i })).toBeInTheDocument()
+      expect(screen.getByRole('heading', { name: /Administrator Access Required/i })).toBeInTheDocument()
     })
-    expect(screen.queryByText('SUPERVISOR SECRET PANEL')).not.toBeInTheDocument()
+    expect(screen.queryByText('ADMIN AGENT OPS SECRET PANEL')).not.toBeInTheDocument()
     guardRender.unmount()
 
     vi.spyOn(loksunoApi, 'fetchOfficerWorkQueue').mockRejectedValueOnce(

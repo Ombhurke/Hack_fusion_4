@@ -22,11 +22,14 @@ from app.features.sla.risk import (
 from app.features.sla_escalation.schemas import (
     EscalationCandidateItem,
     EscalationEvaluateResponse,
+    EscalationHistoryItem,
     EscalationListResponse,
     EscalationTier,
+    GrievanceEscalationHistoryResponse,
+    ManualEscalationRequest,
 )
 
-_ROLE_PRIORITY: dict[str, int] = {"admin": 3, "supervisor": 2, "officer": 1}
+_ROLE_PRIORITY: dict[str, int] = {"admin": 2, "officer": 1}
 
 
 def _resolve_actor_role(conn: Connection[Any], user_id: uuid.UUID) -> str:
@@ -41,7 +44,7 @@ def _resolve_actor_role(conn: Connection[Any], user_id: uuid.UUID) -> str:
                     FROM app.staff_assignments
                     WHERE user_id = %s
                       AND is_active = true
-                      AND role IN ('officer', 'supervisor', 'admin')
+                      AND role IN ('officer', 'admin')
                     """,
                     (user_id,),
                 )
@@ -56,7 +59,7 @@ def _resolve_actor_role(conn: Connection[Any], user_id: uuid.UUID) -> str:
                     FROM app.staff_assignments
                     WHERE user_id = %s
                       AND is_active = true
-                      AND role IN ('officer', 'supervisor', 'admin')
+                      AND role IN ('officer', 'admin')
                     """,
                     (user_id,),
                 )
@@ -69,7 +72,7 @@ def _resolve_actor_role(conn: Connection[Any], user_id: uuid.UUID) -> str:
                 FROM app.staff_assignments
                 WHERE user_id = %s
                   AND is_active = true
-                  AND role IN ('officer', 'supervisor', 'admin')
+                  AND role IN ('officer', 'admin')
                 """,
                 (user_id,),
             )
@@ -86,7 +89,7 @@ def _resolve_actor_role(conn: Connection[Any], user_id: uuid.UUID) -> str:
     if not valid_roles:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Active officer or supervisor role required.",
+            detail="Active officer or admin role required.",
         )
     return max(valid_roles, key=lambda role: _ROLE_PRIORITY.get(role, 0))
 
@@ -302,7 +305,7 @@ def evaluate_and_emit_escalations(
                             item.grievance_id,
                             item.escalation_tier,
                             item.trigger_kind,
-                            actor.user_id if actor_role in {"supervisor", "admin"} else None,
+                            actor.user_id if actor_role in {"officer", "admin"} else None,
                             safe_msg,
                             idem_key,
                         ),
@@ -346,4 +349,245 @@ def evaluate_and_emit_escalations(
         newly_escalated_count=newly_escalated,
         duplicate_skipped_count=duplicate_skipped,
         items=candidates,
+    )
+
+
+def manual_escalate_grievance(
+    actor: AuthenticatedCitizen,
+    ref_or_id: str,
+    payload: ManualEscalationRequest,
+    settings: Settings,
+) -> EscalationHistoryItem:
+    """Persist an authorized manual SLA escalation with mandatory reason & audit trail."""
+    from app.features.officer_dashboard.service import (
+        _lookup_grievance_filter,
+        pick_primary_role,
+        resolve_staff_scopes,
+    )
+
+    reason = payload.reason.strip()
+    if len(reason) < 5:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="Escalation reason of at least 5 characters is required.",
+        )
+
+    now = datetime.now(UTC)
+    where_clause, lookup_val = _lookup_grievance_filter(ref_or_id)
+    with open_rls_transaction(actor.user_id, settings=settings) as conn:
+        scopes = resolve_staff_scopes(conn, actor.user_id)
+        row = conn.execute(
+            f"""
+            SELECT g.id, g.tracking_ref, g.department_id, g.jurisdiction_id, g.status
+            FROM app.grievances g
+            WHERE {where_clause};
+            """,
+            (lookup_val,),
+        ).fetchone()
+        if row is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Grievance not found or outside your operational scope.",
+            )
+        g_id, tracking_ref, dept_id, jur_id, cur_status = row
+        matching = [
+            s
+            for s in scopes
+            if s.department_id == dept_id
+            and (s.jurisdiction_id is None or s.jurisdiction_id == jur_id or s.role == "admin")
+        ]
+        if not matching:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Not authorized to escalate grievances outside your jurisdiction.",
+            )
+        actor_role = pick_primary_role(matching)
+        if str(cur_status) in ("RESOLVED", "CLOSED"):
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=f"Cannot escalate terminal grievance ({cur_status}).",
+            )
+
+        idem_key = f"manual:{g_id}:{payload.tier}:{now.strftime('%Y%m%d%H%M%S%f')}"
+        safe_msg = f"Manual SLA escalation ({payload.tier}) on {tracking_ref}: {reason}"
+        esc_id = uuid.uuid4()
+        try:
+            with conn.cursor() as cur:
+                cur.execute("SAVEPOINT g2_manual_esc")
+                cur.execute(
+                    """
+                    SELECT escalation_id, notification_id, already_existed
+                    FROM app.emit_sla_escalation(%s, %s, %s, %s, %s, %s)
+                    """,
+                    (
+                        g_id,
+                        payload.tier,
+                        "MANUAL_OFFICER_ESCALATION",
+                        actor.user_id,
+                        safe_msg,
+                        idem_key,
+                    ),
+                )
+                er = cur.fetchone()
+                if er and er[0]:
+                    esc_id = er[0]
+                cur.execute("RELEASE SAVEPOINT g2_manual_esc")
+        except (errors.UndefinedFunction, errors.UndefinedTable, errors.InsufficientPrivilege):
+            with conn.cursor() as cur:
+                cur.execute("ROLLBACK TO SAVEPOINT g2_manual_esc")
+
+        record_audit_event(
+            conn,
+            AuditEventInput(
+                grievance_id=g_id,
+                actor_user_id=actor.user_id,
+                actor_kind=staff_actor_kind(actor_role),
+                action="sla.manual_escalation",
+                target_table="app.sla_escalations",
+                target_id=str(esc_id),
+                safe_metadata={
+                    "tracking_ref": str(tracking_ref),
+                    "escalation_tier": payload.tier,
+                    "trigger_kind": "MANUAL_OFFICER_ESCALATION",
+                    "reason": reason,
+                    "actor_role": actor_role,
+                },
+            ),
+            allow_unprovisioned_fallback=False,
+        )
+
+    return EscalationHistoryItem(
+        id=esc_id,
+        escalation_tier=payload.tier,
+        trigger_kind="MANUAL_OFFICER_ESCALATION",
+        escalation_reason=reason,
+        escalated_by_role=actor_role,
+        acknowledged_at=None,
+        created_at=now,
+    )
+
+
+def get_grievance_escalation_history(
+    actor: AuthenticatedCitizen,
+    ref_or_id: str,
+    settings: Settings,
+) -> GrievanceEscalationHistoryResponse:
+    """Return chronological persisted & audit SLA escalation events for a grievance."""
+    from app.features.officer_dashboard.service import (
+        _lookup_grievance_filter,
+        resolve_staff_scopes,
+    )
+
+    where_clause, lookup_val = _lookup_grievance_filter(ref_or_id)
+    with open_rls_transaction(actor.user_id, settings=settings) as conn:
+        resolve_staff_scopes(conn, actor.user_id)
+        g_row = conn.execute(
+            f"""
+            SELECT id, tracking_ref
+            FROM app.grievances
+            WHERE {where_clause};
+            """,
+            (lookup_val,),
+        ).fetchone()
+        if g_row is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Grievance not found or outside your operational scope.",
+            )
+        g_id, tracking_ref = g_row
+
+        esc_rows: list[tuple[Any, ...]] = []
+        if isinstance(conn, Connection):
+            try:
+                with conn.cursor() as cur:
+                    cur.execute("SAVEPOINT g2_esc_hist_tbl")
+                    cur.execute(
+                        """
+                        SELECT id, escalation_tier, trigger_kind, escalation_reason,
+                               acknowledged_at, created_at
+                        FROM app.sla_escalations
+                        WHERE grievance_id = %s
+                        ORDER BY created_at DESC;
+                        """,
+                        (g_id,),
+                    )
+                    esc_rows = cur.fetchall()
+                    cur.execute("RELEASE SAVEPOINT g2_esc_hist_tbl")
+            except (errors.UndefinedTable, errors.UndefinedColumn, errors.InsufficientPrivilege):
+                with conn.cursor() as cur:
+                    cur.execute("ROLLBACK TO SAVEPOINT g2_esc_hist_tbl")
+
+        audit_rows = conn.execute(
+            """
+            SELECT id, actor_kind, safe_metadata, occurred_at
+            FROM app.audit_events
+            WHERE grievance_id = %s
+              AND action = 'sla.manual_escalation'
+            ORDER BY occurred_at DESC;
+            """,
+            (g_id,),
+        ).fetchall()
+
+    manual_reasons_by_target: dict[str, tuple[str | None, str | None]] = {}
+    items: list[EscalationHistoryItem] = []
+    seen_ids: set[uuid.UUID] = set()
+
+    for _aid, a_kind, meta, _occ in audit_rows:
+        m = meta if isinstance(meta, dict) else {}
+        reason = str(m.get("reason")) if m.get("reason") else None
+        tid_raw = str(m.get("target_id") or "")
+        if tid_raw:
+            manual_reasons_by_target[tid_raw] = (reason, str(a_kind))
+
+    for r in esc_rows:
+        eid = r[0]
+        seen_ids.add(eid)
+        audit_reason, audit_role = manual_reasons_by_target.get(str(eid), (None, None))
+        items.append(
+            EscalationHistoryItem(
+                id=eid,
+                escalation_tier=str(r[1]),
+                trigger_kind=str(r[2]),
+                escalation_reason=(str(r[3]) if r[3] else audit_reason),
+                escalated_by_role=audit_role,
+                acknowledged_at=r[4],
+                created_at=r[5],
+            )
+        )
+
+    for aid, a_kind, meta, occ in audit_rows:
+        if aid in seen_ids:
+            continue
+        m = meta if isinstance(meta, dict) else {}
+        tid_str = str(m.get("target_id") or "")
+        if any(str(i.id) == tid_str for i in items):
+            # Enrich existing item if missing reason
+            for idx, existing in enumerate(items):
+                if str(existing.id) == tid_str and not existing.escalation_reason:
+                    items[idx] = existing.model_copy(
+                        update={
+                            "escalation_reason": m.get("reason"),
+                            "escalated_by_role": str(a_kind),
+                        }
+                    )
+            continue
+        items.append(
+            EscalationHistoryItem(
+                id=aid,
+                escalation_tier=str(m.get("escalation_tier") or "L2_OVERDUE"),
+                trigger_kind=str(m.get("trigger_kind") or "MANUAL_OFFICER_ESCALATION"),
+                escalation_reason=str(m.get("reason")) if m.get("reason") else None,
+                escalated_by_role=str(a_kind),
+                acknowledged_at=None,
+                created_at=occ,
+            )
+        )
+
+    items.sort(key=lambda x: x.created_at, reverse=True)
+    current_level = items[0].escalation_tier if items else None
+    return GrievanceEscalationHistoryResponse(
+        grievance_id=g_id,
+        tracking_ref=str(tracking_ref),
+        current_escalation_level=current_level,
+        items=items,
     )

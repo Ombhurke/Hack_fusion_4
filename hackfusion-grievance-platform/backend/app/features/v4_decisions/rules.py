@@ -70,7 +70,7 @@ def evaluate_decision_rules(
                 blocker_code="UNSUPPORTED_CATEGORY_OR_COMBINATION",
                 explanation="Unsupported category or state combination held for human reviewer.",
                 required_fact="valid_category_master_entry",
-                way_out="Supervisor maps category cleanly or assigns manual review.",
+                way_out="Officer or admin maps category cleanly or assigns manual review.",
             )
         )
 

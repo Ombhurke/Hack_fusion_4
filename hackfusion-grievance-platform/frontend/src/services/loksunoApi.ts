@@ -327,6 +327,9 @@ export async function fetchOfficerWorkQueue(
     qs.set('assigned_scope', filters.assigned_scope)
   }
   if (filters.priority) qs.set('priority', filters.priority)
+  if (filters.sla_state && filters.sla_state !== 'all') {
+    qs.set('sla_state', filters.sla_state)
+  }
   if (filters.date_from) qs.set('date_from', filters.date_from)
   if (filters.date_to) qs.set('date_to', filters.date_to)
   if (filters.search?.trim()) qs.set('search', filters.search.trim())

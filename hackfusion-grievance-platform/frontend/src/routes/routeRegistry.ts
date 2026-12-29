@@ -13,14 +13,12 @@ export type CitizenCanonicalView =
   | 'settings'
   | 'setup'
 
-export type OfficerNavKey = 'inbox' | 'grievances' | 'ai' | 'insights' | 'team' | 'settings'
+export type OfficerNavKey = 'inbox' | 'grievances' | 'ai' | 'insights' | 'settings'
 
 export type OfficerReviewTabKey =
   | 'triage'
   | 'escalations'
-  | 'closure_disputes'
   | 'corrections'
-  | 'ai_approvals'
   | 'related_incidents'
 
 export type OfficerAnalyticsTabKey =
@@ -373,15 +371,9 @@ export function mapOfficerReviewTab(tabParam: string | null | undefined): Office
     case 'sla':
     case 'escalations':
       return 'escalations'
-    case 'disputes':
-    case 'closure_disputes':
-      return 'closure_disputes'
     case 'reviews':
     case 'corrections':
       return 'corrections'
-    case 'approvals':
-    case 'ai_approvals':
-      return 'ai_approvals'
     case 'incidents':
     case 'related_incidents':
       return 'related_incidents'

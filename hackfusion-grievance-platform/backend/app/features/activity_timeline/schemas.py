@@ -9,7 +9,7 @@ from typing import Any, Literal
 from pydantic import BaseModel, Field
 
 TimelineEventSource = Literal["status_history", "audit_event"]
-TimelineActorRole = Literal["citizen", "officer", "supervisor", "agent", "system"]
+TimelineActorRole = Literal["citizen", "officer", "admin", "agent", "system"]
 TimelineEventType = Literal["STATUS_TRANSITION", "AUDIT_MILESTONE"]
 
 ALLOWED_CITIZEN_AUDIT_ACTIONS: frozenset[str] = frozenset(
@@ -32,7 +32,6 @@ _BLOCKED_METADATA_FRAGMENTS: tuple[str, ...] = (
     "private",
     "officer_note",
     "staff_note",
-    "supervisor_note",
     "password",
     "secret",
     "token",

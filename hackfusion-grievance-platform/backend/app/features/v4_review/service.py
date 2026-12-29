@@ -86,7 +86,7 @@ class IndependentReviewDeskService:
         *,
         packet_id: str,
         reviewer_id: str,
-        reviewer_role: Literal["supervisor", "independent_reviewer", "platform_admin"],
+        reviewer_role: Literal["independent_reviewer", "platform_admin"],
         decision: ReviewDecisionKind,
         rationale: str,
         matching_digest: str,

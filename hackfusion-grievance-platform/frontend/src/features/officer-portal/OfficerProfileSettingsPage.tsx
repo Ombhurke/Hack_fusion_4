@@ -19,7 +19,7 @@ import {
 export const OfficerProfileSettingsPage: React.FC<{ mode?: 'profile' | 'settings' }> = ({
   mode = 'profile',
 }) => {
-  const { isSupervisor } = useStaffScope()
+  const { isAdmin } = useStaffScope()
   const [context, setContext] = useState<OfficerContextResponse | null>(null)
   const [loading, setLoading] = useState(true)
   const [errorCode, setErrorCode] = useState<401 | 403 | 500 | null>(null)
@@ -73,7 +73,7 @@ export const OfficerProfileSettingsPage: React.FC<{ mode?: 'profile' | 'settings
           breadcrumb="LOKSUNO / OFFICER"
           title={mode === 'settings' ? 'Officer Settings' : 'Officer Profile'}
           subtitle="Manage your queue preferences, SLA alerts, language, accessibility, and review active department assignments."
-          navItems={getOfficerNavItems('/officer/settings', { isSupervisor })}
+          navItems={getOfficerNavItems('/officer/settings', { isAdmin })}
           userLabel={context?.email ?? context?.display_name ?? null}
           showEmergencyCall={false}
           onSignOut={() => void signOutAndRedirectToLogin()}

@@ -14,7 +14,7 @@ OfficerAiStatusLabel = Literal[
     "Queued",
     "Investigating",
     "Waiting for officer",
-    "Waiting for supervisor approval",
+    "Waiting for officer approval",
     "AI work complete",
     "Blocked",
     "Failed",
@@ -37,9 +37,9 @@ def derive_officer_ai_status(
     """Return the exact officer-facing AI status label and human-action requirement."""
     if has_pending_approval:
         return OfficerAiStatusSummary(
-            label="Waiting for supervisor approval",
+            label="Waiting for officer approval",
             human_action_needed=True,
-            actor_hint="Supervisor decision required before the AI action can proceed",
+            actor_hint="Officer review required before continuing",
         )
     key = (work_item_status or "").strip().upper()
     if key == "QUEUED_FOR_EMPLOYEE":

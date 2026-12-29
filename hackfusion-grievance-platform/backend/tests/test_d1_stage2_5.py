@@ -158,12 +158,12 @@ def test_adaptive_investigation_plan_revises_on_triggers_and_stays_restricted() 
     assert "knowledge_empty_or_unreliable" in plan["revision_reasons"]
     assert "related_incident_discovered" in plan["revision_reasons"]
     assert "action_denied:status.propose" in plan["revision_reasons"]
-    assert "approval_rejected_by_supervisor" in plan["revision_reasons"]
+    assert "approval_rejected_by_staff" in plan["revision_reasons"]
     assert plan["blocked_actions"] == ["status.propose"]
     assert plan["missing_information"] == ["valve_photo"]
     assert plan["known_facts"] == ["status=TRIAGED", "priority=HIGH"]
     assert plan["visibility"] == "staff_restricted"
-    assert "rejected by supervisor" in plan["current_next_step"].lower()
+    assert "proposed action rejected" in plan["current_next_step"].lower()
 
 
 def test_approval_digest_mismatch_and_policy_denial_guards() -> None:

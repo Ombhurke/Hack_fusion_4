@@ -125,7 +125,7 @@ def test_d1_25_analytics_returns_503_when_unmigrated() -> None:
     with (
         patch(
             "app.features.department_ai.agent_ops_routes._resolve_authoritative_feedback_role",
-            return_value=("supervisor", dept_uuid),
+            return_value=("admin", dept_uuid),
         ),
         patch(
             "app.features.department_ai.agent_memory_repository.PostgresAgentFeedbackRepository.analytics",
@@ -162,7 +162,7 @@ def test_d1_26_promote_feedback_enforces_role_and_uuid_validation() -> None:
     with (
         patch(
             "app.features.department_ai.agent_ops_routes._resolve_authoritative_feedback_role",
-            return_value=("supervisor", dept_uuid),
+            return_value=("admin", dept_uuid),
         ),
         pytest.raises(HTTPException) as exc_400,
     ):
@@ -176,7 +176,7 @@ def test_d1_26_promote_feedback_enforces_role_and_uuid_validation() -> None:
     with (
         patch(
             "app.features.department_ai.agent_ops_routes._resolve_authoritative_feedback_role",
-            return_value=("supervisor", dept_uuid),
+            return_value=("admin", dept_uuid),
         ),
         patch(
             "app.features.department_ai.agent_memory_repository.PostgresAgentFeedbackRepository.promote_feedback",
@@ -195,7 +195,7 @@ def test_d1_26_promote_feedback_enforces_role_and_uuid_validation() -> None:
         )
     assert mock_promote.call_count == 1
     assert out["storage"] == "postgres"
-    assert out["verified_role"] == "supervisor"
+    assert out["verified_role"] == "admin"
 
 
 def test_d1_29_readiness_endpoint_blocks_non_admin() -> None:

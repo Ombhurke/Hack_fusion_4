@@ -18,7 +18,6 @@ import { OfficerCaseWorkspace } from './OfficerCaseWorkspace'
 import { OfficerInboxPage } from './OfficerInboxPage'
 import { getOfficerNavItems } from './officerNav'
 import { loadOfficerWorkspacePrefs, saveOfficerWorkspacePrefs } from './officerPrefs'
-import { OfficerTeamPage } from './OfficerTeamPage'
 
 function mockStaffAuth(uid = '00000000-0000-4000-8000-000000000201') {
   setAuthClientForTests({
@@ -44,7 +43,6 @@ function mockStaffAuth(uid = '00000000-0000-4000-8000-000000000201') {
 const OFFICER_SCOPE: StaffScopeValue = {
   actorUserId: '00000000-0000-4000-8000-000000000201',
   primaryRole: 'officer',
-  isSupervisor: false,
   isAdmin: false,
   assignments: [],
   permittedDepartments: [
@@ -59,14 +57,14 @@ const OFFICER_SCOPE: StaffScopeValue = {
   ],
 }
 
-const SUPERVISOR_SCOPE: StaffScopeValue = {
+const ADMIN_SCOPE: StaffScopeValue = {
   ...OFFICER_SCOPE,
-  primaryRole: 'supervisor',
-  isSupervisor: true,
+  primaryRole: 'admin',
+  isAdmin: true,
   permittedDepartments: [
     {
       ...OFFICER_SCOPE.permittedDepartments[0],
-      role: 'supervisor',
+      role: 'admin',
     },
   ],
 }
@@ -194,28 +192,21 @@ describe('Phase 3 Officer & Supervisor Workspace Redesign', () => {
       ),
     )
 
-    const { unmount } = render(
-      <StaffScopeContext.Provider value={SUPERVISOR_SCOPE}>
+    render(
+      <StaffScopeContext.Provider value={ADMIN_SCOPE}>
         <OfficerInboxPage />
       </StaffScopeContext.Provider>,
     )
 
     await waitFor(() => {
-      expect(screen.getByRole('option', { name: 'Closure & AI Approvals' })).toBeInTheDocument()
+      expect(screen.getByRole('option', { name: 'SLA Escalations' })).toBeInTheDocument()
     })
-    expect(screen.getByRole('option', { name: 'Citizen Disputes' })).toBeInTheDocument()
-    unmount()
-
-    render(
-      <StaffScopeContext.Provider value={SUPERVISOR_SCOPE}>
-        <OfficerTeamPage initialSection="approvals" />
-      </StaffScopeContext.Provider>,
-    )
-    expect(screen.getByRole('heading', { name: 'Team' })).toBeInTheDocument()
-    expect(screen.getByRole('combobox', { name: 'Supervisor Team view' })).toBeInTheDocument()
+    expect(screen.getByRole('option', { name: 'Corrections' })).toBeInTheDocument()
+    expect(screen.queryByRole('option', { name: 'Closure & AI Approvals' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('option', { name: 'Citizen Disputes' })).not.toBeInTheDocument()
   })
 
-  it('hides supervisor reassignment & approval panels from ordinary officers in Case Workspace', () => {
+  it('hides admin reassignment & approval panels from ordinary officers in Case Workspace', () => {
     mockStaffAuth()
     vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(JSON.stringify({}), { status: 200 }))
 
@@ -231,7 +222,7 @@ describe('Phase 3 Officer & Supervisor Workspace Redesign', () => {
 
     rerender(
       <LocaleProvider>
-        <StaffScopeContext.Provider value={SUPERVISOR_SCOPE}>
+        <StaffScopeContext.Provider value={ADMIN_SCOPE}>
           <OfficerCaseWorkspace item={CASE_SAMPLE} onClose={vi.fn()} />
         </StaffScopeContext.Provider>
       </LocaleProvider>,
@@ -455,8 +446,9 @@ describe('Phase 3 Officer & Supervisor Workspace Redesign', () => {
 
     expect(resolveOfficerTrackingRef('/officer/audit', '?ref=LS-2026-999')).toBe('LS-2026-999')
     expect(mapOfficerAnalyticsTab('workload')).toBe('workload')
-    expect(mapOfficerReviewTab('approvals')).toBe('ai_approvals')
-    expect(getOfficerNavItems('/officer/escalations').find((i) => i.id === 'inbox')?.active).toBe(true)
+    expect(mapOfficerReviewTab('reviews')).toBe('corrections')
+    expect(mapOfficerReviewTab('approvals')).toBe('triage')
+    expect(getOfficerNavItems('/officer/escalations').find((i) => i.id === 'command_center')?.active).toBe(true)
     expect(getOfficerNavItems('/officer/ai-capabilities').find((i) => i.id === 'ai')?.active).toBe(true)
   })
 })

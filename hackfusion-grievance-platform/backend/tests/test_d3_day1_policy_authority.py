@@ -121,7 +121,7 @@ def test_b3_sensitive_case_blocked_even_at_high_confidence() -> None:
         )
     )
     assert decision.eligible is False
-    assert decision.outcome == "REQUIRES_SUPERVISOR_REVIEW"
+    assert decision.outcome == "UNCERTAIN_NEEDS_REVIEW"
     assert decision.rule_code == "SENSITIVE_AUTO_CLOSE_FORBIDDEN"
     assert decision.queue == "SENSITIVE_REVIEW_QUEUE"
     assert decision.sensitive_protected is True
@@ -146,20 +146,20 @@ def test_b3_identity_hidden_case_blocked_even_at_high_confidence() -> None:
         )
     )
     assert decision.eligible is False
-    assert decision.outcome == "REQUIRES_SUPERVISOR_REVIEW"
+    assert decision.outcome == "UNCERTAIN_NEEDS_REVIEW"
     assert decision.rule_code == "IDENTITY_HIDING_AUTO_CLOSE_FORBIDDEN"
     assert decision.identity_hiding_protected is True
 
-    allowed, supervisor_only, msg = _check_transition_policy(
+    allowed, msg = _check_transition_policy(
         current_status="IN_PROGRESS",
         target_status="RESOLVED",
         actor_role="officer",
+        actor_kind="agent",
         auto_resolution_allowed=True,
         identity_hiding=True,
     )
     assert allowed is False
-    assert supervisor_only is True
-    assert msg and "Identity-hiding" in msg
+    assert msg and "identity-hiding" in msg.lower()
 
 
 def test_b3_uncertain_low_missing_confidence_and_insufficient_evidence() -> None:
@@ -327,8 +327,8 @@ def test_b3_authority_wrong_jurisdiction_invalid_transition_and_expired_role() -
             requested_action="STATUS_TRANSITION",
             target_status="CLOSED",
             actor_user_id=ACTOR_ID,
-            actor_kind="supervisor",
-            actor_assignments=(_staff(role="supervisor", jur_id=None),),
+            actor_kind="admin",
+            actor_assignments=(_staff(role="admin", jur_id=None),),
         )
     )
     assert bad_trans.outcome == "DENIED"
@@ -364,7 +364,7 @@ def test_b3_authority_wrong_jurisdiction_invalid_transition_and_expired_role() -
             return None
 
         def fetchall(self) -> list[tuple[object, ...]]:
-            return [("supervisor", datetime.now(UTC) - timedelta(days=1))]
+            return [("admin", datetime.now(UTC) - timedelta(days=1))]
 
     class _ExpConn:
         def cursor(self) -> _ExpCur:
@@ -618,7 +618,7 @@ def test_b4_sensitive_blocked_and_http_eligibility_endpoint() -> None:
             settings,
         )
     assert res.executed is False
-    assert res.outcome == "REQUIRES_SUPERVISOR_REVIEW"
+    assert res.outcome == "UNCERTAIN_NEEDS_REVIEW"
     assert res.rule_code == "SENSITIVE_AUTO_CLOSE_FORBIDDEN"
     assert store.status_updates == 0
     assert len(store.audit_calls) == 1

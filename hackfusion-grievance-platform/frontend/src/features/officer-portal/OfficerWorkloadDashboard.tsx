@@ -4,7 +4,7 @@ import { CitizenLoginPage } from '../public/AuthPages'
 import { WorkspaceShell } from '../../components/WorkspaceShell'
 import { LocaleProvider } from '../../i18n/LocaleContext'
 import { getOfficerNavItems } from './officerNav'
-import { getCachedOfficerIsSupervisor } from './officerScopeCache'
+import { getCachedOfficerIsAdmin } from './officerScopeCache'
 import { OfficerContentSkeleton, OfficerShellSkeleton } from './OfficerSkeleton'
 import { translateCanonicalStatus, translatePriorityLevel } from '../../i18n/i18n'
 import { useLocale } from '../../i18n/localeContextState'
@@ -446,8 +446,12 @@ export const OfficerWorkloadDashboardContent: React.FC<OfficerWorkloadDashboardP
                           value: summary.unassigned_grievances,
                         },
                         {
-                          label: t('officerWorkload.cardActive'),
-                          value: summary.active_grievances,
+                          label: 'Pending Review',
+                          value: summary.pending_review_grievances ?? 0,
+                        },
+                        {
+                          label: 'In Progress',
+                          value: summary.in_progress_grievances ?? 0,
                         },
                         {
                           label: t('officerWorkload.cardResolved'),
@@ -474,6 +478,29 @@ export const OfficerWorkloadDashboardContent: React.FC<OfficerWorkloadDashboardP
                       <h2 className="text-sm font-semibold text-[var(--ls-ink)]">
                         {t('officerWorkload.comparisonHeading')}
                       </h2>
+
+                      {data.assignment_recommendations && data.assignment_recommendations.length > 0 ? (
+                        <div className="mt-3 rounded border border-indigo-200 bg-indigo-50/70 p-3 text-xs text-indigo-950">
+                          <p className="font-semibold">
+                            Advisory Assignment Recommendations (Human Confirmation Required)
+                          </p>
+                          <p className="mt-0.5 text-[11px] text-indigo-800">
+                            {data.data_availability?.recommendation_note}
+                          </p>
+                          <ul className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-3">
+                            {data.assignment_recommendations.map((rec) => (
+                              <li key={rec.officer_key} className="rounded border border-indigo-200 bg-white p-2">
+                                <span className="font-medium text-slate-900">{rec.display_label}</span>
+                                <p className="text-[11px] text-slate-600">{rec.recommendation_reason}</p>
+                              </li>
+                            ))}
+                          </ul>
+                        </div>
+                      ) : data.data_availability?.recommendation_note ? (
+                        <p className="mt-2 text-[11px] text-[var(--ls-muted)]">
+                          {data.data_availability.recommendation_note}
+                        </p>
+                      ) : null}
 
                       {data.officer_workloads.length === 0 ? (
                         <div className="mt-4 rounded-lg border border-dashed border-[var(--ls-border)] bg-[var(--ls-surface-paper)] p-5 text-center">
@@ -647,7 +674,7 @@ export const OfficerWorkloadDashboardContent: React.FC<OfficerWorkloadDashboardP
       workspaceLabel="OFFICER WORKSPACE"
       breadcrumb="LOKSUNO / OFFICER"
       title={t('officerWorkload.heading')}
-      navItems={getOfficerNavItems(activeNavPath, { isSupervisor: getCachedOfficerIsSupervisor() })}
+      navItems={getOfficerNavItems(activeNavPath, { isAdmin: getCachedOfficerIsAdmin() })}
       userLabel={authSession.email}
       onSignOut={() => void signOutAndRedirectToLogin()}
       helpHref="/help"

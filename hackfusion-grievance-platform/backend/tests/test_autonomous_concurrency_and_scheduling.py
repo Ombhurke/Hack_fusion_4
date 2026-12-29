@@ -645,7 +645,7 @@ def test_canonical_seven_officer_ai_statuses() -> None:
     assert derive_officer_ai_status("WAITING_FOR_REVIEW").label == "Waiting for officer"
     assert (
         derive_officer_ai_status("WAITING_FOR_REVIEW", has_pending_approval=True).label
-        == "Waiting for supervisor approval"
+        == "Waiting for officer approval"
     )
     done_open = derive_officer_ai_status("COMPLETED", grievance_status="IN_PROGRESS")
     assert done_open.label == "AI work complete"

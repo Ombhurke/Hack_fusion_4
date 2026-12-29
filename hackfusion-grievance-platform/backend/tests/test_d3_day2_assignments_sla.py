@@ -63,7 +63,7 @@ class _StrictAssignCursor:
 
             self._store.receipts[params[0]] = json.loads(params[5])
         elif "WHERE user_id = %s AND is_active = true" in norm:
-            self._rows = [("supervisor", DEPT_A, None)]
+            self._rows = [("admin", DEPT_A, None)]
         elif "FROM app.staff_assignments WHERE user_id = %s" in norm:
             uid = params[0]
             self._rows = list(self._store.staff_dir.get(uid, []))
@@ -373,7 +373,7 @@ def test_day2_sla_deadline_risk_prediction_and_pre_deadline_alert_dedup() -> Non
             if sql.strip().startswith(("SAVEPOINT", "RELEASE", "ROLLBACK")):
                 return
             if "FROM app.staff_assignments" in sql:
-                self._rows = [("supervisor",)]
+                self._rows = [("admin",)]
             elif "FROM app.grievances g" in sql:
                 self._rows = [
                     (

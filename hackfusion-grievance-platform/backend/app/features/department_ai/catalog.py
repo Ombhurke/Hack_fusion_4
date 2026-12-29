@@ -129,7 +129,7 @@ CAPABILITY_CATALOG: dict[CapabilityId, CapabilityCatalogEntry] = {
     "escalation_routing": CapabilityCatalogEntry(
         capability_id="escalation_routing",
         label="Cross-Unit Escalation Proposals",
-        description="Recommend supervisor escalation without bypassing department authority.",
+        description="Recommend escalation without bypassing department authority.",
     ),
     "knowledge_retrieval": CapabilityCatalogEntry(
         capability_id="knowledge_retrieval",
@@ -205,7 +205,7 @@ TOOL_CATALOG: dict[str, ToolCatalogEntry] = {
         risk_tier="medium",
         requires_human_approval=False,
         supports_scope_patterns=True,
-        description="Detect nearby duplicate grievances for supervisor confirmation.",
+        description="Detect nearby duplicate grievances for officer confirmation.",
     ),
     CaseDomainToolName.EVALUATE_SLA_FOLLOWUP.value: ToolCatalogEntry(
         tool_name=CaseDomainToolName.EVALUATE_SLA_FOLLOWUP.value,
@@ -254,16 +254,6 @@ TOOL_CATALOG: dict[str, ToolCatalogEntry] = {
         requires_human_approval=True,
         supports_scope_patterns=True,
         description="Recommend workflow status changes; never auto-closes sensitive cases.",
-        is_read_only=False,
-    ),
-    "supervisor.delegate": ToolCatalogEntry(
-        tool_name="supervisor.delegate",
-        display_name="Escalate to Supervisor",
-        category="escalation",
-        risk_tier="medium",
-        requires_human_approval=False,
-        supports_scope_patterns=False,
-        description="Flag blocked or cross-department cases for supervisor intervention.",
         is_read_only=False,
     ),
     "knowledge.retrieve": ToolCatalogEntry(

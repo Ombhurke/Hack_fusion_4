@@ -321,7 +321,7 @@ export const ResolutionFeedbackDisputePanel: React.FC<ResolutionFeedbackDisputeP
         <p className="mt-1 text-xs text-[var(--ls-muted)]">{t('resolutionFeedback.subheading')}</p>
         <p className="mt-1 text-[11px] text-[var(--ls-muted)]">
           Satisfaction feedback captures your rating separately. Filing a formal dispute submits a
-          review request to a supervisor without immediately modifying official grievance status.
+          review request to department staff without immediately modifying official grievance status.
         </p>
       </div>
 

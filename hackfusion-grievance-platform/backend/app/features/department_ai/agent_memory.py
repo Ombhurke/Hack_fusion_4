@@ -44,7 +44,6 @@ InvestigationWaitState = Literal[
     "waiting_for_citizen",
     "waiting_for_evidence",
     "waiting_for_officer",
-    "waiting_for_supervisor",
     "waiting_for_department",
     "ready_to_continue",
     "failed",
@@ -104,7 +103,7 @@ class MemoryRecord:
 @dataclass(frozen=True)
 class MemoryQueryScope:
     department_id: str
-    actor_role: Literal["officer", "supervisor", "admin", "system_worker"]
+    actor_role: Literal["officer", "admin", "system_worker"]
     case_id: str | None = None
     case_version: int | None = None
     include_sensitive: bool = False
@@ -173,9 +172,9 @@ class ScopedDepartmentMemoryStore:
         approver_role: str,
         source_ref: str,
     ) -> MemoryRecord | None:
-        """Explicitly promote reviewed feedback to approved_instruction (supervisor/admin only)."""
-        if approver_role not in {"supervisor", "admin"}:
-            raise PermissionError("Only supervisor or admin may promote feedback to knowledge.")
+        """Explicitly promote reviewed feedback to approved_instruction (admin only)."""
+        if approver_role != "admin":
+            raise PermissionError("Only admin may promote feedback to knowledge.")
         dept_norm = department_id.strip().upper()
         for rec in self._records:
             if rec.memory_id == memory_id and rec.department_id == dept_norm:

@@ -624,13 +624,13 @@ def create_authorised_export(
     )
     with open_rls_transaction(actor.user_id, settings) as conn:
         scopes = _load_active_staff_scope(conn, actor.user_id)
-        is_supervisor = any(s.role in {"supervisor", "admin"} for s in scopes)
-        primary_role = "supervisor" if is_supervisor else "officer"
+        is_admin_or_multi = any(s.role == "admin" for s in scopes) or len({s.department_id for s in scopes}) > 1
+        primary_role = "admin" if any(s.role == "admin" for s in scopes) else "officer"
 
-        if is_cross_department and not is_supervisor:
+        if is_cross_department and not is_admin_or_multi:
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
-                detail="Cross-department report export requires supervisor authorization.",
+                detail="Cross-department report export requires admin or multi-department authorization.",
             )
 
     raw_rows = _extract_report_rows(actor, req, settings)
@@ -757,11 +757,11 @@ def _authorize_artifact_scope(
     filter_department_id: uuid.UUID | None,
     filter_jurisdiction_id: uuid.UUID | None,
 ) -> None:
-    is_supervisor = any(s.role in {"supervisor", "admin"} for s in scopes)
-    if is_cross_department and not is_supervisor:
+    is_admin_or_multi = any(s.role == "admin" for s in scopes) or len({s.department_id for s in scopes}) > 1
+    if is_cross_department and not is_admin_or_multi:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Cross-department export access requires active supervisor authorization.",
+            detail="Cross-department export access requires active admin or multi-department authorization.",
         )
     if filter_department_id is not None and not any(
         s.role == "admin" or s.department_id == filter_department_id for s in scopes

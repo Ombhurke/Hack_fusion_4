@@ -3,7 +3,7 @@
  * Kept strictly outside production bundles; never used to fabricate live backend state.
  */
 
-export type V4RoleKey = 'citizen' | 'officer' | 'supervisor' | 'admin'
+export type V4RoleKey = 'citizen' | 'officer' | 'admin'
 
 export type V4UiLoadState =
   | 'loading'

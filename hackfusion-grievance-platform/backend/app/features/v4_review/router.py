@@ -17,7 +17,7 @@ from contracts.v4 import C5ReviewDecisionReceipt, ContractRejectionError, Review
 
 router = APIRouter(prefix="/v4/review", tags=["v4-review"])
 
-ReviewRole = Literal["supervisor", "independent_reviewer", "platform_admin"]
+ReviewRole = Literal["independent_reviewer", "platform_admin"]
 
 
 @dataclass(frozen=True)

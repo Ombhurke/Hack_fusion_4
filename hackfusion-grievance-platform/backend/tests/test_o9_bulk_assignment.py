@@ -128,7 +128,7 @@ def test_o9_preview_dedupes_and_classifies_mixed_eligibility() -> None:
     ) -> Iterator[_FakeConnection]:
         yield _FakeConnection(
             [
-                [("supervisor",)],
+                [("admin",)],
                 ("LS-2026-B1", "TRIAGE_PENDING", None),
                 ("LS-2026-B2", "CLOSED", None),
                 None,
@@ -170,7 +170,7 @@ def test_o9_execute_partial_failure_isolation() -> None:
     def _exec_rls(_uid: uuid.UUID, settings: Settings | None = None) -> Iterator[_FakeConnection]:
         conn = _FakeConnection(
             [
-                [("supervisor",)],
+                [("admin",)],
                 (),  # SAVEPOINT o9_item_0
                 ("LS-2026-B1", dept_id, taluka_id, "SUBMITTED", None),
                 (),  # UPDATE app.grievances
@@ -207,7 +207,7 @@ def test_o9_execute_partial_failure_isolation() -> None:
     assert len(audit_calls) == 1
     assert audit_calls[0][1][:5] == (
         gid_ok,
-        "supervisor",
+        "admin",
         "grievance.bulk_assigned",
         "app.grievances",
         str(gid_ok),

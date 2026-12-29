@@ -205,7 +205,7 @@ export const DepartmentEmailIntakePanel: React.FC<DepartmentEmailIntakePanelProp
       })
       setNotice(
         out.send_status === 'PENDING_APPROVAL'
-          ? 'Reply drafted and submitted to Supervisor Approval Queue.'
+          ? 'Reply drafted and submitted for officer approval.'
           : 'Reply drafted cleanly.',
       )
       setReplyTargetItem(null)

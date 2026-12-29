@@ -295,7 +295,7 @@ PHASE6_PROPOSE_TOOLS: dict[str, Phase2ReadToolSpec] = {
     "incident.propose_link": Phase2ReadToolSpec(
         tool_name="incident.propose_link",
         description=(
-            "Create a PROPOSED incident link for human supervisor review while preserving "
+            "Create a PROPOSED incident link for human officer review while preserving "
             "individual citizen references and SLA deadlines."
         ),
         args_model=ProposeIncidentLinkArgs,

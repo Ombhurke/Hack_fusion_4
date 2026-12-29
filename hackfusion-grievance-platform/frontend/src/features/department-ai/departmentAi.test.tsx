@@ -147,7 +147,7 @@ describe('Department AI Employees Admin & Officer Views', () => {
       escalation_policy: {
         approval_mode: 'strict_human_approval' as const,
         require_human_approval_for: ['status.propose'],
-        escalation_role: 'supervisor' as const,
+        escalation_role: 'officer' as const,
         sla_breach_escalate_minutes: 120,
         allow_auto_close_sensitive: false,
         allow_auto_reject: false,
@@ -307,7 +307,7 @@ describe('Department AI Employees Admin & Officer Views', () => {
         default_escalation_policy: {
           approval_mode: 'strict_human_approval',
           require_human_approval_for: ['status.propose'],
-          escalation_role: 'supervisor',
+          escalation_role: 'officer',
           sla_breach_escalate_minutes: 120,
           allow_auto_close_sensitive: false,
           allow_auto_reject: false,
@@ -403,7 +403,7 @@ describe('Department AI Employees Admin & Officer Views', () => {
           approval_requirements: {
             approval_mode: 'strict_human_approval',
             require_human_approval_for: ['status.propose'],
-            escalation_role: 'supervisor',
+            escalation_role: 'officer',
             sla_breach_escalate_minutes: 120,
             allow_auto_close_sensitive: false,
             allow_auto_reject: false,
@@ -1202,7 +1202,7 @@ describe('Department AI Employees Admin & Officer Views', () => {
       escalation_policy: {
         approval_mode: 'strict_human_approval' as const,
         require_human_approval_for: ['status.propose'],
-        escalation_role: 'supervisor' as const,
+        escalation_role: 'officer' as const,
         sla_breach_escalate_minutes: 120,
         allow_auto_close_sensitive: false,
         allow_auto_reject: false,

@@ -22,7 +22,7 @@ DisputePolicyProfile = Literal["municipality", "contest"]
 DisputeActionKind = Literal[
     "REOPENED",
     "ROUTED_TO_REASSESSMENT",
-    "ROUTED_TO_SUPERVISOR_REVIEW",
+    "ROUTED_TO_STAFF_REVIEW",
     "CORRECTION_REQUESTED",
     "ESCALATED_UNSTAFFED_QUEUE",
     "REJECTED_STALE_OR_DUPLICATE",
@@ -320,7 +320,7 @@ class V4DisputeAndReopenService:
                 receipt_id = f"reop_{uuid.uuid4().hex[:14]}"
                 queue_name = (
                     cmd.escalation_supervisor_queue
-                    or f"supervisor-queue:{case.department_id}:{case.area_id}"
+                    or f"unstaffed-queue:{case.department_id}:{case.area_id}"
                 )
                 c6_review = C6RecurrenceOrDisputeEvent(
                     dispute_or_recurrence_id=cmd.dispute_id,
@@ -331,14 +331,14 @@ class V4DisputeAndReopenService:
                     current_epoch=case.current_epoch,
                     eligible_owner_id=case.owner_id,
                     prior_owner_excluded=False,
-                    outcome="ROUTED_TO_SUPERVISOR_REVIEW",
+                    outcome="ESCALATED_UNSTAFFED_QUEUE",
                     cancelled_work_order_ids=[],
                     recorded_at=now,
                 )
                 notices = self._build_notices(
                     receipt_id=receipt_id,
                     case_id=case.case_id,
-                    outcome="ROUTED_TO_SUPERVISOR_REVIEW",
+                    outcome="ESCALATED_UNSTAFFED_QUEUE",
                     new_epoch=case.current_epoch,
                     owner_id=case.owner_id,
                     queue_name=queue_name,
@@ -350,7 +350,7 @@ class V4DisputeAndReopenService:
                     idempotency_key=cmd.idempotency_key,
                     case_id=case.case_id,
                     policy_profile=cmd.policy_profile,
-                    action_taken="ROUTED_TO_SUPERVISOR_REVIEW",
+                    action_taken="ROUTED_TO_STAFF_REVIEW",
                     resulting_case_status=case.status,
                     prior_epoch=case.current_epoch,
                     new_epoch=case.current_epoch,
@@ -372,7 +372,7 @@ class V4DisputeAndReopenService:
                         rationale=(
                             "X24 repeated confirmed failure requires independent review."
                             if repeat_failure
-                            else "Municipality policy queues dispute for supervisor review."
+                            else "Municipality policy queues dispute for staff review."
                         ),
                     ),
                     recorded_at=now,
@@ -381,7 +381,7 @@ class V4DisputeAndReopenService:
                 self._outbox_notices.extend(notices)
                 self._audit_log.append(
                     {
-                        "event": "DISPUTE_ROUTED_TO_SUPERVISOR_REVIEW",
+                        "event": "DISPUTE_ROUTED_TO_STAFF_REVIEW",
                         "case_id": case.case_id,
                         "policy_profile": cmd.policy_profile,
                         "repeat_failure_x24": repeat_failure,
@@ -581,7 +581,7 @@ class V4DisputeAndReopenService:
         ops_audience = (
             f"officer:{owner_id}"
             if owner_id
-            else (f"queue:{queue_name}" if queue_name else f"supervisor_case:{case_id}")
+            else (f"queue:{queue_name}" if queue_name else f"staff_case:{case_id}")
         )
         ops_notice = C7NotificationReceipt(
             action_id=f"act_reop_ops_{receipt_id}",
@@ -593,7 +593,7 @@ class V4DisputeAndReopenService:
                 "case_id": case_id,
                 "outcome": outcome,
                 "epoch": str(new_epoch),
-                "assigned_owner": owner_id or (queue_name or "supervisor_queue"),
+                "assigned_owner": owner_id or (queue_name or "staff_queue"),
             },
             receipt_status="queued",
             recorded_at=now,

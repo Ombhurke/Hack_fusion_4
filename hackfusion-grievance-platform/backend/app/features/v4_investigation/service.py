@@ -246,7 +246,7 @@ class InvestigationOrchestrator:
         else:
             intake_routing = "INVESTIGATED_READY"
             next_action = (
-                "PRE_BREACH_SUPERVISOR_ATTENTION"
+                "PRE_BREACH_OFFICER_ATTENTION"
                 if potential_delay
                 else "PROCEED_TO_INCIDENT_AND_ELIGIBILITY"
             )

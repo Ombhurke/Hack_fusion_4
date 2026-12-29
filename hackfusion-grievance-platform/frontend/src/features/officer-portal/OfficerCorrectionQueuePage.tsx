@@ -5,7 +5,7 @@ import { WorkspaceShell } from '../../components/WorkspaceShell'
 import { useAutoRefresh } from '../../hooks/useAutoRefresh'
 import { LocaleProvider } from '../../i18n/LocaleContext'
 import { getOfficerNavItems } from './officerNav'
-import { getCachedOfficerIsSupervisor } from './officerScopeCache'
+import { getCachedOfficerIsAdmin } from './officerScopeCache'
 import { OfficerContentSkeleton, OfficerShellSkeleton } from './OfficerSkeleton'
 import { useLocale } from '../../i18n/localeContextState'
 import {
@@ -291,7 +291,7 @@ export const OfficerCorrectionQueuePageContent: React.FC = () => {
       breadcrumb="LOKSUNO / OFFICER"
       title={t('corrections.navTab')}
       subtitle={t('corrections.officerSubtitle')}
-      navItems={getOfficerNavItems('/officer/escalations', { isSupervisor: getCachedOfficerIsSupervisor() })}
+      navItems={getOfficerNavItems('/officer/escalations', { isAdmin: getCachedOfficerIsAdmin() })}
       userLabel={authSession.email}
       onSignOut={() => void signOutAndRedirectToLogin()}
       helpHref="/help"

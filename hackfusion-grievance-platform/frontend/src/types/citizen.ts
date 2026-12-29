@@ -254,7 +254,7 @@ export interface LifecycleEvidenceItem {
   resolution_attempt_id?: string | null
   dispute_id?: string | null
   uploaded_by: string
-  actor_role: 'officer' | 'supervisor' | 'admin' | 'citizen'
+  actor_role: 'officer' | 'admin' | 'citizen'
   original_filename: string
   verified_mime_type: string
   media_kind: 'image' | 'document' | 'video'

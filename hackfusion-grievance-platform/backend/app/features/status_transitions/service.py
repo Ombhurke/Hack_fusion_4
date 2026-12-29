@@ -29,7 +29,7 @@ from app.features.status_transitions.schemas import (
 )
 from app.schemas.citizen import status_to_label
 
-_ROLE_PRIORITY: dict[str, int] = {"admin": 3, "supervisor": 2, "officer": 1}
+_ROLE_PRIORITY: dict[str, int] = {"admin": 2, "officer": 1}
 
 
 @dataclass(frozen=True)
@@ -63,7 +63,7 @@ def _fetch_actor_assignments(
                     FROM app.staff_assignments
                     WHERE user_id = %s
                       AND is_active = true
-                      AND role IN ('officer', 'supervisor', 'admin')
+                      AND role IN ('officer', 'admin')
                     """,
                     (user_id,),
                 )
@@ -78,7 +78,7 @@ def _fetch_actor_assignments(
                     FROM app.staff_assignments
                     WHERE user_id = %s
                       AND is_active = true
-                      AND role IN ('officer', 'supervisor', 'admin')
+                      AND role IN ('officer', 'admin')
                     """,
                     (user_id,),
                 )
@@ -91,7 +91,7 @@ def _fetch_actor_assignments(
                 FROM app.staff_assignments
                 WHERE user_id = %s
                   AND is_active = true
-                  AND role IN ('officer', 'supervisor', 'admin')
+                  AND role IN ('officer', 'admin')
                 """,
                 (user_id,),
             )
@@ -99,7 +99,7 @@ def _fetch_actor_assignments(
     if not rows:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Active officer or supervisor role required to manage status.",
+            detail="Active officer or admin role required to manage status.",
         )
     assignments: list[_StaffAssignmentRow] = []
     saw_any_expired = False
@@ -125,7 +125,7 @@ def _fetch_actor_assignments(
         detail = (
             "Staff role assignment has expired and cannot authorize status updates."
             if saw_any_expired
-            else "Active officer or supervisor role required to manage status."
+            else "Active officer or admin role required to manage status."
         )
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
@@ -158,7 +158,7 @@ def _select_role_for_case(
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail=(
-                    "No active officer or supervisor assignment covers this grievance "
+                    "No active officer or admin assignment covers this grievance "
                     "department/jurisdiction."
                 ),
             )
@@ -206,16 +206,12 @@ def _check_transition_policy(
     if target_status == "REJECTED":
         return (
             False,
-            True,
             "AUTO_REJECT_FORBIDDEN: Grievances cannot be rejected automatically.",
         )
 
     is_automated = actor_kind in {"agent", "system"}
-    is_reviewer = (not is_automated) and actor_role in {"supervisor", "admin"}
-    supervisor_only = False
 
     if (is_sensitive or identity_hiding) and target_status in {"RESOLVED", "CLOSED"}:
-        supervisor_only = True
         if is_automated:
             code = (
                 "SENSITIVE_AUTO_CLOSE_FORBIDDEN"
@@ -224,21 +220,12 @@ def _check_transition_policy(
             )
             return (
                 False,
-                True,
                 f"{code}: Sensitive or identity-hiding grievances must never be "
                 "automatically resolved or closed.",
-            )
-        if not is_reviewer:
-            flag_label = "Sensitive" if is_sensitive else "Identity-hiding"
-            return (
-                False,
-                True,
-                f"{flag_label} grievances require supervisor review before resolution or closure.",
             )
     elif is_automated and target_status == "CLOSED":
         return (
             False,
-            True,
             "AI_CLOSE_REQUIRES_CONFIRMATION: CLOSED requires citizen confirmation or "
             "authorized human review.",
         )
@@ -246,56 +233,21 @@ def _check_transition_policy(
         if not auto_resolution_allowed:
             return (
                 False,
-                True,
                 "AUTO_RESOLUTION_DISALLOWED: Category policy requires human review.",
             )
         if confidence is None or confidence < confidence_threshold:
             return (
                 False,
-                True,
                 "LOW_CONFIDENCE_REVIEW_REQUIRED: Model confidence is missing or below "
                 f"threshold ({confidence_threshold:.2f}).",
             )
         if not evidence_sufficient:
             return (
                 False,
-                True,
                 "INSUFFICIENT_EVIDENCE_REVIEW_REQUIRED: Completion evidence is insufficient.",
             )
-    elif target_status == "RESOLVED" and current_status == "IN_PROGRESS":
-        supervisor_only = not auto_resolution_allowed
-        if supervisor_only and not is_reviewer:
-            return (
-                False,
-                True,
-                "Supervisor approval is required before resolving this grievance category.",
-            )
-    elif target_status in {"RESOLVED", "CLOSED"} and current_status == "RESOLUTION_PENDING_REVIEW":
-        supervisor_only = not auto_resolution_allowed
-        if supervisor_only and not is_reviewer:
-            return (
-                False,
-                True,
-                f"Supervisor approval is required before transitioning to {target_status}.",
-            )
-    elif target_status == "CLOSED" and current_status == "NEEDS_CLARIFICATION":
-        supervisor_only = True
-        if not is_reviewer:
-            return (
-                False,
-                True,
-                "Supervisor approval is required before closing an unclarified grievance.",
-            )
-    elif target_status == "CLOSED" and current_status == "RESOLVED":
-        supervisor_only = not auto_resolution_allowed
-        if supervisor_only and not is_reviewer:
-            return (
-                False,
-                True,
-                "Supervisor approval is required before closing this grievance.",
-            )
 
-    return True, supervisor_only, None
+    return True, None
 
 
 def compute_allowed_options(
@@ -311,7 +263,7 @@ def compute_allowed_options(
     options: list[AllowedTransitionOption] = []
 
     for target in candidates:
-        allowed, supervisor_only, _ = _check_transition_policy(
+        allowed, _ = _check_transition_policy(
             current_status=current_status,
             target_status=target,
             actor_role=actor_role,
@@ -327,7 +279,6 @@ def compute_allowed_options(
                 to_status=target,  # type: ignore[arg-type]
                 label=status_to_label(target),
                 requires_reason=target in REASON_REQUIRED_TARGETS,
-                supervisor_only=supervisor_only,
             )
         )
     return options
@@ -461,9 +412,7 @@ def apply_status_transition_in_tx(
             department_id=case_dept,
             jurisdiction_id=case_jur,
         )
-    effective_kind = actor_kind or (
-        "supervisor" if effective_role in {"supervisor", "admin"} else "officer"
-    )
+    effective_kind = actor_kind or ("admin" if effective_role == "admin" else "officer")
 
     if payload.expected_version is not None and payload.expected_version != current_version:
         raise HTTPException(
@@ -480,7 +429,7 @@ def apply_status_transition_in_tx(
         and from_status == "CLOSED"
         and payload.to_status == "REOPENED"
         and (payload.reason_code or "").strip() == "DISPUTE_ACCEPTED"
-        and effective_role in {"supervisor", "admin"}
+        and effective_role in {"officer", "admin"}
     )
     if payload.to_status not in allowed_targets and not dispute_reopen_allowed:
         raise HTTPException(
@@ -488,7 +437,7 @@ def apply_status_transition_in_tx(
             detail=f"Transition from {from_status} to {payload.to_status} is not permitted.",
         )
 
-    allowed, _, deny_detail = _check_transition_policy(
+    allowed, deny_detail = _check_transition_policy(
         current_status=from_status,
         target_status=payload.to_status,
         actor_role=effective_role,
@@ -726,7 +675,7 @@ def apply_status_transition_in_tx(
 
         resolved_actor_kind = (
             staff_actor_kind(effective_kind)
-            if effective_kind in {"officer", "supervisor", "admin"}
+            if effective_kind in {"officer", "admin"}
             else effective_kind
         )
         record_audit_event(
@@ -755,8 +704,7 @@ def apply_status_transition_in_tx(
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail=(
-                "Database migration O3_supervisor_transitions.sql is required "
-                "for supervisor updates."
+                "Database permissions are not provisioned for staff status updates."
             ),
         ) from exc
 

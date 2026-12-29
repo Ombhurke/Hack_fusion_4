@@ -4,7 +4,7 @@ Invariants:
 - `FINALIZED` in `app.v4_proof_evidence` means stored & sanitized — NOT verified relevant.
 - `VALIDATED` in `app.department_email_intake_attachments` means format-checked — NOT verified relevant.
 - Models, file metadata, and client-supplied flags NEVER self-certify `verification_status='verified'`.
-- Only scoped staff (`officer`, `supervisor`, `admin`) recording an explicit rationale & provenance
+- Only scoped staff (`officer`, `admin`) recording an explicit rationale & provenance
   in `app.v4_evidence_verifications` can verify or reject an evidence item.
 - Verifications bind to exact `(case_id, epoch, attempt_number, package_version, cycle_id, content_sha256)`
   and invalidate automatically on new package version or case reopen.
@@ -685,7 +685,7 @@ def review_case_evidence_item(
     *,
     case_id: str,
     actor_user_id: uuid.UUID,
-    actor_role: Literal["officer", "supervisor", "admin"],
+    actor_role: Literal["officer", "admin"],
     cur_epoch: int,
     cur_cycle_id: str | None,
     latest_package_version: int | None,

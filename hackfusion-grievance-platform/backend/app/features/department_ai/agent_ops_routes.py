@@ -122,34 +122,8 @@ def list_ai_interventions(
 ) -> InterventionInboxResponse:
     """Unified staff Intervention Inbox aggregating existing approvals, failures & conflicts."""
     overview = supervisor_svc.get_overview(actor)
-    approvals = approval_svc.list_approvals(actor, status_filter=status_filter)
 
     items: list[InterventionInboxItem] = []
-    for a in approvals:
-        if department_id is not None and a.department_id != department_id:
-            continue
-        if a.status != "PENDING" and status_filter == "all":
-            continue
-        items.append(
-            InterventionInboxItem(
-                item_id=f"appr:{a.id}",
-                kind="pending_approval",
-                grievance_ref=a.tracking_ref,
-                department_name=a.department_name,
-                responsible_agent=a.requesting_employee_name or a.tool_name,
-                reason=sanitize_safe_summary(a.rationale or a.action_type, max_len=240),
-                required_decision=f"Approve or reject {a.action_type}",
-                status=a.status,
-                urgency="HIGH",
-                approval_id=str(a.id),
-                work_item_id=str(a.work_item_id) if a.work_item_id else None,
-                created_at=a.created_at,
-                deadline_at=a.expires_at,
-                permitted_actions=["approve", "reject", "open_case"]
-                if a.status == "PENDING"
-                else ["open_case"],
-            )
-        )
 
     for w in overview.work_items:
         if department_id is not None and w.work_item.department_id != department_id:
@@ -168,7 +142,7 @@ def list_ai_interventions(
         elif st == "WAITING_FOR_REVIEW":
             i_kind = "review_required"
             urgency = "HIGH"
-            req = "Supervisor review required"
+            req = "Officer review required"
             actions = ["review", "open_case"]
         else:
             continue
@@ -204,7 +178,7 @@ def list_ai_interventions(
                     grievance_ref=asn.tracking_ref,
                     department_code=asn.target_department_code,
                     department_name=asn.target_department_name,
-                    responsible_agent="supervisor_coordinator",
+                    responsible_agent="department_coordinator",
                     reason=sanitize_safe_summary(
                         asn.result_summary or "Responsibility conflict", 240
                     ),
@@ -377,7 +351,7 @@ def _resolve_authoritative_feedback_role(
     actor_user_id: UUID,
     department_code: str,
     *,
-    allowed_roles: tuple[str, ...] = ("supervisor", "admin"),
+    allowed_roles: tuple[str, ...] = ("officer", "admin"),
 ) -> tuple[str, UUID] | None:
     """Resolve `(role, department_uuid)` directly from DB `staff_assignments`.
 
@@ -437,7 +411,7 @@ def submit_agent_feedback(
     auth = _resolve_authoritative_feedback_role(
         actor.user_id,
         payload.department_id,
-        allowed_roles=("officer", "supervisor", "admin"),
+        allowed_roles=("officer", "admin"),
     )
     if auth is None:
         raise HTTPException(
@@ -506,7 +480,7 @@ def get_agent_feedback_analytics(
         auth = _resolve_authoritative_feedback_role(
             actor.user_id,
             department_id,
-            allowed_roles=("officer", "supervisor", "admin"),
+            allowed_roles=("officer", "admin"),
         )
         if auth is None:
             raise HTTPException(
@@ -531,7 +505,7 @@ def promote_agent_feedback(
     payload: PromoteFeedbackRequest,
     actor: AuthenticatedCitizen = Depends(get_current_citizen),
 ) -> dict[str, Any]:
-    """Promote reviewed feedback to durable approved memory (supervisor/admin only)."""
+    """Promote reviewed feedback to durable approved memory (admin only)."""
     import psycopg.errors
     from fastapi import HTTPException
 
@@ -540,12 +514,12 @@ def promote_agent_feedback(
     auth = _resolve_authoritative_feedback_role(
         actor.user_id,
         payload.department_id,
-        allowed_roles=("supervisor", "admin"),
+        allowed_roles=("admin",),
     )
     if auth is None:
         raise HTTPException(
             status_code=403,
-            detail="Active supervisor or admin authority for the target department is required.",
+            detail="Active admin authority for the target department is required.",
         )
     verified_role, _ = auth
     try:
@@ -937,7 +911,7 @@ def get_predictive_district_intelligence(
         auth = _resolve_authoritative_feedback_role(
             actor.user_id,
             department_id,
-            allowed_roles=("officer", "supervisor", "admin"),
+            allowed_roles=("officer", "admin"),
         )
         if auth is None:
             raise HTTPException(
@@ -1218,7 +1192,7 @@ def list_approved_agent_memory(
     auth = _resolve_authoritative_feedback_role(
         actor.user_id,
         department_id,
-        allowed_roles=("officer", "supervisor", "admin"),
+        allowed_roles=("officer", "admin"),
     )
     if auth is None:
         raise HTTPException(
@@ -1255,7 +1229,7 @@ def revoke_approved_agent_memory(
     payload: RevokeMemoryRequest,
     actor: AuthenticatedCitizen = Depends(get_current_citizen),
 ) -> dict[str, Any]:
-    """Revoke an approved departmental memory record (supervisor/admin only)."""
+    """Revoke an approved departmental memory record (admin only)."""
     import psycopg.errors
     from fastapi import HTTPException
 
@@ -1264,12 +1238,12 @@ def revoke_approved_agent_memory(
     auth = _resolve_authoritative_feedback_role(
         actor.user_id,
         payload.department_id,
-        allowed_roles=("supervisor", "admin"),
+        allowed_roles=("admin",),
     )
     if auth is None:
         raise HTTPException(
             status_code=403,
-            detail="Active supervisor or admin authority for the target department is required.",
+            detail="Active admin authority for the target department is required.",
         )
     _, dept_uuid = auth
     try:
@@ -1542,7 +1516,7 @@ def list_admin_memory_explorer(
     auth = _resolve_authoritative_feedback_role(
         actor.user_id,
         department_id,
-        allowed_roles=("officer", "supervisor", "admin"),
+        allowed_roles=("officer", "admin"),
     )
     if auth is None:
         raise HTTPException(
@@ -1559,7 +1533,7 @@ def list_admin_memory_explorer(
             memory_type=memory_type,
             grievance_id=grievance_id,
             search=search,
-            include_sensitive=(actor_role in {"supervisor", "admin"}),
+            include_sensitive=(actor_role == "admin"),
             limit=limit,
             offset=offset,
         )
@@ -1592,7 +1566,7 @@ def list_admin_memory_receipts(
     auth = _resolve_authoritative_feedback_role(
         actor.user_id,
         department_id,
-        allowed_roles=("officer", "supervisor", "admin"),
+        allowed_roles=("officer", "admin"),
     )
     if auth is None:
         raise HTTPException(
@@ -1640,14 +1614,14 @@ def review_admin_memory_record(
     auth = _resolve_authoritative_feedback_role(
         actor.user_id,
         payload.department_id,
-        allowed_roles=("supervisor", "admin"),
+        allowed_roles=("admin",),
     )
     if auth is None:
         raise HTTPException(
             status_code=403,
-            detail="Active supervisor or admin authority for the target department is required.",
+            detail="Active admin authority for the target department is required.",
         )
-    actor_role, dept_uuid = auth
+    _, dept_uuid = auth
     try:
         mem_uuid = UUID(memory_id)
     except ValueError as exc:
@@ -1658,7 +1632,7 @@ def review_admin_memory_record(
             department_id=dept_uuid,
             department_code=payload.department_id.strip().upper(),
             reviewer_user_id=actor.user_id,
-            reviewer_role="supervisor" if actor_role == "supervisor" else "admin",
+            reviewer_role="admin",
             decision=payload.decision,
             reason=payload.reason,
             promote_to_instruction=payload.promote_to_instruction,

@@ -13,12 +13,11 @@ SourceRole = Literal[
     "citizen_owner",
     "officer",
     "contractor_email",
-    "supervisor",
     "field_inspector",
 ]
 LocationSourceKind = Literal["manual", "live_gps", "asset_record", "unknown"]
 UploadLifecycleState = Literal["STAGED", "FINALIZED", "QUARANTINED"]
-AudienceScope = Literal["citizen_owner", "officer", "supervisor", "public_safe"]
+AudienceScope = Literal["citizen_owner", "officer", "admin", "public_safe"]
 AttachmentIngestionOutcome = Literal["accepted", "quarantined", "duplicate_ignored", "failed"]
 
 

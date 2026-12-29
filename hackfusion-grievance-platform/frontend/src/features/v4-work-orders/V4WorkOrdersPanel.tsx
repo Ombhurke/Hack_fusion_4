@@ -5,7 +5,7 @@ export interface V4WorkOrdersPanelProps {
   planId: string;
   planRevision: number;
   tasks: V4WorkOrderTaskView[];
-  viewerRole: 'officer' | 'supervisor' | 'admin' | 'citizen';
+  viewerRole: 'officer' | 'admin' | 'citizen';
   onApproveDispatch?: (taskId: string) => void;
   onManualComplete?: (taskId: string) => void;
   onRequestRework?: (taskId: string) => void;
@@ -23,7 +23,7 @@ export const V4WorkOrdersPanel: React.FC<V4WorkOrdersPanelProps> = ({
   onCancelTask,
 }) => {
   const [activeTab, setActiveTab] = useState<'fieldwork' | 'communications'>('fieldwork');
-  const canMutate = viewerRole === 'officer' || viewerRole === 'supervisor' || viewerRole === 'admin';
+  const canMutate = viewerRole === 'officer' || viewerRole === 'admin';
 
   return (
     <section

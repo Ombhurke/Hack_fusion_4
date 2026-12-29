@@ -1,5 +1,5 @@
 /**
- * B09 real case-scoped v4 portal host for authenticated Citizen/Officer/Supervisor/Admin hosts.
+ * B09 real case-scoped v4 portal host for authenticated Citizen/Officer/Admin hosts.
  *
  * Security & craft invariants:
  * - Zero hardcoded LS-SIM fixtures or fake activity.
@@ -226,7 +226,7 @@ export function V4CaseWorkspaceHost({
   const fileInputRef = useRef<HTMLInputElement | null>(null)
 
   const scopeKey = `${accountId ?? ''}|${serverRole ?? ''}|${caseId ?? ''}`
-  const isStaff = serverRole === 'officer' || serverRole === 'supervisor' || serverRole === 'admin'
+  const isStaff = serverRole === 'officer' || serverRole === 'admin'
   const readyData = ws.status === 'ready' ? ws.data : null
 
   useEffect(() => {
@@ -304,7 +304,7 @@ export function V4CaseWorkspaceHost({
         )
       }
 
-      if (serverRole === 'supervisor' || serverRole === 'admin') {
+      if (serverRole === 'officer' || serverRole === 'admin') {
         tasks.push(
           fetchCaseReviewEntries({
             caseId,
@@ -556,7 +556,7 @@ export function V4CaseWorkspaceHost({
   }
 
   const handleWorkOrderDecision = async (decision: WorkOrderDecisionKind) => {
-    if (!data.workOrder || !authToken || (data.role !== 'officer' && data.role !== 'supervisor' && data.role !== 'admin')) {
+    if (!data.workOrder || !authToken || (data.role !== 'officer' && data.role !== 'admin')) {
       return
     }
     const trimmed = woRationale.trim()
@@ -749,7 +749,7 @@ export function V4CaseWorkspaceHost({
         </div>
       ) : null}
 
-      {isStaff && authToken && (serverRole === 'officer' || serverRole === 'supervisor' || serverRole === 'admin') ? (
+      {isStaff && authToken && (serverRole === 'officer' || serverRole === 'admin') ? (
         <V4CoordinationPanel
           caseId={data.caseId}
           role={serverRole}
