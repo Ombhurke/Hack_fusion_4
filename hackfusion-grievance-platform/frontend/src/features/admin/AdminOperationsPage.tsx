@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react'
 import { WorkspaceShell } from '../../components/WorkspaceShell'
+import { useLocale } from '../../i18n/localeContextState'
 import {
   Button,
   ContextualSelector,
@@ -32,6 +33,7 @@ export const AdminOperationsPage: React.FC<AdminOperationsPageProps> = ({
   initialTab = 'overview',
   activeNavPath = '/admin/operations',
 }) => {
+  const { t, tDynamic } = useLocale()
   const auth = useAdminSessionGate()
   const [prevInitialTab, setPrevInitialTab] = useState(initialTab)
   const [activeView, setActiveView] = useState<AdminOperationsViewKey>(() =>
@@ -118,11 +120,11 @@ export const AdminOperationsPage: React.FC<AdminOperationsPageProps> = ({
 
   return (
     <WorkspaceShell
-      workspaceLabel="LokSuno Administration"
-      navAriaLabel="Administration navigation"
-      navItems={getAdminNavItems(activeNavPath)}
-      title="Operations"
-      subtitle="Control center for AI readiness, active work, approvals, job recovery, and delivery health."
+      workspaceLabel={t('adminNav.workspaceLabel')}
+      navAriaLabel={t('adminNav.navAriaLabel')}
+      navItems={getAdminNavItems(activeNavPath, tDynamic)}
+      title={t('adminOperations.title')}
+      subtitle={t('adminOperations.subtitle')}
       headerAction={
         <div className="flex flex-wrap items-center gap-2">
           <Button
@@ -130,21 +132,21 @@ export const AdminOperationsPage: React.FC<AdminOperationsPageProps> = ({
             size="sm"
             onClick={() => navigateSpa('/admin/executions')}
           >
-            Execution Explorer
+            {t('adminNav.executionExplorer')}
           </Button>
           <Button
             variant="secondary"
             size="sm"
             onClick={() => navigateSpa('/admin/ai-employees')}
           >
-            AI Studio
+            {t('adminNav.aiStudio')}
           </Button>
           <Button
             variant="secondary"
             size="sm"
             onClick={() => navigateSpa('/admin/departments')}
           >
-            Departments
+            {t('adminNav.departments')}
           </Button>
           <Button
             variant="secondary"
@@ -160,7 +162,7 @@ export const AdminOperationsPage: React.FC<AdminOperationsPageProps> = ({
               }
             }}
           >
-            Refresh
+            {t('adminOperations.refresh')}
           </Button>
         </div>
       }
@@ -170,7 +172,7 @@ export const AdminOperationsPage: React.FC<AdminOperationsPageProps> = ({
     >
       <div className="space-y-4">
         <ContextualSelector
-          label="Operations views"
+          label={t('adminOperations.viewsLabel')}
           mode="segmented"
           value={activeView}
           onChange={(next) => {
@@ -179,12 +181,12 @@ export const AdminOperationsPage: React.FC<AdminOperationsPageProps> = ({
             navigateSpa(`/admin/operations?view=${view}`)
           }}
           options={[
-            { value: 'overview', label: 'Overview' },
+            { value: 'overview', label: t('adminOperations.tabOverview') },
             { value: 'manager', label: 'Manager Agent' },
-            { value: 'executions', label: 'Executions' },
-            { value: 'delivery', label: 'Delivery' },
-            { value: 'integrations', label: 'Integrations' },
-            { value: 'policy_monitor', label: 'Policy Monitor' },
+            { value: 'executions', label: t('adminOperations.tabExecutions') },
+            { value: 'delivery', label: t('adminOperations.tabDelivery') },
+            { value: 'integrations', label: t('adminOperations.tabIntegrations') },
+            { value: 'policy_monitor', label: t('adminOperations.tabPolicyMonitor') },
           ]}
         />
 
@@ -197,8 +199,8 @@ export const AdminOperationsPage: React.FC<AdminOperationsPageProps> = ({
                 tone="danger"
                 description={
                   opsData
-                    ? `Runtime telemetry refresh failed (showing stale snapshot): ${opsError}`
-                    : `Runtime telemetry unavailable: ${opsError}`
+                    ? t('adminOperations.telemetryRefreshFailed', { error: opsError })
+                    : t('adminOperations.telemetryUnavailable', { error: opsError })
                 }
               />
             )}
@@ -207,8 +209,8 @@ export const AdminOperationsPage: React.FC<AdminOperationsPageProps> = ({
                 tone="danger"
                 description={
                   outbox
-                    ? `Notification outbox refresh failed (showing stale snapshot): ${outboxError}`
-                    : `Notification outbox unavailable: ${outboxError}`
+                    ? t('adminOperations.outboxRefreshFailed', { error: outboxError })
+                    : t('adminOperations.outboxUnavailable', { error: outboxError })
                 }
               />
             )}
@@ -216,30 +218,38 @@ export const AdminOperationsPage: React.FC<AdminOperationsPageProps> = ({
             {/* Hairline metric bar — never fabricates 0 when loading or unavailable (AQA-11) */}
             <div className="grid grid-cols-2 divide-x divide-y divide-[var(--ls-divider)] rounded-[var(--ls-radius-panel)] border border-[var(--ls-divider)] bg-[var(--ls-surface)] sm:grid-cols-4 sm:divide-y-0">
               <div className="px-4 py-3">
-                <div className="text-xs font-medium text-[var(--ls-muted)]">Active / Blocked Runs</div>
+                <div className="text-xs font-medium text-[var(--ls-muted)]">
+                  {t('adminOperations.kpiActiveBlockedRuns')}
+                </div>
                 <div className="mt-1 text-xl font-semibold ls-tabular text-[var(--ls-ink)]">
-                  {opsData ? activeOrBlockedRuns.length : opsError ? 'Unavailable' : '…'}
+                  {opsData ? activeOrBlockedRuns.length : opsError ? t('adminOperations.unavailable') : '…'}
                 </div>
               </div>
               <div className="px-4 py-3">
-                <div className="text-xs font-medium text-[var(--ls-muted)]">Waiting for Approval</div>
+                <div className="text-xs font-medium text-[var(--ls-muted)]">
+                  {t('adminOperations.kpiWaitingApproval')}
+                </div>
                 <div className="mt-1 text-xl font-semibold ls-tabular text-[var(--ls-ink)]">
-                  {opsData ? opsData.pending_approvals_count : opsError ? 'Unavailable' : '…'}
+                  {opsData ? opsData.pending_approvals_count : opsError ? t('adminOperations.unavailable') : '…'}
                 </div>
               </div>
               <div className="px-4 py-3">
-                <div className="text-xs font-medium text-[var(--ls-muted)]">Failed Jobs</div>
+                <div className="text-xs font-medium text-[var(--ls-muted)]">
+                  {t('adminOperations.kpiFailedJobs')}
+                </div>
                 <div className="mt-1 text-xl font-semibold ls-tabular text-[var(--ls-ink)]">
-                  {opsData ? opsData.queue_health.failed_jobs : opsError ? 'Unavailable' : '…'}
+                  {opsData ? opsData.queue_health.failed_jobs : opsError ? t('adminOperations.unavailable') : '…'}
                 </div>
               </div>
               <div className="px-4 py-3">
-                <div className="text-xs font-medium text-[var(--ls-muted)]">Dead-Letter Jobs</div>
+                <div className="text-xs font-medium text-[var(--ls-muted)]">
+                  {t('adminOperations.kpiDeadLetterJobs')}
+                </div>
                 <div className="mt-1 text-xl font-semibold ls-tabular text-[var(--ls-ink)]">
                   {opsData
                     ? opsData.queue_health.dead_letter_jobs
                     : opsError
-                      ? 'Unavailable'
+                      ? t('adminOperations.unavailable')
                       : '…'}
                 </div>
               </div>
@@ -249,7 +259,9 @@ export const AdminOperationsPage: React.FC<AdminOperationsPageProps> = ({
               {/* Needs intervention list */}
               <section className="space-y-3 rounded-[var(--ls-radius-panel)] border border-[var(--ls-divider)] bg-[var(--ls-surface)] p-4 lg:col-span-7">
                 <div className="flex items-center justify-between border-b border-[var(--ls-divider)] pb-2.5">
-                  <h2 className="text-sm font-semibold text-[var(--ls-ink)]">Needs intervention</h2>
+                  <h2 className="text-sm font-semibold text-[var(--ls-ink)]">
+                    {t('adminOperations.needsIntervention')}
+                  </h2>
                   <Button
                     variant="ghost"
                     size="sm"
@@ -258,38 +270,41 @@ export const AdminOperationsPage: React.FC<AdminOperationsPageProps> = ({
                       navigateSpa('/admin/operations?view=executions')
                     }}
                   >
-                    Manage jobs →
+                    {t('adminOperations.manageJobs')}
                   </Button>
                 </div>
 
                 {(opsLoading && !opsData) || (outboxLoading && !outbox) ? (
                   <p className="py-4 text-xs text-[var(--ls-muted)]">
-                    Loading execution telemetry and notification outbox status…
+                    {t('adminOperations.loadingOverview')}
                   </p>
                 ) : (!opsData && opsError) || (!outbox && outboxError) ? (
                   <p className="py-4 text-xs text-[var(--ls-state-danger-fg,theme(colors.red.700))]">
-                    Intervention status is incomplete because{' '}
-                    {!opsData && opsError && !outbox && outboxError
-                      ? 'both execution telemetry and notification outbox'
-                      : !opsData && opsError
-                        ? 'execution telemetry'
-                        : 'notification outbox'}{' '}
-                    could not be loaded. Do not assume zero failures.
+                    {t('adminOperations.interventionIncomplete', {
+                      missing:
+                        !opsData && opsError && !outbox && outboxError
+                          ? t('adminOperations.missingBoth')
+                          : !opsData && opsError
+                            ? t('adminOperations.missingTelemetry')
+                            : t('adminOperations.missingOutbox'),
+                    })}
                   </p>
                 ) : !opsData || !outbox ? (
                   <p className="py-4 text-xs text-[var(--ls-muted)]">
-                    Waiting for operational telemetry and outbox data…
+                    {t('adminOperations.waitingTelemetry')}
                   </p>
                 ) : actionableJobs.length === 0 &&
                   activeOrBlockedRuns.length === 0 &&
                   failedOutboxItems.length === 0 ? (
                   <p className="py-4 text-xs text-[var(--ls-muted)]">
-                    No unresolved jobs, blocked AI runs, or failed notifications currently need operator attention.
+                    {t('adminOperations.noIntervention')}
                     {recoveredRunsCount > 0 || cancelledObsoleteCount > 0 ? (
                       <>
                         {' '}
-                        ({recoveredRunsCount} recovered historical attempts, {cancelledObsoleteCount}{' '}
-                        cancelled/obsolete jobs preserved in Execution Explorer.)
+                        {t('adminOperations.recoveredSummary', {
+                          recovered: recoveredRunsCount,
+                          cancelled: cancelledObsoleteCount,
+                        })}
                       </>
                     ) : null}
                   </p>
@@ -302,20 +317,20 @@ export const AdminOperationsPage: React.FC<AdminOperationsPageProps> = ({
                       >
                         <div className="min-w-0 flex-1 space-y-0.5">
                           <div className="font-medium text-[var(--ls-ink)]">
-                            {job.job_type} · {job.department_name || 'Platform'}
+                            {job.job_type} · {job.department_name || t('adminOperations.platformLabel')}
                             {job.tracking_ref ? ` · ${job.tracking_ref}` : ''}
                           </div>
                           <div className="text-[11px] text-[var(--ls-muted)]">
-                            {job.plain_cause || job.last_error_code || 'Job requires operator inspection'}
+                            {job.plain_cause || job.last_error_code || t('adminOperations.jobRequiresInspection')}
                           </div>
                           {job.consequence ? (
                             <div className="text-[11px] text-[var(--ls-ink-secondary)]">
-                              Impact: {job.consequence}
+                              {t('adminOperations.impactPrefix', { text: job.consequence })}
                             </div>
                           ) : null}
                           {job.recommended_action ? (
                             <div className="text-[11px] text-[var(--ls-muted)]">
-                              Next: {job.recommended_action}
+                              {t('adminOperations.nextPrefix', { text: job.recommended_action })}
                             </div>
                           ) : null}
                         </div>
@@ -335,7 +350,7 @@ export const AdminOperationsPage: React.FC<AdminOperationsPageProps> = ({
                             {run.department_name || run.department_id} · {run.run_kind}
                           </div>
                           <div className="text-[11px] text-[var(--ls-muted)]">
-                            Pinned Rev v{run.pinned_revision_number}
+                            {t('adminOperations.pinnedRev', { rev: run.pinned_revision_number })}
                             {run.tracking_ref ? ` · Ref ${run.tracking_ref}` : ''}
                             {run.error_code ? ` · ${run.error_code}` : ''}
                           </div>
@@ -350,7 +365,7 @@ export const AdminOperationsPage: React.FC<AdminOperationsPageProps> = ({
                       >
                         <div>
                           <div className="font-medium text-[var(--ls-ink)]">
-                            Email outbox delivery failed
+                            {t('adminOperations.emailOutboxFailed')}
                           </div>
                           <div className="truncate text-[11px] text-[var(--ls-muted)]">
                             {item.recipient_email} · {item.last_error || item.subject}
@@ -361,14 +376,16 @@ export const AdminOperationsPage: React.FC<AdminOperationsPageProps> = ({
                     ))}
                     {obsoleteJobs.length > 0 || recoveredRunsCount > 0 ? (
                       <div className="pt-2.5 text-[11px] text-[var(--ls-muted)]">
-                        Historical audit only (not active failures): {recoveredRunsCount} recovered
-                        AI attempt(s), {cancelledObsoleteCount} cancelled/obsolete job(s).{' '}
+                        {t('adminOperations.historicalAuditNote', {
+                          recovered: recoveredRunsCount,
+                          cancelled: cancelledObsoleteCount,
+                        })}{' '}
                         <button
                           type="button"
                           onClick={() => navigateSpa('/admin/executions')}
                           className="underline underline-offset-2 hover:text-[var(--ls-ink)]"
                         >
-                          Inspect all attempts in Execution Explorer
+                          {t('adminOperations.inspectAllAttempts')}
                         </button>
                       </div>
                     ) : null}
@@ -379,34 +396,45 @@ export const AdminOperationsPage: React.FC<AdminOperationsPageProps> = ({
               {/* Honest Runtime Readiness Panel */}
               <section className="space-y-3 rounded-[var(--ls-radius-panel)] border border-[var(--ls-divider)] bg-[var(--ls-surface)] p-4 lg:col-span-5">
                 <div className="border-b border-[var(--ls-divider)] pb-2.5">
-                  <h2 className="text-sm font-semibold text-[var(--ls-ink)]">Runtime readiness</h2>
+                  <h2 className="text-sm font-semibold text-[var(--ls-ink)]">
+                    {t('adminOperations.runtimeReadiness')}
+                  </h2>
                 </div>
                 <div className="divide-y divide-[var(--ls-divider)] text-xs">
                   <div className="flex items-center justify-between py-2.5">
-                    <span className="text-[var(--ls-muted)]">Active AI employees</span>
+                    <span className="text-[var(--ls-muted)]">
+                      {t('adminOperations.activeAiEmployees')}
+                    </span>
                     <button
                       type="button"
                       onClick={() => navigateSpa('/admin/ai-employees')}
                       className="font-medium ls-tabular text-[var(--ls-ink)] underline-offset-2 hover:underline"
                     >
                       {opsData
-                        ? `${publishedEmployeesCount} published (${unconfiguredEmployeesCount} need setup)`
+                        ? t('adminOperations.employeesPublishedSummary', {
+                            published: publishedEmployeesCount,
+                            setup: unconfiguredEmployeesCount,
+                          })
                         : opsError
-                          ? 'Unavailable'
-                          : 'Loading…'}
+                          ? t('adminOperations.unavailable')
+                          : t('adminOperations.loading')}
                     </button>
                   </div>
                   <div className="flex items-center justify-between py-2.5">
-                    <span className="text-[var(--ls-muted)]">Department AI providers</span>
+                    <span className="text-[var(--ls-muted)]">
+                      {t('adminOperations.deptAiProviders')}
+                    </span>
                     <StatusBadge
                       label={
                         opsData
                           ? configuredProviders.length > 0
-                            ? `${configuredProviders.length} configured · unverified`
-                            : 'Unconfigured'
+                            ? t('adminOperations.providersConfiguredUnverified', {
+                                count: configuredProviders.length,
+                              })
+                            : t('adminOperations.providersUnconfigured')
                           : opsError
-                            ? 'Unavailable'
-                            : 'Loading…'
+                            ? t('adminOperations.unavailable')
+                            : t('adminOperations.loading')
                       }
                       tone={
                         opsData
@@ -418,24 +446,28 @@ export const AdminOperationsPage: React.FC<AdminOperationsPageProps> = ({
                     />
                   </div>
                   <div className="flex items-center justify-between py-2.5">
-                    <span className="text-[var(--ls-muted)]">Execution traces</span>
+                    <span className="text-[var(--ls-muted)]">
+                      {t('adminOperations.executionTraces')}
+                    </span>
                     <button
                       type="button"
                       onClick={() => navigateSpa('/admin/executions')}
                       className="font-medium text-[var(--ls-ink)] underline-offset-2 hover:underline"
                     >
-                      Open Explorer →
+                      {t('adminOperations.openExplorer')}
                     </button>
                   </div>
                   <div className="flex items-center justify-between py-2.5">
-                    <span className="text-[var(--ls-muted)]">Workflow worker process</span>
+                    <span className="text-[var(--ls-muted)]">
+                      {t('adminOperations.workflowWorkerProcess')}
+                    </span>
                     <StatusBadge
                       label={
                         opsData?.worker_status === 'active'
-                          ? 'Active (holding lease)'
+                          ? t('adminOperations.workerActive')
                           : opsData?.worker_status === 'idle'
-                            ? 'Recently active (idle)'
-                            : 'Unknown (no heartbeat telemetry)'
+                            ? t('adminOperations.workerIdle')
+                            : t('adminOperations.workerUnknown')
                       }
                       tone={
                         opsData?.worker_status === 'active'
@@ -447,26 +479,36 @@ export const AdminOperationsPage: React.FC<AdminOperationsPageProps> = ({
                     />
                   </div>
                   <div className="flex items-center justify-between py-2.5">
-                    <span className="text-[var(--ls-muted)]">Gmail mailboxes</span>
+                    <span className="text-[var(--ls-muted)]">
+                      {t('adminOperations.gmailMailboxes')}
+                    </span>
                     <span className="font-medium ls-tabular text-[var(--ls-ink)]">
                       {opsData?.connector_health
-                        ? `${opsData.connector_health.mailboxes_connected} connected (${opsData.connector_health.mailboxes_error} error)`
+                        ? t('adminOperations.mailboxesSummary', {
+                            connected: opsData.connector_health.mailboxes_connected,
+                            errors: opsData.connector_health.mailboxes_error,
+                          })
                         : '—'}
                     </span>
                   </div>
                   <div className="flex items-center justify-between py-2.5">
-                    <span className="text-[var(--ls-muted)]">SMTP outbox queue</span>
+                    <span className="text-[var(--ls-muted)]">
+                      {t('adminOperations.smtpOutboxQueue')}
+                    </span>
                     <span className="font-medium ls-tabular text-[var(--ls-ink)]">
                       {outbox
-                        ? `${outbox.total} item(s) (${outbox.storage_mode})`
+                        ? t('adminOperations.outboxQueueSummary', {
+                            count: outbox.total,
+                            mode: outbox.storage_mode,
+                          })
                         : outboxError
-                          ? 'Unavailable'
-                          : 'Loading…'}
+                          ? t('adminOperations.unavailable')
+                          : t('adminOperations.loading')}
                     </span>
                   </div>
                 </div>
                 <p className="text-[11px] text-[var(--ls-muted)]">
-                  API server availability does not guarantee the background `workflow_worker` process is active. Inspect queue lease ages under Executions.
+                  {t('adminOperations.workerDisclaimer')}
                 </p>
               </section>
             </div>
@@ -488,7 +530,9 @@ export const AdminOperationsPage: React.FC<AdminOperationsPageProps> = ({
               onRefresh={loadOutboxData}
             />
             {outboxLoading && !outbox && (
-              <p className="text-xs text-[var(--ls-muted)]">Loading email outbox…</p>
+              <p className="text-xs text-[var(--ls-muted)]">
+                {t('adminOperations.loadingEmailOutbox')}
+              </p>
             )}
           </div>
         )}
@@ -497,7 +541,7 @@ export const AdminOperationsPage: React.FC<AdminOperationsPageProps> = ({
           <div className="space-y-3">
             <InlineNotice
               tone="warning"
-              description="Open311 GeoReport v2 submission performs an authorized write into grievance intake when submitted. Avoid test submissions against live hosted data."
+              description={t('adminOperations.open311Warning')}
             />
             <Open311AdapterSandbox />
           </div>

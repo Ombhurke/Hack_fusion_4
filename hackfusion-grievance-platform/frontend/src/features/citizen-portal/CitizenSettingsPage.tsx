@@ -67,7 +67,7 @@ const CitizenSettingsContent: React.FC = () => {
               {t('citizenSettings.title')}
             </h1>
             <p className="mt-1 text-sm text-[var(--ls-muted)]">
-              Manage your language, accessibility preferences, data-processing consent, WhatsApp notifications, and emailed grievance claims.
+              {t('citizenPortalExtra.settingsSubtitle')}
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
@@ -124,7 +124,7 @@ const CitizenSettingsContent: React.FC = () => {
                 {t('citizenSettings.preferredLanguage')}
               </h2>
               <p className="mt-1 text-sm text-[var(--ls-muted)]">
-                Choose your preferred display language for the LokSuno portal.
+                {t('citizenPortalExtra.languageSectionSubtitle')}
               </p>
             </div>
             <div className="flex flex-wrap items-center justify-between gap-3 pt-1">

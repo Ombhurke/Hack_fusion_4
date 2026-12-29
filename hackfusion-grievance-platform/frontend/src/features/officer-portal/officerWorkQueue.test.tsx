@@ -333,6 +333,41 @@ describe('LokSuno O7 Department Work Queue UI', () => {
     expect(screen.queryByText('Loading requested grievance case')).not.toBeInTheDocument()
   })
 
+  it('shows only the list or only the case, and never reopens an old case by itself', async () => {
+    window.history.replaceState({}, '', '/officer/grievances')
+    mockSignedInOfficer()
+    const complaint = `The pipe is leaking. ${'Water is wasted all day. '.repeat(20)}`
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = String(input)
+      if (/\/officer\/grievances(\?|$)/.test(url)) {
+        const base = sampleQueueResponse()
+        return new Response(JSON.stringify({ ...base, items: [{ ...base.items[0], public_summary: complaint }] }), { status: 200 })
+      }
+      return new Response(JSON.stringify({ detail: 'Not found' }), { status: 404 })
+    })
+    const view = render(<OfficerWorkQueuePage />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Open case' }))
+    expect(screen.queryByRole('table')).toBeNull()
+    expect(window.location.pathname).toMatch(/^\/officer\/grievances\/LS-/)
+
+    const more = screen.getByRole('button', { name: 'Show the full complaint' })
+    expect(more).toHaveAttribute('aria-expanded', 'false')
+    fireEvent.click(more)
+    expect(screen.getByRole('button', { name: 'Show less' })).toHaveAttribute('aria-expanded', 'true')
+
+    fireEvent.click(screen.getByRole('button', { name: '← All grievances' }))
+    expect(await screen.findByRole('table')).toBeInTheDocument()
+    expect(window.location.pathname).toBe('/officer/grievances')
+
+    // A case that was open in an earlier visit stays closed on the list address.
+    fireEvent.click(screen.getByRole('button', { name: 'Open case' }))
+    view.unmount()
+    window.history.replaceState({}, '', '/officer/grievances')
+    render(<OfficerWorkQueuePage />)
+    expect(await screen.findByRole('table')).toBeInTheDocument()
+    expect(screen.queryByRole('tab', { name: 'Overview' })).toBeNull()
+  })
+
   it('distinguishes HTTP 500 from unreachable server and clears stale search rows', async () => {
     window.history.replaceState({}, '', '/officer/grievances')
     mockSignedInOfficer()

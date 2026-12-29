@@ -191,7 +191,7 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
             onClick={onViewAll}
             className="rounded-lg border border-[var(--ls-divider)] bg-[var(--ls-surface)] px-3.5 py-1.5 text-xs font-medium text-[var(--ls-ink)] hover:border-[var(--ls-brand)] hover:text-[var(--ls-brand)]"
           >
-            My Grievances
+            {t('citizenPortalExtra.myGrievances')}
           </button>
           <button
             type="button"

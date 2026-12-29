@@ -37,8 +37,20 @@ export interface LocaleSyncConfig {
   onPersistNativeLanguage?: (lang: LanguageCode) => Promise<void>
 }
 
-export const LocaleContext = createContext<LocaleContextValue | null>(null)
-export const LocaleSyncContext = createContext<((config: LocaleSyncConfig | null) => void) | null>(null)
+const globalContexts = globalThis as typeof globalThis & {
+  __loksunoLocaleContext?: React.Context<LocaleContextValue | null>
+  __loksunoLocaleSyncContext?: React.Context<((config: LocaleSyncConfig | null) => void) | null>
+}
+
+export const LocaleContext =
+  globalContexts.__loksunoLocaleContext ??
+  (globalContexts.__loksunoLocaleContext = createContext<LocaleContextValue | null>(null))
+
+export const LocaleSyncContext =
+  globalContexts.__loksunoLocaleSyncContext ??
+  (globalContexts.__loksunoLocaleSyncContext = createContext<
+    ((config: LocaleSyncConfig | null) => void) | null
+  >(null))
 
 export function useLocale(): LocaleContextValue {
   const ctx = useContext(LocaleContext)

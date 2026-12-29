@@ -215,16 +215,12 @@ export const OfficerReviewDecisionBar: React.FC<OfficerReviewDecisionBarProps> =
   return (
     <section
       aria-label="Officer Decision Controls"
-      className="rounded-lg border border-slate-200 bg-white p-4 space-y-3"
+      className="space-y-4 rounded-lg border border-[var(--ls-divider)] bg-[var(--ls-surface)] p-5"
     >
-      <div className="flex flex-wrap items-center justify-between gap-2">
+      <div className="space-y-3">
         <div>
-          <h3 className="text-xs font-semibold uppercase tracking-wide text-slate-800">
-            Officer Review &amp; Decision Actions
-          </h3>
-          <p className="text-[11px] text-slate-500">
-            All decisions are jurisdictional, persisted, and recorded in immutable audit history.
-          </p>
+          <h3 className="text-lg font-semibold text-[var(--ls-ink)]">Your decision</h3>
+          <p className="text-sm text-[var(--ls-muted)]">Every decision is saved with your name in the audit history.</p>
         </div>
         {!isTerminal ? (
           <div className="flex flex-wrap gap-2">
@@ -235,9 +231,9 @@ export const OfficerReviewDecisionBar: React.FC<OfficerReviewDecisionBarProps> =
                   setDrawer(drawer === 'accept' ? null : 'accept')
                   setMessage(null)
                 }}
-                className="rounded bg-[#24586D] px-3 py-1.5 text-xs font-medium text-white hover:bg-[#1E4B5D]"
+                className="min-h-11 rounded-md bg-[#24586D] px-4 text-base font-semibold text-white hover:bg-[#1E4B5D]"
               >
-                Accept for Processing
+                Accept and start
               </button>
             ) : null}
             <button
@@ -246,9 +242,9 @@ export const OfficerReviewDecisionBar: React.FC<OfficerReviewDecisionBarProps> =
                 setDrawer(drawer === 'request_info' ? null : 'request_info')
                 setMessage(null)
               }}
-              className="rounded border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-800 hover:bg-slate-50"
+              className="min-h-11 rounded-md border border-slate-300 bg-white px-4 text-base font-medium text-slate-800 hover:bg-slate-50"
             >
-              Request Info
+              Ask for details
             </button>
             <button
               type="button"
@@ -256,9 +252,9 @@ export const OfficerReviewDecisionBar: React.FC<OfficerReviewDecisionBarProps> =
                 setDrawer(drawer === 'forward' ? null : 'forward')
                 setMessage(null)
               }}
-              className="rounded border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-800 hover:bg-slate-50"
+              className="min-h-11 rounded-md border border-slate-300 bg-white px-4 text-base font-medium text-slate-800 hover:bg-slate-50"
             >
-              Forward Department
+              Send to another department
             </button>
             <button
               type="button"
@@ -266,9 +262,9 @@ export const OfficerReviewDecisionBar: React.FC<OfficerReviewDecisionBarProps> =
                 setDrawer(drawer === 'escalate' ? null : 'escalate')
                 setMessage(null)
               }}
-              className="rounded border border-amber-300 bg-amber-50 px-3 py-1.5 text-xs font-medium text-amber-950 hover:bg-amber-100"
+              className="min-h-11 rounded-md border border-amber-300 bg-amber-50 px-4 text-base font-medium text-amber-950 hover:bg-amber-100"
             >
-              Escalate SLA
+              Escalate
             </button>
             <button
               type="button"
@@ -276,14 +272,14 @@ export const OfficerReviewDecisionBar: React.FC<OfficerReviewDecisionBarProps> =
                 setDrawer(drawer === 'reject' ? null : 'reject')
                 setMessage(null)
               }}
-              className="rounded border border-red-200 bg-red-50 px-3 py-1.5 text-xs font-medium text-red-900 hover:bg-red-100"
+              className="min-h-11 rounded-md border border-red-200 bg-red-50 px-4 text-base font-medium text-red-900 hover:bg-red-100"
             >
-              Reject Invalid
+              Reject
             </button>
           </div>
         ) : (
           <span className="text-xs font-medium text-slate-500">
-            Case in terminal state ({canonicalStatus})
+            This case is finished ({canonicalStatus.toLowerCase()})
           </span>
         )}
       </div>
@@ -370,17 +366,17 @@ export const OfficerReviewDecisionBar: React.FC<OfficerReviewDecisionBarProps> =
           <div>
             <label className="block font-medium text-slate-800" htmlFor="decision-reason-box">
               {drawer === 'accept'
-                ? 'Acceptance / Processing Note (optional)'
+                ? 'Note (optional)'
                 : drawer === 'reject'
-                  ? 'Mandatory Rejection Reason (min 10 chars)'
-                  : 'Mandatory Reason / Remarks (min 5 chars)'}
+                  ? 'Reason for rejecting (10 characters or more)'
+                  : 'Reason (5 characters or more)'}
             </label>
             <textarea
               id="decision-reason-box"
               rows={2}
               value={reason}
               onChange={(e) => setReason(e.target.value)}
-              placeholder="Enter official remarks for citizen / audit timeline..."
+              placeholder="The citizen may see this"
               className="mt-1 w-full rounded border border-slate-300 bg-white p-2 text-xs"
             />
           </div>
@@ -400,7 +396,7 @@ export const OfficerReviewDecisionBar: React.FC<OfficerReviewDecisionBarProps> =
                 drawer === 'reject' ? 'bg-red-700 hover:bg-red-800' : 'bg-[#14213d] hover:bg-[#1e325c]'
               }`}
             >
-              {busy ? 'Processing...' : 'Confirm Decision'}
+              {busy ? 'Processing...' : 'Confirm'}
             </button>
             <button
               type="button"

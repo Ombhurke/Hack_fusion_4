@@ -117,6 +117,7 @@ const CitizenPortalContent: React.FC<PortalBridgeCallbacks> = ({
   const [profileError, setProfileError] = useState<string | null>(null)
   const [roleError, setRoleError] = useState<string | null>(null)
   const [roleCheckNonce, setRoleCheckNonce] = useState(0)
+  const [verifiedCitizenUserId, setVerifiedCitizenUserId] = useState<string | null>(null)
   const [signOutError, setSignOutError] = useState<string | null>(null)
   const sessionEpochRef = useRef(0)
   const activeUserIdRef = useRef<string | null>(null)
@@ -264,6 +265,7 @@ const CitizenPortalContent: React.FC<PortalBridgeCallbacks> = ({
     setProfile(null)
     setProfileError(null)
     setRoleError(null)
+    setVerifiedCitizenUserId(null)
     setSignOutError(null)
     setGrievanceList(null)
     setListError(null)
@@ -468,10 +470,19 @@ const CitizenPortalContent: React.FC<PortalBridgeCallbacks> = ({
     selectedRef,
   ])
 
+  const stayInCitizenView =
+    typeof window !== 'undefined' &&
+    new URLSearchParams(window.location.search).get('view') === 'citizen'
+  const isAwaitingRoleCheck =
+    Boolean(authSession?.isAuthenticated) &&
+    !stayInCitizenView &&
+    verifiedCitizenUserId !== (authSession?.userId ?? null)
+
   useAutoRefresh(
     handleSilentPortalRefresh,
     Boolean(
       authSession?.isAuthenticated &&
+        !isAwaitingRoleCheck &&
         (route === 'dashboard' || route === 'my_grievances' || (route === 'grievance_detail' && selectedRef)),
     ),
     10000,
@@ -598,28 +609,32 @@ const CitizenPortalContent: React.FC<PortalBridgeCallbacks> = ({
   useEffect(() => {
     if (!authSession?.isAuthenticated) return
     let active = true
+    const currentUserId = authSession.userId ?? null
     const params =
       typeof window !== 'undefined' ? new URLSearchParams(window.location.search) : null
-    const stayInCitizenView = params?.get('view') === 'citizen'
+    const stayCitizen = params?.get('view') === 'citizen'
 
-    if (!stayInCitizenView) {
+    if (!stayCitizen && verifiedCitizenUserId !== currentUserId) {
       void resolveAuthenticatedPortalRole()
         .then((resolvedRole) => {
           if (!active) return
           setRoleError(null)
           if (resolvedRole === 'admin' && typeof window !== 'undefined') {
-            window.location.assign('/admin')
+            window.location.replace('/admin')
           } else if (resolvedRole === 'officer' && typeof window !== 'undefined') {
-            window.location.assign('/officer')
+            window.location.replace('/officer')
+          } else {
+            setVerifiedCitizenUserId(currentUserId)
           }
         })
         .catch((err) => {
           if (!active) return
           const classified = classifyRoleLookupError(err)
-          if (classified.kind !== 'unauthenticated') {
-            setRoleError(classified.message)
-          }
+          setRoleError(classified.message)
         })
+      return () => {
+        active = false
+      }
     }
 
     const timer = window.setTimeout(() => {
@@ -629,7 +644,13 @@ const CitizenPortalContent: React.FC<PortalBridgeCallbacks> = ({
       active = false
       window.clearTimeout(timer)
     }
-  }, [authSession?.isAuthenticated, authSession?.userId, loadProfile, roleCheckNonce])
+  }, [
+    authSession?.isAuthenticated,
+    authSession?.userId,
+    loadProfile,
+    roleCheckNonce,
+    verifiedCitizenUserId,
+  ])
 
   useEffect(() => {
     if (!authSession?.isAuthenticated || !profile) return
@@ -707,7 +728,7 @@ const CitizenPortalContent: React.FC<PortalBridgeCallbacks> = ({
           className="w-full max-w-md space-y-4 rounded-[var(--ls-radius-panel)] border border-[var(--ls-state-warning-border)] bg-[var(--ls-surface)] p-6 text-center shadow-xs"
         >
           <h1 className="text-lg font-semibold text-[var(--ls-ink)]">
-            Unable to Verify Account Access
+            {t('citizenPortalExtra.unableToVerifyAccess')}
           </h1>
           <p className="text-sm text-[var(--ls-muted)]">{roleError}</p>
           <div className="flex justify-center gap-3">
@@ -766,6 +787,26 @@ const CitizenPortalContent: React.FC<PortalBridgeCallbacks> = ({
         )}
         <CitizenLoginPage key={`auth-${domResetEpoch}`} />
       </>
+    )
+  }
+
+  if (isAwaitingRoleCheck) {
+    return (
+      <div
+        role="status"
+        aria-live="polite"
+        aria-label={t('nav.verifyingSignIn')}
+        className="min-h-screen flex items-center justify-center bg-[#f5f6f8] px-4"
+      >
+        <div className="w-full max-w-md border border-[#e5e5e5] bg-white p-7 shadow-sm space-y-5 animate-pulse">
+          <div className="mx-auto h-6 w-32 rounded bg-[#e5e5e5]" />
+          <div className="mx-auto h-3 w-56 rounded bg-[#e5e5e5]" />
+          <div className="h-10 w-full rounded bg-[#e5e5e5]" />
+          <div className="h-10 w-full rounded bg-[#e5e5e5]" />
+          <div className="h-10 w-full rounded bg-[#14213d]/20" />
+        </div>
+        <span className="sr-only">{t('nav.verifyingSignIn')}</span>
+      </div>
     )
   }
 
@@ -1088,7 +1129,7 @@ const CitizenPortalContent: React.FC<PortalBridgeCallbacks> = ({
             onClick={() => navigateTo('profile')}
             className="shrink-0 rounded-lg border border-amber-300 bg-white px-3 py-1.5 text-xs font-medium text-amber-950 transition-colors hover:bg-amber-100"
           >
-            Complete profile
+            {t('citizenPortalExtra.completeProfile')}
           </button>
         </div>
       )}

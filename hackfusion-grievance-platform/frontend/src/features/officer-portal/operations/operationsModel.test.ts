@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import {
-  ANCHORS, clusterPoints, confirmedIncident, createAnimationGate, crewOnSite, currentStage, filterCases, infraFor, NO_FILTERS, operationalState, placeCases, visualFor,
+  ANCHORS, BUILDINGS, CITY_HALF, clusterPoints, DEPARTMENT_SITES, ENCLOSURE, groundAt, HALL, insideRing, nearestRoad, ROADS, streetRoute, confirmedIncident, createAnimationGate, crewOnSite, currentStage, filterCases, infraFor, NO_FILTERS, operationalState, placeCases, visualFor,
 } from './cityModel'
+import { buildingGeometry } from './nandedBuildings'
 import { REPLAY_OFF, replayReducer } from './replayClock'
 import { cityCase, contractor, event } from './testData'
 import { backoffMs, feedStatus, mergeEvents } from './useOperationsFeed'
@@ -133,5 +134,46 @@ describe('taluka and confirmed incidents', () => {
     expect(confirmedIncident([a, b, cityCase({ grievance_id: 'g3' })])).toBeNull()
     expect(confirmedIncident([cityCase(), cityCase({ grievance_id: 'g2' })])).toBeNull()
     expect(confirmedIncident([a])).toBeNull()
+  })
+})
+
+describe('map of the Hazur Sahib area', () => {
+  const span = (a: { x: number; z: number }, b: { x: number; z: number }) => Math.hypot(a.x - b.x, a.z - b.z)
+  it('sends every route along the streets, from and to the right places', () => {
+    for (const from of [HALL, ...DEPARTMENT_SITES]) for (const to of [ANCHORS.water[3], ANCHORS.road.at(-1)!, ANCHORS.sanitation[40]]) {
+      const route = streetRoute(from, to)
+      expect([route[0], route.at(-1)]).toEqual([from, to])
+      for (const p of route.slice(1, -1)) expect(nearestRoad(p).distance).toBeLessThan(0.2)
+      const steps = route.slice(1).map((p, i) => span(p, route[i]))
+      expect(Math.max(...steps)).toBeLessThan(75) // a long step would cut across buildings
+    }
+  })
+  it('joins the streets into one network', () => {
+    const seen = new Set([ROADS[0].a])
+    for (let size = 0; size !== seen.size;) { size = seen.size; for (const r of ROADS) if (seen.has(r.a) || seen.has(r.b)) { seen.add(r.a); seen.add(r.b) } }
+    const joined = ROADS.filter((r) => seen.has(r.a)).reduce((s, r) => s + r.length, 0)
+    expect(joined / ROADS.reduce((s, r) => s + r.length, 0)).toBeGreaterThan(0.9)
+  })
+  it('places no grievance inside the shrine or outside the map', () => {
+    for (const a of Object.values(ANCHORS).flat()) {
+      expect(insideRing(a, ENCLOSURE[0])).toBe(false)
+      expect(Math.max(Math.abs(a.x), Math.abs(a.z))).toBeLessThan(CITY_HALF + 3)
+    }
+  })
+  it('builds closed walls that face outwards, on the terrain', () => {
+    const parts = buildingGeometry()
+    for (const { geometry } of parts) for (const v of geometry.attributes.position.array) if (!Number.isFinite(v)) throw new Error('broken wall')
+    expect(BUILDINGS.length).toBeGreaterThan(800)
+    const ground = [-1, 0, 1].flatMap((x) => [-1, 0, 1].map((z) => groundAt(x * CITY_HALF, z * CITY_HALF)))
+    expect(Math.min(...ground)).toBeGreaterThanOrEqual(0)
+    const door = parts.find((p) => p.facade === 'door')!.geometry.attributes
+    // A step along the normal of a ground-floor wall must leave the building.
+    let wrong = 0
+    for (let i = 0; i < 600; i += 6) {
+      const at = { x: (door.position.getX(i) + door.position.getX(i + 1)) / 2 + door.normal.getX(i) * 0.1, z: (door.position.getZ(i) + door.position.getZ(i + 1)) / 2 + door.normal.getZ(i) * 0.1 }
+      const back = { x: at.x - door.normal.getX(i) * 0.2, z: at.z - door.normal.getZ(i) * 0.2 }
+      if (!BUILDINGS.some((b) => insideRing(back, b.rings[0]) && !insideRing(at, b.rings[0]))) wrong += 1
+    }
+    expect(wrong).toBe(0)
   })
 })

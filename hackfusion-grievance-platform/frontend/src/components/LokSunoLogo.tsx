@@ -1,4 +1,5 @@
 import React from 'react'
+import { useLocale } from '../i18n/localeContextState'
 
 export interface LokSunoLogoProps {
   compact?: boolean
@@ -13,6 +14,7 @@ export const LokSunoLogo: React.FC<LokSunoLogoProps> = ({
   subtitle,
   showDivider = true,
 }) => {
+  const { tDynamic } = useLocale()
   return (
     <div className="inline-flex min-w-0 items-center gap-3">
       <span
@@ -38,14 +40,14 @@ export const LokSunoLogo: React.FC<LokSunoLogoProps> = ({
               inverted ? 'text-white' : 'text-[var(--ls-ink)]'
             }`}
           >
-            {subtitle ?? 'Citizen Grievance Redressal'}
+            {subtitle ?? tDynamic('brand.redressalSubtitle', undefined, 'Citizen Grievance Redressal')}
           </span>
           <span
             className={`block truncate text-[11px] leading-tight ${
               inverted ? 'text-white/75' : 'text-[var(--ls-muted)]'
             }`}
           >
-            Maharashtra Civic Services
+            {tDynamic('brand.civicServices', undefined, 'Maharashtra Civic Services')}
           </span>
         </div>
       )}

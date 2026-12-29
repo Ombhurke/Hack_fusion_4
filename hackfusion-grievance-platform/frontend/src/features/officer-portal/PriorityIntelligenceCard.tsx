@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react'
+import { humanize } from './operations/format'
 import { StatusBadge, type BadgeTone } from '../../components/ui'
 import { useLocale } from '../../i18n/localeContextState'
 import type { PriorityLevel } from '../../types/citizen'
@@ -124,33 +125,19 @@ export const PriorityIntelligenceCard: React.FC<PriorityIntelligenceCardProps> =
   return (
     <section
       aria-label="Public Safety Priority Intelligence"
-      className="rounded-lg border border-slate-200 bg-white p-4 space-y-3"
+      className="space-y-3 rounded-lg border border-[var(--ls-divider)] bg-[var(--ls-surface)] p-5"
     >
-      <div className="flex flex-wrap items-start justify-between gap-2">
-        <div>
-          <h3 className="text-xs font-semibold uppercase tracking-wide text-slate-800">
-            Public Safety Priority Intelligence
-          </h3>
-          <p className="text-[11px] text-slate-500">
-            Intelligence is advisory only — authorized officers hold final priority authority.
-          </p>
-        </div>
-        {data ? (
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="text-[11px] text-slate-500">Current:</span>
-            <StatusBadge
-              label={data.original_priority ?? 'UNSPECIFIED'}
-              tone={priorityTone(data.original_priority)}
-            />
-            <span className="text-[11px] text-slate-400">→</span>
-            <span className="text-[11px] text-slate-500">Recommended:</span>
-            <StatusBadge
-              label={data.recommended_priority}
-              tone={priorityTone(data.recommended_priority)}
-            />
-          </div>
-        ) : null}
-      </div>
+      <h3 className="text-lg font-semibold text-[var(--ls-ink)]">Priority</h3>
+      {data ? (
+        <dl className="flex flex-wrap gap-x-8 gap-y-2">
+          {([['Now', data.original_priority], ['Suggested', data.recommended_priority]] as const).map(([label, level]) => (
+            <div key={label}>
+              <dt className="text-sm text-[var(--ls-muted)]">{label}</dt>
+              <dd className="mt-0.5"><StatusBadge size="md" label={level ? humanize(level) : 'Not set'} tone={priorityTone(level)} /></dd>
+            </div>
+          ))}
+        </dl>
+      ) : null}
 
       {loading ? (
         <div className="space-y-2 py-2" aria-busy="true">
@@ -170,9 +157,7 @@ export const PriorityIntelligenceCard: React.FC<PriorityIntelligenceCardProps> =
         </div>
       ) : data ? (
         <>
-          <p className="rounded border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-800">
-            {data.recommendation_reason}
-          </p>
+          <p className="text-base leading-relaxed text-[var(--ls-ink)]">{data.recommendation_reason}</p>
 
           {data.nearby_verified_assets.length > 0 ? (
             <div className="rounded border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-950">
@@ -187,15 +172,112 @@ export const PriorityIntelligenceCard: React.FC<PriorityIntelligenceCardProps> =
             </div>
           ) : null}
 
+          {feedback ? (
+            <p
+              role={feedback.kind === 'error' ? 'alert' : 'status'}
+              className={`rounded border px-3 py-2 text-xs ${
+                feedback.kind === 'error'
+                  ? 'border-red-200 bg-red-50 text-red-900'
+                  : 'border-emerald-200 bg-emerald-50 text-emerald-900'
+              }`}
+            >
+              {feedback.text}
+            </p>
+          ) : null}
+
+          <div className="flex flex-wrap items-center gap-2 pt-1">
+            <button
+              type="button"
+              onClick={() => {
+                setMode(mode === 'approve' ? 'idle' : 'approve')
+                setFeedback(null)
+              }}
+              className="min-h-11 rounded-md bg-[#24586D] px-4 text-base font-semibold text-white hover:bg-[#1E4B5D]"
+            >
+              {data.original_priority === data.recommended_priority ? 'Keep' : 'Use'} {humanize(data.recommended_priority)}
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setMode(mode === 'override' ? 'idle' : 'override')
+                setFeedback(null)
+              }}
+              className="min-h-11 rounded-md border border-slate-300 bg-white px-4 text-base font-medium text-slate-800 hover:bg-slate-50"
+            >
+              Change priority
+            </button>
+          </div>
+
+          {mode !== 'idle' ? (
+            <div className="space-y-2 rounded border border-slate-200 bg-slate-50 p-3 text-xs">
+              {mode === 'override' ? (
+                <div>
+                  <label className="block font-medium text-slate-800" htmlFor="override-prio-sel">
+                    New priority
+                  </label>
+                  <select
+                    id="override-prio-sel"
+                    value={overridePriority}
+                    onChange={(e) => setOverridePriority(e.target.value as PriorityLevel)}
+                    className="mt-1 w-full rounded border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+                  >
+                    <option value="CRITICAL">CRITICAL</option>
+                    <option value="HIGH">HIGH</option>
+                    <option value="MEDIUM">MEDIUM</option>
+                    <option value="LOW">LOW</option>
+                  </select>
+                </div>
+              ) : null}
+
+              <div>
+                <label className="block font-medium text-slate-800" htmlFor="prio-decision-reason">
+                  Your reason (5 characters or more)
+                </label>
+                <textarea
+                  id="prio-decision-reason"
+                  rows={2}
+                  value={explanation}
+                  onChange={(e) => setExplanation(e.target.value)}
+                  placeholder="Explain why priority is confirmed or overridden..."
+                  className="mt-1 w-full rounded border border-slate-300 bg-white p-2 text-xs"
+                />
+              </div>
+
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  disabled={submitting}
+                  onClick={() => void handleSubmit(mode === 'approve' ? 'approve_recommendation' : 'override')}
+                  className="rounded bg-[#14213d] px-3 py-1.5 text-xs font-medium text-white disabled:opacity-50"
+                >
+                  {submitting ? 'Saving...' : 'Save priority'}
+                </button>
+                <button
+                  type="button"
+                  disabled={submitting}
+                  onClick={() => setMode('idle')}
+                  className="rounded border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-700"
+                >
+                  Cancel
+                </button>
+              </div>
+            </div>
+          ) : null}
+
+          <details className="border-t border-[var(--ls-divider)] pt-3">
+            <summary className="cursor-pointer text-base font-semibold text-[var(--ls-brand)]">
+              Why this priority{data.data_availability.unavailable_reasons.length > 0 ? ' (some information is missing)' : ''}
+            </summary>
+            <div className="mt-3 space-y-3">
           {data.data_availability.unavailable_reasons.length > 0 ? (
             <div className="rounded border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] text-amber-950">
-              <span className="font-semibold">Verified Data Disclosures: </span>
+              <span className="font-semibold">Missing information: </span>
               {data.data_availability.unavailable_reasons.join(' ')}
             </div>
           ) : null}
 
           <div className="space-y-1.5">
-            <p className="text-[11px] font-medium text-slate-700">Contributing Signals</p>
+            <p className="text-[11px] font-medium text-slate-700">What was checked</p>
             <ul className="divide-y divide-slate-100 rounded border border-slate-200">
               {data.contributing_factors.map((f) => (
                 <li
@@ -205,7 +287,7 @@ export const PriorityIntelligenceCard: React.FC<PriorityIntelligenceCardProps> =
                   <div className="min-w-0 flex-1">
                     <span className="font-medium text-slate-900">{f.label}</span>
                     <p className="text-[11px] text-slate-600">{f.observed_value}</p>
-                    <p className="font-mono text-[10px] text-slate-400">Source: {f.verified_source}</p>
+                    <p className="text-[11px] text-slate-600">Source: {f.verified_source}</p>
                   </div>
                   <div className="flex items-center gap-1.5">
                     {f.score_delta > 0 ? (
@@ -229,98 +311,6 @@ export const PriorityIntelligenceCard: React.FC<PriorityIntelligenceCardProps> =
             </ul>
           </div>
 
-          {feedback ? (
-            <p
-              role={feedback.kind === 'error' ? 'alert' : 'status'}
-              className={`rounded border px-3 py-2 text-xs ${
-                feedback.kind === 'error'
-                  ? 'border-red-200 bg-red-50 text-red-900'
-                  : 'border-emerald-200 bg-emerald-50 text-emerald-900'
-              }`}
-            >
-              {feedback.text}
-            </p>
-          ) : null}
-
-          <div className="flex flex-wrap items-center gap-2 pt-1">
-            <button
-              type="button"
-              onClick={() => {
-                setMode(mode === 'approve' ? 'idle' : 'approve')
-                setFeedback(null)
-              }}
-              className="rounded bg-[#24586D] px-3 py-1.5 text-xs font-medium text-white hover:bg-[#1E4B5D]"
-            >
-              Approve {data.recommended_priority} Recommendation
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setMode(mode === 'override' ? 'idle' : 'override')
-                setFeedback(null)
-              }}
-              className="rounded border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-800 hover:bg-slate-50"
-            >
-              Override Priority Manually
-            </button>
-          </div>
-
-          {mode !== 'idle' ? (
-            <div className="space-y-2 rounded border border-slate-200 bg-slate-50 p-3 text-xs">
-              {mode === 'override' ? (
-                <div>
-                  <label className="block font-medium text-slate-800" htmlFor="override-prio-sel">
-                    Target Priority
-                  </label>
-                  <select
-                    id="override-prio-sel"
-                    value={overridePriority}
-                    onChange={(e) => setOverridePriority(e.target.value as PriorityLevel)}
-                    className="mt-1 w-full rounded border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
-                  >
-                    <option value="CRITICAL">CRITICAL</option>
-                    <option value="HIGH">HIGH</option>
-                    <option value="MEDIUM">MEDIUM</option>
-                    <option value="LOW">LOW</option>
-                  </select>
-                </div>
-              ) : null}
-
-              <div>
-                <label className="block font-medium text-slate-800" htmlFor="prio-decision-reason">
-                  Mandatory Officer Rationale (audited)
-                </label>
-                <textarea
-                  id="prio-decision-reason"
-                  rows={2}
-                  value={explanation}
-                  onChange={(e) => setExplanation(e.target.value)}
-                  placeholder="Explain why priority is confirmed or overridden..."
-                  className="mt-1 w-full rounded border border-slate-300 bg-white p-2 text-xs"
-                />
-              </div>
-
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  disabled={submitting}
-                  onClick={() => void handleSubmit(mode === 'approve' ? 'approve_recommendation' : 'override')}
-                  className="rounded bg-[#14213d] px-3 py-1.5 text-xs font-medium text-white disabled:opacity-50"
-                >
-                  {submitting ? 'Saving...' : 'Confirm Priority Decision'}
-                </button>
-                <button
-                  type="button"
-                  disabled={submitting}
-                  onClick={() => setMode('idle')}
-                  className="rounded border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-700"
-                >
-                  Cancel
-                </button>
-              </div>
-            </div>
-          ) : null}
-
           {data.decision_history.length > 0 ? (
             <div className="border-t border-slate-100 pt-2">
               <p className="text-[11px] font-medium text-slate-700">Previous Priority Decisions</p>
@@ -338,6 +328,9 @@ export const PriorityIntelligenceCard: React.FC<PriorityIntelligenceCardProps> =
               </ul>
             </div>
           ) : null}
+              <p className="text-sm text-[var(--ls-muted)]">This is a suggestion. The officer decides.</p>
+            </div>
+          </details>
         </>
       ) : null}
     </section>

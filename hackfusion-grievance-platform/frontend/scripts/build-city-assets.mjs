@@ -1,4 +1,5 @@
-// Builds the original LokSuno city models as GLB. Run: node scripts/build-city-assets.mjs
+// Builds the LokSuno street objects as GLB. Run: node scripts/build-city-assets.mjs
+// Streets, buildings and the shrine come from build-nanded-city.mjs.
 // One unit is one metre and every model faces +Z.
 import { mkdirSync, writeFileSync } from 'node:fs'
 import * as THREE from 'three'
@@ -91,27 +92,6 @@ class Kit {
   }
 
   // Rows of framed windows on the four faces of a W by D block.
-  windows(w, d, floors, { first = 1.6, step = 3.2, pane = [1.2, 1.5], gap = 2.6, sill = C.trim, sides = [0, 1, 2, 3], skip } = {}) {
-    for (const side of sides) {
-      const span = side % 2 ? d : w
-      const reach = (side % 2 ? w : d) / 2
-      const count = Math.max(1, Math.floor((span - 1) / gap))
-      const angle = (side * Math.PI) / 2
-      const place = (offset, out, y) => [
-        offset * Math.cos(angle) + out * Math.sin(angle), y, -offset * Math.sin(angle) + out * Math.cos(angle),
-      ]
-      for (let f = 0; f < floors; f += 1) for (let i = 0; i < count; i += 1) {
-        if (skip?.(side, f, i, count)) continue
-        const offset = (i - (count - 1) / 2) * gap
-        const y = first + f * step
-        this.box(sill, [pane[0] + 0.24, pane[1] + 0.24, 0.12], place(offset, reach + 0.02, y), { r: 0, rot: [0, angle, 0] })
-        this.add('glass', new THREE.PlaneGeometry(...pane), C.glass, place(offset, reach + 0.09, y), [0, angle, 0])
-        this.box(sill, [pane[0] + 0.4, 0.1, 0.3], place(offset, reach + 0.12, y - pane[1] / 2 - 0.12), { r: 0, rot: [0, angle, 0] })
-      }
-    }
-    return this
-  }
-
   scene() {
     const group = new THREE.Group()
     for (const [name, list] of Object.entries(this.parts)) {
@@ -126,143 +106,7 @@ class Kit {
   }
 }
 
-function roofKit(k, w, d, y) {
-  k.box(C.trim, [w + 0.5, 0.35, d + 0.5], [0, y, 0])
-  for (const [sx, sz, lx, lz] of [[w + 0.3, 0.22, 0, d / 2], [w + 0.3, 0.22, 0, -d / 2], [0.22, d + 0.3, w / 2, 0], [0.22, d + 0.3, -w / 2, 0]]) {
-    k.box(C.wall, [sx, 0.8, sz], [lx, y + 0.5, lz], { r: 0.04 })
-  }
-  k.box(C.steel, [1.6, 0.9, 1.1], [w * 0.22, y + 0.65, -d * 0.18], { m: 'metal' })
-  k.tube(C.steel, 0.32, 0.32, 0.12, [w * 0.22, y + 1.15, -d * 0.18], { m: 'metal' })
-  k.tube(C.dark, 0.7, 0.75, 1.2, [-w * 0.25, y + 1.2, d * 0.1])
-  k.tube(C.dark, 0.25, 0.7, 0.25, [-w * 0.25, y + 1.92, d * 0.1])
-  for (const x of [-0.4, 0.4]) k.box(C.steel, [0.12, 0.5, 1.2], [-w * 0.25 + x, y + 0.4, d * 0.1], { r: 0, m: 'metal' })
-}
-
 const models = {
-  municipal_hall(k) {
-    k.box(C.base, [30, 0.8, 18], [0, 0.4, 0])
-    for (let i = 0; i < 4; i += 1) k.box(C.slab, [14 - i * 0.6, 0.22, 1], [0, 0.11 + i * 0.22, 12 - i * 0.8], { r: 0.03 })
-    k.box(C.wall, [27, 9, 13], [0, 5.3, -1], { r: 0.12 })
-    k.windows(27, 13, 2, { first: 3.4, step: 4, pane: [1.3, 2.2], gap: 2.7, sides: [1, 2, 3] })
-    k.box(C.wall, [13, 9.6, 3], [0, 5.6, 6], { r: 0.1 })
-    for (let i = 0; i < 6; i += 1) {
-      const x = -5.5 + i * 2.2
-      k.tube(C.trim, 0.36, 0.44, 7.6, [x, 4.9, 8.2], { n: 18 })
-      k.box(C.trim, [1.1, 0.35, 1.1], [x, 1, 8.2])
-      k.box(C.trim, [1.1, 0.35, 1.1], [x, 8.8, 8.2])
-    }
-    k.box(C.trim, [13.6, 0.9, 3.6], [0, 9.4, 7.4])
-    k.add('matte', new THREE.CylinderGeometry(0.01, 7.4, 2.6, 4, 1).rotateY(Math.PI / 4).scale(1.3, 1, 0.38), C.wallBlue, [0, 11.1, 7.4])
-    k.box(C.trim, [28, 0.6, 14], [0, 9.9, -1])
-    for (const x of [-3.2, 0, 3.2]) {
-      k.box(C.door, [1.9, 4, 0.2], [x, 3, 7.55])
-      k.add('glass', new THREE.PlaneGeometry(1.4, 3.2), C.glass, [x, 3.1, 7.68])
-    }
-    for (const x of [-9.8, 9.8]) for (const y of [3.4, 7.4]) for (const dx of [-1.9, 1.1]) {
-      k.box(C.trim, [1.6, 2.5, 0.12], [x + dx + 0.4, y, 5.55], { r: 0 })
-      k.add('glass', new THREE.PlaneGeometry(1.3, 2.2), C.glass, [x + dx + 0.4, y, 5.64])
-    }
-    k.tube(C.wall, 3.3, 3.6, 2.6, [0, 11.4, -1], { n: 24 })
-    for (let i = 0; i < 12; i += 1) {
-      const a = (i / 12) * Math.PI * 2
-      k.box(C.glass, [0.7, 1.5, 0.1], [Math.sin(a) * 3.47, 11.5, -1 + Math.cos(a) * 3.47], { r: 0, m: 'glass', rot: [0, a, 0] })
-    }
-    k.add('metal', new THREE.SphereGeometry(3.4, 28, 12, 0, Math.PI * 2, 0, Math.PI / 2), C.roof, [0, 12.7, -1])
-    k.tube(C.trim, 0.4, 0.55, 1.3, [0, 16.6, -1])
-    k.tube(C.steel, 0.06, 0.06, 4, [0, 19, -1], { m: 'metal', n: 6 })
-    k.box(C.orange, [1.7, 0.33, 0.04], [0.9, 20.6, -1], { r: 0 })
-    k.box(C.white, [1.7, 0.33, 0.04], [0.9, 20.27, -1], { r: 0 })
-    k.box(C.green, [1.7, 0.33, 0.04], [0.9, 19.94, -1], { r: 0 })
-  },
-  apartment(k) {
-    k.box(C.base, [12.6, 0.5, 10.6], [0, 0.25, 0])
-    k.box(C.wall, [12, 19.6, 10], [0, 10.2, 0], { r: 0.1 })
-    k.box(C.wallBlue, [3.4, 20.6, 10.5], [0, 10.6, 0], { r: 0.08 })
-    k.windows(12, 10, 6, { first: 2.4, gap: 2.8, sides: [1, 2, 3] })
-    for (let f = 0; f < 6; f += 1) for (const x of [-3.8, 3.8]) {
-      const y = 2.4 + f * 3.2
-      if (f > 0) {
-        k.box(C.slab, [3.6, 0.16, 1.5], [x, y - 1.3, 5.7], { r: 0.04 })
-        k.box(C.glass, [3.5, 0.85, 0.07], [x, y - 0.75, 6.4], { r: 0, m: 'glass' })
-        for (const s of [-1.75, 1.75]) k.box(C.steel, [0.07, 0.95, 1.45], [x + s, y - 0.75, 5.7], { r: 0, m: 'metal' })
-      }
-      k.box(C.trim, [2.4, 2.2, 0.12], [x, y, 5.02], { r: 0 })
-      k.add('glass', new THREE.PlaneGeometry(2.1, 1.9), C.glass, [x, y, 5.1])
-    }
-    for (let f = 1; f < 6; f += 1) k.add('glass', new THREE.PlaneGeometry(1.7, 1.5), C.glass, [0, 2.4 + f * 3.2, 5.28])
-    k.box(C.door, [2, 2.6, 0.16], [0, 1.8, 5.3])
-    k.box(C.trim, [3.8, 0.2, 2], [0, 3.4, 6])
-    roofKit(k, 12, 10, 20.1)
-  },
-  office(k) {
-    k.box(C.base, [14.8, 0.5, 12.8], [0, 0.25, 0])
-    k.box(C.glass, [14, 15.4, 12], [0, 8.2, 0], { m: 'glass', r: 0.15 })
-    for (let f = 0; f <= 5; f += 1) k.box(C.trim, [14.4, 0.45, 12.4], [0, 0.7 + f * 3.05, 0], { r: 0.06 })
-    for (let i = -3; i <= 3; i += 1) for (const s of [-1, 1]) {
-      k.box(C.trim, [0.16, 15.2, 0.2], [i * 2, 8.2, s * 6.08], { r: 0 })
-      if (Math.abs(i) < 3) k.box(C.trim, [0.2, 15.2, 0.16], [s * 7.08, 8.2, i * 2], { r: 0 })
-    }
-    k.box(C.wallBlue, [4.6, 17.6, 4], [-5, 9.1, -4.4], { r: 0.1 })
-    k.box(C.trim, [5, 0.25, 2.6], [0, 3.5, 7.2])
-    for (const x of [-2.2, 2.2]) k.tube(C.steel, 0.1, 0.1, 3.2, [x, 1.9, 8.2], { m: 'metal', n: 8 })
-    roofKit(k, 14, 12, 16.2)
-  },
-  shops(k) {
-    k.box(C.base, [18.4, 0.35, 8.4], [0, 0.18, 0])
-    k.box(C.wallWarm, [18, 7.2, 7.6], [0, 3.9, -0.2], { r: 0.08 })
-    k.windows(18, 7.6, 1, { first: 5.7, gap: 2.9 })
-    ;[C.blue, C.teal, C.clay].forEach((color, i) => {
-      const x = -6 + i * 6
-      k.box(C.dark, [5, 2.6, 0.1], [x, 1.75, 3.62], { r: 0 })
-      k.add('glass', new THREE.PlaneGeometry(3.1, 2.1), C.glass, [x - 0.8, 1.8, 3.7])
-      k.box(C.door, [1.1, 2.3, 0.12], [x + 1.7, 1.55, 3.68])
-      k.box(color, [5.2, 0.7, 0.25], [x, 3.95, 3.7])
-      for (let s = 0; s < 6; s += 1) k.box(s % 2 ? C.white : color, [0.86, 0.09, 1.7], [x - 2.15 + s * 0.86, 3.15, 4.45], { r: 0, rot: [0.38, 0, 0] })
-      k.box(C.wallWarm, [0.5, 3.4, 0.5], [x - 3, 2, 3.7])
-    })
-    k.box(C.wallWarm, [0.5, 3.4, 0.5], [9, 2, 3.7])
-    roofKit(k, 18, 7.6, 7.5)
-  },
-  house(k) {
-    k.box(C.base, [9, 0.35, 8], [0, 0.18, 0])
-    k.box(C.wallWarm, [8, 5.6, 7], [0, 3.1, 0], { r: 0.08 })
-    k.windows(8, 7, 2, { first: 1.8, step: 2.7, pane: [1.1, 1.1], gap: 2.4, skip: (side, f, i, n) => side === 0 && f === 0 && i === Math.floor(n / 2) })
-    k.box(C.door, [1.2, 2.3, 0.15], [0, 1.5, 3.55])
-    k.profile(C.clay, [[-4.3, 0], [4.3, 0], [0, 2.8]], 9, [0, 5.8, 0], { bevel: 0.12 })
-    for (let i = 1; i < 6; i += 1) for (const s of [-1, 1]) {
-      const t = i / 6
-      k.box(0xb87d63, [9.1, 0.1, 0.16], [0, 5.98 + 2.8 * (1 - t), s * 4.4 * t], { r: 0, rot: [s * 0.58, 0, 0] })
-    }
-    k.box(C.wall, [0.8, 1.8, 0.8], [2.3, 8.2, -1.2])
-    k.box(C.trim, [3, 0.16, 1.7], [0, 2.95, 4.2])
-    for (const x of [-1.3, 1.3]) k.tube(C.trim, 0.09, 0.09, 2.7, [x, 1.6, 4.9], { n: 8 })
-    for (let i = -5; i <= 5; i += 1) if (Math.abs(i) > 1) k.box(C.trim, [0.12, 0.9, 0.08], [i * 0.85, 0.6, 5.7], { r: 0 })
-  },
-  water_tower(k) {
-    for (let i = 0; i < 8; i += 1) {
-      const a = (i / 8) * Math.PI * 2
-      k.tube(C.concrete, 0.28, 0.36, 13, [Math.sin(a) * 3.2, 6.5, Math.cos(a) * 3.2], { n: 10 })
-    }
-    for (const y of [4, 8.4]) k.add('matte', new THREE.TorusGeometry(3.2, 0.18, 8, 32), C.concrete, [0, y, 0], [Math.PI / 2, 0, 0])
-    k.tube(C.concrete, 0.8, 0.8, 13, [0, 6.5, 0], { n: 12 })
-    k.add('matte', new THREE.LatheGeometry([[0.8, 0], [3.4, 0.6], [5.1, 2.6], [5.3, 4.8], [5, 6], [3, 7], [0.01, 7.5]].map(([x, y]) => new THREE.Vector2(x, y)), 32), C.white, [0, 12.8, 0])
-    k.add('matte', new THREE.TorusGeometry(5.28, 0.16, 8, 40), C.blue, [0, 16.6, 0], [Math.PI / 2, 0, 0])
-    k.add('metal', new THREE.TorusGeometry(5.5, 0.07, 6, 40), C.steel, [0, 14.6, 0], [Math.PI / 2, 0, 0])
-    for (const x of [-0.25, 0.25]) k.box(C.steel, [0.07, 14, 0.07], [x, 7, 3.75], { r: 0, m: 'metal' })
-    for (let i = 0; i < 24; i += 1) k.box(C.steel, [0.5, 0.05, 0.05], [0, 0.6 + i * 0.56, 3.75], { r: 0, m: 'metal' })
-    k.tube(C.blue, 0.35, 0.35, 5, [3, 0.7, 0], { rot: [0, 0, Math.PI / 2], m: 'metal' })
-  },
-  depot(k) {
-    k.box(C.base, [20.6, 0.35, 13.6], [0, 0.18, 0])
-    k.box(C.wallBlue, [20, 6, 13], [0, 3.3, 0], { r: 0.08 })
-    k.profile(C.roof, [[-6.9, 0], [6.9, 0], [6.5, 0.6], [0, 2.4], [-6.5, 0.6]], 20.8, [0, 6.2, 0], { m: 'metal' })
-    for (const x of [-6, 0, 6]) {
-      k.box(C.trim, [4.6, 4.5, 0.12], [x, 2.6, 6.52], { r: 0 })
-      for (let i = 0; i < 7; i += 1) k.box(C.steel, [4.1, 0.5, 0.1], [x, 0.75 + i * 0.58, 6.62], { r: 0.03, m: 'metal' })
-    }
-    k.box(C.blue, [9, 1, 0.2], [0, 5.6, 6.6])
-    k.windows(20, 13, 1, { first: 3.6, gap: 3.2, sides: [1, 3] })
-  },
   streetlight(k) {
     k.tube(C.concrete, 0.25, 0.3, 0.5, [0, 0.25, 0])
     k.tube(C.steel, 0.07, 0.12, 7.6, [0, 4, 0], { m: 'metal', n: 10 })
@@ -433,11 +277,6 @@ const models = {
     k.box(C.concrete, [0.9, 0.3, 6], [-2.2, 0.15, 0], { r: 0.04 })
     for (let i = 0; i < 12; i += 1) k.box(C.dark, [0.62, 0.04, 0.16], [-2.2, 0.31, -2.6 + i * 0.47], { r: 0 })
     k.add('glass', new THREE.CircleGeometry(1.6, 20), 0x7fa7b5, [0.2, 0.21, -1.2], [-Math.PI / 2, 0, 0], [1.2, 0.7, 1])
-  },
-  bench(k) {
-    for (let i = 0; i < 3; i += 1) k.box(C.trunk, [1.9, 0.06, 0.13], [0, 0.48, -0.16 + i * 0.16], { r: 0.02 })
-    for (let i = 0; i < 2; i += 1) k.box(C.trunk, [1.9, 0.13, 0.05], [0, 0.72 + i * 0.18, -0.28], { r: 0.02 })
-    for (const x of [-0.75, 0.75]) k.box(C.steel, [0.07, 0.5, 0.45], [x, 0.24, -0.05], { r: 0.02, m: 'metal' })
   },
 }
 

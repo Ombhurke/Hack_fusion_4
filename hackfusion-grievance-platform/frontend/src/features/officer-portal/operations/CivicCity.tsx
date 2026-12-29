@@ -12,7 +12,10 @@ import { SmallButton } from './parts'
 export interface CityHandle { play(event: OperationsEvent): void; focusCase(id: string): void }
 
 interface Props {
+  /** The cases to show. */
   cases: CityCase[]
+  /** Every loaded case. It decides the places, so a filter never moves an area or a department. */
+  all?: CityCase[]
   crews: Set<string>
   selectedId: string | null
   motion: boolean
@@ -60,7 +63,7 @@ function hasWebGL() {
 }
 
 export const CivicCity: React.FC<Props> = ({
-  cases, crews, selectedId, motion, onMotionChange, fullscreen, onToggleFullscreen, group = null, onGroup, onPick, onClearSelection, banner, ref,
+  cases, all = cases, crews, selectedId, motion, onMotionChange, fullscreen, onToggleFullscreen, group = null, onGroup, onPick, onClearSelection, banner, ref,
 }) => {
   const [webgl, setWebgl] = useState(hasWebGL)
   const [mode, setMode] = useState<'3d' | '2d'>(() => (webgl ? '3d' : '2d'))
@@ -79,14 +82,16 @@ export const CivicCity: React.FC<Props> = ({
   const pins = useRef(new Map<string, HTMLElement>())
   const signature = useRef('')
 
-  const { placed: everyCase, districts } = useMemo(() => placeCases(cases), [cases])
+  const map = useMemo(() => ({ ...placeCases(all), departments: placeDepartments(all) }), [all])
+  const everyCase = useMemo(() => { const ids = new Set(cases.map((c) => c.grievance_id)); return map.placed.filter((p) => ids.has(p.record.grievance_id)) }, [map, cases])
+  const districts = useMemo(() => { const labels = new Set(cases.map((c) => c.area_label)); return map.districts.filter((d) => labels.has(d.label)) }, [map, cases])
   // Places are fixed before a layer is hidden, so the rest does not move. The selection stays visible.
   const placed = useMemo(
     () => everyCase.filter((p) => !hidden.includes(p.infra) || p.record.grievance_id === selectedId),
     [everyCase, hidden, selectedId],
   )
   const present = useMemo(() => [...new Set(cases.map((c) => infraFor(c.category_name)))], [cases])
-  const departments = useMemo(() => placeDepartments(cases), [cases])
+  const departments = useMemo(() => { const ids = new Set(cases.map((c) => c.department_id)); return map.departments.filter((d) => ids.has(d.id)) }, [map, cases])
   const byId = useMemo(() => new Map(placed.map((p) => [p.record.grievance_id, p])), [placed])
 
   const latest = useRef({ placed, districts, departments, selectedId, onPick, motion })
@@ -124,8 +129,8 @@ export const CivicCity: React.FC<Props> = ({
             el.style.visibility = at.visible ? 'visible' : 'hidden'
           }
           for (const c of next) move(c.key, { ...c, visible: true })
-          for (const d of now.departments) move(`d:${d.id}`, project(d.x, 23, d.z))
-          for (const d of now.districts) move(`a:${d.label}`, project(d.x, 0.5, d.z + 24))
+          for (const d of now.departments) move(`d:${d.id}`, project(d.x, d.h + 7, d.z))
+          for (const d of now.districts) move(`a:${d.label}`, project(d.x, 1, d.z + 26))
         },
       })
       engine.current = created
@@ -187,7 +192,7 @@ export const CivicCity: React.FC<Props> = ({
   }
   const clickCluster = (c: Cluster) => {
     // Zooming cannot separate cases that share one spot, so list them when already close.
-    if ((engine.current?.distance() ?? 0) < 75) setOpenCluster(c.ids)
+    if ((engine.current?.distance() ?? 0) < 90) setOpenCluster(c.ids)
     else engine.current?.focus(c.ids.flatMap((id) => byId.get(id) ?? []))
   }
 
@@ -286,11 +291,11 @@ export const CivicCity: React.FC<Props> = ({
         </div>
       )}
 
-      <div className="absolute left-3 top-3 flex max-w-[calc(100%-1.5rem)] flex-wrap items-start gap-1.5">
+      <div className="absolute left-3 top-3 z-[25] flex max-w-[calc(100%-1.5rem)] flex-wrap items-start gap-1.5">
         <SmallButton pressed={layersOpen} aria-expanded={layersOpen} onClick={() => setLayersOpen((v) => !v)}>Layers</SmallButton>
         <SmallButton pressed={layers.routes} disabled={mode === '2d'} onClick={() => setLayers((l) => ({ ...l, routes: !l.routes }))}>Routes</SmallButton>
         <SmallButton pressed={layers.communications} disabled={mode === '2d'} onClick={() => setLayers((l) => ({ ...l, communications: !l.communications }))}>Communications</SmallButton>
-        <SmallButton disabled={!selectedId || mode === '2d'} onClick={() => { const p = selectedId && byId.get(selectedId); if (p) engine.current?.focus([p]) }}>Focus</SmallButton>
+        <SmallButton disabled={!(group?.length || selectedId) || mode === '2d'} onClick={() => engine.current?.focus((group ?? [selectedId ?? '']).flatMap((id) => byId.get(id) ?? []))}>Focus</SmallButton>
         {onGroup ? <SmallButton pressed={Boolean(group)} title="Or hold Shift or Ctrl while you choose" onClick={() => onGroup(group ? null : selectedId ? [selectedId] : [])}>Select several</SmallButton> : null}
         <SmallButton onClick={reset}>City view</SmallButton>
         <SmallButton pressed={motion} onClick={() => onMotionChange(!motion)}>Motion</SmallButton>
@@ -338,13 +343,14 @@ export const CivicCity: React.FC<Props> = ({
       {banner ? (
         <p className="absolute left-1/2 top-14 z-20 -translate-x-1/2 rounded-full border border-[var(--ls-state-warning-border)] bg-[var(--ls-state-warning-bg)] px-3 py-1 text-xs font-semibold text-[var(--ls-state-warning-fg)]">{banner}</p>
       ) : null}
-      <div className="pointer-events-none absolute bottom-3 left-3 max-w-[min(70%,32rem)] space-y-1.5">
+      <div className="pointer-events-none absolute bottom-3 left-3 z-[25] max-w-[min(70%,32rem)] space-y-1.5">
         <p role="status" className={shown ? 'inline-block rounded-md bg-white/95 px-2.5 py-1 text-xs font-semibold text-[#12263a] shadow-sm' : 'sr-only'}>{shown ? `${replayed ? 'Replayed event' : 'Latest event'}. ${shown}` : ''}</p>
-        <p className="rounded-md bg-white/85 px-2.5 py-1 text-[11px] leading-snug text-[#2e4a66]">
-          {everyCase.length > placed.length ? `${everyCase.length - placed.length} hidden by layers. ` : ''}Illustrative city. Grievances are grouped by recorded area, not by GPS. Vehicles, crews and routes show recorded status, not live position.
+        <p className="pointer-events-auto rounded-md bg-white/90 px-2.5 py-1 text-[11px] leading-snug text-[#2e4a66]">
+          {everyCase.length > placed.length ? `${everyCase.length - placed.length} hidden by layers. ` : ''}Real streets around Hazur Sahib, Nanded. Grievances are grouped by recorded area, not by GPS, so their places are illustrative. Colours, trees, vehicles and routes are illustrative too.{' '}
+          <a href={`${import.meta.env.BASE_URL}city/NANDED-CREDITS.txt`} target="_blank" rel="noreferrer" className="underline">Map data © OpenStreetMap contributors, Overture Maps. Model by Mini Skyline.</a>
         </p>
       </div>
-      <ul aria-label="Marker icons" className="pointer-events-none absolute bottom-14 right-3 hidden gap-2.5 rounded-md bg-white/85 px-2.5 py-1.5 text-[11px] text-[#2e4a66] 2xl:flex">
+      <ul aria-label="Marker icons" className="pointer-events-none absolute bottom-14 right-3 z-[25] hidden gap-2.5 rounded-md bg-white/85 px-2.5 py-1.5 text-[11px] text-[#2e4a66] 2xl:flex">
         {(['CRITICAL', 'HIGH', 'MEDIUM', 'LOW'] as const).map((level) => (
           <li key={level} className="flex items-center gap-1"><span className="h-2.5 w-2.5 rounded-full" style={{ background: PRIORITY_COLORS[level] }} />{level.charAt(0) + level.slice(1).toLowerCase()}</li>
         ))}

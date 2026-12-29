@@ -1,3 +1,5 @@
+import type { Translator } from '../../i18n/i18n'
+
 const WELCOME_STORAGE_PREFIX = 'loksuno_officer_welcome_v1:'
 export const OFFICER_WELCOME_SESSION_KEY = 'loksuno_officer_welcome_session_seen'
 
@@ -105,11 +107,17 @@ export function formatOfficerWelcomeMessage(params: {
   suggestedDisplayName?: string | null
   email?: string | null
   lastSignInAt?: string | null
+  t?: Translator['tDynamic']
 }): string {
-  const name = resolveOfficerDisplayName(params)
+  const rawName = resolveOfficerDisplayName(params)
+  const name =
+    rawName === 'Officer' && params.t
+      ? params.t('officerWelcome.defaultOfficer', undefined, 'Officer')
+      : rawName
   const index = selectOfficerWelcomeIndex({
     userId: params.userId,
     lastSignInAt: params.lastSignInAt,
   })
-  return OFFICER_WELCOME_TEMPLATES[index](name)
+  const fallback = OFFICER_WELCOME_TEMPLATES[index](name)
+  return params.t ? params.t(`officerWelcome.template${index}`, { name }, fallback) : fallback
 }

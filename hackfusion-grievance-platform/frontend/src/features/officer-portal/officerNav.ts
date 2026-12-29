@@ -11,14 +11,26 @@ import {
 } from '../../components/NavIcons'
 import type { WorkspaceNavItem } from '../../components/WorkspaceShell'
 
+import type { Translator } from '../../i18n/i18n'
+
 export interface OfficerNavOptions {
   isAdmin?: boolean
+  t?: Translator['tDynamic']
+}
+
+function defaultLabel(
+  t: Translator['tDynamic'] | undefined,
+  key: string,
+  fallback: string,
+): string {
+  return t ? t(key, undefined, fallback) : fallback
 }
 
 export function getOfficerNavItems(
   activePath: string,
   options: OfficerNavOptions = {},
 ): WorkspaceNavItem[] {
+  const tr = options.t
   const isGrievances =
     activePath.startsWith('/officer/grievances') ||
     activePath === '/officer/priority' ||
@@ -64,49 +76,49 @@ export function getOfficerNavItems(
   const items: WorkspaceNavItem[] = [
     {
       id: 'command_center',
-      label: 'Command Center',
+      label: defaultLabel(tr, 'officerNav.commandCenter', 'Command Center'),
       href: '/officer',
       active: isCommandCenter,
       icon: React.createElement(NavIconHome),
     },
     {
       id: 'inbox',
-      label: 'Inbox',
+      label: defaultLabel(tr, 'officerNav.inbox', 'Inbox'),
       href: '/officer/inbox',
       active: isInbox,
       icon: React.createElement(NavIconInbox),
     },
     {
       id: 'grievances',
-      label: 'Grievances',
+      label: defaultLabel(tr, 'officerNav.grievances', 'Grievances'),
       href: '/officer/grievances',
       active: isGrievances && activePath !== '/officer/calendar',
       icon: React.createElement(NavIconPriority),
     },
     {
       id: 'scheduling',
-      label: 'Scheduling',
+      label: defaultLabel(tr, 'officerNav.scheduling', 'Scheduling'),
       href: '/officer/calendar',
       active: activePath === '/officer/calendar',
       icon: React.createElement(NavIconScorecard),
     },
     {
       id: 'work_orders',
-      label: 'Work Orders',
+      label: defaultLabel(tr, 'officerNav.workOrders', 'Work Orders'),
       href: '/officer/work-orders',
       active: activePath.startsWith('/officer/work-orders'),
       icon: React.createElement(NavIconActivity),
     },
     {
       id: 'ai',
-      label: 'AI Companion',
+      label: defaultLabel(tr, 'officerNav.aiCompanion', 'AI Companion'),
       href: '/officer/ai',
       active: isAi,
       icon: React.createElement(NavIconScorecard),
     },
     {
       id: 'insights',
-      label: 'Insights',
+      label: defaultLabel(tr, 'officerNav.insights', 'Insights'),
       href: '/officer/insights',
       active: isInsights,
       icon: React.createElement(NavIconPerformance),
@@ -116,7 +128,7 @@ export function getOfficerNavItems(
   if (options.isAdmin) {
     items.push({
       id: 'agent_ops',
-      label: 'Agent Ops',
+      label: defaultLabel(tr, 'officerNav.agentOps', 'Agent Ops'),
       href: '/officer/ai/operations',
       active: isAgentOps,
       icon: React.createElement(NavIconActivity),
@@ -126,17 +138,17 @@ export function getOfficerNavItems(
   return items
 }
 
-export function getOfficerUserMenuItems(): WorkspaceNavItem[] {
+export function getOfficerUserMenuItems(t?: Translator['tDynamic']): WorkspaceNavItem[] {
   return [
     {
       id: 'officer_profile',
-      label: 'Profile',
+      label: defaultLabel(t, 'officerNav.profile', 'Profile'),
       href: '/officer/settings?section=profile',
       icon: React.createElement(NavIconUser),
     },
     {
       id: 'officer_settings',
-      label: 'Settings',
+      label: defaultLabel(t, 'officerNav.settings', 'Settings'),
       href: '/officer/settings',
       icon: React.createElement(NavIconSettings),
     },

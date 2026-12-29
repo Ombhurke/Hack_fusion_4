@@ -68,21 +68,27 @@ export const WorkspaceShell: React.FC<WorkspaceShellProps> = ({
   extraNavItems = [],
   userMenuItems = [],
   navAriaLabel,
-  menuToggleLabel = 'Toggle navigation menu',
+  menuToggleLabel,
   userLabel,
   showEmergencyCall = false,
   showLanguageAndA11y = true,
   onSignOut,
-  signOutLabel = 'Sign out',
+  signOutLabel,
   helpHref = '/help',
-  helpLabel = 'Help & Support',
+  helpLabel,
   mainRef,
   bannerContent,
   fluid = true,
   lockedViewport = false,
   children,
 }) => {
-  const { t } = useLocale()
+  const { t, tDynamic } = useLocale()
+  const resolvedMenuToggleLabel =
+    menuToggleLabel ?? tDynamic('officerNav.toggleMenu', undefined, 'Toggle navigation menu')
+  const resolvedSignOutLabel =
+    signOutLabel ?? tDynamic('officerNav.signOut', undefined, 'Sign out')
+  const resolvedHelpLabel =
+    helpLabel ?? tDynamic('officerNav.helpAndSupport', undefined, 'Help & Support')
   const staffScope = useContext(StaffScopeContext)
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false)
   const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(() => {
@@ -143,7 +149,7 @@ export const WorkspaceShell: React.FC<WorkspaceShellProps> = ({
     if (!next.some((item) => item.id === 'agent_ops')) {
       next.push({
         id: 'agent_ops',
-        label: 'Agent Ops',
+        label: tDynamic('officerNav.agentOps', undefined, 'Agent Ops'),
         href: '/officer/ai/operations',
         active: currentPath.startsWith('/officer/ai/operations'),
         icon: React.createElement(NavIconActivity),
@@ -156,7 +162,7 @@ export const WorkspaceShell: React.FC<WorkspaceShellProps> = ({
     userMenuItems.length > 0
       ? userMenuItems
       : workspaceLabel.toUpperCase().includes('OFFICER')
-        ? getOfficerUserMenuItems()
+        ? getOfficerUserMenuItems(tDynamic)
         : []
 
   useEffect(() => {
@@ -280,7 +286,7 @@ export const WorkspaceShell: React.FC<WorkspaceShellProps> = ({
               type="button"
               onClick={() => setMobileMenuOpen((prev) => !prev)}
               aria-expanded={mobileMenuOpen}
-              aria-label={menuToggleLabel}
+              aria-label={resolvedMenuToggleLabel}
               className="inline-flex h-10 w-10 items-center justify-center rounded-[var(--ls-radius-control)] border border-[var(--ls-divider)] bg-[var(--ls-surface)] text-[var(--ls-ink)] transition-colors duration-[var(--ls-duration-hover)] hover:bg-[var(--ls-hover)] lg:hidden"
             >
               <svg viewBox="0 0 24 24" className="h-5 w-5" fill="none" stroke="currentColor" strokeWidth={2}>
@@ -332,7 +338,7 @@ export const WorkspaceShell: React.FC<WorkspaceShellProps> = ({
                     {userLabel && (
                       <div className="border-b border-[var(--ls-divider)] px-3.5 py-2">
                         <p className="text-[11px] font-medium text-[var(--ls-muted)]">
-                          Signed in as
+                          {tDynamic('officerNav.signedInAs', undefined, 'Signed in as')}
                         </p>
                         <p className="truncate text-xs font-semibold text-[var(--ls-ink)]">
                           {userLabel}
@@ -405,7 +411,7 @@ export const WorkspaceShell: React.FC<WorkspaceShellProps> = ({
                             <polyline points="16 17 21 12 16 7" />
                             <line x1="21" y1="12" x2="9" y2="12" />
                           </svg>
-                          <span>{signOutLabel}</span>
+                          <span>{resolvedSignOutLabel}</span>
                         </button>
                       </div>
                     )}
@@ -437,16 +443,24 @@ export const WorkspaceShell: React.FC<WorkspaceShellProps> = ({
                     {workspaceLabel}
                   </p>
                   <p className="mt-0.5 truncate text-sm text-[var(--ls-muted)]">
-                    {'Maharashtra Civic Services'}
+                    {tDynamic('officerNav.civicServices', undefined, 'Maharashtra Civic Services')}
                   </p>
                 </div>
               )}
               <button
                 type="button"
                 onClick={toggleDesktopSidebar}
-                aria-label={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+                aria-label={
+                  sidebarCollapsed
+                    ? tDynamic('officerNav.expandSidebar', undefined, 'Expand sidebar')
+                    : tDynamic('officerNav.collapseSidebar', undefined, 'Collapse sidebar')
+                }
                 aria-expanded={!sidebarCollapsed}
-                title={sidebarCollapsed ? 'Open sidebar' : 'Close sidebar'}
+                title={
+                  sidebarCollapsed
+                    ? tDynamic('officerNav.openSidebar', undefined, 'Open sidebar')
+                    : tDynamic('officerNav.closeSidebar', undefined, 'Close sidebar')
+                }
                 className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-[var(--ls-radius-control)] border border-[var(--ls-divider)] bg-[var(--ls-surface)] text-[var(--ls-ink-secondary)] transition-colors duration-[var(--ls-duration-hover)] hover:bg-[var(--ls-hover)] hover:text-[var(--ls-ink)]"
               >
                 <svg
@@ -478,7 +492,7 @@ export const WorkspaceShell: React.FC<WorkspaceShellProps> = ({
           <div className="shrink-0 space-y-1 border-t border-[var(--ls-divider)] pt-3">
             <a
               href={helpHref}
-              title={sidebarCollapsed ? helpLabel : undefined}
+              title={sidebarCollapsed ? resolvedHelpLabel : undefined}
               className={`group flex w-full items-center rounded-[var(--ls-radius-control)] border-l-[3px] border-transparent text-sm font-medium text-[var(--ls-ink-secondary)] transition-colors duration-[var(--ls-duration-hover)] hover:bg-[var(--ls-hover)] hover:text-[var(--ls-ink)] ${
                 sidebarCollapsed ? 'justify-center px-0 py-2' : 'gap-2.5 px-3 py-2'
               }`}
@@ -499,7 +513,7 @@ export const WorkspaceShell: React.FC<WorkspaceShellProps> = ({
                 <path d="M9.1 9a3 3 0 0 1 5.8 1c0 2-3 3-3 3" />
                 <line x1="12" y1="17" x2="12.01" y2="17" />
               </svg>
-              <span className={sidebarCollapsed ? 'sr-only' : ''}>{helpLabel}</span>
+              <span className={sidebarCollapsed ? 'sr-only' : ''}>{resolvedHelpLabel}</span>
             </a>
           </div>
         </aside>
@@ -525,7 +539,7 @@ export const WorkspaceShell: React.FC<WorkspaceShellProps> = ({
                     onClick={() => setMobileMenuOpen(false)}
                     className="rounded-[var(--ls-radius-control)] border border-[var(--ls-border-strong)] bg-[var(--ls-surface)] px-2.5 py-1 text-xs font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-hover)]"
                   >
-                    {'Close'}
+                    {t('common.close')}
                   </button>
                 </div>
                 <p className="px-3 text-xs font-semibold text-[var(--ls-muted)]">
@@ -546,7 +560,7 @@ export const WorkspaceShell: React.FC<WorkspaceShellProps> = ({
                   href={helpHref}
                   className="flex w-full items-center rounded-[var(--ls-radius-control)] px-3 py-2 text-sm font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-hover)]"
                 >
-                  {helpLabel}
+                  {resolvedHelpLabel}
                 </a>
                 {onSignOut && (
                   <button
@@ -557,7 +571,7 @@ export const WorkspaceShell: React.FC<WorkspaceShellProps> = ({
                     }}
                     className="flex w-full items-center justify-center rounded-[var(--ls-radius-control)] bg-[var(--ls-brand)] px-3 py-2 text-sm font-medium text-[var(--ls-on-brand)] hover:bg-[var(--ls-brand-hover)]"
                   >
-                    {signOutLabel}
+                    {resolvedSignOutLabel}
                   </button>
                 )}
               </div>

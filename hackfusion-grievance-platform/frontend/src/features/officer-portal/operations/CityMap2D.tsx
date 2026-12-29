@@ -1,7 +1,7 @@
 import React, { useMemo, useState } from 'react'
 import {
-  BLOCK, BLOCKS, CITY_HALF, clusterPoints, confirmedIncident, INFRA_COLORS, INFRA_LABELS, PITCH, ROAD, ROAD_LINES,
-  type District, type InfraKind, type PlacedCase, type PlacedDepartment,
+  BUILDINGS, CITY_HALF, clusterPoints, confirmedIncident, ENCLOSURE, INFRA_COLORS, INFRA_LABELS, ROADS,
+  type District, type InfraKind, type PlacedCase, type PlacedDepartment, type Point,
 } from './cityModel'
 import type { Pick } from './cityEngine'
 import { SmallButton } from './parts'
@@ -16,6 +16,9 @@ interface Props {
   onPick: (pick: Pick, add?: boolean) => void
 }
 
+const outline = (rings: Point[][]) => rings.map((r) => `M${r.map((p) => `${p.x} ${p.z}`).join('L')}Z`).join('')
+const HOUSES = BUILDINGS.map((b) => outline(b.rings)).join('')
+const STREETS = ROADS.map((r) => ({ id: r.id, w: r.w, line: r.points.map((p) => `${p.x},${p.z}`).join(' ') }))
 const FULL = { x: -CITY_HALF - 6, z: -CITY_HALF - 6, size: CITY_HALF * 2 + 12 }
 
 /** The same city and records without WebGL. */
@@ -30,7 +33,7 @@ export const CityMap2D: React.FC<Props> = ({ placed, districts, departments, sel
   const selected = selectedId ? byId.get(selectedId) : undefined
 
   const zoom = (factor: number, at?: { x: number; z: number }) => setView((v) => {
-    const size = Math.min(FULL.size, Math.max(50, v.size * factor))
+    const size = Math.min(FULL.size, Math.max(90, v.size * factor))
     const cx = at?.x ?? v.x + v.size / 2
     const cz = at?.z ?? v.z + v.size / 2
     return { x: cx - size / 2, z: cz - size / 2, size }
@@ -59,20 +62,16 @@ export const CityMap2D: React.FC<Props> = ({ placed, districts, departments, sel
         tabIndex={0}
         onKeyDown={onKey}
       >
-        {ROAD_LINES.map((line) => (
-          <g key={line} fill="#b7c3ce">
-            <rect x={-CITY_HALF} y={line - ROAD / 2} width={CITY_HALF * 2} height={ROAD} />
-            <rect y={-CITY_HALF} x={line - ROAD / 2} height={CITY_HALF * 2} width={ROAD} />
-          </g>
-        ))}
-        {BLOCKS.flatMap((row, r) => row.map((kind, c) => (
-          <rect
-            key={`${r}${c}`} x={(c - 2) * PITCH - BLOCK / 2} y={(r - 2) * PITCH - BLOCK / 2} width={BLOCK} height={BLOCK} rx={2}
-            fill={kind === 'park' ? '#c5e2bd' : kind === 'lake' ? '#b9def2' : kind === 'civic' ? '#dbe7f1' : '#f4f8fb'} stroke="#cdd9e4" strokeWidth={0.4}
-          />
-        )))}
+        <rect x={-CITY_HALF} y={-CITY_HALF} width={CITY_HALF * 2} height={CITY_HALF * 2} fill="#efe8d8" />
+        <g fill="none" stroke="#a9b3bd" strokeLinecap="round" strokeLinejoin="round">
+          {STREETS.map((r) => <polyline key={r.id} points={r.line} strokeWidth={r.w} />)}
+        </g>
+        <path d={HOUSES} fill="#e3c6a4" stroke="#b6906a" strokeWidth={0.4} fillRule="evenodd" />
+        <path d={outline(ENCLOSURE)} fill="#f6edd6" stroke="#c79a2e" strokeWidth={1} fillRule="evenodd" />
+        <circle cx={25} cy={37.4} r={8} fill="#e8b034" stroke="#fff" strokeWidth={1.4} />
+        <text x={25} y={56} textAnchor="middle" fontSize={Math.min(9, unit * 1.9)} fontWeight={600} fill="#6b4c00">Hazur Sahib</text>
         {districts.map((d) => (
-          <text key={d.label} x={d.x} y={d.z} textAnchor="middle" fontSize={Math.min(5, unit * 1.9)} fill="#526f8c">{d.label}</text>
+          <text key={d.label} x={d.x} y={d.z} textAnchor="middle" fontSize={Math.min(10, unit * 1.9)} fontWeight={600} fill="#2e4a66" stroke="#fff" strokeWidth={unit * 0.35} paintOrder="stroke">{d.label}</text>
         ))}
         {selected ? <circle cx={selected.x} cy={selected.z} r={unit * 4} fill={INFRA_COLORS[selected.infra]} opacity={0.22} /> : null}
         {departments.map((d) => (

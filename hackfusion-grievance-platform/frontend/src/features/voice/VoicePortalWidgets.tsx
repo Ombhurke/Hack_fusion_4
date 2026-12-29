@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react'
+import { useLocale } from '../../i18n/localeContextState'
 import {
   createCitizenBrowserVoiceController,
   type BrowserVoiceController,
@@ -33,6 +34,7 @@ export const CitizenVoiceActionCard: React.FC<CitizenVoiceActionCardProps> = ({
   language = 'en',
   compact = false,
 }) => {
+  const { t } = useLocale()
   const [readiness, setReadiness] = useState<VoiceReadinessDto | null>(null)
   const [consent, setConsent] = useState(false)
   const [busy, setBusy] = useState(false)
@@ -100,7 +102,7 @@ export const CitizenVoiceActionCard: React.FC<CitizenVoiceActionCardProps> = ({
         })
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to start voice session.')
+      setError(err instanceof Error ? err.message : t('voiceWidget.startError'))
     } finally {
       setBusy(false)
     }
@@ -127,28 +129,32 @@ export const CitizenVoiceActionCard: React.FC<CitizenVoiceActionCardProps> = ({
       <div className="flex items-center justify-between gap-2">
         <h3 className={compact ? 'text-xs font-medium text-[var(--ls-ink)]' : 'text-sm font-semibold text-[var(--ls-ink)]'}>
           {mode === 'inbound_intake'
-            ? 'Sahayak voice assistant'
+            ? t('voiceWidget.titleIntake')
             : mode === 'resolution_verification'
-              ? 'Voice resolution verification'
-              : 'Voice status check'}
+              ? t('voiceWidget.titleVerify')
+              : t('voiceWidget.titleStatus')}
         </h3>
         <span className="rounded border border-[var(--ls-border)] bg-slate-50 px-2 py-0.5 text-[11px] font-medium text-slate-700">
-          {liveReady ? 'Ready' : enabled ? 'Preview only' : 'Disabled'}
+          {liveReady
+            ? t('voiceWidget.statusReady')
+            : enabled
+              ? t('voiceWidget.statusPreview')
+              : t('voiceWidget.statusDisabled')}
         </span>
       </div>
 
       {!enabled ? (
         <p className="text-xs text-[var(--ls-muted)]">
-          Voice sessions are disabled in this environment. No call will be placed.
+          {t('voiceWidget.disabledDesc')}
         </p>
       ) : (
         <div className="space-y-2">
           <p className="text-xs text-[var(--ls-muted)]">
             {mode === 'inbound_intake'
-              ? 'Speak with Sahayak to prepare a grievance draft. Nothing is submitted without your confirmation.'
+              ? t('voiceWidget.descIntake')
               : mode === 'resolution_verification'
-                ? 'Confirm whether this issue is resolved using Sahayak voice.'
-                : 'Check the latest citizen-safe status using Sahayak voice.'}
+                ? t('voiceWidget.descVerify')
+                : t('voiceWidget.descStatus')}
           </p>
           <label className="flex items-start gap-2 text-xs text-slate-700">
             <input
@@ -158,7 +164,9 @@ export const CitizenVoiceActionCard: React.FC<CitizenVoiceActionCardProps> = ({
               className="mt-0.5"
             />
             <span>
-              I consent to a scoped voice session{trackingRef ? ` for ${trackingRef}` : ''} ({language.toUpperCase()}).
+              {trackingRef
+                ? t('voiceWidget.consentCase', { ref: trackingRef, lang: language.toUpperCase() })
+                : t('voiceWidget.consentGeneric', { lang: language.toUpperCase() })}
             </span>
           </label>
           <div className="flex flex-wrap items-center gap-2">
@@ -168,7 +176,7 @@ export const CitizenVoiceActionCard: React.FC<CitizenVoiceActionCardProps> = ({
                 onClick={() => void handleEnd()}
                 className="rounded-md bg-red-700 px-3 py-1.5 text-xs font-medium text-white"
               >
-                End call
+                {t('voiceWidget.endCall')}
               </button>
             ) : (
               <button
@@ -178,10 +186,10 @@ export const CitizenVoiceActionCard: React.FC<CitizenVoiceActionCardProps> = ({
                 className="rounded-md bg-[#24586D] px-3 py-1.5 text-xs font-medium text-white disabled:opacity-50"
               >
                 {busy
-                  ? 'Connecting...'
+                  ? t('voiceWidget.connecting')
                   : liveReady
-                    ? 'Start voice call'
-                    : 'Prepare voice preview'}
+                    ? t('voiceWidget.startCall')
+                    : t('voiceWidget.preparePreview')}
               </button>
             )}
             {voiceSnap.state !== 'idle' ? (

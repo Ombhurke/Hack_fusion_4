@@ -226,6 +226,10 @@ describe('Phase 2 Navigation, Route Compatibility, and Guard Boundaries', () => 
     vi.spyOn(globalThis, 'fetch').mockResolvedValue(
       new Response(JSON.stringify({ detail: 'Not admin' }), { status: 403 }),
     )
+    vi.spyOn(loksunoApi, 'fetchPortalRoleFlags').mockResolvedValue({
+      is_admin: false,
+      is_officer: false,
+    })
     vi.spyOn(loksunoApi, 'checkIsActiveOfficer').mockResolvedValue(false)
     vi.spyOn(loksunoApi, 'fetchMyProfile').mockResolvedValue({
       id: 'cit-1',
@@ -321,6 +325,10 @@ describe('Phase 2 Navigation, Route Compatibility, and Guard Boundaries', () => 
     vi.spyOn(globalThis, 'fetch').mockResolvedValue(
       new Response(JSON.stringify({ detail: 'Forbidden' }), { status: 403 }),
     )
+    vi.spyOn(loksunoApi, 'fetchPortalRoleFlags').mockResolvedValue({
+      is_admin: false,
+      is_officer: false,
+    })
     vi.spyOn(loksunoApi, 'checkIsActiveOfficer').mockResolvedValue(false)
     vi.spyOn(loksunoApi, 'fetchMyProfile').mockResolvedValue({
       id: 'cit-2',
