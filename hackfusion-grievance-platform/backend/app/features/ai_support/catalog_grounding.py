@@ -504,6 +504,13 @@ def ground_grievance_draft(
     if jur_match is not None:
         updates["jurisdiction_id"] = jur_match.id
         updates["taluka_name"] = jur_match.name
+    elif draft.jurisdiction_id.strip():
+        import uuid as _uuid
+
+        try:
+            _uuid.UUID(draft.jurisdiction_id.strip())
+        except ValueError:
+            updates["jurisdiction_id"] = ""
 
     return draft.model_copy(update=updates) if updates else draft
 

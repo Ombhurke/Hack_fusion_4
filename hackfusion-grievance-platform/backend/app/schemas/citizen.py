@@ -291,6 +291,21 @@ class CategoryMasterItem(BaseModel):
     default_priority: Literal["CRITICAL", "HIGH", "MEDIUM", "LOW"]
     sensitive: bool
     identity_hiding: bool
+    required_fields: list[str] = Field(default_factory=list)
+    evidence_mode: str | None = None
+    escalation_supervisor_hours: int = 24
+    escalation_senior_hours: int = 12
+    policy_version: str = "V1"
+
+
+class PolicyIntakeFieldItem(BaseModel):
+    """Structured intake question definition from active policy fields.csv."""
+
+    field_id: str
+    prompt: str
+    field_type: Literal["text", "integer", "boolean", "enum"]
+    constraint_spec: str = ""
+    policy_version: str = "V1"
 
 
 class JurisdictionItem(BaseModel):
@@ -321,6 +336,13 @@ class GrievanceLocationInput(BaseModel):
     consent_granted: bool
     confirmed_by_citizen: bool
     captured_at: datetime | None = None
+
+    @field_validator("captured_at", mode="before")
+    @classmethod
+    def _empty_captured_at_to_none(cls, value: Any) -> Any:
+        if isinstance(value, str) and not value.strip():
+            return None
+        return value
 
     @field_validator("latitude")
     @classmethod
@@ -369,6 +391,7 @@ class CreateGrievanceRequest(BaseModel):
     incident_duration: IncidentDurationCode | None = None
     reference_number: str | None = None
     desired_outcome: str | None = None
+    policy_answers: dict[str, Any] = Field(default_factory=dict)
 
     @field_validator("incident_date")
     @classmethod
@@ -493,6 +516,13 @@ class GrievanceLocationDetail(BaseModel):
     longitude: float | None = None
     accuracy_metres: float | None = None
     captured_at: datetime | None = None
+
+    @field_validator("captured_at", mode="before")
+    @classmethod
+    def _empty_captured_at_to_none(cls, value: Any) -> Any:
+        if isinstance(value, str) and not value.strip():
+            return None
+        return value
     confirmed_by_citizen_at: datetime | None = None
 
 
@@ -525,6 +555,7 @@ class GrievanceDetailResponse(BaseModel):
     incident_duration: IncidentDurationCode | None = None
     reference_number: str | None = None
     desired_outcome: str | None = None
+    policy_answers: dict[str, Any] = Field(default_factory=dict)
     model_config = ConfigDict(from_attributes=True) if False else None
 
 

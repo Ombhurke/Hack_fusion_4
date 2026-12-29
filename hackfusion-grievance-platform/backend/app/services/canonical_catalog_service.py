@@ -88,6 +88,102 @@ class AuthoritativeCategoryPolicy:
     auto_resolution_allowed: bool
     policy_note: str
     override_applied: bool = False
+    required_fields: tuple[str, ...] = ()
+    evidence_mode: str | None = None
+    escalation_supervisor_hours: int = 24
+    escalation_senior_hours: int = 12
+    require_review: bool = False
+    local_rule_applied: bool = False
+    policy_version: str = "V1"
+
+
+def _load_v4_policy_extensions(
+    conn: Any,
+    *,
+    category_id: str,
+    jurisdiction_id: UUID | None,
+    taluka_name: str | None,
+) -> tuple[
+    tuple[str, ...],
+    str | None,
+    int,
+    int,
+    str,
+    tuple[UUID, str, str, bool, int, bool] | None,
+]:
+    """Safely read V2-V4 category columns and optional local taluka rule if present."""
+    req_fields: tuple[str, ...] = ()
+    ev_mode: str | None = None
+    sup_h = 24
+    sen_h = 12
+    p_ver = "V1"
+    local_rule: tuple[UUID, str, str, bool, int, bool] | None = None
+    try:
+        conn.execute("SAVEPOINT sp_v4_policy_ext")
+        ext_row = conn.execute(
+            """
+            SELECT
+                required_fields,
+                evidence_mode,
+                escalation_supervisor_hours,
+                escalation_senior_hours,
+                policy_version
+            FROM app.category_master
+            WHERE category_id = %s;
+            """,
+            (category_id,),
+        ).fetchone()
+        if ext_row and len(ext_row) >= 5:
+            req_fields = tuple(str(x) for x in (ext_row[0] or []) if str(x).strip())
+            ev_mode = str(ext_row[1]) if ext_row[1] else None
+            sup_h = int(ext_row[2]) if ext_row[2] else 24
+            sen_h = int(ext_row[3]) if ext_row[3] else 12
+            p_ver = str(ext_row[4] or "V1")
+
+        if jurisdiction_id is not None or (taluka_name and taluka_name.strip()):
+            lr_row = conn.execute(
+                """
+                SELECT
+                    plr.department_id,
+                    d.source_department_id,
+                    d.department_name,
+                    d.is_exempt_24x7,
+                    plr.sla_days,
+                    plr.require_review
+                FROM app.policy_local_rules plr
+                JOIN app.departments d ON d.id = plr.department_id
+                WHERE plr.category_id = %s
+                  AND (
+                      (%s::uuid IS NOT NULL AND plr.jurisdiction_id = %s::uuid)
+                      OR (%s::text IS NOT NULL AND LOWER(plr.taluka_name) = LOWER(%s::text))
+                  )
+                ORDER BY (plr.jurisdiction_id IS NOT NULL) DESC
+                LIMIT 1;
+                """,
+                (
+                    category_id,
+                    str(jurisdiction_id) if jurisdiction_id else None,
+                    str(jurisdiction_id) if jurisdiction_id else None,
+                    taluka_name.strip() if taluka_name else None,
+                    taluka_name.strip() if taluka_name else None,
+                ),
+            ).fetchone()
+            if lr_row and len(lr_row) >= 6:
+                local_rule = (
+                    lr_row[0],
+                    str(lr_row[1]),
+                    str(lr_row[2]),
+                    bool(lr_row[3]),
+                    int(lr_row[4]),
+                    bool(lr_row[5]),
+                )
+        conn.execute("RELEASE SAVEPOINT sp_v4_policy_ext")
+    except Exception:
+        try:
+            conn.execute("ROLLBACK TO SAVEPOINT sp_v4_policy_ext")
+        except Exception:
+            pass
+    return req_fields, ev_mode, sup_h, sen_h, p_ver, local_rule
 
 
 @dataclass(frozen=True)
@@ -108,6 +204,7 @@ def load_authoritative_category_policy(
     category_id: str,
     subcategory: str | None = None,
     jurisdiction_id: UUID | None = None,
+    taluka_name: str | None = None,
     strict_hackfusion_profile: bool = False,
 ) -> AuthoritativeCategoryPolicy:
     """Load exact policy from `app.category_master` without silent SLA/category defaults.
@@ -205,21 +302,54 @@ def load_authoritative_category_policy(
             "together with auto_resolution_allowed=true."
         )
 
+    req_fields, ev_mode, sup_h, sen_h, p_ver, local_rule = _load_v4_policy_extensions(
+        conn,
+        category_id=cid,
+        jurisdiction_id=jurisdiction_id,
+        taluka_name=taluka_name,
+    )
+    eff_dept_id = row[3]
+    eff_dept_code = str(row[4])
+    eff_dept_name = str(row[5])
+    eff_exempt = bool(row[6])
+    eff_sla_days = int(row[7])
+    eff_auto_allowed = auto_allowed
+    eff_require_review = not eff_auto_allowed
+    local_applied = False
+    if local_rule is not None:
+        lr_dept_id, lr_dept_code, lr_dept_name, lr_exempt, lr_sla_days, lr_req_rev = local_rule
+        eff_dept_id = lr_dept_id
+        eff_dept_code = lr_dept_code
+        eff_dept_name = lr_dept_name
+        eff_exempt = lr_exempt
+        eff_sla_days = lr_sla_days
+        # Local rule require_review=True enforces review; False never weakens master protections.
+        eff_auto_allowed = auto_allowed and not lr_req_rev
+        eff_require_review = not eff_auto_allowed
+        local_applied = True
+
     return AuthoritativeCategoryPolicy(
         category_id=str(row[0]),
         category_name=str(row[1]),
         subcategory=str(row[2]),
-        responsible_department_id=row[3],
-        source_department_id=str(row[4]),
-        department_name=str(row[5]),
-        is_exempt_24x7=bool(row[6]),
-        sla_days=int(row[7]),
+        responsible_department_id=eff_dept_id,
+        source_department_id=eff_dept_code,
+        department_name=eff_dept_name,
+        is_exempt_24x7=eff_exempt,
+        sla_days=eff_sla_days,
         sensitive=sensitive,
         identity_hiding=identity_hiding,
         default_priority=str(row[10]),
-        auto_resolution_allowed=auto_allowed,
+        auto_resolution_allowed=eff_auto_allowed,
         policy_note=str(row[12] or ""),
-        override_applied=bool(row[13]),
+        override_applied=bool(row[13]) or local_applied,
+        required_fields=req_fields,
+        evidence_mode=ev_mode,
+        escalation_supervisor_hours=sup_h,
+        escalation_senior_hours=sen_h,
+        require_review=eff_require_review,
+        local_rule_applied=local_applied,
+        policy_version=p_ver,
     )
 
 
