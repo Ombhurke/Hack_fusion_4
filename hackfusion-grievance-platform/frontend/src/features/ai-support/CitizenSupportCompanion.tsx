@@ -3265,9 +3265,15 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
           setVoiceStatus(st === 'error' ? 'idle' : st)
         },
         onUserSpeechStart: () => {
+          // Barge-in: immediately stop BOTH audio playback and speechSynthesis TTS
+          // so the assistant never talks over the citizen or leaks stale playback.
           if (audioPlayerRef.current && !audioPlayerRef.current.paused) {
             audioPlayerRef.current.pause()
           }
+          if (audioPlaybackRef.current) {
+            audioPlaybackRef.current.hasUnspoken = false
+          }
+          cancelSpeechWithState(true)
         },
         onUserUtterance: async (wavBlob) => {
           await processVoiceBlob(wavBlob)
@@ -3276,7 +3282,27 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
       voiceHandleRef.current = handle
       setRecording(true)
       return
-    } catch {
+    } catch (err) {
+      const errName = err instanceof Error ? err.name : ''
+      // Do NOT re-prompt microphone permission on explicit denial or missing device!
+      if (
+        errName === 'NotAllowedError' ||
+        errName === 'PermissionDeniedError' ||
+        errName === 'NotFoundError'
+      ) {
+        setMessages((prev) => [
+          ...prev,
+          {
+            id: nextId('mic-deny'),
+            role: 'assistant',
+            content:
+              errName === 'NotFoundError'
+                ? 'No microphone was detected. You can continue using text chat.'
+                : 'Microphone permission was declined. You can continue using text chat.',
+          },
+        ])
+        return
+      }
       try {
         const stream = await navigator.mediaDevices.getUserMedia({
           audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
