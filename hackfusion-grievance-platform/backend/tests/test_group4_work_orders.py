@@ -706,3 +706,462 @@ def test_group4_lifecycle_transitions_reassignment_and_performance() -> None:
     assert untested["data_status"] == "INSUFFICIENT_HISTORY"
     assert reliable["reliability_score"] == 100.0
     assert reliable["on_time_completion_rate_pct"] == 100.0
+
+
+def test_group4_unverified_contractor_blocked_and_on_hold_concurrency() -> None:
+    """Rejects UNVERIFIED contractor assignment and enforces ON_HOLD & expected_version."""
+    actor_id = uuid.uuid4()
+    dept_id = uuid.uuid4()
+    gid = uuid.uuid4()
+    wo_id = uuid.uuid4()
+    con_id = uuid.uuid4()
+    now = datetime.now(UTC)
+    client = _client(actor_id)
+
+    @contextmanager
+    def _unverified_rls(
+        _uid: uuid.UUID, settings: Settings | None = None
+    ) -> Iterator[_FakeConnection]:
+        yield _FakeConnection(
+            [
+                (
+                    wo_id,
+                    "WO-2026-UNV",
+                    gid,
+                    dept_id,
+                    None,
+                    "READY_FOR_ASSIGNMENT",
+                    "Repair valve",
+                    None,
+                    None,
+                    None,
+                    1,
+                ),
+                [(uuid.uuid4(), "officer", dept_id, "D001", "Water", None, None, True)],
+                (
+                    con_id,
+                    dept_id,
+                    "Unverified Agency",
+                    "u@ops.in",
+                    "+919876543219",
+                    True,
+                    "AVAILABLE",
+                    5,
+                    "UNVERIFIED",
+                    None,
+                    None,
+                    None,
+                ),
+            ]
+        )
+
+    with patch("app.features.work_orders.service.open_rls_transaction", _unverified_rls):
+        res = client.post(
+            f"/api/v1/officer/work-orders/{wo_id}/assign",
+            json={
+                "contractor_contact_id": str(con_id),
+                "visit_date": (now + timedelta(days=1)).date().isoformat(),
+                "visit_window_start": "10:00:00",
+                "visit_window_end": "12:00:00",
+                "resolution_deadline": (now + timedelta(hours=48)).isoformat(),
+            },
+        )
+    assert res.status_code == 409
+    assert "VERIFIED" in res.json()["detail"]
+
+    # Stale expected_version -> 409 Conflict
+    @contextmanager
+    def _stale_rls(_uid: uuid.UUID, settings: Settings | None = None) -> Iterator[_FakeConnection]:
+        yield _FakeConnection(
+            [
+                (wo_id, "WO-2026-V", gid, dept_id, None, "IN_PROGRESS", None, None, 3),
+                [(uuid.uuid4(), "officer", dept_id, "D001", "Water", None, None, True)],
+            ]
+        )
+
+    with patch("app.features.work_orders.service.open_rls_transaction", _stale_rls):
+        res_stale = client.post(
+            f"/api/v1/officer/work-orders/{wo_id}/transition",
+            json={
+                "to_status": "ON_HOLD",
+                "reason": "Waiting for road closure",
+                "expected_version": 1,
+            },
+        )
+    assert res_stale.status_code == 409
+
+    # Valid IN_PROGRESS -> ON_HOLD transition -> 200
+    @contextmanager
+    def _on_hold_rls(
+        _uid: uuid.UUID, settings: Settings | None = None
+    ) -> Iterator[_FakeConnection]:
+        yield _FakeConnection(
+            [
+                (wo_id, "WO-2026-V", gid, dept_id, None, "IN_PROGRESS", None, None, 3),
+                [(uuid.uuid4(), "officer", dept_id, "D001", "Water", None, None, True)],
+                (),  # update status ON_HOLD
+                (),  # append history
+                (uuid.uuid4(),),  # audit event
+                [
+                    _work_order_row(
+                        wo_id, "WO-2026-V", gid, dept_id, con_id, status_val="ON_HOLD", now=now
+                    )
+                ],
+                [],
+            ]
+        )
+
+    with patch("app.features.work_orders.service.open_rls_transaction", _on_hold_rls):
+        res_hold = client.post(
+            f"/api/v1/officer/work-orders/{wo_id}/transition",
+            json={
+                "to_status": "ON_HOLD",
+                "reason": "Awaiting traffic permit",
+                "expected_version": 3,
+            },
+        )
+    assert res_hold.status_code == 200
+    assert res_hold.json()["status"] == "ON_HOLD"
+
+
+def test_group4_deterministic_discovery_distance_skill_and_missing_location() -> None:
+    """Nearby unskilled contractor stays ineligible; missing coordinates report Unavailable."""
+    from app.features.work_orders.service import _haversine_km
+
+    assert 0.0 < _haversine_km(19.1663, 77.3104, 19.1700, 77.3150) < 2.0
+
+    actor_id = uuid.uuid4()
+    dept_id = uuid.uuid4()
+    gid = uuid.uuid4()
+    jur_id = uuid.uuid4()
+    near_unskilled_id = uuid.uuid4()
+    eligible_id = uuid.uuid4()
+    out_of_area_id = uuid.uuid4()
+    now = datetime.now(UTC)
+    client = _client(actor_id)
+
+    def _full_contractor(
+        cid: uuid.UUID,
+        name: str,
+        *,
+        skills: list[str],
+        service_areas: list[str],
+        lat: float | None,
+        lon: float | None,
+        radius_km: float | None,
+        ver: str = "VERIFIED",
+    ) -> tuple[object, ...]:
+        return (
+            cid,
+            dept_id,
+            "Water Supply",
+            jur_id,
+            "Nanded",
+            "Ward 4",
+            name,
+            f"{name.lower().replace(' ', '')}@ops.in",
+            True,
+            "+919876543210",
+            True,
+            "Contractor",
+            "Team",
+            "Field ops",
+            skills,
+            ["Water Leakage"],
+            "AVAILABLE",
+            5,
+            True,
+            "",
+            now,
+            now,
+            f"{name} Org",
+            ver,
+            service_areas,
+            lat,
+            lon,
+            radius_km,
+        )
+
+    @contextmanager
+    def _disc_rls(_uid: uuid.UUID, settings: Settings | None = None) -> Iterator[_FakeConnection]:
+        yield _FakeConnection(
+            [
+                (
+                    gid,
+                    "LS-2026-D1",
+                    dept_id,
+                    "Water Supply",
+                    jur_id,
+                    "Nanded",
+                    "Ward 4, Nanded",
+                    "Water Leakage",
+                    "Ward 4",
+                    "Nanded",
+                ),
+                [(uuid.uuid4(), "officer", dept_id, "D002", "Water Supply", None, None, True)],
+                [
+                    _full_contractor(
+                        near_unskilled_id,
+                        "Nearby Wrong Trade",
+                        skills=["streetlights"],
+                        service_areas=["Ward 4"],
+                        lat=19.1665,
+                        lon=77.3105,
+                        radius_km=10.0,
+                    ),
+                    _full_contractor(
+                        eligible_id,
+                        "Qualified Valve Crew",
+                        skills=["valve repair"],
+                        service_areas=["Ward 4"],
+                        lat=19.1800,
+                        lon=77.3200,
+                        radius_km=15.0,
+                    ),
+                    _full_contractor(
+                        out_of_area_id,
+                        "Too Far Crew",
+                        skills=["valve repair"],
+                        service_areas=["Ward 99"],
+                        lat=19.9000,
+                        lon=77.9000,
+                        radius_km=5.0,
+                    ),
+                ],
+                [],  # wo_loads
+                [],  # assign_loads
+                [],  # sched_loads
+                [],  # perf_map
+                (uuid.uuid4(),),  # record_audit_event
+            ]
+        )
+
+    with (
+        patch("app.features.work_orders.service.open_rls_transaction", _disc_rls),
+        patch(
+            "app.features.work_orders.service._resolve_grievance_location_in_tx",
+            return_value=(19.1663, 77.3104, "gps", 12.0),
+        ),
+    ):
+        res = client.get(
+            "/api/v1/officer/work-orders/discover",
+            params={"grievance_ref_or_id": "LS-2026-D1", "required_skills": ["valve repair"]},
+        )
+    assert res.status_code == 200
+    body = res.json()
+    assert body["location_available"] is True
+    assert body["eligible_count"] == 1
+    assert body["recommended_contractor_id"] == str(eligible_id)
+    assert "Intelligence is not Authority" in body["advisory_notice"]
+
+    by_id = {c["contractor"]["id"]: c for c in body["candidates"]}
+    assert by_id[str(near_unskilled_id)]["eligible"] is False
+    assert by_id[str(near_unskilled_id)]["skill_match"] == "MISMATCH"
+    assert by_id[str(out_of_area_id)]["eligible"] is False
+    assert by_id[str(out_of_area_id)]["service_area_match"] == "OUT_OF_AREA"
+    assert by_id[str(eligible_id)]["eligible"] is True
+    assert by_id[str(eligible_id)]["distance_km"] is not None
+
+    # Missing coordinates + zero eligible contractors handled honestly
+    @contextmanager
+    def _missing_loc_rls(
+        _uid: uuid.UUID, settings: Settings | None = None
+    ) -> Iterator[_FakeConnection]:
+        yield _FakeConnection(
+            [
+                (
+                    gid,
+                    "LS-2026-NOLOC",
+                    dept_id,
+                    "Water Supply",
+                    jur_id,
+                    "Nanded",
+                    "Nanded",
+                    "Water Leakage",
+                    "",
+                    "Nanded",
+                ),
+                [(uuid.uuid4(), "officer", dept_id, "D002", "Water Supply", None, None, True)],
+                [
+                    _full_contractor(
+                        near_unskilled_id,
+                        "Pending Crew",
+                        skills=["valve repair"],
+                        service_areas=[],
+                        lat=None,
+                        lon=None,
+                        radius_km=None,
+                        ver="PENDING",
+                    )
+                ],
+                [],
+                [],
+                [],
+                [],
+                (uuid.uuid4(),),
+            ]
+        )
+
+    with (
+        patch("app.features.work_orders.service.open_rls_transaction", _missing_loc_rls),
+        patch(
+            "app.features.work_orders.service._resolve_grievance_location_in_tx",
+            return_value=(None, None, None, None),
+        ),
+    ):
+        res_noloc = client.get(
+            "/api/v1/officer/work-orders/discover",
+            params={"grievance_ref_or_id": "LS-2026-NOLOC", "required_skills": ["valve repair"]},
+        )
+    assert res_noloc.status_code == 200
+    b2 = res_noloc.json()
+    assert b2["location_available"] is False
+    assert "grievance_coordinates" in b2["unavailable_fields"]
+    assert b2["eligible_count"] == 0
+    assert b2["recommended_contractor_id"] is None
+    assert b2["candidates"][0]["distance_km"] is None
+    assert "distance_km" in b2["candidates"][0]["unavailable_fields"]
+
+
+def test_group4_acknowledgement_events_and_contractor_detail() -> None:
+    """Explicit acknowledgement, domain event publishing, event feed & contractor profile work."""
+    from app.features.work_orders.service import publish_work_order_domain_event
+
+    actor_id = uuid.uuid4()
+    dept_id = uuid.uuid4()
+    gid = uuid.uuid4()
+    wo_id = uuid.uuid4()
+    con_id = uuid.uuid4()
+    assign_id = uuid.uuid4()
+    now = datetime.now(UTC)
+    client = _client(actor_id)
+
+    # Event helper writes idempotently without conflating delivery with acceptance
+    fake_evt_conn = _FakeConnection([(), (), ()])
+    publish_work_order_domain_event(
+        fake_evt_conn,  # type: ignore[arg-type]
+        event_type="contractor.assignment.created",
+        work_order_id=wo_id,
+        work_order_number="WO-2026-EVT1",
+        assignment_id=assign_id,
+        grievance_id=gid,
+        department_id=dept_id,
+        contractor_contact_id=con_id,
+        correlation_id="corr-123",
+        idempotency_key="idem-evt-1",
+        delivery_status="SENT",
+        contractor_response=None,
+        force_in_mock=True,
+    )
+    assert any("work_order_domain_events" in sql for sql, _ in fake_evt_conn.executed)
+
+    # Acknowledgement ACCEPTED -> 200 ACCEPTED
+    @contextmanager
+    def _ack_rls(_uid: uuid.UUID, settings: Settings | None = None) -> Iterator[_FakeConnection]:
+        yield _FakeConnection(
+            [
+                (
+                    wo_id,
+                    "WO-2026-ACK",
+                    gid,
+                    dept_id,
+                    None,
+                    "AWAITING_CONFIRMATION",
+                    con_id,
+                    assign_id,
+                    None,
+                ),
+                [(uuid.uuid4(), "officer", dept_id, "D001", "Water", None, None, True)],
+                (),  # update work_orders
+                (),  # update contractor_assignments
+                (),  # history
+                (uuid.uuid4(),),  # audit event
+                [
+                    _work_order_row(
+                        wo_id,
+                        "WO-2026-ACK",
+                        gid,
+                        dept_id,
+                        con_id,
+                        status_val="ACCEPTED",
+                        now=now,
+                    )
+                ],
+                [],
+            ]
+        )
+
+    with patch("app.features.work_orders.service.open_rls_transaction", _ack_rls):
+        res_ack = client.post(
+            f"/api/v1/officer/work-orders/{wo_id}/acknowledgement",
+            json={"decision": "ACCEPTED", "channel": "PORTAL", "note": "Team ready at 10am"},
+        )
+    assert res_ack.status_code == 200
+    assert res_ack.json()["status"] == "ACCEPTED"
+
+    # List domain events
+    @contextmanager
+    def _events_rls(_uid: uuid.UUID, settings: Settings | None = None) -> Iterator[_FakeConnection]:
+        yield _FakeConnection(
+            [
+                [(uuid.uuid4(), "officer", dept_id, "D001", "Water", None, None, True)],
+                [
+                    (
+                        uuid.uuid4(),
+                        "contractor.assignment.accepted",
+                        wo_id,
+                        "WO-2026-ACK",
+                        assign_id,
+                        gid,
+                        dept_id,
+                        con_id,
+                        "corr-123",
+                        "ack-1",
+                        "SENT",
+                        "ACCEPTED",
+                        {"channel": "PORTAL"},
+                        now,
+                    )
+                ],
+            ]
+        )
+
+    with patch("app.features.work_orders.service.open_rls_transaction", _events_rls):
+        res_ev = client.get(f"/api/v1/officer/work-orders/{wo_id}/events")
+    assert res_ev.status_code == 200
+    assert res_ev.json()["events"][0]["event_type"] == "contractor.assignment.accepted"
+
+    # Contractor detail with history
+    @contextmanager
+    def _detail_rls(_uid: uuid.UUID, settings: Settings | None = None) -> Iterator[_FakeConnection]:
+        yield _FakeConnection(
+            [
+                [_contractor_row(con_id, dept_id, now=now)],
+                [(uuid.uuid4(), "officer", dept_id, "D001", "Water", None, None, True)],
+                [],
+                [],
+                [],
+                [],
+                [
+                    (
+                        wo_id,
+                        "WO-2026-ACK",
+                        gid,
+                        "LS-2026-WO1",
+                        "Pipe leak",
+                        "ACCEPTED",
+                        "HIGH",
+                        now.date(),
+                        now + timedelta(hours=48),
+                        now,
+                        None,
+                        now,
+                    )
+                ],
+            ]
+        )
+
+    with patch("app.features.work_orders.service.open_rls_transaction", _detail_rls):
+        res_det = client.get(f"/api/v1/officer/contractors/{con_id}")
+    assert res_det.status_code == 200
+    assert res_det.json()["recent_work_orders"][0]["work_order_number"] == "WO-2026-ACK"

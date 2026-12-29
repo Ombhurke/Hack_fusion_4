@@ -1,8 +1,21 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import axe from 'axe-core'
+import React from 'react'
 import { describe, expect, it, vi, beforeEach } from 'vitest'
 import { WorkOrdersManagementPage } from './WorkOrdersManagementPage'
 import * as workOrdersApi from './workOrdersApi'
+
+vi.mock('react-leaflet', () => ({
+  MapContainer: ({ children }: { children: React.ReactNode }) => (
+    <div data-testid="discovery-leaflet-map">{children}</div>
+  ),
+  TileLayer: () => <div data-testid="discovery-tile-layer" />,
+  CircleMarker: ({ children }: { children?: React.ReactNode }) => (
+    <div data-testid="discovery-circle-marker">{children}</div>
+  ),
+  Circle: () => <div data-testid="discovery-radius-circle" />,
+  Popup: ({ children }: { children?: React.ReactNode }) => <div>{children}</div>,
+}))
 
 vi.mock('../../services/authService', () => ({
   processAuthCallbackAndRestoreSession: vi.fn().mockResolvedValue({
@@ -229,5 +242,142 @@ describe('Group 4 WorkOrdersManagementPage', () => {
 
     const results = await axe.run(container)
     expect(results.violations).toHaveLength(0)
+  })
+
+  it('runs Contractor Discovery with real map + missing coordinates fallback and opens detail drawers', async () => {
+    vi.spyOn(workOrdersApi, 'discoverContractors')
+      .mockResolvedValueOnce({
+        grievance_id: 'g-2',
+        tracking_ref: 'LS-2026-NEW99',
+        department_id: 'dept-1',
+        department_name: 'Sanitation Department',
+        jurisdiction_id: null,
+        jurisdiction_name: 'Nanded',
+        location_label: 'Station Road, Nanded',
+        required_service_category: 'Drainage',
+        required_skills: ['drainage clearance'],
+        location_available: true,
+        grievance_latitude: 19.1663,
+        grievance_longitude: 77.3104,
+        location_source: 'gps',
+        location_accuracy_metres: 10,
+        location_unavailable_reason: null,
+        total_evaluated: 1,
+        eligible_count: 1,
+        recommended_contractor_id: 'con-1',
+        advisory_notice: 'Intelligence is not Authority: discovery ranking is advisory only.',
+        discovery_log_id: 'disc-log-1',
+        unavailable_fields: [],
+        evaluated_at: '2026-12-29T08:00:00Z',
+        candidates: [
+          {
+            contractor: {
+              ...mockDirectory.contractors[0],
+              base_latitude: 19.1702,
+              base_longitude: 77.315,
+              service_radius_km: 8,
+              verification_status: 'VERIFIED',
+            },
+            eligible: true,
+            eligibility_result: 'ELIGIBLE',
+            suitability_score: 92,
+            distance_km: 0.65,
+            distance_status: 'COMPUTED',
+            skill_match: 'MATCHED',
+            service_area_match: 'MATCHED',
+            availability_match: 'AVAILABLE',
+            workload_summary: '1/5 active (20%)',
+            schedule_conflict: false,
+            reliability_score: 100,
+            matching_explanation: ['Matches required skill/category', '0.65 km away'],
+            blocking_reasons: [],
+            unavailable_fields: [],
+            factors: [
+              {
+                factor: 'skill_category',
+                status: 'MATCHED',
+                detail: 'Drainage clearance matched.',
+              },
+            ],
+          },
+        ],
+      })
+      .mockResolvedValueOnce({
+        grievance_id: 'g-2',
+        tracking_ref: 'LS-2026-NEW99',
+        department_id: 'dept-1',
+        department_name: 'Sanitation Department',
+        jurisdiction_id: null,
+        jurisdiction_name: null,
+        location_label: 'Location not specified',
+        required_service_category: 'Drainage',
+        required_skills: [],
+        location_available: false,
+        grievance_latitude: null,
+        grievance_longitude: null,
+        location_source: null,
+        location_accuracy_metres: null,
+        location_unavailable_reason: 'Verified grievance coordinates are unavailable.',
+        total_evaluated: 1,
+        eligible_count: 0,
+        recommended_contractor_id: null,
+        advisory_notice: 'Intelligence is not Authority.',
+        discovery_log_id: 'disc-log-2',
+        unavailable_fields: ['grievance_coordinates'],
+        evaluated_at: '2026-12-29T08:05:00Z',
+        candidates: [],
+      })
+
+    vi.spyOn(workOrdersApi, 'fetchWorkOrderEvents').mockResolvedValue({
+      events: [
+        {
+          id: 'evt-1',
+          event_type: 'contractor.assignment.created',
+          work_order_id: 'wo-1',
+          work_order_number: 'WO-2026-7A9C10',
+          assignment_id: 'asg-1',
+          grievance_id: 'g-1',
+          department_id: 'dept-1',
+          contractor_contact_id: 'con-1',
+          correlation_id: 'corr-wo-1',
+          idempotency_key: 'idem-1',
+          delivery_status: 'SENT',
+          contractor_response: null,
+          payload: {},
+          occurred_at: '2026-12-28T10:05:00Z',
+        },
+      ],
+    })
+
+    vi.spyOn(workOrdersApi, 'fetchContractorDetail').mockResolvedValue({
+      contractor: mockDirectory.contractors[0],
+      performance: null,
+      recent_work_orders: [],
+    })
+
+    render(<WorkOrdersManagementPage />)
+    await waitFor(() => {
+      expect(screen.getByText('WO-2026-7A9C10')).toBeInTheDocument()
+    })
+
+    // Work Order Details & Events drawer
+    fireEvent.click(screen.getByRole('button', { name: /Details & Events/i }))
+    expect(await screen.findByText('contractor.assignment.created')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: /^Close$/i }))
+
+    // Discovery & Map tab with coordinates
+    fireEvent.click(screen.getByRole('tab', { name: /Discovery & Map/i }))
+    fireEvent.click(screen.getByRole('button', { name: /Run Discovery/i }))
+    expect(await screen.findByTestId('discovery-leaflet-map')).toBeInTheDocument()
+    expect(screen.getAllByText(/0\.65 km/).length).toBeGreaterThanOrEqual(1)
+
+    // Discovery fallback when coordinates missing
+    fireEvent.click(screen.getByRole('button', { name: /Run Discovery/i }))
+    expect(await screen.findByText(/Map Unavailable:/i)).toBeInTheDocument()
+
+    // Contractor Profile & History drawer
+    fireEvent.click(screen.getByRole('tab', { name: /Contractor Directory/i }))
+    fireEvent.click(screen.getByRole('button', { name: /Profile & History/i }))
+    expect(await screen.findByText(/Insufficient historical outcomes/i)).toBeInTheDocument()
   })
 })

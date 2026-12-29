@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import logging
+import math
 import re
 import secrets
 import uuid
@@ -30,12 +32,18 @@ from app.features.officer_dashboard.service import (
 )
 from app.features.work_orders.schemas import (
     AssignWorkOrderContractorRequest,
+    ContractorAssignmentHistoryItem,
     ContractorAvailabilityStatus,
+    ContractorDetailResponse,
     ContractorDirectoryRecord,
     ContractorDirectoryResponse,
+    ContractorDiscoveryCandidate,
+    ContractorDiscoveryFactor,
+    ContractorDiscoveryResponse,
     ContractorPerformanceItem,
     ContractorPerformanceResponse,
     ContractorSuitabilityItem,
+    ContractorVerificationStatus,
     CreateContractorRequest,
     CreateWorkOrderRequest,
     DirectoryCategoryOption,
@@ -43,9 +51,13 @@ from app.features.work_orders.schemas import (
     DirectoryJurisdictionOption,
     EligibleGrievanceForWorkOrder,
     ReassignWorkOrderRequest,
+    RecordContractorAcknowledgementRequest,
     ToggleContractorStatusRequest,
     TransitionWorkOrderStatusRequest,
     UpdateContractorRequest,
+    WorkOrderDomainEventItem,
+    WorkOrderDomainEventType,
+    WorkOrderEventsResponse,
     WorkOrderHistoryItem,
     WorkOrderItem,
     WorkOrderStatus,
@@ -72,6 +84,7 @@ WORK_ORDER_ALLOWED_TRANSITIONS: dict[WorkOrderStatus, set[WorkOrderStatus]] = {
         "ACCEPTED",
         "REJECTED",
         "IN_PROGRESS",
+        "ON_HOLD",
         "OVERDUE",
         "CANCELLED",
         "REASSIGNED",
@@ -83,21 +96,152 @@ WORK_ORDER_ALLOWED_TRANSITIONS: dict[WorkOrderStatus, set[WorkOrderStatus]] = {
         "CANCELLED",
         "REASSIGNED",
     },
-    "ACCEPTED": {"IN_PROGRESS", "COMPLETION_SUBMITTED", "OVERDUE", "CANCELLED", "REASSIGNED"},
+    "ACCEPTED": {
+        "IN_PROGRESS",
+        "ON_HOLD",
+        "COMPLETION_SUBMITTED",
+        "OVERDUE",
+        "CANCELLED",
+        "REASSIGNED",
+    },
     "REJECTED": {"REASSIGNED", "READY_FOR_ASSIGNMENT", "CANCELLED"},
     "IN_PROGRESS": {
+        "ON_HOLD",
         "COMPLETION_SUBMITTED",
         "COMPLETED",
         "OVERDUE",
         "CANCELLED",
         "REASSIGNED",
     },
+    "ON_HOLD": {
+        "IN_PROGRESS",
+        "READY_FOR_ASSIGNMENT",
+        "OVERDUE",
+        "CANCELLED",
+        "REASSIGNED",
+    },
     "COMPLETION_SUBMITTED": {"COMPLETED", "IN_PROGRESS", "OVERDUE", "CANCELLED"},
-    "OVERDUE": {"IN_PROGRESS", "COMPLETION_SUBMITTED", "COMPLETED", "REASSIGNED", "CANCELLED"},
+    "OVERDUE": {
+        "IN_PROGRESS",
+        "ON_HOLD",
+        "COMPLETION_SUBMITTED",
+        "COMPLETED",
+        "REASSIGNED",
+        "CANCELLED",
+    },
     "COMPLETED": set(),
     "CANCELLED": set(),
     "REASSIGNED": set(),
 }
+
+
+def _haversine_km(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
+    """Compute great-circle distance in kilometers between two WGS84 points."""
+    r = 6371.0
+    p1 = math.radians(lat1)
+    p2 = math.radians(lat2)
+    dp = math.radians(lat2 - lat1)
+    dl = math.radians(lon2 - lon1)
+    a = math.sin(dp / 2) ** 2 + math.cos(p1) * math.cos(p2) * math.sin(dl / 2) ** 2
+    return round(2.0 * r * math.asin(min(1.0, math.sqrt(a))), 3)
+
+
+def _resolve_grievance_location_in_tx(
+    conn: Connection[Any],
+    grievance_id: uuid.UUID,
+) -> tuple[float | None, float | None, str | None, float | None]:
+    """Read verified grievance coordinates from app.grievance_locations when available."""
+    if not hasattr(conn, "pgconn"):
+        return None, None, None, None
+    try:
+        conn.execute("SAVEPOINT g4_gloc_sp;")
+        row = conn.execute(
+            """
+            SELECT
+                extensions.ST_Y(gl.exact_point::extensions.geometry),
+                extensions.ST_X(gl.exact_point::extensions.geometry),
+                gl.location_source,
+                gl.accuracy_metres
+            FROM app.grievance_locations gl
+            WHERE gl.grievance_id = %s
+              AND gl.exact_point IS NOT NULL
+            LIMIT 1;
+            """,
+            (grievance_id,),
+        ).fetchone()
+        conn.execute("RELEASE SAVEPOINT g4_gloc_sp;")
+        if row and row[0] is not None and row[1] is not None:
+            return (
+                float(row[0]),
+                float(row[1]),
+                str(row[2]) if row[2] else None,
+                float(row[3]) if row[3] is not None else None,
+            )
+    except Exception:
+        try:
+            conn.execute("ROLLBACK TO SAVEPOINT g4_gloc_sp;")
+        except Exception:
+            pass
+    return None, None, None, None
+
+
+def publish_work_order_domain_event(
+    conn: Connection[Any],
+    *,
+    event_type: WorkOrderDomainEventType,
+    grievance_id: uuid.UUID,
+    department_id: uuid.UUID,
+    work_order_id: uuid.UUID | None = None,
+    work_order_number: str | None = None,
+    assignment_id: uuid.UUID | None = None,
+    contractor_contact_id: uuid.UUID | None = None,
+    correlation_id: str | None = None,
+    idempotency_key: str | None = None,
+    delivery_status: str | None = None,
+    contractor_response: str | None = None,
+    payload: dict[str, Any] | None = None,
+    force_in_mock: bool = False,
+) -> None:
+    """Publish a Group 4 domain event idempotently without conflating delivery with acceptance."""
+    if not force_in_mock and not hasattr(conn, "pgconn"):
+        return
+    corr = (correlation_id or "").strip() or str(work_order_id or assignment_id or grievance_id)
+    idem = (idempotency_key or "").strip()[:160] or None
+    payload_json = json.dumps(payload or {}, default=str)
+    try:
+        conn.execute("SAVEPOINT g4_wo_domain_evt_sp;")
+        conn.execute(
+            """
+            INSERT INTO app.work_order_domain_events (
+                event_type, work_order_id, work_order_number, assignment_id,
+                grievance_id, department_id, contractor_contact_id,
+                correlation_id, idempotency_key, delivery_status,
+                contractor_response, payload
+            )
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s::jsonb)
+            ON CONFLICT (idempotency_key) DO NOTHING;
+            """,
+            (
+                event_type,
+                work_order_id,
+                work_order_number,
+                assignment_id,
+                grievance_id,
+                department_id,
+                contractor_contact_id,
+                corr,
+                idem,
+                delivery_status,
+                contractor_response,
+                payload_json,
+            ),
+        )
+        conn.execute("RELEASE SAVEPOINT g4_wo_domain_evt_sp;")
+    except Exception:
+        try:
+            conn.execute("ROLLBACK TO SAVEPOINT g4_wo_domain_evt_sp;")
+        except Exception:
+            pass
 
 
 def _generate_work_order_number() -> str:
@@ -198,7 +342,9 @@ def _validate_and_load_eligible_contractor(
     c_row = conn.execute(
         """
         SELECT id, department_id, full_name, email, whatsapp_phone, is_active,
-               availability_status, max_concurrent_work_orders
+               availability_status, max_concurrent_work_orders,
+               COALESCE(verification_status, 'VERIFIED'),
+               base_latitude, base_longitude, service_radius_km
         FROM app.field_contacts
         WHERE id = %s;
         """,
@@ -215,7 +361,8 @@ def _validate_and_load_eligible_contractor(
         c_active,
         c_avail,
         c_max_conc,
-    ) = c_row
+    ) = c_row[:8]
+    c_ver = str(c_row[8]) if len(c_row) > 8 and c_row[8] else "VERIFIED"
     if c_dept_id != department_id:
         raise HTTPException(
             status_code=422,
@@ -225,6 +372,14 @@ def _validate_and_load_eligible_contractor(
         raise HTTPException(
             status_code=409,
             detail=f"Contractor '{c_name}' is inactive and cannot be assigned work orders.",
+        )
+    if c_ver != "VERIFIED":
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                f"Contractor '{c_name}' has verification status {c_ver} "
+                "and must be VERIFIED before assignment."
+            ),
         )
     if str(c_avail) in {"ON_LEAVE", "UNAVAILABLE"}:
         raise HTTPException(
@@ -445,7 +600,13 @@ _CONTRACTOR_SELECT_SQL = """
         fc.is_active,
         COALESCE(fc.notes, ''),
         fc.created_at,
-        COALESCE(fc.updated_at, fc.created_at)
+        COALESCE(fc.updated_at, fc.created_at),
+        fc.organization_name,
+        COALESCE(fc.verification_status, 'VERIFIED'),
+        COALESCE(fc.service_areas, '{}'::text[]),
+        fc.base_latitude,
+        fc.base_longitude,
+        fc.service_radius_km
     FROM app.field_contacts fc
     JOIN app.departments d ON d.id = fc.department_id
     LEFT JOIN app.jurisdictions j ON j.id = fc.jurisdiction_id
@@ -517,9 +678,19 @@ def _hydrate_contractors(
         over_cap = total_active >= max_conc
         is_active = bool(r[18])
         avail: ContractorAvailabilityStatus = r[16] or "AVAILABLE"
+        org_name = str(r[22]) if len(r) > 22 and r[22] else None
+        ver_status: ContractorVerificationStatus = (
+            r[23] if len(r) > 23 and r[23] else "VERIFIED"
+        )
+        svc_areas = list(r[24] or []) if len(r) > 24 else []
+        base_lat = float(r[25]) if len(r) > 25 and r[25] is not None else None
+        base_lon = float(r[26]) if len(r) > 26 and r[26] is not None else None
+        svc_rad = float(r[27]) if len(r) > 27 and r[27] is not None else None
         blockers: list[str] = []
         if not is_active:
             blockers.append("Contractor profile is deactivated")
+        if ver_status != "VERIFIED":
+            blockers.append(f"Verification status is {ver_status}")
         if avail in {"ON_LEAVE", "UNAVAILABLE"}:
             blockers.append(f"Availability is {avail}")
         elif avail == "BUSY":
@@ -536,6 +707,7 @@ def _hydrate_contractors(
                 jurisdiction_label=r[4],
                 zone_or_ward=r[5],
                 full_name=str(r[6]),
+                organization_name=org_name,
                 email=r[7],
                 email_valid=bool(r[8]),
                 whatsapp_phone=r[9],
@@ -545,6 +717,11 @@ def _hydrate_contractors(
                 responsibilities=r[13],
                 skills=list(r[14] or []),
                 service_categories=list(r[15] or []),
+                service_areas=svc_areas,
+                base_latitude=base_lat,
+                base_longitude=base_lon,
+                service_radius_km=svc_rad,
+                verification_status=ver_status,
                 availability_status=avail,
                 max_concurrent_work_orders=max_conc,
                 is_active=is_active,
@@ -696,30 +873,41 @@ def create_contractor(
 
     skills = _clean_tags(payload.skills)
     cats = _clean_tags(payload.service_categories)
+    service_areas = _clean_tags(payload.service_areas)
+    if (payload.base_latitude is None) != (payload.base_longitude is None):
+        raise HTTPException(
+            status_code=422,
+            detail="Provide both base_latitude and base_longitude, or omit both.",
+        )
 
     with open_rls_transaction(actor.user_id, settings=settings) as conn:
         actor_role = _authorize_department(conn, actor.user_id, payload.department_id)
         row = conn.execute(
             """
             INSERT INTO app.field_contacts (
-                department_id, sheet_name, row_number, full_name, email, email_valid,
-                whatsapp_phone, whatsapp_phone_valid, designation, field_team,
-                responsibilities, jurisdiction_id, jurisdiction_label, zone_or_ward,
-                skills, service_categories, availability_status,
-                max_concurrent_work_orders, notes, is_active, updated_at
+                department_id, sheet_name, row_number, full_name, organization_name,
+                email, email_valid, whatsapp_phone, whatsapp_phone_valid,
+                designation, field_team, responsibilities, jurisdiction_id,
+                jurisdiction_label, zone_or_ward, skills, service_categories,
+                service_areas, base_latitude, base_longitude, service_radius_km,
+                verification_status, availability_status, max_concurrent_work_orders,
+                notes, is_active, updated_at
             )
             VALUES (
-                %s, 'DirectDirectory', 1, %s, %s, %s,
+                %s, 'DirectDirectory', 1, %s, %s,
+                %s, %s, %s, %s,
+                %s, %s, %s, %s,
                 %s, %s, %s, %s,
                 %s, %s, %s, %s,
                 %s, %s, %s,
-                %s, %s, %s, now()
+                %s, %s, now()
             )
             RETURNING id;
             """,
             (
                 payload.department_id,
                 payload.full_name.strip(),
+                payload.organization_name.strip() if payload.organization_name else None,
                 clean_email,
                 email_valid,
                 norm_phone,
@@ -732,6 +920,11 @@ def create_contractor(
                 payload.zone_or_ward.strip() if payload.zone_or_ward else None,
                 skills,
                 cats,
+                service_areas,
+                payload.base_latitude,
+                payload.base_longitude,
+                payload.service_radius_km,
+                payload.verification_status,
                 payload.availability_status,
                 payload.max_concurrent_work_orders,
                 payload.notes.strip(),
@@ -790,6 +983,9 @@ def update_contractor(
         if payload.full_name is not None:
             sets.append("full_name = %s")
             params.append(payload.full_name.strip())
+        if payload.organization_name is not None:
+            sets.append("organization_name = %s")
+            params.append(payload.organization_name.strip() or None)
         if payload.email is not None:
             c_em = payload.email.strip() or None
             em_v = bool(c_em and _EMAIL_RE.match(c_em))
@@ -824,6 +1020,23 @@ def update_contractor(
         if payload.service_categories is not None:
             sets.append("service_categories = %s")
             params.append(_clean_tags(payload.service_categories))
+        if payload.service_areas is not None:
+            sets.append("service_areas = %s")
+            params.append(_clean_tags(payload.service_areas))
+        if (payload.base_latitude is None) != (payload.base_longitude is None):
+            raise HTTPException(
+                status_code=422,
+                detail="Provide both base_latitude and base_longitude together.",
+            )
+        if payload.base_latitude is not None and payload.base_longitude is not None:
+            sets.extend(["base_latitude = %s", "base_longitude = %s"])
+            params.extend([payload.base_latitude, payload.base_longitude])
+        if payload.service_radius_km is not None:
+            sets.append("service_radius_km = %s")
+            params.append(payload.service_radius_km)
+        if payload.verification_status is not None:
+            sets.append("verification_status = %s")
+            params.append(payload.verification_status)
         if payload.availability_status is not None:
             sets.append("availability_status = %s")
             params.append(payload.availability_status)
@@ -1470,7 +1683,7 @@ def assign_contractor_to_work_order(
             SELECT wo.id, wo.work_order_number, wo.grievance_id, wo.department_id,
                    wo.jurisdiction_id, wo.status, wo.work_instructions,
                    wo.field_visit_schedule_id, wo.contractor_assignment_id,
-                   wo.contractor_contact_id
+                   wo.contractor_contact_id, wo.version
             FROM app.work_orders wo
             WHERE wo.id = %s
             FOR UPDATE OF wo;
@@ -1490,10 +1703,36 @@ def assign_contractor_to_work_order(
             old_sched_id,
             old_assign_id,
             prev_con_id,
-        ) = cur
+        ) = cur[:10]
+        cur_version = int(cur[10]) if len(cur) > 10 and cur[10] is not None else 1
         actor_role = _authorize_department(conn, actor.user_id, dept_id, jur_id)
 
-        if str(cur_st) not in {"DRAFT", "READY_FOR_ASSIGNMENT", "REJECTED"}:
+        if payload.expected_version is not None and cur_version != payload.expected_version:
+            raise HTTPException(
+                status_code=409,
+                detail=(
+                    f"Concurrent update conflict on {wo_num}: expected version "
+                    f"{payload.expected_version}, found {cur_version}."
+                ),
+            )
+
+        if payload.idempotency_key and hasattr(conn, "pgconn"):
+            existing_evt = conn.execute(
+                """
+                SELECT work_order_id
+                FROM app.work_order_domain_events
+                WHERE idempotency_key = %s;
+                """,
+                (f"assign_wo:{payload.idempotency_key.strip()}",),
+            ).fetchone()
+            if existing_evt is not None:
+                loaded_dup = conn.execute(
+                    f"{_WORK_ORDER_SELECT_SQL} WHERE wo.id = %s;",
+                    (wo_id,),
+                ).fetchall()
+                return _hydrate_work_orders(conn, loaded_dup)[0]
+
+        if str(cur_st) not in {"DRAFT", "READY_FOR_ASSIGNMENT", "REJECTED", "ON_HOLD"}:
             raise HTTPException(
                 status_code=409,
                 detail=(f"Cannot assign work order in status {cur_st}; use Reassign instead."),
@@ -1603,6 +1842,50 @@ def assign_contractor_to_work_order(
             ),
         )
 
+        corr_id = (payload.correlation_id or "").strip() or str(wo_id)
+        idem_prefix = (
+            f"assign_wo:{payload.idempotency_key.strip()}"
+            if payload.idempotency_key
+            else f"assign:{assign_id}:created"
+        )
+        publish_work_order_domain_event(
+            conn,
+            event_type="contractor.assignment.created",
+            work_order_id=wo_id,
+            work_order_number=wo_num,
+            assignment_id=assign_id,
+            grievance_id=g_id,
+            department_id=dept_id,
+            contractor_contact_id=con_id,
+            correlation_id=corr_id,
+            idempotency_key=idem_prefix,
+            delivery_status="PENDING_DISPATCH",
+            contractor_response=None,
+            payload={
+                "status": target_st,
+                "visit_date": payload.visit_date.isoformat(),
+                "visit_window_start": payload.visit_window_start.isoformat(),
+                "visit_window_end": payload.visit_window_end.isoformat(),
+                "await_confirmation": payload.await_confirmation,
+            },
+        )
+        if payload.await_confirmation:
+            publish_work_order_domain_event(
+                conn,
+                event_type="contractor.acknowledgement.requested",
+                work_order_id=wo_id,
+                work_order_number=wo_num,
+                assignment_id=assign_id,
+                grievance_id=g_id,
+                department_id=dept_id,
+                contractor_contact_id=con_id,
+                correlation_id=corr_id,
+                idempotency_key=f"ack_req:{assign_id}",
+                delivery_status="PENDING_DISPATCH",
+                contractor_response="AWAITING_CONFIRMATION",
+                payload={"confirmation_deadline": conf_dl.isoformat()},
+            )
+
         loaded = conn.execute(
             f"{_WORK_ORDER_SELECT_SQL} WHERE wo.id = %s;",
             (wo_id,),
@@ -1621,7 +1904,7 @@ def transition_work_order_status(
         cur = conn.execute(
             """
             SELECT id, work_order_number, grievance_id, department_id, jurisdiction_id,
-                   status, contractor_assignment_id, field_visit_schedule_id
+                   status, contractor_assignment_id, field_visit_schedule_id, version
             FROM app.work_orders
             WHERE id = %s
             FOR UPDATE;
@@ -1639,8 +1922,17 @@ def transition_work_order_status(
             cur_st_raw,
             assign_id,
             sched_id,
-        ) = cur
+        ) = cur[:8]
+        cur_version = int(cur[8]) if len(cur) > 8 and cur[8] is not None else 1
         actor_role = _authorize_department(conn, actor.user_id, dept_id, jur_id)
+        if payload.expected_version is not None and cur_version != payload.expected_version:
+            raise HTTPException(
+                status_code=409,
+                detail=(
+                    f"Concurrent update conflict on {wo_num}: expected version "
+                    f"{payload.expected_version}, found {cur_version}."
+                ),
+            )
         cur_st: WorkOrderStatus = cur_st_raw
 
         allowed = WORK_ORDER_ALLOWED_TRANSITIONS.get(cur_st, set())
@@ -1760,6 +2052,25 @@ def transition_work_order_status(
                     "reason": reason[:200],
                 },
             ),
+        )
+
+        publish_work_order_domain_event(
+            conn,
+            event_type=(
+                "contractor.assignment.timeout"
+                if payload.to_status == "OVERDUE"
+                else "contractor.assignment.updated"
+            ),
+            work_order_id=wo_id,
+            work_order_number=wo_num,
+            assignment_id=assign_id,
+            grievance_id=g_id,
+            department_id=dept_id,
+            contractor_contact_id=None,
+            correlation_id=(payload.correlation_id or "").strip() or str(wo_id),
+            idempotency_key=f"transition:{wo_id}:{cur_st}:{payload.to_status}",
+            contractor_response=payload.to_status,
+            payload={"from_status": cur_st, "to_status": payload.to_status, "reason": reason[:300]},
         )
 
         loaded = conn.execute(
@@ -1991,6 +2302,43 @@ def reassign_work_order(
                     "reason": reason[:200],
                 },
             ),
+        )
+
+        corr_id = (payload.correlation_id or "").strip() or str(new_wo_id)
+        publish_work_order_domain_event(
+            conn,
+            event_type="contractor.assignment.updated",
+            work_order_id=new_wo_id,
+            work_order_number=new_num,
+            assignment_id=new_assign_id,
+            grievance_id=g_id,
+            department_id=dept_id,
+            contractor_contact_id=new_con_id,
+            correlation_id=corr_id,
+            idempotency_key=f"reassign:{prev_id}:{new_wo_id}",
+            delivery_status="PENDING_DISPATCH",
+            contractor_response="AWAITING_CONFIRMATION",
+            payload={
+                "previous_work_order_id": str(prev_id),
+                "previous_contractor_id": str(old_con_id) if old_con_id else None,
+                "new_contractor_id": str(new_con_id),
+                "reason": reason[:300],
+            },
+        )
+        publish_work_order_domain_event(
+            conn,
+            event_type="contractor.acknowledgement.requested",
+            work_order_id=new_wo_id,
+            work_order_number=new_num,
+            assignment_id=new_assign_id,
+            grievance_id=g_id,
+            department_id=dept_id,
+            contractor_contact_id=new_con_id,
+            correlation_id=corr_id,
+            idempotency_key=f"ack_req:{new_assign_id}",
+            delivery_status="PENDING_DISPATCH",
+            contractor_response="AWAITING_CONFIRMATION",
+            payload={"confirmation_deadline": conf_dl.isoformat()},
         )
 
         loaded = conn.execute(
@@ -2342,6 +2690,54 @@ def sync_work_order_from_contractor_event(
             actor_role=actor_role,
             reason=reason,
         )
+        wo_meta = conn.execute(
+            """
+            SELECT work_order_number, department_id, contractor_contact_id
+            FROM app.work_orders
+            WHERE id = %s;
+            """,
+            (wo_id,),
+        ).fetchone()
+        if wo_meta is not None:
+            evt_map: dict[WorkOrderStatus, WorkOrderDomainEventType] = {
+                "ACCEPTED": "contractor.assignment.accepted",
+                "REJECTED": "contractor.assignment.declined",
+                "IN_PROGRESS": "contractor.assignment.updated",
+                "COMPLETION_SUBMITTED": "contractor.assignment.updated",
+                "COMPLETED": "contractor.assignment.updated",
+                "OVERDUE": "contractor.assignment.timeout",
+            }
+            dom_evt = evt_map.get(target_work_order_status)
+            if target_work_order_status in {"ACCEPTED", "REJECTED"}:
+                publish_work_order_domain_event(
+                    conn,
+                    event_type="contractor.acknowledgement.received",
+                    work_order_id=wo_id,
+                    work_order_number=str(wo_meta[0]),
+                    assignment_id=assignment_id,
+                    grievance_id=gid,
+                    department_id=wo_meta[1],
+                    contractor_contact_id=wo_meta[2],
+                    correlation_id=str(wo_id),
+                    idempotency_key=f"ack_recv:{assignment_id}:{target_work_order_status}",
+                    contractor_response=target_work_order_status,
+                    payload={"reason": reason[:300]},
+                )
+            if dom_evt is not None:
+                publish_work_order_domain_event(
+                    conn,
+                    event_type=dom_evt,
+                    work_order_id=wo_id,
+                    work_order_number=str(wo_meta[0]),
+                    assignment_id=assignment_id,
+                    grievance_id=gid,
+                    department_id=wo_meta[1],
+                    contractor_contact_id=wo_meta[2],
+                    correlation_id=str(wo_id),
+                    idempotency_key=f"sync:{assignment_id}:{target_work_order_status}",
+                    contractor_response=target_work_order_status,
+                    payload={"reason": reason[:300], "event_type": event_type},
+                )
         conn.execute("RELEASE SAVEPOINT g4_wo_sync_sp;")
     except Exception:
         try:
@@ -2355,7 +2751,8 @@ def sweep_overdue_work_orders_system(settings: Settings) -> int:
     with open_backend_service_transaction(settings) as conn:
         rows = conn.execute(
             """
-            SELECT id, grievance_id, status
+            SELECT id, work_order_number, grievance_id, department_id,
+                   contractor_contact_id, contractor_assignment_id, status
             FROM app.work_orders
             WHERE resolution_deadline IS NOT NULL
               AND resolution_deadline < now()
@@ -2364,7 +2761,7 @@ def sweep_overdue_work_orders_system(settings: Settings) -> int:
             FOR UPDATE SKIP LOCKED;
             """
         ).fetchall()
-        for wo_id, gid, old_st in rows:
+        for wo_id, wo_num, gid, dept_id, con_id, asg_id, old_st in rows:
             conn.execute(
                 """
                 UPDATE app.work_orders
@@ -2384,4 +2781,864 @@ def sweep_overdue_work_orders_system(settings: Settings) -> int:
                 actor_role="system",
                 reason="Background sweep: resolution deadline elapsed.",
             )
+            publish_work_order_domain_event(
+                conn,
+                event_type="contractor.assignment.timeout",
+                work_order_id=wo_id,
+                work_order_number=str(wo_num),
+                assignment_id=asg_id,
+                grievance_id=gid,
+                department_id=dept_id,
+                contractor_contact_id=con_id,
+                correlation_id=str(wo_id),
+                idempotency_key=f"timeout:wo:{wo_id}",
+                contractor_response="TIMEOUT",
+                payload={"previous_status": str(old_st)},
+            )
         return len(rows)
+
+
+def get_contractor_detail(
+    actor: AuthenticatedCitizen,
+    contractor_id: uuid.UUID,
+    settings: Settings,
+) -> ContractorDetailResponse:
+    """Return authorized contractor profile, real performance metrics & assignment history."""
+    with open_rls_transaction(actor.user_id, settings=settings) as conn:
+        rows = conn.execute(
+            f"{_CONTRACTOR_SELECT_SQL} WHERE fc.id = %s;",
+            (contractor_id,),
+        ).fetchall()
+        if not rows:
+            raise HTTPException(status_code=404, detail="Contractor not found.")
+        dept_id = rows[0][1]
+        _authorize_department(conn, actor.user_id, dept_id)
+        contractor = _hydrate_contractors(conn, rows)[0]
+        perf_map = _compute_performance_map(conn, [dept_id])
+        wo_rows = conn.execute(
+            """
+            SELECT wo.id, wo.work_order_number, wo.grievance_id, g.tracking_ref,
+                   wo.title, wo.status, wo.priority, wo.visit_date,
+                   wo.resolution_deadline, wo.accepted_at, wo.completed_at, wo.created_at
+            FROM app.work_orders wo
+            JOIN app.grievances g ON g.id = wo.grievance_id
+            WHERE wo.contractor_contact_id = %s
+            ORDER BY wo.created_at DESC
+            LIMIT 40;
+            """,
+            (contractor_id,),
+        ).fetchall()
+
+    return ContractorDetailResponse(
+        contractor=contractor,
+        performance=perf_map.get(contractor_id),
+        recent_work_orders=[
+            ContractorAssignmentHistoryItem(
+                work_order_id=r[0],
+                work_order_number=str(r[1]),
+                grievance_id=r[2],
+                tracking_ref=str(r[3]),
+                title=str(r[4]),
+                status=str(r[5]),
+                priority=str(r[6]),
+                visit_date=r[7],
+                resolution_deadline=r[8],
+                accepted_at=r[9],
+                completed_at=r[10],
+                created_at=r[11],
+            )
+            for r in wo_rows
+        ],
+    )
+
+
+def discover_contractors_for_work_order(
+    actor: AuthenticatedCitizen,
+    settings: Settings,
+    *,
+    grievance_ref_or_id: str,
+    department_id: uuid.UUID | None = None,
+    required_skills: list[str] | None = None,
+    service_category: str | None = None,
+    visit_date: date | None = None,
+    visit_window_start: time | None = None,
+    visit_window_end: time | None = None,
+    max_distance_km: float | None = None,
+) -> ContractorDiscoveryResponse:
+    """Deterministic multi-factor contractor eligibility & nearest-candidate discovery."""
+    now = datetime.now(UTC)
+    wc, lv = _lookup_grievance_filter(grievance_ref_or_id)
+    req_skills = _clean_tags(required_skills)
+
+    with open_rls_transaction(actor.user_id, settings=settings) as conn:
+        gr = conn.execute(
+            f"""
+            SELECT g.id, g.tracking_ref, g.department_id, d.department_name,
+                   g.jurisdiction_id, j.name,
+                   COALESCE(
+                       NULLIF(CONCAT_WS(', ', g.broad_locality, g.broad_taluka, j.name), ''),
+                       'Location not specified'
+                   ),
+                   COALESCE(cm.category_name, ''),
+                   COALESCE(g.broad_locality, ''),
+                   COALESCE(g.broad_taluka, '')
+            FROM app.grievances g
+            JOIN app.departments d ON d.id = g.department_id
+            LEFT JOIN app.jurisdictions j ON j.id = g.jurisdiction_id
+            LEFT JOIN app.category_master cm ON cm.category_id = g.category_id
+            WHERE {wc};
+            """,
+            (lv,),
+        ).fetchone()
+        if gr is None:
+            raise HTTPException(
+                status_code=404, detail="Grievance not found or outside officer scope."
+            )
+        (
+            g_id,
+            tracking_ref,
+            g_dept_id,
+            dept_name,
+            g_jur_id,
+            g_jur_name,
+            loc_label,
+            cat_name,
+            g_locality,
+            g_taluka,
+        ) = gr
+        target_dept_id = department_id or g_dept_id
+        actor_role = _authorize_department(conn, actor.user_id, target_dept_id, g_jur_id)
+
+        g_lat, g_lon, g_loc_src, g_loc_acc = _resolve_grievance_location_in_tx(conn, g_id)
+        location_available = g_lat is not None and g_lon is not None
+        loc_unavailable_reason: str | None = (
+            None
+            if location_available
+            else (
+                "Verified grievance coordinates are unavailable; "
+                "distance calculations cannot be performed and coverage falls back to "
+                "jurisdiction/service-area records."
+            )
+        )
+
+        # Infer work-order skill tags if caller did not override
+        wo_skills = list(req_skills)
+        wo_cat = (service_category or "").strip() or (str(cat_name).strip() or None)
+        if not wo_skills and hasattr(conn, "pgconn"):
+            wo_row = conn.execute(
+                """
+                SELECT required_skills, service_category
+                FROM app.work_orders
+                WHERE grievance_id = %s
+                  AND status NOT IN ('COMPLETED', 'CANCELLED', 'REASSIGNED')
+                LIMIT 1;
+                """,
+                (g_id,),
+            ).fetchone()
+            if wo_row:
+                wo_skills = _clean_tags(list(wo_row[0] or []))
+                if not service_category and wo_row[1]:
+                    wo_cat = str(wo_row[1]).strip()
+
+        c_rows = conn.execute(
+            f"""
+            {_CONTRACTOR_SELECT_SQL}
+            WHERE fc.department_id = %s
+            ORDER BY fc.is_active DESC, fc.full_name ASC;
+            """,
+            (target_dept_id,),
+        ).fetchall()
+        contractors = _hydrate_contractors(conn, c_rows)
+
+        conflicted_ids: set[uuid.UUID] = set()
+        if visit_date and visit_window_start and visit_window_end:
+            for cr in conn.execute(
+                """
+                SELECT DISTINCT contractor_contact_id
+                FROM app.field_visit_schedules
+                WHERE department_id = %s
+                  AND scheduled_date = %s
+                  AND contractor_contact_id IS NOT NULL
+                  AND schedule_status IN ('SCHEDULED', 'RESCHEDULED')
+                  AND time_window_start < %s
+                  AND time_window_end > %s;
+                """,
+                (target_dept_id, visit_date, visit_window_end, visit_window_start),
+            ).fetchall():
+                conflicted_ids.add(cr[0])
+
+        perf_map = _compute_performance_map(conn, [target_dept_id])
+
+        loc_tokens = [
+            t.lower()
+            for t in [str(g_locality or ""), str(g_taluka or ""), str(g_jur_name or "")]
+            if t and t.strip()
+        ]
+
+        candidates: list[ContractorDiscoveryCandidate] = []
+        global_unavail: list[str] = []
+        if not location_available:
+            global_unavail.append("grievance_coordinates")
+
+        for c in contractors:
+            factors: list[ContractorDiscoveryFactor] = []
+            reasons: list[str] = []
+            blockers: list[str] = []
+            unavail: list[str] = []
+
+            # 1. Active + Verified
+            if c.is_active and c.verification_status == "VERIFIED":
+                factors.append(
+                    ContractorDiscoveryFactor(
+                        factor="verification_and_active",
+                        status="MATCHED",
+                        detail="Active directory profile with VERIFIED status.",
+                    )
+                )
+                reasons.append("Verified and active contractor")
+            else:
+                ver_msg = (
+                    "Profile is deactivated"
+                    if not c.is_active
+                    else f"Verification status is {c.verification_status} (requires VERIFIED)"
+                )
+                factors.append(
+                    ContractorDiscoveryFactor(
+                        factor="verification_and_active",
+                        status="BLOCKED",
+                        detail=ver_msg,
+                    )
+                )
+                blockers.append(ver_msg)
+
+            # 2. Department Scope
+            factors.append(
+                ContractorDiscoveryFactor(
+                    factor="department_scope",
+                    status="MATCHED",
+                    detail=f"Authorized for {dept_name}.",
+                )
+            )
+            reasons.append("Same department")
+
+            # 3. Required Skill / Service Category (Deterministic: never bypass via proximity!)
+            c_tags = [t.lower() for t in [*c.skills, *c.service_categories] if t]
+            req_skill_tokens = [s.lower() for s in wo_skills if s and s.strip()]
+            cat_token = wo_cat.lower() if wo_cat and wo_cat.strip() else None
+            if not req_skill_tokens and not cat_token:
+                skill_match: Literal["MATCHED", "MISMATCH", "UNSPECIFIED"] = "UNSPECIFIED"
+                factors.append(
+                    ContractorDiscoveryFactor(
+                        factor="skill_category",
+                        status="UNAVAILABLE_DATA",
+                        detail="No explicit skill or service category constraint supplied.",
+                    )
+                )
+                unavail.append("required_skill_constraint")
+            else:
+                if req_skill_tokens:
+                    sk_ok = bool(c_tags) and all(
+                        any(sk in ct or ct in sk for ct in c_tags) for sk in req_skill_tokens
+                    )
+                else:
+                    assert cat_token is not None
+                    sk_ok = bool(c_tags) and any(
+                        cat_token in ct or ct in cat_token for ct in c_tags
+                    )
+
+                if sk_ok:
+                    skill_match = "MATCHED"
+                    factors.append(
+                        ContractorDiscoveryFactor(
+                            factor="skill_category",
+                            status="MATCHED",
+                            detail="Contractor skills/categories satisfy work requirements.",
+                        )
+                    )
+                    reasons.append("Matches required skill/category")
+                else:
+                    skill_match = "MISMATCH"
+                    sk_msg = (
+                        "Missing required skill or service category "
+                        f"({', '.join(wo_skills or ([wo_cat] if wo_cat else []))})"
+                    )
+                    factors.append(
+                        ContractorDiscoveryFactor(
+                            factor="skill_category",
+                            status="MISMATCH",
+                            detail=sk_msg,
+                        )
+                    )
+                    blockers.append(sk_msg)
+
+            # 4. Distance calculation (only when both verified endpoints exist)
+            dist_km: float | None = None
+            dist_status: Literal["COMPUTED", "UNAVAILABLE"] = "UNAVAILABLE"
+            if (
+                location_available
+                and g_lat is not None
+                and g_lon is not None
+                and c.base_latitude is not None
+                and c.base_longitude is not None
+            ):
+                dist_km = _haversine_km(g_lat, g_lon, c.base_latitude, c.base_longitude)
+                dist_status = "COMPUTED"
+                factors.append(
+                    ContractorDiscoveryFactor(
+                        factor="distance",
+                        status="MATCHED"
+                        if (max_distance_km is None or dist_km <= max_distance_km)
+                        else "BLOCKED",
+                        detail=f"Great-circle distance: {dist_km:.2f} km from grievance.",
+                    )
+                )
+                reasons.append(f"{dist_km:.2f} km away")
+                if max_distance_km is not None and dist_km > max_distance_km:
+                    blockers.append(
+                        f"Distance {dist_km:.2f} km exceeds filter limit ({max_distance_km:.1f} km)"
+                    )
+            else:
+                why_dist = (
+                    "Grievance coordinates unavailable"
+                    if not location_available
+                    else "Contractor base coordinates unavailable"
+                )
+                unavail.append("distance_km")
+                factors.append(
+                    ContractorDiscoveryFactor(
+                        factor="distance",
+                        status="UNAVAILABLE_DATA",
+                        detail=why_dist,
+                    )
+                )
+
+            # 5. Service Area Coverage Validation
+            c_areas = [
+                a.lower()
+                for a in [
+                    *c.service_areas,
+                    c.zone_or_ward or "",
+                    c.jurisdiction_label or "",
+                ]
+                if a
+            ]
+            area_match_flag = False
+            area_out_flag = False
+            if dist_km is not None and c.service_radius_km is not None:
+                if dist_km <= c.service_radius_km:
+                    area_match_flag = True
+                else:
+                    area_out_flag = True
+                    blockers.append(
+                        f"Outside contractor service radius ({dist_km:.2f} km > "
+                        f"{c.service_radius_km:.1f} km)"
+                    )
+            if g_jur_id and c.jurisdiction_id == g_jur_id and not area_out_flag:
+                area_match_flag = True
+            elif c_areas and loc_tokens and not area_out_flag:
+                if any(ca in lt or lt in ca for ca in c_areas for lt in loc_tokens):
+                    area_match_flag = True
+                elif not c.jurisdiction_id:
+                    area_out_flag = True
+                    blockers.append("Contractor service areas do not cover grievance locality/ward")
+
+            if area_out_flag:
+                area_status: Literal["MATCHED", "OUT_OF_AREA", "UNAVAILABLE_DATA"] = "OUT_OF_AREA"
+                factors.append(
+                    ContractorDiscoveryFactor(
+                        factor="service_area",
+                        status="MISMATCH",
+                        detail="Outside configured jurisdiction, ward, or radius coverage.",
+                    )
+                )
+            elif area_match_flag:
+                area_status = "MATCHED"
+                factors.append(
+                    ContractorDiscoveryFactor(
+                        factor="service_area",
+                        status="MATCHED",
+                        detail="Verified jurisdiction / service-area or radius match.",
+                    )
+                )
+                reasons.append("Covers service area")
+            else:
+                area_status = "UNAVAILABLE_DATA"
+                unavail.append("service_area_match")
+                factors.append(
+                    ContractorDiscoveryFactor(
+                        factor="service_area",
+                        status="UNAVAILABLE_DATA",
+                        detail=(
+                            "Service area coverage could not be verified from stored "
+                            "jurisdiction/area tags."
+                        ),
+                    )
+                )
+
+            # 6. Availability & Schedule Conflict
+            sched_conflict = c.id in conflicted_ids
+            if sched_conflict:
+                avail_match: Literal["AVAILABLE", "BUSY", "UNAVAILABLE", "SCHEDULE_CONFLICT"] = (
+                    "SCHEDULE_CONFLICT"
+                )
+                blockers.append(f"Overlapping scheduled field visit on {visit_date}")
+                factors.append(
+                    ContractorDiscoveryFactor(
+                        factor="availability_and_schedule",
+                        status="BLOCKED",
+                        detail=f"Schedule conflict on {visit_date}.",
+                    )
+                )
+            elif c.availability_status in {"ON_LEAVE", "UNAVAILABLE"}:
+                avail_match = "UNAVAILABLE"
+                blockers.append(f"Availability status is {c.availability_status}")
+                factors.append(
+                    ContractorDiscoveryFactor(
+                        factor="availability_and_schedule",
+                        status="BLOCKED",
+                        detail=f"Contractor is {c.availability_status}.",
+                    )
+                )
+            elif c.availability_status == "BUSY":
+                avail_match = "BUSY"
+                blockers.append("Contractor marked BUSY")
+                factors.append(
+                    ContractorDiscoveryFactor(
+                        factor="availability_and_schedule",
+                        status="BLOCKED",
+                        detail="Contractor is currently marked BUSY.",
+                    )
+                )
+            else:
+                avail_match = "AVAILABLE"
+                reasons.append("Marked AVAILABLE with no schedule conflict")
+                factors.append(
+                    ContractorDiscoveryFactor(
+                        factor="availability_and_schedule",
+                        status="MATCHED",
+                        detail="AVAILABLE with no overlapping visit window.",
+                    )
+                )
+
+            # 7. Workload Capacity
+            total_active = c.active_work_orders_count + c.active_assignments_count
+            workload_summary = (
+                f"{total_active}/{c.max_concurrent_work_orders} active "
+                f"({c.capacity_utilization_pct:.0f}%)"
+            )
+            if c.is_over_capacity:
+                blockers.append(
+                    f"At concurrent capacity ({total_active}/{c.max_concurrent_work_orders})"
+                )
+                factors.append(
+                    ContractorDiscoveryFactor(
+                        factor="workload_capacity",
+                        status="BLOCKED",
+                        detail=f"At capacity: {workload_summary}.",
+                    )
+                )
+            else:
+                reasons.append(f"Capacity open ({workload_summary})")
+                factors.append(
+                    ContractorDiscoveryFactor(
+                        factor="workload_capacity",
+                        status="MATCHED",
+                        detail=f"Workload within limit: {workload_summary}.",
+                    )
+                )
+
+            # 8. Performance History (strictly real records)
+            perf_item = perf_map.get(c.id)
+            rel_score = perf_item.reliability_score if perf_item else None
+            if perf_item and perf_item.data_status == "SUFFICIENT_DATA" and rel_score is not None:
+                factors.append(
+                    ContractorDiscoveryFactor(
+                        factor="performance_history",
+                        status="ADVISORY",
+                        detail=(
+                            f"Reliability {rel_score:.1f}/100 across "
+                            f"{perf_item.total_assigned} work orders."
+                        ),
+                    )
+                )
+                reasons.append(f"Historical reliability {rel_score:.1f}/100")
+            else:
+                unavail.append("performance_history")
+                factors.append(
+                    ContractorDiscoveryFactor(
+                        factor="performance_history",
+                        status="UNAVAILABLE_DATA",
+                        detail="Insufficient historical work order records.",
+                    )
+                )
+
+            eligible = len(blockers) == 0
+            score = 40
+            if skill_match == "MATCHED":
+                score += 20
+            if area_match_flag:
+                score += 15
+            if avail_match == "AVAILABLE":
+                score += 10
+            if dist_km is not None:
+                # Closer contractors score higher, only within eligibility
+                score += max(0, int(15 - min(dist_km, 15.0)))
+            score += max(0, 10 - int(c.capacity_utilization_pct / 10))
+            if rel_score is not None:
+                score += int((rel_score - 50) * 0.2)
+            if not eligible:
+                score = max(0, min(39, score - 50))
+            else:
+                score = max(40, min(100, score))
+
+            candidates.append(
+                ContractorDiscoveryCandidate(
+                    contractor=c,
+                    eligible=eligible,
+                    eligibility_result="ELIGIBLE" if eligible else "INELIGIBLE",
+                    suitability_score=score,
+                    distance_km=dist_km,
+                    distance_status=dist_status,
+                    skill_match=skill_match,
+                    service_area_match=area_status,
+                    availability_match=avail_match,
+                    workload_summary=workload_summary,
+                    schedule_conflict=sched_conflict,
+                    reliability_score=rel_score,
+                    matching_explanation=reasons,
+                    blocking_reasons=blockers,
+                    unavailable_fields=unavail,
+                    factors=factors,
+                )
+            )
+
+        candidates.sort(
+            key=lambda x: (
+                not x.eligible,
+                -x.suitability_score,
+                x.distance_km if x.distance_km is not None else 999999.0,
+                x.contractor.full_name,
+            )
+        )
+        eligible_candidates = [cand for cand in candidates if cand.eligible]
+        recommended_id = eligible_candidates[0].contractor.id if eligible_candidates else None
+
+        discovery_log_id: uuid.UUID | None = None
+        if hasattr(conn, "pgconn"):
+            try:
+                conn.execute("SAVEPOINT g4_disc_log_sp;")
+                snapshot = [
+                    {
+                        "contractor_id": str(c.contractor.id),
+                        "eligible": c.eligible,
+                        "suitability_score": c.suitability_score,
+                        "distance_km": c.distance_km,
+                        "skill_match": c.skill_match,
+                        "service_area_match": c.service_area_match,
+                        "blocking_reasons": c.blocking_reasons,
+                    }
+                    for c in candidates[:25]
+                ]
+                d_row = conn.execute(
+                    """
+                    INSERT INTO app.work_order_discovery_logs (
+                        grievance_id, department_id, actor_user_id, location_available,
+                        location_source, grievance_latitude, grievance_longitude,
+                        total_evaluated, eligible_count, recommended_contractor_id,
+                        unavailable_fields, candidates_snapshot
+                    )
+                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s::jsonb, %s::jsonb)
+                    RETURNING id;
+                    """,
+                    (
+                        g_id,
+                        target_dept_id,
+                        actor.user_id,
+                        location_available,
+                        g_loc_src,
+                        g_lat,
+                        g_lon,
+                        len(candidates),
+                        len(eligible_candidates),
+                        recommended_id,
+                        json.dumps(global_unavail),
+                        json.dumps(snapshot),
+                    ),
+                ).fetchone()
+                if d_row:
+                    discovery_log_id = d_row[0]
+                conn.execute("RELEASE SAVEPOINT g4_disc_log_sp;")
+            except Exception:
+                try:
+                    conn.execute("ROLLBACK TO SAVEPOINT g4_disc_log_sp;")
+                except Exception:
+                    pass
+
+        record_audit_event(
+            conn,
+            AuditEventInput(
+                grievance_id=g_id,
+                actor_user_id=actor.user_id,
+                actor_kind=staff_actor_kind(actor_role),
+                action="work_order.contractor_discovery",
+                target_table="app.work_orders",
+                target_id=str(g_id),
+                safe_metadata={
+                    "tracking_ref": str(tracking_ref),
+                    "total_evaluated": len(candidates),
+                    "eligible_count": len(eligible_candidates),
+                    "location_available": location_available,
+                    "recommended_contractor_id": str(recommended_id) if recommended_id else None,
+                    "discovery_log_id": str(discovery_log_id) if discovery_log_id else None,
+                },
+            ),
+        )
+
+    return ContractorDiscoveryResponse(
+        grievance_id=g_id,
+        tracking_ref=str(tracking_ref),
+        department_id=target_dept_id,
+        department_name=str(dept_name),
+        jurisdiction_id=g_jur_id,
+        jurisdiction_name=str(g_jur_name) if g_jur_name else None,
+        location_label=str(loc_label),
+        required_service_category=wo_cat,
+        required_skills=wo_skills,
+        location_available=location_available,
+        grievance_latitude=g_lat,
+        grievance_longitude=g_lon,
+        location_source=g_loc_src,
+        location_accuracy_metres=g_loc_acc,
+        location_unavailable_reason=loc_unavailable_reason,
+        total_evaluated=len(candidates),
+        eligible_count=len(eligible_candidates),
+        recommended_contractor_id=recommended_id,
+        discovery_log_id=discovery_log_id,
+        unavailable_fields=global_unavail,
+        candidates=candidates,
+        evaluated_at=now,
+    )
+
+
+def record_contractor_acknowledgement(
+    actor: AuthenticatedCitizen,
+    work_order_id: uuid.UUID,
+    payload: RecordContractorAcknowledgementRequest,
+    settings: Settings,
+) -> WorkOrderItem:
+    """Record explicit contractor acknowledgement (ACCEPTED/DECLINED) separately from comms."""
+    with open_rls_transaction(actor.user_id, settings=settings) as conn:
+        cur = conn.execute(
+            """
+            SELECT wo.id, wo.work_order_number, wo.grievance_id, wo.department_id,
+                   wo.jurisdiction_id, wo.status, wo.contractor_contact_id,
+                   wo.contractor_assignment_id, wo.field_visit_schedule_id
+            FROM app.work_orders wo
+            WHERE wo.id = %s
+            FOR UPDATE OF wo;
+            """,
+            (work_order_id,),
+        ).fetchone()
+        if cur is None:
+            raise HTTPException(status_code=404, detail="Work order not found.")
+        (
+            wo_id,
+            wo_num,
+            g_id,
+            dept_id,
+            jur_id,
+            cur_st,
+            con_id,
+            assign_id,
+            sched_id,
+        ) = cur
+        actor_role = _authorize_department(conn, actor.user_id, dept_id, jur_id)
+
+        if str(cur_st) not in {"ASSIGNED", "AWAITING_CONFIRMATION"}:
+            raise HTTPException(
+                status_code=409,
+                detail=(
+                    f"Cannot record contractor acknowledgement while work order is {cur_st}."
+                ),
+            )
+        target_st: WorkOrderStatus = "ACCEPTED" if payload.decision == "ACCEPTED" else "REJECTED"
+        clean_note = (
+            payload.note.strip()
+            or f"Contractor {payload.decision.lower()} via {payload.channel}."
+        )
+        if target_st == "REJECTED" and len(clean_note) < 5:
+            raise HTTPException(status_code=422, detail="Decline reason (min 5 chars) required.")
+
+        extra_sql = (
+            ", accepted_at = COALESCE(accepted_at, now())" if target_st == "ACCEPTED" else ""
+        )
+        conn.execute(
+            f"""
+            UPDATE app.work_orders
+            SET status = %s {extra_sql}, version = version + 1, updated_at = now()
+            WHERE id = %s;
+            """,
+            (target_st, wo_id),
+        )
+        if assign_id is not None:
+            conn.execute(
+                """
+                UPDATE app.contractor_assignments
+                SET assignment_status = %s,
+                    confirmed_at = COALESCE(confirmed_at, now()),
+                    confirmation_decision_note = %s,
+                    updated_at = now()
+                WHERE id = %s;
+                """,
+                ("ACCEPTED" if target_st == "ACCEPTED" else "REJECTED", clean_note, assign_id),
+            )
+        if target_st == "REJECTED" and sched_id is not None:
+            conn.execute(
+                """
+                UPDATE app.field_visit_schedules
+                SET schedule_status = 'CANCELLED', updated_at = now()
+                WHERE id = %s;
+                """,
+                (sched_id,),
+            )
+
+        _append_work_order_history(
+            conn,
+            work_order_id=wo_id,
+            grievance_id=g_id,
+            event_type="CONTRACTOR_ACKNOWLEDGEMENT",
+            from_status=str(cur_st),
+            to_status=target_st,
+            new_contractor_id=con_id,
+            actor_user_id=actor.user_id,
+            actor_role=actor_role,
+            reason=clean_note,
+        )
+        record_audit_event(
+            conn,
+            AuditEventInput(
+                grievance_id=g_id,
+                actor_user_id=actor.user_id,
+                actor_kind=staff_actor_kind(actor_role),
+                action=f"work_order.contractor_{payload.decision.lower()}",
+                target_table="app.work_orders",
+                target_id=str(wo_id),
+                safe_metadata={
+                    "work_order_number": wo_num,
+                    "channel": payload.channel,
+                    "decision": payload.decision,
+                },
+            ),
+        )
+
+        corr_id = (payload.correlation_id or "").strip() or str(wo_id)
+        publish_work_order_domain_event(
+            conn,
+            event_type="contractor.acknowledgement.received",
+            work_order_id=wo_id,
+            work_order_number=wo_num,
+            assignment_id=assign_id,
+            grievance_id=g_id,
+            department_id=dept_id,
+            contractor_contact_id=con_id,
+            correlation_id=corr_id,
+            idempotency_key=f"ack_recv:wo:{wo_id}:{payload.decision}",
+            contractor_response=payload.decision,
+            payload={"channel": payload.channel, "note": clean_note},
+        )
+        publish_work_order_domain_event(
+            conn,
+            event_type=(
+                "contractor.assignment.accepted"
+                if target_st == "ACCEPTED"
+                else "contractor.assignment.declined"
+            ),
+            work_order_id=wo_id,
+            work_order_number=wo_num,
+            assignment_id=assign_id,
+            grievance_id=g_id,
+            department_id=dept_id,
+            contractor_contact_id=con_id,
+            correlation_id=corr_id,
+            idempotency_key=f"ack_outcome:wo:{wo_id}:{payload.decision}",
+            contractor_response=payload.decision,
+            payload={"channel": payload.channel, "note": clean_note},
+        )
+
+        loaded = conn.execute(
+            f"{_WORK_ORDER_SELECT_SQL} WHERE wo.id = %s;",
+            (wo_id,),
+        ).fetchall()
+        return _hydrate_work_orders(conn, loaded)[0]
+
+
+def list_work_order_events(
+    actor: AuthenticatedCitizen,
+    settings: Settings,
+    *,
+    work_order_id: uuid.UUID | None = None,
+    grievance_ref_or_id: str | None = None,
+    correlation_id: str | None = None,
+    event_type: str | None = None,
+) -> WorkOrderEventsResponse:
+    """List Group 4 assignment & acknowledgement domain events for Group 3 / n8n / officers."""
+    with open_rls_transaction(actor.user_id, settings=settings) as conn:
+        scopes = resolve_staff_scopes(conn, actor.user_id)
+        dept_ids = [s.department_id for s in scopes if s.department_id is not None]
+        if not dept_ids:
+            return WorkOrderEventsResponse()
+
+        filters = ["e.department_id = ANY(%s)"]
+        params: list[Any] = [dept_ids]
+        if work_order_id is not None:
+            filters.append("e.work_order_id = %s")
+            params.append(work_order_id)
+        if grievance_ref_or_id and grievance_ref_or_id.strip():
+            wc, lv = _lookup_grievance_filter(grievance_ref_or_id)
+            gr = conn.execute(f"SELECT id FROM app.grievances g WHERE {wc};", (lv,)).fetchone()
+            if gr is None:
+                return WorkOrderEventsResponse()
+            filters.append("e.grievance_id = %s")
+            params.append(gr[0])
+        if correlation_id and correlation_id.strip():
+            filters.append("e.correlation_id = %s")
+            params.append(correlation_id.strip())
+        if event_type and event_type.strip():
+            filters.append("e.event_type = %s")
+            params.append(event_type.strip())
+
+        rows = conn.execute(
+            f"""
+            SELECT e.id, e.event_type, e.work_order_id, e.work_order_number,
+                   e.assignment_id, e.grievance_id, e.department_id,
+                   e.contractor_contact_id, e.correlation_id, e.idempotency_key,
+                   e.delivery_status, e.contractor_response, e.payload, e.occurred_at
+            FROM app.work_order_domain_events e
+            WHERE {" AND ".join(filters)}
+            ORDER BY e.occurred_at DESC
+            LIMIT 200;
+            """,
+            tuple(params),
+        ).fetchall()
+
+    return WorkOrderEventsResponse(
+        events=[
+            WorkOrderDomainEventItem(
+                id=r[0],
+                event_type=r[1],
+                work_order_id=r[2],
+                work_order_number=r[3],
+                assignment_id=r[4],
+                grievance_id=r[5],
+                department_id=r[6],
+                contractor_contact_id=r[7],
+                correlation_id=str(r[8]),
+                idempotency_key=r[9],
+                delivery_status=r[10],
+                contractor_response=r[11],
+                payload=dict(r[12]) if isinstance(r[12], dict) else {},
+                occurred_at=r[13],
+            )
+            for r in rows
+        ]
+    )

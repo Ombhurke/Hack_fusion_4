@@ -9,6 +9,7 @@ export type WorkOrderStatus =
   | 'ACCEPTED'
   | 'REJECTED'
   | 'IN_PROGRESS'
+  | 'ON_HOLD'
   | 'COMPLETION_SUBMITTED'
   | 'COMPLETED'
   | 'OVERDUE'
@@ -18,6 +19,17 @@ export type WorkOrderStatus =
 export type WorkOrderPriority = 'CRITICAL' | 'HIGH' | 'MEDIUM' | 'LOW'
 
 export type ContractorAvailabilityStatus = 'AVAILABLE' | 'BUSY' | 'ON_LEAVE' | 'UNAVAILABLE'
+
+export type ContractorVerificationStatus = 'UNVERIFIED' | 'PENDING' | 'VERIFIED' | 'REJECTED'
+
+export type WorkOrderDomainEventType =
+  | 'contractor.assignment.created'
+  | 'contractor.assignment.updated'
+  | 'contractor.acknowledgement.requested'
+  | 'contractor.acknowledgement.received'
+  | 'contractor.assignment.accepted'
+  | 'contractor.assignment.declined'
+  | 'contractor.assignment.timeout'
 
 export interface DirectoryDepartmentOption {
   department_id: string
@@ -47,6 +59,7 @@ export interface ContractorDirectoryRecord {
   jurisdiction_label: string | null
   zone_or_ward: string | null
   full_name: string
+  organization_name?: string | null
   email: string | null
   email_valid: boolean
   whatsapp_phone: string | null
@@ -56,6 +69,11 @@ export interface ContractorDirectoryRecord {
   responsibilities: string | null
   skills: string[]
   service_categories: string[]
+  service_areas?: string[]
+  base_latitude?: number | null
+  base_longitude?: number | null
+  service_radius_km?: number | null
+  verification_status?: ContractorVerificationStatus
   availability_status: ContractorAvailabilityStatus
   max_concurrent_work_orders: number
   is_active: boolean
@@ -211,6 +229,107 @@ export interface ContractorPerformanceResponse {
   generated_at: string
 }
 
+export interface ContractorAssignmentHistoryItem {
+  work_order_id: string
+  work_order_number: string
+  grievance_id: string
+  tracking_ref: string
+  title: string
+  status: string
+  priority: string
+  visit_date: string | null
+  resolution_deadline: string | null
+  accepted_at: string | null
+  completed_at: string | null
+  created_at: string
+}
+
+export interface ContractorDetailResponse {
+  contractor: ContractorDirectoryRecord
+  performance: ContractorPerformanceItem | null
+  recent_work_orders: ContractorAssignmentHistoryItem[]
+}
+
+export interface ContractorDiscoveryFactor {
+  factor:
+    | 'verification_and_active'
+    | 'department_scope'
+    | 'skill_category'
+    | 'service_area'
+    | 'distance'
+    | 'availability_and_schedule'
+    | 'workload_capacity'
+    | 'performance_history'
+  status: 'MATCHED' | 'MISMATCH' | 'BLOCKED' | 'UNAVAILABLE_DATA' | 'ADVISORY'
+  detail: string
+}
+
+export interface ContractorDiscoveryCandidate {
+  contractor: ContractorDirectoryRecord
+  eligible: boolean
+  eligibility_result: 'ELIGIBLE' | 'INELIGIBLE'
+  suitability_score: number
+  distance_km: number | null
+  distance_status: 'COMPUTED' | 'UNAVAILABLE'
+  skill_match: 'MATCHED' | 'MISMATCH' | 'UNSPECIFIED'
+  service_area_match: 'MATCHED' | 'OUT_OF_AREA' | 'UNAVAILABLE_DATA'
+  availability_match: 'AVAILABLE' | 'BUSY' | 'UNAVAILABLE' | 'SCHEDULE_CONFLICT'
+  workload_summary: string
+  schedule_conflict: boolean
+  reliability_score: number | null
+  matching_explanation: string[]
+  blocking_reasons: string[]
+  unavailable_fields: string[]
+  factors: ContractorDiscoveryFactor[]
+}
+
+export interface ContractorDiscoveryResponse {
+  grievance_id: string
+  tracking_ref: string
+  department_id: string
+  department_name: string
+  jurisdiction_id: string | null
+  jurisdiction_name: string | null
+  location_label: string
+  required_service_category: string | null
+  required_skills: string[]
+  location_available: boolean
+  grievance_latitude: number | null
+  grievance_longitude: number | null
+  location_source: string | null
+  location_accuracy_metres: number | null
+  location_unavailable_reason: string | null
+  total_evaluated: number
+  eligible_count: number
+  recommended_contractor_id: string | null
+  advisory_notice: string
+  discovery_log_id: string | null
+  unavailable_fields: string[]
+  candidates: ContractorDiscoveryCandidate[]
+  evaluated_at: string
+}
+
+export interface WorkOrderDomainEventItem {
+  id: string
+  event_type: WorkOrderDomainEventType
+  work_order_id: string | null
+  work_order_number: string | null
+  assignment_id: string | null
+  grievance_id: string
+  department_id: string
+  contractor_contact_id: string | null
+  correlation_id: string
+  idempotency_key: string | null
+  delivery_status: string | null
+  contractor_response: string | null
+  payload: Record<string, unknown>
+  occurred_at: string
+}
+
+export interface WorkOrderEventsResponse {
+  events: WorkOrderDomainEventItem[]
+}
+
 async function parseJsonOrThrow<T>(resp: Response, fallbackMsg: string): Promise<T> {
   if (!resp.ok) {
     throw new Error(await extractApiErrorDetail(resp, fallbackMsg))
@@ -244,6 +363,7 @@ export async function fetchContractorDirectory(params?: {
 export async function createContractorProfile(payload: {
   department_id: string
   full_name: string
+  organization_name?: string | null
   email?: string
   phone?: string
   designation?: string
@@ -253,6 +373,11 @@ export async function createContractorProfile(payload: {
   zone_or_ward?: string
   skills: string[]
   service_categories: string[]
+  service_areas?: string[]
+  base_latitude?: number | null
+  base_longitude?: number | null
+  service_radius_km?: number | null
+  verification_status?: ContractorVerificationStatus
   availability_status: ContractorAvailabilityStatus
   max_concurrent_work_orders: number
   notes?: string
@@ -419,4 +544,69 @@ export async function reassignWorkOrderContractor(
     },
   )
   return parseJsonOrThrow<WorkOrderItem>(resp, 'Unable to reassign work order.')
+}
+
+export async function fetchContractorDetail(
+  contractorId: string,
+): Promise<ContractorDetailResponse> {
+  const resp = await featureAuthFetch(`${API_V1_BASE}/officer/contractors/${contractorId}`)
+  return parseJsonOrThrow<ContractorDetailResponse>(resp, 'Unable to load contractor details.')
+}
+
+export async function discoverContractors(params: {
+  grievanceRefOrId: string
+  departmentId?: string
+  requiredSkills?: string[]
+  serviceCategory?: string
+  visitDate?: string
+  visitWindowStart?: string
+  visitWindowEnd?: string
+  maxDistanceKm?: number
+}): Promise<ContractorDiscoveryResponse> {
+  const qs = new URLSearchParams({ grievance_ref_or_id: params.grievanceRefOrId })
+  if (params.departmentId) qs.set('department_id', params.departmentId)
+  if (params.requiredSkills) {
+    for (const sk of params.requiredSkills) {
+      if (sk.trim()) qs.append('required_skills', sk.trim())
+    }
+  }
+  if (params.serviceCategory) qs.set('service_category', params.serviceCategory)
+  if (params.visitDate) qs.set('visit_date', params.visitDate)
+  if (params.visitWindowStart) qs.set('visit_window_start', params.visitWindowStart)
+  if (params.visitWindowEnd) qs.set('visit_window_end', params.visitWindowEnd)
+  if (params.maxDistanceKm !== undefined) qs.set('max_distance_km', String(params.maxDistanceKm))
+  const resp = await featureAuthFetch(`${API_V1_BASE}/officer/work-orders/discover?${qs.toString()}`)
+  return parseJsonOrThrow<ContractorDiscoveryResponse>(
+    resp,
+    'Unable to run deterministic contractor discovery.',
+  )
+}
+
+export async function fetchWorkOrderEvents(
+  workOrderId: string,
+): Promise<WorkOrderEventsResponse> {
+  const resp = await featureAuthFetch(
+    `${API_V1_BASE}/officer/work-orders/${workOrderId}/events`,
+  )
+  return parseJsonOrThrow<WorkOrderEventsResponse>(resp, 'Unable to load work order events.')
+}
+
+export async function recordWorkOrderAcknowledgement(
+  workOrderId: string,
+  payload: {
+    decision: 'ACCEPTED' | 'DECLINED'
+    channel: 'PORTAL' | 'EMAIL' | 'WHATSAPP' | 'PHONE_CALL' | 'OFFICER_RECORDED'
+    note?: string
+    correlation_id?: string
+  },
+): Promise<WorkOrderItem> {
+  const resp = await featureAuthFetch(
+    `${API_V1_BASE}/officer/work-orders/${workOrderId}/acknowledgement`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    },
+  )
+  return parseJsonOrThrow<WorkOrderItem>(resp, 'Unable to record contractor acknowledgement.')
 }

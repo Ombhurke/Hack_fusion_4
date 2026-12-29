@@ -2222,6 +2222,30 @@ def sweep_confirmation_timeouts_and_calls(
                     """,
                     (gid, str(aid)),
                 )
+                if hasattr(conn, "pgconn"):
+                    from app.features.work_orders.service import publish_work_order_domain_event
+
+                    a_meta = conn.execute(
+                        """
+                        SELECT department_id, contractor_contact_id
+                        FROM app.contractor_assignments
+                        WHERE id = %s;
+                        """,
+                        (aid,),
+                    ).fetchone()
+                    if a_meta:
+                        publish_work_order_domain_event(
+                            conn,
+                            event_type="contractor.assignment.timeout",
+                            assignment_id=aid,
+                            grievance_id=gid,
+                            department_id=a_meta[0],
+                            contractor_contact_id=a_meta[1],
+                            correlation_id=str(aid),
+                            idempotency_key=f"timeout:assign:{aid}",
+                            contractor_response="TIMEOUT",
+                            payload={"tracking_ref": str(ref)},
+                        )
 
     return SweepTimeoutsResponse(
         scanned_count=scanned,

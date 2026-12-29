@@ -15,6 +15,9 @@ import { CitizenLoginPage } from '../public/AuthPages'
 import { getOfficerNavItems, getOfficerUserMenuItems } from '../officer-portal/officerNav'
 import { getCachedOfficerIsAdmin } from '../officer-portal/officerScopeCache'
 import { OfficerContentSkeleton, OfficerShellSkeleton } from '../officer-portal/OfficerSkeleton'
+import { ContractorDetailDrawer } from './ContractorDetailDrawer'
+import { ContractorDiscoveryPanel } from './ContractorDiscoveryPanel'
+import { WorkOrderDetailDrawer } from './WorkOrderDetailDrawer'
 import {
   assignWorkOrderContractor,
   createContractorProfile,
@@ -30,14 +33,16 @@ import {
   type ContractorAvailabilityStatus,
   type ContractorDirectoryRecord,
   type ContractorDirectoryResponse,
+  type ContractorDiscoveryCandidate,
   type ContractorPerformanceItem,
   type ContractorSuitabilityItem,
+  type ContractorVerificationStatus,
   type WorkOrderItem,
   type WorkOrderStatus,
   type WorkOrderWorkspaceResponse,
 } from './workOrdersApi'
 
-type WorkspaceTab = 'work_orders' | 'contractors' | 'performance'
+type WorkspaceTab = 'work_orders' | 'discovery' | 'contractors' | 'performance'
 
 const ALL_WORK_ORDER_STATUSES: WorkOrderStatus[] = [
   'DRAFT',
@@ -47,6 +52,7 @@ const ALL_WORK_ORDER_STATUSES: WorkOrderStatus[] = [
   'ACCEPTED',
   'REJECTED',
   'IN_PROGRESS',
+  'ON_HOLD',
   'COMPLETION_SUBMITTED',
   'COMPLETED',
   'OVERDUE',
@@ -57,7 +63,12 @@ const ALL_WORK_ORDER_STATUSES: WorkOrderStatus[] = [
 function workOrderTone(st: string, overdue = false): BadgeTone {
   if (overdue || st === 'OVERDUE' || st === 'REJECTED' || st === 'CANCELLED') return 'danger'
   if (st === 'COMPLETED') return 'success'
-  if (st === 'AWAITING_CONFIRMATION' || st === 'COMPLETION_SUBMITTED' || st === 'REASSIGNED') {
+  if (
+    st === 'AWAITING_CONFIRMATION' ||
+    st === 'ON_HOLD' ||
+    st === 'COMPLETION_SUBMITTED' ||
+    st === 'REASSIGNED'
+  ) {
     return 'warning'
   }
   if (st === 'ACCEPTED' || st === 'IN_PROGRESS' || st === 'ASSIGNED') return 'info'
@@ -150,15 +161,26 @@ export const WorkOrdersManagementContent: React.FC = () => {
   const [newConTeam, setNewConTeam] = useState('')
   const [newConZone, setNewConZone] = useState('')
   const [newConSkills, setNewConSkills] = useState('')
+  const [newConOrg, setNewConOrg] = useState('')
+  const [newConServiceAreas, setNewConServiceAreas] = useState('')
+  const [newConVer, setNewConVer] = useState<ContractorVerificationStatus>('VERIFIED')
+  const [newConLat, setNewConLat] = useState('')
+  const [newConLon, setNewConLon] = useState('')
+  const [newConRadiusKm, setNewConRadiusKm] = useState('')
   const [newConAvail, setNewConAvail] = useState<ContractorAvailabilityStatus>('AVAILABLE')
   const [newConMaxJobs, setNewConMaxJobs] = useState(5)
 
   const [editContractor, setEditContractor] = useState<ContractorDirectoryRecord | null>(null)
   const [editConAvail, setEditConAvail] = useState<ContractorAvailabilityStatus>('AVAILABLE')
+  const [editConVer, setEditConVer] = useState<ContractorVerificationStatus>('VERIFIED')
   const [editConSkills, setEditConSkills] = useState('')
+  const [editConServiceAreas, setEditConServiceAreas] = useState('')
   const [editConMaxJobs, setEditConMaxJobs] = useState(5)
   const [editConZone, setEditConZone] = useState('')
   const [editConPhone, setEditConPhone] = useState('')
+
+  const [detailContractorId, setDetailContractorId] = useState<string | null>(null)
+  const [detailWorkOrder, setDetailWorkOrder] = useState<WorkOrderItem | null>(null)
 
   useEffect(() => {
     let active = true
@@ -397,6 +419,7 @@ export const WorkOrdersManagementContent: React.FC = () => {
       const created = await createContractorProfile({
         department_id: newConDeptId,
         full_name: newConName.trim(),
+        organization_name: newConOrg.trim() || undefined,
         email: newConEmail.trim() || undefined,
         phone: newConPhone.trim() || undefined,
         designation: newConDesignation.trim() || undefined,
@@ -407,14 +430,27 @@ export const WorkOrdersManagementContent: React.FC = () => {
           .map((s) => s.trim())
           .filter(Boolean),
         service_categories: [],
+        service_areas: newConServiceAreas
+          .split(',')
+          .map((s) => s.trim())
+          .filter(Boolean),
+        base_latitude: newConLat.trim() ? Number(newConLat.trim()) : undefined,
+        base_longitude: newConLon.trim() ? Number(newConLon.trim()) : undefined,
+        service_radius_km: newConRadiusKm.trim() ? Number(newConRadiusKm.trim()) : undefined,
+        verification_status: newConVer,
         availability_status: newConAvail,
         max_concurrent_work_orders: newConMaxJobs,
       })
       setShowAddContractor(false)
       setNewConName('')
+      setNewConOrg('')
       setNewConEmail('')
       setNewConPhone('')
       setNewConSkills('')
+      setNewConServiceAreas('')
+      setNewConLat('')
+      setNewConLon('')
+      setNewConRadiusKm('')
       setNotice({
         kind: 'success',
         text: `Contractor '${created.full_name}' registered in department directory.`,
@@ -438,7 +474,12 @@ export const WorkOrdersManagementContent: React.FC = () => {
     try {
       const updated = await updateContractorProfile(editContractor.id, {
         availability_status: editConAvail,
+        verification_status: editConVer,
         skills: editConSkills
+          .split(',')
+          .map((s) => s.trim())
+          .filter(Boolean),
+        service_areas: editConServiceAreas
           .split(',')
           .map((s) => s.trim())
           .filter(Boolean),
@@ -554,6 +595,7 @@ export const WorkOrdersManagementContent: React.FC = () => {
             {(
               [
                 ['work_orders', 'Work Orders'],
+                ['discovery', 'Discovery & Map'],
                 ['contractors', 'Contractor Directory'],
                 ['performance', 'Performance & Monitoring'],
               ] as Array<[WorkspaceTab, string]>
@@ -1191,17 +1233,26 @@ export const WorkOrdersManagementContent: React.FC = () => {
                           ))}
                       </div>
 
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setExpandedTimelineId((cur) => (cur === wo.id ? null : wo.id))
-                        }
-                        className="text-[#24586D] underline"
-                      >
-                        {expandedTimelineId === wo.id
-                          ? 'Hide Timeline'
-                          : `Activity Timeline (${wo.history.length})`}
-                      </button>
+                      <div className="flex items-center gap-3">
+                        <button
+                          type="button"
+                          onClick={() => setDetailWorkOrder(wo)}
+                          className="font-medium text-[#24586D] underline"
+                        >
+                          Details &amp; Events
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setExpandedTimelineId((cur) => (cur === wo.id ? null : wo.id))
+                          }
+                          className="text-[#24586D] underline"
+                        >
+                          {expandedTimelineId === wo.id
+                            ? 'Hide Timeline'
+                            : `Activity Timeline (${wo.history.length})`}
+                        </button>
+                      </div>
                     </div>
 
                     {expandedTimelineId === wo.id ? (
@@ -1231,6 +1282,37 @@ export const WorkOrdersManagementContent: React.FC = () => {
               </div>
             )}
           </div>
+        ) : null}
+
+        {/* TAB: DISCOVERY & MAP */}
+        {activeTab === 'discovery' ? (
+          <ContractorDiscoveryPanel
+            eligibleGrievances={woData?.eligible_grievances ?? []}
+            workOrders={woData?.work_orders ?? []}
+            onSelectForAssignment={(cand: ContractorDiscoveryCandidate, gRef: string) => {
+              const existingWo = woData?.work_orders.find(
+                (w) =>
+                  w.tracking_ref === gRef &&
+                  (w.status === 'DRAFT' ||
+                    w.status === 'READY_FOR_ASSIGNMENT' ||
+                    w.status === 'REJECTED' ||
+                    w.status === 'ON_HOLD'),
+              )
+              if (existingWo) {
+                setAssignTarget(existingWo)
+                setAssignConId(cand.contractor.id)
+              } else {
+                setShowCreateWo(true)
+                setWoGrievanceRef(gRef)
+                setWoContractorId(cand.contractor.id)
+              }
+              setActiveTab('work_orders')
+              setNotice({
+                kind: 'success',
+                text: `Selected verified candidate '${cand.contractor.full_name}' for ${gRef}. Confirm assignment details to persist.`,
+              })
+            }}
+          />
         ) : null}
 
         {/* TAB 2: CONTRACTOR DIRECTORY */}
@@ -1348,6 +1430,60 @@ export const WorkOrdersManagementContent: React.FC = () => {
                     placeholder="Skills (comma-separated)"
                     className="rounded border border-slate-300 bg-white px-2.5 py-1.5"
                   />
+                  <input
+                    type="text"
+                    value={newConOrg}
+                    onChange={(e) => setNewConOrg(e.target.value)}
+                    placeholder="Organization / Agency name"
+                    className="rounded border border-slate-300 bg-white px-2.5 py-1.5"
+                  />
+                  <input
+                    type="text"
+                    value={newConServiceAreas}
+                    onChange={(e) => setNewConServiceAreas(e.target.value)}
+                    placeholder="Service areas (comma-separated)"
+                    className="rounded border border-slate-300 bg-white px-2.5 py-1.5"
+                  />
+                  <select
+                    aria-label="Verification status"
+                    value={newConVer}
+                    onChange={(e) =>
+                      setNewConVer(e.target.value as ContractorVerificationStatus)
+                    }
+                    className="rounded border border-slate-300 bg-white px-2.5 py-1.5"
+                  >
+                    {['VERIFIED', 'PENDING', 'UNVERIFIED', 'REJECTED'].map((vs) => (
+                      <option key={vs} value={vs}>
+                        Verification: {vs}
+                      </option>
+                    ))}
+                  </select>
+                  <input
+                    type="number"
+                    step="0.0001"
+                    value={newConLat}
+                    onChange={(e) => setNewConLat(e.target.value)}
+                    placeholder="Base Latitude (optional)"
+                    className="rounded border border-slate-300 bg-white px-2.5 py-1.5"
+                  />
+                  <input
+                    type="number"
+                    step="0.0001"
+                    value={newConLon}
+                    onChange={(e) => setNewConLon(e.target.value)}
+                    placeholder="Base Longitude (optional)"
+                    className="rounded border border-slate-300 bg-white px-2.5 py-1.5"
+                  />
+                  <input
+                    type="number"
+                    step="0.5"
+                    min={0.5}
+                    max={500}
+                    value={newConRadiusKm}
+                    onChange={(e) => setNewConRadiusKm(e.target.value)}
+                    placeholder="Coverage radius km (optional)"
+                    className="rounded border border-slate-300 bg-white px-2.5 py-1.5"
+                  />
                   <div className="flex gap-2">
                     <select
                       value={newConAvail}
@@ -1400,7 +1536,7 @@ export const WorkOrdersManagementContent: React.FC = () => {
                     Cancel
                   </button>
                 </div>
-                <div className="grid grid-cols-1 gap-2 sm:grid-cols-5">
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-6">
                   <select
                     value={editConAvail}
                     onChange={(e) => setEditConAvail(e.target.value as ContractorAvailabilityStatus)}
@@ -1409,6 +1545,17 @@ export const WorkOrdersManagementContent: React.FC = () => {
                     {['AVAILABLE', 'BUSY', 'ON_LEAVE', 'UNAVAILABLE'].map((av) => (
                       <option key={av} value={av}>
                         {av}
+                      </option>
+                    ))}
+                  </select>
+                  <select
+                    value={editConVer}
+                    onChange={(e) => setEditConVer(e.target.value as ContractorVerificationStatus)}
+                    className="rounded border border-slate-300 bg-white px-2 py-1.5"
+                  >
+                    {['VERIFIED', 'PENDING', 'UNVERIFIED', 'REJECTED'].map((vs) => (
+                      <option key={vs} value={vs}>
+                        {vs}
                       </option>
                     ))}
                   </select>
@@ -1431,6 +1578,13 @@ export const WorkOrdersManagementContent: React.FC = () => {
                     value={editConSkills}
                     onChange={(e) => setEditConSkills(e.target.value)}
                     placeholder="Skills (comma-separated)"
+                    className="rounded border border-slate-300 bg-white px-2 py-1.5"
+                  />
+                  <input
+                    type="text"
+                    value={editConServiceAreas}
+                    onChange={(e) => setEditConServiceAreas(e.target.value)}
+                    placeholder="Service areas (comma-separated)"
                     className="rounded border border-slate-300 bg-white px-2 py-1.5"
                   />
                   <input
@@ -1468,6 +1622,10 @@ export const WorkOrdersManagementContent: React.FC = () => {
                       </p>
                     </div>
                     <div className="flex flex-wrap gap-1.5">
+                      <StatusBadge
+                        label={c.verification_status ?? 'VERIFIED'}
+                        tone={c.verification_status === 'VERIFIED' ? 'success' : 'warning'}
+                      />
                       <StatusBadge
                         label={c.is_active ? c.availability_status : 'INACTIVE'}
                         tone={availabilityTone(c.availability_status, c.is_active)}
@@ -1520,10 +1678,19 @@ export const WorkOrdersManagementContent: React.FC = () => {
                   <div className="flex flex-wrap gap-2 border-t border-slate-100 pt-2 text-xs">
                     <button
                       type="button"
+                      onClick={() => setDetailContractorId(c.id)}
+                      className="rounded border border-sky-300 bg-sky-50 px-2.5 py-1 font-medium text-sky-900 hover:bg-sky-100"
+                    >
+                      Profile &amp; History
+                    </button>
+                    <button
+                      type="button"
                       onClick={() => {
                         setEditContractor(c)
                         setEditConAvail(c.availability_status)
+                        setEditConVer(c.verification_status ?? 'VERIFIED')
                         setEditConSkills(c.skills.join(', '))
+                        setEditConServiceAreas((c.service_areas ?? []).join(', '))
                         setEditConMaxJobs(c.max_concurrent_work_orders)
                         setEditConZone(c.zone_or_ward ?? '')
                         setEditConPhone(c.whatsapp_phone ?? '')
@@ -1639,6 +1806,19 @@ export const WorkOrdersManagementContent: React.FC = () => {
             </table>
           </section>
         ) : null}
+
+        <ContractorDetailDrawer
+          contractorId={detailContractorId}
+          onClose={() => setDetailContractorId(null)}
+        />
+        <WorkOrderDetailDrawer
+          workOrder={detailWorkOrder}
+          onClose={() => setDetailWorkOrder(null)}
+          onUpdated={(updated) => {
+            setDetailWorkOrder(updated)
+            void loadAll()
+          }}
+        />
       </div>
     </WorkspaceShell>
   )

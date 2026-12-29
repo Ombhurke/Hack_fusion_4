@@ -16,6 +16,7 @@ WorkOrderStatus = Literal[
     "ACCEPTED",
     "REJECTED",
     "IN_PROGRESS",
+    "ON_HOLD",
     "COMPLETION_SUBMITTED",
     "COMPLETED",
     "OVERDUE",
@@ -26,6 +27,18 @@ WorkOrderStatus = Literal[
 WorkOrderPriority = Literal["CRITICAL", "HIGH", "MEDIUM", "LOW"]
 
 ContractorAvailabilityStatus = Literal["AVAILABLE", "BUSY", "ON_LEAVE", "UNAVAILABLE"]
+
+ContractorVerificationStatus = Literal["UNVERIFIED", "PENDING", "VERIFIED", "REJECTED"]
+
+WorkOrderDomainEventType = Literal[
+    "contractor.assignment.created",
+    "contractor.assignment.updated",
+    "contractor.acknowledgement.requested",
+    "contractor.acknowledgement.received",
+    "contractor.assignment.accepted",
+    "contractor.assignment.declined",
+    "contractor.assignment.timeout",
+]
 
 
 class DirectoryDepartmentOption(BaseModel):
@@ -66,6 +79,7 @@ class ContractorDirectoryRecord(BaseModel):
     jurisdiction_label: str | None = None
     zone_or_ward: str | None = None
     full_name: str
+    organization_name: str | None = None
     email: str | None = None
     email_valid: bool = False
     whatsapp_phone: str | None = None
@@ -75,6 +89,11 @@ class ContractorDirectoryRecord(BaseModel):
     responsibilities: str | None = None
     skills: list[str] = Field(default_factory=list)
     service_categories: list[str] = Field(default_factory=list)
+    service_areas: list[str] = Field(default_factory=list)
+    base_latitude: float | None = None
+    base_longitude: float | None = None
+    service_radius_km: float | None = None
+    verification_status: ContractorVerificationStatus = "VERIFIED"
     availability_status: ContractorAvailabilityStatus = "AVAILABLE"
     max_concurrent_work_orders: int = 5
     is_active: bool = True
@@ -106,6 +125,7 @@ class CreateContractorRequest(BaseModel):
 
     department_id: uuid.UUID
     full_name: str = Field(..., min_length=2, max_length=140)
+    organization_name: str | None = Field(default=None, max_length=160)
     email: str | None = Field(default=None, max_length=200)
     phone: str | None = Field(default=None, max_length=40)
     designation: str | None = Field(default=None, max_length=120)
@@ -115,6 +135,11 @@ class CreateContractorRequest(BaseModel):
     zone_or_ward: str | None = Field(default=None, max_length=120)
     skills: list[str] = Field(default_factory=list)
     service_categories: list[str] = Field(default_factory=list)
+    service_areas: list[str] = Field(default_factory=list)
+    base_latitude: float | None = Field(default=None, ge=-90.0, le=90.0)
+    base_longitude: float | None = Field(default=None, ge=-180.0, le=180.0)
+    service_radius_km: float | None = Field(default=None, gt=0.0, le=500.0)
+    verification_status: ContractorVerificationStatus = "VERIFIED"
     availability_status: ContractorAvailabilityStatus = "AVAILABLE"
     max_concurrent_work_orders: int = Field(default=5, ge=1, le=100)
     notes: str = Field(default="", max_length=1000)
@@ -125,6 +150,7 @@ class UpdateContractorRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     full_name: str | None = Field(default=None, min_length=2, max_length=140)
+    organization_name: str | None = Field(default=None, max_length=160)
     email: str | None = Field(default=None, max_length=200)
     phone: str | None = Field(default=None, max_length=40)
     designation: str | None = Field(default=None, max_length=120)
@@ -134,6 +160,11 @@ class UpdateContractorRequest(BaseModel):
     zone_or_ward: str | None = Field(default=None, max_length=120)
     skills: list[str] | None = None
     service_categories: list[str] | None = None
+    service_areas: list[str] | None = None
+    base_latitude: float | None = Field(default=None, ge=-90.0, le=90.0)
+    base_longitude: float | None = Field(default=None, ge=-180.0, le=180.0)
+    service_radius_km: float | None = Field(default=None, gt=0.0, le=500.0)
+    verification_status: ContractorVerificationStatus | None = None
     availability_status: ContractorAvailabilityStatus | None = None
     max_concurrent_work_orders: int | None = Field(default=None, ge=1, le=100)
     notes: str | None = Field(default=None, max_length=1000)
@@ -217,6 +248,7 @@ class WorkOrderItem(BaseModel):
     reassigned_from_id: uuid.UUID | None = None
     reassignment_reason: str | None = None
     cancellation_reason: str | None = None
+    correlation_id: str | None = None
     allowed_next_statuses: list[WorkOrderStatus] = Field(default_factory=list)
     history: list[WorkOrderHistoryItem] = Field(default_factory=list)
     version: int = 1
@@ -277,6 +309,8 @@ class CreateWorkOrderRequest(BaseModel):
     visit_window_end: time | None = None
     confirmation_deadline: datetime | None = None
     resolution_deadline: datetime | None = None
+    idempotency_key: str | None = Field(default=None, max_length=120)
+    correlation_id: str | None = Field(default=None, max_length=120)
 
 
 class AssignWorkOrderContractorRequest(BaseModel):
@@ -291,6 +325,9 @@ class AssignWorkOrderContractorRequest(BaseModel):
     work_instructions: str | None = Field(default=None, min_length=5, max_length=2000)
     await_confirmation: bool = True
     note: str = Field(default="", max_length=400)
+    expected_version: int | None = Field(default=None, ge=1)
+    idempotency_key: str | None = Field(default=None, max_length=120)
+    correlation_id: str | None = Field(default=None, max_length=120)
 
 
 class TransitionWorkOrderStatusRequest(BaseModel):
@@ -298,6 +335,8 @@ class TransitionWorkOrderStatusRequest(BaseModel):
 
     to_status: WorkOrderStatus
     reason: str = Field(default="", max_length=600)
+    expected_version: int | None = Field(default=None, ge=1)
+    correlation_id: str | None = Field(default=None, max_length=120)
 
 
 class ReassignWorkOrderRequest(BaseModel):
@@ -311,6 +350,9 @@ class ReassignWorkOrderRequest(BaseModel):
     confirmation_deadline: datetime | None = None
     resolution_deadline: datetime | None = None
     work_instructions: str | None = Field(default=None, min_length=5, max_length=2000)
+    expected_version: int | None = Field(default=None, ge=1)
+    idempotency_key: str | None = Field(default=None, max_length=120)
+    correlation_id: str | None = Field(default=None, max_length=120)
 
 
 class ContractorPerformanceItem(BaseModel):
@@ -343,3 +385,133 @@ class ContractorPerformanceResponse(BaseModel):
 
     items: list[ContractorPerformanceItem] = Field(default_factory=list)
     generated_at: datetime
+
+
+class ContractorAssignmentHistoryItem(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    work_order_id: uuid.UUID
+    work_order_number: str
+    grievance_id: uuid.UUID
+    tracking_ref: str
+    title: str
+    status: str
+    priority: str
+    visit_date: date | None = None
+    resolution_deadline: datetime | None = None
+    accepted_at: datetime | None = None
+    completed_at: datetime | None = None
+    created_at: datetime
+
+
+class ContractorDetailResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    contractor: ContractorDirectoryRecord
+    performance: ContractorPerformanceItem | None = None
+    recent_work_orders: list[ContractorAssignmentHistoryItem] = Field(default_factory=list)
+
+
+class ContractorDiscoveryFactor(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    factor: Literal[
+        "verification_and_active",
+        "department_scope",
+        "skill_category",
+        "service_area",
+        "distance",
+        "availability_and_schedule",
+        "workload_capacity",
+        "performance_history",
+    ]
+    status: Literal["MATCHED", "MISMATCH", "BLOCKED", "UNAVAILABLE_DATA", "ADVISORY"]
+    detail: str
+
+
+class ContractorDiscoveryCandidate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    contractor: ContractorDirectoryRecord
+    eligible: bool
+    eligibility_result: Literal["ELIGIBLE", "INELIGIBLE"]
+    suitability_score: int
+    distance_km: float | None = None
+    distance_status: Literal["COMPUTED", "UNAVAILABLE"] = "UNAVAILABLE"
+    skill_match: Literal["MATCHED", "MISMATCH", "UNSPECIFIED"] = "UNSPECIFIED"
+    service_area_match: Literal["MATCHED", "OUT_OF_AREA", "UNAVAILABLE_DATA"] = "UNAVAILABLE_DATA"
+    availability_match: Literal["AVAILABLE", "BUSY", "UNAVAILABLE", "SCHEDULE_CONFLICT"] = (
+        "AVAILABLE"
+    )
+    workload_summary: str
+    schedule_conflict: bool = False
+    reliability_score: float | None = None
+    matching_explanation: list[str] = Field(default_factory=list)
+    blocking_reasons: list[str] = Field(default_factory=list)
+    unavailable_fields: list[str] = Field(default_factory=list)
+    factors: list[ContractorDiscoveryFactor] = Field(default_factory=list)
+
+
+class ContractorDiscoveryResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    grievance_id: uuid.UUID
+    tracking_ref: str
+    department_id: uuid.UUID
+    department_name: str
+    jurisdiction_id: uuid.UUID | None = None
+    jurisdiction_name: str | None = None
+    location_label: str = ""
+    required_service_category: str | None = None
+    required_skills: list[str] = Field(default_factory=list)
+    location_available: bool = False
+    grievance_latitude: float | None = None
+    grievance_longitude: float | None = None
+    location_source: str | None = None
+    location_accuracy_metres: float | None = None
+    location_unavailable_reason: str | None = None
+    total_evaluated: int = 0
+    eligible_count: int = 0
+    recommended_contractor_id: uuid.UUID | None = None
+    advisory_notice: str = (
+        "Intelligence is not Authority: discovery ranking is advisory only; "
+        "authorized officer selection and confirmation are required."
+    )
+    discovery_log_id: uuid.UUID | None = None
+    unavailable_fields: list[str] = Field(default_factory=list)
+    candidates: list[ContractorDiscoveryCandidate] = Field(default_factory=list)
+    evaluated_at: datetime
+
+
+class WorkOrderDomainEventItem(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    id: uuid.UUID
+    event_type: WorkOrderDomainEventType
+    work_order_id: uuid.UUID | None = None
+    work_order_number: str | None = None
+    assignment_id: uuid.UUID | None = None
+    grievance_id: uuid.UUID
+    department_id: uuid.UUID
+    contractor_contact_id: uuid.UUID | None = None
+    correlation_id: str
+    idempotency_key: str | None = None
+    delivery_status: str | None = None
+    contractor_response: str | None = None
+    payload: dict[str, object] = Field(default_factory=dict)
+    occurred_at: datetime
+
+
+class WorkOrderEventsResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    events: list[WorkOrderDomainEventItem] = Field(default_factory=list)
+
+
+class RecordContractorAcknowledgementRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    decision: Literal["ACCEPTED", "DECLINED"]
+    channel: Literal["PORTAL", "EMAIL", "WHATSAPP", "PHONE_CALL", "OFFICER_RECORDED"] = "PORTAL"
+    note: str = Field(default="", max_length=500)
+    correlation_id: str | None = Field(default=None, max_length=120)
