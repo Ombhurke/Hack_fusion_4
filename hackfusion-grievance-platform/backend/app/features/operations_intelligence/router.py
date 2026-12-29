@@ -7,6 +7,7 @@ from datetime import datetime
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Query
+from pydantic import BaseModel, ConfigDict, Field
 
 from app.core.auth import AuthenticatedCitizen, get_current_citizen
 from app.core.config import Settings, get_settings
@@ -16,7 +17,13 @@ from app.features.department_ai.dependencies import (
 )
 from app.features.department_ai.operations_service import DepartmentOperationsService
 from app.features.department_ai.service import DepartmentAiService
-from app.features.operations_intelligence import config_proposals, controls, service
+from app.features.operations_intelligence import (
+    config_proposals,
+    controls,
+    employee_onboarding,
+    manager_agent,
+    service,
+)
 from app.features.operations_intelligence import schemas as sc
 from app.features.operations_intelligence.repository import EventFilter, resolve_scope
 
@@ -168,3 +175,124 @@ def decide_config_proposal(
     employees: Annotated[DepartmentAiService, Depends(get_department_ai_service)],
 ) -> sc.ConfigProposal:
     return config_proposals.decide(actor, settings, employees, proposal_id, payload)
+
+
+# --- Bounded Manager Agent & V4 Employee Onboarding Endpoints (Platform Admin Only) ---
+
+
+class _OnboardingProposeBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    reason: str = Field(
+        default="Manager V4 onboarding proposal from active DB policy snapshot",
+        min_length=3,
+        max_length=300,
+    )
+    department_ids: list[str] | None = None
+
+
+class _OnboardingDecisionBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    decision: str = Field(pattern="^(approve|reject)$")
+    reason: str = Field(min_length=3, max_length=240)
+
+
+class _OnboardingBatchApproveBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    proposal_ids: list[uuid.UUID] = Field(min_length=1, max_length=50)
+    reason: str = Field(min_length=3, max_length=240)
+
+
+class _RecoverBlockedBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    reason: str = Field(
+        default="Recovering cases blocked by V4_EMPLOYEE_NOT_PUBLISHED after publish",
+        min_length=3,
+        max_length=240,
+    )
+
+
+@operations_router.get("/manager/onboarding/preview")
+def manager_onboarding_preview(actor: Actor, settings: Config) -> dict:
+    return employee_onboarding.preview_onboarding_from_db(actor, settings)
+
+
+@operations_router.post("/manager/onboarding/propose", status_code=201)
+def manager_onboarding_propose(
+    payload: _OnboardingProposeBody, actor: Actor, settings: Config
+) -> dict:
+    return employee_onboarding.propose_onboarding(
+        actor,
+        settings,
+        reason=payload.reason,
+        department_ids=payload.department_ids,
+    )
+
+
+@operations_router.get("/manager/onboarding/proposals")
+def manager_onboarding_list(actor: Actor, settings: Config) -> dict:
+    return employee_onboarding.list_onboarding_proposals(actor, settings)
+
+
+@operations_router.post("/manager/onboarding/proposals/{proposal_id}/decision")
+def manager_onboarding_decide(
+    proposal_id: uuid.UUID,
+    payload: _OnboardingDecisionBody,
+    actor: Actor,
+    settings: Config,
+    employees: Annotated[DepartmentAiService, Depends(get_department_ai_service)],
+) -> dict:
+    return employee_onboarding.decide_onboarding_proposal(
+        actor,
+        settings,
+        employees,
+        proposal_id,
+        decision=payload.decision,
+        reason=payload.reason,
+    )
+
+
+@operations_router.post("/manager/onboarding/proposals/approve-batch")
+def manager_onboarding_approve_batch(
+    payload: _OnboardingBatchApproveBody,
+    actor: Actor,
+    settings: Config,
+    employees: Annotated[DepartmentAiService, Depends(get_department_ai_service)],
+) -> dict:
+    return employee_onboarding.approve_onboarding_proposals_batch(
+        actor,
+        settings,
+        employees,
+        proposal_ids=payload.proposal_ids,
+        reason=payload.reason,
+    )
+
+
+@operations_router.post("/manager/employees/{department_id}/recover-blocked-cases")
+def manager_recover_blocked_cases(
+    department_id: uuid.UUID,
+    payload: _RecoverBlockedBody,
+    actor: Actor,
+    settings: Config,
+    operations: Annotated[DepartmentOperationsService, Depends(get_department_operations_service)],
+) -> dict:
+    return employee_onboarding.recover_cases_blocked_by_missing_employee(
+        actor,
+        settings,
+        operations,
+        department_id,
+        reason=payload.reason,
+    )
+
+
+@operations_router.post("/manager/tasks/run")
+def manager_run_task(
+    payload: manager_agent.ManagerTaskRequest, actor: Actor, settings: Config
+) -> dict:
+    return manager_agent.run_manager_task(actor, settings, payload)
+
+
+@operations_router.get("/manager/tasks")
+def manager_list_tasks(
+    actor: Actor, settings: Config, limit: Annotated[int, Query(ge=1, le=200)] = 50
+) -> dict:
+    return manager_agent.list_manager_tasks_and_diagnoses(actor, settings, limit=limit)

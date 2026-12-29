@@ -1,5 +1,6 @@
 export type AdminOperationsViewKey =
   | 'overview'
+  | 'manager'
   | 'executions'
   | 'delivery'
   | 'integrations'
@@ -8,6 +9,9 @@ export type AdminOperationsViewKey =
 export function normalizeOperationsView(raw?: string | null): AdminOperationsViewKey {
   const key = (raw ?? '').trim().toLowerCase()
   switch (key) {
+    case 'manager':
+    case 'onboarding':
+      return 'manager'
     case 'executions':
     case 'ops_control':
       return 'executions'

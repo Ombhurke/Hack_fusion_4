@@ -208,6 +208,24 @@ def reconcile(
         writes = lg.plan_reconcile(findings, held, may_resolve=may_resolve)
         for write in writes:
             repo.append_ledger(conn, write, actor_kind=actor_kind, actor_id=actor_id)
+        if writes:
+            from app.features.operations_intelligence.manager_agent import diagnose_findings
+
+            changed_ids = {
+                w.incident_id
+                for w in writes
+                if w.event_type in {lg.DETECTED, lg.UPDATED, lg.REOPENED}
+            }
+            changed_findings = [f for f in findings if str(f.incident_id) in changed_ids]
+            if changed_findings:
+                diagnose_findings(
+                    findings=changed_findings,
+                    settings=settings,
+                    actor_kind=actor_kind,
+                    actor_id=actor_id,
+                    use_model=False,
+                    conn=conn,
+                )
     counts = Counter(w.event_type for w in writes)
     return sc.ReconcileResponse(
         generated_at=now,

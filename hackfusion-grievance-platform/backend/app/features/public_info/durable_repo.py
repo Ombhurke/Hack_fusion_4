@@ -77,6 +77,18 @@ class DurablePolicyMonitorRepository(InMemoryPolicyMonitorRepository):
                     dedup_key TEXT PRIMARY KEY,
                     payload_json TEXT NOT NULL
                 );
+                CREATE TABLE IF NOT EXISTS olostep_credit_usage (
+                    day_utc TEXT PRIMARY KEY,
+                    credits_used INTEGER NOT NULL DEFAULT 0 CHECK (credits_used >= 0),
+                    updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+                );
+                CREATE TABLE IF NOT EXISTS olostep_search_cache (
+                    cache_key TEXT PRIMARY KEY,
+                    query_text TEXT NOT NULL,
+                    host TEXT NOT NULL,
+                    response_json TEXT NOT NULL,
+                    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+                );
                 """
             )
 
@@ -182,6 +194,106 @@ class DurablePolicyMonitorRepository(InMemoryPolicyMonitorRepository):
                 VALUES (?, ?)
                 """,
                 (dedup_key, entry.model_dump_json()),
+            )
+
+    def delete_source(self, source_id: str) -> None:
+        self.sources.pop(source_id, None)
+        with self._connect() as conn:
+            conn.execute("DELETE FROM policy_monitor_sources WHERE source_id = ?", (source_id,))
+
+    def get_credits_used(self, day_utc: str) -> int:
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT credits_used FROM olostep_credit_usage WHERE day_utc = ?",
+                (day_utc,),
+            ).fetchone()
+            return int(row[0]) if row else 0
+
+    def reserve_credits(self, day_utc: str, amount: int, daily_limit: int) -> bool:
+        """Atomically reserve credits across concurrent workers/processes (BEGIN IMMEDIATE)."""
+        if amount < 0:
+            return False
+        conn = self._connect()
+        try:
+            conn.execute("BEGIN IMMEDIATE")
+            row = conn.execute(
+                "SELECT credits_used FROM olostep_credit_usage WHERE day_utc = ?",
+                (day_utc,),
+            ).fetchone()
+            used = int(row[0]) if row else 0
+            if used + amount > daily_limit:
+                conn.rollback()
+                return False
+            conn.execute(
+                """
+                INSERT INTO olostep_credit_usage (day_utc, credits_used, updated_at)
+                VALUES (?, ?, datetime('now'))
+                ON CONFLICT (day_utc) DO UPDATE SET
+                    credits_used = excluded.credits_used,
+                    updated_at = datetime('now')
+                """,
+                (day_utc, used + amount),
+            )
+            conn.commit()
+            return True
+        except Exception:
+            conn.rollback()
+            raise
+        finally:
+            conn.close()
+
+    def adjust_credits(self, day_utc: str, delta: int) -> int:
+        """Adjust daily credits after provider returns exact usage (clamped >= 0)."""
+        conn = self._connect()
+        try:
+            conn.execute("BEGIN IMMEDIATE")
+            row = conn.execute(
+                "SELECT credits_used FROM olostep_credit_usage WHERE day_utc = ?",
+                (day_utc,),
+            ).fetchone()
+            used = int(row[0]) if row else 0
+            new_used = max(0, used + delta)
+            conn.execute(
+                """
+                INSERT INTO olostep_credit_usage (day_utc, credits_used, updated_at)
+                VALUES (?, ?, datetime('now'))
+                ON CONFLICT (day_utc) DO UPDATE SET
+                    credits_used = excluded.credits_used,
+                    updated_at = datetime('now')
+                """,
+                (day_utc, new_used),
+            )
+            conn.commit()
+            return new_used
+        except Exception:
+            conn.rollback()
+            raise
+        finally:
+            conn.close()
+
+    def get_cached_search(self, cache_key: str) -> str | None:
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT response_json FROM olostep_search_cache WHERE cache_key = ?",
+                (cache_key,),
+            ).fetchone()
+            return str(row[0]) if row else None
+
+    def put_cached_search(
+        self, cache_key: str, *, query_text: str, host: str, response_json: str
+    ) -> None:
+        with self._connect() as conn:
+            conn.execute(
+                """
+                INSERT INTO olostep_search_cache (
+                    cache_key, query_text, host, response_json, created_at
+                )
+                VALUES (?, ?, ?, ?, datetime('now'))
+                ON CONFLICT (cache_key) DO UPDATE SET
+                    response_json = excluded.response_json,
+                    created_at = datetime('now')
+                """,
+                (cache_key, query_text, host, response_json),
             )
 
     def stats(self) -> dict[str, Any]:

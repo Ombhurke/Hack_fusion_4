@@ -21,21 +21,24 @@ BACKEND_ROOT = Path(__file__).resolve().parents[1]
 if str(BACKEND_ROOT) not in sys.path:
     sys.path.insert(0, str(BACKEND_ROOT))
 
+from app.features.operations_intelligence.employee_onboarding import (  # noqa: E402
+    DEFAULT_APPROVAL_REQUIRED_TOOLS,
+    DEFAULT_OPERATIONAL_LIMITS,
+    DEFAULT_PROPOSE_ALLOW_TOOLS,
+    DEFAULT_READ_ALLOW_TOOLS,
+    build_onboarding_preview_from_bundle,
+    load_db_onboarding_bundle,
+)
 from app.features.versioned_policy.evaluator import REPO_ROOT, load_policy_snapshot  # noqa: E402
 
-DEFAULT_TEMPLATE_SLUG = "civic_grievance_coordinator"
+DEFAULT_TEMPLATE_SLUG = None  # Never invent a nonexistent template slug.
 DEFAULT_PERMITTED_TOOLS = (
-    "case.get",
-    "case.history",
-    "knowledge.retrieve",
-    "memory.recall",
-    "sla.assess",
-    "incident.check",
-    "work_order.propose",
-    "status.propose",
+    *DEFAULT_READ_ALLOW_TOOLS,
+    *DEFAULT_PROPOSE_ALLOW_TOOLS,
+    *DEFAULT_APPROVAL_REQUIRED_TOOLS,
 )
-DEFAULT_DAILY_RUN_LIMIT = 200
-DEFAULT_MAX_STEPS_PER_RUN = 12
+DEFAULT_DAILY_RUN_LIMIT = DEFAULT_OPERATIONAL_LIMITS.max_daily_runs
+DEFAULT_MAX_STEPS_PER_RUN = DEFAULT_OPERATIONAL_LIMITS.max_steps_per_run
 
 
 def build_provisioning_preview(
@@ -136,22 +139,39 @@ def build_provisioning_preview(
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--version", default="V4", help="Validated policy snapshot version (default: V4)")
+    parser.add_argument(
+        "--from-db",
+        action="store_true",
+        help="Read active published policy snapshot and reference tables directly from PostgreSQL (read-only).",
+    )
     parser.add_argument("--existing-json", type=Path, default=None, help="Optional JSON snapshot of current employees for diffing")
     parser.add_argument("--json-out", type=Path, default=None, help="Optional path to write JSON preview")
     args = parser.parse_args(argv)
 
-    existing: dict[str, dict[str, Any]] | None = None
-    if args.existing_json and args.existing_json.exists():
-        existing = json.loads(args.existing_json.read_text(encoding="utf-8"))
+    if args.from_db:
+        from app.core.config import get_settings
+        from app.core.database import open_backend_service_transaction
 
-    preview = build_provisioning_preview(args.version, existing_employees=existing)
+        settings = get_settings()
+        with open_backend_service_transaction(settings) as conn:
+            conn.execute("SET TRANSACTION READ ONLY")
+            bundle = load_db_onboarding_bundle(conn, settings)
+        preview = build_onboarding_preview_from_bundle(bundle)
+        diff_count = preview["summary"]["diff"]
+    else:
+        existing: dict[str, dict[str, Any]] | None = None
+        if args.existing_json and args.existing_json.exists():
+            existing = json.loads(args.existing_json.read_text(encoding="utf-8"))
+        preview = build_provisioning_preview(args.version, existing_employees=existing)
+        diff_count = preview["summary"]["diff_review_required"]
+
     if args.json_out:
         args.json_out.write_text(json.dumps(preview, indent=2), encoding="utf-8")
     print(
         f"Provisioning preview ({preview['policy_version']} / {preview['policy_snapshot_id']}): "
         f"departments={preview['department_count']} "
         f"create={preview['summary']['create']} "
-        f"diff={preview['summary']['diff_review_required']} "
+        f"diff={diff_count} "
         f"noop={preview['summary']['noop']} (DRY RUN — NO WRITES)"
     )
     return 0

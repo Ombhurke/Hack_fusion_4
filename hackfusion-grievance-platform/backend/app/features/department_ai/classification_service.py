@@ -312,16 +312,37 @@ def validate_classifier_output(
         )
         review_reasons.append("INVALID_CATEGORY_MAPPING")
     else:
+        eff_policy = catalogue.resolve_effective_policy(
+            cat_entry.category_id,
+            eff_jur_id,
+            taluka_name=grievance.broad_taluka or (jur_entry.name if jur_entry else None),
+        )
         resolved_dept_id = (
-            catalogue.resolve_department_id(cat_entry.category_id, eff_jur_id)
-            or cat_entry.responsible_department_id
+            eff_policy["department_id"]
+            if eff_policy is not None
+            else cat_entry.responsible_department_id
         )
         dept_entry = dept_by_id.get(resolved_dept_id) or dept_map.get(
-            cat_entry.source_department_id
+            eff_policy["source_department_id"]
+            if eff_policy is not None
+            else cat_entry.source_department_id
         )
         expected_dept_code = (
-            dept_entry.source_department_id if dept_entry else cat_entry.source_department_id
+            dept_entry.source_department_id
+            if dept_entry
+            else (
+                eff_policy["source_department_id"]
+                if eff_policy is not None
+                else cat_entry.source_department_id
+            )
         )
+        if (
+            eff_policy is not None
+            and eff_policy["local_rule_applied"]
+            and eff_policy["requires_human_review"]
+        ):
+            if "LOCAL_POLICY_REVIEW_REQUIRED" not in review_reasons:
+                review_reasons.append("LOCAL_POLICY_REVIEW_REQUIRED")
         if raw_dept_code is None:
             validation_errors.append(
                 f"Model omitted department code for category '{cat_entry.category_id}' "
@@ -503,10 +524,18 @@ def try_deterministic_intake_classification(
     ):
         return None
 
-    resolved_dept_id = (
-        catalogue.resolve_department_id(cat_entry.category_id, jur_entry.id)
-        or cat_entry.responsible_department_id
+    eff_policy = catalogue.resolve_effective_policy(
+        cat_entry.category_id,
+        jur_entry.id,
+        taluka_name=grievance.broad_taluka or jur_entry.name,
     )
+    if (
+        eff_policy is None
+        or eff_policy["requires_human_review"]
+        or not eff_policy["auto_resolution_allowed"]
+    ):
+        return None
+    resolved_dept_id = eff_policy["department_id"]
     dept_entry = catalogue.department_by_id().get(resolved_dept_id)
     if dept_entry is None:
         return None
@@ -856,8 +885,20 @@ class GrievanceClassificationService:
                         return prior
                     idempotency_key = f"{base_key}:attempt:{attempt_number}"
             catalogue = self._repo.load_catalogue(actor.user_id)
-            resolved_dept_id = submitted_department_id or catalogue.resolve_department_id(
-                submitted_category_id, submitted_jurisdiction_id
+            eff_policy = (
+                catalogue.resolve_effective_policy(
+                    submitted_category_id,
+                    submitted_jurisdiction_id,
+                    taluka_name=broad_taluka,
+                )
+                if submitted_category_id
+                else None
+            )
+            # Never let a submitted department bypass an authoritative local-rule override.
+            resolved_dept_id = (
+                eff_policy["department_id"]
+                if eff_policy is not None
+                else submitted_department_id
             )
             g_input = GrievanceClassificationInput(
                 grievance_id=grievance_id,

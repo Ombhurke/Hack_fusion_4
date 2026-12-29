@@ -31,7 +31,11 @@ def get_policy_monitor_repository() -> InMemoryPolicyMonitorRepository:
 
 @lru_cache(maxsize=1)
 def _shared_olostep_client(api_key: str, daily_credit_limit: int) -> OlostepClient:
-    return OlostepClient(api_key=api_key, daily_credit_limit=daily_credit_limit)
+    return OlostepClient(
+        api_key=api_key,
+        daily_credit_limit=daily_credit_limit,
+        credit_store=get_policy_monitor_repository(),
+    )
 
 
 def get_olostep_client(

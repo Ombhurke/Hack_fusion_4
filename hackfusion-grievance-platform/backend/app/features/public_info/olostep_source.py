@@ -84,10 +84,12 @@ class OlostepClient:
         daily_credit_limit: int,
         timeout_seconds: float = 60.0,
         transport: httpx.AsyncBaseTransport | None = None,
+        credit_store: Any | None = None,
     ) -> None:
         self._api_key = api_key
         self._timeout = timeout_seconds
         self._transport = transport
+        self._credit_store = credit_store
         self.daily_credit_limit = daily_credit_limit
         self._spent = 0
         self._day: date | None = None
@@ -95,14 +97,37 @@ class OlostepClient:
 
     @property
     def credits_used_today(self) -> int:
-        # shortcut: counted in this process, store it when several API processes are run
         today = datetime.now(UTC).date()
+        if self._credit_store is not None and hasattr(self._credit_store, "get_credits_used"):
+            return int(self._credit_store.get_credits_used(today.isoformat()))
         if self._day != today:
             self._day, self._spent = today, 0
         return self._spent
 
-    async def _post(self, path: str, body: dict[str, Any], expected: int) -> dict[str, Any]:
+    def _reserve(self, expected: int) -> tuple[str, bool]:
+        today_iso = datetime.now(UTC).date().isoformat()
+        if self._credit_store is not None and hasattr(self._credit_store, "reserve_credits"):
+            ok = bool(
+                self._credit_store.reserve_credits(today_iso, expected, self.daily_credit_limit)
+            )
+            return today_iso, ok
         if self.credits_used_today + expected > self.daily_credit_limit:
+            return today_iso, False
+        self._spent += expected
+        return today_iso, True
+
+    def _adjust(self, day_iso: str, delta: int) -> None:
+        if delta == 0:
+            return
+        if self._credit_store is not None and hasattr(self._credit_store, "adjust_credits"):
+            self._credit_store.adjust_credits(day_iso, delta)
+            return
+        self._spent = max(0, self._spent + delta)
+
+    async def _post(self, path: str, body: dict[str, Any], expected: int) -> dict[str, Any]:
+        # Atomically reserve credits BEFORE sending the external paid request.
+        day_iso, reserved = self._reserve(expected)
+        if not reserved:
             raise OlostepError("budget_reached", "The daily Olostep credit limit is reached.")
         try:
             async with httpx.AsyncClient(
@@ -114,10 +139,12 @@ class OlostepClient:
                     headers={"Authorization": f"Bearer {self._api_key}"},
                 )
         except httpx.HTTPError as exc:
-            # The request may have been charged, so count it.
-            self._spent += expected
+            # The request may have been charged, so keep the reserved credits counted.
             raise OlostepError("unreachable", "Olostep could not be reached.") from exc
         if response.status_code >= 400:
+            # Refund confirmed 4xx rejections (401/402/429); keep 5xx conservatively counted.
+            if 400 <= response.status_code < 500:
+                self._adjust(day_iso, -expected)
             code, message = _FAILURES.get(
                 response.status_code, ("provider_error", "Olostep could not complete the request.")
             )
@@ -125,15 +152,28 @@ class OlostepClient:
         try:
             data = response.json()
         except ValueError as exc:
-            self._spent += expected
             raise OlostepError("bad_response", "Olostep sent an unreadable answer.") from exc
         used = data.get("credits_consumed") if isinstance(data, dict) else None
-        self._spent += used if isinstance(used, int) and used >= 0 else expected
+        if isinstance(used, int) and used >= 0 and used != expected:
+            self._adjust(day_iso, used - expected)
         if not isinstance(data, dict) or not isinstance(data.get("result"), dict):
             raise OlostepError("bad_response", "Olostep sent an unexpected answer.")
         return dict(data["result"])
 
     async def search(self, query: str, *, host: str, limit: int) -> list[FoundNotice]:
+        cache_key = hashlib.sha256(f"{host}|{limit}|{query}".encode()).hexdigest()
+        if self._credit_store is not None and hasattr(self._credit_store, "get_cached_search"):
+            cached = self._credit_store.get_cached_search(cache_key)
+            if cached:
+                import json as _json
+
+                rows = _json.loads(cached)
+                if isinstance(rows, list):
+                    return [
+                        FoundNotice(url=str(r["url"]), title=str(r["title"]))
+                        for r in rows
+                        if isinstance(r, dict) and r.get("url")
+                    ]
         result = await self._post(
             "/searches",
             {
@@ -145,7 +185,7 @@ class OlostepClient:
             SEARCH_CREDITS,
         )
         links = result.get("links")
-        return [
+        notices = [
             FoundNotice(
                 url=urldefrag(link["url"].strip()).url,
                 title=sanitize_external_snippet(str(link.get("title") or ""), max_len=200),
@@ -153,6 +193,16 @@ class OlostepClient:
             for link in (links if isinstance(links, list) else [])
             if isinstance(link, dict) and isinstance(link.get("url"), str)
         ]
+        if self._credit_store is not None and hasattr(self._credit_store, "put_cached_search"):
+            import json as _json
+
+            self._credit_store.put_cached_search(
+                cache_key,
+                query_text=query,
+                host=host,
+                response_json=_json.dumps([{"url": n.url, "title": n.title} for n in notices]),
+            )
+        return notices
 
     async def read(self, url: str) -> ReadPage:
         result = await self._post(
@@ -311,7 +361,10 @@ async def discover_notices(
                 created.append(str(outcome["review_id"]))
             else:
                 # Forget a page that could not be read, so a later search can try it again.
-                repo.sources.pop(child_id, None)
+                if hasattr(repo, "delete_source"):
+                    repo.delete_source(child_id)
+                else:
+                    repo.sources.pop(child_id, None)
                 unreadable += 1
     return PolicyDiscoveryResponse(
         source_id=root.source_id,

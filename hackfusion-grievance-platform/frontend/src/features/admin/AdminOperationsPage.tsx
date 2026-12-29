@@ -15,6 +15,7 @@ import { fetchOutboxList } from '../notifications/api'
 import type { OutboxListResponse } from '../notifications/types'
 import { Open311AdapterSandbox } from '../open311'
 import { AdminAuthStateView } from './AdminAuthGate'
+import { ManagerOnboardingPanel } from './ManagerOnboardingPanel'
 import { PolicyMonitorPanel } from './PolicyMonitorPanel'
 import { getAdminNavItems } from './adminNav'
 import { normalizeOperationsView, type AdminOperationsViewKey } from './adminViewUtils'
@@ -179,12 +180,15 @@ export const AdminOperationsPage: React.FC<AdminOperationsPageProps> = ({
           }}
           options={[
             { value: 'overview', label: 'Overview' },
+            { value: 'manager', label: 'Manager Agent' },
             { value: 'executions', label: 'Executions' },
             { value: 'delivery', label: 'Delivery' },
             { value: 'integrations', label: 'Integrations' },
             { value: 'policy_monitor', label: 'Policy Monitor' },
           ]}
         />
+
+        {activeView === 'manager' && <ManagerOnboardingPanel />}
 
         {activeView === 'overview' && (
           <div className="space-y-5">
