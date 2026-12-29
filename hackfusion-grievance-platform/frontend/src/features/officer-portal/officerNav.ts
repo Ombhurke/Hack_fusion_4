@@ -1,6 +1,7 @@
 import React from 'react'
 import {
   NavIconActivity,
+  NavIconHome,
   NavIconInbox,
   NavIconPerformance,
   NavIconPriority,
@@ -47,16 +48,31 @@ export function getOfficerNavItems(
     !isAi &&
     !isInsights &&
     !activePath.startsWith('/officer/work-orders') &&
-    (activePath === '/officer' ||
-      activePath.startsWith('/officer/inbox') ||
-      activePath === '/officer/escalations' ||
-      activePath === '/officer/corrections')
+    (activePath.startsWith('/officer/inbox') ||
+      activePath.startsWith('/officer/escalations') ||
+      activePath.startsWith('/officer/corrections'))
+
+  const isCommandCenter =
+    !isGrievances &&
+    !isAgentOps &&
+    !isAi &&
+    !isInsights &&
+    !isInbox &&
+    !activePath.startsWith('/officer/work-orders') &&
+    activePath === '/officer'
 
   const items: WorkspaceNavItem[] = [
     {
       id: 'command_center',
       label: 'Command Center',
       href: '/officer',
+      active: isCommandCenter,
+      icon: React.createElement(NavIconHome),
+    },
+    {
+      id: 'inbox',
+      label: 'Inbox',
+      href: '/officer/inbox',
       active: isInbox,
       icon: React.createElement(NavIconInbox),
     },

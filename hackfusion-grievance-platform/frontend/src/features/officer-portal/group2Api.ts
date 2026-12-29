@@ -90,6 +90,7 @@ export interface CommandCenterPendingActionItem {
 
 export interface OfficerCommandCenterResponse {
   actor_user_id: string
+  actor_display_name?: string | null
   primary_role: 'officer' | 'admin'
   selected_department_id: string | null
   permitted_departments: Array<{

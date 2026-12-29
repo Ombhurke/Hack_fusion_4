@@ -223,6 +223,7 @@ class OfficerCommandCenterResponse(BaseModel):
     """Group 2 Officer Command Center overview strictly scoped to staff authorization."""
 
     actor_user_id: uuid.UUID
+    actor_display_name: str | None = None
     primary_role: StaffRole
     selected_department_id: uuid.UUID | None = None
     permitted_departments: list[StaffScopeItem]

@@ -491,7 +491,7 @@ const OfficerInboxContent: React.FC<OfficerInboxPageProps> = ({ initialSection =
       breadcrumb="LOKSUNO / OFFICER / INBOX"
       title="Inbox"
       subtitle="Actionable items across your authorized queues. Select a source view or open any item."
-      navItems={getOfficerNavItems('/officer', { isAdmin })}
+      navItems={getOfficerNavItems('/officer/inbox', { isAdmin })}
       userLabel={userEmail}
       onSignOut={() => void signOutAndRedirectToLogin()}
       showEmergencyCall={false}

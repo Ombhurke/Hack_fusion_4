@@ -1,12 +1,16 @@
 import React from 'react'
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
-import { describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { LocaleProvider } from '../../i18n/LocaleContext'
 import { AccessibilityProvider } from '../../accessibility/AccessibilityContext'
 import { OfficerCommandCenterPage } from './OfficerCommandCenterPage'
 import { OfficerReviewDecisionBar } from './OfficerReviewDecisionBar'
 import { OfficerSchedulingPanel } from './OfficerSchedulingPanel'
 import { PriorityIntelligenceCard } from './PriorityIntelligenceCard'
+import {
+  formatOfficerWelcomeMessage,
+  OFFICER_WELCOME_TEMPLATES,
+} from './officerWelcome'
 import * as authService from '../../services/authService'
 import * as group2Api from './group2Api'
 
@@ -61,6 +65,12 @@ const Wrap: React.FC<{ children: React.ReactNode }> = ({ children }) => (
 )
 
 describe('Group 2 Officer Command Center UI', () => {
+  beforeEach(() => {
+    window.localStorage.clear()
+    window.sessionStorage.clear()
+    vi.restoreAllMocks()
+  })
+
   it('renders live command center metrics and handles API error retry cleanly', async () => {
     const spy = vi
       .spyOn(group2Api, 'fetchOfficerCommandCenter')
@@ -291,5 +301,138 @@ describe('Group 2 Officer Command Center UI', () => {
       expect(screen.getByText('Contractor: Not yet contacted')).toBeInTheDocument()
       expect(screen.getByText('LS-2026-S1')).toBeInTheDocument()
     })
+  })
+
+  it('hides department dropdown for single-department officer, removes top nav buttons, shows Inbox in sidebar, and replaces 3-line header with rotating welcome', async () => {
+    vi.spyOn(group2Api, 'fetchOfficerCommandCenter').mockResolvedValue({
+      actor_user_id: 'off-1',
+      actor_display_name: 'Krishna Khond',
+      primary_role: 'officer',
+      selected_department_id: null,
+      permitted_departments: [
+        {
+          assignment_id: 'assign-1',
+          role: 'officer',
+          department_id: 'dept-1',
+          department_code: 'WATER',
+          department_name: 'Water Supply Department',
+          jurisdiction_id: 'jur-1',
+          jurisdiction_name: 'Nagpur Urban',
+          is_active: true,
+        },
+      ],
+      metrics: {
+        total_assigned: 2,
+        total_in_scope: 4,
+        newly_received: 1,
+        pending_review: 1,
+        high_priority: 1,
+        critical_public_safety: 0,
+        in_progress: 1,
+        overdue: 0,
+        resolved: 1,
+        awaiting_verification: 0,
+      },
+      department_workload: [],
+      sla_overview: {
+        on_track: 3,
+        due_soon_24h: 0,
+        overdue: 0,
+        critical_ack_overdue: 0,
+        no_sla: 1,
+        escalations_open: 0,
+        on_track_pct: 100,
+      },
+      priority_distribution: [],
+      recent_activity: [],
+      pending_actions: [],
+      generated_at: new Date().toISOString(),
+    })
+    vi.spyOn(group2Api, 'fetchScheduleWorkspace').mockResolvedValue({
+      start_date: '2026-12-28',
+      end_date: '2027-01-18',
+      schedules: [],
+      pending_field_work: [],
+      total_conflicts: 0,
+      contractor_availability_note: 'No conflicts',
+    })
+
+    render(<OfficerCommandCenterPage />)
+
+    await waitFor(() => {
+      expect(screen.getByText('Water Supply Department (Nagpur Urban)')).toBeInTheDocument()
+      expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent(/Krishna Khond/)
+    })
+
+    expect(screen.queryByLabelText(/Department Scope:/i)).not.toBeInTheDocument()
+    expect(screen.queryByText('LOKSUNO / OFFICER / COMMAND CENTER')).not.toBeInTheDocument()
+    expect(screen.queryByText(/^Officer Command Center$/)).not.toBeInTheDocument()
+    expect(
+      screen.queryByText(/Live operational overview of assigned grievances/i),
+    ).not.toBeInTheDocument()
+
+    expect(screen.queryByRole('button', { name: 'Open Command Queue' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Review Inbox' })).not.toBeInTheDocument()
+    expect(screen.getAllByRole('link', { name: 'Inbox' }).length).toBeGreaterThan(0)
+  })
+
+  it('cycles across officer welcome templates cleanly on new logins while keeping the same login stable', () => {
+    const seen = new Set<string>()
+    for (let i = 0; i < OFFICER_WELCOME_TEMPLATES.length; i += 1) {
+      const msg = formatOfficerWelcomeMessage({
+        userId: 'off-rotate',
+        actorDisplayName: 'Krishna',
+        lastSignInAt: `2026-12-29T10:0${i}:00Z`,
+      })
+      seen.add(msg)
+      // Same login timestamp stays identical on re-render / navigation
+      const repeatMsg = formatOfficerWelcomeMessage({
+        userId: 'off-rotate',
+        actorDisplayName: 'Krishna',
+        lastSignInAt: `2026-12-29T10:0${i}:00Z`,
+      })
+      expect(repeatMsg).toBe(msg)
+    }
+    expect(seen.size).toBe(OFFICER_WELCOME_TEMPLATES.length)
+  })
+
+  it('renders bounded custom dropdowns for Grievance Ref and Contractor without parenthetical duplication', async () => {
+    vi.spyOn(group2Api, 'fetchScheduleWorkspace').mockResolvedValue({
+      start_date: '2026-12-28',
+      end_date: '2027-01-18',
+      schedules: [],
+      pending_field_work: [
+        {
+          grievance_id: 'gid-1',
+          tracking_ref: 'LS-2026-AA5ED954',
+          title: 'Water pipeline leakage in Mahal ward',
+          department_id: 'dept-1',
+          department_name: 'Water Supply Department',
+          assigned_officer_id: null,
+          canonical_status: 'TRIAGE_PENDING',
+          priority: 'HIGH',
+          sla_due_at: null,
+        },
+      ],
+      total_conflicts: 0,
+      contractor_availability_note: 'Available',
+    })
+
+    render(
+      <Wrap>
+        <OfficerSchedulingPanel departmentId="dept-1" />
+      </Wrap>,
+    )
+
+    const refTrigger = await screen.findByRole('combobox', { name: /Grievance Ref/i })
+    expect(refTrigger).toHaveTextContent('LS-2026-AA5ED954 — Water pipeline leakage in Mahal ward')
+
+    const contractorTrigger = screen.getByRole('combobox', { name: /Contractor \/ Field Contact/i })
+    fireEvent.click(contractorTrigger)
+    const option = await screen.findByRole('option', {
+      name: /Ramesh Contractor — Water Repair Alpha/i,
+    })
+    fireEvent.click(option)
+    expect(contractorTrigger).toHaveTextContent('Ramesh Contractor — Water Repair Alpha')
   })
 })
