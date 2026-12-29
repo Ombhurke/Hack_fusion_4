@@ -1,8 +1,8 @@
 import { Component, type ErrorInfo, type ReactNode, Suspense, lazy, useEffect, useState } from 'react'
 import { AccessibilityProvider } from './accessibility/AccessibilityContext'
 import { CitizenRouteGuard } from './features/citizen-portal/CitizenRouteGuard'
-import { OfficerRouteGuard, SupervisorRouteGuard } from './features/officer-portal/OfficerRouteGuard'
-import { getCachedOfficerIsSupervisor } from './features/officer-portal/officerScopeCache'
+import { AdminStaffRouteGuard, OfficerRouteGuard } from './features/officer-portal/OfficerRouteGuard'
+import { getCachedOfficerIsAdmin } from './features/officer-portal/officerScopeCache'
 import { getOfficerNavItems } from './features/officer-portal/officerNav'
 import { navigateSpa, resumePendingTour, startApprovedTour } from './features/ai-support/tourEngine'
 import { LocaleProvider } from './i18n/LocaleContext'
@@ -19,14 +19,24 @@ import {
 import { getCurrentCitizenSession, subscribeCitizenAuthState } from './services/authService'
 import { ThemeProvider } from './theme/ThemeContext'
 
+const OfficerCommandCenterPage = lazy(() =>
+  import('./features/officer-portal/OfficerCommandCenterPage').then((m) => ({
+    default: m.OfficerCommandCenterPage,
+  })),
+)
+const WorkOrdersManagementPage = lazy(() =>
+  import('./features/work-orders/WorkOrdersManagementPage').then((m) => ({
+    default: m.WorkOrdersManagementPage,
+  })),
+)
+const ContractorPortalPage = lazy(() =>
+  import('./features/contractor-portal/ContractorPortalPage').then((m) => ({
+    default: m.ContractorPortalPage,
+  })),
+)
 const OfficerInboxPage = lazy(() =>
   import('./features/officer-portal/OfficerInboxPage').then((m) => ({
     default: m.OfficerInboxPage,
-  })),
-)
-const OfficerTeamPage = lazy(() =>
-  import('./features/officer-portal/OfficerTeamPage').then((m) => ({
-    default: m.OfficerTeamPage,
   })),
 )
 const AgentOperationsCenterPage = lazy(() =>
@@ -174,7 +184,7 @@ const RouteLoadingFallback = () => {
   const isAssistant = path.startsWith('/assistant')
   const isMap = path.startsWith('/citizen/map')
   const officerNavItems = isOfficer
-    ? getOfficerNavItems(path, { isSupervisor: getCachedOfficerIsSupervisor() })
+    ? getOfficerNavItems(path, { isAdmin: getCachedOfficerIsAdmin() })
     : []
   return (
     <div
@@ -516,6 +526,9 @@ export function App() {
     if (pathname.startsWith('/auth/confirm')) {
       return <EmailConfirmPage />
     }
+    if (pathname.startsWith('/contractor')) {
+      return <ContractorPortalPage />
+    }
 
     // Policies & Support
     if (pathname.startsWith('/help')) {
@@ -565,16 +578,18 @@ export function App() {
       )
     }
 
-    // Officer & Supervisor Portal (strictly guarded before any officer UI mounts)
+    // Officer & Department Admin Portal (strictly guarded before any officer UI mounts)
     if (pathname.startsWith('/officer')) {
       const officerView = (searchParams.get('view') ?? '').trim().toLowerCase()
       const officerLayout = (searchParams.get('layout') ?? '').trim().toLowerCase()
       const officerTab = searchParams.get('tab')
       const officerTrackingRef = resolveOfficerTrackingRef(pathname, search)
 
-      let officerNode: React.ReactNode = <OfficerInboxPage />
+      let officerNode: React.ReactNode = <OfficerCommandCenterPage />
 
-      if (pathname.startsWith('/officer/grievances/')) {
+      if (pathname.startsWith('/officer/inbox')) {
+        officerNode = <OfficerInboxPage />
+      } else if (pathname.startsWith('/officer/grievances/')) {
         officerNode = (
           <OfficerWorkQueuePage
             key={`case-${officerTrackingRef ?? 'unknown'}`}
@@ -591,23 +606,11 @@ export function App() {
             initialTrackingRef={officerTrackingRef}
           />
         )
-      } else if (pathname.startsWith('/officer/team')) {
-        officerNode = (
-          <SupervisorRouteGuard>
-            <OfficerTeamPage />
-          </SupervisorRouteGuard>
-        )
-      } else if (pathname.startsWith('/officer/ai-supervisor')) {
-        officerNode = (
-          <SupervisorRouteGuard>
-            <OfficerTeamPage initialSection="approvals" />
-          </SupervisorRouteGuard>
-        )
       } else if (pathname.startsWith('/officer/ai/operations')) {
         officerNode = (
-          <SupervisorRouteGuard>
+          <AdminStaffRouteGuard>
             <AgentOperationsCenterPage />
-          </SupervisorRouteGuard>
+          </AdminStaffRouteGuard>
         )
       } else if (pathname.startsWith('/officer/ai')) {
         officerNode = <OfficerAiCapabilitiesPage />
@@ -615,15 +618,12 @@ export function App() {
         officerNode = (
           <OfficerInboxPage
             initialSection={
-              mapOfficerReviewTab(officerTab ?? officerView) === 'closure_disputes' ||
-              mapOfficerReviewTab(officerTab ?? officerView) === 'ai_approvals'
-                ? 'approvals'
-                : mapOfficerReviewTab(officerTab ?? officerView) === 'corrections'
-                  ? 'corrections'
-                  : mapOfficerReviewTab(officerTab ?? officerView) === 'triage' ||
-                      mapOfficerReviewTab(officerTab ?? officerView) === 'related_incidents'
-                    ? 'triage'
-                    : 'escalations'
+              mapOfficerReviewTab(officerTab ?? officerView) === 'corrections'
+                ? 'corrections'
+                : mapOfficerReviewTab(officerTab ?? officerView) === 'triage' ||
+                    mapOfficerReviewTab(officerTab ?? officerView) === 'related_incidents'
+                  ? 'triage'
+                  : 'escalations'
             }
           />
         )
@@ -669,6 +669,8 @@ export function App() {
         officerNode = <OfficerWorkloadCalendar />
       } else if (pathname.startsWith('/officer/priority') || pathname.startsWith('/officer/sla')) {
         officerNode = <OfficerPriorityQueuePage />
+      } else if (pathname.startsWith('/officer/work-orders')) {
+        officerNode = <WorkOrdersManagementPage />
       } else if (pathname === '/officer') {
         if (officerTrackingRef && !officerView && !officerTab) {
           officerNode = (
@@ -677,8 +679,10 @@ export function App() {
               initialTrackingRef={officerTrackingRef}
             />
           )
-        } else {
+        } else if (officerView === 'inbox' || officerTab === 'inbox') {
           officerNode = <OfficerInboxPage />
+        } else {
+          officerNode = <OfficerCommandCenterPage />
         }
       }
 

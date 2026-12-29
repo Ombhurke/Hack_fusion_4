@@ -7,12 +7,11 @@ import {
   NavIconScorecard,
   NavIconSettings,
   NavIconUser,
-  NavIconWorkload,
 } from '../../components/NavIcons'
 import type { WorkspaceNavItem } from '../../components/WorkspaceShell'
 
 export interface OfficerNavOptions {
-  isSupervisor?: boolean
+  isAdmin?: boolean
 }
 
 export function getOfficerNavItems(
@@ -42,23 +41,21 @@ export function getOfficerNavItems(
     activePath === '/officer/map' ||
     activePath === '/officer/workload'
 
-  const isTeam =
-    activePath.startsWith('/officer/team') || activePath.startsWith('/officer/ai-supervisor')
-
   const isInbox =
     !isGrievances &&
     !isAgentOps &&
     !isAi &&
     !isInsights &&
-    !isTeam &&
+    !activePath.startsWith('/officer/work-orders') &&
     (activePath === '/officer' ||
+      activePath.startsWith('/officer/inbox') ||
       activePath === '/officer/escalations' ||
       activePath === '/officer/corrections')
 
   const items: WorkspaceNavItem[] = [
     {
-      id: 'inbox',
-      label: 'Inbox',
+      id: 'command_center',
+      label: 'Command Center',
       href: '/officer',
       active: isInbox,
       icon: React.createElement(NavIconInbox),
@@ -67,8 +64,22 @@ export function getOfficerNavItems(
       id: 'grievances',
       label: 'Grievances',
       href: '/officer/grievances',
-      active: isGrievances,
+      active: isGrievances && activePath !== '/officer/calendar',
       icon: React.createElement(NavIconPriority),
+    },
+    {
+      id: 'scheduling',
+      label: 'Scheduling',
+      href: '/officer/calendar',
+      active: activePath === '/officer/calendar',
+      icon: React.createElement(NavIconScorecard),
+    },
+    {
+      id: 'work_orders',
+      label: 'Work Orders',
+      href: '/officer/work-orders',
+      active: activePath.startsWith('/officer/work-orders'),
+      icon: React.createElement(NavIconActivity),
     },
     {
       id: 'ai',
@@ -86,14 +97,7 @@ export function getOfficerNavItems(
     },
   ]
 
-  if (options.isSupervisor) {
-    items.push({
-      id: 'team',
-      label: 'Team',
-      href: '/officer/team',
-      active: isTeam,
-      icon: React.createElement(NavIconWorkload),
-    })
+  if (options.isAdmin) {
     items.push({
       id: 'agent_ops',
       label: 'Agent Ops',
