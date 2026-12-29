@@ -883,6 +883,7 @@ def create_contractor_assignment(
             tracking_ref=str(tracking_ref),
             idempotency_key=f"assign:{assignment_id}:contractor:whatsapp",
             template_variables=_assignment_template_variables(tracking_ref, assignment_id),
+            approved_by_user_id=actor.user_id,
         )
         _record_comm_log(
             conn,
@@ -1570,6 +1571,7 @@ def reassign_contractor(
             tracking_ref=str(tracking_ref),
             idempotency_key=f"assign:{new_aid}:contractor:whatsapp",
             template_variables=_assignment_template_variables(tracking_ref, new_aid),
+            approved_by_user_id=actor.user_id,
         )
         _record_comm_log(
             conn,
@@ -2096,6 +2098,7 @@ def verify_completion_evidence(
                 grievance_id=g_id,
                 tracking_ref=str(tracking_ref),
                 idempotency_key=f"ev_reject:{ev_id}:wa",
+                approved_by_user_id=actor.user_id,
             )
             _record_comm_log(
                 conn,

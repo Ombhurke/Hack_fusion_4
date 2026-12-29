@@ -2369,6 +2369,13 @@ def dispatch_queued_whatsapp_outbox(
     3. Phase C records `SENT` (or `BLOCKED`/`FAILED`). Even if Phase C crashes after provider
        acceptance, the row stays `SENDING`/`UNKNOWN` and can NEVER be blindly re-sent in a loop.
     """
+    from app.features.work_orders.policy_incident_adapter import (
+        load_active_policy_pointer_safely,
+        resolve_server_lab_mock_mode,
+    )
+
+    if resolve_server_lab_mock_mode(settings):
+        return 0
     if not (settings.whatsapp_enabled and settings.whatsapp_send_enabled):
         return 0
     wa_transport = transport or build_whatsapp_transport(settings)
@@ -2508,6 +2515,14 @@ def dispatch_queued_whatsapp_outbox(
                             block_reason = "VERIFICATION_CYCLE_NOT_ACTIVE"
                         elif cyc_due is not None and cyc_due <= datetime.now(UTC):
                             block_reason = "VERIFICATION_CYCLE_EXPIRED"
+
+            # Recheck active DB policy snapshot pointer immediately before outbound HTTP send.
+            if block_reason is None:
+                _pol_ptr, pol_err = load_active_policy_pointer_safely(conn)
+                if pol_err == "ACTIVE_POLICY_SNAPSHOT_MISSING":
+                    block_reason = "ACTIVE_POLICY_SNAPSHOT_MISSING"
+                elif pol_err == "POLICY_SNAPSHOT_TABLE_UNAVAILABLE" and hasattr(conn, "pgconn"):
+                    block_reason = "POLICY_SNAPSHOT_TABLE_UNAVAILABLE"
 
             if block_reason is not None:
                 conn.execute(

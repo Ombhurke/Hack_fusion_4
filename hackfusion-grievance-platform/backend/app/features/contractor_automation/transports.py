@@ -365,6 +365,10 @@ def queue_meta_whatsapp(
     records immediately before enqueue. In lab mock mode, persists a real lab-mode
     receipt row into `app.contractor_communication_logs` (never claimed as live send).
     """
+    from app.features.work_orders.policy_incident_adapter import (
+        resolve_server_lab_mock_mode,
+        verify_policy_version_against_active_pointer,
+    )
     from app.features.work_orders.unified_binding import (
         CommunicationCommand,
         build_lab_mock_receipt,
@@ -389,7 +393,7 @@ def queue_meta_whatsapp(
     if lab_mock_only:
         # Server-controlled mode: callers CANNOT self-select lab mock when live sending
         # is enabled or outside the strict synthetic lab profile.
-        if not settings.hackfusion_strict_profile or settings.whatsapp_send_enabled:
+        if not resolve_server_lab_mock_mode(settings):
             return _outcome(
                 "FAILED",
                 "LAB_MOCK_MODE_FORBIDDEN",
@@ -566,14 +570,26 @@ def queue_meta_whatsapp(
                     "Destination phone does not match the verified authorized contact record.",
                 )
 
-            # Reject missing or "unresolved" policy version — NEVER treat as authorization!
+            # Verify supplied/implicit policy_version against FRESH active DB snapshot pointer.
+            # NEVER compare a caller-supplied version string against itself!
             clean_policy_ver = (policy_version or "").strip()
-            if not clean_policy_ver or clean_policy_ver.lower() == "unresolved":
+            if clean_policy_ver.lower() == "unresolved":
                 conn.execute(set_role, (previous[0], previous[1]))
                 return _outcome(
                     "FAILED",
                     "MISSING_POLICY_VERSION",
                     "Authoritative policy_version is required before dispatch (never 'unresolved').",
+                )
+            authoritative_policy_ver, pol_err = verify_policy_version_against_active_pointer(
+                conn,
+                expected_policy_version=clean_policy_ver or None,
+            )
+            if pol_err is not None or not authoritative_policy_ver:
+                conn.execute(set_role, (previous[0], previous[1]))
+                return _outcome(
+                    "FAILED",
+                    pol_err or "ACTIVE_POLICY_SNAPSHOT_MISSING",
+                    "Dispatch blocked: fresh active DB policy snapshot did not authorize this policy version.",
                 )
 
             # Real DB-derived verification & consent — NEVER inferred from UUID presence!
@@ -595,7 +611,7 @@ def queue_meta_whatsapp(
                 recipient_ref=str(contact_id if to_contractor else citizen_id),
                 case_version=int(expected_case_version if expected_case_version is not None else version),
                 workflow_epoch=int(expected_workflow_epoch if expected_workflow_epoch is not None else epoch),
-                policy_version=clean_policy_ver,
+                policy_version=clean_policy_ver or authoritative_policy_ver,
                 order_version=expected_order_version,
                 contractor_assignment_id=assignment_id if to_contractor else None,
                 consent_confirmed=db_consent_confirmed,
@@ -606,7 +622,7 @@ def queue_meta_whatsapp(
                 cmd,
                 current_case_version=int(version),
                 current_workflow_epoch=int(epoch),
-                current_policy_version=clean_policy_ver,
+                current_policy_version=authoritative_policy_ver,
                 current_order_version=current_order_ver,
                 recipient_verified=recipient_verified,
             )

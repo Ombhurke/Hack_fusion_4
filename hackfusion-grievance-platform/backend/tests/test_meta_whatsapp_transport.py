@@ -94,6 +94,8 @@ class _QueueConn:
                 "+919876543210",
                 "+919876543210",
             )
+        elif "FROM app.policy_snapshots" in sql:
+            row = ("v1", "a" * 64, "HackFusion_Policy_Updates/V1", 10, 50, 0, 0, True, None)
         elif "RETURNING id::text" in sql:
             row = (str(uuid.uuid4()),)
         elif "SUM(" in sql.upper() or "COUNT(" in sql.upper():
@@ -243,6 +245,8 @@ def test_outbox_outside_24h_sends_only_contractor_templates(
                 rows = [(True, True, True, True, phone)]
             elif "SELECT wd.grievance_id::text" in q:
                 rows = [("g1", "d1", 1, None, "wo-1", "ASSIGNED", "d1", 1, None, None)]
+            elif "FROM app.policy_snapshots" in q:
+                rows = [("V1", "a" * 64, "HackFusion_Policy_Updates/V1", 10, 50, 0, 0, True, None)]
             elif "SET status = 'BLOCKED'" in q:
                 blocked[params[1]] = params[0]
             return MagicMock(
