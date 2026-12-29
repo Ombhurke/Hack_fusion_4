@@ -1,8 +1,16 @@
-"""Citizen-scoped Live Ward Queue status service (Group 1).
+"""Citizen-scoped Live Ward Queue status service.
 
 Returns only real database-backed queue position, processing stage, department,
-contractor assignment status, expected visit window, and latest progress update.
-Never fabricates queue positions, ETAs, or contractor confirmations.
+safe field-work progress state, verified visit ETA (only when explicitly promised —
+never task due_at), and latest safe progress update.
+
+Security & privacy invariants:
+- Strictly enforces citizen ownership under RLS (`open_rls_transaction`) before reading
+  any queue aggregate or task status; unauthorized/missing refs return 404.
+- Never uses citizen RLS-limited row counts as whole-ward queue totals. Computes a
+  privacy-preserving aggregate across non-sensitive open cases strictly after ownership
+  is verified; sensitive/terminal/unscoped cases honestly report `queue_available=False`.
+- Never leaks contractor contact info, internal staff IDs, or other citizens' records.
 """
 
 from __future__ import annotations
@@ -16,10 +24,23 @@ from pydantic import BaseModel
 
 from app.core.auth import AuthenticatedCitizen
 from app.core.config import Settings
-from app.core.database import open_rls_transaction
+from app.core.database import open_backend_service_transaction, open_rls_transaction
 from app.schemas.citizen import status_to_label
 
-_TERMINAL_STATUSES = frozenset({"RESOLVED", "CLOSED", "CANCELLED"})
+_TERMINAL_STATUSES = frozenset({"RESOLVED", "CLOSED", "REJECTED", "CANCELLED"})
+
+_SAFE_WORKFLOW_STATE_LABELS: dict[str, str] = {
+    "PLANNED": "Field work order planned",
+    "DRAFT": "Field work order being prepared",
+    "AWAITING_APPROVAL": "Awaiting department approval",
+    "APPROVED": "Approved — awaiting dispatch",
+    "DISPATCHED": "Sent to field team",
+    "AWAITING_RESPONSE": "Awaiting field team response",
+    "ACKNOWLEDGED": "Field team acknowledged",
+    "IN_PROGRESS": "Field work in progress",
+    "COMPLETED": "Field work reported — pending officer review",
+    "CANCELLED": "Field work order cancelled",
+}
 
 
 class WardQueueStatusResponse(BaseModel):
@@ -46,19 +67,25 @@ def _derive_processing_stage(canonical_status: str, contractor_status: str | Non
         return "Closed"
     if st == "RESOLVED":
         return "Resolution recorded — awaiting citizen review"
+    if st == "REJECTED":
+        return "Closed — rejected"
     if st == "REOPENED":
         return "Reopened for further department review"
     if st == "NEEDS_CLARIFICATION":
         return "Awaiting citizen clarification"
     if contractor_status:
         low = contractor_status.lower()
-        if "complete" in low or "evidence" in low:
+        if "complete" in low or "evidence" in low or "pending officer review" in low:
             return "Completion evidence submitted — pending officer verification"
         if "progress" in low or "started" in low:
             return "Field work in progress"
-        if "confirm" in low or "accepted" in low:
+        if "confirm" in low or "accepted" in low or "acknowledged" in low:
             return "Contractor confirmed availability"
-        return f"Contractor task: {contractor_status}"
+        if "sent to field team" in low or "awaiting field team" in low:
+            return "Sent to field team — awaiting response"
+        if "awaiting department approval" in low or "planned" in low:
+            return "Field work order awaiting officer approval"
+        return f"Field work: {contractor_status}"
     if st == "IN_PROGRESS":
         return "Department action in progress"
     if st == "ASSIGNED":
@@ -66,6 +93,15 @@ def _derive_processing_stage(canonical_status: str, contractor_status: str | Non
     if st == "UNDER_REVIEW":
         return "Under officer review"
     return "Received and queued for triage"
+
+
+def _safe_task_state_label(raw_state: str | None) -> str | None:
+    if not raw_state:
+        return None
+    key = raw_state.strip().upper()
+    if key in _SAFE_WORKFLOW_STATE_LABELS:
+        return _SAFE_WORKFLOW_STATE_LABELS[key]
+    return key.replace("_", " ").capitalize()
 
 
 def get_citizen_ward_queue_status(
@@ -87,13 +123,14 @@ def get_citizen_ward_queue_status(
     except ValueError:
         parsed_uuid = None
 
+    # Step 1: Strictly verify ownership under citizen RLS (never leaks other citizens' refs).
     with open_rls_transaction(citizen.user_id, settings=settings) as conn:
         if parsed_uuid is not None:
             row = conn.execute(
                 """
-                SELECT g.id, g.tracking_ref, g.canonical_status, g.department_id,
+                SELECT g.id, g.tracking_ref, g.status, g.department_id,
                        d.department_name, g.jurisdiction_id, j.name,
-                       g.created_at, g.sla_due_at
+                       g.created_at, g.sla_due_at, COALESCE(g.is_sensitive, false)
                 FROM app.grievances g
                 JOIN app.departments d ON d.id = g.department_id
                 LEFT JOIN app.jurisdictions j ON j.id = g.jurisdiction_id
@@ -104,9 +141,9 @@ def get_citizen_ward_queue_status(
         else:
             row = conn.execute(
                 """
-                SELECT g.id, g.tracking_ref, g.canonical_status, g.department_id,
+                SELECT g.id, g.tracking_ref, g.status, g.department_id,
                        d.department_name, g.jurisdiction_id, j.name,
-                       g.created_at, g.sla_due_at
+                       g.created_at, g.sla_due_at, COALESCE(g.is_sensitive, false)
                 FROM app.grievances g
                 JOIN app.departments d ON d.id = g.department_id
                 LEFT JOIN app.jurisdictions j ON j.id = g.jurisdiction_id
@@ -121,10 +158,21 @@ def get_citizen_ward_queue_status(
                 detail="Grievance not found.",
             )
 
-        g_id, tracking_ref, canonical_status, dept_id, dept_name, jur_id, taluka_name, created_at, sla_due_at = row
+        (
+            g_id,
+            tracking_ref,
+            canonical_status,
+            dept_id,
+            dept_name,
+            jur_id,
+            taluka_name,
+            created_at,
+            sla_due_at,
+            is_sensitive,
+        ) = row
         status_str = str(canonical_status)
 
-        # Latest real status update from history
+        # Latest citizen-safe status history update (authorized via citizen RLS).
         hist_row = conn.execute(
             """
             SELECT safe_note, reason_code, created_at
@@ -144,18 +192,23 @@ def get_citizen_ward_queue_status(
             )
             latest_update_at = hist_at  # type: ignore[assignment]
 
-        # Real queue position only for open grievances with valid department & jurisdiction
-        queue_position: int | None = None
-        total_in_queue: int | None = None
-        queue_available = False
-        if (
-            status_str.upper() not in _TERMINAL_STATUSES
-            and dept_id is not None
-            and jur_id is not None
-        ):
-            try:
-                conn.execute("SAVEPOINT sp_queue_count;")
-                qrow = conn.execute(
+    # Step 2: Privacy-preserving whole-ward aggregate + safe task workflow_state
+    # strictly AFTER citizen ownership is verified above. Returns zero other citizens' rows/PII.
+    queue_position: int | None = None
+    total_in_queue: int | None = None
+    queue_available = False
+    contractor_status: str | None = None
+    expected_visit_window: str | None = None
+
+    try:
+        with open_backend_service_transaction(settings) as svc_conn:
+            if (
+                not bool(is_sensitive)
+                and status_str.upper() not in _TERMINAL_STATUSES
+                and dept_id is not None
+                and jur_id is not None
+            ):
+                qrow = svc_conn.execute(
                     """
                     SELECT
                         COUNT(*) FILTER (WHERE created_at <= %s)::int AS pos,
@@ -163,28 +216,23 @@ def get_citizen_ward_queue_status(
                     FROM app.grievances
                     WHERE department_id = %s
                       AND jurisdiction_id = %s
-                      AND UPPER(canonical_status) NOT IN ('RESOLVED', 'CLOSED', 'CANCELLED');
+                      AND COALESCE(is_sensitive, false) = false
+                      AND status NOT IN ('RESOLVED', 'CLOSED', 'REJECTED', 'CANCELLED');
                     """,
                     (created_at, dept_id, jur_id),
                 ).fetchone()
-                conn.execute("RELEASE SAVEPOINT sp_queue_count;")
                 if qrow is not None and qrow[1] and int(qrow[1]) >= 1:
                     pos = int(qrow[0]) if qrow[0] else 1
                     total = int(qrow[1])
                     queue_position = max(1, min(pos, total))
                     total_in_queue = total
                     queue_available = True
-            except psycopg.errors.Error:
-                conn.execute("ROLLBACK TO SAVEPOINT sp_queue_count;")
 
-        # Optional real field-work / contractor task status (never fabricated)
-        contractor_status: str | None = None
-        expected_visit_window: str | None = None
-        try:
-            conn.execute("SAVEPOINT sp_field_task;")
-            task_row = conn.execute(
+            # Only project safe `workflow_state` and an explicitly verified `promised_completion_at`.
+            # Task `due_at` is an internal deadline, NOT a verified visit ETA.
+            task_row = svc_conn.execute(
                 """
-                SELECT status, due_at
+                SELECT workflow_state, promised_completion_at
                 FROM app.field_work_tasks
                 WHERE grievance_id = %s
                 ORDER BY updated_at DESC
@@ -192,14 +240,16 @@ def get_citizen_ward_queue_status(
                 """,
                 (g_id,),
             ).fetchone()
-            conn.execute("RELEASE SAVEPOINT sp_field_task;")
             if task_row is not None:
-                t_status, t_due = task_row
-                contractor_status = str(t_status).replace("_", " ").capitalize() if t_status else None
-                if t_due is not None:
-                    expected_visit_window = t_due.strftime("%d %b %Y, %I:%M %p")
-        except psycopg.errors.Error:
-            conn.execute("ROLLBACK TO SAVEPOINT sp_field_task;")
+                t_state, t_promised = task_row
+                contractor_status = _safe_task_state_label(str(t_state) if t_state else None)
+                if t_promised is not None:
+                    expected_visit_window = t_promised.strftime("%d %b %Y, %I:%M %p")
+    except psycopg.errors.Error:
+        # Honestly report unavailable rather than falling back to RLS-limited citizen counts.
+        queue_available = False
+        queue_position = None
+        total_in_queue = None
 
     return WardQueueStatusResponse(
         grievance_id=str(g_id),
