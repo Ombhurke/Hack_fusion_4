@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import logging
+import re
 import secrets
 import uuid
 from datetime import UTC, datetime, timedelta
@@ -42,6 +43,8 @@ from app.features.contractor_automation.transports import (
     mask_email_for_display,
     mask_phone_for_display,
     normalize_e164_phone,
+    queue_meta_whatsapp,
+    uses_meta_whatsapp,
 )
 from app.features.notifications.service import emit_operational_notification_in_tx
 from app.features.officer_dashboard.service import (
@@ -156,6 +159,53 @@ def _record_comm_log(
     )
 
 
+def _send_whatsapp(
+    conn: Connection[Any],
+    settings: Settings,
+    dispatcher: MultiChannelDispatcher,
+    *,
+    to_phone: str | None,
+    body_text: str,
+    **queue_fields: Any,
+) -> DeliveryOutcome:
+    """Meta goes through the shared WhatsApp queue; Twilio keeps its direct send."""
+    if uses_meta_whatsapp(settings):
+        return queue_meta_whatsapp(
+            conn, settings, to_phone=to_phone, body_text=body_text, **queue_fields
+        )
+    return dispatcher.send_whatsapp(to_phone=to_phone, body_text=body_text)
+
+
+def _assignment_template_variables(tracking_ref: Any, assignment_id: uuid.UUID) -> dict[str, str]:
+    """Body fields of the approved contractor template, as documented in `.env.example`."""
+    return {"1": str(tracking_ref), "2": str(assignment_id), "3": "Completion photos"}
+
+
+# A queued message is sent later by the worker, so read its latest result from the shared queue.
+_COMM_LOG_SELECT_SQL = """
+    SELECT l.id, l.assignment_id, l.grievance_id, l.audience, l.channel, l.event_stage,
+           l.recipient_masked, l.subject, l.body_preview,
+           CASE
+               WHEN l.delivery_status <> 'QUEUED' THEN l.delivery_status
+               WHEN wd.status IN ('DELIVERED', 'READ') THEN 'DELIVERED'
+               WHEN wd.status = 'SENT' THEN 'SENT'
+               WHEN wd.status IN ('BLOCKED', 'FAILED', 'UNDELIVERED', 'UNKNOWN') THEN 'FAILED'
+               ELSE l.delivery_status
+           END,
+           l.provider_name,
+           COALESCE(l.provider_message_sid, wd.provider_message_sid),
+           COALESCE(l.error_code, wd.provider_error_code),
+           COALESCE(
+               l.error_detail,
+               NULLIF(CONCAT_WS(': ', wd.provider_error_code, wd.provider_error_message), '')
+           ),
+           l.retry_count, l.attempted_at
+    FROM app.contractor_communication_logs l
+    LEFT JOIN app.whatsapp_dispatches wd
+        ON l.channel = 'WHATSAPP' AND wd.dispatch_idempotency_key = l.idempotency_key
+"""
+
+
 def _lookup_citizen_contacts(
     settings: Settings,
     citizen_user_id: uuid.UUID,
@@ -242,7 +292,18 @@ def _dispatch_citizen_stage_notifications(
             (idem_w,),
         ).fetchone()
         if not exists_w:
-            out_w = dispatcher.send_whatsapp(to_phone=c_wa, body_text=body_text)
+            out_w = _send_whatsapp(
+                conn,
+                settings,
+                dispatcher,
+                to_phone=c_wa,
+                body_text=body_text,
+                audience="CITIZEN",
+                assignment_id=assignment_id,
+                grievance_id=grievance_id,
+                tracking_ref=tracking_ref,
+                idempotency_key=idem_w,
+            )
             _record_comm_log(
                 conn,
                 assignment_id=assignment_id,
@@ -288,14 +349,10 @@ def _hydrate_assignments(
 
     comms_by_a: dict[uuid.UUID, list[ContractorCommunicationLogItem]] = {}
     for cr in conn.execute(
-        """
-        SELECT id, assignment_id, grievance_id, audience, channel, event_stage,
-               recipient_masked, subject, body_preview, delivery_status,
-               provider_name, provider_message_sid, error_code, error_detail,
-               retry_count, attempted_at
-        FROM app.contractor_communication_logs
-        WHERE assignment_id = ANY(%s)
-        ORDER BY attempted_at DESC;
+        f"""
+        {_COMM_LOG_SELECT_SQL}
+        WHERE l.assignment_id = ANY(%s)
+        ORDER BY l.attempted_at DESC;
         """,
         (a_ids,),
     ).fetchall():
@@ -454,12 +511,8 @@ def get_contractor_workspace(
         assignments = _hydrate_assignments(conn, rows)
 
         comm_rows = conn.execute(
-            """
-            SELECT l.id, l.assignment_id, l.grievance_id, l.audience, l.channel, l.event_stage,
-                   l.recipient_masked, l.subject, l.body_preview, l.delivery_status,
-                   l.provider_name, l.provider_message_sid, l.error_code, l.error_detail,
-                   l.retry_count, l.attempted_at
-            FROM app.contractor_communication_logs l
+            f"""
+            {_COMM_LOG_SELECT_SQL}
             JOIN app.grievances g ON g.id = l.grievance_id
             WHERE g.department_id = ANY(%s)
             ORDER BY l.attempted_at DESC
@@ -818,7 +871,19 @@ def create_contractor_assignment(
                 idempotency_key=f"assign:{assignment_id}:contractor:email",
             )
 
-        wa_out = dispatcher.send_whatsapp(to_phone=con_phone, body_text=contractor_msg)
+        wa_out = _send_whatsapp(
+            conn,
+            settings,
+            dispatcher,
+            to_phone=con_phone,
+            body_text=contractor_msg,
+            audience="CONTRACTOR",
+            assignment_id=assignment_id,
+            grievance_id=g_id,
+            tracking_ref=str(tracking_ref),
+            idempotency_key=f"assign:{assignment_id}:contractor:whatsapp",
+            template_variables=_assignment_template_variables(tracking_ref, assignment_id),
+        )
         _record_comm_log(
             conn,
             assignment_id=assignment_id,
@@ -1493,7 +1558,19 @@ def reassign_contractor(
                 outcome=e_out,
                 idempotency_key=f"assign:{new_aid}:contractor:email",
             )
-        w_out = dispatcher.send_whatsapp(to_phone=new_phone, body_text=contractor_msg)
+        w_out = _send_whatsapp(
+            conn,
+            settings,
+            dispatcher,
+            to_phone=new_phone,
+            body_text=contractor_msg,
+            audience="CONTRACTOR",
+            assignment_id=new_aid,
+            grievance_id=g_id,
+            tracking_ref=str(tracking_ref),
+            idempotency_key=f"assign:{new_aid}:contractor:whatsapp",
+            template_variables=_assignment_template_variables(tracking_ref, new_aid),
+        )
         _record_comm_log(
             conn,
             assignment_id=new_aid,
@@ -2008,7 +2085,18 @@ def verify_completion_evidence(
                     outcome=e_out,
                     idempotency_key=f"ev_reject:{ev_id}:email",
                 )
-            w_out = dispatcher.send_whatsapp(to_phone=con_phone, body_text=rework_msg)
+            w_out = _send_whatsapp(
+                conn,
+                settings,
+                dispatcher,
+                to_phone=con_phone,
+                body_text=rework_msg,
+                audience="CONTRACTOR",
+                assignment_id=aid,
+                grievance_id=g_id,
+                tracking_ref=str(tracking_ref),
+                idempotency_key=f"ev_reject:{ev_id}:wa",
+            )
             _record_comm_log(
                 conn,
                 assignment_id=aid,
@@ -2256,6 +2344,86 @@ def sweep_confirmation_timeouts_and_calls(
     )
 
 
+def parse_contractor_decision(body_text: str | None) -> str | None:
+    """Read ACCEPT / REJECT / START_WORK; unclear replies return None and are left to the officer."""
+    text = (body_text or "").upper().replace("\u2019", "'")
+    words = re.findall(r"[A-Z']+", text)
+    found = set(words)
+    accepts = bool(found & {"ACCEPT", "ACCEPTED", "YES", "CONFIRM", "OK"})
+    # "NO" only counts alone, so that "no problem" is not a rejection.
+    rejects = bool(found & {"REJECT", "REJECTED", "DECLINE", "CANNOT"}) or words == ["NO"]
+    negated = bool(found & {"NOT", "NO", "NEVER", "DON'T", "DONT", "CAN'T", "CANT", "WON'T", "WONT"})
+    if "?" in text or (accepts and (rejects or negated)):
+        return None
+    if accepts:
+        return "ACCEPT"
+    if rejects:
+        not_rejecting = re.search(r"\b(NOT|NEVER|DON'?T|WON'?T) +(REJECT|DECLINE)", text)
+        return None if not_rejecting else "REJECT"
+    return "START_WORK" if "START" in found and not negated else None
+
+
+def record_whatsapp_reply_in_tx(
+    conn: Connection[Any],
+    *,
+    settings: Settings,
+    assignment_id: uuid.UUID,
+    from_e164: str,
+    body_text: str,
+    message_sid: str,
+    provider_name: str,
+) -> dict[str, Any]:
+    """Log a verified contractor reply and apply its decision if the assignment still allows it."""
+    row = conn.execute(
+        """
+        SELECT a.grievance_id, a.assignment_status, g.status
+        FROM app.contractor_assignments a
+        JOIN app.grievances g ON g.id = a.grievance_id
+        WHERE a.id = %s
+        FOR UPDATE OF a;
+        """,
+        (assignment_id,),
+    ).fetchone()
+    if row is None:
+        return {"processed": False, "reason": "no_matching_active_assignment"}
+    grievance_id, assignment_status, grievance_status = row
+
+    _record_comm_log(
+        conn,
+        assignment_id=assignment_id,
+        grievance_id=grievance_id,
+        audience="CONTRACTOR",
+        channel="WHATSAPP",
+        event_stage="CONTRACTOR_REPLY",
+        recipient_masked=mask_phone_for_display(from_e164),
+        subject=None,
+        body_preview=(body_text or "")[:500],
+        outcome=DeliveryOutcome(
+            delivery_status="RECEIVED",
+            provider_name=provider_name,
+            provider_message_sid=message_sid,
+        ),
+        idempotency_key=f"wa_inbound:{message_sid}",
+    )
+    decision = parse_contractor_decision(body_text)
+    required = "ACCEPTED" if decision == "START_WORK" else "PENDING_CONFIRMATION"
+    # A repeated or late reply is logged, but changes nothing.
+    if assignment_status != required or grievance_status in {"RESOLVED", "CLOSED"}:
+        decision = None
+    if decision:
+        _apply_contractor_decision_in_tx(
+            conn,
+            settings=settings,
+            assignment_id=assignment_id,
+            decision=decision,
+            note=f"WhatsApp reply: {(body_text or '')[:200]}",
+            actor_user_id=None,
+            actor_kind="system",
+            source_channel="whatsapp_inbound",
+        )
+    return {"processed": True, "assignment_id": str(assignment_id), "decision": decision}
+
+
 def handle_inbound_whatsapp_reply(
     *,
     from_address: str,
@@ -2268,19 +2436,10 @@ def handle_inbound_whatsapp_reply(
     if not from_e164 or not valid:
         return {"processed": False, "reason": "invalid_sender"}
 
-    text_upper = (body_text or "").strip().upper()
-    decision: str | None = None
-    if any(w in text_upper.split() for w in {"ACCEPT", "ACCEPTED", "YES", "CONFIRM", "OK"}):
-        decision = "ACCEPT"
-    elif any(w in text_upper.split() for w in {"REJECT", "REJECTED", "DECLINE", "NO", "CANNOT"}):
-        decision = "REJECT"
-    elif "START" in text_upper.split():
-        decision = "START_WORK"
-
     with open_backend_service_transaction(settings) as conn:
         match = conn.execute(
             """
-            SELECT a.id, a.grievance_id
+            SELECT a.id
             FROM app.contractor_assignments a
             JOIN app.field_contacts fc ON fc.id = a.contractor_contact_id
             WHERE a.assignment_status IN ('PENDING_CONFIRMATION', 'ACCEPTED')
@@ -2292,37 +2451,15 @@ def handle_inbound_whatsapp_reply(
         ).fetchone()
         if match is None:
             return {"processed": False, "reason": "no_matching_active_assignment"}
-        aid, gid = match
-
-        _record_comm_log(
+        return record_whatsapp_reply_in_tx(
             conn,
-            assignment_id=aid,
-            grievance_id=gid,
-            audience="CONTRACTOR",
-            channel="WHATSAPP",
-            event_stage="CONTRACTOR_REPLY",
-            recipient_masked=mask_phone_for_display(from_e164),
-            subject=None,
-            body_preview=(body_text or "")[:500],
-            outcome=DeliveryOutcome(
-                delivery_status="RECEIVED",
-                provider_name="twilio_whatsapp",
-                provider_message_sid=message_sid,
-            ),
-            idempotency_key=f"wa_inbound:{message_sid}",
+            settings=settings,
+            assignment_id=match[0],
+            from_e164=from_e164,
+            body_text=body_text,
+            message_sid=message_sid,
+            provider_name="twilio_whatsapp",
         )
-        if decision:
-            _apply_contractor_decision_in_tx(
-                conn,
-                settings=settings,
-                assignment_id=aid,
-                decision=decision,
-                note=f"WhatsApp reply: {(body_text or '')[:200]}",
-                actor_user_id=None,
-                actor_kind="system",
-                source_channel="whatsapp_inbound",
-            )
-        return {"processed": True, "assignment_id": str(aid), "decision": decision}
 
 
 def notify_citizen_grievance_forwarded_best_effort(

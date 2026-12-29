@@ -450,7 +450,11 @@ class HttpxMetaCloudWhatsAppTransport:
                     {
                         "type": "body",
                         "parameters": [
-                            {"type": "text", "text": str(request.template_variables[k])[:180]}
+                            # Meta rejects template parameters with newlines, tabs or long gaps.
+                            {
+                                "type": "text",
+                                "text": " ".join(str(request.template_variables[k]).split())[:180],
+                            }
                             for k in body_keys
                         ],
                     }

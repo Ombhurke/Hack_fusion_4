@@ -138,6 +138,12 @@ def get_integration_readiness(
     _require_staff_or_admin(actor, settings)
     has_db = bool(settings.database_url)
     has_smtp = bool(getattr(settings, "smtp_host", None) and getattr(settings, "smtp_user", None))
+    has_meta_wa = bool(
+        getattr(settings, "whatsapp_enabled", False)
+        and getattr(settings, "meta_whatsapp_access_token", None)
+        and getattr(settings, "meta_whatsapp_phone_number_id", None)
+    )
+    has_meta_send = bool(has_meta_wa and getattr(settings, "whatsapp_send_enabled", False))
     has_twilio = bool(
         getattr(settings, "twilio_account_sid", None)
         and getattr(settings, "twilio_auth_token", None)
@@ -164,12 +170,25 @@ def get_integration_readiness(
                 ),
             ),
             IntegrationSubsystemStatus(
-                subsystem="python_twilio_whatsapp_voice",
+                subsystem="python_meta_whatsapp",
+                status="configured_unverified" if has_meta_send else "not_configured",
+                note=(
+                    "Meta WhatsApp Cloud API credentials & send flag enabled; live send not probed."
+                    if has_meta_send
+                    else (
+                        "Meta WhatsApp credentials present, but WHATSAPP_SEND_ENABLED is false."
+                        if has_meta_wa
+                        else "Meta WhatsApp Cloud API credentials not configured."
+                    )
+                ),
+            ),
+            IntegrationSubsystemStatus(
+                subsystem="python_twilio_voice",
                 status="configured_unverified" if has_twilio else "not_configured",
                 note=(
-                    "Twilio credentials present; live dispatch requires valid recipient & template."
+                    "Twilio voice credentials present; live dispatch requires caller ID."
                     if has_twilio
-                    else "Twilio SID/Token not configured in server environment."
+                    else "Twilio voice fallback not configured (WhatsApp uses Meta Cloud API)."
                 ),
             ),
             IntegrationSubsystemStatus(

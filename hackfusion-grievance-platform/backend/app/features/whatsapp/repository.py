@@ -35,6 +35,7 @@ from app.core.config import Settings
 from app.core.database import open_backend_service_transaction
 from app.features.ai_case.guardrails import redact_secrets
 from app.features.whatsapp.correlation import (
+    TRACKING_REF_RE,
     OpenContractorDispatch,
     PendingVerificationCycle,
     correlate_citizen_verification_reply,
@@ -1403,6 +1404,31 @@ def _load_pending_verification_cycles(
     ]
 
 
+def _narrow_to_pending_assignment(
+    conn: Any,
+    dispatches: list[OpenContractorDispatch],
+) -> list[OpenContractorDispatch]:
+    """For a bare ACCEPT/REJECT, keep the only assignment still awaiting an answer.
+
+    Returns the input unchanged if several are waiting or any other work order is open.
+    """
+    ids = {d.work_order_task_id for d in dispatches}
+    if len(ids) < 2 or not all(_maybe_uuid(i) for i in ids):
+        return dispatches
+    rows = conn.execute(
+        """
+        SELECT id::text, assignment_status
+        FROM app.contractor_assignments
+        WHERE id = ANY(%s::uuid[])
+        """,
+        (list(ids),),
+    ).fetchall()
+    pending = {r[0] for r in rows if r[1] == "PENDING_CONFIRMATION"}
+    if len(rows) != len(ids) or len(pending) != 1:
+        return dispatches
+    return [d for d in dispatches if d.work_order_task_id in pending]
+
+
 def process_inbound_whatsapp_job(
     settings: Settings,
     *,
@@ -1421,6 +1447,10 @@ def process_inbound_whatsapp_job(
       `app.field_work_communications` insert, and exact-once wake on shared
       `app.v4_workflow_waits` (safe against concurrent Gmail/WhatsApp races!).
     """
+    from app.features.contractor_automation.service import (
+        parse_contractor_decision,
+        record_whatsapp_reply_in_tx,
+    )
     from app.features.v4_workspace.consultation_lifecycle import reconcile_citizen_reply_effect
     from app.features.v4_workspace.reply_lifecycle import (
         assess_inbound_reply_with_model,
@@ -1699,6 +1729,12 @@ def process_inbound_whatsapp_job(
                 result.update({"outcome": parsed.outcome, "clarification": parsed.clarification_prompt})
         else:
             # 2. Contractor coordination reply correlation & shared semantic evaluation.
+            if (
+                not reply_to_sid
+                and parse_contractor_decision(body_text) in {"ACCEPT", "REJECT"}
+                and not TRACKING_REF_RE.search(body_text)
+            ):
+                open_dispatches = _narrow_to_pending_assignment(conn, open_dispatches)
             corr = correlate_contractor_reply(
                 sender_e164=str(from_e164),
                 body_text=body_text,
@@ -1730,6 +1766,23 @@ def process_inbound_whatsapp_job(
                 result.update({"outcome": corr.outcome, "clarification": corr.clarification_prompt})
             else:
                 match = corr.matched
+                # Messages from the contractor workflow use the assignment ID as work order ID.
+                assignment_uuid = _maybe_uuid(match.work_order_task_id)
+                if assignment_uuid is not None:
+                    reply = record_whatsapp_reply_in_tx(
+                        conn,
+                        settings=settings,
+                        assignment_id=uuid.UUID(assignment_uuid),
+                        from_e164=str(from_e164),
+                        body_text=body_text,
+                        message_sid=message_sid,
+                        provider_name=(
+                            "meta_whatsapp"
+                            if settings.whatsapp_provider == "meta_cloud"
+                            else "twilio_whatsapp"
+                        ),
+                    )
+                    result["assignment_decision"] = reply.get("decision")
                 g_row = conn.execute(
                     """
                     SELECT g.department_id::text, COALESCE(d.source_department_id, 'D002'),
@@ -2097,6 +2150,8 @@ def process_inbound_whatsapp_job(
                         else ("reassessment_required" if reassessment_required else None)
                     )
                 )
+                if result.get("assignment_decision"):
+                    final_proc_status, final_err_code = "PROCESSED", None
                 pj["flow_kind"] = "contractor_coordination"
                 if reassessment_required:
                     pj["reassessment_required"] = True
@@ -2287,8 +2342,10 @@ def dispatch_queued_whatsapp_outbox(
                 within_24h = _is_within_24h_service_window(
                     conn, from_address=str(from_addr), recipient_e164=str(to_e164)
                 )
-                # No Meta templates policy: refuse outbound Meta Cloud sends outside the 24h window.
-                if settings.whatsapp_provider == "meta_cloud" and not within_24h:
+                # Outside the 24h window Meta delivers approved templates only. They are allowed
+                # for contractor messages; everything else stays blocked.
+                has_template = flow_kind == "contractor_coordination" and bool(tpl_ref)
+                if settings.whatsapp_provider == "meta_cloud" and not within_24h and not has_template:
                     block_reason = "OUTSIDE_24H_WINDOW_NO_TEMPLATES"
 
             # Recheck live case status, epoch, department scope & active cycle/task immediately before send.

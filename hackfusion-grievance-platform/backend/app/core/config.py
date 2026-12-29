@@ -73,7 +73,7 @@ class Settings(BaseSettings):
 
     # Shared WhatsApp Integration (fail-closed defaults; NEVER spends credits or sends unless BOTH
     # whatsapp_enabled=True and whatsapp_send_enabled=True with real server-side credentials).
-    # Provider: "twilio" (default for compatibility) or "meta_cloud" (Meta WhatsApp Cloud API).
+    # Provider: "twilio" (default for compatibility) or "meta_cloud" (Meta Cloud API; "meta" works too).
     whatsapp_enabled: bool = False
     whatsapp_send_enabled: bool = False
     whatsapp_provider: Literal["twilio", "meta_cloud"] = "twilio"
@@ -312,6 +312,11 @@ class Settings(BaseSettings):
     langsmith_endpoint: str = "https://api.smith.langchain.com"
     langsmith_project: str = "loksuno-grievance-platform"
     langsmith_tracing: bool | None = None
+
+    @field_validator("whatsapp_provider", mode="before")
+    @classmethod
+    def _normalize_whatsapp_provider(cls, value: Any) -> Any:
+        return "meta_cloud" if str(value).strip().lower() == "meta" else value
 
     @field_validator("cors_origins", mode="before")
     @classmethod

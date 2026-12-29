@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import hashlib
+import hmac
 import io
 import logging
 import re
+import uuid
 from dataclasses import dataclass
 from typing import Any
 
@@ -27,6 +30,7 @@ from app.features.contractor_automation.schemas import (
     MultiChannelReadinessResponse,
 )
 from app.features.notifications.service import SmtpNotificationTransport
+from app.features.whatsapp.repository import reserve_outbound_whatsapp_in_tx
 
 logger = logging.getLogger("loksuno.group3.transports")
 
@@ -130,6 +134,31 @@ def extract_gps_from_image_bytes(raw_bytes: bytes) -> tuple[float | None, float 
         return None, None, "unavailable"
 
 
+def uses_meta_whatsapp(settings: Settings) -> bool:
+    provider = (getattr(settings, "whatsapp_provider", None) or "").strip().lower()
+    if provider in ("meta", "meta_cloud"):
+        return True
+    if provider == "twilio":
+        return False
+    return bool(
+        (getattr(settings, "meta_whatsapp_access_token", None) or "").strip()
+        or (getattr(settings, "meta_whatsapp_phone_number_id", None) or "").strip()
+    )
+
+
+def _meta_whatsapp_missing(settings: Settings) -> list[str]:
+    missing: list[str] = []
+    if not bool(getattr(settings, "whatsapp_enabled", False)):
+        missing.append("WHATSAPP_ENABLED=false")
+    if not bool(getattr(settings, "whatsapp_send_enabled", False)):
+        missing.append("WHATSAPP_SEND_ENABLED=false")
+    if not (getattr(settings, "meta_whatsapp_access_token", None) or "").strip():
+        missing.append("META_WHATSAPP_ACCESS_TOKEN")
+    if not (getattr(settings, "meta_whatsapp_phone_number_id", None) or "").strip():
+        missing.append("META_WHATSAPP_PHONE_NUMBER_ID")
+    return missing
+
+
 def _build_twilio_client(settings: Settings) -> Client:
     sid = (settings.twilio_account_sid or "").strip()
     token = (settings.twilio_auth_token or "").strip()
@@ -207,7 +236,7 @@ def inspect_channel_readiness(
             ),
         )
 
-    # 2. WhatsApp Business API (Twilio)
+    # 2. WhatsApp Business API (Meta Cloud API preferred when configured; Twilio supported)
     tw_enabled = bool(settings.twilio_provider_enabled)
     tw_creds = bool(
         (settings.twilio_account_sid or "").strip()
@@ -219,32 +248,58 @@ def inspect_channel_readiness(
             )
         )
     )
-    wa_from = (settings.twilio_whatsapp_from or "").strip()
-    if tw_enabled and tw_creds and wa_from:
-        wa_item = ChannelReadinessItem(
-            channel="WHATSAPP",
-            configured=True,
-            mode="twilio_sandbox" if settings.twilio_sandbox_mode else "twilio_live",
-            sender_identity=wa_from,
-            reason=(
-                f"Twilio WhatsApp Business API ready (sandbox={settings.twilio_sandbox_mode})."
-            ),
-        )
+    if uses_meta_whatsapp(settings):
+        missing_meta = _meta_whatsapp_missing(settings)
+        display_num = (getattr(settings, "meta_whatsapp_display_number", None) or "").strip()
+        phone_id = (getattr(settings, "meta_whatsapp_phone_number_id", None) or "").strip()
+        if not missing_meta:
+            sender = (
+                mask_phone_for_display(display_num)
+                if display_num
+                else f"phone_id:{phone_id[-4:]}"
+            )
+            wa_item = ChannelReadinessItem(
+                channel="WHATSAPP",
+                configured=True,
+                mode="meta_cloud_api",
+                sender_identity=sender,
+                reason="Meta WhatsApp Cloud API ready (Graph API outbound enabled).",
+            )
+        else:
+            wa_item = ChannelReadinessItem(
+                channel="WHATSAPP",
+                configured=False,
+                mode="meta_cloud_api",
+                sender_identity=mask_phone_for_display(display_num) if display_num else None,
+                reason="Meta WhatsApp Cloud API unconfigured: " + ", ".join(missing_meta),
+            )
     else:
-        missing = []
-        if not tw_enabled:
-            missing.append("TWILIO_PROVIDER_ENABLED=false")
-        if not tw_creds:
-            missing.append("TWILIO_ACCOUNT_SID/TWILIO_AUTH_TOKEN")
-        if not wa_from:
-            missing.append("TWILIO_WHATSAPP_FROM")
-        wa_item = ChannelReadinessItem(
-            channel="WHATSAPP",
-            configured=False,
-            mode="disabled",
-            sender_identity=None,
-            reason="WhatsApp unconfigured: " + ", ".join(missing),
-        )
+        wa_from = (settings.twilio_whatsapp_from or "").strip()
+        if tw_enabled and tw_creds and wa_from:
+            wa_item = ChannelReadinessItem(
+                channel="WHATSAPP",
+                configured=True,
+                mode="twilio_sandbox" if settings.twilio_sandbox_mode else "twilio_live",
+                sender_identity=wa_from,
+                reason=(
+                    f"Twilio WhatsApp Business API ready (sandbox={settings.twilio_sandbox_mode})."
+                ),
+            )
+        else:
+            missing = []
+            if not tw_enabled:
+                missing.append("TWILIO_PROVIDER_ENABLED=false")
+            if not tw_creds:
+                missing.append("TWILIO_ACCOUNT_SID/TWILIO_AUTH_TOKEN")
+            if not wa_from:
+                missing.append("TWILIO_WHATSAPP_FROM")
+            wa_item = ChannelReadinessItem(
+                channel="WHATSAPP",
+                configured=False,
+                mode="disabled",
+                sender_identity=None,
+                reason="WhatsApp unconfigured: " + ", ".join(missing),
+            )
 
     # 3. Phone Call Fallback (Twilio Programmable Voice)
     voice_from = (settings.twilio_voice_from or "").strip()
@@ -281,6 +336,116 @@ def inspect_channel_readiness(
         whatsapp=wa_item,
         voice_call=voice_item,
     )
+
+
+def queue_meta_whatsapp(
+    conn: Connection[Any],
+    settings: Settings,
+    *,
+    audience: str,
+    assignment_id: uuid.UUID | None,
+    grievance_id: uuid.UUID,
+    tracking_ref: str,
+    to_phone: str | None,
+    body_text: str,
+    idempotency_key: str,
+    template_variables: dict[str, str] | None = None,
+) -> DeliveryOutcome:
+    """Queue a message on the shared WhatsApp outbox, in the caller's transaction.
+
+    The caller must already have authorized the actor for this grievance.
+    `template_variables` lets the contractor template be used when the 24h window is closed.
+    """
+
+    def _outcome(
+        kind: DeliveryStatusKind, code: str | None = None, detail: str | None = None
+    ) -> DeliveryOutcome:
+        return DeliveryOutcome(
+            delivery_status=kind,
+            provider_name="meta_whatsapp",
+            error_code=code,
+            error_detail=detail,
+        )
+
+    missing = _meta_whatsapp_missing(settings)
+    if missing:
+        return _outcome(
+            "PROVIDER_NOT_CONFIGURED",
+            "META_WHATSAPP_NOT_CONFIGURED",
+            "Meta WhatsApp Cloud API missing: " + ", ".join(missing),
+        )
+    e164, valid = normalize_e164_phone(to_phone)
+    if not e164 or not valid:
+        return _outcome(
+            "FAILED", "INVALID_PHONE", "Recipient has no valid E.164 WhatsApp phone number."
+        )
+
+    to_contractor = audience == "CONTRACTOR"
+    try:
+        # Savepoint: a queue failure must not undo the officer's assignment.
+        with conn.transaction():
+            # Officers can only read the outbox, so write as the worker role, then switch back.
+            previous = conn.execute(
+                """
+                SELECT current_setting('role'),
+                       COALESCE(current_setting('app.execution_context', true), '');
+                """
+            ).fetchone()
+            assert previous is not None
+            set_role = (
+                "SELECT set_config('role', %s, true), "
+                "set_config('app.execution_context', %s, true);"
+            )
+            conn.execute(set_role, ("loksuno_service_worker", "backend_worker"))
+            case = conn.execute(
+                """
+                SELECT g.department_id, g.version, g.citizen_user_id, a.contractor_contact_id,
+                       COALESCE((
+                           SELECT t.epoch FROM app.v4_workflow_threads t
+                           WHERE t.grievance_id = g.id OR t.case_id = g.id::text
+                           ORDER BY t.updated_at DESC
+                           LIMIT 1
+                       ), 1)
+                FROM app.grievances g
+                LEFT JOIN app.contractor_assignments a ON a.id = %s
+                WHERE g.id = %s;
+                """,
+                (assignment_id, grievance_id),
+            ).fetchone()
+            assert case is not None
+            dept_id, version, citizen_id, contact_id, epoch = case
+            result, info = reserve_outbound_whatsapp_in_tx(
+                conn,
+                settings,
+                flow_kind="contractor_coordination" if to_contractor else "milestone_notification",
+                idempotency_key=idempotency_key,
+                to_e164=e164,
+                body_text=body_text,
+                grievance_id=str(grievance_id),
+                department_id=str(dept_id),
+                work_order_id=str(assignment_id or grievance_id),
+                tracking_ref=tracking_ref,
+                template_name=(
+                    settings.meta_whatsapp_template_contractor_name if template_variables else None
+                ),
+                template_variables=template_variables,
+                workflow_epoch=int(epoch),
+                case_version=version,
+                # The outbox rechecks consent and the current number from these before sending.
+                contact_id=str(contact_id) if to_contractor else None,
+                recipient_user_id=None if to_contractor else str(citizen_id),
+            )
+            conn.execute(set_role, (previous[0], previous[1]))
+    except (errors.Error, AssertionError) as exc:
+        logger.warning("whatsapp queue failed: %s", type(exc).__name__)
+        return _outcome(
+            "FAILED", "WHATSAPP_QUEUE_ERROR", "The message could not be added to the queue."
+        )
+    if result in {"reserved", "duplicate"}:
+        return _outcome("QUEUED")
+    if info == "RECIPIENT_NOT_ALLOWLISTED":
+        return _outcome("SKIPPED_SANDBOX_POLICY", info, "Recipient is not on the allowlist.")
+    return _outcome("FAILED", info, f"Blocked by WhatsApp sending rules: {info}")
 
 
 class MultiChannelDispatcher:
@@ -354,6 +519,7 @@ class MultiChannelDispatcher:
         to_phone: str | None,
         body_text: str,
     ) -> DeliveryOutcome:
+        """Send directly through Twilio. Meta messages go through `queue_meta_whatsapp`."""
         s = self._settings
         if not s.twilio_provider_enabled:
             return DeliveryOutcome(
@@ -474,6 +640,20 @@ class MultiChannelDispatcher:
                 error_code="TWILIO_VOICE_ERROR",
                 error_detail=redact_secrets(str(exc))[:300],
             )
+
+
+def validate_meta_webhook_signature(
+    settings: Settings,
+    *,
+    raw_body: bytes,
+    signature_header: str | None,
+) -> bool:
+    """Verify Meta WhatsApp Cloud API X-Hub-Signature-256 HMAC-SHA256 webhook signature."""
+    secret = (getattr(settings, "meta_whatsapp_app_secret", None) or "").strip()
+    if not secret or not signature_header:
+        return False
+    expected = "sha256=" + hmac.new(secret.encode("utf-8"), raw_body, hashlib.sha256).hexdigest()
+    return hmac.compare_digest(expected, signature_header.strip())
 
 
 def validate_twilio_signature(
