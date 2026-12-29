@@ -325,9 +325,8 @@ export const AuditComparisonPanelContent: React.FC<AuditComparisonPanelProps> = 
   return (
     <WorkspaceShell
       workspaceLabel="OFFICER WORKSPACE"
-      breadcrumb="LOKSUNO / OFFICER"
       title={t('officerAudit.navTab')}
-      subtitle={t('officerAudit.portalSubtitle')}
+      subtitle="Compare what AI suggested against every final officer decision."
       navItems={getOfficerNavItems('/officer/audit', { isAdmin })}
       userLabel={authSession.email}
       onSignOut={() => void signOutAndRedirectToLogin()}

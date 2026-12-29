@@ -94,9 +94,8 @@ export const OfficerAnalyticsHubContent: React.FC<OfficerAnalyticsHubPageProps> 
   return (
     <WorkspaceShell
       workspaceLabel="OFFICER WORKSPACE"
-      breadcrumb="LOKSUNO / OFFICER / INSIGHTS"
       title="Insights"
-      subtitle="Department performance, SLA scorecards, intake trends, staff workload distribution, pivot drilldowns, and geographic clusters."
+      subtitle="Spot bottlenecks, track SLA pace, and see where every ward stands."
       navItems={getOfficerNavItems('/officer/insights', { isAdmin })}
       userLabel={authSession.email}
       onSignOut={() => void signOutAndRedirectToLogin()}

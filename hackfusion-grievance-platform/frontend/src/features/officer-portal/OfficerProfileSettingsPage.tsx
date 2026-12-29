@@ -70,9 +70,8 @@ export const OfficerProfileSettingsPage: React.FC<{ mode?: 'profile' | 'settings
       <LocaleProvider>
         <WorkspaceShell
           workspaceLabel="OFFICER WORKSPACE"
-          breadcrumb="LOKSUNO / OFFICER"
           title={mode === 'settings' ? 'Officer Settings' : 'Officer Profile'}
-          subtitle="Manage your queue preferences, SLA alerts, language, accessibility, and review active department assignments."
+          subtitle="Tune your queue layout, alerts, language, and accessibility in one place."
           navItems={getOfficerNavItems('/officer/settings', { isAdmin })}
           userLabel={context?.email ?? context?.display_name ?? null}
           showEmergencyCall={false}

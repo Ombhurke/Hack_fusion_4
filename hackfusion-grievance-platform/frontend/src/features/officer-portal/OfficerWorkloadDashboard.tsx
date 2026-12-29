@@ -672,8 +672,8 @@ export const OfficerWorkloadDashboardContent: React.FC<OfficerWorkloadDashboardP
   return (
     <WorkspaceShell
       workspaceLabel="OFFICER WORKSPACE"
-      breadcrumb="LOKSUNO / OFFICER"
       title={t('officerWorkload.heading')}
+      subtitle="Balance active cases across officers and clear unassigned queues faster."
       navItems={getOfficerNavItems(activeNavPath, { isAdmin: getCachedOfficerIsAdmin() })}
       userLabel={authSession.email}
       onSignOut={() => void signOutAndRedirectToLogin()}

@@ -33,12 +33,23 @@ export const CalendarMonthView: React.FC<CalendarMonthViewProps> = ({
   const firstDateObj = new Date(`${startDate}T00:00:00Z`)
   const jsDay = firstDateObj.getUTCDay() // 0=Sun..6=Sat
   const leadingBlanks = (jsDay + 6) % 7 // 0=Mon..6=Sun
+  const monthHeading = Number.isNaN(firstDateObj.getTime())
+    ? startDate.slice(0, 7)
+    : new Intl.DateTimeFormat('en-IN', {
+        month: 'long',
+        year: 'numeric',
+        timeZone: 'UTC',
+      }).format(firstDateObj)
 
   return (
     <section
       aria-label={t('officerCalendar.views.month')}
       className="rounded-lg border border-[var(--ls-border)] bg-white p-4 shadow-xs"
     >
+      <div className="mb-3 flex items-center justify-between border-b border-[var(--ls-border)] pb-2.5">
+        <h2 className="text-base font-semibold text-[var(--ls-ink)]">{monthHeading}</h2>
+      </div>
+
       <div className="grid grid-cols-7 gap-2 border-b border-[var(--ls-border)] pb-2 text-center text-xs font-medium text-[var(--ls-muted)]">
         {WEEKDAY_KEYS.map((dayKey) => (
           <div key={dayKey}>{t(`officerCalendar.weekdays.${dayKey}`)}</div>

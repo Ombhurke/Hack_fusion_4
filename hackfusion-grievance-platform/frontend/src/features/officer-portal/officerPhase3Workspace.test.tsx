@@ -160,6 +160,13 @@ describe('Phase 3 Officer & Supervisor Workspace Redesign', () => {
     await waitFor(() => {
       expect(screen.getAllByText('Valve damage near market').length).toBeGreaterThan(0)
     })
+    expect(screen.queryByText('LOKSUNO / OFFICER / INBOX')).not.toBeInTheDocument()
+    expect(screen.queryByText('LOW_CONFIDENCE')).not.toBeInTheDocument()
+    expect(
+      screen.getByText(
+        'Everything needing your decision—triage, alerts, and replies—in one calm queue.',
+      ),
+    ).toBeInTheDocument()
     expect(screen.getByRole('list', { name: 'Unified actionable officer inbox cards' })).toBeInTheDocument()
 
     expect(screen.getByText(/Some sources could not load/i)).toBeInTheDocument()

@@ -287,9 +287,8 @@ export const OfficerPivotReportPageContent: React.FC = () => {
   return (
     <WorkspaceShell
       workspaceLabel="OFFICER WORKSPACE"
-      breadcrumb="LOKSUNO / OFFICER"
       title={t('officerPivot.navTab')}
-      subtitle={t('officerPivot.portalSubtitle')}
+      subtitle="Slice department workload by category, ward, priority, and status."
       navItems={getOfficerNavItems('/officer/analytics', { isAdmin: getCachedOfficerIsAdmin() })}
       userLabel={authSession.email}
       onSignOut={() => void signOutAndRedirectToLogin()}

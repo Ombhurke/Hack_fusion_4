@@ -586,7 +586,6 @@ export function App() {
     // Officer & Department Admin Portal (strictly guarded before any officer UI mounts)
     if (pathname.startsWith('/officer')) {
       const officerView = (searchParams.get('view') ?? '').trim().toLowerCase()
-      const officerLayout = (searchParams.get('layout') ?? '').trim().toLowerCase()
       const officerTab = searchParams.get('tab')
       const officerTrackingRef = resolveOfficerTrackingRef(pathname, search)
 
@@ -606,7 +605,7 @@ export function App() {
       } else if (pathname === '/officer/grievances') {
         officerNode = (
           <OfficerWorkQueuePage
-            key={`queue-${officerLayout || officerView || 'all'}`}
+            key={`queue-${officerView || 'all'}`}
             initialViewMode={
               officerView === 'priority' || officerView === 'sla' ? 'priority_queue' : 'work_queue'
             }

@@ -417,9 +417,8 @@ export const OfficerTrendsPageContent: React.FC = () => {
   return (
     <WorkspaceShell
       workspaceLabel="OFFICER WORKSPACE"
-      breadcrumb="LOKSUNO / OFFICER"
       title={t('officerTrends.navTab')}
-      subtitle={t('officerTrends.portalSubtitle')}
+      subtitle="Spot intake spikes and backlog shifts early across time."
       navItems={getOfficerNavItems('/officer/analytics', { isAdmin: getCachedOfficerIsAdmin() })}
       userLabel={authSession.email}
       onSignOut={() => void signOutAndRedirectToLogin()}

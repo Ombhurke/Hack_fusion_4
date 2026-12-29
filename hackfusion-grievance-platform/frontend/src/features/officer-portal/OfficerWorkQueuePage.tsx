@@ -831,6 +831,20 @@ export const OfficerWorkQueueContent: React.FC<OfficerWorkQueueContentProps> = (
     [formatDateTime, t, tDynamic],
   )
 
+  useEffect(() => {
+    if (typeof window === 'undefined') return
+    const syncLayoutFromUrl = () => {
+      const p = new URLSearchParams(window.location.search)
+      const nextLayout: QueueLayoutMode =
+        p.get('layout') === 'calendar' || window.location.pathname.startsWith('/officer/calendar')
+          ? 'calendar'
+          : 'list'
+      setLayoutMode(nextLayout)
+    }
+    window.addEventListener('popstate', syncLayoutFromUrl)
+    return () => window.removeEventListener('popstate', syncLayoutFromUrl)
+  }, [])
+
   if (authChecking) {
     return <OfficerShellSkeleton label={t('officerQueue.loading')} activePath="/officer/grievances" />
   }
@@ -851,6 +865,24 @@ export const OfficerWorkQueueContent: React.FC<OfficerWorkQueueContentProps> = (
 
   const isSplitPaneOpen = Boolean(selectedCase)
 
+  const handleLayoutModeChange = (nextMode: QueueLayoutMode) => {
+    setLayoutMode(nextMode)
+    if (typeof window !== 'undefined' && window.location.pathname.startsWith('/officer')) {
+      const url = new URL(window.location.href)
+      if (nextMode === 'calendar') {
+        url.searchParams.set('layout', 'calendar')
+      } else {
+        url.searchParams.delete('layout')
+        url.searchParams.delete('calView')
+        url.searchParams.delete('calDate')
+      }
+      const nextUrl = `${url.pathname}${url.search}${url.hash}`
+      if (nextUrl !== `${window.location.pathname}${window.location.search}${window.location.hash}`) {
+        window.history.pushState({}, '', nextUrl)
+      }
+    }
+  }
+
   const toolbarLeading = (
     <div className="flex flex-wrap items-center gap-2">
       <ContextualSelector
@@ -867,7 +899,7 @@ export const OfficerWorkQueueContent: React.FC<OfficerWorkQueueContentProps> = (
           { value: 'list', label: 'List' },
           { value: 'calendar', label: 'Calendar' },
         ]}
-        onChange={(next) => setLayoutMode(next as QueueLayoutMode)}
+        onChange={(next) => handleLayoutModeChange(next as QueueLayoutMode)}
       />
     </div>
   )
@@ -1405,15 +1437,11 @@ export const OfficerWorkQueueContent: React.FC<OfficerWorkQueueContentProps> = (
     <StaffScopeContext.Provider value={effectiveStaffScope}>
       <WorkspaceShell
         workspaceLabel="OFFICER WORKSPACE"
-        breadcrumb="LOKSUNO / OFFICER / GRIEVANCES"
         title={pageTitle}
         subtitle={
           scopeSource
-            ? t('officerQueue.scopeSummary', {
-                departments: scopeSource.permitted_departments.map((d) => d.department_name).join(', '),
-                roles: scopeSource.staff_roles.join(', '),
-              })
-            : t('officerQueue.subtitle')
+            ? `Active cases in ${scopeSource.permitted_departments.map((d) => d.department_name).join(', ')}—filter, prioritize, and resolve.`
+            : 'Your department grievances, ready to sort, review, and move forward.'
         }
         navItems={getOfficerNavItems('/officer/grievances', { isAdmin })}
         userLabel={authSession.email}
@@ -1456,7 +1484,7 @@ export const OfficerWorkQueueContent: React.FC<OfficerWorkQueueContentProps> = (
           ) : (
             <SplitWorkspace
               resizable
-              independentScroll
+              independentScroll={layoutMode === 'list' && isSplitPaneOpen}
               listWidthPx={prefs.listPaneWidthPx}
               onListWidthChange={(w) => updatePref('listPaneWidthPx', w)}
               listPane={listPane}

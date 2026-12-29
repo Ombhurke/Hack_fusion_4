@@ -50,9 +50,8 @@ const OfficerEscalationsReviewContent: React.FC<OfficerEscalationsReviewPageProp
   return (
     <WorkspaceShell
       workspaceLabel="OFFICER WORKSPACE"
-      breadcrumb="LOKSUNO / OFFICER / REVIEWS & ESCALATIONS"
       title="Reviews & SLA Escalations"
-      subtitle="Unified queue for classification triage, SLA breach escalations, citizen record corrections, and related incident links."
+      subtitle="Clear triage flags, SLA escalations, and citizen corrections before cases stall."
       navItems={navItems}
       showEmergencyCall={false}
     >

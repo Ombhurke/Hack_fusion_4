@@ -447,7 +447,6 @@ const OfficerInboxContent: React.FC<OfficerInboxPageProps> = ({ initialSection =
         renderCell: (row) => (
           <div className="min-w-0 max-w-xl">
             <div className="truncate text-sm font-medium text-[var(--ls-ink)]">{row.title}</div>
-            <div className="truncate text-xs text-[var(--ls-muted)]">{row.detail}</div>
           </div>
         ),
       },
@@ -488,9 +487,8 @@ const OfficerInboxContent: React.FC<OfficerInboxPageProps> = ({ initialSection =
   return (
     <WorkspaceShell
       workspaceLabel="OFFICER WORKSPACE"
-      breadcrumb="LOKSUNO / OFFICER / INBOX"
       title="Inbox"
-      subtitle="Actionable items across your authorized queues. Select a source view or open any item."
+      subtitle="Everything needing your decision—triage, alerts, and replies—in one calm queue."
       navItems={getOfficerNavItems('/officer/inbox', { isAdmin })}
       userLabel={userEmail}
       onSignOut={() => void signOutAndRedirectToLogin()}
@@ -566,7 +564,6 @@ const OfficerInboxContent: React.FC<OfficerInboxPageProps> = ({ initialSection =
                       <p className="text-sm font-medium text-[var(--ls-ink)] break-words">
                         {row.title}
                       </p>
-                      <p className="text-xs text-[var(--ls-muted)] break-words">{row.detail}</p>
                       <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-[11px] text-[var(--ls-muted)]">
                         <span className="font-mono font-medium text-[var(--ls-ink)]">
                           {row.reference}
