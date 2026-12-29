@@ -1112,6 +1112,22 @@ def fetch_validate_and_store_meta_media(
     }
 
 
+_PLACEHOLDER_UUIDS = frozenset(
+    {
+        "00000000-0000-0000-0000-000000000000",
+        "00000000-0000-0000-0000-000000000001",
+    }
+)
+
+
+def _valid_real_uuid(value: Any) -> uuid.UUID | None:
+    """Return a real parsed UUID, rejecting nil/placeholder IDs."""
+    parsed = _maybe_uuid(value)
+    if parsed is None or parsed in _PLACEHOLDER_UUIDS:
+        return None
+    return uuid.UUID(parsed)
+
+
 def _ingest_inbound_media_to_canonical_table(
     conn: Any,
     settings: Settings,
@@ -1128,7 +1144,44 @@ def _ingest_inbound_media_to_canonical_table(
     from app.services.evidence_service import SupabaseStorageGateway
     from app.services.evidence_validation import EvidenceValidationError, validate_evidence_payload
 
-    dept_uuid = uuid.UUID(department_id) if _maybe_uuid(department_id) else uuid.UUID("00000000-0000-0000-0000-000000000001")
+    dept_uuid = _valid_real_uuid(department_id)
+    grievance_uuid = _valid_real_uuid(grievance_id)
+    if dept_uuid is None or grievance_uuid is None:
+        rej_reason = (
+            "MISSING_OR_INVALID_DEPARTMENT_ID"
+            if dept_uuid is None
+            else "MISSING_OR_INVALID_GRIEVANCE_ID"
+        )
+        for idx, item in enumerate(media_items):
+            safe_name = safe_attachment_name(item.get("filename") or "whatsapp_media.bin")
+            declared_mime = str(item.get("mime_type") or "application/octet-stream")
+            meta_media_id = str(item.get("media_id") or "").strip() or None
+            conn.execute(
+                """
+                INSERT INTO app.whatsapp_inbound_attachments (
+                    webhook_event_id, grievance_id, media_index,
+                    provider_media_id, provider_media_url, filename,
+                    declared_mime_type, size_bytes, exif_stripped,
+                    validation_status, rejection_reason
+                ) VALUES (
+                    %s::uuid, %s::uuid, %s,
+                    %s, NULL, %s,
+                    %s, 0, false,
+                    'REJECTED', %s
+                )
+                ON CONFLICT (webhook_event_id, media_index) DO NOTHING
+                """,
+                (
+                    webhook_event_id,
+                    str(grievance_uuid) if grievance_uuid is not None else None,
+                    idx,
+                    meta_media_id,
+                    safe_name,
+                    declared_mime,
+                    rej_reason,
+                ),
+            )
+        return 0, len(media_items)
     validated_cnt = 0
     failed_cnt = 0
 
@@ -1226,7 +1279,7 @@ def _ingest_inbound_media_to_canonical_table(
                 raw_filename=safe_name,
                 declared_mime_type=actual_mime or declared_mime,
                 user_id=dept_uuid,
-                grievance_id=uuid.UUID("00000000-0000-0000-0000-000000000001"),
+                grievance_id=grievance_uuid,
                 allowed_mime_types=settings.evidence_allowed_mime_types,
                 max_file_size_mb=settings.evidence_max_file_size_mb,
             )
@@ -1320,11 +1373,17 @@ def _load_open_contractor_dispatches(
                wd.work_order_id, COALESCE(wd.case_epoch, 1),
                COALESCE(wd.case_version, g.version, 1),
                wd.provider_message_sid, wd.recipient_address,
-               COALESCE(t.epoch, 1)
+               COALESCE(t.epoch, 1),
+               ca.id::text AS explicit_assignment_id
         FROM app.whatsapp_dispatches wd
         JOIN app.grievances g ON g.id = wd.grievance_id
         LEFT JOIN app.v4_workflow_threads t
           ON t.grievance_id = wd.grievance_id OR t.case_id = wd.grievance_id::text
+        LEFT JOIN app.contractor_assignments ca
+          ON ca.id::text = wd.work_order_id
+         AND ca.grievance_id = wd.grievance_id
+         AND ca.id::text <> wd.grievance_id::text
+         AND (wd.contact_id IS NULL OR ca.contractor_contact_id = wd.contact_id)
         WHERE wd.flow_kind = 'contractor_coordination'
           AND wd.recipient_address = %s
           AND wd.status IN ('QUEUED', 'SENDING', 'SENT', 'DELIVERED', 'READ')
@@ -1333,14 +1392,21 @@ def _load_open_contractor_dispatches(
         """,
         (sender_e164,),
     ).fetchall()
-    grouped: dict[tuple[str, str, int], tuple[str, int, str, set[str]]] = {}
+    grouped: dict[tuple[str, str, int], tuple[str, int, str, set[str], str | None]] = {}
     epochs: dict[str, int] = {}
-    for gid, ref, wo_id, ep, ver, sid, rec_addr, live_ep in rows:
+    for row in rows:
+        gid, ref, wo_id, ep, ver, sid, rec_addr, live_ep = row[:8]
+        explicit_ca_id = str(row[8]) if len(row) > 8 and row[8] else None
         key = (str(gid), str(wo_id), int(ep))
         epochs[str(gid)] = int(live_ep)
-        entry = grouped.setdefault(key, (str(ref or ""), int(ver), str(rec_addr), set()))
+        entry = grouped.setdefault(
+            key,
+            (str(ref or ""), int(ver), str(rec_addr), set(), explicit_ca_id),
+        )
         if sid:
             entry[3].add(str(sid))
+        if explicit_ca_id and not entry[4]:
+            grouped[key] = (entry[0], entry[1], entry[2], entry[3], explicit_ca_id)
     dispatches = [
         OpenContractorDispatch(
             case_id=gid,
@@ -1350,6 +1416,7 @@ def _load_open_contractor_dispatches(
             case_version=val[1],
             outbound_message_sids=frozenset(val[3]),
             contact_e164=val[2],
+            explicit_assignment_id=val[4],
         )
         for (gid, wo_id, ep), val in grouped.items()
     ]
@@ -1408,12 +1475,15 @@ def _narrow_to_pending_assignment(
     conn: Any,
     dispatches: list[OpenContractorDispatch],
 ) -> list[OpenContractorDispatch]:
-    """For a bare ACCEPT/REJECT, keep the only assignment still awaiting an answer.
+    """For a bare ACCEPT/REJECT, keep the only explicit assignment still awaiting an answer.
 
-    Returns the input unchanged if several are waiting or any other work order is open.
+    Never infers contractor assignments from UUID-shaped V4 work-order task IDs.
+    Returns the input unchanged if any dispatch lacks an explicit assignment ID or is ambiguous.
     """
-    ids = {d.work_order_task_id for d in dispatches}
-    if len(ids) < 2 or not all(_maybe_uuid(i) for i in ids):
+    explicit_ids = {d.explicit_assignment_id for d in dispatches if d.explicit_assignment_id}
+    if len(explicit_ids) != len(dispatches) or len(explicit_ids) < 2:
+        return dispatches
+    if not all(_valid_real_uuid(i) is not None for i in explicit_ids):
         return dispatches
     rows = conn.execute(
         """
@@ -1421,12 +1491,12 @@ def _narrow_to_pending_assignment(
         FROM app.contractor_assignments
         WHERE id = ANY(%s::uuid[])
         """,
-        (list(ids),),
+        (list(explicit_ids),),
     ).fetchall()
     pending = {r[0] for r in rows if r[1] == "PENDING_CONFIRMATION"}
-    if len(rows) != len(ids) or len(pending) != 1:
+    if len(rows) != len(explicit_ids) or len(pending) != 1:
         return dispatches
-    return [d for d in dispatches if d.work_order_task_id in pending]
+    return [d for d in dispatches if d.explicit_assignment_id in pending]
 
 
 def process_inbound_whatsapp_job(
@@ -1766,13 +1836,77 @@ def process_inbound_whatsapp_job(
                 result.update({"outcome": corr.outcome, "clarification": corr.clarification_prompt})
             else:
                 match = corr.matched
-                # Messages from the contractor workflow use the assignment ID as work order ID.
-                assignment_uuid = _maybe_uuid(match.work_order_task_id)
-                if assignment_uuid is not None:
+                case_uuid = _valid_real_uuid(match.case_id)
+                if case_uuid is None:
+                    pj["flow_kind"] = "uncorrelated"
+                    pj["reason_code"] = "INVALID_GRIEVANCE_ID"
+                    conn.execute(
+                        """
+                        UPDATE app.twilio_webhook_events
+                        SET processing_status = 'UNMATCHED',
+                            error_code = 'INVALID_GRIEVANCE_ID',
+                            payload_json = %s::jsonb,
+                            processed_at = now()
+                        WHERE id = %s::uuid
+                        """,
+                        (json.dumps(pj), ev_id),
+                    )
+                    result.update(
+                        {
+                            "outcome": "invalid_grievance_id",
+                            "error_code": "INVALID_GRIEVANCE_ID",
+                        }
+                    )
+                    return result
+
+                g_row = conn.execute(
+                    """
+                    SELECT g.department_id::text, d.source_department_id,
+                           g.category_id, NULL::text AS subcategory, g.title, g.status
+                    FROM app.grievances g
+                    JOIN app.departments d ON d.id = g.department_id
+                    WHERE g.id = %s::uuid
+                    """,
+                    (match.case_id,),
+                ).fetchone()
+                raw_dept_id = str(g_row[0]).strip() if (g_row and g_row[0] is not None) else ""
+                dept_uuid = _valid_real_uuid(raw_dept_id)
+                dept_code = str(g_row[1]).strip() if (g_row and g_row[1] is not None) else ""
+                if g_row is None or dept_uuid is None or not dept_code:
+                    pj["flow_kind"] = "uncorrelated"
+                    pj["reason_code"] = "MISSING_AUTHORITATIVE_DEPARTMENT"
+                    conn.execute(
+                        """
+                        UPDATE app.twilio_webhook_events
+                        SET processing_status = 'UNMATCHED',
+                            grievance_id = %s::uuid,
+                            error_code = 'MISSING_AUTHORITATIVE_DEPARTMENT',
+                            payload_json = %s::jsonb,
+                            processed_at = now()
+                        WHERE id = %s::uuid
+                        """,
+                        (match.case_id, json.dumps(pj), ev_id),
+                    )
+                    result.update(
+                        {
+                            "outcome": "missing_authoritative_department",
+                            "error_code": "MISSING_AUTHORITATIVE_DEPARTMENT",
+                        }
+                    )
+                    return result
+
+                dept_id = str(dept_uuid)
+                case_status = str(g_row[5] or "").upper()
+                is_closed_case = case_status in {"CLOSED", "RESOLVED", "CANCELLED"}
+
+                # Only route to Group 3 contractor assignment when explicit verified assignment_id
+                # is present (NEVER infer from a UUID-shaped V4 work_order_task_id or grievance_id).
+                explicit_ca_uuid = _valid_real_uuid(match.explicit_assignment_id)
+                if explicit_ca_uuid is not None and explicit_ca_uuid != case_uuid:
                     reply = record_whatsapp_reply_in_tx(
                         conn,
                         settings=settings,
-                        assignment_id=uuid.UUID(assignment_uuid),
+                        assignment_id=explicit_ca_uuid,
                         from_e164=str(from_e164),
                         body_text=body_text,
                         message_sid=message_sid,
@@ -1783,20 +1917,10 @@ def process_inbound_whatsapp_job(
                         ),
                     )
                     result["assignment_decision"] = reply.get("decision")
-                g_row = conn.execute(
-                    """
-                    SELECT g.department_id::text, COALESCE(d.source_department_id, 'D002'),
-                           g.category_id, NULL::text AS subcategory, g.title, g.status
-                    FROM app.grievances g
-                    JOIN app.departments d ON d.id = g.department_id
-                    WHERE g.id = %s::uuid
-                    """,
-                    (match.case_id,),
-                ).fetchone()
-                dept_id = str(g_row[0]) if g_row else None
-                dept_code = str(g_row[1]) if g_row else "D002"
-                case_status = str(g_row[5] or "").upper() if g_row else ""
-                is_closed_case = case_status in {"CLOSED", "RESOLVED", "CANCELLED"}
+                elif _maybe_uuid(match.work_order_task_id) is not None and explicit_ca_uuid is None:
+                    # Preserve audit reason without mutating any contractor assignment.
+                    pj["assignment_link_status"] = "not_inferred_from_task_id"
+                    result["assignment_link_status"] = "not_inferred_from_task_id"
 
                 valid_media, failed_media = (0, 0)
                 if media_items:
@@ -3255,7 +3379,7 @@ def recover_inbound_whatsapp_media(
         ev_proc = str(r[15]) if r[15] else None
         ev_err = str(r[16]) if r[16] else None
         dept_id_str = str(r[18] or r[19] or "")
-        dept_uuid = uuid.UUID(dept_id_str) if _maybe_uuid(dept_id_str) else uuid.UUID("00000000-0000-0000-0000-000000000001")
+        dept_uuid = _valid_real_uuid(dept_id_str)
         comm_deliv = str(r[20]) if r[20] else None
         comm_interp = str(r[21]) if r[21] else None
         case_epoch = int(r[24]) if r[24] is not None else 1
@@ -3271,6 +3395,20 @@ def recover_inbound_whatsapp_media(
             comm_delivery_status=comm_deliv,
             comm_interpretation=comm_interp,
         )
+
+        if dept_uuid is None:
+            results.append(
+                WhatsAppMediaRetryResponse(
+                    attachment_id=att_id,
+                    outcome="rejected",
+                    effective_status="FAILED_UPLOAD",
+                    retry_count=pre_view.retry_count,
+                    max_retries=MAX_MEDIA_RECOVERY_ATTEMPTS,
+                    message="Missing or invalid authoritative department_id; refusing placeholder UUID.",
+                    attachment=pre_view,
+                )
+            )
+            continue
 
         # Idempotent short-circuit if already VALIDATED and stored privately.
         if pre_view.effective_status == "VALIDATED" and pre_view.preview_available:
