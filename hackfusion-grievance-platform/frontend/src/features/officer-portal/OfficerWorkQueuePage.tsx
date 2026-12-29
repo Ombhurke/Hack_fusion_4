@@ -873,9 +873,9 @@ export const OfficerWorkQueueContent: React.FC<OfficerWorkQueueContentProps> = (
   )
 
   const toolbarActions = (
-    <div className={isSplitPaneOpen ? 'flex w-full flex-wrap items-center gap-1.5' : 'flex flex-wrap items-center gap-2'}>
+    <div className={isSplitPaneOpen ? 'flex w-full flex-col gap-2' : 'flex flex-wrap items-center gap-2'}>
       {layoutMode === 'list' && (
-        <>
+        <div className={isSplitPaneOpen ? 'flex w-full flex-wrap items-center gap-2' : 'flex min-w-0 flex-wrap items-center gap-2'}>
           <form
             onSubmit={(e) => {
               e.preventDefault()
@@ -883,8 +883,8 @@ export const OfficerWorkQueueContent: React.FC<OfficerWorkQueueContentProps> = (
             }}
             className={
               isSplitPaneOpen
-                ? 'flex min-w-0 flex-1 items-center gap-1.5'
-                : 'flex min-w-0 max-w-full flex-wrap items-center gap-1.5'
+                ? 'flex w-full min-w-0 items-center gap-2'
+                : 'flex min-w-0 items-center gap-2'
             }
           >
             <SearchInput
@@ -892,19 +892,19 @@ export const OfficerWorkQueueContent: React.FC<OfficerWorkQueueContentProps> = (
               onChange={setSearchDraft}
               ariaLabel={t('officerQueue.searchLabel')}
               placeholder={t('officerQueue.searchPlaceholder')}
-              className={isSplitPaneOpen ? 'min-w-[120px] flex-1' : 'w-40 sm:w-48'}
+              className={isSplitPaneOpen ? 'min-w-0 flex-1' : 'w-56 sm:w-72'}
             />
-            <Button type="submit" size="sm" variant="secondary">
+            <Button type="submit" size="sm" variant="secondary" className="shrink-0 whitespace-nowrap">
               {t('officerQueue.applySearch')}
             </Button>
           </form>
 
           <Popover
             ariaLabel={t('officerQueue.filtersAriaLabel')}
-            align="right"
+            align={isSplitPaneOpen ? 'left' : 'right'}
             panelClassName="w-80 sm:w-96 p-4 space-y-3"
             trigger={(triggerProps) => (
-              <Button size="sm" variant="secondary" {...triggerProps}>
+              <Button size="sm" variant="secondary" className="shrink-0 whitespace-nowrap" {...triggerProps}>
                 Filters{activeAdvancedFilterCount > 0 ? ` (${activeAdvancedFilterCount})` : ''}
               </Button>
             )}
@@ -1140,7 +1140,7 @@ export const OfficerWorkQueueContent: React.FC<OfficerWorkQueueContentProps> = (
                 <Button size="sm" variant="secondary" onClick={handleToggleBulkAssign}>
                   {showBulkAssign ? 'Hide Bulk Assign' : 'Bulk Assign'}
                 </Button>
-              </>
+              </div>
             )}
     </div>
   )

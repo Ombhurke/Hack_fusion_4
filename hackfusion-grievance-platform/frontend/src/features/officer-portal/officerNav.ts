@@ -48,6 +48,7 @@ export function getOfficerNavItems(
     !isInsights &&
     !activePath.startsWith('/officer/work-orders') &&
     (activePath === '/officer' ||
+      activePath.startsWith('/officer/agentic') ||
       activePath.startsWith('/officer/inbox') ||
       activePath === '/officer/escalations' ||
       activePath === '/officer/corrections')

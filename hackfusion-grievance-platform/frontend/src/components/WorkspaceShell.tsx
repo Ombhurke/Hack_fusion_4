@@ -1,5 +1,6 @@
 import React, { useContext, useEffect, useRef, useState } from 'react'
 import { getOfficerUserMenuItems } from '../features/officer-portal/officerNav'
+import { OfficerModeSwitcher } from '../features/officer-portal/OfficerModeSwitcher'
 import { useLocale } from '../i18n/localeContextState'
 import { getStoredAvatar, subscribeAvatarUpdates } from '../services/avatarStorage'
 import { StaffScopeContext } from '../services/staffScopeContext'
@@ -130,7 +131,9 @@ export const WorkspaceShell: React.FC<WorkspaceShellProps> = ({
       return next
     })
   }
-  const isOfficerWorkspace = workspaceLabel.toUpperCase().includes('OFFICER')
+  const isOfficerWorkspace =
+    workspaceLabel.toUpperCase().includes('OFFICER') ||
+    workspaceLabel.toUpperCase().includes('AGENTIC')
   const effectiveNavItems: WorkspaceNavItem[] = (() => {
     if (!isOfficerWorkspace || !staffScope?.isAdmin) return navItems
     const next = [...navItems]
@@ -288,6 +291,7 @@ export const WorkspaceShell: React.FC<WorkspaceShellProps> = ({
           </div>
 
           <div className="flex min-w-0 max-w-full flex-wrap items-center justify-end gap-2 sm:gap-3">
+            {isOfficerWorkspace && <OfficerModeSwitcher compact />}
             {showEmergencyCall && (
               <div className="hidden sm:block">
                 <EmergencyCallButton size="sm" variant="outline" />
@@ -306,23 +310,14 @@ export const WorkspaceShell: React.FC<WorkspaceShellProps> = ({
                   aria-haspopup="menu"
                   aria-expanded={userMenuOpen}
                   aria-label={t('common.userMenuAria')}
-                  className="inline-flex h-9 items-center gap-2 rounded-[var(--ls-radius-control)] border border-[var(--ls-divider)] bg-[var(--ls-surface)] px-2.5 text-sm font-medium text-[var(--ls-ink)] transition-colors duration-[var(--ls-duration-hover)] hover:bg-[var(--ls-hover)]"
+                  title={userLabel || t('common.userLabel')}
+                  className="inline-flex h-8 w-8 shrink-0 items-center justify-center overflow-hidden rounded-full bg-[var(--ls-brand)] text-[11px] font-semibold text-[var(--ls-on-brand)] ring-1 ring-[var(--ls-divider)] transition-transform hover:scale-105 hover:bg-[var(--ls-brand-hover)]"
                 >
-                  <span className="inline-flex h-6 w-6 shrink-0 items-center justify-center overflow-hidden rounded-full bg-[var(--ls-brand)] text-[11px] font-semibold text-[var(--ls-on-brand)]">
-                    {avatarUrl ? (
-                      <img src={avatarUrl} alt="" className="h-full w-full object-cover" />
-                    ) : (
-                      getInitials(userLabel)
-                    )}
-                  </span>
-                  <span className="hidden sm:inline">{t('common.userLabel')}</span>
-                  <svg viewBox="0 0 20 20" className="h-4 w-4 text-[var(--ls-muted)]" fill="currentColor" aria-hidden="true">
-                    <path
-                      fillRule="evenodd"
-                      d="M5.23 7.21a.75.75 0 0 1 1.06.02L10 11.168l3.71-3.938a.75.75 0 1 1 1.08 1.04l-4.25 4.5a.75.75 0 0 1-1.08 0l-4.25-4.5a.75.75 0 0 1 .02-1.06Z"
-                      clipRule="evenodd"
-                    />
-                  </svg>
+                  {avatarUrl ? (
+                    <img src={avatarUrl} alt="" className="h-full w-full object-cover" />
+                  ) : (
+                    getInitials(userLabel)
+                  )}
                 </button>
 
                 {userMenuOpen && (

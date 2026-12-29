@@ -570,6 +570,12 @@ export const CitizenLoginPage: React.FC<CitizenLoginPageProps> = ({
 
   return (
     <div ref={stageRef} className="ls-login-stage">
+      <a href="/" className="ls-login-back" aria-label="Back to home">
+        <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth={2} aria-hidden="true">
+          <path d="M12.5 15L7.5 10l5-5" strokeLinecap="round" strokeLinejoin="round" />
+        </svg>
+        <span>Back to Home</span>
+      </a>
       <section ref={photoRef} className="photo" aria-label="LokSuno civic showcase">
         <video
           className="photo-img photo-img--tall"

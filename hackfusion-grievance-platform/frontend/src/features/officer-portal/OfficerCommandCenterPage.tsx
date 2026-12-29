@@ -333,28 +333,39 @@ export const OfficerCommandCenterContent: React.FC = () => {
                 <p className="text-xs text-[var(--ls-muted)]">No department grievance records in current scope.</p>
               ) : (
                 <div className="overflow-x-auto">
-                  <table className="w-full border-collapse text-left text-xs">
+                  <table className="w-full min-w-[620px] table-fixed border-collapse text-left text-xs">
+                    <colgroup>
+                      <col className="w-[34%]" />
+                      <col className="w-[10%]" />
+                      <col className="w-[10%]" />
+                      <col className="w-[10%]" />
+                      <col className="w-[14%]" />
+                      <col className="w-[12%]" />
+                      <col className="w-[10%]" />
+                    </colgroup>
                     <thead>
                       <tr className="border-b border-[var(--ls-border)] text-[var(--ls-muted)]">
-                        <th className="py-2 pr-3 font-medium">Department</th>
-                        <th className="py-2 px-2 text-right font-medium">Total</th>
-                        <th className="py-2 px-2 text-right font-medium">Active</th>
-                        <th className="py-2 px-2 text-right font-medium">Overdue</th>
-                        <th className="py-2 px-2 text-right font-medium">Critical / High</th>
-                        <th className="py-2 px-2 text-right font-medium">Unassigned</th>
-                        <th className="py-2 pl-2 text-right font-medium">Resolved</th>
+                        <th className="py-2.5 pr-4 font-medium">Department</th>
+                        <th className="py-2.5 px-2 text-right font-medium">Total</th>
+                        <th className="py-2.5 px-2 text-right font-medium">Active</th>
+                        <th className="py-2.5 px-2 text-right font-medium">Overdue</th>
+                        <th className="py-2.5 px-2 text-right font-medium">Critical / High</th>
+                        <th className="py-2.5 px-2 text-right font-medium">Unassigned</th>
+                        <th className="py-2.5 pl-2 pr-1 text-right font-medium">Resolved</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-[var(--ls-border)]">
                       {(data?.department_workload ?? []).map((dw) => (
-                        <tr key={dw.department_id}>
-                          <td className="py-2.5 pr-3 font-medium text-[var(--ls-ink)]">{dw.department_name}</td>
-                          <td className="py-2.5 px-2 text-right font-mono">{dw.total_count}</td>
-                          <td className="py-2.5 px-2 text-right font-mono">{dw.active_count}</td>
-                          <td className="py-2.5 px-2 text-right font-mono text-red-700">{dw.overdue_count}</td>
-                          <td className="py-2.5 px-2 text-right font-mono">{dw.critical_high_count}</td>
-                          <td className="py-2.5 px-2 text-right font-mono">{dw.unassigned_count}</td>
-                          <td className="py-2.5 pl-2 text-right font-mono text-emerald-700">{dw.resolved_count}</td>
+                        <tr key={dw.department_id} className="hover:bg-[var(--ls-surface-subtle)]/50">
+                          <td className="truncate py-2.5 pr-4 font-medium text-[var(--ls-ink)]" title={dw.department_name}>
+                            {dw.department_name}
+                          </td>
+                          <td className="py-2.5 px-2 text-right font-mono tabular-nums">{dw.total_count}</td>
+                          <td className="py-2.5 px-2 text-right font-mono tabular-nums">{dw.active_count}</td>
+                          <td className="py-2.5 px-2 text-right font-mono tabular-nums text-red-700">{dw.overdue_count}</td>
+                          <td className="py-2.5 px-2 text-right font-mono tabular-nums">{dw.critical_high_count}</td>
+                          <td className="py-2.5 px-2 text-right font-mono tabular-nums">{dw.unassigned_count}</td>
+                          <td className="py-2.5 pl-2 pr-1 text-right font-mono tabular-nums text-emerald-700">{dw.resolved_count}</td>
                         </tr>
                       ))}
                     </tbody>
@@ -363,18 +374,25 @@ export const OfficerCommandCenterContent: React.FC = () => {
               )}
             </section>
 
-            {/* Pending Actions & Recent Activity */}
+            {/* Pending Actions & Recent Activity (capped to ~4-5 visible items with scroll) */}
             <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
               <section className="rounded-lg border border-[var(--ls-border)] bg-white p-5 shadow-xs space-y-3">
-                <h2 className="text-sm font-semibold text-[var(--ls-ink)]">
-                  Pending Actions Requiring Officer Attention
-                </h2>
+                <div className="flex items-center justify-between">
+                  <h2 className="text-sm font-semibold text-[var(--ls-ink)]">
+                    Pending Actions Requiring Officer Attention
+                  </h2>
+                  {data && data.pending_actions.length > 0 ? (
+                    <span className="rounded-full bg-[var(--ls-surface-subtle)] px-2 py-0.5 font-mono text-[10px] font-semibold text-[var(--ls-muted)]">
+                      {data.pending_actions.length}
+                    </span>
+                  ) : null}
+                </div>
                 {data && data.pending_actions.length === 0 ? (
                   <p className="rounded border border-dashed border-slate-200 p-4 text-center text-xs text-slate-500">
                     All open cases are progressing within SLA — no urgent action blockers right now.
                   </p>
                 ) : (
-                  <ul className="divide-y divide-slate-100 rounded border border-slate-200">
+                  <ul className="max-h-[340px] divide-y divide-slate-100 overflow-y-auto rounded border border-slate-200">
                     {(data?.pending_actions ?? []).map((pa) => (
                       <li key={pa.action_id} className="flex items-center justify-between gap-2 p-3 text-xs">
                         <div className="min-w-0 flex-1">
@@ -401,15 +419,22 @@ export const OfficerCommandCenterContent: React.FC = () => {
               </section>
 
               <section className="rounded-lg border border-[var(--ls-border)] bg-white p-5 shadow-xs space-y-3">
-                <h2 className="text-sm font-semibold text-[var(--ls-ink)]">
-                  Recent Grievance Activity
-                </h2>
+                <div className="flex items-center justify-between">
+                  <h2 className="text-sm font-semibold text-[var(--ls-ink)]">
+                    Recent Grievance Activity
+                  </h2>
+                  {data && data.recent_activity.length > 0 ? (
+                    <span className="rounded-full bg-[var(--ls-surface-subtle)] px-2 py-0.5 font-mono text-[10px] font-semibold text-[var(--ls-muted)]">
+                      {data.recent_activity.length}
+                    </span>
+                  ) : null}
+                </div>
                 {data && data.recent_activity.length === 0 ? (
                   <p className="rounded border border-dashed border-slate-200 p-4 text-center text-xs text-slate-500">
                     No recent activity recorded yet.
                   </p>
                 ) : (
-                  <ul className="divide-y divide-slate-100 rounded border border-slate-200">
+                  <ul className="max-h-[340px] divide-y divide-slate-100 overflow-y-auto rounded border border-slate-200">
                     {(data?.recent_activity ?? []).map((act) => (
                       <li key={act.event_id} className="p-3 text-xs">
                         <div className="flex flex-wrap items-center justify-between gap-2">

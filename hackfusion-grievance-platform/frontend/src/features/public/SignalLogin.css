@@ -871,3 +871,41 @@ html.entry-pending .ls-login-stage #bottom {
     will-change: auto !important;
   }
 }
+
+.ls-login-back {
+  position: fixed;
+  top: 18px;
+  left: 18px;
+  z-index: 40;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 36px;
+  padding: 0 14px 0 10px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.28);
+  background: rgba(18, 38, 58, 0.72);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  color: #f0f8ff;
+  font-size: 13px;
+  font-weight: 600;
+  text-decoration: none;
+  box-shadow: 0 6px 18px rgba(10, 14, 20, 0.22);
+  transition: background 0.18s ease, transform 0.18s ease;
+}
+
+.ls-login-back svg {
+  width: 16px;
+  height: 16px;
+}
+
+.ls-login-back:hover {
+  background: rgba(18, 38, 58, 0.9);
+  transform: translateX(-2px);
+}
+
+.ls-login-back:focus-visible {
+  outline: 2px solid #f0f8ff;
+  outline-offset: 2px;
+}

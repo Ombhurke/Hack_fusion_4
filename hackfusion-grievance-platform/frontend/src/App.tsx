@@ -24,6 +24,11 @@ const OfficerCommandCenterPage = lazy(() =>
     default: m.OfficerCommandCenterPage,
   })),
 )
+const AgenticCommandCenterPage = lazy(() =>
+  import('./features/officer-portal/AgenticCommandCenterPage').then((m) => ({
+    default: m.AgenticCommandCenterPage,
+  })),
+)
 const WorkOrdersManagementPage = lazy(() =>
   import('./features/work-orders/WorkOrdersManagementPage').then((m) => ({
     default: m.WorkOrdersManagementPage,
@@ -587,7 +592,9 @@ export function App() {
 
       let officerNode: React.ReactNode = <OfficerCommandCenterPage />
 
-      if (pathname.startsWith('/officer/inbox')) {
+      if (pathname.startsWith('/officer/agentic')) {
+        officerNode = <AgenticCommandCenterPage />
+      } else if (pathname.startsWith('/officer/inbox')) {
         officerNode = <OfficerInboxPage />
       } else if (pathname.startsWith('/officer/grievances/')) {
         officerNode = (
