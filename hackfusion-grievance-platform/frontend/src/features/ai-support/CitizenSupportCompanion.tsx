@@ -2205,6 +2205,7 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
     if (loading) return
     const persistedReady = Boolean(
       seedDraft &&
+        seedDraft.ready_to_prefill === true &&
         seedDraft.title &&
         seedDraft.title.trim().length >= 3 &&
         seedDraft.description &&
@@ -2212,24 +2213,11 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
         !isBoilerplateDraftDescription(seedDraft.description),
     )
     if (persistedReady && seedDraft) {
-      // Reopen exact persisted draft directly without calling GPS or re-running the LLM.
-      void finalizeAndFillRaiseGrievance({
-        step: 'idle',
-        title: seedDraft.title ?? '',
-        description: seedDraft.description ?? '',
-        categoryName: seedDraft.category_name ?? '',
-        categoryId: seedDraft.category_id ?? '',
-        categoryHint: seedDraft.subcategory ?? seedDraft.category_hint,
-        departmentHint: seedDraft.department_name,
-        jurisdictionId: seedDraft.jurisdiction_id ?? '',
-        talukaName: seedDraft.taluka_name ?? seedDraft.taluka_hint ?? '',
-        locality: seedDraft.locality ?? '',
-        gpsLocation: null,
-        stagedFiles: [],
-        photoError: null,
-        categories: draftFlow.categories,
-        jurisdictions: draftFlow.jurisdictions,
-      })
+      // Reopen exact persisted ready draft directly without calling GPS or re-running the LLM,
+      // preserving Section 3 optional fields, staged session attachments, and catalogs.
+      void buildFlowFromBackendDraft(seedDraft, null).then((flow) =>
+        finalizeAndFillRaiseGrievance(flow),
+      )
       return
     }
     const entry: ChatEntry = {

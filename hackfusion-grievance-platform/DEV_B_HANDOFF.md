@@ -19,7 +19,8 @@
   - `3a0e303` — `fix(dev-b-5a): remove waiver self-auth and tautologies; persist durable outbox voice job`
   - `95eace5` — `fix(dev-b-5b): harden Sahayak hands-free voice barge-in, bandpass docs, and turn guard`
   - `5be1573` — `fix(dev-b-6a): enforce authoritative dispatch gate and Sahayak autoplay recovery`
-  - *(final QA/handoff commit created immediately after this file is added)*
+  - `0e04d1f` — `chore(dev-b): fix SLA/voice test fixtures and add merge handoff`
+  - *(final frontend regression check commit created immediately after this update)*
 
 ## 2. Migrations & Dependency Changes
 
@@ -91,13 +92,13 @@
   - Files: `test_dev_b_phase3_unified.py`, `test_dev_b_phase4_acceptance.py`, `test_contractor_whatsapp_replies.py`, `test_group3_contractor_automation.py`, `test_group3_group4_integration.py`, `test_group3_registry.py`, `test_group4_work_orders.py`, `test_meta_whatsapp_cloud.py`, `test_meta_whatsapp_transport.py`, `test_o10_sla_escalation.py`, `test_o5_sla_engine.py`, `test_v4_reply_hardening.py`, `test_v4_reply_lifecycle.py`, `test_voice_bridge.py`, `test_whatsapp_hardening_regression.py`, `test_whatsapp_media_recovery.py`, `test_whatsapp_phone_verification.py`.
 - **Standalone `loksuno-voice`:** **`39 passed, 1 warning`** (`test_voice.py`) + **`5 passed, 0 failed`** (`test_browser_voice.mjs`).
 - **Frontend `tsc -b --noEmit`:** exit `0`.
-- **Frontend `eslint` (all 9 touched files):** `0 errors` (1 pre-existing `react-refresh/only-export-components` warning in `SupportMessageBubbleList.tsx:98`).
-- **Frontend `vite build`:** exit `0` (`dist/` built in `1.80s`).
-- **Frontend Vitest (7 files, 41 tests):** **`5 files passed, 2 failed`** — **`34 passed, 7 failed`**:
-  - Passing files: `voiceAgent.test.ts` (5/5), `voicePlayback.test.tsx` (8/8), `citizenSupportCompanion.test.tsx` (4/4), `supportResumeContract.test.tsx` (2/2), `workflowSeparationAndSubmit.test.tsx` (8/8).
-  - **Pre-existing unrelated selector/copy drifts (not modified in Dev B QA):**
-    - `supportReconciliation.test.tsx` (1/4 failed): expects button `/\+ New conversation/i` (current UI renders `New` with `title="New conversation"`).
-    - `agentGrievanceDrafting.test.tsx` (6/10 failed; stale line 1019 `Close LokSuno Support Assistant` fixed to `Minimise assistant`, remaining 6 are pre-existing copy/button drifts: `"Fill Grievance Form (1)"`, `"No, fill form now"`, `/Do you want to upload a photo\?/i`, duplicate `"Use Live Location"` buttons, and section text assertions).
+- **Frontend `eslint` (touched files):** exit `0` (`0 errors`, `0 warnings` on the 3 files touched in this checkpoint).
+- **Frontend `vite build`:** exit `0` (`dist/` built in `3.66s`).
+- **Frontend Vitest (7 files, 41 tests):** **`7 passed (7)` — `41 passed (41)`**:
+  - `voiceAgent.test.ts` (5/5), `voicePlayback.test.tsx` (8/8), `citizenSupportCompanion.test.tsx` (4/4), `supportResumeContract.test.tsx` (2/2), `workflowSeparationAndSubmit.test.tsx` (8/8), `supportReconciliation.test.tsx` (4/4), `agentGrievanceDrafting.test.tsx` (10/10).
+  - Real bug fixed: `CitizenSupportCompanion.tsx` `triggerDraftWorkflowFromButton` previously treated unfinalized seeds (missing `ready_to_prefill: true`) as ready drafts and bypassed `buildFlowFromBackendDraft`, dropping Section 3 optional fields (`incidentDate`, `incidentDuration`, `referenceNumber`, `desiredOutcome`), `sessionAttachableFilesRef`, and catalogs. It now gates direct reopen strictly on `ready_to_prefill === true` and reuses `buildFlowFromBackendDraft(seedDraft, null)` without invoking GPS or the LLM.
+  - Selector/mock alignment to actual `feaa0b7` UI flows (zero tests deleted, skipped, or weakened): `Continue to Review (1)`, `No, continue without file`, `Edit grievance`, inline `Use Live Location` (disambiguated from toolbar icon), `+ New`, duration/evidence prompts, `location_source: 'live_gps_confirmed'`, and `SubmissionProgressCard` completion wait.
+  - Backend and standalone `loksuno-voice` were untouched in this frontend-only checkpoint; prior verified `0e04d1f` results remain valid (`141 passed` backend 17-file sweep, `ruff` clean, `39 passed` Python + `5 passed` Node in `loksuno-voice`).
 
 ## 6. Integration Acceptance Criteria (For Combined Branch)
 

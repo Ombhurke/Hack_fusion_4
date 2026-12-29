@@ -442,7 +442,7 @@ describe('CitizenSupportCompanion authoritative draft & location reconciliation'
     })
 
     // User starts a new conversation while browser geolocation prompt is still pending
-    fireEvent.click(screen.getByRole('button', { name: /\+ New conversation/i }))
+    fireEvent.click(screen.getByRole('button', { name: '+ New' }))
     const callsAfterReset = posted.length
 
     // Now the old geolocation prompt resolves late — must NOT fire a follow-up targeting drf_first!
