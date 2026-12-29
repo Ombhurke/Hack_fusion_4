@@ -222,19 +222,45 @@ export const PortalLayout: React.FC<PortalLayoutProps> = ({
                     ) : null}
 
                     {showNavigation ? (
-                      <button
-                        type="button"
-                        role="menuitem"
-                        data-support-target="citizen.nav.profile"
-                        onClick={() => {
-                          setUserMenuOpen(false)
-                          handleNavigate('profile')
-                        }}
-                        className="flex w-full items-center gap-2.5 px-3.5 py-2 text-left text-sm text-[var(--ls-ink)] hover:bg-[var(--ls-hover)]"
-                      >
-                        <span className="shrink-0">{getCitizenPortalIcon('profile')}</span>
-                        <span>{t('nav.profile')}</span>
-                      </button>
+                      <div className="space-y-0.5">
+                        <button
+                          type="button"
+                          role="menuitem"
+                          data-support-target="citizen.nav.profile"
+                          onClick={() => {
+                            setUserMenuOpen(false)
+                            handleNavigate('profile')
+                          }}
+                          className="flex min-h-[44px] w-full items-center gap-2.5 px-3.5 py-2 text-left text-sm font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-hover)]"
+                        >
+                          <span className="shrink-0">{getCitizenPortalIcon('profile')}</span>
+                          <span>{t('nav.profile')}</span>
+                        </button>
+                        <button
+                          type="button"
+                          role="menuitem"
+                          data-support-target="citizen.nav.settings"
+                          onClick={() => {
+                            setUserMenuOpen(false)
+                            navigateSpa('/portal/settings?section=privacy')
+                          }}
+                          className="flex min-h-[44px] w-full items-center gap-2.5 px-3.5 py-2 text-left text-sm font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-hover)]"
+                        >
+                          <svg
+                            viewBox="0 0 24 24"
+                            fill="none"
+                            stroke="currentColor"
+                            strokeWidth={1.75}
+                            strokeLinecap="round"
+                            strokeLinejoin="round"
+                            className="h-4 w-4 shrink-0"
+                            aria-hidden="true"
+                          >
+                            <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10Z" />
+                          </svg>
+                          <span>Settings &amp; Privacy</span>
+                        </button>
+                      </div>
                     ) : null}
 
                     {onSignOut ? (
@@ -246,7 +272,7 @@ export const PortalLayout: React.FC<PortalLayoutProps> = ({
                             setUserMenuOpen(false)
                             onSignOut()
                           }}
-                          className="flex w-full items-center gap-2.5 px-3.5 py-2 text-left text-sm font-medium text-[var(--ls-danger)] hover:bg-red-50"
+                          className="flex min-h-[44px] w-full items-center gap-2.5 px-3.5 py-2 text-left text-sm font-medium text-[var(--ls-danger)] hover:bg-red-50"
                         >
                           <span>{t('nav.signOut')}</span>
                         </button>

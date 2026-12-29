@@ -40,8 +40,8 @@ export const StatusBadge: React.FC<StatusBadgeProps> = ({
 }) => (
   <span
     data-status-tone={tone}
-    className={`loksuno-status-pill inline-flex items-center gap-1.5 rounded-[var(--ls-radius-full)] border font-medium leading-none ${
-      size === 'md' ? 'px-3 py-1 text-xs' : 'px-2 py-0.5 text-xs'
+    className={`loksuno-status-pill inline-flex items-center gap-1.5 rounded-[var(--ls-radius-full)] border font-medium leading-tight ${
+      size === 'md' ? 'px-3 py-1 text-sm' : 'px-2.5 py-0.5 text-sm'
     } ${STATUS_TONE_STYLES[tone]} ${className}`}
   >
     {icon ?? renderDefaultToneIcon(tone)}
