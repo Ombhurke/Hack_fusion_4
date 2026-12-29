@@ -67,6 +67,7 @@ import { ContractorAutomationPanel } from '../contractor-portal/ContractorAutoma
 import { OfficerReviewDecisionBar } from './OfficerReviewDecisionBar'
 import { OfficerSchedulingPanel } from './OfficerSchedulingPanel'
 import { PriorityIntelligenceCard } from './PriorityIntelligenceCard'
+import { SupportGroupSummaryCard } from './SupportGroupSummaryCard'
 import { fetchGrievanceEscalationHistory, type EscalationHistoryItem } from './group2Api'
 import { useCaseAiActivity } from './useCaseAiActivity'
 import { OfficerVoiceFollowUpPanel } from '../voice/VoicePortalWidgets'
@@ -782,6 +783,7 @@ export const OfficerCaseWorkspace: React.FC<OfficerCaseWorkspaceProps> = ({
             />
 
                 <SlaBreakdownCard grievanceRefOrId={item.tracking_ref} />
+                <SupportGroupSummaryCard grievanceRefOrId={item.tracking_ref} />
                 {caseDetailMeta?.related_grievances && caseDetailMeta.related_grievances.length > 0 ? (
                   <CaseSection title={`Related complaints (${caseDetailMeta.related_grievances.length})`}>
                 <ul className="mt-1.5 space-y-1">
