@@ -172,11 +172,15 @@ class SmtpNotificationTransport:
             raise NotificationTransportError(
                 "SMTP_UNCONFIGURED: Server SMTP transport is not configured."
             )
-        from_addr = (
-            (self._settings.smtp_from_email or "").strip()
-            or (self._settings.smtp_username or "").strip()
-            or "no-reply@loksuno.local"
-        )
+        from_addr = (self._settings.smtp_from_email or "").strip() or (
+            self._settings.smtp_username or ""
+        ).strip()
+        if not from_addr:
+            if (self._settings.app_env or "").strip().lower() == "production":
+                raise NotificationTransportError(
+                    "SMTP_FROM_UNCONFIGURED: SMTP_FROM_EMAIL must be configured in production."
+                )
+            from_addr = "no-reply@loksuno.local"
         msg = EmailMessage()
         msg["Subject"] = subject
         msg["From"] = from_addr
@@ -200,6 +204,58 @@ class SmtpNotificationTransport:
             raise NotificationTransportError(
                 f"SMTP delivery error ({type(exc).__name__}): {redact_secrets(str(exc))[:200]}"
             ) from exc
+
+
+class N8nNotificationTransport:
+    """Optional n8n webhook transport selected when COMMUNICATION_ORCHESTRATOR_MODE=n8n.
+
+    Keeps SmtpNotificationTransport intact for instant rollback to `python` mode.
+    """
+
+    def __init__(self, settings: Settings) -> None:
+        self._settings = settings
+
+    def send_email(
+        self,
+        *,
+        recipient_email: str,
+        subject: str,
+        body_text: str,
+        body_html: str,
+        idempotency_key: str,
+    ) -> None:
+        from app.features.communications.n8n_client import N8nDispatchError, N8nWebhookClient
+        from app.features.communications.schemas import (
+            CommunicationEventPayload,
+            GrievanceSummaryInfo,
+            RecipientInfo,
+        )
+
+        client = N8nWebhookClient(self._settings)
+        payload = CommunicationEventPayload(
+            event_id=f"outbox:{idempotency_key}"[:160],
+            event_type="citizen.email.outbox",
+            recipient_type="citizen",
+            correlation_id=f"corr:{idempotency_key}"[:160],
+            recipient=RecipientInfo(
+                id=f"email:{recipient_email.strip().lower()}"[:128],
+                name="Citizen",
+                email=recipient_email.strip().lower(),
+                whatsapp_opt_in=False,
+            ),
+            grievance=GrievanceSummaryInfo(
+                id="outbox-email",
+                description=sanitize_operational_message(subject, max_len=240),
+            ),
+            subject_override=subject[:240],
+            body_text_override=body_text[:8000],
+            body_html_override=body_html[:16000],
+            metadata={"source": "notification_outbox", "idempotency_key": idempotency_key},
+        )
+        try:
+            client.dispatch_event(payload)
+        except N8nDispatchError as exc:
+            raise NotificationTransportError(f"{exc.code}: {exc.detail}") from exc
 
 
 def _row_to_outbox_item(row: tuple[object, ...]) -> OutboxNotificationItem:
@@ -320,7 +376,12 @@ def dispatch_outbox_batch(
     transport: NotificationTransport | None = None,
 ) -> OutboxDispatchResponse:
     """Claim pending outbox notifications with SKIP LOCKED and send via configured transport."""
-    active_transport = transport or SmtpNotificationTransport(settings)
+    if transport is not None:
+        active_transport = transport
+    elif settings.communication_orchestrator_mode == "n8n":
+        active_transport = N8nNotificationTransport(settings)
+    else:
+        active_transport = SmtpNotificationTransport(settings)
     dispatched = 0
     failed = 0
     suppressed = 0

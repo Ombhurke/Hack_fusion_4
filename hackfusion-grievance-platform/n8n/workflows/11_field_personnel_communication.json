@@ -1,0 +1,188 @@
+{
+  "id": "D65s9hcN3Fzzcvlg",
+  "name": "LokSuno - Field Personnel Communication",
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Asia/Kolkata",
+    "saveDataSuccessExecution": "none",
+    "saveDataErrorExecution": "none",
+    "saveManualExecutions": false,
+    "availableInMCP": true
+  },
+  "nodes": [
+    {
+      "id": "d3ca5ed0-50ca-44e7-bf67-1ad4083b46b6",
+      "name": "Execute Workflow Trigger",
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.1,
+      "position": [
+        0,
+        96
+      ],
+      "parameters": {
+        "inputSource": "passthrough"
+      }
+    },
+    {
+      "id": "c2e0c043-a65b-4b34-ab47-2b412e3eaf74",
+      "name": "Resolve Field Delegate From Backend",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        224,
+        96
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "https://REPLACE_WITH_PUBLIC_API_BASE_URL/internal/communications/resolve-dispatch",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ audience: 'field_delegate', channel: 'email', grievance_id: (($json.event || $json).grievance && ($json.event || $json).grievance.id) || null, delegation_id: ($json.event || $json).delegation_id || null, event_kind: 'operational' }) }}",
+        "options": {
+          "timeout": 10000
+        }
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "QCs0ddl5yoTKsHI2",
+          "name": "LokSuno Backend API"
+        }
+      }
+    },
+    {
+      "id": "f2c0d223-aaaf-4985-841d-09ee65191e39",
+      "name": "Is Delegation Active?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        448,
+        96
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ $json.allowed }}",
+              "operator": {
+                "type": "boolean",
+                "operation": "equals"
+              },
+              "rightValue": true
+            }
+          ],
+          "combinator": "and"
+        }
+      }
+    },
+    {
+      "id": "2f86c376-8560-4334-93bb-e38334363a39",
+      "name": "Compose Field Visit Notice",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        672,
+        0
+      ],
+      "parameters": {
+        "jsCode": "const input = $('Execute Workflow Trigger').first().json || {};\nconst ev = input.event || input;\nconst r = $input.first().json || {};\nconst ref = r.tracking_ref || r.grievance_id || 'CASE';\nreturn [{ json: { event_id: ev.event_id || null, correlation_id: ev.correlation_id || null, grievance_id: r.grievance_id || null, recipient_id: r.recipient_id || null, to: r.recipient_email || '', from: 'onboarding@resend.dev', delivery_mode: 'sandbox', sandbox_allowlist: [], subject: r.safe_subject || ('LokSuno Field Delegation \u2014 ' + ref), text: r.safe_summary || ('Field task assigned for case ' + ref + '. Sign in to LokSuno portal to view details.') } }];"
+      }
+    },
+    {
+      "id": "28b0d283-ad5b-49d8-bbee-4122fc30f79e",
+      "name": "Execute Resend Email Delivery",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.2,
+      "position": [
+        896,
+        0
+      ],
+      "parameters": {
+        "source": "database",
+        "workflowId": {
+          "__rl": true,
+          "value": "Xue8jSqXcMZhxleY",
+          "mode": "id"
+        },
+        "options": {
+          "waitForSubWorkflow": true
+        }
+      }
+    },
+    {
+      "id": "c30caf63-6912-4b7d-bce5-7874b1840f6f",
+      "name": "Return Skipped Status",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        672,
+        192
+      ],
+      "parameters": {
+        "jsCode": "return [{ json: { status: 'skipped', reason: 'field_delegation_inactive_or_denied' } }];"
+      }
+    }
+  ],
+  "connections": {
+    "Execute Workflow Trigger": {
+      "main": [
+        [
+          {
+            "node": "Resolve Field Delegate From Backend",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Resolve Field Delegate From Backend": {
+      "main": [
+        [
+          {
+            "node": "Is Delegation Active?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Is Delegation Active?": {
+      "main": [
+        [
+          {
+            "node": "Compose Field Visit Notice",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Return Skipped Status",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Compose Field Visit Notice": {
+      "main": [
+        [
+          {
+            "node": "Execute Resend Email Delivery",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "tags": [],
+  "pinData": {}
+}

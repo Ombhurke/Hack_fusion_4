@@ -60,9 +60,39 @@ import type {
 } from '../types/officer'
 import { getCurrentAccessToken } from './authService'
 
-const API_BASE_URL = (
-  (import.meta.env.VITE_API_BASE_URL as string | undefined)?.trim() || 'http://127.0.0.1:8000'
-).replace(/\/+$/, '')
+function resolveApiBaseUrl(): string {
+  const configured = (import.meta.env.VITE_API_BASE_URL as string | undefined)?.trim()
+  if (configured) {
+    const normalized = configured.replace(/\/+$/, '')
+    if (import.meta.env.PROD) {
+      let host = ''
+      try {
+        const parsed = new URL(normalized)
+        host = parsed.hostname.toLowerCase()
+        if (parsed.protocol !== 'https:') {
+          throw new Error('VITE_API_BASE_URL must use HTTPS in production builds.')
+        }
+      } catch {
+        throw new Error('VITE_API_BASE_URL must be a valid HTTPS URL in production builds.')
+      }
+      if (
+        host === 'localhost' ||
+        host === '127.0.0.1' ||
+        host === '0.0.0.0' ||
+        host.endsWith('.local')
+      ) {
+        throw new Error('VITE_API_BASE_URL cannot point to localhost or .local in production.')
+      }
+    }
+    return normalized
+  }
+  if (import.meta.env.PROD) {
+    throw new Error('VITE_API_BASE_URL must be explicitly configured for production builds.')
+  }
+  return 'http://127.0.0.1:8000'
+}
+
+const API_BASE_URL = resolveApiBaseUrl()
 
 export class LokSunoApiError extends Error {
   status: number

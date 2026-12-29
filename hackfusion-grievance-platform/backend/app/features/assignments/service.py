@@ -32,6 +32,7 @@ from app.features.audit.service import (
     record_audit_event,
     staff_actor_kind,
 )
+from app.features.communications.outbox_publisher import try_emit_domain_event_in_tx
 from app.features.notifications.service import emit_operational_notification_in_tx
 
 _ROLE_PRIORITY: dict[str, int] = {"admin": 3, "supervisor": 2, "officer": 1}
@@ -746,6 +747,24 @@ def assign_grievance(
                     safe_message=f"Case {tracking_ref} assigned to your queue.",
                     idempotency_key=notif_key,
                 )
+                try_emit_domain_event_in_tx(
+                    conn,
+                    aggregate_type="grievance",
+                    aggregate_id=grievance_id,
+                    event_type="grievance.assigned",
+                    correlation_id=uuid.uuid5(
+                        uuid.NAMESPACE_URL, f"loksuno-assign:{assignment_id}"
+                    ),
+                    actor_kind=staff_actor_kind(actor_role),
+                    actor_id=str(actor.user_id),
+                    idempotency_key=f"grievance.assigned:{grievance_id}:{assignment_id}",
+                    safe_payload={
+                        "grievance_id": str(grievance_id),
+                        "assignment_id": str(assignment_id),
+                        "tracking_ref": tracking_ref,
+                        "audience": "officer",
+                    },
+                )
         except (errors.InsufficientPrivilege, AuditPersistenceError) as exc:
             raise HTTPException(
                 status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
@@ -1269,6 +1288,23 @@ def delegate_field_task(
                 payload.idempotency_key
                 or f"del:{grievance_id}:{payload.target_officer_id}:{delegation_id}"
             ),
+        )
+        try_emit_domain_event_in_tx(
+            conn,
+            aggregate_type="field_delegation",
+            aggregate_id=delegation_id,
+            event_type="field.delegation_created",
+            correlation_id=uuid.uuid5(uuid.NAMESPACE_URL, f"loksuno-del:{delegation_id}"),
+            actor_kind=staff_actor_kind(actor_role),
+            actor_id=str(actor.user_id),
+            idempotency_key=f"field.delegation_created:{delegation_id}",
+            safe_payload={
+                "grievance_id": str(grievance_id),
+                "delegation_id": str(delegation_id),
+                "tracking_ref": tracking_ref,
+                "delegation_scope": str(payload.delegation_scope),
+                "audience": "field_delegate",
+            },
         )
         ok_res = FieldDelegationResponse(
             delegation_id=delegation_id,

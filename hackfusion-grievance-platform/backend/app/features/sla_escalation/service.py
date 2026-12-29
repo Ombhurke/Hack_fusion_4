@@ -14,6 +14,7 @@ from app.core.config import Settings
 from app.core.database import open_rls_transaction
 from app.features.audit.schemas import AuditEventInput
 from app.features.audit.service import record_audit_event, staff_actor_kind
+from app.features.communications.outbox_publisher import try_emit_domain_event_in_tx
 from app.features.sla.risk import (
     SlaRiskPrediction,
     load_category_historical_durations,
@@ -316,6 +317,25 @@ def evaluate_and_emit_escalations(
                 else:
                     newly_escalated += 1
                     item.already_notified = True
+                    try_emit_domain_event_in_tx(
+                        conn,
+                        aggregate_type="grievance",
+                        aggregate_id=item.grievance_id,
+                        event_type="sla.escalated",
+                        correlation_id=uuid.uuid5(
+                            uuid.NAMESPACE_URL, f"loksuno-sla:{idem_key}"
+                        ),
+                        actor_kind=staff_actor_kind(actor_role),
+                        actor_id=str(actor.user_id),
+                        idempotency_key=f"sla.escalated:{idem_key}",
+                        safe_payload={
+                            "grievance_id": str(item.grievance_id),
+                            "tracking_ref": item.tracking_ref,
+                            "escalation_tier": str(item.escalation_tier),
+                            "trigger_kind": str(item.trigger_kind),
+                            "audience": "officer",
+                        },
+                    )
             except errors.UndefinedFunction, errors.UndefinedTable, errors.InsufficientPrivilege:
                 with conn.cursor() as cur:
                     cur.execute("ROLLBACK TO SAVEPOINT o10_emit_esc")

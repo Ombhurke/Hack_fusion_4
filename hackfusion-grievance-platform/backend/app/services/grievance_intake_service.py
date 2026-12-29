@@ -31,6 +31,7 @@ from app.core.config import Settings
 from app.core.database import open_rls_transaction
 from app.features.audit.schemas import AuditEventInput
 from app.features.audit.service import record_audit_event
+from app.features.communications.outbox_publisher import try_emit_domain_event_in_tx
 from app.features.sla.service import compute_intake_sla
 from app.schemas.citizen import (
     CreateGrievanceRequest,
@@ -534,6 +535,24 @@ def create_grievance_record_in_tx(
             safe_metadata=safe_meta,
         ),
         allow_unprovisioned_fallback=True,
+    )
+    try_emit_domain_event_in_tx(
+        conn,
+        aggregate_type="grievance",
+        aggregate_id=grievance_id,
+        event_type="grievance.submitted",
+        correlation_id=uuid.uuid5(uuid.NAMESPACE_URL, f"loksuno-grv:{grievance_id}:submitted"),
+        actor_kind=actor_kind,
+        actor_id=str(actor_user_id or "system"),
+        idempotency_key=f"grievance.submitted:{grievance_id}",
+        safe_payload={
+            "grievance_id": str(grievance_id),
+            "tracking_ref": tracking_ref,
+            "department_id": str(category.department_id),
+            "priority": category.default_priority,
+            "is_sensitive": category.sensitive,
+            "audience": "citizen",
+        },
     )
 
     if idempotency_key and payload_sha256:

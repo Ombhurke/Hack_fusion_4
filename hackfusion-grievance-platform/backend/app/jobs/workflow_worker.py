@@ -483,7 +483,8 @@ class PostgresWorkflowWorker:
             "429" in safe_detail
             or "rate_limit" in safe_code.lower()
             or "rate limit" in safe_detail.lower()
-            or safe_code in {
+            or safe_code
+            in {
                 "PROVIDER_UNAVAILABLE",
                 "PROVIDER_RATE_LIMITED",
                 "CLASSIFICATION_RATE_LIMITED",
@@ -1648,6 +1649,12 @@ class PostgresWorkflowWorker:
                 PostgresOperationsRepository(self._settings).activate_due_department_splits()
             except Exception as exc:  # pragma: no cover - non-fatal when split table absent
                 logger.debug("Skipping scheduled split activation check: %s", exc)
+            try:
+                from app.features.communications.outbox_publisher import OutboxEventPublisher
+
+                OutboxEventPublisher(self._settings).publish_batch()
+            except Exception as exc:  # pragma: no cover - non-fatal when outbox unavailable
+                logger.debug("Skipping communication outbox publish cycle: %s", exc)
 
         now_mono = time.monotonic()
         if (

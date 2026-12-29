@@ -26,6 +26,7 @@ from app.features.audit.service import (
     record_audit_event,
     staff_actor_kind,
 )
+from app.features.communications.outbox_publisher import try_emit_domain_event_in_tx
 from app.features.notifications.service import emit_operational_notification_in_tx
 from app.features.reassignment.schemas import (
     ReassignGrievanceRequest,
@@ -416,6 +417,24 @@ def reassign_grievance(
                     template_key="ops.case.reassigned",
                     safe_message=f"Case {tracking_ref} reassigned to your queue (SLA preserved).",
                     idempotency_key=notif_key,
+                )
+                try_emit_domain_event_in_tx(
+                    conn,
+                    aggregate_type="grievance",
+                    aggregate_id=grievance_id,
+                    event_type="grievance.reassigned",
+                    correlation_id=uuid.uuid5(
+                        uuid.NAMESPACE_URL, f"loksuno-reassign:{assignment_id}"
+                    ),
+                    actor_kind=staff_actor_kind(actor_role),
+                    actor_id=str(actor.user_id),
+                    idempotency_key=f"grievance.reassigned:{grievance_id}:{assignment_id}",
+                    safe_payload={
+                        "grievance_id": str(grievance_id),
+                        "assignment_id": str(assignment_id),
+                        "tracking_ref": tracking_ref,
+                        "audience": "officer",
+                    },
                 )
         except (errors.InsufficientPrivilege, AuditPersistenceError) as exc:
             raise HTTPException(
