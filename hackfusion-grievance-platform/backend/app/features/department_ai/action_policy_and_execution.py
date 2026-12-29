@@ -36,6 +36,10 @@ PHASE4_OPERATIONAL_TOOLS = frozenset(
 )
 
 
+# Owner decision, 30 Dec 2026. A changed case or new evidence still invalidates a request earlier.
+APPROVAL_TTL_MINUTES = 36 * 60
+
+
 class ProposeStatusArgs(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -381,7 +385,7 @@ class Phase4Repository(Protocol):
         scope_snapshot: dict[str, Any],
         rationale: str,
         execution_idempotency_key: str,
-        ttl_minutes: int = 120,
+        ttl_minutes: int = APPROVAL_TTL_MINUTES,
         is_system_worker: bool = False,
     ) -> AiActionApprovalRecord: ...
 

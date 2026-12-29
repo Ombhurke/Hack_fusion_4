@@ -8,12 +8,14 @@ export default defineConfig({
   server: {
     host: '127.0.0.1',
     port: 5173,
+    // Only the test run may read the extension folder, never the dev server.
+    ...(process.env.VITEST ? { fs: { allow: ['.', '../extension'] } } : {}),
   },
   test: {
     environment: 'jsdom',
     globals: true,
     setupFiles: './src/test/setup.ts',
-    include: ['src/**/*.test.{ts,tsx}'],
+    include: ['src/**/*.test.{ts,tsx}', '../extension/tests/**/*.test.js'],
     testTimeout: 15000,
     maxWorkers: 2,
   },

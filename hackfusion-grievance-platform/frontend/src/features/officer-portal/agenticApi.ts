@@ -2,7 +2,12 @@ import type { ContractorWorkspaceResponse } from '../contractor-portal/contracto
 import { featureAuthFetch } from '../sharedAuthFetch'
 import { extractApiErrorDetail } from '../../utils/apiError'
 
-export type SourceGroup = 'group2_approval' | 'group3_agent' | 'group4_work_order'
+export type SourceGroup =
+  | 'group2_approval'
+  | 'group3_agent'
+  | 'group4_work_order'
+  | 'core_grievance'
+  | 'manager_agent'
 
 export interface SharedDomainEvent {
   event_id: string

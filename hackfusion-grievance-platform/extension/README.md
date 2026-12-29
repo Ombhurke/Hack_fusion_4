@@ -1,12 +1,26 @@
-# LokSuno — Privacy-First Browser Extension (Manifest V3)
+# LokSuno Form Assistant (Manifest V3)
 
-An opt-in, zero-retention, client-side encrypted AI form assistant for government portals, citizen services, and LokSuno.
+Fills civic forms from details that you keep in your browser. You start every scan, approve every
+fill and submit the form yourself.
 
-## Privacy & Safety Guarantees
-- **100% Local Encrypted Vault:** Extracted document data is encrypted with Web Crypto (`AES-GCM`, 256-bit) in `chrome.storage.local`. Zero database writes and zero cloud cache storage.
-- **Privacy-Safe AI Mapping:** Only form schema metadata (labels/names/types) and vault **key names** are sent to `/api/v1/extension/map-fields` — raw values never leave the browser for mapping.
-- **Opt-In Activation (`activeTab`):** Scans only when you click **Scan This Form**.
-- **Hard Guardrails:** Never clicks Submit, never touches password/file/CAPTCHA/OTP fields, and requires explicit confirmation before filling sensitive ID/financial fields.
+## What goes where
+- **Saved details** stay in `chrome.storage.local`, encrypted with AES-GCM. The key is non-extractable
+  and lives in IndexedDB. This does not protect against someone who controls your computer account.
+- **Scanning a page** reads field labels in that tab after you click. Nothing about the page is sent.
+- **A document you upload** goes to the LokSuno API, only after you tick the consent for that upload.
+  It is not kept. It goes to the AI provider only if you also allow that.
+- **Voice input** uses Chrome's speech service, which may process audio on its servers.
+- **Never:** submitting a form, or reading passwords, OTPs, CAPTCHAs or PINs.
+
+## Permissions
+| Permission | Why |
+|---|---|
+| `activeTab`, `scripting` | Scan and fill the current tab after you click the toolbar icon |
+| `sidePanel` | The panel |
+| `storage` | Encrypted details, and the short-lived sign-in (memory only) |
+| `http://127.0.0.1:8000/*` | The LokSuno API |
+
+For another environment, change `config.js` and the matching entries in `manifest.json`.
 
 ## Quick Start (3 Steps)
 1. **Start the LokSuno Backend** (from the repo root):
@@ -19,5 +33,10 @@ An opt-in, zero-retention, client-side encrypted AI form assistant for governmen
    - Click **Load unpacked** and select this `extension/` folder
 3. **Try It Out:**
    - Open `extension/test-form.html` in a browser tab
-   - Click the **LokSuno** toolbar icon to open the Side Panel
-   - Upload a PDF/TXT/JPG/PNG in **Vault**, then switch to **Fill Form → Scan This Form → Fill Approved Fields**
+     (for a `file://` page, turn on **Allow access to file URLs** in the extension's details)
+   - Click the **LokSuno** toolbar icon on that page to open the panel
+   - In **Vault**, choose **Connect account**, then upload `sample-citizen-doc.txt`
+   - In **Scan Site**, choose **Scan This Page**, then **Fill Approved Fields**
+
+## Tests
+From `frontend/`: `npx vitest run extension`

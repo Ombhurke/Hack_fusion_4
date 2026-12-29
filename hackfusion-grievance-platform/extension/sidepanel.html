@@ -15,12 +15,12 @@
           <div class="brand-sub">Smart Form Assistant</div>
         </div>
       </div>
-      <div class="status-pill" id="privacy-pill" title="Encrypted locally with AES-GCM">
+      <div class="status-pill" id="privacy-pill" title="Saved details are encrypted in this browser">
         <svg class="icon-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
           <rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect>
           <path d="M7 11V7a5 5 0 0 1 10 0v4"></path>
         </svg>
-        <span>Local AES-GCM</span>
+        <span>Encrypted here</span>
       </div>
     </header>
 
@@ -28,7 +28,7 @@
       <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
         <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path>
       </svg>
-      <span>Human-controlled · Never submits forms, bypasses CAPTCHAs, or reads OTPs</span>
+      <span>You stay in control. LokSuno never submits a form and skips passwords, OTPs and CAPTCHAs.</span>
     </div>
 
     <div class="tabs-wrap">
@@ -58,10 +58,10 @@
     <!-- SCAN SITE TAB (FIRST) -->
     <section id="tab-fill" class="panel active">
       <div class="hero-card">
-        <div class="hero-badge">Active Tab Only · Zero Cloud Storage</div>
+        <div class="hero-badge">This tab only, after you click</div>
         <h2>Scan This Page</h2>
         <p class="hero-desc">
-          Detects mandatory and optional fields, matches your local vault in EN / HI / MR, and places inline hints beside every field.
+          Reads the labels of the form fields on this page, not what you typed. Matching happens in this browser and nothing about the page is sent to LokSuno.
         </p>
         <div class="row-gap mt-10">
           <button id="btn-scan" type="button" class="btn btn-primary flex-1">
@@ -103,7 +103,7 @@
           <div class="row-between">
             <h3>Matched Fields (<span id="matched-count">0</span>)</h3>
             <label class="inline-check">
-              <input id="select-all-matched" type="checkbox" checked />
+              <input id="select-all-matched" type="checkbox" />
               Select all
             </label>
           </div>
@@ -134,7 +134,7 @@
           </div>
           <div id="gap-summary" class="gap-summary hidden"></div>
           <p class="muted">
-            Type or speak missing values below (local Web Speech API), or upload the suggested document in Vault.
+            Type or speak missing values below, or upload the suggested document in Vault. If you speak, Chrome may send the audio to its speech service.
           </p>
           <div id="missing-list" class="field-list"></div>
           <button id="btn-upload-missing" type="button" class="btn btn-secondary btn-xs mt-10">
@@ -149,8 +149,13 @@
       <div class="card">
         <h3>Upload Document</h3>
         <p class="muted">
-          PDF, JPG, PNG, WebP, or TXT (max 10 MB). Extracted in memory only — <strong>0 bytes</strong> saved on server.
+          PDF, JPG, PNG, WebP or TXT, up to 10 MB. The document goes to LokSuno, which returns the
+          fields it finds, such as name, address and ID numbers, and does not keep the file.
         </p>
+        <div class="row-between">
+          <span id="account-status" class="muted" role="status">Not connected</span>
+          <button id="btn-connect" type="button" class="btn btn-secondary btn-xs">Connect account</button>
+        </div>
         <label class="upload-box" for="doc-input">
           <input id="doc-input" type="file" accept=".pdf,.jpg,.jpeg,.png,.webp,.txt" />
           <svg class="icon-md" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -160,14 +165,22 @@
           </svg>
           <span id="upload-label">Choose a document to extract</span>
         </label>
-        <button id="btn-extract" type="button" class="btn btn-primary" disabled>
-          Extract &amp; Save Locally
+        <label class="inline-check">
+          <input id="consent-upload" type="checkbox" />
+          <span>Send this document to LokSuno to read its fields.</span>
+        </label>
+        <label class="inline-check">
+          <input id="consent-ai" type="checkbox" />
+          <span>Optional: also let LokSuno's AI provider read it. Photos need this.</span>
+        </label>
+        <button id="btn-extract" type="button" class="btn btn-primary mt-10" disabled>
+          Upload and extract
         </button>
       </div>
 
       <div class="card">
         <div class="row-between">
-          <h3>Local Encrypted Vault</h3>
+          <h3>Saved in this browser</h3>
           <button id="btn-wipe" type="button" class="btn btn-danger-outline btn-xs">Wipe Data</button>
         </div>
         <div id="vault-list" class="vault-list">

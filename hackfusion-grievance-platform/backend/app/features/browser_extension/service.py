@@ -1,8 +1,10 @@
-"""Stateless, zero-retention extraction and privacy-safe field mapping service.
+"""Extraction and field mapping for the browser extension.
 
 Design invariants:
 - Zero database writes.
-- Zero filesystem persistence (uploads are processed strictly in memory).
+- No upload is kept. The web framework may hold a large upload in a temporary file, which is
+  deleted when the request ends.
+- A document reaches an AI provider only when the person agreed to it for that upload.
 - Zero logging of document contents, raw field values, or extracted PII.
 - Mapping operates strictly on form schema metadata + vault KEY NAMES (never values).
 """
@@ -13,8 +15,10 @@ import base64
 import io
 import json
 import re
+from dataclasses import dataclass
 
 import httpx
+from PIL import Image, ImageOps
 from pypdf import PdfReader
 
 from app.core.config import Settings
@@ -28,17 +32,24 @@ from app.features.browser_extension.schemas import (
     MapFieldsResponse,
     MissingFieldInfo,
 )
+from app.services.evidence_validation import (
+    EvidenceValidationError,
+    detect_mime_by_signature,
+    sanitize_display_filename,
+    validate_pdf_structure,
+)
 
 MAX_DOCUMENT_BYTES = 10 * 1024 * 1024
-ALLOWED_MIME_TYPES = {
-    "application/pdf",
-    "image/jpeg",
-    "image/jpg",
-    "image/png",
-    "image/webp",
-    "text/plain",
+MAX_IMAGE_PIXELS = 40_000_000
+_UNSUPPORTED = "Unsupported file type. Upload a PDF, JPG, PNG, WebP or TXT file."
+_EXTENSION_MIME = {
+    "pdf": "application/pdf",
+    "jpg": "image/jpeg",
+    "jpeg": "image/jpeg",
+    "png": "image/png",
+    "webp": "image/webp",
+    "txt": "text/plain",
 }
-ALLOWED_EXTENSIONS = {".pdf", ".jpg", ".jpeg", ".png", ".webp", ".txt"}
 
 SENSITIVE_KEYS = {
     "aadhaar_number",
@@ -231,21 +242,76 @@ RECOMMENDED_DOCUMENTS: dict[str, str] = {
 }
 
 _SKIP_FIELD_TYPES = {"password", "file", "hidden", "submit", "button", "reset", "image"}
-_SKIP_KEYWORDS = (
-    "otp",
-    "captcha",
-    "cvv",
-    "atm pin",
-    "upi pin",
-    "secret pin",
-    "security pin",
-    "mpin",
-    "tpin",
-    "password",
-    "passcode",
-    "one-time",
-    "verification code",
+# Keep in step with SECRET_WORDS in extension/content.js.
+_SECRET_WORDS = re.compile(
+    r"\botp|otp\b|captcha|password|passwd|passcode|passphrase|\bpwd\b|\bcvv|\bcvc|"
+    r"\b[mt]pin\b|\b(atm|upi|secret|security|login|transaction|card) ?pin\b|"
+    r"\bone time (code|pin)\b|\b(verification|authentication|auth|security|login) ?code\b|"
+    r"\bsecurity (question|answer|text)\b|\b2fa\b"
 )
+_SECRET_WORDS_INDIC = ("ओटीपी", "पासवर्ड", "कॅप्चा", "कैप्चा")
+
+
+def is_secret_field(text: str) -> bool:
+    """True for passwords, one-time codes, CAPTCHAs and PINs, also inside names like loginOtp."""
+    words = re.sub(r"(?<=[a-z0-9])(?=[A-Z])", " ", text)
+    words = re.sub(r"[\W_]+", " ", words, flags=re.ASCII).lower()
+    return bool(_SECRET_WORDS.search(words)) or any(word in text for word in _SECRET_WORDS_INDIC)
+
+
+@dataclass(frozen=True)
+class ValidatedDocument:
+    content: bytes
+    filename: str
+    mime_type: str
+
+
+def validate_document(
+    raw: bytes, filename: str | None, declared_mime: str | None
+) -> ValidatedDocument:
+    """Accept a file only when its extension, declared type and real content all agree."""
+    if not raw:
+        raise EvidenceValidationError("The file is empty.")
+    display, extension = sanitize_display_filename(
+        filename, allowed_extensions=set(_EXTENSION_MIME), unsupported_message=_UNSUPPORTED
+    )
+    expected = _EXTENSION_MIME[extension]
+    declared = (declared_mime or "").lower().split(";")[0].strip()
+    if {"image/jpg": "image/jpeg"}.get(declared, declared) != expected:
+        raise EvidenceValidationError("The file type does not match its name.")
+    if expected == "text/plain":
+        try:
+            text = raw.decode("utf-8-sig")
+        except UnicodeDecodeError as exc:
+            raise EvidenceValidationError("The text file is not valid UTF-8 text.") from exc
+        if re.search(r"[\x00-\x08\x0e-\x1f]", text):
+            raise EvidenceValidationError("The text file contains binary data.")
+        return ValidatedDocument(text.encode(), display, expected)
+    if detect_mime_by_signature(raw) != expected:
+        raise EvidenceValidationError("The file content does not match its name.")
+    if expected == "application/pdf":
+        validate_pdf_structure(raw)
+        return ValidatedDocument(raw, display, expected)
+    return ValidatedDocument(_clean_image(raw), display, "image/jpeg")
+
+
+def _clean_image(raw: bytes) -> bytes:
+    """Decode and re-encode, so location data and anything hidden after the pixels is dropped."""
+    try:
+        with Image.open(io.BytesIO(raw), formats=("JPEG", "PNG", "WEBP")) as image:
+            if image.width * image.height > MAX_IMAGE_PIXELS:
+                raise EvidenceValidationError("The image has too many pixels.")
+            image.draft("RGB", (3000, 3000))
+            clean = ImageOps.exif_transpose(image).convert("RGB")
+            clean.thumbnail((3000, 3000))
+            clean.info.clear()
+            out = io.BytesIO()
+            clean.save(out, format="JPEG", quality=88)
+            return out.getvalue()
+    except (OSError, SyntaxError, ValueError, Image.DecompressionBombError) as exc:
+        if isinstance(exc, EvidenceValidationError):
+            raise
+        raise EvidenceValidationError("The image is damaged or unreadable.") from exc
 
 
 def _normalize_key(raw: str) -> str:
@@ -460,7 +526,8 @@ def _extract_with_gemini_vision(
     }
     try:
         with httpx.Client(timeout=settings.llm_timeout_seconds) as client:
-            resp = client.post(url, params={"key": api_key}, json=payload)
+            # A header keeps the key out of URLs, which proxies and error messages record.
+            resp = client.post(url, headers={"x-goog-api-key": api_key}, json=payload)
             if resp.status_code >= 400:
                 return []
             data = resp.json()
@@ -488,7 +555,7 @@ def _extract_with_gemini_vision(
             continue
         key = _normalize_key(str(item.get("key") or ""))
         value = str(item.get("value") or "").strip()
-        if not key or not value:
+        if not key or not value or is_secret_field(key):
             continue
         conf = (
             float(item.get("confidence", 0.72))
@@ -541,7 +608,7 @@ def _enrich_text_with_llm(
             continue
         key = _normalize_key(str(item.get("key") or ""))
         value = str(item.get("value") or "").strip()
-        if not key or not value:
+        if not key or not value or is_secret_field(key):
             continue
         conf = (
             float(item.get("confidence", 0.75))
@@ -567,49 +634,46 @@ def _enrich_text_with_llm(
 
 
 def extract_document_stateless(
-    raw_bytes: bytes,
-    filename: str,
-    content_type: str,
-    settings: Settings,
+    document: ValidatedDocument, settings: Settings, *, allow_ai: bool
 ) -> DocumentExtractionResponse:
-    """Extract structured key-value fields purely in memory (zero DB/disk retention)."""
-    safe_name = (filename or "document").replace("\\", "/").split("/")[-1][:255] or "document"
+    """Extract structured key-value fields. Nothing is written to the database."""
+    safe_name = document.filename
     warnings: list[str] = []
-    lower_mime = (content_type or "").lower().split(";")[0].strip()
-    if lower_mime == "image/jpg":
-        lower_mime = "image/jpeg"
-
     text = ""
     method = "deterministic"
     llm_fields: list[ExtractedField] = []
 
-    if lower_mime == "application/pdf" or safe_name.lower().endswith(".pdf"):
+    if document.mime_type == "application/pdf":
         try:
-            reader = PdfReader(io.BytesIO(raw_bytes))
+            reader = PdfReader(io.BytesIO(document.content))
             text = "\n".join((page.extract_text() or "") for page in reader.pages[:15])
         except Exception:
             warnings.append(
-                "Could not read embedded PDF text. If this is a scanned PDF, try uploading a clear JPG/PNG image."
+                "The text in this PDF could not be read. If it is a scan, upload a clear photo."
             )
-        if text.strip():
-            llm_fields = _enrich_text_with_llm(text, safe_name, settings)
-            if llm_fields:
-                method = "pdf_text+llm"
-    elif lower_mime == "text/plain" or safe_name.lower().endswith(".txt"):
-        text = raw_bytes.decode("utf-8", errors="ignore")
-        if text.strip():
-            llm_fields = _enrich_text_with_llm(text, safe_name, settings)
-            if llm_fields:
-                method = "text+llm"
-    elif lower_mime.startswith("image/"):
-        llm_fields = _extract_with_gemini_vision(raw_bytes, lower_mime, safe_name, settings)
+    elif document.mime_type == "text/plain":
+        text = document.content.decode()
+    elif not allow_ai:
+        warnings.append(
+            "Photos can only be read by the AI provider. Allow it for this upload, or add the "
+            "fields yourself."
+        )
+    else:
+        llm_fields = _extract_with_gemini_vision(
+            document.content, document.mime_type, safe_name, settings
+        )
         if llm_fields:
             method = "gemini_vision"
         else:
             warnings.append(
-                "No OCR/vision extraction returned fields for this image. "
-                "Verify LLM_PROVIDER/GEMINI_API_KEY is active, or add missing fields manually in your local Vault."
+                "No field could be read from this photo. The AI provider may be unavailable. "
+                "You can add the fields yourself."
             )
+
+    if allow_ai and text.strip():
+        llm_fields = _enrich_text_with_llm(text, safe_name, settings)
+        if llm_fields:
+            method = "text+llm" if document.mime_type == "text/plain" else "pdf_text+llm"
 
     merged: dict[str, ExtractedField] = {}
     for field in _extract_fields_deterministic(text, safe_name):
@@ -641,10 +705,9 @@ def _should_skip_field(field: FormFieldSchema) -> bool:
         return True
     if (field.autocomplete or "").lower() == "one-time-code":
         return True
-    combined = (
-        f"{field.label} {field.placeholder} {field.name} {field.id} {field.aria_label}".lower()
+    return is_secret_field(
+        f"{field.label} {field.placeholder} {field.name} {field.id} {field.aria_label}"
     )
-    return any(re.search(rf"\b{re.escape(kw)}\b", combined) for kw in _SKIP_KEYWORDS)
 
 
 def _infer_format_hint(field: FormFieldSchema, vault_key: str) -> str | None:

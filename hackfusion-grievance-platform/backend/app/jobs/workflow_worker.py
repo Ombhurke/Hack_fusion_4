@@ -188,6 +188,7 @@ class PostgresWorkflowWorker:
             self._proactive_interval_seconds = None
         self._last_proactive_monotonic: float | None = None
         self._last_mailbox_poll_monotonic: float | None = None
+        self._last_manager_check_monotonic: float | None = None
         self._mailbox_poll_backoff_until: dict[str, float] = {}
         self._mailbox_poll_failures: dict[str, int] = {}
         self._proactive_service: Any | None = None
@@ -1739,6 +1740,22 @@ class PostgresWorkflowWorker:
             logger.debug("Skipping proactive monitoring sweep: %s", exc)
             return 0
 
+    def run_manager_check(self) -> int:
+        """Record new, changed and cleared operational incidents at most once a minute."""
+        now_mono = time.monotonic()
+        last = self._last_manager_check_monotonic
+        if last is not None and now_mono - last < 60:
+            return 0
+        self._last_manager_check_monotonic = now_mono
+        try:
+            from app.features.operations_intelligence.service import run_system_check
+
+            result = run_system_check(self._settings)
+            return result.detected + result.updated + result.reopened + result.resolved
+        except Exception as exc:  # pragma: no cover - non-fatal background check
+            logger.warning("Manager Agent check failed: %s", type(exc).__name__)
+            return 0
+
     def run_policy_monitor_cycle(self) -> int:
         """Poll registered official policy sources & publish due scheduled versions when enabled."""
         try:
@@ -1838,6 +1855,7 @@ class PostgresWorkflowWorker:
             except Exception as exc:  # pragma: no cover - non-fatal background sweep
                 logger.debug("Skipping work order overdue sweep: %s", exc)
             self.run_whatsapp_outbox_cycle()
+            self.run_manager_check()
 
         processed = 0
         if self._max_concurrency <= 1 or skip_sweeps:
