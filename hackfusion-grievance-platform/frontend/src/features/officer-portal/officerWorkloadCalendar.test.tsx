@@ -245,6 +245,11 @@ describe('OfficerWorkloadCalendar (O16)', () => {
     expect(screen.queryByLabelText(/Assigned officer/i)).not.toBeInTheDocument()
     expect(screen.queryByLabelText(/Taluka \/ jurisdiction/i)).not.toBeInTheDocument()
 
+    // Inspect details on a submission event shows filled submission date
+    fireEvent.click(screen.getAllByRole('button', { name: /Submission date: LS-CAL-001/i })[0])
+    expect(await screen.findByText('Selected calendar event')).toBeInTheDocument()
+    expect(screen.getByText(/Submission date:/i)).toBeInTheDocument()
+
     // Apply priority filter
     fireEvent.change(screen.getByLabelText('Priority'), { target: { value: 'CRITICAL' } })
     await waitFor(() => {

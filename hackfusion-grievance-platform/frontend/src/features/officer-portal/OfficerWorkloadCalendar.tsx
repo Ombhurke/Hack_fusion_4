@@ -278,7 +278,10 @@ export const OfficerWorkloadCalendarContent: React.FC<OfficerWorkloadCalendarPro
     setSelectedEvent(event)
     if (typeof window !== 'undefined') {
       window.requestAnimationFrame(() => {
-        selectedEventSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' })
+        const el = selectedEventSectionRef.current
+        if (el && typeof el.scrollIntoView === 'function') {
+          el.scrollIntoView({ behavior: 'smooth', block: 'nearest' })
+        }
       })
     }
   }
