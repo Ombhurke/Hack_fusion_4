@@ -31,7 +31,6 @@ import type { OfficerQueueCaseCardItem } from '../../types/officer'
 import { navigateSpa } from '../ai-support/tourEngine'
 import {
   fetchOfficerOperations,
-  fetchStaffAiOverview,
   fetchStaffIncidentsOverview,
   fetchStaffMailboxOverview,
   fetchStaffTriageQueue,
@@ -40,14 +39,7 @@ import { DepartmentEmailIntakePanel } from '../department-ai/components/Departme
 import { OperationsControlPanel } from '../department-ai/components/OperationsControlPanel'
 import { RelatedIncidentsReviewPanel } from '../department-ai/components/RelatedIncidentsReviewPanel'
 import { StaffTriageQueueSection } from '../department-ai/components/StaffTriageQueueSection'
-import { SupervisorApprovalsSection } from '../department-ai/components/SupervisorOverviewPanels'
 import { fetchEscalations, SlaEscalationPanel } from '../sla-escalation'
-import {
-  fetchSupervisorDisputes,
-  fetchSupervisorReviewQueue,
-  SupervisorDisputesPanel,
-  SupervisorReviewQueue,
-} from '../supervisor-review'
 import { OfficerCaseWorkspace } from './OfficerCaseWorkspace'
 import { OfficerCorrectionQueueSection } from './OfficerCorrectionQueuePage'
 import { getOfficerNavItems } from './officerNav'
@@ -60,8 +52,6 @@ export type InboxSectionKey =
   | 'corrections'
   | 'mail'
   | 'jobs'
-  | 'approvals'
-  | 'disputes'
 
 type InboxItemKind =
   | 'triage'
@@ -71,9 +61,6 @@ type InboxItemKind =
   | 'mail'
   | 'case_reply'
   | 'job'
-  | 'closure_review'
-  | 'dispute'
-  | 'ai_approval'
 
 interface InboxActionItem {
   key: string
@@ -94,7 +81,7 @@ interface FeedFailure {
   reason: string
 }
 
-function mapUrlToInboxSection(rawView: string | null, isSupervisor: boolean): InboxSectionKey {
+function mapUrlToInboxSection(rawView: string | null): InboxSectionKey {
   const key = (rawView ?? '').trim().toLowerCase()
   if (key === 'messages' || key === 'replies' || key === 'citizen_replies') return 'replies'
   if (key === 'mail' || key === 'email' || key === 'email_inbox') return 'mail'
@@ -102,12 +89,6 @@ function mapUrlToInboxSection(rawView: string | null, isSupervisor: boolean): In
   if (key === 'corrections') return 'corrections'
   if (key === 'triage' || key === 'incidents' || key === 'reviews') return 'triage'
   if (key === 'jobs' || key === 'operations') return 'jobs'
-  if (isSupervisor && (key === 'approvals' || key === 'ai_approvals' || key === 'closure_disputes')) {
-    return 'approvals'
-  }
-  if (isSupervisor && key === 'disputes') {
-    return 'disputes'
-  }
   return 'all'
 }
 
@@ -144,7 +125,7 @@ export interface OfficerInboxPageProps {
 const OfficerInboxContent: React.FC<OfficerInboxPageProps> = ({ initialSection = 'all' }) => {
   const { formatDateTime } = useLocale()
   const staffScope = useContext(StaffScopeContext)
-  const isSupervisor = Boolean(staffScope?.isSupervisor)
+  const isAdmin = Boolean(staffScope?.isAdmin)
   const [userEmail, setUserEmail] = useState<string | null>(null)
 
   const [section, setSection] = useState<InboxSectionKey>(() => {
@@ -153,11 +134,11 @@ const OfficerInboxContent: React.FC<OfficerInboxPageProps> = ({ initialSection =
     if (path.startsWith('/officer/corrections')) return 'corrections'
     if (path.startsWith('/officer/escalations')) {
       const p = new URLSearchParams(window.location.search)
-      return mapUrlToInboxSection(p.get('tab') ?? p.get('view') ?? 'escalations', isSupervisor)
+      return mapUrlToInboxSection(p.get('tab') ?? p.get('view') ?? 'escalations')
     }
     const params = new URLSearchParams(window.location.search)
     const explicit = params.get('tab') ?? params.get('view')
-    return explicit ? mapUrlToInboxSection(explicit, isSupervisor) : initialSection
+    return explicit ? mapUrlToInboxSection(explicit) : initialSection
   })
 
   const [feedItems, setFeedItems] = useState<InboxActionItem[]>([])
@@ -393,70 +374,6 @@ const OfficerInboxContent: React.FC<OfficerInboxPageProps> = ({ initialSection =
       },
     ]
 
-    if (isSupervisor) {
-      tasks.push(
-        {
-          name: 'Closure Reviews',
-          run: async () => {
-            const res = await fetchSupervisorReviewQueue('pending_review')
-            return (res.items ?? []).map((item) => ({
-              key: `closure:${item.id}`,
-              kind: 'closure_review' as const,
-              kindLabel: 'Closure Review',
-              tone: 'warning' as const,
-              reference: item.tracking_ref,
-              title: item.title,
-              detail: `${item.department_name || 'Department'} · ${item.priority}`,
-              statusLabel: item.status_label,
-              timestamp: item.updated_at,
-              trackingRef: item.tracking_ref,
-              targetSection: 'approvals' as const,
-            }))
-          },
-        },
-        {
-          name: 'Citizen Disputes',
-          run: async () => {
-            const res = await fetchSupervisorDisputes('pending')
-            return (res.items ?? []).map((item) => ({
-              key: `dispute:${item.dispute_id}`,
-              kind: 'dispute' as const,
-              kindLabel: 'Dispute',
-              tone: 'danger' as const,
-              reference: item.tracking_ref,
-              title: item.title,
-              detail: item.dispute_reason,
-              statusLabel: item.review_status,
-              timestamp: item.created_at,
-              trackingRef: item.tracking_ref,
-              targetSection: 'disputes' as const,
-            }))
-          },
-        },
-        {
-          name: 'AI Approvals',
-          run: async () => {
-            const res = await fetchStaffAiOverview()
-            return (res.approvals ?? [])
-              .filter((a) => a.status === 'PENDING')
-              .map((a) => ({
-                key: `approval:${a.id}`,
-                kind: 'ai_approval' as const,
-                kindLabel: 'AI Approval',
-                tone: 'warning' as const,
-                reference: a.tracking_ref || a.action_type,
-                title: a.rationale || a.tool_name || a.action_type || 'Pending AI approval',
-                detail: [a.department_name || a.department_id, a.action_type].filter(Boolean).join(' · ') || 'Supervisor approval required',
-                statusLabel: a.status,
-                timestamp: a.created_at,
-                trackingRef: a.tracking_ref,
-                targetSection: 'approvals' as const,
-              }))
-          },
-        },
-      )
-    }
-
     const results = await Promise.allSettled(tasks.map((task) => task.run()))
     const seenKeys = new Set<string>()
 
@@ -485,7 +402,7 @@ const OfficerInboxContent: React.FC<OfficerInboxPageProps> = ({ initialSection =
     setFeedItems(collected)
     setFeedFailures(failures)
     setFeedLoading(false)
-  }, [isSupervisor])
+  }, [])
 
   useEffect(() => {
     if (section !== 'all' && section !== 'replies') return
@@ -495,8 +412,8 @@ const OfficerInboxContent: React.FC<OfficerInboxPageProps> = ({ initialSection =
     return () => window.clearTimeout(timer)
   }, [section, loadUnifiedInboxFeeds])
 
-  const selectorOptions = useMemo<ContextualOption[]>(() => {
-    const base: ContextualOption[] = [
+  const selectorOptions = useMemo<ContextualOption[]>(
+    () => [
       { value: 'all', label: 'All Actionable' },
       { value: 'replies', label: 'Assigned & Citizen Replies' },
       { value: 'triage', label: 'Triage & Related Incidents' },
@@ -504,15 +421,9 @@ const OfficerInboxContent: React.FC<OfficerInboxPageProps> = ({ initialSection =
       { value: 'corrections', label: 'Corrections' },
       { value: 'mail', label: 'Department Mail' },
       { value: 'jobs', label: 'Job Recovery' },
-    ]
-    if (isSupervisor) {
-      base.push(
-        { value: 'approvals', label: 'Closure & AI Approvals' },
-        { value: 'disputes', label: 'Citizen Disputes' },
-      )
-    }
-    return base
-  }, [isSupervisor])
+    ],
+    [],
+  )
 
   const columns: DataTableColumn<InboxActionItem>[] = useMemo(
     () => [
@@ -576,11 +487,11 @@ const OfficerInboxContent: React.FC<OfficerInboxPageProps> = ({ initialSection =
 
   return (
     <WorkspaceShell
-      workspaceLabel={isSupervisor ? 'OFFICER & SUPERVISOR WORKSPACE' : 'OFFICER WORKSPACE'}
+      workspaceLabel="OFFICER WORKSPACE"
       breadcrumb="LOKSUNO / OFFICER / INBOX"
       title="Inbox"
       subtitle="Actionable items across your authorized queues. Select a source view or open any item."
-      navItems={getOfficerNavItems('/officer', { isSupervisor })}
+      navItems={getOfficerNavItems('/officer', { isAdmin })}
       userLabel={userEmail}
       onSignOut={() => void signOutAndRedirectToLogin()}
       showEmergencyCall={false}
@@ -754,19 +665,6 @@ const OfficerInboxContent: React.FC<OfficerInboxPageProps> = ({ initialSection =
             }}
           />
         )}
-
-        {isSupervisor && section === 'approvals' && (
-          <div className="space-y-6">
-            <SupervisorReviewQueue />
-            <SupervisorApprovalsSection
-              onOpenGrievance={(ref) => {
-                void openGrievanceCase(ref)
-              }}
-            />
-          </div>
-        )}
-
-        {isSupervisor && section === 'disputes' && <SupervisorDisputesPanel />}
       </div>
 
       <Drawer

@@ -26,6 +26,7 @@ import { CalendarEventCard } from './CalendarEventCard'
 import { CalendarFilters } from './CalendarFilters'
 import { CalendarMonthView } from './CalendarMonthView'
 import { CalendarWeekView } from './CalendarWeekView'
+import { OfficerSchedulingPanel } from './OfficerSchedulingPanel'
 
 function toIsoDateUTC(d: Date): string {
   return d.toISOString().slice(0, 10)
@@ -83,7 +84,7 @@ export const OfficerWorkloadCalendarContent: React.FC<OfficerWorkloadCalendarPro
   embedded = false,
 }) => {
   const { t } = useLocale()
-  const { isSupervisor } = useStaffScope()
+  const { isAdmin } = useStaffScope()
 
   const [authSession, setAuthSession] = useState<CitizenAuthSession | null>(null)
   const [authChecking, setAuthChecking] = useState<boolean>(true)
@@ -338,7 +339,7 @@ export const OfficerWorkloadCalendarContent: React.FC<OfficerWorkloadCalendarPro
       breadcrumb="LOKSUNO / OFFICER"
       title={t('officerCalendar.navTab')}
       subtitle={t('officerCalendar.portalSubtitle')}
-      navItems={getOfficerNavItems('/officer/calendar', { isSupervisor })}
+      navItems={getOfficerNavItems('/officer/calendar', { isAdmin })}
       userLabel={authSession.email}
       onSignOut={() => void signOutAndRedirectToLogin()}
       helpHref="/help"
@@ -564,6 +565,11 @@ export const OfficerWorkloadCalendarContent: React.FC<OfficerWorkloadCalendarPro
                     <CalendarEventCard event={selectedEvent} />
                   </section>
                 ) : null}
+
+                <OfficerSchedulingPanel
+                  departmentId={filters.department_id || undefined}
+                  onScheduleChanged={() => void loadCalendar()}
+                />
               </>
             ) : null}
           </>

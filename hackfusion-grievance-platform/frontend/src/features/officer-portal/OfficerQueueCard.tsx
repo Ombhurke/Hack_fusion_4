@@ -84,18 +84,27 @@ export const OfficerQueueCard: React.FC<OfficerQueueCardProps> = ({
                 Identity Hidden
               </span>
             ) : null}
-            {item.sla_risk_level ? (
+            {item.sla_risk_level || item.ai_risk_level ? (
               <span
-                title="Statistical risk forecast based on historical cohort (distinct from actual live deadline health shown in SLA Breakdown)."
+                title={item.ai_recommendation_reason || 'Statistical/operational SLA urgency indicator'}
                 className={`inline-flex items-center rounded border px-2 py-0.5 text-xs font-medium ${
-                  item.sla_risk_level === 'OVERDUE'
+                  (item.sla_risk_level || item.ai_risk_level) === 'OVERDUE'
                     ? 'border-red-300 bg-red-50 text-red-900'
-                    : item.sla_risk_level === 'AT_RISK' || item.sla_risk_level === 'APPROACHING'
+                    : (item.sla_risk_level || item.ai_risk_level) === 'AT_RISK' ||
+                        (item.sla_risk_level || item.ai_risk_level) === 'APPROACHING'
                       ? 'border-amber-300 bg-amber-50 text-amber-950'
                       : 'border-slate-200 bg-slate-50 text-slate-700'
                 }`}
               >
-                SLA: {item.sla_risk_level}
+                SLA: {item.sla_risk_level || item.ai_risk_level}
+              </span>
+            ) : null}
+            {item.recommended_priority && item.recommended_priority !== item.priority ? (
+              <span
+                title={item.ai_recommendation_reason || 'AI priority recommendation differs from current priority'}
+                className="inline-flex items-center rounded border border-indigo-200 bg-indigo-50 px-2 py-0.5 text-xs font-medium text-indigo-900"
+              >
+                AI Rec: {item.recommended_priority}
               </span>
             ) : null}
             {typeof item.ai_confidence === 'number' && Number.isFinite(item.ai_confidence) ? (
