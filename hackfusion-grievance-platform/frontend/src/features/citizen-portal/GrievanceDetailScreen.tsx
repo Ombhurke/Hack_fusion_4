@@ -385,7 +385,7 @@ export const GrievanceDetailScreen: React.FC<GrievanceDetailScreenProps> = ({
               <div className="space-y-3 rounded-xl border border-[var(--ls-border)] bg-white p-4">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <span className="text-xs font-semibold text-[var(--ls-ink)]">
-                    Resolution Comparison Checklist
+                    {t('citizenPortalExtra.resolutionChecklist')}
                   </span>
                   <button
                     type="button"
@@ -407,7 +407,7 @@ export const GrievanceDetailScreen: React.FC<GrievanceDetailScreenProps> = ({
                       onClick={triggerVerify}
                       className="rounded border border-red-300 bg-white px-2.5 py-1 text-[11px] font-medium text-red-900 hover:bg-red-100"
                     >
-                      Retry Verification
+                      {t('citizenPortalExtra.retryVerification')}
                     </button>
                   </div>
                 ) : null}

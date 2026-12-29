@@ -10,7 +10,7 @@ interface LiveWardQueueCardProps {
 }
 
 export const LiveWardQueueCard: React.FC<LiveWardQueueCardProps> = ({ trackingRef }) => {
-  const { formatDateTime } = useLocale()
+  const { t, formatDateTime } = useLocale()
   const [data, setData] = useState<WardQueueStatusResponse | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
@@ -24,7 +24,7 @@ export const LiveWardQueueCard: React.FC<LiveWardQueueCardProps> = ({ trackingRe
         if (active) setData(res)
       })
       .catch(() => {
-        if (active) setError('Live ward queue status is temporarily unavailable.')
+        if (active) setError(t('wardQueue.unavailable'))
       })
       .finally(() => {
         if (active) setLoading(false)
@@ -32,30 +32,35 @@ export const LiveWardQueueCard: React.FC<LiveWardQueueCardProps> = ({ trackingRe
     return () => {
       active = false
     }
-  }, [trackingRef])
+  }, [trackingRef, t])
 
   return (
     <section
-      aria-label="Live Ward Queue"
+      aria-label={t('wardQueue.ariaLabel')}
       className="rounded-xl border border-[var(--ls-divider)] bg-[var(--ls-surface)] p-5 shadow-xs"
     >
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--ls-divider)] pb-3">
         <div>
-          <h2 className="ls-serif text-lg font-bold text-[var(--ls-ink)]">Live Ward Queue</h2>
+          <h2 className="ls-serif text-lg font-bold text-[var(--ls-ink)]">
+            {t('wardQueue.title')}
+          </h2>
           <p className="mt-0.5 text-sm text-[var(--ls-muted)]">
-            Real-time queue and field-work status from department records.
+            {t('wardQueue.subtitle')}
           </p>
         </div>
         {data?.queue_available && data.queue_position !== null && data.total_in_ward_queue !== null ? (
           <span className="inline-flex items-center gap-1 rounded-full border border-[var(--ls-state-info-border)] bg-[var(--ls-state-info-bg)] px-3 py-1 text-sm font-semibold text-[var(--ls-state-info-fg)] ls-tabular">
-            #{data.queue_position} of {data.total_in_ward_queue}
+            {t('wardQueue.badge', {
+              position: data.queue_position,
+              total: data.total_in_ward_queue,
+            })}
           </span>
         ) : null}
       </div>
 
       {loading ? (
         <p role="status" className="py-3 text-sm text-[var(--ls-muted)]">
-          Loading live queue status...
+          {t('wardQueue.loading')}
         </p>
       ) : error ? (
         <p role="status" className="py-3 text-sm text-[var(--ls-muted)]">
@@ -64,44 +69,47 @@ export const LiveWardQueueCard: React.FC<LiveWardQueueCardProps> = ({ trackingRe
       ) : data ? (
         <dl className="mt-4 grid grid-cols-1 gap-4 text-sm sm:grid-cols-2">
           <div>
-            <dt className="text-[var(--ls-muted)]">Processing stage</dt>
+            <dt className="text-[var(--ls-muted)]">{t('wardQueue.processingStage')}</dt>
             <dd className="mt-0.5 text-base font-semibold text-[var(--ls-ink)]">
               {data.processing_stage}
             </dd>
           </div>
           <div>
-            <dt className="text-[var(--ls-muted)]">Department handling</dt>
+            <dt className="text-[var(--ls-muted)]">{t('wardQueue.departmentHandling')}</dt>
             <dd translate="no" className="notranslate mt-0.5 text-base font-semibold text-[var(--ls-ink)]">
               {data.department_name}
               {data.taluka_name ? ` · ${data.taluka_name}` : ''}
             </dd>
           </div>
           <div>
-            <dt className="text-[var(--ls-muted)]">Field team status</dt>
+            <dt className="text-[var(--ls-muted)]">{t('wardQueue.fieldTeamStatus')}</dt>
             <dd className="mt-0.5 text-base font-medium text-[var(--ls-ink)]">
-              {data.contractor_status ?? 'Pending field team assignment'}
+              {data.contractor_status ?? t('wardQueue.pendingFieldTeam')}
             </dd>
           </div>
           <div>
-            <dt className="text-[var(--ls-muted)]">Verified visit window</dt>
+            <dt className="text-[var(--ls-muted)]">{t('wardQueue.verifiedVisitWindow')}</dt>
             <dd className="mt-0.5 text-base font-medium text-[var(--ls-ink)]">
-              {data.expected_visit_window ?? 'Not scheduled yet'}
+              {data.expected_visit_window ?? t('wardQueue.notScheduledYet')}
             </dd>
           </div>
           <div className="sm:col-span-2">
-            <dt className="text-[var(--ls-muted)]">Queue position</dt>
+            <dt className="text-[var(--ls-muted)]">{t('wardQueue.queuePosition')}</dt>
             <dd className="mt-0.5 text-base font-medium text-[var(--ls-ink)]">
               {data.queue_available &&
               data.queue_position !== null &&
               data.total_in_ward_queue !== null
-                ? `Position ${data.queue_position} of ${data.total_in_ward_queue} open non-sensitive cases in your ward queue`
-                : 'No active ward queue position available for this case'}
+                ? t('wardQueue.queuePositionText', {
+                    position: data.queue_position,
+                    total: data.total_in_ward_queue,
+                  })
+                : t('wardQueue.queuePositionUnavailable')}
             </dd>
           </div>
           {data.latest_update_text ? (
             <div className="rounded-lg border border-[var(--ls-divider)] bg-[var(--ls-canvas)] p-3.5 sm:col-span-2">
               <dt className="text-sm font-medium text-[var(--ls-muted)]">
-                Latest progress update
+                {t('wardQueue.latestProgressUpdate')}
                 {data.latest_update_at ? ` · ${formatDateTime(data.latest_update_at)}` : ''}
               </dt>
               <dd translate="no" className="notranslate mt-1 text-base text-[var(--ls-ink)]">

@@ -284,6 +284,10 @@ describe('LokSuno Handoff Regressions (U/O/A)', () => {
     vi.spyOn(adminApi, 'verifyAdminMe').mockRejectedValue(
       new LokSunoApiError(403, 'Not admin'),
     )
+    vi.spyOn(loksunoApi, 'fetchPortalRoleFlags').mockResolvedValue({
+      is_admin: false,
+      is_officer: false,
+    })
     vi.spyOn(loksunoApi, 'checkIsActiveOfficer').mockResolvedValue(false)
     vi.spyOn(loksunoApi, 'fetchCategoryCatalog').mockResolvedValue([])
     vi.spyOn(loksunoApi, 'fetchJurisdictionCatalog').mockResolvedValue([])

@@ -28,7 +28,7 @@ export const CitizenEmailClaimPanel: React.FC<CitizenEmailClaimPanelProps> = ({
     setErrorMessage(null)
     setClaimResult(null)
     if (trimmed.length < 6) {
-      setErrorMessage('Enter the claim token provided in your email acknowledgement.')
+      setErrorMessage(t('citizenPortalExtra.claimTokenShortError'))
       return
     }
     setSubmitting(true)
@@ -40,7 +40,7 @@ export const CitizenEmailClaimPanel: React.FC<CitizenEmailClaimPanelProps> = ({
       setErrorMessage(
         err instanceof Error && err.message.trim()
           ? err.message
-          : 'Unable to claim this email grievance right now. Please check the token and account email.',
+          : t('citizenPortalExtra.claimFailedError'),
       )
     } finally {
       setSubmitting(false)
@@ -54,18 +54,17 @@ export const CitizenEmailClaimPanel: React.FC<CitizenEmailClaimPanelProps> = ({
     >
       <div className="border-b border-[var(--ls-divider)] pb-3">
         <h2 id={`${inputId}-heading`} className="ls-serif text-lg font-bold text-[var(--ls-ink)]">
-          Claim an emailed grievance
+          {t('citizenPortalExtra.claimTitle')}
         </h2>
         <p className="mt-1 text-xs leading-relaxed text-[var(--ls-muted)]">
-          If you sent a complaint by email, enter your claim token below to link it to this account.
-          Only messages originating from your verified sign-in email can be claimed.
+          {t('citizenPortalExtra.claimSubtitle')}
         </p>
       </div>
 
       <form onSubmit={(e) => void handleSubmit(e)} className="mt-4 space-y-3" noValidate>
         <div>
           <label htmlFor={inputId} className="block text-xs font-semibold text-[var(--ls-ink)]">
-            Email claim token
+            {t('citizenPortalExtra.claimTokenLabel')}
           </label>
           <div className="mt-1.5 flex flex-wrap gap-2.5">
             <input
@@ -85,7 +84,7 @@ export const CitizenEmailClaimPanel: React.FC<CitizenEmailClaimPanelProps> = ({
               disabled={submitting}
               className="rounded-lg bg-[#24586D] px-4 py-2 text-xs font-semibold text-white hover:bg-[#1C4556] disabled:opacity-50"
             >
-              {submitting ? 'Claiming...' : 'Claim grievance'}
+              {submitting ? t('citizenPortalExtra.claimSubmitting') : t('citizenPortalExtra.claimSubmit')}
             </button>
           </div>
         </div>
@@ -103,13 +102,16 @@ export const CitizenEmailClaimPanel: React.FC<CitizenEmailClaimPanelProps> = ({
           >
             <div>
               <p className="font-semibold">
-                Grievance claimed and linked:{' '}
+                {t('citizenPortalExtra.claimSuccessPrefix')}{' '}
                 <span translate="no" className="notranslate font-mono">
                   {claimResult.tracking_ref}
                 </span>
               </p>
               <p className="mt-0.5 text-[11px] text-emerald-900">
-                Identity check: {claimResult.identity_status} · Processing: {claimResult.processing_status}
+                {t('citizenPortalExtra.claimIdentityProcessing', {
+                  identity: claimResult.identity_status,
+                  processing: claimResult.processing_status,
+                })}
               </p>
             </div>
             <button
@@ -123,7 +125,7 @@ export const CitizenEmailClaimPanel: React.FC<CitizenEmailClaimPanelProps> = ({
               }}
               className="rounded-lg border border-emerald-700 bg-white px-3 py-1.5 font-semibold text-emerald-900 hover:bg-emerald-50"
             >
-              Open grievance
+              {t('citizenPortalExtra.claimOpenGrievance')}
             </button>
           </div>
         ) : null}

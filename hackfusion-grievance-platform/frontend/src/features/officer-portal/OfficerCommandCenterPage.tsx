@@ -3,6 +3,7 @@ import { AccessibilityProvider } from '../../accessibility/AccessibilityContext'
 import { StatusBadge, type BadgeTone } from '../../components/ui'
 import { WorkspaceShell } from '../../components/WorkspaceShell'
 import { LocaleProvider } from '../../i18n/LocaleContext'
+import { translatePriorityLevel } from '../../i18n/i18n'
 import { useLocale } from '../../i18n/localeContextState'
 import {
   processAuthCallbackAndRestoreSession,
@@ -39,7 +40,7 @@ function actionTone(kind: string): BadgeTone {
 }
 
 export const OfficerCommandCenterContent: React.FC = () => {
-  const { formatDateTime } = useLocale()
+  const { formatDateTime, t, tDynamic } = useLocale()
   const staffScope = useContext(StaffScopeContext)
   const isAdmin = Boolean(staffScope?.isAdmin) || getCachedOfficerIsAdmin()
 
@@ -78,7 +79,7 @@ export const OfficerCommandCenterContent: React.FC = () => {
       const res = await fetchOfficerCommandCenter(selectedDeptId || undefined)
       setData(res)
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to load Officer Command Center.')
+      setError(err instanceof Error ? err.message : t('officerCommandCenter.loadError'))
     } finally {
       setLoading(false)
     }
@@ -90,7 +91,12 @@ export const OfficerCommandCenterContent: React.FC = () => {
   }, [authSession?.isAuthenticated, authSession?.userId, loadCommandCenter])
 
   if (authChecking) {
-    return <OfficerShellSkeleton label="Loading Officer Command Center..." activePath="/officer" />
+    return (
+      <OfficerShellSkeleton
+        label={t('officerCommandCenter.loadingShell')}
+        activePath="/officer"
+      />
+    )
   }
 
   if (!authSession?.isAuthenticated) {
@@ -121,15 +127,19 @@ export const OfficerCommandCenterContent: React.FC = () => {
     suggestedDisplayName: authSession.suggestedDisplayName ?? null,
     email: authSession.email,
     lastSignInAt: authSession.lastSignInAt ?? null,
+    t: tDynamic,
   })
 
   return (
     <WorkspaceShell
-      workspaceLabel="OFFICER WORKSPACE"
-      navItems={getOfficerNavItems('/officer', { isAdmin })}
-      userMenuItems={getOfficerUserMenuItems()}
+      workspaceLabel={t('officerNav.workspaceLabel')}
+      navItems={getOfficerNavItems('/officer', { isAdmin, t: tDynamic })}
+      userMenuItems={getOfficerUserMenuItems(tDynamic)}
       userLabel={authSession.email}
       onSignOut={() => void signOutAndRedirectToLogin('/officer')}
+      signOutLabel={t('officerNav.signOut')}
+      helpLabel={t('officerNav.helpAndSupport')}
+      menuToggleLabel={t('officerNav.toggleMenu')}
       showEmergencyCall={false}
     >
       <div className="space-y-6">
@@ -145,7 +155,7 @@ export const OfficerCommandCenterContent: React.FC = () => {
             {uniqueDepartments.length > 1 ? (
               <>
                 <label htmlFor="cc-dept-filter" className="text-xs font-medium text-[var(--ls-ink)]">
-                  Department Scope:
+                  {t('officerCommandCenter.departmentScope')}
                 </label>
                 <select
                   id="cc-dept-filter"
@@ -153,7 +163,7 @@ export const OfficerCommandCenterContent: React.FC = () => {
                   onChange={(e) => setSelectedDeptId(e.target.value)}
                   className="rounded-[var(--ls-radius-control)] border border-[var(--ls-border-strong)] bg-white px-2.5 py-1.5 text-xs text-[var(--ls-ink)]"
                 >
-                  <option value="">All Authorized Departments</option>
+                  <option value="">{t('officerCommandCenter.allAuthorizedDepartments')}</option>
                   {uniqueDepartments.map((d) => (
                     <option key={d.assignment_id} value={d.department_id}>
                       {d.department_name || d.department_code}
@@ -164,7 +174,9 @@ export const OfficerCommandCenterContent: React.FC = () => {
               </>
             ) : (
               <>
-                <span className="text-xs font-medium text-[var(--ls-muted)]">Department Scope:</span>
+                <span className="text-xs font-medium text-[var(--ls-muted)]">
+                  {t('officerCommandCenter.departmentScope')}
+                </span>
                 <span className="inline-flex items-center rounded-md border border-[var(--ls-border)] bg-[var(--ls-surface-paper)] px-2.5 py-1 text-xs font-medium text-[var(--ls-ink)]">
                   {uniqueDepartments.length === 1
                     ? `${uniqueDepartments[0].department_name || uniqueDepartments[0].department_code}${
@@ -172,7 +184,7 @@ export const OfficerCommandCenterContent: React.FC = () => {
                           ? ` (${uniqueDepartments[0].jurisdiction_name})`
                           : ''
                       }`
-                    : 'Assigned Scope'}
+                    : t('officerCommandCenter.assignedScope')}
                 </span>
               </>
             )}
@@ -183,7 +195,7 @@ export const OfficerCommandCenterContent: React.FC = () => {
             onClick={() => void loadCommandCenter()}
             className="rounded-[var(--ls-radius-control)] border border-[var(--ls-border)] bg-white px-3 py-1.5 text-xs font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-surface-paper)]"
           >
-            Refresh Metrics
+            {t('officerCommandCenter.refreshMetrics')}
           </button>
         </section>
 
@@ -198,31 +210,34 @@ export const OfficerCommandCenterContent: React.FC = () => {
               onClick={() => void loadCommandCenter()}
               className="rounded border border-red-300 bg-white px-3 py-1.5 font-medium"
             >
-              Retry
+              {t('common.retry')}
             </button>
           </div>
         ) : null}
 
         {loading && !data ? (
-          <OfficerContentSkeleton label="Loading live dashboard metrics..." />
+          <OfficerContentSkeleton label={t('officerCommandCenter.loadingMetrics')} />
         ) : m ? (
           <>
             {/* 9 Required Operational KPIs */}
-            <section aria-label="Officer Command Metrics" className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
+            <section
+              aria-label={t('officerCommandCenter.metricsAriaLabel')}
+              className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5"
+            >
               {[
-                { label: 'Total Assigned to You', value: m.total_assigned, accent: 'text-[#14213d]' },
-                { label: 'Newly Received', value: m.newly_received, accent: 'text-sky-800' },
-                { label: 'Pending Review', value: m.pending_review, accent: 'text-amber-800' },
-                { label: 'High Priority Active', value: m.high_priority, accent: 'text-orange-700' },
-                { label: 'Critical Public Safety', value: m.critical_public_safety, accent: 'text-red-700' },
-                { label: 'In Progress', value: m.in_progress, accent: 'text-[#24586D]' },
-                { label: 'Overdue Cases', value: m.overdue, accent: 'text-red-700' },
-                { label: 'Resolved / Closed', value: m.resolved, accent: 'text-emerald-700' },
-                { label: 'Awaiting Verification', value: m.awaiting_verification, accent: 'text-indigo-700' },
-                { label: 'Total In Scope', value: m.total_in_scope, accent: 'text-slate-800' },
+                { key: 'total_assigned', label: t('officerCommandCenter.kpiTotalAssigned'), value: m.total_assigned, accent: 'text-[#14213d]' },
+                { key: 'newly_received', label: t('officerCommandCenter.kpiNewlyReceived'), value: m.newly_received, accent: 'text-sky-800' },
+                { key: 'pending_review', label: t('officerCommandCenter.kpiPendingReview'), value: m.pending_review, accent: 'text-amber-800' },
+                { key: 'high_priority', label: t('officerCommandCenter.kpiHighPriority'), value: m.high_priority, accent: 'text-orange-700' },
+                { key: 'critical_public_safety', label: t('officerCommandCenter.kpiCriticalSafety'), value: m.critical_public_safety, accent: 'text-red-700' },
+                { key: 'in_progress', label: t('officerCommandCenter.kpiInProgress'), value: m.in_progress, accent: 'text-[#24586D]' },
+                { key: 'overdue', label: t('officerCommandCenter.kpiOverdue'), value: m.overdue, accent: 'text-red-700' },
+                { key: 'resolved', label: t('officerCommandCenter.kpiResolved'), value: m.resolved, accent: 'text-emerald-700' },
+                { key: 'awaiting_verification', label: t('officerCommandCenter.kpiAwaitingVerification'), value: m.awaiting_verification, accent: 'text-indigo-700' },
+                { key: 'total_in_scope', label: t('officerCommandCenter.kpiTotalInScope'), value: m.total_in_scope, accent: 'text-slate-800' },
               ].map((card) => (
                 <div
-                  key={card.label}
+                  key={card.key}
                   className="rounded-lg border border-[var(--ls-border)] bg-white p-4 shadow-xs"
                 >
                   <span className="block text-[11px] font-medium text-[var(--ls-muted)]">
@@ -240,47 +255,47 @@ export const OfficerCommandCenterContent: React.FC = () => {
               <section className="rounded-lg border border-[var(--ls-border)] bg-white p-5 shadow-xs space-y-3">
                 <div className="flex items-center justify-between">
                   <h2 className="text-sm font-semibold text-[var(--ls-ink)]">
-                    SLA Performance Overview
+                    {t('officerCommandCenter.slaOverviewTitle')}
                   </h2>
                   <span className="font-mono text-xs font-semibold text-[#24586D]">
                     {sla?.on_track_pct !== null && sla?.on_track_pct !== undefined
-                      ? `${sla.on_track_pct}% Within SLA`
-                      : 'No tracked SLA deadlines'}
+                      ? t('officerCommandCenter.withinSlaPct', { pct: sla.on_track_pct })
+                      : t('officerCommandCenter.noTrackedSla')}
                   </span>
                 </div>
                 <div className="grid grid-cols-2 gap-2.5 text-xs sm:grid-cols-3">
                   <div className="rounded border border-emerald-200 bg-emerald-50 p-3">
-                    <span className="block text-emerald-900">On Track</span>
+                    <span className="block text-emerald-900">{t('officerCommandCenter.slaOnTrack')}</span>
                     <span className="font-mono text-lg font-semibold text-emerald-950">
                       {sla?.on_track ?? 0}
                     </span>
                   </div>
                   <div className="rounded border border-amber-200 bg-amber-50 p-3">
-                    <span className="block text-amber-900">Due &lt;= 24h</span>
+                    <span className="block text-amber-900">{t('officerCommandCenter.slaDueSoon')}</span>
                     <span className="font-mono text-lg font-semibold text-amber-950">
                       {sla?.due_soon_24h ?? 0}
                     </span>
                   </div>
                   <div className="rounded border border-red-200 bg-red-50 p-3">
-                    <span className="block text-red-900">Overdue</span>
+                    <span className="block text-red-900">{t('officerCommandCenter.slaOverdue')}</span>
                     <span className="font-mono text-lg font-semibold text-red-950">
                       {sla?.overdue ?? 0}
                     </span>
                   </div>
                   <div className="rounded border border-rose-200 bg-rose-50 p-3">
-                    <span className="block text-rose-900">Critical Ack Overdue</span>
+                    <span className="block text-rose-900">{t('officerCommandCenter.slaCriticalAckOverdue')}</span>
                     <span className="font-mono text-lg font-semibold text-rose-950">
                       {sla?.critical_ack_overdue ?? 0}
                     </span>
                   </div>
                   <div className="rounded border border-slate-200 bg-slate-50 p-3">
-                    <span className="block text-slate-700">Open Escalations</span>
+                    <span className="block text-slate-700">{t('officerCommandCenter.slaOpenEscalations')}</span>
                     <span className="font-mono text-lg font-semibold text-slate-900">
                       {sla?.escalations_open ?? 0}
                     </span>
                   </div>
                   <div className="rounded border border-slate-200 bg-slate-50 p-3">
-                    <span className="block text-slate-700">No SLA Set</span>
+                    <span className="block text-slate-700">{t('officerCommandCenter.slaNoSla')}</span>
                     <span className="font-mono text-lg font-semibold text-slate-900">
                       {sla?.no_sla ?? 0}
                     </span>
@@ -290,7 +305,7 @@ export const OfficerCommandCenterContent: React.FC = () => {
 
               <section className="rounded-lg border border-[var(--ls-border)] bg-white p-5 shadow-xs space-y-3">
                 <h2 className="text-sm font-semibold text-[var(--ls-ink)]">
-                  Priority Distribution
+                  {t('officerCommandCenter.priorityDistributionTitle')}
                 </h2>
                 <div className="space-y-2.5 text-xs">
                   {(data?.priority_distribution ?? []).map((item) => {
@@ -306,9 +321,14 @@ export const OfficerCommandCenterContent: React.FC = () => {
                     return (
                       <div key={item.priority} className="space-y-1">
                         <div className="flex justify-between">
-                          <span className="font-medium text-[var(--ls-ink)]">{item.priority}</span>
+                          <span className="font-medium text-[var(--ls-ink)]">
+                            {translatePriorityLevel(tDynamic, item.priority)}
+                          </span>
                           <span className="font-mono text-[11px] text-[var(--ls-muted)]">
-                            {item.active_count} active / {item.total_count} total
+                            {t('officerCommandCenter.priorityActiveTotal', {
+                              active: item.active_count,
+                              total: item.total_count,
+                            })}
                           </span>
                         </div>
                         <div className="h-2.5 w-full overflow-hidden rounded-full bg-slate-100">
@@ -324,10 +344,12 @@ export const OfficerCommandCenterContent: React.FC = () => {
             {/* Department-wise Workload */}
             <section className="rounded-lg border border-[var(--ls-border)] bg-white p-5 shadow-xs space-y-3">
               <h2 className="text-sm font-semibold text-[var(--ls-ink)]">
-                Department-Wise Workload
+                {t('officerCommandCenter.departmentWorkloadTitle')}
               </h2>
               {data && data.department_workload.length === 0 ? (
-                <p className="text-xs text-[var(--ls-muted)]">No department grievance records in current scope.</p>
+                <p className="text-xs text-[var(--ls-muted)]">
+                  {t('officerCommandCenter.departmentWorkloadEmpty')}
+                </p>
               ) : (
                 <div className="overflow-x-auto">
                   <table className="w-full min-w-[620px] table-fixed border-collapse text-left text-xs">
@@ -342,13 +364,13 @@ export const OfficerCommandCenterContent: React.FC = () => {
                     </colgroup>
                     <thead>
                       <tr className="border-b border-[var(--ls-border)] text-[var(--ls-muted)]">
-                        <th className="py-2.5 pr-4 font-medium">Department</th>
-                        <th className="py-2.5 px-2 text-right font-medium">Total</th>
-                        <th className="py-2.5 px-2 text-right font-medium">Active</th>
-                        <th className="py-2.5 px-2 text-right font-medium">Overdue</th>
-                        <th className="py-2.5 px-2 text-right font-medium">Critical / High</th>
-                        <th className="py-2.5 px-2 text-right font-medium">Unassigned</th>
-                        <th className="py-2.5 pl-2 pr-1 text-right font-medium">Resolved</th>
+                        <th className="py-2.5 pr-4 font-medium">{t('officerCommandCenter.colDepartment')}</th>
+                        <th className="py-2.5 px-2 text-right font-medium">{t('officerCommandCenter.colTotal')}</th>
+                        <th className="py-2.5 px-2 text-right font-medium">{t('officerCommandCenter.colActive')}</th>
+                        <th className="py-2.5 px-2 text-right font-medium">{t('officerCommandCenter.colOverdue')}</th>
+                        <th className="py-2.5 px-2 text-right font-medium">{t('officerCommandCenter.colCriticalHigh')}</th>
+                        <th className="py-2.5 px-2 text-right font-medium">{t('officerCommandCenter.colUnassigned')}</th>
+                        <th className="py-2.5 pl-2 pr-1 text-right font-medium">{t('officerCommandCenter.colResolved')}</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-[var(--ls-border)]">
@@ -376,7 +398,7 @@ export const OfficerCommandCenterContent: React.FC = () => {
               <section className="rounded-lg border border-[var(--ls-border)] bg-white p-5 shadow-xs space-y-3">
                 <div className="flex items-center justify-between">
                   <h2 className="text-sm font-semibold text-[var(--ls-ink)]">
-                    Pending Actions Requiring Officer Attention
+                    {t('officerCommandCenter.pendingActionsTitle')}
                   </h2>
                   {data && data.pending_actions.length > 0 ? (
                     <span className="rounded-full bg-[var(--ls-surface-subtle)] px-2 py-0.5 font-mono text-[10px] font-semibold text-[var(--ls-muted)]">
@@ -386,7 +408,7 @@ export const OfficerCommandCenterContent: React.FC = () => {
                 </div>
                 {data && data.pending_actions.length === 0 ? (
                   <p className="rounded border border-dashed border-slate-200 p-4 text-center text-xs text-slate-500">
-                    All open cases are progressing within SLA — no urgent action blockers right now.
+                    {t('officerCommandCenter.pendingActionsEmpty')}
                   </p>
                 ) : (
                   <ul className="max-h-[340px] divide-y divide-slate-100 overflow-y-auto rounded border border-slate-200">
@@ -407,7 +429,7 @@ export const OfficerCommandCenterContent: React.FC = () => {
                           onClick={() => navigateSpa(`/officer/grievances/${encodeURIComponent(pa.tracking_ref)}`)}
                           className="shrink-0 rounded border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-medium text-slate-800 hover:bg-slate-50"
                         >
-                          Open
+                          {t('officerCommandCenter.openAction')}
                         </button>
                       </li>
                     ))}
@@ -418,7 +440,7 @@ export const OfficerCommandCenterContent: React.FC = () => {
               <section className="rounded-lg border border-[var(--ls-border)] bg-white p-5 shadow-xs space-y-3">
                 <div className="flex items-center justify-between">
                   <h2 className="text-sm font-semibold text-[var(--ls-ink)]">
-                    Recent Grievance Activity
+                    {t('officerCommandCenter.recentActivityTitle')}
                   </h2>
                   {data && data.recent_activity.length > 0 ? (
                     <span className="rounded-full bg-[var(--ls-surface-subtle)] px-2 py-0.5 font-mono text-[10px] font-semibold text-[var(--ls-muted)]">
@@ -428,7 +450,7 @@ export const OfficerCommandCenterContent: React.FC = () => {
                 </div>
                 {data && data.recent_activity.length === 0 ? (
                   <p className="rounded border border-dashed border-slate-200 p-4 text-center text-xs text-slate-500">
-                    No recent activity recorded yet.
+                    {t('officerCommandCenter.recentActivityEmpty')}
                   </p>
                 ) : (
                   <ul className="max-h-[340px] divide-y divide-slate-100 overflow-y-auto rounded border border-slate-200">

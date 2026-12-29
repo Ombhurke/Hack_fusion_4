@@ -8,8 +8,20 @@ import {
   NavIconUsers,
 } from '../../components/NavIcons'
 import type { WorkspaceNavItem } from '../../components/WorkspaceShell'
+import type { Translator } from '../../i18n/i18n'
 
-export function getAdminNavItems(activePath: string): WorkspaceNavItem[] {
+function navLabel(
+  t: Translator['tDynamic'] | undefined,
+  key: string,
+  fallback: string,
+): string {
+  return t ? t(key, undefined, fallback) : fallback
+}
+
+export function getAdminNavItems(
+  activePath: string,
+  t?: Translator['tDynamic'],
+): WorkspaceNavItem[] {
   const isPeople = activePath.startsWith('/admin/people')
   const isAiStudio = activePath.startsWith('/admin/ai-employees')
   const isDepartments = activePath.startsWith('/admin/departments')
@@ -32,56 +44,56 @@ export function getAdminNavItems(activePath: string): WorkspaceNavItem[] {
   return [
     {
       id: 'operations',
-      label: 'Operations',
+      label: navLabel(t, 'adminNav.operations', 'Operations'),
       href: '/admin/operations',
       active: isOperations,
       icon: React.createElement(NavIconActivity),
     },
     {
       id: 'live_office',
-      label: 'Live Office',
+      label: navLabel(t, 'adminNav.liveOffice', 'Live Office'),
       href: '/admin/live-office',
       active: isLiveOffice,
       icon: React.createElement(NavIconBuilding),
     },
     {
       id: 'executions',
-      label: 'Execution Explorer',
+      label: navLabel(t, 'adminNav.executionExplorer', 'Execution Explorer'),
       href: '/admin/executions',
       active: isExecutions,
       icon: React.createElement(NavIconActivity),
     },
     {
       id: 'departments',
-      label: 'Departments',
+      label: navLabel(t, 'adminNav.departments', 'Departments'),
       href: '/admin/departments',
       active: isDepartments,
       icon: React.createElement(NavIconBuilding),
     },
     {
       id: 'ai_studio',
-      label: 'AI Studio',
+      label: navLabel(t, 'adminNav.aiStudio', 'AI Studio'),
       href: '/admin/ai-employees',
       active: isAiStudio,
       icon: React.createElement(NavIconScorecard),
     },
     {
       id: 'people',
-      label: 'People',
+      label: navLabel(t, 'adminNav.people', 'People'),
       href: '/admin/people',
       active: isPeople,
       icon: React.createElement(NavIconUsers),
     },
     {
       id: 'governance',
-      label: 'Governance',
+      label: navLabel(t, 'adminNav.governance', 'Governance'),
       href: '/admin/governance',
       active: isGovernance,
       icon: React.createElement(NavIconShieldCheck),
     },
     {
       id: 'settings',
-      label: 'Settings',
+      label: navLabel(t, 'adminNav.settings', 'Settings'),
       href: '/admin/settings',
       active: isSettings,
       icon: React.createElement(NavIconSettings),
