@@ -4,7 +4,6 @@ import { useLocale } from '../../i18n/localeContextState'
 import type { PriorityLevel } from '../../types/citizen'
 import type {
   AssignmentFilterScope,
-  OfficerFilterOption,
   OfficerQueueFilterOptions,
   OfficerWorkloadCalendarFilters,
 } from '../../types/officer'
@@ -12,7 +11,6 @@ import type {
 export interface CalendarFiltersProps {
   filters: OfficerWorkloadCalendarFilters
   filterOptions?: OfficerQueueFilterOptions
-  officerOptions?: OfficerFilterOption[]
   onChangeFilter: <K extends keyof OfficerWorkloadCalendarFilters>(
     key: K,
     value: OfficerWorkloadCalendarFilters[K],
@@ -23,69 +21,18 @@ export interface CalendarFiltersProps {
 export const CalendarFilters: React.FC<CalendarFiltersProps> = ({
   filters,
   filterOptions,
-  officerOptions = [],
   onChangeFilter,
   onReset,
 }) => {
   const { t, tDynamic } = useLocale()
   const baseId = useId()
 
-  const uniqueDepartments = Array.from(
-    new Map(
-      (filterOptions?.departments ?? []).map((dept) => [dept.department_id, dept]),
-    ).values(),
-  )
-
   return (
     <section
       aria-label={t('officerCalendar.filtersHeading')}
       className="rounded-lg border border-[var(--ls-border)] bg-white p-5 shadow-xs"
     >
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
-        <div>
-          <label
-            htmlFor={`${baseId}-dept`}
-            className="block text-xs font-medium text-[var(--ls-ink)]"
-          >
-            {t('officerQueue.departmentLabel')}
-          </label>
-          <select
-            id={`${baseId}-dept`}
-            value={filters.department_id ?? ''}
-            onChange={(e) => onChangeFilter('department_id', e.target.value)}
-            className="mt-1 block w-full rounded-md border border-[var(--ls-border)] bg-white px-2.5 py-1.5 text-sm text-[var(--ls-ink)]"
-          >
-            <option value="">{t('officerQueue.allDepartments')}</option>
-            {uniqueDepartments.map((dept) => (
-              <option key={dept.department_id} value={dept.department_id}>
-                {dept.department_name}
-              </option>
-            ))}
-          </select>
-        </div>
-
-        <div>
-          <label
-            htmlFor={`${baseId}-officer`}
-            className="block text-xs font-medium text-[var(--ls-ink)]"
-          >
-            {t('officerWorkload.officerFilterLabel')}
-          </label>
-          <select
-            id={`${baseId}-officer`}
-            value={filters.officer_key ?? ''}
-            onChange={(e) => onChangeFilter('officer_key', e.target.value)}
-            className="mt-1 block w-full rounded-md border border-[var(--ls-border)] bg-white px-2.5 py-1.5 text-sm text-[var(--ls-ink)]"
-          >
-            <option value="">{t('officerWorkload.allOfficers')}</option>
-            {officerOptions.map((opt) => (
-              <option key={opt.officer_key} value={opt.officer_key}>
-                {opt.display_label}
-              </option>
-            ))}
-          </select>
-        </div>
-
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-[1fr_1fr_1fr_auto]">
         <div>
           <label
             htmlFor={`${baseId}-priority`}
@@ -132,28 +79,6 @@ export const CalendarFilters: React.FC<CalendarFiltersProps> = ({
 
         <div>
           <label
-            htmlFor={`${baseId}-jurisdiction`}
-            className="block text-xs font-medium text-[var(--ls-ink)]"
-          >
-            {t('officerQueue.jurisdictionLabel')}
-          </label>
-          <select
-            id={`${baseId}-jurisdiction`}
-            value={filters.jurisdiction_id ?? ''}
-            onChange={(e) => onChangeFilter('jurisdiction_id', e.target.value)}
-            className="mt-1 block w-full rounded-md border border-[var(--ls-border)] bg-white px-2.5 py-1.5 text-sm text-[var(--ls-ink)]"
-          >
-            <option value="">{t('officerQueue.allJurisdictions')}</option>
-            {(filterOptions?.jurisdictions ?? []).map((jur) => (
-              <option key={jur.id} value={jur.id}>
-                {jur.name}
-              </option>
-            ))}
-          </select>
-        </div>
-
-        <div>
-          <label
             htmlFor={`${baseId}-scope`}
             className="block text-xs font-medium text-[var(--ls-ink)]"
           >
@@ -173,7 +98,7 @@ export const CalendarFilters: React.FC<CalendarFiltersProps> = ({
           </select>
         </div>
 
-        <div className="flex items-end sm:col-span-2">
+        <div className="flex items-end">
           <button
             type="button"
             onClick={onReset}

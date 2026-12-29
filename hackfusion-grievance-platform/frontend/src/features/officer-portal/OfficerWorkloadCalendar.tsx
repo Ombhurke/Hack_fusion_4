@@ -277,7 +277,6 @@ export const OfficerWorkloadCalendarContent: React.FC<OfficerWorkloadCalendarPro
             <CalendarFilters
               filters={filters}
               filterOptions={data?.filter_options}
-              officerOptions={data?.officer_filter_options}
               onChangeFilter={handleChangeFilter}
               onReset={handleResetFilters}
             />
@@ -434,7 +433,6 @@ export const OfficerWorkloadCalendarContent: React.FC<OfficerWorkloadCalendarPro
             <CalendarFilters
               filters={filters}
               filterOptions={data?.filter_options}
-              officerOptions={data?.officer_filter_options}
               onChangeFilter={handleChangeFilter}
               onReset={handleResetFilters}
             />
