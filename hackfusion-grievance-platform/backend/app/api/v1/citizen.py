@@ -45,6 +45,7 @@ from app.schemas.citizen import (
     GrievanceFilterGroup,
     GrievanceListResponse,
     JurisdictionItem,
+    PolicyIntakeFieldItem,
     RadiusSearchResponse,
     RequestContactVerificationPayload,
     ReverseGeocodeResponse,
@@ -116,6 +117,15 @@ def read_category_master(
 ) -> list[CategoryMasterItem]:
     """Return approved category master rows with read-only department and SLA policy."""
     return citizen_service.list_categories(citizen, settings)
+
+
+@router.get("/catalog/fields", response_model=list[PolicyIntakeFieldItem])
+def read_policy_intake_fields(
+    citizen: AuthenticatedCitizen = Depends(get_current_citizen),
+    settings: Settings = Depends(get_settings),
+) -> list[PolicyIntakeFieldItem]:
+    """Return active structured intake field schemas referenced by category required_fields."""
+    return citizen_service.list_policy_intake_fields(citizen, settings)
 
 
 @router.get(

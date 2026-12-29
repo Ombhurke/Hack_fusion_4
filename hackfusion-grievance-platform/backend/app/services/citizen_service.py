@@ -30,6 +30,7 @@ from app.schemas.citizen import (
     GrievanceStatusHistoryItem,
     GrievanceSummaryCounts,
     JurisdictionItem,
+    PolicyIntakeFieldItem,
     RadiusSearchResponse,
     UpdateCitizenProfileRequest,
     status_to_filter_group,
@@ -902,37 +903,121 @@ def list_categories(
 ) -> list[CategoryMasterItem]:
     """Load approved categories and read-only department mappings from PostgreSQL."""
     with open_rls_transaction(citizen.user_id, settings=settings) as conn:
-        rows = conn.execute(
-            """
-            SELECT
-                cm.category_id,
-                cm.category_name,
-                cm.subcategory,
-                d.id,
-                d.source_department_id,
-                d.department_name,
-                cm.sla_days,
-                cm.default_priority,
-                cm.sensitive,
-                cm.identity_hiding
-            FROM app.category_master cm
-            JOIN app.departments d ON d.id = cm.responsible_department_id
-            ORDER BY cm.category_id ASC;
-            """
-        ).fetchall()
+        try:
+            conn.execute("SAVEPOINT sp_list_cats_v4")
+            rows = conn.execute(
+                """
+                SELECT
+                    cm.category_id,
+                    cm.category_name,
+                    cm.subcategory,
+                    d.id,
+                    d.source_department_id,
+                    d.department_name,
+                    cm.sla_days,
+                    cm.default_priority,
+                    cm.sensitive,
+                    cm.identity_hiding,
+                    cm.required_fields,
+                    cm.evidence_mode,
+                    cm.escalation_supervisor_hours,
+                    cm.escalation_senior_hours,
+                    cm.policy_version
+                FROM app.category_master cm
+                JOIN app.departments d ON d.id = cm.responsible_department_id
+                ORDER BY cm.category_id ASC;
+                """
+            ).fetchall()
+            conn.execute("RELEASE SAVEPOINT sp_list_cats_v4")
+            return [
+                CategoryMasterItem(
+                    category_id=r[0],
+                    category_name=r[1],
+                    subcategory=r[2],
+                    responsible_department_id=r[3],
+                    responsible_department_code=r[4],
+                    responsible_department_name=r[5],
+                    sla_days=r[6],
+                    default_priority=r[7],
+                    sensitive=r[8],
+                    identity_hiding=r[9],
+                    required_fields=[str(x) for x in (r[10] or [])],
+                    evidence_mode=r[11],
+                    escalation_supervisor_hours=int(r[12]) if r[12] else 24,
+                    escalation_senior_hours=int(r[13]) if r[13] else 12,
+                    policy_version=str(r[14] or "V1"),
+                )
+                for r in rows
+            ]
+        except Exception:
+            try:
+                conn.execute("ROLLBACK TO SAVEPOINT sp_list_cats_v4")
+            except Exception:
+                pass
+            rows = conn.execute(
+                """
+                SELECT
+                    cm.category_id,
+                    cm.category_name,
+                    cm.subcategory,
+                    d.id,
+                    d.source_department_id,
+                    d.department_name,
+                    cm.sla_days,
+                    cm.default_priority,
+                    cm.sensitive,
+                    cm.identity_hiding
+                FROM app.category_master cm
+                JOIN app.departments d ON d.id = cm.responsible_department_id
+                ORDER BY cm.category_id ASC;
+                """
+            ).fetchall()
+            return [
+                CategoryMasterItem(
+                    category_id=r[0],
+                    category_name=r[1],
+                    subcategory=r[2],
+                    responsible_department_id=r[3],
+                    responsible_department_code=r[4],
+                    responsible_department_name=r[5],
+                    sla_days=r[6],
+                    default_priority=r[7],
+                    sensitive=r[8],
+                    identity_hiding=r[9],
+                )
+                for r in rows
+            ]
 
+
+def list_policy_intake_fields(
+    citizen: AuthenticatedCitizen,
+    settings: Settings,
+) -> list[PolicyIntakeFieldItem]:
+    """Load structured intake question schemas from active `app.policy_intake_fields`."""
+    with open_rls_transaction(citizen.user_id, settings=settings) as conn:
+        try:
+            conn.execute("SAVEPOINT sp_policy_fields")
+            rows = conn.execute(
+                """
+                SELECT field_id, prompt, field_type, constraint_spec, policy_version
+                FROM app.policy_intake_fields
+                ORDER BY field_id ASC;
+                """
+            ).fetchall()
+            conn.execute("RELEASE SAVEPOINT sp_policy_fields")
+        except Exception:
+            try:
+                conn.execute("ROLLBACK TO SAVEPOINT sp_policy_fields")
+            except Exception:
+                pass
+            return []
     return [
-        CategoryMasterItem(
-            category_id=r[0],
-            category_name=r[1],
-            subcategory=r[2],
-            responsible_department_id=r[3],
-            responsible_department_code=r[4],
-            responsible_department_name=r[5],
-            sla_days=r[6],
-            default_priority=r[7],
-            sensitive=r[8],
-            identity_hiding=r[9],
+        PolicyIntakeFieldItem(
+            field_id=str(r[0]),
+            prompt=str(r[1]),
+            field_type=r[2],
+            constraint_spec=str(r[3] or ""),
+            policy_version=str(r[4] or "V1"),
         )
         for r in rows
     ]
