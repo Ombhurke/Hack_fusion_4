@@ -2192,9 +2192,15 @@ def sweep_confirmation_timeouts_and_calls(
     settings: Settings,
     *,
     department_id: uuid.UUID | None = None,
+    planner_store: Any | None = None,
 ) -> SweepTimeoutsResponse:
-    """Deadline sweep: trigger bounded phone fallback calls and expire timed-out tasks."""
-    dispatcher = MultiChannelDispatcher(settings)
+    """Deadline sweep: enqueue idempotent call intents via planner OUTSIDE DB locks & expire tasks.
+
+    P0 invariant: NEVER invokes Twilio or any external network provider while holding
+    PostgreSQL row locks (`FOR UPDATE OF a SKIP LOCKED`). Phone fallback intents are handed
+    to the shared `loksuno-voice` CallPlannerStore after the transaction commits and releases
+    all locks. Never falls back silently to direct Twilio dialing.
+    """
     cooldown = timedelta(minutes=max(1, settings.contractor_call_retry_cooldown_minutes))
 
     scanned = 0
@@ -2202,6 +2208,7 @@ def sweep_confirmation_timeouts_and_calls(
     calls_sent = 0
     calls_unconfigured = 0
     expired = 0
+    pending_intents: list[dict[str, Any]] = []
 
     with open_backend_service_transaction(settings) as conn:
         dept_filter = "AND a.department_id = %s" if department_id is not None else ""
@@ -2237,12 +2244,13 @@ def sweep_confirmation_timeouts_and_calls(
             )
             if att_i < max_i and (aware_next is None or aware_next <= now):
                 calls_attempted += 1
-                outcome = dispatcher.place_voice_fallback_call(to_phone=phone)
-                if outcome.delivery_status == "SENT":
-                    calls_sent += 1
-                elif outcome.delivery_status == "PROVIDER_NOT_CONFIGURED":
-                    calls_unconfigured += 1
-
+                attempt_num = att_i + 1
+                queued_outcome = DeliveryOutcome(
+                    delivery_status="QUEUED",
+                    provider_name="voice_planner",
+                    error_code="QUEUED_FOR_PLANNER",
+                    error_detail="Deferred outside DB lock to shared CallPlannerStore.",
+                )
                 next_retry_at = now + cooldown
                 _record_comm_log(
                     conn,
@@ -2252,14 +2260,14 @@ def sweep_confirmation_timeouts_and_calls(
                     channel="PHONE_CALL",
                     event_stage="PHONE_FALLBACK",
                     recipient_masked=mask_phone_for_display(phone),
-                    subject="Automated Phone Call Fallback",
+                    subject="Phone Call Fallback Intent (Planner)",
                     body_preview=(
-                        "Namaste, you have been assigned a new municipal complaint "
-                        "by LokSuno..."
+                        "Confirmation deadline reached; queued idempotent voice planner "
+                        "intent outside DB lock."
                     ),
-                    outcome=outcome,
-                    retry_count=att_i + 1,
-                    idempotency_key=f"phone_fallback:{aid}:attempt:{att_i + 1}",
+                    outcome=queued_outcome,
+                    retry_count=attempt_num,
+                    idempotency_key=f"phone_fallback:{aid}:attempt:{attempt_num}",
                 )
                 conn.execute(
                     """
@@ -2270,7 +2278,16 @@ def sweep_confirmation_timeouts_and_calls(
                         updated_at = now()
                     WHERE id = %s;
                     """,
-                    (att_i + 1, next_retry_at, outcome.delivery_status, aid),
+                    (attempt_num, next_retry_at, "QUEUED_FOR_PLANNER", aid),
+                )
+                pending_intents.append(
+                    {
+                        "assignment_id": aid,
+                        "grievance_id": gid,
+                        "tracking_ref": str(ref),
+                        "phone": phone,
+                        "attempt_num": attempt_num,
+                    }
                 )
                 att_i += 1
 
@@ -2334,6 +2351,49 @@ def sweep_confirmation_timeouts_and_calls(
                             contractor_response="TIMEOUT",
                             payload={"tracking_ref": str(ref)},
                         )
+
+    # Phase 2 (ALL DB row locks released): hand off idempotent intents to shared CallPlannerStore.
+    # Never silently invokes legacy Twilio `client.calls.create` and never infers voice consent!
+    if pending_intents:
+        planner = planner_store
+        planner_mod: Any | None = None
+        try:
+            from app.features.voice_bridge.store import _load_planner_module
+
+            planner_mod = _load_planner_module()
+            if planner is None and settings.voice_integration_enabled:
+                from app.features.voice_bridge.store import create_default_voice_store
+
+                bridge_store = create_default_voice_store(settings)
+                planner = getattr(bridge_store, "planner", None)
+        except Exception as exc:
+            logger.warning("Voice planner unavailable during timeout sweep: %s", type(exc).__name__)
+            planner = None
+
+        for intent in pending_intents:
+            e164, valid_phone = normalize_e164_phone(intent["phone"])
+            if planner is None or planner_mod is None or not valid_phone or not e164:
+                calls_unconfigured += 1
+                continue
+            try:
+                sig = planner_mod.CaseSignal(
+                    case_ref=intent["tracking_ref"],
+                    case_version=1,
+                    event_kind="callback_requested",
+                    authorized_phone=e164,
+                    phone_verified=False,
+                    consent_active=False,  # Contractor phone != explicit voice consent (fail closed)
+                    summary=f"Contractor confirmation timeout for assignment {intent['assignment_id']}",
+                )
+                enq = planner.plan_and_enqueue(sig)
+                st_out = str(enq.get("status") or "")
+                if st_out in {"pending_approval", "scheduled"}:
+                    calls_sent += 1
+                else:
+                    calls_unconfigured += 1
+            except Exception as exc:
+                logger.warning("Planner enqueue blocked for %s: %s", intent["assignment_id"], type(exc).__name__)
+                calls_unconfigured += 1
 
     return SweepTimeoutsResponse(
         scanned_count=scanned,
