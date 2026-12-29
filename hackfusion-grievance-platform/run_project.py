@@ -8,6 +8,7 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import shutil
 import signal
@@ -16,6 +17,8 @@ import subprocess
 import sys
 import threading
 import time
+import urllib.error
+import urllib.request
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent
@@ -125,8 +128,43 @@ def _terminate_process(proc: subprocess.Popen[str]) -> None:
             pass
 
 
+def _inspect_extension_manifest() -> tuple[bool, str]:
+    manifest_path = EXTENSION_DIR / "manifest.json"
+    if not manifest_path.exists():
+        return False, f"manifest.json not found at {EXTENSION_DIR}"
+    try:
+        data = json.loads(manifest_path.read_text(encoding="utf-8"))
+        name = data.get("name", "LokSuno Extension")
+        version = data.get("version", "0.0.0")
+        return True, f"{name} v{version} ({EXTENSION_DIR})"
+    except Exception as exc:
+        return False, f"Invalid manifest.json: {exc}"
+
+
+def _probe_extension_api(timeout_seconds: int = 30) -> None:
+    url = f"http://{BACKEND_HOST}:{BACKEND_PORT}/api/v1/extension/health"
+    deadline = time.time() + timeout_seconds
+    while time.time() < deadline:
+        try:
+            with urllib.request.urlopen(url, timeout=2) as resp:
+                if resp.status == 200:
+                    payload = json.loads(resp.read().decode("utf-8"))
+                    llm = payload.get("llm_provider") or "none"
+                    print(
+                        f"[EXTENSION] API ready at {url} "
+                        f"(zero_retention={payload.get('zero_retention')}, "
+                        f"llm_configured={payload.get('llm_configured')}, provider={llm})"
+                    )
+                    return
+        except (urllib.error.URLError, TimeoutError, OSError, json.JSONDecodeError):
+            time.sleep(0.8)
+    print(f"[EXTENSION] Warning: {url} did not respond within {timeout_seconds}s.")
+
+
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Run LokSuno backend and frontend together.")
+    parser = argparse.ArgumentParser(
+        description="Run LokSuno backend and frontend together with extension API checks."
+    )
     parser.add_argument(
         "--free-ports",
         action="store_true",
@@ -156,12 +194,16 @@ def main() -> int:
     if not (REPO_ROOT / ".env").exists():
         print("Warning: .env not found in repo root. Auth/DB endpoints may return 503.")
 
+    ext_ok, ext_info = _inspect_extension_manifest()
+
     print("=" * 64)
-    print("Starting LokSuno Full Platform")
+    print("Starting LokSuno Full Platform (Backend + Frontend + Extension)")
     print(f"  Backend API : http://{BACKEND_HOST}:{BACKEND_PORT} (docs: http://{BACKEND_HOST}:{BACKEND_PORT}/docs)")
     print(f"  Frontend UI : http://{FRONTEND_HOST}:{FRONTEND_PORT}")
-    print(f"  Extension   : chrome://extensions -> Load unpacked -> {EXTENSION_DIR}")
-    print("Press Ctrl+C to stop both servers.")
+    print(f"  Ext API     : http://{BACKEND_HOST}:{BACKEND_PORT}/api/v1/extension/health")
+    print(f"  Extension   : {'OK - ' + ext_info if ext_ok else 'MISSING - ' + ext_info}")
+    print(f"  Load Chrome : chrome://extensions -> Load unpacked -> {EXTENSION_DIR}")
+    print("Press Ctrl+C to stop servers.")
     print("=" * 64)
 
     backend_cmd = [
@@ -206,6 +248,9 @@ def main() -> int:
 
     for proc, name in ((backend_proc, "BACKEND"), (frontend_proc, "FRONTEND")):
         threading.Thread(target=_stream_output, args=(proc, name), daemon=True).start()
+
+    if ext_ok:
+        threading.Thread(target=_probe_extension_api, daemon=True).start()
 
     stopping = False
 

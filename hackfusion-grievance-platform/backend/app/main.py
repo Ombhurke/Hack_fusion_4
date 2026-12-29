@@ -32,6 +32,7 @@ from app.features.ai_case.router import router as ai_case_router
 from app.features.ai_support.router import router as ai_support_router
 from app.features.assignments.router import router as assignments_router
 from app.features.audit.router import router as audit_router
+from app.features.browser_extension.router import router as browser_extension_router
 from app.features.bulk_assignment.router import router as bulk_assignment_router
 from app.features.consent.router import router as consent_router
 from app.features.contractor_automation.router import router as contractor_automation_router
@@ -137,6 +138,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     application.include_router(health_router, prefix="/api/v1")
     application.include_router(health_router)
     application.include_router(citizen_router, prefix="/api/v1")
+    application.include_router(browser_extension_router, prefix="/api/v1")
     application.include_router(audit_router, prefix="/api/v1")
     application.include_router(consent_router, prefix="/api/v1")
     application.include_router(officer_dashboard_router, prefix="/api/v1")
