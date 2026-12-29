@@ -1774,24 +1774,20 @@ def assign_contractor_to_work_order(
             max_call_retries=settings.contractor_call_max_retries,
         )
 
-        # IMPORTANT (P0): await_confirmation=False requires explicit policy-authorized waiver
-        # flag AND non-empty reason (fail closed — never invent a default waiver reason or trust
-        # a bare UI boolean). Leaves status='ASSIGNED' and accepted_at=NULL.
+        # IMPORTANT (P0): Client-supplied `waiver_policy_authorized` is NEVER trusted as policy
+        # authority. Until Dev A's active EffectivePolicyDecision exposes a server-side waiver
+        # permission rule, fail closed on waiver requests so no caller can self-authorize.
         confirmation_waived = not payload.await_confirmation
         waiver_reason: str | None = None
         waiver_at_iso: str | None = None
         if confirmation_waived:
-            clean_waiver = (payload.waiver_reason or "").strip()
-            if not payload.waiver_policy_authorized or len(clean_waiver) < 5:
-                raise HTTPException(
-                    status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-                    detail=(
-                        "Confirmation waiver requires explicit policy authorization "
-                        "(waiver_policy_authorized=true) and a waiver_reason (min 5 chars)."
-                    ),
-                )
-            waiver_reason = clean_waiver
-            waiver_at_iso = datetime.now(UTC).isoformat()
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail=(
+                    "WAIVER_POLICY_UNAVAILABLE: Server-side effective policy does not authorize "
+                    "confirmation waivers yet. Client-supplied waiver flags are ignored."
+                ),
+            )
         target_st: WorkOrderStatus = (
             "AWAITING_CONFIRMATION" if payload.await_confirmation else "ASSIGNED"
         )

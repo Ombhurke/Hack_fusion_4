@@ -2192,26 +2192,14 @@ def process_contractor_voice_fallback_job(
     settings: Settings,
     *,
     idempotency_key: str,
-    assignment_id: uuid.UUID,
-    grievance_id: uuid.UUID,
-    case_ref: str,
-    case_version: int,
-    workflow_epoch: int,
-    policy_version: str,
-    order_version: int | None,
-    phone: str | None,
-    consent_active: bool = False,
-    prior_status: str | None = None,
-    current_case_version: int | None = None,
-    current_workflow_epoch: int | None = None,
-    current_policy_version: str | None = None,
-    current_order_version: int | None = None,
     planner_store: Any | None = None,
 ) -> dict[str, Any]:
     """Durable worker entrypoint executing contractor confirmation voice intents OUTSIDE DB locks.
 
-    - Revalidates exact `(case_version, workflow_epoch, policy_version, order_version)` before action.
-    - Refuses to redial when `prior_status == 'UNKNOWN_PENDING_RECONCILE'`.
+    - Loads complete scoped intent from `app.outbox_events.safe_payload` (crash/restart safe!).
+    - Reloads fresh authoritative DB snapshot (`g.version`, `t.epoch`, `wo.version`, `a.assignment_status`,
+      `fc.whatsapp_phone`, `a.phone_fallback_last_status`) — zero caller-supplied version trust!
+    - Never uses E.164 syntax as verification or infers voice consent from contractor phone.
     - Uses distinct `contractor_confirmation` planner event kind (never citizen `callback_requested`).
     - Never silently invokes legacy Twilio `client.calls.create`.
     """
@@ -2220,34 +2208,108 @@ def process_contractor_voice_fallback_job(
         evaluate_pre_dispatch_fences,
     )
 
+    with open_backend_service_transaction(settings) as conn:
+        ob = conn.execute(
+            """
+            SELECT safe_payload
+            FROM app.outbox_events
+            WHERE idempotency_key = %s
+              AND event_type = 'contractor.voice_fallback.requested'
+            LIMIT 1;
+            """,
+            (idempotency_key,),
+        ).fetchone()
+        if ob is None or not isinstance(ob[0], dict):
+            return {
+                "outcome": "MISSING_DURABLE_OUTBOX_INTENT",
+                "called": False,
+                "idempotency_key": idempotency_key,
+            }
+        payload = ob[0]
+        aid_raw = str(payload.get("assignment_id") or "")
+        gid_raw = str(payload.get("grievance_id") or "")
+        if not aid_raw or not gid_raw:
+            return {
+                "outcome": "INVALID_OUTBOX_INTENT",
+                "called": False,
+                "idempotency_key": idempotency_key,
+            }
+        aid = uuid.UUID(aid_raw)
+        gid = uuid.UUID(gid_raw)
+        expected_case_ver = int(payload.get("case_version") or 0)
+        expected_epoch = int(payload.get("workflow_epoch") or 0)
+        expected_order_ver = (
+            int(payload["order_version"]) if payload.get("order_version") is not None else None
+        )
+        policy_ver = str(payload.get("policy_version") or "")
+
+        row = conn.execute(
+            """
+            SELECT g.tracking_ref, g.version,
+                   COALESCE((
+                       SELECT t.epoch FROM app.v4_workflow_threads t
+                       WHERE t.grievance_id = g.id OR t.case_id = g.id::text
+                       ORDER BY t.updated_at DESC
+                       LIMIT 1
+                   ), 1),
+                   wo.version,
+                   a.assignment_status,
+                   a.phone_fallback_last_status,
+                   fc.whatsapp_phone,
+                   fc.whatsapp_opt_in_status
+            FROM app.contractor_assignments a
+            JOIN app.grievances g ON g.id = a.grievance_id
+            JOIN app.field_contacts fc ON fc.id = a.contractor_contact_id
+            LEFT JOIN app.work_orders wo ON wo.contractor_assignment_id = a.id
+            WHERE a.id = %s AND a.grievance_id = %s
+            LIMIT 1;
+            """,
+            (aid, gid),
+        ).fetchone()
+
+    if row is None:
+        return {"outcome": "ASSIGNMENT_NOT_FOUND", "called": False, "idempotency_key": idempotency_key}
+
+    case_ref = str(row[0])
+    cur_case_ver = int(row[1])
+    cur_epoch = int(row[2])
+    cur_order_ver = int(row[3]) if row[3] is not None else None
+    cur_status = str(row[4] or "")
+    prior_status = str(row[5] or "")
+    phone = row[6]
+    # Contractor phone alone is NOT explicit voice consent (dedicated voice consent table pending).
+    voice_consent_active = False
+
     if prior_status == "UNKNOWN_PENDING_RECONCILE":
         return {"outcome": "blocked_unknown_reconcile", "called": False, "idempotency_key": idempotency_key}
+    if cur_status != "PENDING_CONFIRMATION":
+        return {"outcome": "ASSIGNMENT_NO_LONGER_PENDING", "called": False, "idempotency_key": idempotency_key}
 
     e164, valid_phone = normalize_e164_phone(phone)
     cmd = CommunicationCommand(
         command_id=idempotency_key,
         case_ref=case_ref,
-        grievance_id=grievance_id,
+        grievance_id=gid,
         origin_kind="contractor_assignment",
         channel="voice",
         purpose="followup",
         recipient_scope="contractor",
-        recipient_ref=str(assignment_id),
-        case_version=case_version,
-        workflow_epoch=workflow_epoch,
-        policy_version=policy_version,
-        order_version=order_version,
-        contractor_assignment_id=assignment_id,
-        consent_confirmed=consent_active,
+        recipient_ref=str(aid),
+        case_version=expected_case_ver,
+        workflow_epoch=expected_epoch,
+        policy_version=policy_ver or "unresolved",
+        order_version=expected_order_ver,
+        contractor_assignment_id=aid,
+        consent_confirmed=voice_consent_active,
         requires_officer_approval=False,
     )
     fence = evaluate_pre_dispatch_fences(
         cmd,
-        current_case_version=int(current_case_version if current_case_version is not None else case_version),
-        current_workflow_epoch=int(current_workflow_epoch if current_workflow_epoch is not None else workflow_epoch),
-        current_policy_version=current_policy_version if current_policy_version is not None else policy_version,
-        current_order_version=current_order_version if current_order_version is not None else order_version,
-        recipient_verified=bool(valid_phone and e164),
+        current_case_version=cur_case_ver,
+        current_workflow_epoch=cur_epoch,
+        current_policy_version=policy_ver or "unresolved",
+        current_order_version=cur_order_ver,
+        recipient_verified=bool(valid_phone and e164 and voice_consent_active),
     )
     if not fence.allowed:
         return {"outcome": fence.reason_code, "detail": fence.detail, "called": False, "idempotency_key": idempotency_key}
@@ -2269,19 +2331,19 @@ def process_contractor_voice_fallback_job(
 
     sig = planner_mod.CaseSignal(
         case_ref=case_ref,
-        case_version=case_version,
+        case_version=cur_case_ver,
         event_kind="contractor_confirmation",
         authorized_phone=e164,
         phone_verified=bool(valid_phone and e164),
-        consent_active=consent_active,
-        summary=f"Contractor confirmation timeout for assignment {assignment_id} (epoch {workflow_epoch})",
+        consent_active=voice_consent_active,
+        summary=f"Contractor confirmation timeout for assignment {aid} (epoch {cur_epoch})",
     )
     enq = planner.plan_and_enqueue(sig)
     return {
         "outcome": str(enq.get("status") or "suppressed"),
         "intent_id": enq.get("intent_id"),
         "reason_code": enq.get("reason_code"),
-        "called": False,  # Enqueued intent only — never claims an outbound call occurred!
+        "called": False,
         "idempotency_key": idempotency_key,
     }
 
@@ -2292,18 +2354,23 @@ def sweep_confirmation_timeouts_and_calls(
     department_id: uuid.UUID | None = None,
     planner_store: Any | None = None,
 ) -> SweepTimeoutsResponse:
-    """Deadline sweep: persist crash-recoverable durable job in app.workflow_jobs inside DB tx,
-    NEVER invoke Twilio inside row locks, NEVER expire waived assignments, and NEVER count
-    queued/suppressed planner intents as actual sent calls.
-    """
-    cooldown = timedelta(minutes=max(1, settings.contractor_call_retry_cooldown_minutes))
+    """Deadline sweep: persist crash-recoverable job + complete outbox payload in ONE DB tx.
 
+    - Excludes audited confirmation-waived assignments via `app.audit_events` (zero note parsing!).
+    - Zero Twilio / network calls inside PostgreSQL row locks.
+    - Never relies on an in-memory post-commit list: the registered worker claims
+      `contractor_voice_fallback_intent` jobs from `app.workflow_jobs` + `app.outbox_events`.
+    - Never counts queued/suppressed/blocked intents as actual sent calls or expired tasks.
+    """
+    import json
+
+    cooldown = timedelta(minutes=max(1, settings.contractor_call_retry_cooldown_minutes))
     scanned = 0
     calls_attempted = 0
     calls_sent = 0
     calls_unconfigured = 0
     expired = 0
-    durable_jobs: list[dict[str, Any]] = []
+    enqueued_keys: list[str] = []
 
     with open_backend_service_transaction(settings) as conn:
         dept_filter = "AND a.department_id = %s" if department_id is not None else ""
@@ -2320,14 +2387,20 @@ def sweep_confirmation_timeouts_and_calls(
                        ORDER BY t.updated_at DESC
                        LIMIT 1
                    ), 1),
-                   a.confirmation_decision_note,
+                   wo.version,
                    a.phone_fallback_last_status
             FROM app.contractor_assignments a
             JOIN app.grievances g ON g.id = a.grievance_id
             JOIN app.field_contacts fc ON fc.id = a.contractor_contact_id
+            LEFT JOIN app.work_orders wo ON wo.contractor_assignment_id = a.id
             WHERE a.assignment_status = 'PENDING_CONFIRMATION'
               AND a.confirmation_deadline <= now()
-              AND COALESCE(a.confirmation_decision_note, '') NOT LIKE 'CONFIRMATION_WAIVED:%'
+              AND NOT EXISTS (
+                  SELECT 1 FROM app.audit_events ae
+                  WHERE ae.target_table IN ('app.work_orders', 'app.contractor_assignments')
+                    AND ae.target_id IN (a.id::text, COALESCE(wo.id::text, ''))
+                    AND ae.action = 'work_order.confirmation_waived'
+              )
               {dept_filter}
             ORDER BY a.confirmation_deadline ASC
             LIMIT 25
@@ -2341,23 +2414,17 @@ def sweep_confirmation_timeouts_and_calls(
             aid, gid, ref, officer_uid, phone, attempts, max_att, next_at = row[:8]
             case_ver = int(row[8]) if len(row) > 8 and row[8] is not None else 1
             wf_epoch = int(row[9]) if len(row) > 9 and row[9] is not None else 1
-            decision_note = str(row[10] or "") if len(row) > 10 else ""
+            order_ver = int(row[10]) if len(row) > 10 and row[10] is not None else None
             prior_fallback_status = str(row[11] or "") if len(row) > 11 else ""
-
-            # Defense-in-depth: never call or expire a policy-waived assignment.
-            if decision_note.startswith("CONFIRMATION_WAIVED:"):
-                continue
 
             scanned += 1
             att_i = int(attempts or 0)
             max_i = max(1, int(max_att or 2))
-
             aware_next = (
                 next_at
                 if (next_at is None or next_at.tzinfo is not None)
                 else next_at.replace(tzinfo=UTC)
             )
-            # Never auto-retry an UNKNOWN_PENDING_RECONCILE attempt!
             if prior_fallback_status == "UNKNOWN_PENDING_RECONCILE":
                 calls_unconfigured += 1
                 continue
@@ -2365,11 +2432,22 @@ def sweep_confirmation_timeouts_and_calls(
             if att_i < max_i and (aware_next is None or aware_next <= now):
                 attempt_num = att_i + 1
                 job_idem_key = f"voice_fallback:{aid}:attempt:{attempt_num}"
+                safe_payload = {
+                    "assignment_id": str(aid),
+                    "grievance_id": str(gid),
+                    "case_ref": str(ref),
+                    "case_version": case_ver,
+                    "workflow_epoch": wf_epoch,
+                    "order_version": order_ver,
+                    "policy_version": "unresolved",
+                    "objective_type": "contractor_confirmation",
+                    "attempt_number": attempt_num,
+                }
                 queued_outcome = DeliveryOutcome(
                     delivery_status="QUEUED",
                     provider_name="voice_planner",
                     error_code="QUEUED_FOR_PLANNER",
-                    error_detail="Persisted durable intent in app.workflow_jobs; deferred outside DB lock.",
+                    error_detail="Durable intent persisted in app.outbox_events + app.workflow_jobs.",
                 )
                 next_retry_at = now + cooldown
                 _record_comm_log(
@@ -2380,16 +2458,28 @@ def sweep_confirmation_timeouts_and_calls(
                     channel="PHONE_CALL",
                     event_stage="PHONE_FALLBACK",
                     recipient_masked=mask_phone_for_display(phone),
-                    subject="Phone Call Fallback Intent (Planner)",
-                    body_preview=(
-                        "Confirmation deadline reached; durable voice planner job queued "
-                        "outside DB lock."
-                    ),
+                    subject="Phone Call Fallback Intent (Durable Outbox)",
+                    body_preview="Durable contractor_confirmation job queued outside DB lock.",
                     outcome=queued_outcome,
                     retry_count=attempt_num,
                     idempotency_key=f"phone_fallback:{aid}:attempt:{attempt_num}",
                 )
                 if hasattr(conn, "pgconn"):
+                    conn.execute(
+                        """
+                        INSERT INTO app.outbox_events (
+                            aggregate_type, aggregate_id, event_type,
+                            correlation_id, actor_kind, actor_id,
+                            safe_payload, idempotency_key, delivery_status
+                        ) VALUES (
+                            'contractor_assignment', %s, 'contractor.voice_fallback.requested',
+                            %s, 'system', 'group3_timeout_sweep',
+                            %s::jsonb, %s, 'PENDING'
+                        )
+                        ON CONFLICT (idempotency_key) DO NOTHING;
+                        """,
+                        (aid, aid, json.dumps(safe_payload), job_idem_key),
+                    )
                     conn.execute(
                         """
                         INSERT INTO app.workflow_jobs (
@@ -2410,23 +2500,10 @@ def sweep_confirmation_timeouts_and_calls(
                     """,
                     (attempt_num, next_retry_at, "QUEUED_FOR_PLANNER", aid),
                 )
-                durable_jobs.append(
-                    {
-                        "idempotency_key": job_idem_key,
-                        "assignment_id": aid,
-                        "grievance_id": gid,
-                        "case_ref": str(ref),
-                        "case_version": case_ver,
-                        "workflow_epoch": wf_epoch,
-                        "policy_version": "v1",
-                        "order_version": None,
-                        "phone": phone,
-                        "prior_status": prior_fallback_status,
-                    }
-                )
+                enqueued_keys.append(job_idem_key)
                 att_i += 1
 
-            # Expire ONLY when explicit deadline passed and real non-waived retries are exhausted.
+            # Never expire purely because queued/suppressed intents hit a retry counter.
             if att_i >= max_i and prior_fallback_status not in {"QUEUED_FOR_PLANNER", "UNKNOWN_PENDING_RECONCILE"}:
                 expired += 1
                 conn.execute(
@@ -2487,20 +2564,9 @@ def sweep_confirmation_timeouts_and_calls(
                             payload={"tracking_ref": str(ref)},
                         )
 
-    # Phase 2 (ALL DB row locks released): process durable jobs via shared CallPlannerStore.
-    # Never counts queued/suppressed/blocked intents as actual sent calls!
-    for job in durable_jobs:
-        res = process_contractor_voice_fallback_job(
-            settings,
-            **job,
-            consent_active=False,  # Contractor phone != explicit voice consent (fail closed)
-            planner_store=planner_store,
-        )
-        if res.get("called"):
-            calls_attempted += 1
-            calls_sent += 1
-        else:
-            calls_unconfigured += 1
+    # All queued intents remain honestly counted as unconfigured/queued until the worker runs.
+    calls_unconfigured += len(enqueued_keys)
+    _ = planner_store  # Worker claims durable job from app.workflow_jobs; no in-memory handoff!
 
     return SweepTimeoutsResponse(
         scanned_count=scanned,

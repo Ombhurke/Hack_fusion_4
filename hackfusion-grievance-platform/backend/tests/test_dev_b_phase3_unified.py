@@ -274,6 +274,7 @@ def test_sweep_confirmation_never_calls_twilio_under_db_lock_and_uses_planner(
                 )
             )
         ),
+        MagicMock(),  # INSERT INTO app.outbox_events
         MagicMock(),  # INSERT INTO app.workflow_jobs
         MagicMock(),  # UPDATE app.contractor_assignments
     ]
@@ -294,14 +295,14 @@ def test_sweep_confirmation_never_calls_twilio_under_db_lock_and_uses_planner(
     ):
         res = g3_service.sweep_confirmation_timeouts_and_calls(cfg, planner_store=planner)
 
-    # Zero direct Twilio calls; durable job inserted inside tx; unconsented intent blocked
-    # by pre-dispatch fence OUTSIDE lock before calling planner!
+    # Zero direct Twilio calls; durable outbox + job persisted atomically inside tx;
+    # zero in-memory post-commit handoff (worker claims from app.workflow_jobs!).
     twilio_mock.assert_not_called()
     assert lock_active["held"] is False
     assert planner_called_while_locked == []
+    assert any("INSERT INTO app.outbox_events" in str(c.args[0]) for c in fake_conn.execute.call_args_list)
     assert any("INSERT INTO app.workflow_jobs" in str(c.args[0]) for c in fake_conn.execute.call_args_list)
     assert res.scanned_count == 1
-    # Queued/suppressed/blocked intents NEVER inflate actual call attempts or calls_sent!
     assert res.calls_attempted == 0
     assert res.calls_unconfigured == 1
     assert res.calls_sent == 0

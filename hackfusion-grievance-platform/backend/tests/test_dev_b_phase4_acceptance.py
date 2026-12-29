@@ -6,9 +6,10 @@ and 100 lightweight isolated queue fixture jobs (zero live calls/messages/hosted
 from __future__ import annotations
 
 import uuid
+from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 
 from app.core.config import Settings
 from app.features.contractor_automation import service as g3_service
@@ -88,7 +89,8 @@ def test_4a_queue_meta_whatsapp_enforces_lab_mock_receipt_without_send() -> None
     assert out.provider_name == "lab_mock"
     assert out.provider_message_sid == "mock_wh_99"
     assert out.error_code == "AUTHORIZED_LAB_MOCK"
-    conn.execute.assert_not_called()
+    # Must persist an honest lab-mode receipt row (never passed off as live delivery).
+    assert any("app.contractor_communication_logs" in str(c.args[0]) for c in conn.execute.call_args_list)
 
     # Missing assignment_id on lab mock contractor origin fails closed.
     bad = queue_meta_whatsapp(
@@ -121,88 +123,63 @@ def test_4a_waiver_request_requires_explicit_policy_flag_and_reason() -> None:
     assert req.waiver_reason is None
 
 
-def test_4a_voice_worker_uses_contractor_confirmation_and_blocks_unknown_or_stale(
+def test_4a_voice_worker_loads_outbox_and_db_snapshot_and_is_registered(
     tmp_path: Path,
 ) -> None:
+    from app.jobs.workflow_worker import SUPPORTED_BACKGROUND_JOB_TYPES
+
+    assert "contractor_voice_fallback_intent" in SUPPORTED_BACKGROUND_JOB_TYPES
+
     cfg = Settings(_env_file=None, voice_integration_enabled=True, voice_live_calls_enabled=False)  # type: ignore[call-arg]
-    planner_mod = _load_planner_module()
-    planner = planner_mod.CallPlannerStore(tmp_path / "calls.sqlite3")
     aid = uuid.uuid4()
     gid = uuid.uuid4()
+    outbox_payload = {
+        "assignment_id": str(aid),
+        "grievance_id": str(gid),
+        "case_ref": "LS-2026-VJOB1",
+        "case_version": 2,
+        "workflow_epoch": 1,
+        "order_version": 3,
+        "policy_version": "v2",
+        "objective_type": "contractor_confirmation",
+    }
+
+    def _run_with_row(db_row: tuple | None, *, ob_payload: dict | None = outbox_payload) -> dict:
+        fake_conn = MagicMock()
+        fake_conn.execute.side_effect = [
+            MagicMock(fetchone=MagicMock(return_value=(ob_payload,) if ob_payload is not None else None)),
+            MagicMock(fetchone=MagicMock(return_value=db_row)),
+        ]
+
+        @contextmanager
+        def _tx(_settings=None, **_kw):
+            yield fake_conn
+
+        with patch("app.features.contractor_automation.service.open_backend_service_transaction", _tx):
+            return g3_service.process_contractor_voice_fallback_job(
+                cfg,
+                idempotency_key="voice_fallback:test:1",
+            )
+
+    # Missing outbox payload (e.g. incomplete job) fails closed.
+    miss = _run_with_row(None, ob_payload=None)
+    assert miss["outcome"] == "MISSING_DURABLE_OUTBOX_INTENT" and miss["called"] is False
 
     # Unknown transport outcome NEVER redials.
-    unk = g3_service.process_contractor_voice_fallback_job(
-        cfg,
-        idempotency_key="job-unk",
-        assignment_id=aid,
-        grievance_id=gid,
-        case_ref="LS-2026-VJOB1",
-        case_version=2,
-        workflow_epoch=1,
-        policy_version="v2",
-        order_version=3,
-        phone="+919665486040",
-        consent_active=True,
-        prior_status="UNKNOWN_PENDING_RECONCILE",
-        planner_store=planner,
-    )
-    assert unk["outcome"] == "blocked_unknown_reconcile"
-    assert unk["called"] is False
+    unk = _run_with_row(("LS-2026-VJOB1", 2, 1, 3, "PENDING_CONFIRMATION", "UNKNOWN_PENDING_RECONCILE", "+919665486040", "opted_in"))
+    assert unk["outcome"] == "blocked_unknown_reconcile" and unk["called"] is False
 
-    # Stale order version rejected BEFORE touching planner.
-    stale = g3_service.process_contractor_voice_fallback_job(
-        cfg,
-        idempotency_key="job-stale",
-        assignment_id=aid,
-        grievance_id=gid,
-        case_ref="LS-2026-VJOB1",
-        case_version=2,
-        workflow_epoch=1,
-        policy_version="v2",
-        order_version=3,
-        current_order_version=4,
-        phone="+919665486040",
-        consent_active=True,
-        planner_store=planner,
-    )
-    assert stale["outcome"] == "STALE_ORDER_VERSION"
-    assert stale["called"] is False
+    # Already-replaced / non-pending assignment rejected cleanly.
+    done = _run_with_row(("LS-2026-VJOB1", 2, 1, 3, "REASSIGNED", "", "+919665486040", "opted_in"))
+    assert done["outcome"] == "ASSIGNMENT_NO_LONGER_PENDING" and done["called"] is False
 
-    # Missing consent blocked honestly.
-    nocons = g3_service.process_contractor_voice_fallback_job(
-        cfg,
-        idempotency_key="job-nc",
-        assignment_id=aid,
-        grievance_id=gid,
-        case_ref="LS-2026-VJOB1",
-        case_version=2,
-        workflow_epoch=1,
-        policy_version="v2",
-        order_version=3,
-        phone="+919665486040",
-        consent_active=False,
-        planner_store=planner,
-    )
-    assert nocons["outcome"] == "CONSENT_REQUIRED"
+    # Stale order version rejected against fresh DB snapshot!
+    stale = _run_with_row(("LS-2026-VJOB1", 2, 1, 4, "PENDING_CONFIRMATION", "", "+919665486040", "opted_in"))
+    assert stale["outcome"] == "STALE_ORDER_VERSION" and stale["called"] is False
 
-    # Valid consented contractor confirmation enqueues distinct `contractor_confirmation` intent.
-    ok = g3_service.process_contractor_voice_fallback_job(
-        cfg,
-        idempotency_key="job-ok",
-        assignment_id=aid,
-        grievance_id=gid,
-        case_ref="LS-2026-VJOB1",
-        case_version=2,
-        workflow_epoch=1,
-        policy_version="v2",
-        order_version=3,
-        phone="+919665486040",
-        consent_active=True,
-        planner_store=planner,
-    )
-    assert ok["outcome"] == "pending_approval"
-    assert ok["reason_code"] == "contractor_confirmation_justified"
-    assert ok["called"] is False
+    # Missing dedicated voice consent blocks call honestly (contractor phone != voice consent!).
+    nocons = _run_with_row(("LS-2026-VJOB1", 2, 1, 3, "PENDING_CONFIRMATION", "", "+919665486040", "opted_in"))
+    assert nocons["outcome"] in {"RECIPIENT_NOT_VERIFIED", "CONSENT_REQUIRED"} and nocons["called"] is False
 
 
 # ---- 4B: Shared incident execution, safe fanout & C001 V1->V2->V3->V4 policy evolution ----
