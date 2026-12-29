@@ -7,6 +7,7 @@ import { updateAccountPassword } from '../../services/authService'
 import {
   confirmContactVerification,
   fetchContactVerificationStatus,
+  fetchMyProfile,
   LokSunoApiError,
   requestContactVerification,
   updateMyProfile,
@@ -182,6 +183,8 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
   // Contact verification state (fail-closed; real backend status)
   const [verifAvailability, setVerifAvailability] = useState<ContactVerificationAvailability[]>([])
   const [otpChallenge, setOtpChallenge] = useState<ContactVerificationChallenge | null>(null)
+  const [otpChallengePhone, setOtpChallengePhone] = useState<string | null>(null)
+  const [verifiedPhoneOverride, setVerifiedPhoneOverride] = useState<string | null>(null)
   const [otpCode, setOtpCode] = useState('')
   const [otpBusy, setOtpBusy] = useState(false)
   const [otpMessage, setOtpMessage] = useState<string | null>(null)
@@ -354,6 +357,8 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
         target_value: cleaned,
       })
       setOtpChallenge(challenge)
+      setOtpChallengePhone(cleaned)
+      setOtpCode('')
       setOtpMessage(challenge.message)
       const waitSec = Math.max(
         0,
@@ -363,6 +368,12 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
     } catch (err) {
       if (err instanceof LokSunoApiError) {
         setOtpError(err.message)
+        if (err.detail && typeof err.detail === 'object' && !Array.isArray(err.detail)) {
+          const retryRaw = (err.detail as { retry_after_seconds?: unknown }).retry_after_seconds
+          if (typeof retryRaw === 'number' && Number.isFinite(retryRaw) && retryRaw > 0) {
+            setCooldownLeft(Math.ceil(retryRaw))
+          }
+        }
       } else {
         setOtpError('Unable to initiate mobile OTP verification right now.')
       }
@@ -376,8 +387,8 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
     setOtpError(null)
     setOtpMessage(null)
     const cleanedCode = otpCode.replace(/\s+/g, '')
-    if (!/^[0-9]{4,12}$/.test(cleanedCode)) {
-      setOtpError('Enter the numeric verification code sent to your mobile number.')
+    if (!/^[0-9]{4,10}$/.test(cleanedCode)) {
+      setOtpError('Enter the 4–10 digit numeric verification code sent to your mobile number.')
       return
     }
     setOtpBusy(true)
@@ -388,10 +399,34 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
       })
       setOtpChallenge(verified)
       setOtpCode('')
+      if (otpChallengePhone) {
+        setVerifiedPhoneOverride(otpChallengePhone)
+      }
       setOtpMessage(verified.message)
+      if (!isFirstTimeSetup) {
+        try {
+          const refreshed = await fetchMyProfile()
+          if (refreshed.verified_phone_e164) {
+            setVerifiedPhoneOverride(refreshed.verified_phone_e164)
+          }
+          onSaved(refreshed)
+        } catch {
+          // Keep verified confirmation visible even if background profile refresh fails.
+        }
+      }
     } catch (err) {
       if (err instanceof LokSunoApiError) {
         setOtpError(err.message)
+        if (
+          err.code === 'OTP_EXPIRED' ||
+          err.code === 'OTP_ATTEMPTS_EXCEEDED' ||
+          err.code === 'CHALLENGE_NOT_DISPATCHED' ||
+          (err.code && err.code.startsWith('CHALLENGE_'))
+        ) {
+          setOtpChallenge(null)
+          setOtpChallengePhone(null)
+          setOtpCode('')
+        }
       } else {
         setOtpError('Could not confirm verification code. Please try again.')
       }
@@ -538,10 +573,24 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
     { id: 'privacy', label: 'Privacy & consent', icon: <LineIcon path={ICON_SHIELD} /> },
   ]
 
+  const effectiveVerifiedPhone = verifiedPhoneOverride ?? profile.verified_phone_e164 ?? null
+  const isPhoneVerified = Boolean(effectiveVerifiedPhone) || Boolean(profile.phone_verified)
+  const normalizedPhoneInput = normalizePhoneForInput(contactPhone)
+  const isCurrentInputVerified =
+    isPhoneVerified &&
+    Boolean(effectiveVerifiedPhone) &&
+    Boolean(normalizedPhoneInput) &&
+    (normalizedPhoneInput === effectiveVerifiedPhone ||
+      `+91${normalizedPhoneInput}` === effectiveVerifiedPhone)
   const phonePendingSwitch =
-    Boolean(profile.verified_phone_e164) &&
-    Boolean(normalizePhoneForInput(contactPhone)) &&
-    normalizePhoneForInput(contactPhone) !== profile.verified_phone_e164
+    Boolean(effectiveVerifiedPhone) &&
+    Boolean(normalizedPhoneInput) &&
+    !isCurrentInputVerified
+  const challengeMatchesDifferentInput =
+    otpChallenge?.status === 'PENDING' &&
+    Boolean(otpChallengePhone) &&
+    Boolean(normalizedPhoneInput) &&
+    normalizedPhoneInput !== otpChallengePhone
 
   return (
     <div className="mx-auto w-full max-w-6xl space-y-6">
@@ -740,15 +789,15 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
                       </label>
                       <StatusBadge
                         tone={
-                          profile.phone_verified
+                          isPhoneVerified
                             ? 'verified'
                             : phoneOtpAvailable
                               ? 'pending'
                               : 'unavailable'
                         }
                         label={
-                          profile.phone_verified
-                            ? `Verified (${profile.verified_phone_e164})`
+                          isPhoneVerified
+                            ? `Verified (${effectiveVerifiedPhone})`
                             : phoneOtpAvailable
                               ? 'Pending OTP'
                               : 'OTP unavailable'
@@ -768,28 +817,45 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
                         onChange={(e) => {
                           setContactPhone(e.target.value)
                           if (invalidField === 'phone') setInvalidField(null)
+                          if (otpError) setOtpError(null)
                         }}
                         placeholder="+919876543210"
                         className="notranslate min-w-0 flex-1 rounded-lg border border-slate-300 bg-white px-3 py-2 font-mono text-sm text-slate-900 focus:border-[#24586D] focus:outline-none"
                       />
                       <button
                         type="button"
-                        disabled={otpBusy || cooldownLeft > 0 || !phoneOtpAvailable}
+                        disabled={
+                          otpBusy ||
+                          cooldownLeft > 0 ||
+                          !phoneOtpAvailable ||
+                          isCurrentInputVerified
+                        }
                         onClick={() => void handleRequestPhoneOtp()}
                         className="shrink-0 rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-800 transition-colors hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50"
                       >
-                        {cooldownLeft > 0
-                          ? `Resend in ${cooldownLeft}s`
-                          : otpBusy
-                            ? 'Requesting...'
-                            : 'Send OTP'}
+                        {isCurrentInputVerified
+                          ? 'Verified'
+                          : cooldownLeft > 0
+                            ? `Resend in ${cooldownLeft}s`
+                            : otpBusy
+                              ? 'Requesting...'
+                              : otpChallenge?.status === 'PENDING'
+                                ? 'Resend OTP'
+                                : 'Send OTP'}
                       </button>
                     </div>
 
                     {phonePendingSwitch ? (
                       <p className="mt-2 text-xs text-amber-800">
-                        Your previously verified mobile ({profile.verified_phone_e164}) stays active
+                        Your previously verified mobile ({effectiveVerifiedPhone}) stays active
                         until the new number completes OTP verification.
+                      </p>
+                    ) : null}
+
+                    {challengeMatchesDifferentInput ? (
+                      <p className="mt-2 text-xs text-amber-800">
+                        The pending code below belongs to {otpChallenge?.target_masked}. Send a new
+                        OTP to verify the updated number.
                       </p>
                     ) : null}
 
@@ -830,9 +896,13 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
                             id={otpCodeId}
                             type="text"
                             inputMode="numeric"
+                            autoComplete="one-time-code"
                             value={otpCode}
-                            onChange={(e) => setOtpCode(e.target.value)}
-                            placeholder="6-digit code"
+                            onChange={(e) => {
+                              setOtpCode(e.target.value)
+                              if (otpError) setOtpError(null)
+                            }}
+                            placeholder="Enter numeric code"
                             className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 font-mono text-sm text-slate-900 focus:border-[#24586D] focus:outline-none"
                           />
                         </div>
@@ -842,7 +912,7 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
                           onClick={() => void handleConfirmPhoneOtp()}
                           className="rounded-lg bg-[#24586D] px-4 py-2 text-sm font-medium text-white hover:bg-[#1E4B5D] disabled:opacity-50"
                         >
-                          Verify code
+                          {otpBusy ? 'Verifying...' : 'Verify code'}
                         </button>
                       </div>
                     ) : null}

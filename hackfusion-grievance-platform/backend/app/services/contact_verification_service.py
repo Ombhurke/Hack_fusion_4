@@ -14,6 +14,7 @@ explicitly enabled and approved via runtime configuration.
 
 from __future__ import annotations
 
+import logging
 import re
 import uuid
 from datetime import UTC, datetime, timedelta
@@ -33,8 +34,85 @@ from app.schemas.citizen import (
     normalize_contact_phone,
 )
 
+logger = logging.getLogger(__name__)
+
 _EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+_OTP_CODE_RE = re.compile(r"^[0-9]{4,10}$")
 _PROVIDER_TIMEOUT_SECONDS = 10.0
+_REF_RESERVING = "RESERVING"
+_REF_DISPATCH_UNCERTAIN = "DISPATCH_UNCERTAIN"
+_REF_DISPATCH_REJECTED_PREFIX = "DISPATCH_REJECTED"
+_REF_PROVIDER_ACCEPTED = "PROVIDER_ACCEPTED"
+
+
+class _OtpDispatchError(Exception):
+    """Internal dispatch outcome preserving whether the provider definitely rejected."""
+
+    def __init__(
+        self,
+        *,
+        http_status: int,
+        code: str,
+        message: str,
+        definitely_not_sent: bool,
+        provider_status: int | None = None,
+    ) -> None:
+        super().__init__(message)
+        self.http_status = http_status
+        self.code = code
+        self.message = message
+        self.definitely_not_sent = definitely_not_sent
+        self.provider_status = provider_status
+
+
+def _parse_otp_allowlist(raw: str) -> set[str]:
+    allowed: set[str] = set()
+    for part in (raw or "").split(","):
+        cleaned = part.strip()
+        if not cleaned:
+            continue
+        try:
+            normalized = normalize_contact_phone(cleaned)
+        except ValueError:
+            continue
+        if not normalized:
+            continue
+        if not normalized.startswith("+"):
+            if len(normalized) == 10 and normalized[0] in "6789":
+                normalized = f"+91{normalized}"
+            else:
+                normalized = f"+{normalized}"
+        allowed.add(normalized)
+    return allowed
+
+
+def _acquire_otp_locks(
+    conn: object,
+    *,
+    user_id: uuid.UUID,
+    normalized_phone: str,
+) -> None:
+    """Acquire deterministic transaction-scoped advisory locks (deadlock-free)."""
+    lock_keys = sorted(
+        {
+            "loksuno:phone_otp:global",
+            f"loksuno:phone_otp:user:{user_id}",
+            f"loksuno:phone_otp:phone:{normalized_phone}",
+        }
+    )
+    for key in lock_keys:
+        conn.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0));", (key,))  # type: ignore[attr-defined]
+
+
+def _is_dispatch_rejected_ref(provider_ref: str | None) -> bool:
+    return bool(provider_ref) and str(provider_ref).startswith(_REF_DISPATCH_REJECTED_PREFIX)
+
+
+def _is_unconfirmed_dispatch_ref(provider_ref: str | None) -> bool:
+    if not provider_ref:
+        return True
+    ref = str(provider_ref)
+    return ref in {_REF_RESERVING, _REF_DISPATCH_UNCERTAIN} or _is_dispatch_rejected_ref(ref)
 
 
 def normalize_email_address(value: str) -> str:
@@ -145,6 +223,20 @@ def get_phone_otp_availability(settings: Settings) -> ContactVerificationAvailab
             assistance_path="/help",
         )
 
+    if settings.phone_otp_max_total_attempts is not None and int(
+        settings.phone_otp_max_total_attempts
+    ) <= 0:
+        return ContactVerificationAvailabilityResponse(
+            channel="phone",
+            available=False,
+            provider=provider,
+            reason=(
+                "Mobile SMS OTP sending is paused because the persistent outbound OTP cap "
+                "(PHONE_OTP_MAX_TOTAL_ATTEMPTS) is set to 0."
+            ),
+            assistance_path="/help",
+        )
+
     return ContactVerificationAvailabilityResponse(
         channel="phone",
         available=True,
@@ -176,8 +268,12 @@ def _dispatch_provider_otp(
     *,
     normalized_phone: str,
     settings: Settings,
-) -> str | None:
-    """Send a real OTP via the configured provider. Returns provider verification ref."""
+) -> str:
+    """Send a real OTP via the configured provider. Returns non-empty provider ref.
+
+    Raises _OtpDispatchError preserving whether the provider definitely rejected
+    (4xx -> slot may be released) versus uncertain (timeout/5xx/bad JSON -> keep cap reserved).
+    """
     provider = settings.phone_otp_provider
     if provider == "twilio_verify":
         sid = (settings.twilio_account_sid or "").strip()
@@ -192,26 +288,36 @@ def _dispatch_provider_otp(
                 timeout=_PROVIDER_TIMEOUT_SECONDS,
             )
         except httpx.HTTPError as exc:
-            raise HTTPException(
-                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-                detail={
-                    "code": "OTP_PROVIDER_UNREACHABLE",
-                    "message": "Could not reach the SMS verification service. Please try again.",
-                },
+            raise _OtpDispatchError(
+                http_status=status.HTTP_503_SERVICE_UNAVAILABLE,
+                code="OTP_PROVIDER_UNREACHABLE",
+                message="Could not reach the SMS verification service. Please try again later.",
+                definitely_not_sent=False,
             ) from exc
         if resp.status_code not in {200, 201}:
-            raise HTTPException(
-                status_code=status.HTTP_502_BAD_GATEWAY,
-                detail={
-                    "code": "OTP_DISPATCH_FAILED",
-                    "message": (
-                        "SMS verification service rejected the OTP request. "
-                        "Please verify your mobile number and try again."
-                    ),
-                },
+            definitely_not_sent = 400 <= resp.status_code < 500
+            raise _OtpDispatchError(
+                http_status=status.HTTP_502_BAD_GATEWAY,
+                code="OTP_DISPATCH_FAILED",
+                message=(
+                    "SMS verification service rejected the OTP request. "
+                    "Please verify your mobile number and try again."
+                ),
+                definitely_not_sent=definitely_not_sent,
+                provider_status=resp.status_code,
             )
-        body = resp.json()
-        return str(body.get("sid") or "") or None
+        try:
+            body = resp.json()
+        except ValueError as exc:
+            raise _OtpDispatchError(
+                http_status=status.HTTP_502_BAD_GATEWAY,
+                code="OTP_PROVIDER_INVALID_RESPONSE",
+                message="SMS verification service returned an unexpected response.",
+                definitely_not_sent=False,
+                provider_status=resp.status_code,
+            ) from exc
+        provider_ref = str(body.get("sid") or "").strip()
+        return provider_ref or _REF_PROVIDER_ACCEPTED
 
     if provider == "supabase_auth":
         base_url = (settings.supabase_url or "").rstrip("/")
@@ -224,32 +330,30 @@ def _dispatch_provider_otp(
                 timeout=_PROVIDER_TIMEOUT_SECONDS,
             )
         except httpx.HTTPError as exc:
-            raise HTTPException(
-                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-                detail={
-                    "code": "OTP_PROVIDER_UNREACHABLE",
-                    "message": "Could not reach Supabase Auth SMS service. Please try again.",
-                },
+            raise _OtpDispatchError(
+                http_status=status.HTTP_503_SERVICE_UNAVAILABLE,
+                code="OTP_PROVIDER_UNREACHABLE",
+                message="Could not reach Supabase Auth SMS service. Please try again later.",
+                definitely_not_sent=False,
             ) from exc
         if resp.status_code not in {200, 201}:
-            raise HTTPException(
-                status_code=status.HTTP_502_BAD_GATEWAY,
-                detail={
-                    "code": "OTP_DISPATCH_FAILED",
-                    "message": (
-                        "Supabase Auth SMS OTP dispatch is unavailable or rejected the request."
-                    ),
-                },
+            definitely_not_sent = 400 <= resp.status_code < 500
+            raise _OtpDispatchError(
+                http_status=status.HTTP_502_BAD_GATEWAY,
+                code="OTP_DISPATCH_FAILED",
+                message=(
+                    "Supabase Auth SMS OTP dispatch is unavailable or rejected the request."
+                ),
+                definitely_not_sent=definitely_not_sent,
+                provider_status=resp.status_code,
             )
         return "supabase_auth_sms"
 
-    raise HTTPException(
-        status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-        detail={
-            "code": "OTP_PROVIDER_UNAVAILABLE",
-            "message": "No live SMS OTP provider is active.",
-            "assistance_path": "/help",
-        },
+    raise _OtpDispatchError(
+        http_status=status.HTTP_503_SERVICE_UNAVAILABLE,
+        code="OTP_PROVIDER_UNAVAILABLE",
+        message="No live SMS OTP provider is active.",
+        definitely_not_sent=True,
     )
 
 
@@ -291,8 +395,17 @@ def _check_provider_otp(
                     "message": "SMS verification service failed to check the code.",
                 },
             )
-        body = resp.json()
-        return body.get("status") == "approved" and bool(body.get("valid", True))
+        try:
+            body = resp.json()
+        except ValueError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_502_BAD_GATEWAY,
+                detail={
+                    "code": "OTP_CHECK_FAILED",
+                    "message": "SMS verification service returned an unexpected response.",
+                },
+            ) from exc
+        return body.get("status") == "approved" and body.get("valid") is True
 
     if provider_name == "supabase_auth":
         base_url = (settings.supabase_url or "").rstrip("/")
@@ -323,12 +436,31 @@ def _check_provider_otp(
     )
 
 
+def _finalize_dispatch_reservation(
+    *,
+    settings: Settings,
+    actor_user_id: uuid.UUID,
+    challenge_id: uuid.UUID,
+    new_status: str,
+    provider_ref: str,
+) -> None:
+    with open_backend_service_transaction(settings, actor_user_id=actor_user_id) as conn:
+        conn.execute(
+            """
+            UPDATE app.citizen_contact_verifications
+            SET status = %s, provider_ref = %s, updated_at = now()
+            WHERE id = %s AND provider_ref = %s;
+            """,
+            (new_status, provider_ref, challenge_id, _REF_RESERVING),
+        )
+
+
 def request_contact_verification(
     citizen: AuthenticatedCitizen,
     payload: RequestContactVerificationPayload,
     settings: Settings,
 ) -> ContactVerificationChallengeResponse:
-    """Validate target contact, enforce rate limits/cooldown, and dispatch real OTP."""
+    """Validate target contact, atomically reserve attempt budget, then dispatch real OTP."""
     if payload.channel == "email":
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -354,14 +486,44 @@ def request_contact_verification(
         )
 
     normalized_phone = normalize_e164_phone(payload.target_value)
+    allowlist = _parse_otp_allowlist(settings.phone_otp_recipient_allowlist)
+    if allowlist and normalized_phone not in allowlist:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail={
+                "code": "OTP_RECIPIENT_NOT_ALLOWLISTED",
+                "message": (
+                    "This mobile number is not permitted for SMS OTP testing in this environment."
+                ),
+            },
+        )
+
     now_utc = datetime.now(UTC)
     cooldown_td = timedelta(seconds=max(30, int(settings.phone_otp_resend_cooldown_seconds)))
     ttl_td = timedelta(seconds=max(60, int(settings.phone_otp_ttl_seconds)))
     max_attempts = max(3, min(10, int(settings.phone_otp_max_attempts)))
     hourly_limit = max(1, min(20, int(settings.phone_otp_hourly_limit)))
+    per_number_hourly_limit = max(1, min(20, int(settings.phone_otp_per_number_hourly_limit)))
+    global_cap = (
+        int(settings.phone_otp_max_total_attempts)
+        if settings.phone_otp_max_total_attempts is not None
+        else None
+    )
 
+    challenge_id = uuid.uuid4()
+    expires_at = now_utc + ttl_td
+    resend_at = now_utc + cooldown_td
+
+    # Phase 1: Atomically lock, verify limits/cooldown/global cap, and commit the reservation
+    # BEFORE any paid external HTTP request is issued.
     with open_backend_service_transaction(settings, actor_user_id=citizen.user_id) as conn:
         try:
+            _acquire_otp_locks(
+                conn,
+                user_id=citizen.user_id,
+                normalized_phone=normalized_phone,
+            )
+
             conflict = conn.execute(
                 """
                 SELECT id FROM app.user_profiles
@@ -376,6 +538,47 @@ def request_contact_verification(
                         "code": "PHONE_ALREADY_VERIFIED_BY_ANOTHER_ACCOUNT",
                         "message": (
                             "This mobile number is already verified on another LokSuno account."
+                        ),
+                    },
+                )
+
+            if global_cap is not None:
+                global_count_row = conn.execute(
+                    """
+                    SELECT count(*) FROM app.citizen_contact_verifications
+                    WHERE channel = 'phone'
+                      AND COALESCE(provider_ref, '') NOT LIKE 'DISPATCH_REJECTED%%';
+                    """
+                ).fetchone()
+                if int(global_count_row[0] if global_count_row else 0) >= global_cap:
+                    raise HTTPException(
+                        status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                        detail={
+                            "code": "OTP_GLOBAL_CAP_REACHED",
+                            "message": (
+                                "The configured outbound SMS OTP test cap has been reached. "
+                                "No additional OTP was sent."
+                            ),
+                        },
+                    )
+
+            phone_count_row = conn.execute(
+                """
+                SELECT count(*) FROM app.citizen_contact_verifications
+                WHERE channel = 'phone'
+                  AND target_value_normalized = %s
+                  AND created_at >= %s;
+                """,
+                (normalized_phone, now_utc - timedelta(hours=1)),
+            ).fetchone()
+            if int(phone_count_row[0] if phone_count_row else 0) >= per_number_hourly_limit:
+                raise HTTPException(
+                    status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                    detail={
+                        "code": "OTP_NUMBER_RATE_LIMIT",
+                        "message": (
+                            "Too many verification requests for this mobile number this hour. "
+                            "Please wait and try again."
                         ),
                     },
                 )
@@ -404,14 +607,17 @@ def request_contact_verification(
                 """
                 SELECT id, resend_available_at
                 FROM app.citizen_contact_verifications
-                WHERE user_id = %s AND channel = 'phone' AND status = 'PENDING'
-                ORDER BY created_at DESC
+                WHERE channel = 'phone'
+                  AND (user_id = %s OR target_value_normalized = %s)
+                  AND status = 'PENDING'
+                  AND resend_available_at > %s
+                ORDER BY resend_available_at DESC
                 LIMIT 1;
                 """,
-                (citizen.user_id,),
+                (citizen.user_id, normalized_phone, now_utc),
             ).fetchone()
             if active_row is not None and active_row[1] and active_row[1] > now_utc:
-                wait_seconds = int((active_row[1] - now_utc).total_seconds()) + 1
+                wait_seconds = max(1, int((active_row[1] - now_utc).total_seconds()) + 1)
                 raise HTTPException(
                     status_code=status.HTTP_429_TOO_MANY_REQUESTS,
                     detail={
@@ -421,11 +627,7 @@ def request_contact_verification(
                     },
                 )
 
-            provider_ref = _dispatch_provider_otp(
-                normalized_phone=normalized_phone,
-                settings=settings,
-            )
-
+            # Cancel prior PENDING rows for this user, keeping provider_ref for cap accounting.
             conn.execute(
                 """
                 UPDATE app.citizen_contact_verifications
@@ -435,9 +637,6 @@ def request_contact_verification(
                 (citizen.user_id,),
             )
 
-            challenge_id = uuid.uuid4()
-            expires_at = now_utc + ttl_td
-            resend_at = now_utc + cooldown_td
             conn.execute(
                 """
                 INSERT INTO app.citizen_contact_verifications (
@@ -454,7 +653,7 @@ def request_contact_verification(
                     expires_at,
                     resend_at,
                     availability.provider,
-                    provider_ref,
+                    _REF_RESERVING,
                 ),
             )
         except (psycopg.errors.UndefinedTable, psycopg.errors.UndefinedColumn) as exc:
@@ -466,6 +665,82 @@ def request_contact_verification(
                     "assistance_path": "/help",
                 },
             ) from exc
+
+    # Phase 2: Perform external provider dispatch outside the database lock/transaction.
+    try:
+        provider_ref = _dispatch_provider_otp(
+            normalized_phone=normalized_phone,
+            settings=settings,
+        )
+    except _OtpDispatchError as exc:
+        if exc.definitely_not_sent:
+            final_ref = (
+                f"{_REF_DISPATCH_REJECTED_PREFIX}:{exc.provider_status}"
+                if exc.provider_status is not None
+                else _REF_DISPATCH_REJECTED_PREFIX
+            )
+        else:
+            final_ref = (
+                f"{_REF_DISPATCH_UNCERTAIN}:{exc.provider_status}"
+                if exc.provider_status is not None
+                else _REF_DISPATCH_UNCERTAIN
+            )
+        try:
+            _finalize_dispatch_reservation(
+                settings=settings,
+                actor_user_id=citizen.user_id,
+                challenge_id=challenge_id,
+                new_status="CANCELLED",
+                provider_ref=final_ref,
+            )
+        except Exception:
+            logger.warning(
+                "Could not finalize failed OTP reservation challenge_id=%s ref=%s",
+                challenge_id,
+                final_ref,
+            )
+        raise HTTPException(
+            status_code=exc.http_status,
+            detail={
+                "code": exc.code,
+                "message": exc.message,
+                **(
+                    {"assistance_path": "/help"}
+                    if exc.code == "OTP_PROVIDER_UNAVAILABLE"
+                    else {}
+                ),
+            },
+        ) from exc
+    except Exception as exc:
+        try:
+            _finalize_dispatch_reservation(
+                settings=settings,
+                actor_user_id=citizen.user_id,
+                challenge_id=challenge_id,
+                new_status="CANCELLED",
+                provider_ref=_REF_DISPATCH_UNCERTAIN,
+            )
+        except Exception:
+            logger.warning(
+                "Could not finalize uncertain OTP reservation challenge_id=%s",
+                challenge_id,
+            )
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail={
+                "code": "OTP_PROVIDER_UNREACHABLE",
+                "message": "Could not confirm SMS OTP dispatch. Please try again later.",
+            },
+        ) from exc
+
+    # Phase 3: Record confirmed provider verification SID while keeping status PENDING.
+    _finalize_dispatch_reservation(
+        settings=settings,
+        actor_user_id=citizen.user_id,
+        challenge_id=challenge_id,
+        new_status="PENDING",
+        provider_ref=provider_ref,
+    )
 
     return ContactVerificationChallengeResponse(
         challenge_id=challenge_id,
@@ -484,14 +759,28 @@ def confirm_contact_verification(
     payload: ConfirmContactVerificationPayload,
     settings: Settings,
 ) -> ContactVerificationChallengeResponse:
-    """Confirm an active phone OTP challenge strictly via the configured real provider."""
+    """Confirm an active phone OTP challenge strictly via the configured real provider.
+
+    Email verification and WhatsApp preferences/consent remain intentionally decoupled.
+    """
+    cleaned_code = re.sub(r"\s+", "", (payload.code or "").strip())
+    if not _OTP_CODE_RE.match(cleaned_code):
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail={
+                "code": "OTP_INVALID_FORMAT",
+                "message": "Verification code must be 4 to 10 digits.",
+            },
+        )
+
     now_utc = datetime.now(UTC)
     with open_backend_service_transaction(settings, actor_user_id=citizen.user_id) as conn:
         try:
             row = conn.execute(
                 """
                 SELECT id, user_id, channel, target_value_normalized, provider_name,
-                       status, attempts, max_attempts, expires_at, resend_available_at
+                       status, attempts, max_attempts, expires_at, resend_available_at,
+                       provider_ref
                 FROM app.citizen_contact_verifications
                 WHERE id = %s AND user_id = %s
                 FOR UPDATE;
@@ -510,7 +799,10 @@ def confirm_contact_verification(
         if row is None:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
-                detail="Verification challenge not found.",
+                detail={
+                    "code": "CHALLENGE_NOT_FOUND",
+                    "message": "Verification challenge not found.",
+                },
             )
 
         (
@@ -524,7 +816,17 @@ def confirm_contact_verification(
             max_attempts,
             expires_at,
             resend_at,
+            provider_ref,
         ) = row
+
+        if channel != "phone":
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail={
+                    "code": "UNSUPPORTED_CHANNEL",
+                    "message": "Only phone OTP challenges can be confirmed with a code.",
+                },
+            )
 
         if ch_status != "PENDING":
             raise HTTPException(
@@ -532,6 +834,15 @@ def confirm_contact_verification(
                 detail={
                     "code": f"CHALLENGE_{ch_status}",
                     "message": f"This verification challenge is already {ch_status.lower()}.",
+                },
+            )
+
+        if _is_unconfirmed_dispatch_ref(provider_ref):
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail={
+                    "code": "CHALLENGE_NOT_DISPATCHED",
+                    "message": "This verification challenge was not confirmed as dispatched.",
                 },
             )
 
@@ -569,9 +880,25 @@ def confirm_contact_verification(
                 },
             )
 
+        conflict = conn.execute(
+            """
+            SELECT id FROM app.user_profiles
+            WHERE verified_phone_e164 = %s AND id <> %s;
+            """,
+            (target_norm, citizen.user_id),
+        ).fetchone()
+        if conflict is not None:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail={
+                    "code": "PHONE_ALREADY_VERIFIED_BY_ANOTHER_ACCOUNT",
+                    "message": "This mobile number is already verified on another account.",
+                },
+            )
+
         approved = _check_provider_otp(
             normalized_phone=str(target_norm),
-            code=payload.code,
+            code=cleaned_code,
             provider_name=str(provider_name or settings.phone_otp_provider),
             settings=settings,
         )
@@ -631,19 +958,9 @@ def confirm_contact_verification(
             (ch_id,),
         )
 
-        # Propagate server-verified OTP phone ownership to WhatsApp preferences
-        # (never self-certified by client; savepoint-isolated if WhatsApp table absent).
-        try:
-            from app.features.whatsapp.repository import sync_verified_phone_from_otp
-
-            with conn.transaction():
-                sync_verified_phone_from_otp(
-                    conn,
-                    user_id=str(citizen.user_id),
-                    verified_phone_e164=str(target_norm),
-                )
-        except Exception:
-            pass
+        # Intentionally decoupled: SMS OTP verification updates ONLY app.user_profiles phone
+        # verification fields. It NEVER modifies email verification status or WhatsApp
+        # phone/opt-in/consent preferences.
 
     return ContactVerificationChallengeResponse(
         challenge_id=ch_id,
