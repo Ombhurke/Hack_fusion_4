@@ -103,7 +103,7 @@ export const AgenticCommandCenterContent: React.FC = () => {
   const loadSnapshot = useCallback(async (grievanceRefOverride?: string) => {
     const current = ++requestId.current
     setSyncing(true)
-    setLoadError(null)
+    const failures: string[] = []
     try {
       const [ccRes, regRes, intRes] = await Promise.allSettled([
         fetchOfficerCommandCenter(),
@@ -122,11 +122,13 @@ export const AgenticCommandCenterContent: React.FC = () => {
             ''
         }
       } else {
-        setLoadError('Unable to load Officer Command Center snapshot.')
+        failures.push('Unable to load Officer Command Center snapshot.')
       }
 
-      if (regRes.status === 'fulfilled') setRegistry(regRes.value)
-      if (intRes.status === 'fulfilled') setReadiness(intRes.value)
+      setRegistry(regRes.status === 'fulfilled' ? regRes.value : null)
+      setReadiness(intRes.status === 'fulfilled' ? intRes.value : null)
+      if (regRes.status === 'rejected' || !regRes.value.data_available) failures.push('Agent registry unavailable.')
+      if (intRes.status === 'rejected') failures.push('Integration status unavailable.')
 
       if (nextRef) {
         setSelectedRef((prev) => prev || nextRef)
@@ -139,17 +141,20 @@ export const AgenticCommandCenterContent: React.FC = () => {
           const records = tl.events.filter((event) => event.grievance_id === tl.grievance_id)
           const milestones = workspace ? contractorMilestones(workspace, tl.grievance_id, records) : []
           setEvents(deduplicateAndSortEvents([...records, ...milestones]))
-          if (!workspace) setLoadError('Contractor communications and evidence unavailable.')
-          setTimelineError(tl.data_available ? null : tl.unavailable_reason)
+          if (!workspace) failures.push('Contractor communications and evidence unavailable.')
+          if (!tl.data_available) failures.push(tl.unavailable_reason ?? 'Timeline partially unavailable.')
+          setTimelineError(null)
         } catch (err) {
           if (current !== requestId.current) return
           setEvents([])
+          failures.push('Unable to synchronize workflow events.')
           setTimelineError(err instanceof Error ? err.message : 'Unable to load unified timeline.')
         }
       } else {
         setEvents([])
       }
-      setLastSyncedAt(new Date().toISOString())
+      setLoadError(failures.join(' ') || null)
+      if (!failures.length) setLastSyncedAt(new Date().toISOString())
     } finally {
       if (current === requestId.current) setSyncing(false)
     }
@@ -292,8 +297,8 @@ export const AgenticCommandCenterContent: React.FC = () => {
     [visibleEvents, sourceFilter],
   )
 
-  const completedStages = useMemo(
-    () => WORKFLOW_STATIONS.filter(({ id }) => stationStates[id].state === 'completed').length,
+  const activeStages = useMemo(
+    () => WORKFLOW_STATIONS.filter(({ id }) => stationStates[id].state !== 'idle').length,
     [stationStates],
   )
 
@@ -333,15 +338,15 @@ export const AgenticCommandCenterContent: React.FC = () => {
         <section className="ls-agentic-panel flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[var(--ls-divider)] bg-[var(--ls-surface)] p-4 shadow-xs">
           <div className="flex flex-wrap items-center gap-3">
             <span className="inline-flex items-center gap-1.5 rounded-full border border-cyan-300/70 bg-cyan-50 px-3 py-1 text-[11px] font-semibold text-cyan-900">
-              <span className={`h-2 w-2 rounded-full bg-cyan-600 ${autoSync ? 'animate-pulse' : ''}`} />
-              <span>{autoSync ? 'Live Sync Active' : 'Sync Paused'}</span>
+              <span className={`h-2 w-2 rounded-full bg-cyan-600 ${autoSync && !loadError && lastSyncedAt ? 'animate-pulse' : ''}`} />
+              <span>{!autoSync ? 'Sync Paused' : loadError ? 'Sync degraded' : lastSyncedAt ? 'Live Sync Active' : 'Connecting'}</span>
             </span>
 
             <div className="flex flex-wrap items-center gap-4 text-xs">
               <span>
                 <span className="text-[var(--ls-muted)]">Agents: </span>
                 <strong className="font-mono text-[var(--ls-ink)]">
-                  {registry ? `${registry.active_count}/${registry.total_registered}` : '—'}
+                  {registry?.data_available ? `${registry.active_count}/${registry.total_registered}` : '—'}
                 </strong>
               </span>
               <span>
@@ -516,7 +521,7 @@ export const AgenticCommandCenterContent: React.FC = () => {
               <div className="flex items-center justify-between">
                 <h2 className="text-sm font-semibold text-[var(--ls-ink)]">Active Grievance</h2>
                 <span className="font-mono text-[10px] font-semibold text-[var(--ls-brand)]">
-                  {completedStages}/9 stages active
+                  {activeStages}/9 stages active
                 </span>
               </div>
 
@@ -556,6 +561,8 @@ export const AgenticCommandCenterContent: React.FC = () => {
                     onChange={(e) => {
                       requestId.current++
                       setEvents([])
+                      setLastSyncedAt(null)
+                      setTimelineError(null)
                       setSelectedStation('ai_understanding')
                       setSelectedRef(e.target.value)
                       setReplayIndex(null)
@@ -595,7 +602,7 @@ export const AgenticCommandCenterContent: React.FC = () => {
               <div className="flex items-center justify-between">
                 <h2 className="text-sm font-semibold text-[var(--ls-ink)]">Registered AI Agents</h2>
                 <span className="font-mono text-[10px] text-[var(--ls-muted)]">
-                  {registry?.total_registered ?? 0} total
+                  {registry?.data_available ? `${registry.total_registered} total` : 'Unavailable'}
                 </span>
               </div>
 

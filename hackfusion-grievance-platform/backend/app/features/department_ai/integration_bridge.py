@@ -17,7 +17,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from app.core.auth import AuthenticatedCitizen, get_current_citizen
 from app.core.config import Settings, get_settings
-from app.core.database import open_backend_service_transaction
+from app.core.database import open_rls_transaction
 from app.features.department_ai.agent_registry_routes import _require_staff_or_admin
 
 integration_router = APIRouter()
@@ -175,7 +175,10 @@ def get_integration_readiness(
             IntegrationSubsystemStatus(
                 subsystem="n8n_orchestration",
                 status="not_configured",
-                note="External n8n workflow URL not bound in backend; consumes /officer/work-order-events & /officer/ai/event-contracts.",
+                note=(
+                    "External n8n workflow URL not bound in backend; consumes "
+                    "/officer/work-order-events & /officer/ai/event-contracts."
+                ),
             ),
         ]
     )
@@ -211,7 +214,8 @@ def get_unified_grievance_timeline(
         parsed_uuid = None
 
     events: list[SharedDomainEvent] = []
-    with open_backend_service_transaction(settings) as conn:
+    unavailable: list[str] = []
+    with open_rls_transaction(actor.user_id, settings=settings) as conn:
         if parsed_uuid is not None:
             grow = conn.execute(
                 "SELECT id, tracking_ref FROM app.grievances WHERE id = %s;",
@@ -234,7 +238,7 @@ def get_unified_grievance_timeline(
             conn.execute("SAVEPOINT sp_approvals;")
             arows = conn.execute(
                 """
-                SELECT id, action_type, status, requested_at, decided_at
+                SELECT id, action_type, status, created_at, decided_at
                 FROM app.ai_action_approvals
                 WHERE grievance_id = %s;
                 """,
@@ -262,15 +266,17 @@ def get_unified_grievance_timeline(
                 )
         except psycopg.errors.Error:
             conn.execute("ROLLBACK TO SAVEPOINT sp_approvals;")
+            unavailable.append("approvals")
 
         # 2. Group 3: Agent executions (`app.department_ai_runs`)
         try:
             conn.execute("SAVEPOINT sp_runs;")
             rrows = conn.execute(
                 """
-                SELECT id, status, created_at
-                FROM app.department_ai_runs
-                WHERE grievance_id = %s;
+                SELECT r.id, r.status, COALESCE(r.completed_at, r.started_at, r.created_at)
+                FROM app.department_ai_runs r
+                JOIN app.department_ai_threads t ON t.id = r.thread_id
+                WHERE t.grievance_id = %s;
                 """,
                 (g_id,),
             ).fetchall()
@@ -298,6 +304,7 @@ def get_unified_grievance_timeline(
                 )
         except psycopg.errors.Error:
             conn.execute("ROLLBACK TO SAVEPOINT sp_runs;")
+            unavailable.append("AI runs")
 
         # 3. Group 4: Work-order, assignment, delivery & acknowledgement events
         try:
@@ -342,6 +349,7 @@ def get_unified_grievance_timeline(
                 )
         except psycopg.errors.Error:
             conn.execute("ROLLBACK TO SAVEPOINT sp_wo_events;")
+            unavailable.append("work orders")
 
     deduped = deduplicate_events_chronologically(events)
     return UnifiedTimelineResponse(
@@ -349,5 +357,8 @@ def get_unified_grievance_timeline(
         tracking_ref=str(tracking_ref),
         total_events=len(deduped),
         events=deduped,
-        data_available=True,
+        data_available=not unavailable,
+        unavailable_reason=f"Timeline unavailable for {', '.join(unavailable)}."
+        if unavailable
+        else None,
     )

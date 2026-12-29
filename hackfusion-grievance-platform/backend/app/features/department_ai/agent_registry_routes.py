@@ -16,7 +16,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from app.core.auth import AuthenticatedCitizen, get_current_citizen
 from app.core.config import Settings, get_settings
-from app.core.database import open_backend_service_transaction
+from app.core.database import open_rls_transaction
 from app.features.ai_support.config import get_ai_support_settings
 
 registry_router = APIRouter()
@@ -83,19 +83,37 @@ GROUP3_EVENT_CONTRACTS: list[AgentEventContract] = [
     AgentEventContract(
         event_name="agent.execution.started",
         producer="group3.department_ai",
-        correlation_fields=["correlation_id", "execution_id", "agent_id", "grievance_id", "work_order_id"],
+        correlation_fields=[
+            "correlation_id",
+            "execution_id",
+            "agent_id",
+            "grievance_id",
+            "work_order_id",
+        ],
         description="Emitted when an authorized AI agent execution enters running state.",
     ),
     AgentEventContract(
         event_name="agent.execution.completed",
         producer="group3.department_ai",
-        correlation_fields=["correlation_id", "execution_id", "agent_id", "grievance_id", "work_order_id"],
+        correlation_fields=[
+            "correlation_id",
+            "execution_id",
+            "agent_id",
+            "grievance_id",
+            "work_order_id",
+        ],
         description="Emitted when an agent run finishes cleanly with structured summary output.",
     ),
     AgentEventContract(
         event_name="agent.execution.failed",
         producer="group3.department_ai",
-        correlation_fields=["correlation_id", "execution_id", "agent_id", "grievance_id", "work_order_id"],
+        correlation_fields=[
+            "correlation_id",
+            "execution_id",
+            "agent_id",
+            "grievance_id",
+            "work_order_id",
+        ],
         description="Emitted when an agent run fails or exhausts retries, preserving error code.",
     ),
     AgentEventContract(
@@ -107,7 +125,13 @@ GROUP3_EVENT_CONTRACTS: list[AgentEventContract] = [
     AgentEventContract(
         event_name="agent.approval.completed",
         producer="group3.approval_service",
-        correlation_fields=["correlation_id", "approval_id", "decision", "actor_user_id", "grievance_id"],
+        correlation_fields=[
+            "correlation_id",
+            "approval_id",
+            "decision",
+            "actor_user_id",
+            "grievance_id",
+        ],
         description="Emitted after an officer approves, rejects, or overrides a recommendation.",
     ),
 ]
@@ -186,7 +210,9 @@ def build_capability_matrix(settings: Settings) -> list[AgentCapabilityEntry]:
             name="Communication Intelligence",
             status=llm_status,
             module_ref="app.features.ai_support.langgraph_agent",
-            note="Drafts & triages messages; delivery is owned by the Python communication service.",
+            note=(
+                "Drafts & triages messages; delivery is owned by the Python communication service."
+            ),
         ),
         AgentCapabilityEntry(
             capability_id="resolution_verification",
@@ -247,13 +273,13 @@ def get_agent_registry(
 
     agents: list[AgentRegistryEntry] = []
     try:
-        with open_backend_service_transaction(settings) as conn:
+        with open_rls_transaction(actor.user_id, settings=settings) as conn:
             rows = conn.execute(
                 """
                 SELECT
                     da.id,
-                    COALESCE(da.display_name, da.agent_key, 'Department AI Agent') AS agent_name,
-                    COALESCE(da.description, '') AS description,
+                    da.employee_name AS agent_name,
+                    da.purpose AS description,
                     COALESCE(da.status, 'inactive') AS status,
                     d.source_department_id AS dept_code,
                     d.department_name AS dept_name
@@ -313,7 +339,7 @@ def get_agent_registry(
         for ag_id, name, desc, status_val, dept_code, dept_name in rows:
             sid = str(ag_id)
             st = str(status_val or "inactive")
-            enabled = st.lower() not in {"disabled", "paused", "archived", "inactive"}
+            enabled = st.lower() == "active"
             sdict = stats_by_agent.get(sid, {})
             total = int(sdict.get("total", 0))
             failed = int(sdict.get("failed", 0))

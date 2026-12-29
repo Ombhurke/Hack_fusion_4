@@ -90,7 +90,7 @@ export function workflowStage(ev: SharedDomainEvent): StationId | null {
 }
 
 function eventState(ev: SharedDomainEvent, id: StationId): StationState {
-  const status = (ev.delivery_status || transition(ev)).toUpperCase()
+  const status = id === 'acceptance' ? transition(ev) : (ev.delivery_status || transition(ev)).toUpperCase()
   const type = ev.event_type.toLowerCase()
   if (/FAIL|REJECT|DECLIN|TIMEOUT|EXPIRED|OVERDUE|CANCEL|DENIED/.test(status)
     || /failed|declined|rejected|timeout|expired/.test(type)) return 'failed'
@@ -100,7 +100,7 @@ function eventState(ev: SharedDomainEvent, id: StationId): StationState {
     return 'waiting'
   }
   if (id === 'acceptance') return status === 'ACCEPTED' || type.endsWith('accepted') ? 'completed' : 'waiting'
-  if (id === 'officer_approval') return status === 'APPROVED' || type.endsWith('evidence_approved') ? 'completed' : 'review_required'
+  if (id === 'officer_approval') return ['APPROVED', 'EXECUTED'].includes(status) || type.endsWith('evidence_approved') ? 'completed' : 'review_required'
   if (id === 'evidence_verification') return 'completed'
   if (id === 'contractor_discovery' && (ev.contractor_id || ev.assignment_id)) return 'completed'
   if (status === 'COMPLETED' || type === 'agent.execution.completed') return 'completed'
