@@ -4,7 +4,6 @@ export interface OfficerWorkspacePrefs {
   density: 'comfortable' | 'compact'
   slaCountdownAlerts: boolean
   emailDigestEnabled: boolean
-  listPaneWidthPx?: number
 }
 
 const PREFS_STORAGE_KEY_PREFIX = 'loksuno_officer_workspace_prefs_v2'
@@ -30,7 +29,6 @@ export const DEFAULT_OFFICER_PREFS: OfficerWorkspacePrefs = {
   density: 'compact',
   slaCountdownAlerts: true,
   emailDigestEnabled: false,
-  listPaneWidthPx: 380,
 }
 
 function prefsStorageKey(userId?: string | null): string {

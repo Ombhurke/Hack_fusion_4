@@ -1,9 +1,11 @@
 import { deriveStationStates, workflowStage, WORKFLOW_STATIONS, type StationId } from '../agenticEventMapper'
+import layout from './nandedLayout.json'
 import type { CityCase, OperationsEvent } from './operationsApi'
 
 /**
- * One shared city. Records carry no coordinates, so every position here is illustrative:
- * cases of the same area share a district and stand next to matching infrastructure.
+ * One shared city: the real streets, buildings and terrain around Hazur Sahib, Nanded, in metres.
+ * +X is east and +Z is south. Records carry no coordinates, so every grievance position is still
+ * illustrative: cases of the same area share a district and stand next to matching infrastructure.
  */
 export type InfraKind =
   | 'water' | 'road' | 'streetlight' | 'drainage' | 'sanitation' | 'environment' | 'animal' | 'facility'
@@ -32,75 +34,151 @@ export function infraFor(category: string): InfraKind {
   return INFRA_RULES.find(([rule]) => rule.test(category))?.[1] ?? 'facility'
 }
 
-export const PITCH = 56
-export const BLOCK = 44
-export const ROAD = 12
-export const SPAN = [-2, -1, 0, 1, 2] as const
-export const ROAD_LINES = [-140, -84, -28, 28, 84, 140]
-export const CITY_HALF = 146
-
-export type BlockKind = 'apartments' | 'offices' | 'shops' | 'houses' | 'park' | 'lake' | 'civic' | 'works'
-export const BLOCKS: BlockKind[][] = [
-  ['apartments', 'apartments', 'park', 'offices', 'works'],
-  ['houses', 'shops', 'offices', 'shops', 'apartments'],
-  ['houses', 'park', 'civic', 'offices', 'works'],
-  ['houses', 'shops', 'apartments', 'shops', 'park'],
-  ['lake', 'houses', 'houses', 'apartments', 'works'],
-]
-
 export interface Point { x: number; z: number }
-export interface Anchor extends Point { id: string; axis: 'x' | 'z' }
+export interface Road { id: number; a: number; b: number; w: number; points: Point[]; length: number }
+export interface Building extends Point { h: number; area: number; rings: Point[][] }
 
-export const HALL: Point = { x: 0, z: -4 }
+const points = (flat: number[]): Point[] => Array.from({ length: flat.length / 2 }, (_, i) => ({ x: flat[i * 2] / 10, z: flat[i * 2 + 1] / 10 }))
+const gap = (a: Point, b: Point) => Math.hypot(a.x - b.x, a.z - b.z)
 
-/** Buildings that stand for departments, nearest to the civic centre first. */
-export const DEPARTMENT_SITES: Point[] = [
-  { x: 56, z: 0 }, { x: 0, z: -56 }, { x: 112, z: 0 }, { x: 56, z: -112 },
-  { x: 112, z: -112 }, { x: 112, z: 112 }, { x: 0, z: 56 }, { x: -56, z: -56 },
-]
+export const CITY_HALF = layout.half / 10
+export const ROADS: Road[] = layout.roads.map((r, id) => {
+  const path = points(r.p)
+  return { id, a: r.a, b: r.b, w: r.w / 10, points: path, length: path.slice(1).reduce((s, p, i) => s + gap(p, path[i]), 0) }
+})
+export const BUILDINGS: Building[] = layout.buildings.map((b) => {
+  const rings = b.p.map(points)
+  const [outer] = rings
+  const area = Math.abs(outer.reduce((s, p, i) => { const q = outer[(i + 1) % outer.length]; return s + p.x * q.z - q.x * p.z }, 0)) / 2
+  return { h: b.h / 10, area, rings, x: outer.reduce((s, p) => s + p.x, 0) / outer.length, z: outer.reduce((s, p) => s + p.z, 0) / outer.length }
+})
+/** The ring of buildings around the shrine: its outer and its inner line. */
+export const ENCLOSURE = layout.enclosure.map(points)
+export const TREES = points(layout.trees)
 
-function segments(axis: 'x' | 'z', offset: number, prefix: string): Anchor[] {
-  return ROAD_LINES.flatMap((line, i) =>
-    SPAN.flatMap((s) => [-11, 11].map((shift) => {
-      const along = s * PITCH + shift
-      return {
-        id: `${prefix}-${axis}${i + 1}-${s + 3}`,
-        axis,
-        x: axis === 'x' ? along : line + offset,
-        z: axis === 'x' ? line + offset : along,
-      }
-    })),
-  )
+const heights = Uint8Array.from(atob(layout.ground.heights), (c) => c.charCodeAt(0))
+/** Height of the terrain in metres. Outside the area the nearest edge counts. */
+export function groundAt(x: number, z: number) {
+  const n = layout.ground.n
+  const [u, v] = [x, z].map((m) => Math.min(n - 1.001, Math.max(0, ((m + CITY_HALF) / (CITY_HALF * 2)) * (n - 1))))
+  const [i, j] = [Math.floor(u), Math.floor(v)]
+  const [s, t] = [u - i, v - j]
+  const at = (a: number, b: number) => heights[b * n + a] / 10
+  return (at(i, j) * (1 - s) + at(i + 1, j) * s) * (1 - t) + (at(i, j + 1) * (1 - s) + at(i + 1, j + 1) * s) * t
 }
 
-const blockPoints = (kinds: BlockKind[], spots: [number, number][], prefix: string): Anchor[] =>
-  BLOCKS.flatMap((row, r) => row.flatMap((kind, c) =>
-    kinds.includes(kind)
-      ? spots.map(([dx, dz], i) => ({ id: `${prefix}-${r + 1}${c + 1}-${i + 1}`, axis: 'x' as const, x: (c - 2) * PITCH + dx, z: (r - 2) * PITCH + dz }))
-      : [],
-  ))
+/** A place on a road, `side` metres to its right. `angle` is the direction of the road. */
+export function alongRoad(road: Road, metres: number, side = 0) {
+  let left = Math.min(road.length, Math.max(0, metres))
+  for (let i = 1; i < road.points.length; i += 1) {
+    const [p, q] = [road.points[i - 1], road.points[i]]
+    const d = gap(p, q)
+    if (left <= d || i === road.points.length - 1) {
+      const angle = Math.atan2(q.z - p.z, q.x - p.x)
+      const t = d ? Math.min(1, left / d) : 0
+      return { x: p.x + (q.x - p.x) * t - Math.sin(angle) * side, z: p.z + (q.z - p.z) * t + Math.cos(angle) * side, angle }
+    }
+    left -= d
+  }
+  return { ...road.points[0], angle: 0 }
+}
 
-export const POLES: Anchor[] = ROAD_LINES.flatMap((line, i) =>
-  SPAN.flatMap((s) => [-14, 14].map((shift, n) => ({
-    id: `POLE-${i + 1}${s + 3}${n + 1}`, axis: 'x' as const, x: s * PITCH + shift, z: line - 7.2,
-  }))),
-)
+export function nearestRoad(from: Point) {
+  let best = { road: ROADS[0], x: 0, z: 0, at: 0, distance: Infinity }
+  for (const road of ROADS) {
+    let before = 0
+    for (let i = 1; i < road.points.length; i += 1) {
+      const [p, q] = [road.points[i - 1], road.points[i]]
+      const d = gap(p, q)
+      const t = Math.min(1, Math.max(0, ((from.x - p.x) * (q.x - p.x) + (from.z - p.z) * (q.z - p.z)) / (d * d || 1)))
+      const [x, z] = [p.x + (q.x - p.x) * t, p.z + (q.z - p.z) * t]
+      const distance = Math.hypot(x - from.x, z - from.z)
+      if (distance < best.distance) best = { road, x, z, at: before + d * t, distance }
+      before += d
+    }
+  }
+  return best
+}
+
+const stretch = (road: Road, from: number, to: number): Point[] => {
+  let sum = 0
+  const inner = road.points.filter((p, i) => { sum += i ? gap(p, road.points[i - 1]) : 0; return sum > Math.min(from, to) + 0.1 && sum < Math.max(from, to) - 0.1 })
+  return [alongRoad(road, from), ...(from <= to ? inner : inner.reverse()), alongRoad(road, to)].map(({ x, z }) => ({ x, z }))
+}
+/** The shortest way along the streets. It is an illustration, not navigation or GPS. */
+export function streetRoute(from: Point, to: Point): Point[] {
+  const [s, e] = [nearestRoad(from), nearestRoad(to)]
+  if (s.road === e.road) return [from, ...stretch(s.road, s.at, e.at), to]
+  const cost = new Map<number, number>([[s.road.a, s.at], [s.road.b, s.road.length - s.at]])
+  const via = new Map<number, Road>()
+  const open = new Set(cost.keys())
+  while (open.size) {
+    const n = [...open].reduce((a, b) => ((cost.get(b) as number) < (cost.get(a) as number) ? b : a))
+    open.delete(n)
+    for (const road of ROADS) {
+      if (road.a !== n && road.b !== n) continue
+      const next = road.a === n ? road.b : road.a
+      const total = (cost.get(n) as number) + road.length
+      if (total < (cost.get(next) ?? Infinity) - 1e-6) { cost.set(next, total); via.set(next, road); open.add(next) }
+    }
+  }
+  const toA = (cost.get(e.road.a) ?? Infinity) + e.at
+  const toB = (cost.get(e.road.b) ?? Infinity) + e.road.length - e.at
+  // A road that the tracing left unconnected is reached in a straight line.
+  if (Math.min(toA, toB) === Infinity) return [from, to]
+  let n = toA < toB ? e.road.a : e.road.b
+  const back: Point[][] = [stretch(e.road, n === e.road.a ? 0 : e.road.length, e.at)]
+  for (let road = via.get(n); road; road = via.get(n)) {
+    const start = road.a === n ? road.b : road.a
+    back.push(stretch(road, start === road.a ? 0 : road.length, start === road.a ? road.length : 0))
+    n = start
+  }
+  back.push(stretch(s.road, s.at, n === s.road.a ? 0 : s.road.length))
+  return [from, ...back.reverse().flat(), to]
+}
+
+export const insideRing = (p: Point, ring: Point[]) => ring.reduce((odd, a, i) => {
+  const b = ring[(i + 1) % ring.length]
+  return (a.z > p.z) !== (b.z > p.z) && p.x < ((b.x - a.x) * (p.z - a.z)) / (b.z - a.z) + a.x ? !odd : odd
+}, false)
+
+export interface Anchor extends Point { id: string; angle: number; road?: number }
+
+const buildingNear = (x: number, z: number) => BUILDINGS.reduce((a, b) => (gap(b, { x, z }) < gap(a, { x, z }) ? b : a))
+/** Stands for the city's operations office. It is not that office in reality. */
+export const HALL: Point = { x: -124, z: 34 }
+/** Buildings that stand for departments, nearest to the centre first. Illustrative as well. */
+export const DEPARTMENT_SITES = ([[124, -38], [90, 128], [-70, 158], [32, -206], [-146, -190], [224, -30], [272, -240], [-268, 216]] as const).map(([x, z]) => buildingNear(x, z))
+
+/** Two places on each piece of road. `side` is a share of the half width plus metres beyond it. */
+const roadside = (prefix: string, shares: [number, number], share: number, beyond = 0): Anchor[] =>
+  ROADS.filter((r) => r.length > 16).flatMap((r) => shares.map((t) => ({ id: `${prefix}-${r.id + 1}`, road: r.id, ...alongRoad(r, r.length * t, (r.w / 2) * share + beyond * Math.sign(share)) })))
+
+export const POLES: Anchor[] = ROADS.filter((r) => r.length > 12).flatMap((r) =>
+  [0.25, 0.75].map((t, n) => ({ id: `POLE-${r.id + 1}-${n + 1}`, road: r.id, ...alongRoad(r, r.length * t, -r.w / 2 - 0.9) })))
+
+/** Open ground beside trees and beside buildings. No grievance is placed inside the shrine. */
+const angleNear = (p: Point) => { const { road, at } = nearestRoad(p); return alongRoad(road, at).angle }
+const beside = (prefix: string, list: Point[]): Anchor[] => list.map((p, i) => ({ id: `${prefix}-${i + 1}`, x: p.x, z: p.z, angle: angleNear(p) }))
 
 export const ANCHORS: Record<InfraKind, Anchor[]> = {
-  water: segments('x', 2.6, 'WATER'),
-  drainage: segments('z', 2.6, 'DRAIN'),
-  road: [...segments('x', -2.6, 'ROAD'), ...segments('z', -2.6, 'ROAD')],
+  water: roadside('WATER', [0.3, 0.7], 0.5),
+  drainage: roadside('DRAIN', [0.18, 0.58], -0.5),
+  road: roadside('ROAD', [0.42, 0.84], 0),
   streetlight: POLES,
-  sanitation: blockPoints(['apartments', 'shops', 'houses', 'works', 'offices'], [[-17, 19.4], [6, 19.4], [17, -19.4]], 'BIN'),
-  environment: blockPoints(['park', 'lake'], [[-14, 14], [14, 14], [-14, -14], [14, -14], [0, 17], [0, -17]], 'GREEN'),
-  animal: blockPoints(['houses', 'park', 'shops'], [[-8, 19.4], [19.4, -8], [19.4, 10]], 'ANIMAL'),
-  facility: blockPoints(['offices', 'works', 'shops', 'apartments'], [[-9, 19.6], [10, 19.6], [-19.6, 6]], 'FACILITY'),
+  sanitation: roadside('BIN', [0.12, 0.62], 1, 1.4),
+  environment: beside('GREEN', TREES.filter((t, i) => i % 4 === 0 && !insideRing(t, ENCLOSURE[0]))),
+  animal: roadside('ANIMAL', [0.36, 0.9], -1, 1.6),
+  facility: beside('FACILITY', BUILDINGS.filter((b) => b.area > 160).map((b) => { const r = nearestRoad(b); const t = Math.min(0.9, (Math.sqrt(b.area) * 0.5 + 3) / Math.max(1, r.distance)); return { x: b.x + (r.x - b.x) * t, z: b.z + (r.z - b.z) * t } })),
 }
 
-/** Cases without a usable area wait on the municipal plaza, never at a guessed address. */
+/** Cases without a usable area wait on open ground at the operations office, never at a guessed address. */
 const PLAZA: Anchor[] = Array.from({ length: 40 }, (_, i) => ({
-  id: `INTAKE-${i + 1}`, axis: 'x' as const, x: -18 + (i % 10) * 4, z: 11.5 + Math.floor(i / 10) * 2.6,
+  id: `INTAKE-${i + 1}`, angle: 0, x: -146 + (i % 10) * 4, z: -14 + Math.floor(i / 10) * 4,
 }))
+
+/** Recorded areas are spread over the map in cells of this size. The centre cell holds the shrine. */
+const DISTRICT = 112
 
 function hash(text: string) {
   let h = 2166136261
@@ -124,7 +202,7 @@ export function placeCases(cases: CityCase[]): { placed: PlacedCase[]; districts
     let cell = hash(label) % 25
     for (let tries = 0; taken.has(cell) && tries < 25; tries += 1) cell = (cell + 7) % 25
     taken.add(cell)
-    return { label, x: ((cell % 5) - 2) * PITCH, z: (Math.floor(cell / 5) - 2) * PITCH }
+    return { label, x: ((cell % 5) - 2) * DISTRICT, z: (Math.floor(cell / 5) - 2) * DISTRICT }
   })
   const home = new Map(districts.map((d) => [d.label, d]))
   const used = new Map<string, number>()
@@ -135,7 +213,7 @@ export function placeCases(cases: CityCase[]): { placed: PlacedCase[]; districts
     const infra = infraFor(record.category_name)
     const district = record.location_basis === 'unavailable' ? undefined : home.get(record.area_label ?? '')
     const pool = district ? ANCHORS[infra] : PLAZA
-    const from = district ?? { x: -20, z: 11 }
+    const from = district ?? PLAZA[0]
     const bond = record.shared_incident_id ? `${record.shared_incident_id}|${district?.label}|${infra}` : ''
     const held = together.get(bond)
     let best = held ?? pool[0]
@@ -149,8 +227,8 @@ export function placeCases(cases: CityCase[]): { placed: PlacedCase[]; districts
     if (bond) together.set(bond, best)
     const stacked = used.get(key) ?? 0
     used.set(key, stacked + 1)
-    const x = best.x + (best.axis === 'x' ? stacked * 3 : 0)
-    const z = best.z + (best.axis === 'z' ? stacked * 3 : 0)
+    const x = best.x + Math.cos(best.angle) * stacked * 3
+    const z = best.z + Math.sin(best.angle) * stacked * 3
     return { record, infra, anchor: best, x, z, hasArea: Boolean(district) }
   })
   return { placed, districts }
@@ -160,7 +238,7 @@ export function placeDepartments(cases: CityCase[]) {
   const names = new Map(cases.map((c) => [c.department_id, c.department_name]))
   return [...names].sort((a, b) => a[1].localeCompare(b[1])).map(([id, name], i) => {
     const site = DEPARTMENT_SITES[i % DEPARTMENT_SITES.length]
-    return { id, name, x: site.x + Math.floor(i / DEPARTMENT_SITES.length) * 12, z: site.z }
+    return { id, name, x: site.x + Math.floor(i / DEPARTMENT_SITES.length) * 30, z: site.z, h: site.h }
   })
 }
 export type PlacedDepartment = ReturnType<typeof placeDepartments>[number]

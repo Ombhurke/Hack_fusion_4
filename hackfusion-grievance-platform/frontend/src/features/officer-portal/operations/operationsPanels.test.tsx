@@ -180,6 +180,15 @@ describe('several cases and layers', () => {
     expect(screen.getByRole('button', { name: /^LS-SYNTH-1/ })).toBeInTheDocument()
     expect(screen.getByText(/1 hidden by layers/)).toBeInTheDocument()
   })
+  it('keeps every place when a filter hides other cases', () => {
+    const all = [cityCase({ area_label: 'Area B' }), road, cityCase({ grievance_id: 'g3', tracking_ref: 'LS-SYNTH-3', area_label: 'Area A' })]
+    const where = () => screen.getByRole('button', { name: /^LS-SYNTH-2/ }).querySelector('circle')?.outerHTML
+    const { rerender } = render(<CivicCity {...base} cases={all} all={all} onPick={noop} />)
+    const before = where()
+    rerender(<CivicCity {...base} cases={[road]} all={all} onPick={noop} />)
+    expect(before).toBeTruthy()
+    expect(where()).toBe(before)
+  })
   it('says one incident only for a confirmed link', () => {
     const pair = (id: string | null) => [cityCase({ shared_incident_id: id }), cityCase({ grievance_id: 'g2', tracking_ref: 'LS-SYNTH-2', shared_incident_id: id })]
     render(<CivicCity {...base} cases={pair(null)} onPick={noop} />)

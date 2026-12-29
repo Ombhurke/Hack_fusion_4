@@ -193,14 +193,14 @@ describe('Group 2 Officer Command Center UI', () => {
       expect(screen.getByText(/Verified public-safety asset registry/i)).toBeInTheDocument()
     })
 
-    fireEvent.click(screen.getByRole('button', { name: /Override Priority Manually/i }))
-    fireEvent.click(screen.getByRole('button', { name: /Confirm Priority Decision/i }))
+    fireEvent.click(screen.getByRole('button', { name: 'Change priority' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Save priority' }))
     expect(screen.getByText(/at least 5 characters/i)).toBeInTheDocument()
 
-    fireEvent.change(screen.getByLabelText(/Mandatory Officer Rationale/i), {
+    fireEvent.change(screen.getByLabelText(/Your reason/i), {
       target: { value: 'Confirmed live wire hazard in ward 4 inspection.' },
     })
-    fireEvent.click(screen.getByRole('button', { name: /Confirm Priority Decision/i }))
+    fireEvent.click(screen.getByRole('button', { name: 'Save priority' }))
 
     await waitFor(() => {
       expect(submitSpy).toHaveBeenCalledTimes(1)
@@ -232,17 +232,17 @@ describe('Group 2 Officer Command Center UI', () => {
       </Wrap>,
     )
 
-    fireEvent.click(screen.getByRole('button', { name: 'Reject Invalid' }))
-    fireEvent.change(screen.getByLabelText(/Mandatory Rejection Reason/i), {
+    fireEvent.click(screen.getByRole('button', { name: 'Reject' }))
+    fireEvent.change(screen.getByLabelText(/Reason for rejecting/i), {
       target: { value: 'short' },
     })
-    fireEvent.click(screen.getByRole('button', { name: 'Confirm Decision' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm' }))
     expect(screen.getByText(/at least 10 characters/i)).toBeInTheDocument()
 
-    fireEvent.change(screen.getByLabelText(/Mandatory Rejection Reason/i), {
+    fireEvent.change(screen.getByLabelText(/Reason for rejecting/i), {
       target: { value: 'Duplicate of resolved grievance LS-2026-0001 verified in log.' },
     })
-    fireEvent.click(screen.getByRole('button', { name: 'Confirm Decision' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm' }))
 
     await waitFor(() => {
       expect(rejSpy).toHaveBeenCalledTimes(1)

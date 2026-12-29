@@ -7,7 +7,6 @@ import {
   InlineNotice,
   Popover,
   SearchInput,
-  SplitWorkspace,
   StatusBadge,
   Toolbar,
   type BadgeTone,
@@ -45,6 +44,7 @@ import type {
 import { fetchDepartmentStaff } from '../assignments/api'
 import { BulkAssignmentPanel, type BulkOfficerOption } from '../bulk-assignment'
 import { CitizenLoginPage } from '../public/AuthPages'
+import { isOverdue, useCaseDate } from './caseDates'
 import { OfficerCaseWorkspace } from './OfficerCaseWorkspace'
 import { getOfficerNavItems } from './officerNav'
 import {
@@ -129,7 +129,8 @@ export const OfficerWorkQueueContent: React.FC<OfficerWorkQueueContentProps> = (
   initialViewMode = 'work_queue',
   initialTrackingRef = null,
 }) => {
-  const { t, tDynamic, formatDateTime } = useLocale()
+  const { t, tDynamic } = useLocale()
+  const caseDate = useCaseDate()
   const baseId = useId()
   const outerStaffScope = useContext(StaffScopeContext)
   const listScrollContainerRef = useRef<HTMLDivElement | null>(null)
@@ -174,9 +175,8 @@ export const OfficerWorkQueueContent: React.FC<OfficerWorkQueueContentProps> = (
   const [targetTrackingRef, setTargetTrackingRef] = useState<string | null>(() => {
     if (initialTrackingRef) return initialTrackingRef
     if (typeof window === 'undefined') return null
-    const fromUrl = resolveOfficerTrackingRef(window.location.pathname, window.location.search)
-    if (fromUrl) return fromUrl
-    return loadPersistedInboxState(null)?.selectedTrackingRef ?? null
+    // Only the address opens a case. The list address always shows the full list.
+    return resolveOfficerTrackingRef(window.location.pathname, window.location.search)
   })
   const [directCaseLoading, setDirectCaseLoading] = useState(false)
   const [directCaseError, setDirectCaseError] = useState<string | null>(null)
@@ -251,12 +251,6 @@ export const OfficerWorkQueueContent: React.FC<OfficerWorkQueueContentProps> = (
         }))
         if (saved?.search) {
           setSearchDraft((cur) => cur || saved.search || '')
-        }
-        if (saved?.selectedTrackingRef && typeof window !== 'undefined') {
-          const fromUrl = resolveOfficerTrackingRef(window.location.pathname, window.location.search)
-          if (!fromUrl && !initialTrackingRef) {
-            setTargetTrackingRef(saved.selectedTrackingRef)
-          }
         }
       }
       if (res.callbackOutcome === 'error' && res.error) {
@@ -623,7 +617,7 @@ export const OfficerWorkQueueContent: React.FC<OfficerWorkQueueContentProps> = (
       return
     }
     if (typeof window !== 'undefined') {
-      savedScrollYRef.current = window.scrollY
+      savedScrollYRef.current = listScrollContainerRef.current?.scrollTop || window.scrollY
     }
     setDirectCaseError(null)
     setSelectedCase(item)
@@ -640,7 +634,18 @@ export const OfficerWorkQueueContent: React.FC<OfficerWorkQueueContentProps> = (
     }
   }
 
-  // Persist filters and selected case across refreshes
+  // Return to the same place in the list. The list scrolls itself on wide screens, the page on phones.
+  const caseIsOpen = Boolean(selectedCase)
+  useEffect(() => {
+    if (caseIsOpen || !savedScrollYRef.current) return
+    const frame = window.requestAnimationFrame(() => {
+      if (listScrollContainerRef.current) listScrollContainerRef.current.scrollTop = savedScrollYRef.current
+      window.scrollTo({ top: savedScrollYRef.current })
+    })
+    return () => window.cancelAnimationFrame(frame)
+  }, [caseIsOpen])
+
+  // Persist filters across refreshes
   useEffect(() => {
     if (!authSession?.userId) return
     savePersistedInboxState(authSession.userId, {
@@ -677,9 +682,6 @@ export const OfficerWorkQueueContent: React.FC<OfficerWorkQueueContentProps> = (
           window.history.pushState({}, '', nextQs ? `${nextPath}?${nextQs}` : nextPath)
         }
       }
-      window.requestAnimationFrame(() => {
-        window.scrollTo({ top: savedScrollYRef.current })
-      })
     }
   }
 
@@ -744,20 +746,20 @@ export const OfficerWorkQueueContent: React.FC<OfficerWorkQueueContentProps> = (
         id: 'tracking_ref',
         header: 'Reference',
         renderCell: (row) => (
-          <span translate="no" className="notranslate font-mono text-xs font-semibold text-[var(--ls-ink)]">
+          <span translate="no" className="notranslate whitespace-nowrap font-mono text-sm font-semibold text-[var(--ls-brand)]">
             {row.tracking_ref}
           </span>
         ),
       },
       {
         id: 'issue',
-        header: 'Issue & Location',
+        header: 'Complaint',
         renderCell: (row) => (
-          <div className="min-w-0 max-w-md">
-            <div translate="no" data-private-content="true" className="notranslate truncate text-sm font-medium text-[var(--ls-ink)]">
+          <div className="min-w-56 max-w-xl">
+            <div translate="no" data-private-content="true" className="notranslate line-clamp-2 text-base font-semibold text-[var(--ls-ink)]">
               {row.title}
             </div>
-            <div className="truncate text-xs text-[var(--ls-muted)]">
+            <div className="mt-0.5 text-sm text-[var(--ls-muted)]">
               {row.category_name} · {row.taluka_name} ({row.locality})
             </div>
           </div>
@@ -765,9 +767,9 @@ export const OfficerWorkQueueContent: React.FC<OfficerWorkQueueContentProps> = (
       },
       {
         id: 'assignee',
-        header: 'Assignment',
+        header: 'Assigned to',
         renderCell: (row) => (
-          <span className="text-xs text-[var(--ls-ink-secondary)]">
+          <span className="whitespace-nowrap text-sm text-[var(--ls-ink-secondary)]">
             {row.is_assigned_to_me
               ? t('officerQueue.assignedToYou')
               : row.assigned_officer_id
@@ -802,10 +804,10 @@ export const OfficerWorkQueueContent: React.FC<OfficerWorkQueueContentProps> = (
       },
       {
         id: 'sla',
-        header: 'SLA Due',
+        header: 'Due',
         renderCell: (row) => (
-          <span className="whitespace-nowrap font-mono text-xs text-[var(--ls-muted)] tabular-nums">
-            {row.sla_due_at ? formatDateTime(row.sla_due_at) : t('officerQueue.slaMissing')}
+          <span className={`whitespace-nowrap text-sm tabular-nums ${isOverdue(row) ? 'font-semibold text-[var(--ls-state-danger-fg)]' : 'text-[var(--ls-ink-secondary)]'}`}>
+            {row.sla_due_at ? `${isOverdue(row) ? 'Overdue: ' : ''}${caseDate(row.sla_due_at)}` : t('officerQueue.slaMissing')}
           </span>
         ),
       },
@@ -828,7 +830,7 @@ export const OfficerWorkQueueContent: React.FC<OfficerWorkQueueContentProps> = (
       },
     ],
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [formatDateTime, t, tDynamic],
+    [t, tDynamic],
   )
 
   useEffect(() => {
@@ -862,8 +864,6 @@ export const OfficerWorkQueueContent: React.FC<OfficerWorkQueueContentProps> = (
 
   const pageTitle =
     scopeTab === 'priority' ? 'Priority & SLA Grievances' : 'Grievances'
-
-  const isSplitPaneOpen = Boolean(selectedCase)
 
   const handleLayoutModeChange = (nextMode: QueueLayoutMode) => {
     setLayoutMode(nextMode)
@@ -905,26 +905,22 @@ export const OfficerWorkQueueContent: React.FC<OfficerWorkQueueContentProps> = (
   )
 
   const toolbarActions = (
-    <div className={isSplitPaneOpen ? 'flex w-full flex-col gap-2' : 'flex flex-wrap items-center gap-2'}>
+    <div className="flex flex-wrap items-center gap-2">
       {layoutMode === 'list' && (
-        <div className={isSplitPaneOpen ? 'flex w-full flex-wrap items-center gap-2' : 'flex min-w-0 flex-wrap items-center gap-2'}>
+        <div className="flex min-w-0 flex-wrap items-center gap-2">
           <form
             onSubmit={(e) => {
               e.preventDefault()
               updateFilter('search', searchDraft)
             }}
-            className={
-              isSplitPaneOpen
-                ? 'flex w-full min-w-0 items-center gap-2'
-                : 'flex min-w-0 items-center gap-2'
-            }
+            className="flex min-w-0 items-center gap-2"
           >
             <SearchInput
               value={searchDraft}
               onChange={setSearchDraft}
               ariaLabel={t('officerQueue.searchLabel')}
               placeholder={t('officerQueue.searchPlaceholder')}
-              className={isSplitPaneOpen ? 'min-w-0 flex-1' : 'w-56 sm:w-72'}
+              className="w-56 sm:w-72"
             />
             <Button type="submit" size="sm" variant="secondary" className="shrink-0 whitespace-nowrap">
               {t('officerQueue.applySearch')}
@@ -933,7 +929,7 @@ export const OfficerWorkQueueContent: React.FC<OfficerWorkQueueContentProps> = (
 
           <Popover
             ariaLabel={t('officerQueue.filtersAriaLabel')}
-            align={isSplitPaneOpen ? 'left' : 'right'}
+            align="right"
             panelClassName="w-80 sm:w-96 p-4 space-y-3"
             trigger={(triggerProps) => (
               <Button size="sm" variant="secondary" className="shrink-0 whitespace-nowrap" {...triggerProps}>
@@ -1183,16 +1179,9 @@ export const OfficerWorkQueueContent: React.FC<OfficerWorkQueueContentProps> = (
       onScroll={(e) => {
         savedScrollYRef.current = e.currentTarget.scrollTop
       }}
-      className="space-y-3"
+      className="min-h-0 flex-1 space-y-3 lg:overflow-y-auto"
     >
-      {isSplitPaneOpen ? (
-        <div className="space-y-2 rounded-lg border border-[var(--ls-divider)] bg-[var(--ls-surface)] p-2.5">
-          {toolbarLeading}
-          {toolbarActions}
-        </div>
-      ) : (
-        <Toolbar leading={toolbarLeading} actions={toolbarActions} />
-      )}
+      <Toolbar leading={toolbarLeading} actions={toolbarActions} />
 
       {layoutMode === 'calendar' ? (
         <OfficerWorkloadCalendar embedded />
@@ -1274,92 +1263,7 @@ export const OfficerWorkQueueContent: React.FC<OfficerWorkQueueContentProps> = (
             />
           )}
 
-          {!loadError && isSplitPaneOpen && (
-            <div aria-label={t('officerQueue.heading')} className="space-y-2.5">
-              {isLoading ? (
-                <div
-                  role="status"
-                  aria-label={t('officerQueue.loading')}
-                  className="rounded-[var(--ls-radius-panel)] border border-[var(--ls-divider)] bg-[var(--ls-surface)] p-5 text-base text-[var(--ls-muted)]"
-                >
-                  {t('officerQueue.loading')}
-                </div>
-              ) : displayedItems.length === 0 ? (
-                <div className="rounded-[var(--ls-radius-panel)] border border-[var(--ls-divider)] bg-[var(--ls-surface)] p-6 text-center">
-                  <p className="text-base font-medium text-[var(--ls-ink)]">
-                    {t('officerQueue.emptyTitle')}
-                  </p>
-                  <p className="mt-1.5 text-sm text-[var(--ls-muted)]">{t('officerQueue.emptyBody')}</p>
-                </div>
-              ) : (
-                <ul className="space-y-2">
-                  {displayedItems.map((row) => {
-                    const isSelected = selectedCase?.id === row.id
-                    return (
-                      <li key={row.id}>
-                        <button
-                          type="button"
-                          onClick={() => handleOpenCase(row)}
-                          aria-pressed={isSelected}
-                          className={`min-h-[44px] w-full space-y-2 rounded-[var(--ls-radius-panel)] border p-3.5 text-left transition-colors focus:outline-none focus:ring-2 focus:ring-[var(--ls-focus-ring)] ${
-                            isSelected
-                              ? 'border-[var(--ls-brand)] bg-[var(--ls-selected)]'
-                              : 'border-[var(--ls-divider)] bg-[var(--ls-surface)] hover:border-[var(--ls-border-strong)] hover:bg-[var(--ls-hover)]'
-                          }`}
-                        >
-                          <div className="flex flex-wrap items-center justify-between gap-2">
-                            <span
-                              translate="no"
-                              className="notranslate font-mono text-sm font-semibold text-[var(--ls-brand)]"
-                            >
-                              {row.tracking_ref}
-                            </span>
-                            <StatusBadge
-                              label={translateCanonicalStatus(
-                                tDynamic,
-                                row.canonical_status,
-                                row.status_label,
-                              )}
-                              tone={statusTone(row.canonical_status)}
-                            />
-                          </div>
-                          <p
-                            translate="no"
-                            data-private-content="true"
-                            className="notranslate line-clamp-2 break-words text-base font-medium leading-snug text-[var(--ls-ink)]"
-                          >
-                            {row.title}
-                          </p>
-                          <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-sm text-[var(--ls-ink-secondary)]">
-                            {row.priority ? (
-                              <StatusBadge
-                                label={translatePriorityLevel(tDynamic, row.priority)}
-                                tone={priorityTone(row.priority)}
-                              />
-                            ) : null}
-                            <span>
-                              {row.is_assigned_to_me
-                                ? t('officerQueue.assignedToYou')
-                                : row.assigned_officer_id
-                                  ? 'Assigned'
-                                  : 'Unassigned'}
-                            </span>
-                            <span className="font-mono tabular-nums text-[var(--ls-muted)]">
-                              {row.sla_due_at
-                                ? `SLA ${formatDateTime(row.sla_due_at)}`
-                                : t('officerQueue.slaMissing')}
-                            </span>
-                          </div>
-                        </button>
-                      </li>
-                    )
-                  })}
-                </ul>
-              )}
-            </div>
-          )}
-
-          {!loadError && !isSplitPaneOpen && (
+          {!loadError && (
           <DataTable
             ariaLabel={t('officerQueue.heading')}
             columns={columns}
@@ -1439,7 +1343,7 @@ export const OfficerWorkQueueContent: React.FC<OfficerWorkQueueContentProps> = (
         workspaceLabel="OFFICER WORKSPACE"
         title={pageTitle}
         subtitle={
-          scopeSource
+          selectedCase ? undefined : scopeSource
             ? `Active cases in ${scopeSource.permitted_departments.map((d) => d.department_name).join(', ')}—filter, prioritize, and resolve.`
             : 'Your department grievances, ready to sort, review, and move forward.'
         }
@@ -1482,38 +1386,31 @@ export const OfficerWorkQueueContent: React.FC<OfficerWorkQueueContentProps> = (
               </h2>
               <p className="mt-1.5 text-sm text-red-800">{t('officerQueue.accessDeniedBody')}</p>
             </section>
-          ) : (
-            <SplitWorkspace
-              resizable
-              independentScroll={layoutMode === 'list' && isSplitPaneOpen}
-              listWidthPx={prefs.listPaneWidthPx}
-              onListWidthChange={(w) => updatePref('listPaneWidthPx', w)}
-              className="min-h-0 flex-1"
-              listPane={listPane}
-              detailPane={
-                selectedCase ? (
-                  <OfficerCaseWorkspace
-                    key={selectedCase.id}
-                    item={selectedCase}
-                    onClose={handleCloseCaseWorkspace}
-                    onCaseUpdated={() => {
-                      const activeRef = selectedCase.tracking_ref
-                      void loadQueue()
-                      void fetchOfficerGrievanceDetail(
-                        activeRef,
-                        authSession?.userId ?? undefined,
+          ) : selectedCase ? (
+            <div className="min-h-0 flex-1 lg:overflow-y-auto">
+              <OfficerCaseWorkspace
+                key={selectedCase.id}
+                item={selectedCase}
+                backLabel="← All grievances"
+                onClose={handleCloseCaseWorkspace}
+                onCaseUpdated={() => {
+                  const activeRef = selectedCase.tracking_ref
+                  void loadQueue()
+                  void fetchOfficerGrievanceDetail(
+                    activeRef,
+                    authSession?.userId ?? undefined,
+                  )
+                    .then((fresh) => {
+                      setSelectedCase((cur) =>
+                        cur && cur.tracking_ref === activeRef ? fresh : cur,
                       )
-                        .then((fresh) => {
-                          setSelectedCase((cur) =>
-                            cur && cur.tracking_ref === activeRef ? fresh : cur,
-                          )
-                        })
-                        .catch(() => undefined)
-                    }}
-                  />
-                ) : undefined
-              }
-            />
+                    })
+                    .catch(() => undefined)
+                }}
+              />
+            </div>
+          ) : (
+            listPane
           )}
         </div>
       </WorkspaceShell>

@@ -260,6 +260,7 @@ export const AgenticCommandCenterContent: React.FC = () => {
                     <CivicCity
                       ref={city}
                       cases={visible}
+                      all={cases}
                       crews={crews}
                       selectedId={selectedId}
                       motion={motion}
@@ -293,7 +294,7 @@ export const AgenticCommandCenterContent: React.FC = () => {
                   ) : selected ? (
                     <GrievanceInspector key={selected.grievance_id} record={selected} execution={execution} executionError={executionError} incidents={caseIncidents} linked={linked} onShowLinked={() => select(linked.map((c) => c.grievance_id))} replaying={replaying} onOpenIncident={openIncident} onClose={clear} />
                   ) : selection && selection.kind !== 'grievance' ? (
-                    <ObjectInspector pick={selection} cases={cases} placed={placeCases(visible).placed} incidents={incidents} overview={feed.overview} onSelectCase={(id) => pick({ kind: 'grievance', id })} onClose={clear} />
+                    <ObjectInspector pick={selection} cases={cases} placed={placeCases(cases).placed} incidents={incidents} overview={feed.overview} onSelectCase={(id) => pick({ kind: 'grievance', id })} onClose={clear} />
                   ) : (
                     <div className="space-y-4">
                       <Panel title="Needs attention" note={`${attention.length} with an incident, pending approval or evidence to review.`}>

@@ -4,9 +4,10 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import {
-  BLOCK, BLOCKS, CITY_HALF, DEPARTMENT_SITES, HALL, INFRA_COLORS, INFRA_LABELS, PITCH, POLES, ROAD, ROAD_LINES, SPAN,
+  alongRoad, BUILDINGS, CITY_HALF, groundAt, HALL, INFRA_COLORS, INFRA_LABELS, insideRing, nearestRoad, POLES, ROADS, streetRoute, TREES,
   type EventVisual, type InfraKind, type PlacedCase, type PlacedDepartment, type Point,
 } from './cityModel'
+import { buildingGeometry, facadeTexture, groundTexture } from './nandedBuildings'
 
 export type Pick =
   | { kind: 'grievance'; id: string }
@@ -35,15 +36,17 @@ interface Placement { model: string; x: number; z: number; y?: number; rot?: num
 type Parts = { geometry: THREE.BufferGeometry; material: string }[]
 
 const MODELS = [
-  'municipal_hall', 'apartment', 'office', 'shops', 'house', 'water_tower', 'depot', 'streetlight', 'tree', 'tree_far',
-  'fallen_tree', 'pickup', 'bucket_truck', 'tanker', 'garbage_truck', 'excavator', 'van', 'car', 'worker', 'officer',
-  'citizen', 'cow', 'bins', 'barricade', 'cone', 'pipe_works', 'pothole', 'drain', 'bench',
+  'streetlight', 'tree', 'tree_far', 'fallen_tree', 'pickup', 'bucket_truck', 'tanker', 'garbage_truck', 'excavator', 'van',
+  'car', 'worker', 'officer', 'citizen', 'cow', 'bins', 'barricade', 'cone', 'pipe_works', 'pothole', 'drain',
+  // The streets and the shrine come from the map model of the area. Credits: public/city/NANDED-CREDITS.txt
+  'nanded_ground', 'hazur_sahib',
 ]
-const OVERVIEW = { position: new THREE.Vector3(128, 142, 182), target: new THREE.Vector3(0, 0, 6) }
-const NEAR_DETAIL = 175
-/** Slight facade tints, so repeated buildings do not look copied. */
-const TINTS = [0xffffff, 0xf7ead9, 0xe3eef6, 0xf3e2d8, 0xe6efe2, 0xf6f0dc].map((c) => new THREE.Color(c))
-const TINTED = new Set(['apartment', 'house', 'shops', 'office'])
+const SHRINE_LABEL = 'Takht Sachkhand Sri Hazur Sahib'
+const OVERVIEW = { position: new THREE.Vector3(240, 305, 420), target: new THREE.Vector3(0, 0, 30) }
+const NEAR_DETAIL = 210
+
+/** Slight tints, so parked cars do not look copied. */
+const CAR_TINTS = [0xffffff, 0xffd9d2, 0xd6e6f5, 0xf4ecd0, 0xd9e8da].map((c) => new THREE.Color(c))
 
 // Geometry is parsed once per page load and shared by every mount of the city.
 let library: Promise<Map<string, Parts>> | null = null
@@ -58,7 +61,7 @@ function loadLibrary() {
       gltf.scene.traverse((node) => {
         if (!(node instanceof THREE.Mesh)) return
         const material = node.material as THREE.MeshStandardMaterial
-        parts.push({ geometry: node.geometry as THREE.BufferGeometry, material: material.name })
+        parts.push({ geometry: node.geometry as THREE.BufferGeometry, material: material.name || node.name })
         material.dispose()
       })
       return [name, parts] as const
@@ -81,62 +84,28 @@ const SITE_PROPS: Record<InfraKind, { problem?: string; vehicle: string }> = {
   facility: { vehicle: 'pickup' },
 }
 
-function cityPlacements() {
+/** Street objects. All of them are illustrative. */
+function streetPlacements() {
   const items: Placement[] = []
-  const add = (model: string, x: number, z: number, rot = 0, label?: string, scale = 1) => items.push({
-    model, x, z, rot, scale,
-    pick: label ? { kind: 'asset', infra: 'building', id: `${model}:${x}:${z}`, label } : undefined,
+  TREES.forEach((t, i) => {
+    const size = 0.95 + ((i * 37) % 60) / 100
+    items.push({ model: 'tree', ...t, rot: i * 1.7, scale: size }, { model: 'tree_far', ...t, rot: i * 1.7, scale: size })
   })
-  BLOCKS.forEach((row, r) => row.forEach((kind, c) => {
-    const cx = (c - 2) * PITCH
-    const cz = (r - 2) * PITCH
-    const isDepartment = DEPARTMENT_SITES.some((d) => d.x === cx && d.z === cz)
-    if (kind === 'apartments') {
-      for (const [dx, dz, a] of [[-12, -11, 0], [9, -11, 0], [-12, 9, 0]]) add('apartment', cx + dx, cz + dz, a, 'Residential building')
-      add(isDepartment ? 'office' : 'apartment', cx + 9, cz + 8, 0, 'Residential building')
-    } else if (kind === 'offices') {
-      add('office', cx, cz, 0, 'Office building')
-      add('office', cx - 13.4, cz - 12, Math.PI / 2, 'Office building', 0.8)
-      add('shops', cx + 9, cz - 15, Math.PI, 'Shops')
-    } else if (kind === 'shops') {
-      add('shops', cx - 10, cz + 11, 0, 'Shops')
-      add('shops', cx + 10.6, cz + 11, 0, 'Shops')
-      add('shops', cx - 10, cz - 13, Math.PI, 'Shops')
-      add(isDepartment ? 'office' : 'house', cx + 10, cz - 10, Math.PI, 'Residential building')
-    } else if (kind === 'houses') {
-      for (const dx of [-14, 0, 14]) {
-        add('house', cx + dx, cz + 11, 0, 'Residential house')
-        add('house', cx + dx, cz - 11, Math.PI, 'Residential house')
-      }
-    } else if (kind === 'works') {
-      add('depot', cx, cz - 4, 0, 'Municipal works depot')
-      add('water_tower', cx + 15, cz + 12, 0, 'Water tower')
-      add('pickup', cx - 9, cz + 9, Math.PI / 2)
-    } else if (kind === 'civic') {
-      add('municipal_hall', HALL.x, HALL.z, 0, 'Municipal hall')
-    }
-    const park = kind === 'park' || kind === 'lake'
-    const spots: [number, number][] = park
-      ? [[-17, -17], [-8, -18], [3, -17], [15, -16], [18, -5], [17, 8], [15, 18], [4, 17], [-9, 18], [-18, 12], [-18, -2], [-5, -8], [8, -6], [-7, 7], [9, 8]]
-      : [[-20, -20], [20, -20], [-20, 20], [20, 20], [0, -20.4], [-20.4, 2], [20.4, 0]]
-    spots.forEach(([dx, dz], i) => {
-      if (kind === 'lake' && Math.hypot(dx, dz) < 14) return
-      const size = 0.85 + ((i * 37 + r * 11 + c * 17) % 40) / 100
-      items.push({ model: 'tree', x: cx + dx, z: cz + dz, rot: i * 1.7, scale: size })
-      items.push({ model: 'tree_far', x: cx + dx, z: cz + dz, rot: i * 1.7, scale: size })
-    })
-    if (park) for (const [dx, dz, a] of [[-3, 14, Math.PI], [5, 14, Math.PI], [14, 1, -Math.PI / 2]]) items.push({ model: 'bench', x: cx + dx, z: cz + dz, rot: a })
-    items.push({ model: 'citizen', x: cx + 14, z: cz + 21, rot: 0.6 }, { model: 'citizen', x: cx - 5, z: cz + 21.2, rot: 2.4 })
-  }))
   POLES.forEach((p) => items.push({
-    model: 'streetlight', x: p.x, z: p.z,
+    // The lamp hangs over the road, which lies to the right of the pole.
+    model: 'streetlight', x: p.x, z: p.z, rot: -p.angle,
     pick: { kind: 'asset', infra: 'streetlight', id: p.id, label: INFRA_LABELS.streetlight },
   }))
   // Parked, not driving: moving traffic would look like tracked vehicles.
-  ROAD_LINES.forEach((line, i) => SPAN.forEach((s) => {
-    if ((i + s) % 2 === 0) items.push({ model: 'car', x: s * PITCH + 4, z: line + 4.7, rot: Math.PI / 2 })
-    else items.push({ model: 'car', x: line - 4.7, z: s * PITCH - 6 })
-  }))
+  ROADS.filter((r) => r.w > 4.6 && r.length > 20).forEach((r) => {
+    for (let at = 9 + ((r.id * 5) % 9), k = r.id; at < r.length - 6; at += 13 + (k % 4) * 5, k += 1) {
+      const side = k % 2 ? 1 : -1
+      const spot = alongRoad(r, at, side * (r.w / 2 - 0.9))
+      items.push({ model: k % 7 === 3 ? 'pickup' : 'car', x: spot.x, z: spot.z, rot: Math.PI / 2 - spot.angle + (side > 0 ? 0 : Math.PI), scale: 0.92 })
+    }
+    if (r.id % 2) items.push({ model: 'citizen', ...alongRoad(r, r.length * 0.4, r.w / 2 + 1.1), rot: r.id })
+    if (r.id % 3 === 0) items.push({ model: 'citizen', ...alongRoad(r, r.length * 0.66, -r.w / 2 - 1.2), rot: r.id * 2 })
+  })
   return items
 }
 
@@ -145,9 +114,9 @@ function sitePlacements(state: CityState) {
   for (const p of state.placed) {
     if (!p.hasArea || ['RESOLVED', 'CLOSED'].includes(p.record.status)) continue
     const { problem, vehicle } = SITE_PROPS[p.infra]
-    const along = p.anchor.axis === 'x'
-    const at = (forward: number, side: number): Point => (along ? { x: p.x + forward, z: p.z + side } : { x: p.x + side, z: p.z + forward })
-    const facing = along ? Math.PI / 2 : 0
+    const [cos, sin] = [Math.cos(p.anchor.angle), Math.sin(p.anchor.angle)]
+    const at = (forward: number, side: number): Point => ({ x: p.x + forward * cos - side * sin, z: p.z + forward * sin + side * cos })
+    const facing = Math.PI / 2 - p.anchor.angle
     const site: Pick = { kind: 'grievance', id: p.record.grievance_id }
     if (problem) items.push({ model: problem, ...at(0, 0), rot: facing, pick: site })
     items.push({ model: 'cone', ...at(4.6, 1.4), pick: site }, { model: 'cone', ...at(-4.6, 1.4), pick: site })
@@ -179,7 +148,7 @@ export function createCityEngine(container: HTMLElement, options: {
   // The city is still, so shadows are drawn again only when an object is added or removed.
   renderer.shadowMap.autoUpdate = false
   renderer.toneMapping = THREE.ACESFilmicToneMapping
-  renderer.toneMappingExposure = 1.02
+  renderer.toneMappingExposure = 0.94
   const canvas = renderer.domElement
   canvas.style.cssText = 'display:block;width:100%;height:100%;touch-action:none;outline:none'
   canvas.setAttribute('aria-hidden', 'true')
@@ -187,34 +156,34 @@ export function createCityEngine(container: HTMLElement, options: {
 
   const scene = new THREE.Scene()
   scene.background = new THREE.Color(0xdcecf8)
-  scene.fog = new THREE.Fog(0xdcecf8, 300, 620)
+  scene.fog = new THREE.Fog(0xdcecf8, 620, 1500)
   const pmrem = new THREE.PMREMGenerator(renderer)
   const room = new RoomEnvironment()
   const environment = pmrem.fromScene(room, 0.04)
   scene.environment = environment.texture
-  scene.environmentIntensity = 0.38
+  scene.environmentIntensity = 0.32
   room.dispose()
   pmrem.dispose()
 
-  const camera = new THREE.PerspectiveCamera(34, 1, 1, 900)
+  const camera = new THREE.PerspectiveCamera(34, 1, 1.5, 2400)
   camera.position.copy(OVERVIEW.position)
   const controls = new OrbitControls(camera, canvas)
   controls.target.copy(OVERVIEW.target)
   controls.enableDamping = options.motion
   controls.dampingFactor = 0.09
   controls.minDistance = 18
-  controls.maxDistance = 330
+  controls.maxDistance = 760
   controls.maxPolarAngle = 1.42
   controls.screenSpacePanning = false
 
-  scene.add(new THREE.HemisphereLight(0xf4faff, 0xa9b8a4, 0.75))
-  const sun = new THREE.DirectionalLight(0xfff1dc, 3.1)
-  sun.position.set(95, 150, 70)
+  scene.add(new THREE.HemisphereLight(0xe6f2ff, 0xb59a74, 0.5))
+  const sun = new THREE.DirectionalLight(0xffe9c9, 2.75)
+  sun.position.set(230, 330, 170)
   sun.castShadow = true
-  sun.shadow.mapSize.set(2048, 2048)
+  sun.shadow.mapSize.set(4096, 4096)
   sun.shadow.bias = -0.0006
-  sun.shadow.normalBias = 0.35
-  Object.assign(sun.shadow.camera, { left: -175, right: 175, top: 175, bottom: -175, near: 10, far: 360 })
+  sun.shadow.normalBias = 0.3
+  Object.assign(sun.shadow.camera, { left: -390, right: 390, top: 330, bottom: -330, near: 40, far: 900 })
   scene.add(sun)
 
   const owned: { dispose(): void }[] = [environment, sun]
@@ -237,9 +206,9 @@ export function createCityEngine(container: HTMLElement, options: {
     const mesh = new THREE.InstancedMesh(geometry, material, list.length)
     list.forEach((p, i) => {
       quaternion.setFromAxisAngle(up, p.rot ?? 0)
-      matrix.compose(new THREE.Vector3(p.x, p.y ?? 0.32, p.z), quaternion, new THREE.Vector3().setScalar(p.scale ?? 1))
+      matrix.compose(new THREE.Vector3(p.x, groundAt(p.x, p.z) + (p.y ?? 0.2), p.z), quaternion, new THREE.Vector3().setScalar(p.scale ?? 1))
       mesh.setMatrixAt(i, matrix)
-      if (TINTED.has(p.model) && material === shared.matte) mesh.setColorAt(i, TINTS[Math.abs(Math.round(p.x * 3 + p.z * 7)) % TINTS.length])
+      if (p.model === 'car' && material === shared.matte) mesh.setColorAt(i, CAR_TINTS[Math.abs(Math.round(p.x * 3 + p.z * 7)) % CAR_TINTS.length])
     })
     mesh.castShadow = cast
     mesh.receiveShadow = true
@@ -252,90 +221,116 @@ export function createCityEngine(container: HTMLElement, options: {
     return mesh
   }
 
-  // --- Ground, blocks, roads and buried networks -----------------------------------------
+  // --- Ground, streets and buried networks -------------------------------------------------
   const ground = new THREE.Group()
   scene.add(ground)
+  const texture = own(groundTexture())
+  {
+    const cells = 150
+    const plane = own(new THREE.PlaneGeometry(CITY_HALF * 2, CITY_HALF * 2, cells, cells).rotateX(-Math.PI / 2))
+    const at = plane.attributes.position
+    for (let i = 0; i < at.count; i += 1) at.setY(i, groundAt(at.getX(i), at.getZ(i)))
+    plane.computeVertexNormals()
+    ground.add(new THREE.Mesh(plane, own(new THREE.MeshStandardMaterial({ map: texture, roughness: 0.96 }))))
+    // The model ends at its mapped edge. Nothing is invented beyond it.
+    const side: number[] = []
+    const n = 60
+    const edge = (k: number, turn: number): [number, number] => {
+      const t = -CITY_HALF + (k / n) * CITY_HALF * 2
+      return ([[t, CITY_HALF], [CITY_HALF, -t], [-t, -CITY_HALF], [-CITY_HALF, t]] as [number, number][])[turn]
+    }
+    for (let turn = 0; turn < 4; turn += 1) for (let k = 0; k < n; k += 1) {
+      const [[ax, az], [bx, bz]] = [edge(k, turn), edge(k + 1, turn)]
+      const [ay, by] = [groundAt(ax, az), groundAt(bx, bz)]
+      side.push(ax, -9, az, bx, -9, bz, bx, by, bz, ax, -9, az, bx, by, bz, ax, ay, az)
+    }
+    const skirt = own(new THREE.BufferGeometry())
+    skirt.setAttribute('position', new THREE.Float32BufferAttribute(side, 3))
+    skirt.computeVertexNormals()
+    ground.add(new THREE.Mesh(skirt, standard(0xb79d78)))
+    const plinth = new THREE.Mesh(own(new THREE.BoxGeometry(CITY_HALF * 2 + 14, 5, CITY_HALF * 2 + 14)), standard(0x274b63, { roughness: 0.6 }))
+    plinth.position.y = -11.4
+    ground.add(plinth)
+    // Seen only through the open ground, when pipes are shown.
+    const soil = new THREE.Mesh(own(new THREE.PlaneGeometry(CITY_HALF * 2, CITY_HALF * 2).rotateX(-Math.PI / 2)), standard(0xe2cfaa))
+    soil.position.y = -8.8
+    ground.add(soil)
+    const table = new THREE.Mesh(own(new THREE.CircleGeometry(1700, 48).rotateX(-Math.PI / 2)), standard(0xd3e3ee))
+    table.position.y = -13.9
+    ground.add(table)
+    for (const mesh of ground.children) mesh.receiveShadow = true
+  }
+  const surfaces: Record<string, THREE.MeshStandardMaterial> = {
+    roads: standard(0x596069, { roughness: 0.95 }),
+    sidewalks: standard(0xc9c3b8),
+    paths: standard(0xcdb894),
+    parks: standard(0x86bb6d),
+  }
+
   const box = own(new THREE.BoxGeometry(1, 1, 1))
-  const slab = (color: number, items: { x: number; z: number; w: number; d: number }[], y: number, h: number, pick?: (i: number) => Pick) => {
-    const mesh = new THREE.InstancedMesh(box, standard(color), items.length)
-    items.forEach((r, i) => mesh.setMatrixAt(i, matrix.makeScale(r.w, h, r.d).setPosition(r.x, y, r.z)))
+  /** Flat paint on the road: `size` along and across the road. */
+  function paint(items: { x: number; z: number; angle: number }[], long: number, wide: number) {
+    const mesh = new THREE.InstancedMesh(box, standard(0xf4f2ea), items.length)
+    items.forEach((m, i) => {
+      quaternion.setFromAxisAngle(up, -m.angle)
+      mesh.setMatrixAt(i, matrix.compose(new THREE.Vector3(m.x, groundAt(m.x, m.z) + 0.27, m.z), quaternion, new THREE.Vector3(long, 0.04, wide)))
+    })
     mesh.receiveShadow = true
     mesh.computeBoundingSphere()
-    if (pick) { mesh.userData.picks = items.map((_, i) => pick(i)); pickable.push(mesh) }
     ground.add(mesh)
-    return mesh
   }
-  slab(0xc9dcc4, [{ x: 0, z: 0, w: 1300, d: 1300 }], -0.62, 1)
-  const roadRects = [
-    ...ROAD_LINES.flatMap((line, i) => SPAN.map((s) => ({ id: `ROAD-x${i + 1}-${s + 3}`, x: s * PITCH, z: line, w: PITCH, d: ROAD }))),
-    ...ROAD_LINES.flatMap((line, i) => SPAN.map((s) => ({ id: `ROAD-z${i + 1}-${s + 3}`, x: line, z: s * PITCH, w: ROAD, d: PITCH - ROAD }))),
-  ]
-  const road = slab(0x8794a0, roadRects, 0, 0.12, (i) => ({ kind: 'asset', infra: 'road', id: roadRects[i].id, label: INFRA_LABELS.road }))
-  slab(0x8794a0, ROAD_LINES.map((z) => ({ x: 140, z, w: ROAD, d: ROAD })), 0.005, 0.12)
-  slab(0x8794a0, ROAD_LINES.map((z) => ({ x: -140, z, w: ROAD, d: ROAD })), 0.005, 0.12)
-  const cells = BLOCKS.flatMap((row, r) => row.map((kind, c) => ({ kind, x: (c - 2) * PITCH, z: (r - 2) * PITCH })))
-  slab(0xd9e1e7, cells.map((c) => ({ x: c.x, z: c.z, w: BLOCK, d: BLOCK })), 0.16, 0.3)
-  const inner = (test: (k: string) => boolean) => cells.filter((c) => test(c.kind)).map((c) => ({ x: c.x, z: c.z, w: BLOCK - 7, d: BLOCK - 7 }))
-  slab(0x9fcb95, inner((k) => k === 'park' || k === 'lake'), 0.19, 0.3)
-  slab(0xbfd8b4, inner((k) => k === 'houses'), 0.185, 0.3)
-  slab(0xe7ebee, inner((k) => !['park', 'lake', 'houses'].includes(k)), 0.185, 0.3)
-  // Park paths
-  slab(0xe4dccb, cells.filter((c) => c.kind === 'park').flatMap((c) => [{ x: c.x, z: c.z, w: 37, d: 2.4 }, { x: c.x, z: c.z, w: 2.4, d: 37 }]), 0.2, 0.3)
-
-  const dashes: { x: number; z: number; w: number; d: number }[] = []
-  const stripes: typeof dashes = []
-  for (const line of ROAD_LINES) for (const s of SPAN) {
-    for (let k = -4; k <= 4; k += 1) {
-      dashes.push({ x: s * PITCH + k * 4.6, z: line, w: 2.2, d: 0.18 }, { x: line, z: s * PITCH + k * 4.6, w: 0.18, d: 2.2 })
-    }
-    for (let k = -4; k <= 4; k += 1) for (const side of [-20.4, 20.4]) {
-      stripes.push({ x: s * PITCH + side, z: line + k * 1.15, w: 2.4, d: 0.5 }, { x: line + k * 1.15, z: s * PITCH + side, w: 0.5, d: 2.4 })
-    }
-  }
-  slab(0xf4f8fb, dashes, 0.065, 0.02)
-  slab(0xf4f8fb, stripes, 0.066, 0.02)
-
-  const water = own(new THREE.MeshStandardMaterial({ color: 0x6fbde6, roughness: 0.08, metalness: 0.2, envMapIntensity: 1.5 }))
-  for (const c of cells.filter((cell) => cell.kind === 'lake')) {
-    const lake = new THREE.Mesh(own(new THREE.CircleGeometry(12.5, 40)), water)
-    lake.rotation.x = -Math.PI / 2
-    lake.scale.set(1.1, 0.9, 1)
-    lake.position.set(c.x, 0.37, c.z)
-    ground.add(lake)
-  }
+  const wide = ROADS.filter((r) => r.w > 6.5)
+  paint(wide.flatMap((r) => Array.from({ length: Math.floor((r.length - 6) / 6) }, (_, k) => alongRoad(r, 5 + k * 6))), 2.6, 0.2)
+  const busy = (n: number) => ROADS.filter((r) => r.a === n || r.b === n).length > 2
+  paint(wide.filter((r) => r.length > 26).flatMap((r) => [...(busy(r.a) ? [8] : []), ...(busy(r.b) ? [r.length - 8] : [])].flatMap((at) =>
+    Array.from({ length: Math.floor((r.w - 1) / 1.1) }, (_, k) => alongRoad(r, at, -r.w / 2 + 1 + k * 1.1)))), 2.8, 0.55)
 
   const buried = new THREE.Group()
   buried.visible = false
   scene.add(buried)
+  const DEPTH = { water: 1.6, drainage: 3.2 } as const
+  const SIDE = { water: 0.25, drainage: -0.25 } as const
   const pipe = own(new THREE.CylinderGeometry(1, 1, 1, 12).rotateZ(Math.PI / 2))
-  function network(kind: 'water' | 'drainage', radius: number, y: number, axis: 'x' | 'z', offset: number) {
+  const right = new THREE.Vector3(1, 0, 0)
+  function network(kind: 'water' | 'drainage', radius: number) {
     const material = standard(new THREE.Color(INFRA_COLORS[kind]).getHex(), { roughness: 0.4, metalness: 0.3 })
-    const list = ROAD_LINES.flatMap((line, i) => SPAN.map((s) => ({ id: `${kind === 'water' ? 'WATER' : 'DRAIN'}-${axis}${i + 1}-${s + 3}`, along: s * PITCH, across: line + offset })))
+    const list = ROADS.flatMap((road) => {
+      const steps = Math.max(1, Math.round(road.length / 12))
+      return Array.from({ length: steps }, (_, k) => {
+        const [a, b] = [k, k + 1].map((i) => { const p = alongRoad(road, (road.length * i) / steps, road.w * SIDE[kind]); return new THREE.Vector3(p.x, groundAt(p.x, p.z) - DEPTH[kind], p.z) })
+        return { road, a, b }
+      })
+    })
     const mesh = new THREE.InstancedMesh(pipe, material, list.length)
-    list.forEach((p, i) => {
-      quaternion.setFromAxisAngle(up, axis === 'x' ? 0 : Math.PI / 2)
-      const position = axis === 'x' ? new THREE.Vector3(p.along, y, p.across) : new THREE.Vector3(p.across, y, p.along)
-      mesh.setMatrixAt(i, matrix.compose(position, quaternion, new THREE.Vector3(PITCH - 0.6, radius, radius)))
+    list.forEach(({ a, b }, i) => {
+      const along = b.clone().sub(a)
+      const length = along.length()
+      quaternion.setFromUnitVectors(right, along.normalize())
+      mesh.setMatrixAt(i, matrix.compose(a.clone().add(b).multiplyScalar(0.5), quaternion, new THREE.Vector3(length + 0.3, radius, radius)))
     })
     mesh.renderOrder = 2
     mesh.computeBoundingSphere()
-    mesh.userData.picks = list.map((p): Pick => ({ kind: 'asset', infra: kind, id: p.id, label: INFRA_LABELS[kind] }))
+    mesh.userData.picks = list.map(({ road }): Pick => ({ kind: 'asset', infra: kind, id: `${kind === 'water' ? 'WATER' : 'DRAIN'}-${road.id + 1}`, label: INFRA_LABELS[kind] }))
     mesh.userData.buried = true
     pickable.push(mesh)
     buried.add(mesh)
   }
-  network('water', 0.75, -1.6, 'x', 2.6)
-  network('drainage', 1.15, -3.4, 'z', 2.6)
+  network('water', 0.6)
+  network('drainage', 0.95)
 
   const power = new THREE.Group()
   power.visible = false
   scene.add(power)
   {
+    // One wire along every road, from pole to pole and on to the poles of the next piece.
     const points: THREE.Vector3[] = []
-    for (const line of ROAD_LINES) {
-      const row = POLES.filter((p) => Math.abs(p.z - (line - 7.2)) < 0.1).sort((a, b) => a.x - b.x)
+    for (const road of ROADS) {
+      const row = [0, ...POLES.filter((p) => p.road === road.id).map((_, n) => road.length * (n ? 0.75 : 0.25)), road.length].map((at) => alongRoad(road, at, -road.w / 2 - 0.9))
       for (let i = 1; i < row.length; i += 1) for (let k = 0; k < 6; k += 1) {
-        const sag = (t: number) => new THREE.Vector3(THREE.MathUtils.lerp(row[i - 1].x, row[i].x, t), 8.2 - Math.sin(t * Math.PI) * 0.9, row[i].z)
+        const sag = (t: number) => {
+          const [x, z] = [THREE.MathUtils.lerp(row[i - 1].x, row[i].x, t), THREE.MathUtils.lerp(row[i - 1].z, row[i].z, t)]
+          return new THREE.Vector3(x, groundAt(x, z) + 8.2 - Math.sin(t * Math.PI) * 0.5, z)
+        }
         points.push(sag(k / 6), sag((k + 1) / 6))
       }
     }
@@ -356,8 +351,8 @@ export function createCityEngine(container: HTMLElement, options: {
   function place(parent: THREE.Object3D, parts: Map<string, Parts>, items: Placement[], split: boolean) {
     const groups = new Map<string, Placement[]>()
     for (const item of items) {
-      // One batch per quarter of the city, so batches outside the view are culled.
-      const quarter = split ? `${item.x < 0 ? 'w' : 'e'}${item.z < 0 ? 'n' : 's'}` : ''
+      // One batch per tile of the city, so batches outside the view are culled.
+      const quarter = split ? `${Math.floor(item.x / 150)}:${Math.floor(item.z / 150)}` : ''
       const key = `${item.model}|${quarter}`
       groups.set(key, [...(groups.get(key) ?? []), item])
     }
@@ -378,6 +373,15 @@ export function createCityEngine(container: HTMLElement, options: {
     }
   }
 
+  const gold = standard(0xffffff, { vertexColors: true, roughness: 0.24, metalness: 0.75, envMapIntensity: 2.2 })
+  let road: THREE.Object3D | null = null
+  /** The building whose outline holds the point, moved slightly inwards from the wall that was hit. */
+  function buildingAt(at: THREE.Vector3, normal?: THREE.Vector3): Pick | undefined {
+    const [x, z] = [at.x - (normal?.x ?? 0) * 0.6, at.z - (normal?.z ?? 0) * 0.6]
+    const index = BUILDINGS.findIndex((b) => insideRing({ x, z }, b.rings[0]))
+    return index < 0 ? undefined : { kind: 'asset', infra: 'building', id: `BUILDING-${index + 1}`, label: `Building, about ${Math.round(BUILDINGS[index].h)} m high` }
+  }
+
   let parts: Map<string, Parts> | null = null
   let state: CityState | null = null
   let siteKey = ''
@@ -389,15 +393,48 @@ export function createCityEngine(container: HTMLElement, options: {
   void loadLibrary().then((loaded) => {
     if (disposed) return
     parts = loaded
-    const all = cityPlacements()
-    const near = new Set(['tree', 'bench', 'citizen'])
+    for (const part of loaded.get('nanded_ground') ?? []) {
+      const mesh = new THREE.Mesh(part.geometry, surfaces[part.material] ?? surfaces.sidewalks)
+      mesh.receiveShadow = true
+      if (part.material === 'roads') {
+        road = mesh
+        mesh.userData.pickAt = (at: THREE.Vector3): Pick => ({ kind: 'asset', infra: 'road', id: `ROAD-${nearestRoad(at).road.id + 1}`, label: INFRA_LABELS.road })
+        pickable.push(mesh)
+      }
+      ground.add(mesh)
+    }
+    groundMaterials.push(...Object.values(surfaces))
+    const solid = (geometry: THREE.BufferGeometry, material: THREE.Material, pickAt: (at: THREE.Vector3, normal?: THREE.Vector3) => Pick | undefined) => {
+      const mesh = new THREE.Mesh(geometry, material)
+      mesh.castShadow = true
+      mesh.receiveShadow = true
+      mesh.userData.pickAt = pickAt
+      pickable.push(mesh)
+      city.add(mesh)
+    }
+    for (const part of loaded.get('hazur_sahib') ?? []) {
+      solid(part.geometry, part.material === 'metal' ? gold : shared.matte, () => ({ kind: 'asset', infra: 'building', id: 'HAZUR-SAHIB', label: SHRINE_LABEL }))
+    }
+    const facades = new Map<string, THREE.Material>()
+    for (const { facade, geometry } of buildingGeometry()) {
+      let material = facades.get(facade)
+      if (!material) {
+        const map = facadeTexture(facade)
+        if (map) own(map)
+        material = own(new THREE.MeshStandardMaterial({ map, vertexColors: true, roughness: facade === 'office' ? 0.45 : 0.86, side: facade === 'plain' ? THREE.DoubleSide : THREE.FrontSide }))
+        facades.set(facade, material)
+      }
+      solid(own(geometry), material, buildingAt)
+    }
+    const all = streetPlacements()
+    const near = new Set(['tree', 'citizen'])
     place(city, loaded, all.filter((p) => !near.has(p.model) && p.model !== 'tree_far'), true)
     place(nearDetail, loaded, all.filter((p) => near.has(p.model)), true)
     place(farDetail, loaded, all.filter((p) => p.model === 'tree_far'), true)
     if (state) update(state)
     requestShadows()
     options.onReady()
-  }).catch(() => { if (!disposed) options.onLost() })
+  }).catch((e) => { console.warn('The 3D city could not be drawn.', e); if (!disposed) options.onLost() })
 
   const flat = (color: string, opacity: number) => new THREE.MeshBasicMaterial({
     color, transparent: true, opacity, depthWrite: false, side: THREE.DoubleSide, toneMapped: false,
@@ -415,51 +452,72 @@ export function createCityEngine(container: HTMLElement, options: {
   const pulses: THREE.Mesh[] = []
   function highlight(p: PlacedCase) {
     const color = INFRA_COLORS[p.infra]
-    const ring = temp(overlay, new THREE.RingGeometry(5.6, 6.4, 48), flat(color, 0.9), [p.x, 0.42, p.z], [-Math.PI / 2, 0, 0])
+    const y = groundAt(p.x, p.z)
+    const ring = temp(overlay, draped(new THREE.RingGeometry(5.6, 6.4, 48), p, 0.5), flat(color, 0.9), [p.x, y, p.z])
     pulses.push(ring)
     if (!p.hasArea) return
-    const segment = Math.round((p.anchor.axis === 'x' ? p.anchor.x : p.anchor.z) / PITCH) * PITCH
-    if (p.infra === 'water' || p.infra === 'drainage') {
-      const alongX = p.anchor.axis === 'x'
-      const tube = new THREE.CylinderGeometry(p.infra === 'water' ? 0.95 : 1.35, p.infra === 'water' ? 0.95 : 1.35, PITCH - 1, 16)
-      const y = p.infra === 'water' ? -1.6 : -3.4
-      temp(overlay, tube, flat(color, 0.85), alongX ? [segment, y, p.anchor.z] : [p.anchor.x, y, segment], alongX ? [0, 0, Math.PI / 2] : [Math.PI / 2, 0, 0])
+    const piece = p.anchor.road === undefined ? undefined : ROADS[p.anchor.road]
+    if (piece && (p.infra === 'water' || p.infra === 'drainage')) {
+      const kind = p.infra
+      const steps = Math.max(2, Math.round(piece.length / 6))
+      const line = Array.from({ length: steps + 1 }, (_, k) => { const at = alongRoad(piece, (piece.length * k) / steps, piece.w * SIDE[kind]); return new THREE.Vector3(at.x, groundAt(at.x, at.z) - DEPTH[kind], at.z) })
+      temp(overlay, new THREE.TubeGeometry(new THREE.CatmullRomCurve3(line), steps * 2, kind === 'water' ? 0.8 : 1.15, 12), flat(color, 0.85), [0, 0, 0])
     }
-    if (p.infra === 'road' || p.infra === 'water' || p.infra === 'drainage') {
-      const alongX = p.anchor.axis === 'x'
-      const line = ROAD_LINES.reduce((a, b) => (Math.abs(b - (alongX ? p.anchor.z : p.anchor.x)) < Math.abs(a - (alongX ? p.anchor.z : p.anchor.x)) ? b : a))
-      temp(overlay, new THREE.PlaneGeometry(alongX ? BLOCK : ROAD, alongX ? ROAD : BLOCK), flat(color, p.infra === 'road' ? 0.38 : 0.16), alongX ? [segment, 0.09, line] : [line, 0.09, segment], [-Math.PI / 2, 0, 0])
-    }
+    if (piece && ['road', 'water', 'drainage'].includes(p.infra)) temp(overlay, ribbon(piece.points, piece.w, 0.36), flat(color, p.infra === 'road' ? 0.42 : 0.18), [0, 0, 0])
     if (p.infra === 'streetlight') {
-      temp(overlay, new THREE.ConeGeometry(4.2, 8.2, 32, 1, true), flat('#ffd666', 0.28), [p.x, 4.5, p.z + 2.3])
-      const wire = new THREE.CylinderGeometry(0.09, 0.09, 56, 6)
-      temp(overlay, wire, flat(color, 0.95), [p.x, 8.1, p.z], [0, 0, Math.PI / 2])
+      temp(overlay, new THREE.ConeGeometry(4.2, 8.2, 32, 1, true), flat('#ffd666', 0.28), [p.x - Math.sin(p.anchor.angle) * 2.3, y + 4.4, p.z + Math.cos(p.anchor.angle) * 2.3])
     }
     if (['environment', 'sanitation', 'animal', 'facility'].includes(p.infra)) {
-      temp(overlay, new THREE.CircleGeometry(9, 48), flat(color, 0.16), [p.x, 0.4, p.z], [-Math.PI / 2, 0, 0])
+      temp(overlay, draped(new THREE.RingGeometry(0.01, 9, 48, 5), p, 0.45), flat(color, 0.2), [p.x, y, p.z])
     }
   }
 
-  const nearestRoad = (v: number) => ROAD_LINES.reduce((a, b) => (Math.abs(b - v) < Math.abs(a - v) ? b : a))
-  /** A path that follows the drawn roads. It is an illustration, not navigation or GPS. */
-  function route(from: Point, to: Point, color: string, opacity: number) {
-    const rz = nearestRoad(from.z)
-    const rx = nearestRoad(to.x)
-    const corners: Point[] = [from, { x: from.x, z: rz }, { x: rx, z: rz }, { x: rx, z: to.z }, to]
-    for (let i = 1; i < corners.length; i += 1) {
-      const a = corners[i - 1]
-      const b = corners[i]
-      const length = Math.hypot(b.x - a.x, b.z - a.z)
-      if (length < 0.5) continue
-      const horizontal = Math.abs(b.x - a.x) > Math.abs(b.z - a.z)
-      temp(links, new THREE.PlaneGeometry(horizontal ? length + 1.1 : 1.1, horizontal ? 1.1 : length + 1.1), flat(color, opacity),
-        [(a.x + b.x) / 2, 0.38, (a.z + b.z) / 2], [-Math.PI / 2, 0, 0])
-    }
+  /** Lays a flat shape on the terrain around a point. */
+  function draped(shape: THREE.BufferGeometry, at: Point, lift: number) {
+    shape.rotateX(-Math.PI / 2)
+    const v = shape.attributes.position
+    const middle = groundAt(at.x, at.z)
+    for (let i = 0; i < v.count; i += 1) v.setY(i, groundAt(at.x + v.getX(i), at.z + v.getZ(i)) - middle + lift)
+    return shape
   }
+
+  /** A flat band that follows a line over the terrain. */
+  function ribbon(line: Point[], width: number, lift: number) {
+    const path = line.flatMap((p, i) => {
+      if (!i) return [p]
+      const from = line[i - 1]
+      const steps = Math.max(1, Math.ceil(Math.hypot(p.x - from.x, p.z - from.z) / 3))
+      return Array.from({ length: steps }, (_, k) => ({ x: THREE.MathUtils.lerp(from.x, p.x, (k + 1) / steps), z: THREE.MathUtils.lerp(from.z, p.z, (k + 1) / steps) }))
+    })
+    const across = Math.max(1, Math.ceil(width / 2.5))
+    const position: number[] = []
+    const index: number[] = []
+    path.forEach((p, i) => {
+      const [a, b] = [path[Math.max(0, i - 1)], path[Math.min(path.length - 1, i + 1)]]
+      const length = Math.hypot(b.x - a.x, b.z - a.z) || 1
+      const [nx, nz] = [(-(b.z - a.z) / length) * (width / 2), ((b.x - a.x) / length) * (width / 2)]
+      for (let k = 0; k <= across; k += 1) {
+        const share = 1 - (2 * k) / across
+        position.push(p.x + nx * share, groundAt(p.x + nx * share, p.z + nz * share) + lift, p.z + nz * share)
+      }
+      const row = across + 1
+      if (i) for (let k = 0; k < across; k += 1) {
+        const [c, d] = [(i - 1) * row + k, i * row + k]
+        index.push(c, c + 1, d, c + 1, d + 1, d)
+      }
+    })
+    const g = new THREE.BufferGeometry()
+    g.setAttribute('position', new THREE.Float32BufferAttribute(position, 3))
+    g.setIndex(index)
+    return g
+  }
+  /** A path along the real streets. It is an illustration, not navigation or GPS. */
+  const route = (from: Point, to: Point, color: string, opacity: number) =>
+    temp(links, ribbon(streetRoute(from, to), 1.8, 0.42), flat(color, opacity), [0, 0, 0])
   const arcOf = (from: Point, to: Point, base = 9) => {
     const lift = base + Math.hypot(to.x - from.x, to.z - from.z) * 0.3
     return new THREE.QuadraticBezierCurve3(
-      new THREE.Vector3(from.x, base, from.z), new THREE.Vector3((from.x + to.x) / 2, base + lift, (from.z + to.z) / 2), new THREE.Vector3(to.x, 1.5, to.z),
+      new THREE.Vector3(from.x, groundAt(from.x, from.z) + base, from.z), new THREE.Vector3((from.x + to.x) / 2, groundAt(to.x, to.z) + base + lift, (from.z + to.z) / 2), new THREE.Vector3(to.x, groundAt(to.x, to.z) + 1.5, to.z),
     )
   }
   const departmentPoint = (p: PlacedCase): Point => state?.departments.find((d) => d.id === p.record.department_id) ?? HALL
@@ -479,12 +537,12 @@ export function createCityEngine(container: HTMLElement, options: {
         const last = p.record.recent_events.filter((e) => e.category === 'communication').at(-1)
         const delivery = (last?.delivery_status ?? '').toUpperCase()
         const color = delivery === 'DELIVERED' ? '#2f8a4e' : /FAIL|NOT_CONFIGURED/.test(delivery) ? '#c0392f' : '#c98311'
-        temp(links, new THREE.TubeGeometry(arcOf(HALL, p, 14), 28, chosen.length ? 0.34 : 0.2, 6), flat(color, chosen.length ? 0.85 : 0.5), [0, 0, 0])
+        temp(links, new THREE.TubeGeometry(arcOf(HALL, p, 14), 28, chosen.length ? 0.55 : 0.6, 6), flat(color, chosen.length ? 0.85 : 0.5), [0, 0, 0])
       }
     }
   }
 
-  const groundMaterials = [...new Set(ground.children.map((m) => (m as THREE.Mesh).material as THREE.MeshStandardMaterial))]
+  const groundMaterials = [...new Set(ground.children.slice(0, 1).map((m) => (m as THREE.Mesh).material as THREE.MeshStandardMaterial))]
   function update(next: CityState) {
     state = next
     if (parts) {
@@ -524,7 +582,7 @@ export function createCityEngine(container: HTMLElement, options: {
     }
     const ring = (at: Point, delay: number, size: number) => {
       const material = flat(visual.color, 0)
-      const mesh = temp(effects, new THREE.RingGeometry(0.82, 1, 48), material, [at.x, 0.6, at.z], [-Math.PI / 2, 0, 0])
+      const mesh = temp(effects, new THREE.RingGeometry(0.82, 1, 48), material, [at.x, groundAt(at.x, at.z) + 0.7, at.z], [-Math.PI / 2, 0, 0])
       gsap.timeline({ delay, onComplete: finish, onCompleteParams: [mesh] })
         .set(material, { opacity: 0.95 })
         .fromTo(mesh.scale, { x: 1, y: 1 }, { x: size, y: size, duration: 1.3, ease: 'power2.out' }, 0)
@@ -558,10 +616,10 @@ export function createCityEngine(container: HTMLElement, options: {
   }
   /** The first of twelve directions from which no building hides the target. */
   function clearView(center: THREE.Vector3, reach: number) {
-    const from = center.clone().setY(1.5)
+    const from = center.clone().setY(center.y + 1.8)
     const probe = new THREE.Raycaster(from, undefined, 0.5, reach * 1.2)
     let fallback: THREE.Vector3 | null = null
-    for (const height of [0.75, 1.35]) for (let i = 0; i < 12; i += 1) {
+    for (const height of [0.75, 1.35, 2.4]) for (let i = 0; i < 12; i += 1) {
       const angle = 0.6 + (i % 2 ? -1 : 1) * Math.ceil(i / 2) * (Math.PI / 6)
       const offset = new THREE.Vector3(Math.sin(angle), height, Math.cos(angle)).setLength(reach)
       fallback ??= offset
@@ -575,9 +633,9 @@ export function createCityEngine(container: HTMLElement, options: {
   }
   function focus(points: Point[]) {
     if (!points.length) return
-    const bounds = new THREE.Box3().setFromPoints(points.map((p) => new THREE.Vector3(p.x, 0, p.z)))
+    const bounds = new THREE.Box3().setFromPoints(points.map((p) => new THREE.Vector3(p.x, groundAt(p.x, p.z), p.z)))
     const center = bounds.getCenter(new THREE.Vector3())
-    const reach = Math.max(46, bounds.getSize(new THREE.Vector3()).length() * 1.7)
+    const reach = Math.max(58, bounds.getSize(new THREE.Vector3()).length() * 1.7)
     fly(center, center.clone().add(clearView(center, reach)))
   }
   const overviewPosition = () => OVERVIEW.position.clone().multiplyScalar(Math.max(1, 1.5 / camera.aspect))
@@ -614,7 +672,9 @@ export function createCityEngine(container: HTMLElement, options: {
     const hits = raycaster.intersectObjects(targets, false)
     // A revealed pipe lies below the see-through road, so it wins over the road above it.
     const hit = hits.find((h) => h.object.userData.buried && hits[0].object === road) ?? hits[0]
-    const chosen = hit?.instanceId === undefined ? undefined : (hit.object.userData.picks as (Pick | undefined)[])[hit.instanceId]
+    const chosen = hit?.instanceId === undefined
+      ? (hit?.object.userData.pickAt as ((at: THREE.Vector3, normal?: THREE.Vector3) => Pick | undefined) | undefined)?.(hit.point, hit.normal)
+      : (hit.object.userData.picks as (Pick | undefined)[])[hit.instanceId]
     if (chosen) options.onPick(chosen)
   }
   canvas.addEventListener('pointerdown', onDown)
@@ -641,7 +701,7 @@ export function createCityEngine(container: HTMLElement, options: {
 
   const projected = new THREE.Vector3()
   const project = (x: number, y: number, z: number) => {
-    projected.set(x, y, z).project(camera)
+    projected.set(x, y + groundAt(x, z), z).project(camera)
     return {
       x: (projected.x + 1) * 0.5 * container.clientWidth,
       y: (1 - projected.y) * 0.5 * container.clientHeight,
@@ -697,4 +757,3 @@ export function createCityEngine(container: HTMLElement, options: {
 }
 
 export type CityEngine = ReturnType<typeof createCityEngine>
-export const CITY_EXTENT = CITY_HALF

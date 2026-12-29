@@ -1,6 +1,7 @@
 import React, { useCallback, useContext, useEffect, useState } from 'react'
 import { LifecycleEvidenceGallery } from '../../components/LifecycleEvidenceGallery'
 import { StatusBadge } from '../../components/ui'
+import { translateCanonicalStatus, translatePriorityLevel } from '../../i18n/i18n'
 import { useLocale } from '../../i18n/localeContextState'
 import {
   getCurrentAccessToken,
@@ -56,8 +57,11 @@ import {
 import { V4CoordinationPanel } from '../v4-portals/V4CoordinationPanel'
 import { AuditComparisonSection } from './AuditComparisonPanel'
 import { B6EventFeedPanel } from './B6EventFeedPanel'
+import { isOverdue, useCaseDate } from './caseDates'
+import { CaseSection, CaseSummary } from './CaseSummary'
 import { adaptExecutionEventsToB6, type B6OperationalEvent } from './b6OperationalEvents'
 import { deriveOfficerWorkflowStage } from './officerWorkflowStage'
+import { humanize } from './operations/format'
 import { OperationalPolicySummaryCard } from './OperationalPolicySummaryCard'
 import { ContractorAutomationPanel } from '../contractor-portal/ContractorAutomationPanel'
 import { OfficerReviewDecisionBar } from './OfficerReviewDecisionBar'
@@ -70,6 +74,8 @@ import { OfficerVoiceFollowUpPanel } from '../voice/VoicePortalWidgets'
 export interface OfficerCaseWorkspaceProps {
   item: OfficerQueueCaseCardItem
   onClose: () => void
+  /** Text of the button that leaves the case. */
+  backLabel?: string
   onCaseUpdated?: () => void
   /** Optional D1 run trace stream embedded directly into Activity Timeline tab. */
   aiRuns?: DepartmentAiRunRecord[]
@@ -127,6 +133,7 @@ function statusTone(canonicalStatus: string): 'success' | 'danger' | 'info' | 'w
 export const OfficerCaseWorkspace: React.FC<OfficerCaseWorkspaceProps> = ({
   item,
   onClose,
+  backLabel,
   onCaseUpdated,
   aiRuns = [],
   aiExecutionEvents = [],
@@ -134,7 +141,8 @@ export const OfficerCaseWorkspace: React.FC<OfficerCaseWorkspaceProps> = ({
   b6IsFixturePreview = false,
   onRefreshAiRuns,
 }) => {
-  const { t, formatDateTime } = useLocale()
+  const { t, tDynamic, formatDateTime } = useLocale()
+  const caseDate = useCaseDate()
   const staffScope = useContext(StaffScopeContext)
   const isAdmin = Boolean(staffScope?.isAdmin)
   const v4Role: 'officer' | 'admin' = isAdmin ? 'admin' : 'officer'
@@ -482,6 +490,9 @@ export const OfficerCaseWorkspace: React.FC<OfficerCaseWorkspaceProps> = ({
     aiLoadError: liveAi.error,
   })
 
+  const status = v4Snapshot?.officialStatus ?? item.canonical_status
+  const overdue = isOverdue({ ...item, canonical_status: status })
+
   const officerLabel = item.is_assigned_to_me
     ? 'Assigned to you'
     : item.assigned_officer_id
@@ -503,98 +514,76 @@ export const OfficerCaseWorkspace: React.FC<OfficerCaseWorkspaceProps> = ({
   return (
     <section
       aria-label={t('officerQueue.casePreviewHeading')}
-      className="min-w-0 rounded-xl border border-slate-200 bg-white"
+      className="ls-readable min-w-0 rounded-xl border border-[var(--ls-divider)] bg-[var(--ls-surface-subtle)]"
     >
-      {/* Sticky Case Header */}
-      <header className="sticky top-0 z-20 space-y-2.5 rounded-t-xl border-b border-slate-200 bg-white/95 px-4 py-3 backdrop-blur">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex min-w-0 flex-wrap items-center gap-2">
+      <header className="space-y-3 rounded-t-xl bg-[var(--ls-surface)] px-5 pt-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex min-w-0 flex-wrap items-center gap-3">
             <button
               type="button"
               onClick={onClose}
-              className="rounded border border-slate-300 bg-white px-2 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50 lg:hidden"
+              className="min-h-10 rounded-md border border-[var(--ls-border-strong)] bg-[var(--ls-surface)] px-3 text-sm font-semibold text-[var(--ls-ink)] hover:bg-[var(--ls-hover)]"
             >
-              ← Inbox
+              {backLabel ?? t('officerQueue.closePreview')}
             </button>
-            <span
-              translate="no"
-              className="notranslate font-mono text-xs font-medium text-[#24586D]"
-            >
+            <span translate="no" className="notranslate font-mono text-sm font-semibold text-[var(--ls-brand)]">
               {item.tracking_ref}
             </span>
-            <StatusBadge
-              label={v4Snapshot?.officialStatus ?? item.canonical_status}
-              tone={statusTone(v4Snapshot?.officialStatus ?? item.canonical_status)}
-            />
-            {item.priority ? (
-              <StatusBadge
-                label={item.priority}
-                tone={
-                  item.priority === 'CRITICAL'
-                    ? 'danger'
-                    : item.priority === 'HIGH'
-                      ? 'warning'
-                      : 'neutral'
-                }
-              />
-            ) : null}
-            <span className="text-xs text-slate-600">{officerLabel}</span>
-            {item.sla_due_at ? (
-              <span className="font-mono text-[11px] tabular-nums text-slate-500">
-                SLA {formatDateTime(item.sla_due_at)}
-              </span>
-            ) : null}
           </div>
-
-          <div className="flex items-center gap-2">
-            <a
-              href={`/officer/ai?trackingRef=${encodeURIComponent(item.tracking_ref)}`}
-              className="rounded border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-800 hover:bg-slate-50"
-            >
-              Ask AI Companion
-            </a>
-            <button
-              type="button"
-              onClick={onClose}
-              className="hidden rounded border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50 lg:inline-flex"
-            >
-              {t('officerQueue.closePreview')}
-            </button>
-          </div>
+          <a
+            href={`/officer/ai?trackingRef=${encodeURIComponent(item.tracking_ref)}`}
+            className="inline-flex min-h-10 items-center rounded-md border border-[var(--ls-border-strong)] bg-[var(--ls-surface)] px-3 text-sm font-semibold text-[var(--ls-ink)] hover:bg-[var(--ls-hover)]"
+          >
+            Ask AI Companion
+          </a>
         </div>
 
-        <h2
-          translate="no"
-          data-private-content="true"
-          className="notranslate truncate text-base font-medium text-slate-900"
-        >
+        <h2 translate="no" data-private-content="true" className="notranslate break-words text-2xl font-semibold leading-tight text-[var(--ls-ink)]">
           {item.title}
         </h2>
 
-        {/* Single authoritative workflow stage strip (never shows legacy AI complete while V4 is active) */}
-        <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs">
-          <div className="flex min-w-0 flex-wrap items-center gap-2">
-            <StatusBadge label={stage.label} tone={stage.tone} />
-            <span className="text-slate-600">{stage.actor}</span>
-            {stage.blocker ? (
-              <span className="rounded border border-amber-200 bg-amber-50 px-1.5 py-0.5 text-[11px] text-amber-950">
-                {stage.blocker}
-              </span>
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-base text-[var(--ls-ink)]">
+          <span className="flex flex-wrap items-center gap-2">
+            <StatusBadge size="md" label={translateCanonicalStatus(tDynamic, status, humanize(status))} tone={statusTone(status)} />
+            {item.priority ? (
+              <StatusBadge
+                size="md"
+                label={`${translatePriorityLevel(tDynamic, item.priority)} priority`}
+                tone={item.priority === 'CRITICAL' ? 'danger' : item.priority === 'HIGH' ? 'warning' : 'neutral'}
+              />
             ) : null}
-            <span className="truncate text-[11px] text-slate-700">{stage.nextAction}</span>
-          </div>
-          {stage.source === 'v4' && v4Snapshot ? (
-            <span className="font-mono text-[10px] tabular-nums text-slate-500">
-              Epoch e{v4Snapshot.epoch}
+            {item.is_sensitive ? <StatusBadge size="md" label="Sensitive: a person must decide" tone="danger" /> : null}
+            {caseDetailMeta?.identity_hiding ? <StatusBadge size="md" label="Citizen identity is hidden" tone="danger" /> : null}
+            {caseDetailMeta?.has_active_dispute ? <StatusBadge size="md" label="Citizen disputes this" tone="warning" /> : null}
+          </span>
+          {item.sla_due_at ? (
+            <span className={overdue ? 'font-semibold text-[var(--ls-state-danger-fg)]' : ''}>
+              {overdue ? 'Overdue since' : 'Due'} {caseDate(item.sla_due_at)}
             </span>
           ) : null}
+          <span>{officerLabel}</span>
         </div>
 
-        {/* Five-tab navigation bar */}
+        {/* One workflow stage: it never shows an old AI result while a newer workflow is active. */}
+        <div
+          title={stage.source === 'v4' && v4Snapshot ? `Workflow epoch ${v4Snapshot.epoch}` : undefined}
+          className="flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-lg bg-[var(--ls-selected)] px-4 py-2.5 text-base text-[var(--ls-ink)]"
+        >
+          <span className="font-semibold">Next step</span>
+          <StatusBadge label={stage.label} tone={stage.tone} />
+          <span className="min-w-0">
+            {stage.blocker ? <span className="font-semibold">{stage.blocker} </span> : null}
+            {stage.nextAction}
+          </span>
+        </div>
+
+      </header>
+
+      {/* Only the tabs stay in view while scrolling, so the case keeps the room. */}
         <nav
           role="tablist"
           aria-label="Case workspace sections"
-          className="flex gap-1 overflow-x-auto pt-0.5"
+          className="sticky top-0 z-20 flex gap-1 overflow-x-auto border-b border-[var(--ls-divider)] bg-[var(--ls-surface)] px-5 py-2"
         >
           {tabs.map(([tabKey, label]) => {
             const active = activeTab === tabKey
@@ -605,7 +594,7 @@ export const OfficerCaseWorkspace: React.FC<OfficerCaseWorkspaceProps> = ({
                 role="tab"
                 aria-selected={active}
                 onClick={() => setActiveTab(tabKey)}
-                className={`shrink-0 rounded-md px-3 py-1.5 text-xs font-medium transition-colors focus:outline-none focus:ring-2 focus:ring-[#24586D] ${
+                className={`min-h-10 shrink-0 rounded-md px-3.5 text-base font-medium transition-colors focus:outline-none focus:ring-2 focus:ring-[#24586D] ${
                   active
                     ? 'bg-[#24586D] text-white'
                     : 'text-slate-700 hover:bg-slate-100'
@@ -616,47 +605,29 @@ export const OfficerCaseWorkspace: React.FC<OfficerCaseWorkspaceProps> = ({
             )
           })}
         </nav>
-      </header>
 
       {/* Active Tab Body */}
       <div className="space-y-4 p-4">
         {activeTab === 'overview' && (
           <div className="space-y-4">
-            <div className="rounded-lg border border-slate-200 bg-slate-50/70 p-3 text-xs text-slate-700">
-              <p translate="no" data-private-content="true" className="notranslate leading-relaxed">
-                {item.public_summary}
-              </p>
-              <dl className="mt-2.5 flex flex-wrap gap-x-5 gap-y-1 text-[11px] text-slate-600">
-                <div>
-                  <dt className="inline text-slate-500">Department: </dt>
-                  <dd className="inline font-medium text-slate-900">{item.department_name}</dd>
-                </div>
-                <div>
-                  <dt className="inline text-slate-500">Location: </dt>
-                  <dd className="inline text-slate-900">
-                    {[item.taluka_name, item.locality].filter(Boolean).join(', ') || 'Not specified'}
-                  </dd>
-                </div>
-                <div>
-                  <dt className="inline text-slate-500">Submitted: </dt>
-                  <dd className="inline font-mono tabular-nums text-slate-900">
-                    {formatDateTime(item.created_at)}
-                  </dd>
-                </div>
-                {caseDetailMeta?.incident_date ? (
-                  <div>
-                    <dt className="inline text-slate-500">Incident date: </dt>
-                    <dd className="inline font-mono text-slate-900">{caseDetailMeta.incident_date}</dd>
-                  </div>
-                ) : null}
-                {caseDetailMeta?.desired_outcome ? (
-                  <div className="w-full">
-                    <dt className="inline text-slate-500">Requested outcome: </dt>
-                    <dd className="inline text-slate-900">{caseDetailMeta.desired_outcome}</dd>
-                  </div>
-                ) : null}
-              </dl>
-            </div>
+            <CaseSummary
+              item={item}
+              aiSummary={caseDetailMeta?.ai_summary}
+              requestedOutcome={caseDetailMeta?.desired_outcome}
+              incidentDate={caseDetailMeta?.incident_date}
+              referenceNumber={caseDetailMeta?.reference_number}
+              reviewReason={caseDetailMeta?.policy_review_reason}
+            />
+
+            <div className="grid items-start gap-4 xl:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
+              <div className="min-w-0 space-y-4">
+            <OfficerReviewDecisionBar
+              grievanceRefOrId={item.tracking_ref}
+              canonicalStatus={item.canonical_status}
+              departmentId={item.department_id}
+              caseVersion={caseDetailMeta?.version}
+              onDecisionCommitted={handleMutated}
+            />
 
             {/* Current Work Order (single place — zero duplicate panel) */}
             {v4Snapshot?.workOrderTaskId ? (
@@ -748,32 +719,71 @@ export const OfficerCaseWorkspace: React.FC<OfficerCaseWorkspaceProps> = ({
               </div>
             ) : null}
 
-            <OfficerReviewDecisionBar
-              grievanceRefOrId={item.tracking_ref}
-              canonicalStatus={item.canonical_status}
-              departmentId={item.department_id}
-              caseVersion={caseDetailMeta?.version}
-              onDecisionCommitted={handleMutated}
-            />
+                <CaseSection title="Assign an officer" hint={officerLabel} defaultOpen={!item.assigned_officer_id}>
+              <AssignmentControlPanel
+                grievanceRefOrId={item.tracking_ref}
+                departmentId={item.department_id}
+                jurisdictionId={item.jurisdiction_id}
+                currentAssigneeId={item.assigned_officer_id}
+                onAssigned={handleMutated}
+              />
+                </CaseSection>
+                <CaseSection title="Change the status" hint={`Now: ${translateCanonicalStatus(tDynamic, status, humanize(status))}`}>
+              <StatusTransitionPanel
+                grievanceRefOrId={item.tracking_ref}
+                onTransitioned={handleMutated}
+                onConflictRefreshed={handleMutated}
+              />
+                </CaseSection>
+                <CaseSection title="Send a contractor" hint="Assign, send messages and check their proof">
+                <ContractorAutomationPanel
+                  departmentId={item.department_id}
+                  grievanceRefOrId={item.tracking_ref}
+                  allowCreate={true}
+                  onMutated={handleMutated}
+                />
+                </CaseSection>
+                <CaseSection title="Schedule a field visit">
+                <OfficerSchedulingPanel
+                  departmentId={item.department_id}
+                  grievanceId={item.id}
+                  defaultTrackingRef={item.tracking_ref}
+                  onScheduleChanged={handleMutated}
+                />
+                </CaseSection>
+                <CaseSection title="Department routing and field tasks">
+                  <div className="space-y-4">
+                <TriageRoutingReviewCard
+                  grievanceRefOrId={item.tracking_ref}
+                  onRoutingUpdated={handleMutated}
+                />
+                <FieldWorkTasksPanel
+                  grievanceId={item.id}
+                  departmentId={item.department_id}
+                  trackingRef={item.tracking_ref}
+                  onCaseUpdated={handleMutated}
+                />
+                  </div>
+                </CaseSection>
+                <CaseSection title="Move to another officer">
+                <ReassignmentPanel
+                  grievanceRefOrId={item.tracking_ref}
+                  officerOptions={staffOptions}
+                  onReassigned={handleMutated}
+                />
+                </CaseSection>
+              </div>
 
+              <div className="min-w-0 space-y-4">
             <PriorityIntelligenceCard
               grievanceRefOrId={item.tracking_ref}
               caseVersion={caseDetailMeta?.version}
               onPriorityUpdated={handleMutated}
             />
 
-            {caseDetailMeta?.ai_summary ? (
-              <div className="rounded-lg border border-indigo-200 bg-indigo-50/60 p-3 text-xs text-indigo-950">
-                <p className="font-semibold">AI Complaint Summary</p>
-                <p className="mt-1 leading-relaxed">{caseDetailMeta.ai_summary}</p>
-              </div>
-            ) : null}
-
-            {caseDetailMeta?.related_grievances && caseDetailMeta.related_grievances.length > 0 ? (
-              <div className="rounded-lg border border-slate-200 bg-white p-3 text-xs">
-                <p className="font-semibold text-slate-900">
-                  Related Historical / Linked Grievances ({caseDetailMeta.related_grievances.length})
-                </p>
+                <SlaBreakdownCard grievanceRefOrId={item.tracking_ref} />
+                {caseDetailMeta?.related_grievances && caseDetailMeta.related_grievances.length > 0 ? (
+                  <CaseSection title={`Related complaints (${caseDetailMeta.related_grievances.length})`}>
                 <ul className="mt-1.5 space-y-1">
                   {caseDetailMeta.related_grievances.map((rel) => (
                     <li key={rel.grievance_id} className="flex flex-wrap items-center justify-between gap-2 rounded bg-slate-50 px-2.5 py-1.5">
@@ -785,14 +795,10 @@ export const OfficerCaseWorkspace: React.FC<OfficerCaseWorkspaceProps> = ({
                     </li>
                   ))}
                 </ul>
-              </div>
-            ) : null}
-
-            {escalationHistory.length > 0 ? (
-              <div className="rounded-lg border border-amber-200 bg-amber-50/60 p-3 text-xs text-amber-950">
-                <p className="font-semibold">
-                  SLA Escalation History ({escalationHistory.length})
-                </p>
+                  </CaseSection>
+                ) : null}
+                {escalationHistory.length > 0 ? (
+                  <CaseSection title={`Escalation history (${escalationHistory.length})`} defaultOpen>
                 <ul className="mt-1.5 space-y-1 text-[11px]">
                   {escalationHistory.map((eh) => (
                     <li key={eh.id} className="rounded bg-white/80 px-2.5 py-1.5">
@@ -804,10 +810,9 @@ export const OfficerCaseWorkspace: React.FC<OfficerCaseWorkspaceProps> = ({
                     </li>
                   ))}
                 </ul>
-              </div>
-            ) : null}
-
-            <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
+                  </CaseSection>
+                ) : null}
+                <CaseSection title="Policy and AI checks" hint={caseDetailMeta?.policy_outcome ? humanize(caseDetailMeta.policy_outcome) : 'Not checked yet'}>
               <OperationalPolicySummaryCard
                 data={{
                   policyOutcome: caseDetailMeta?.policy_outcome,
@@ -825,79 +830,9 @@ export const OfficerCaseWorkspace: React.FC<OfficerCaseWorkspaceProps> = ({
                   aiSentiment: caseDetailMeta?.ai_sentiment,
                 }}
               />
-              <AssignmentControlPanel
-                grievanceRefOrId={item.tracking_ref}
-                departmentId={item.department_id}
-                jurisdictionId={item.jurisdiction_id}
-                currentAssigneeId={item.assigned_officer_id}
-                onAssigned={handleMutated}
-              />
-              <StatusTransitionPanel
-                grievanceRefOrId={item.tracking_ref}
-                onTransitioned={handleMutated}
-                onConflictRefreshed={handleMutated}
-              />
-              <SlaBreakdownCard grievanceRefOrId={item.tracking_ref} />
+                </CaseSection>
+              </div>
             </div>
-
-            <details className="rounded-lg border border-slate-200 bg-white p-3">
-              <summary className="cursor-pointer text-xs font-medium text-slate-800">
-                Routing &amp; field tasks
-              </summary>
-              <div className="mt-3 grid grid-cols-1 gap-4 xl:grid-cols-2">
-                <TriageRoutingReviewCard
-                  grievanceRefOrId={item.tracking_ref}
-                  onRoutingUpdated={handleMutated}
-                />
-                <FieldWorkTasksPanel
-                  grievanceId={item.id}
-                  departmentId={item.department_id}
-                  trackingRef={item.tracking_ref}
-                  onCaseUpdated={handleMutated}
-                />
-              </div>
-            </details>
-
-            <details className="rounded-lg border border-slate-200 bg-white p-3">
-              <summary className="cursor-pointer text-xs font-medium text-slate-800">
-                Contractor Assignment, Multi-Channel Dispatch &amp; Evidence Verification
-              </summary>
-              <div className="mt-3">
-                <ContractorAutomationPanel
-                  departmentId={item.department_id}
-                  grievanceRefOrId={item.tracking_ref}
-                  allowCreate={true}
-                  onMutated={handleMutated}
-                />
-              </div>
-            </details>
-
-            <details className="rounded-lg border border-slate-200 bg-white p-3">
-              <summary className="cursor-pointer text-xs font-medium text-slate-800">
-                Field Visit Scheduling &amp; Contractor Status
-              </summary>
-              <div className="mt-3">
-                <OfficerSchedulingPanel
-                  departmentId={item.department_id}
-                  grievanceId={item.id}
-                  defaultTrackingRef={item.tracking_ref}
-                  onScheduleChanged={handleMutated}
-                />
-              </div>
-            </details>
-
-            <details className="rounded-lg border border-slate-200 bg-white p-3">
-              <summary className="cursor-pointer text-xs font-medium text-slate-800">
-                Reassign case to department officer
-              </summary>
-              <div className="mt-3">
-                <ReassignmentPanel
-                  grievanceRefOrId={item.tracking_ref}
-                  officerOptions={staffOptions}
-                  onReassigned={handleMutated}
-                />
-              </div>
-            </details>
           </div>
         )}
 
@@ -1126,7 +1061,7 @@ export const OfficerCaseWorkspace: React.FC<OfficerCaseWorkspaceProps> = ({
             </section>
 
             <details className="rounded-lg border border-slate-200 bg-white p-3">
-              <summary className="cursor-pointer text-xs font-medium text-slate-800">
+              <summary className="cursor-pointer text-base font-semibold text-slate-900">
                 Privacy projection &amp; redaction tools
               </summary>
               <div className="mt-3 space-y-4">
@@ -1211,7 +1146,7 @@ export const OfficerCaseWorkspace: React.FC<OfficerCaseWorkspaceProps> = ({
             <OfficerCopilotPanel brief={copilotBrief} isLoading={copilotBusy} />
 
             <details className="rounded-lg border border-slate-200 bg-white p-3">
-              <summary className="cursor-pointer text-xs font-medium text-slate-800">
+              <summary className="cursor-pointer text-base font-semibold text-slate-900">
                 Related incidents &amp; operational replay
               </summary>
               <div className="mt-3 space-y-4">
@@ -1245,7 +1180,7 @@ export const OfficerCaseWorkspace: React.FC<OfficerCaseWorkspaceProps> = ({
             )}
 
             <details className="rounded-lg border border-slate-200 bg-white p-3">
-              <summary className="cursor-pointer text-xs font-medium text-slate-800">
+              <summary className="cursor-pointer text-base font-semibold text-slate-900">
                 Audit history &amp; field diffs
               </summary>
               <div className="mt-3">

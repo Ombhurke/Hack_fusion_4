@@ -723,10 +723,10 @@
     "submitAction": "Update status"
   },
   "slaMonitoring": {
-    "heading": "SLA deadline engine",
+    "heading": "Deadline",
     "loading": "Calculating SLA deadline...",
     "loadError": "Unable to calculate SLA breakdown.",
-    "healthLabel": "SLA health",
+    "healthLabel": "Deadline status",
     "dueAtLabel": "Resolution deadline",
     "calendarLabel": "Calendar policy",
     "skippedDaysLabel": "Non-working days skipped",

@@ -11,7 +11,7 @@ All checks used a local database built from the repository's migrations and fill
 |---|---|
 | Manager Agent | Integration verified (local) |
 | Observability and Execution Explorer | Integration verified (local) |
-| 3D city and 2D map | Integration verified (local). Match to the approved image: **unverified**, the image was not available |
+| 3D city and 2D map | Integration verified (local). Uses the owner's model of the Hazur Sahib area |
 | Browser extension | Integration verified (local, Chrome). Reading photos with a real AI provider: not run |
 | WhatsApp, voice, Gmail and SMTP delivery | Blocked by dependency: not configured. Shown as unavailable |
 
@@ -30,7 +30,7 @@ integration status; redaction, file-signature and rate-limit helpers; the office
 - `backend/app/features/operations_intelligence/` (9 files)
 - `backend/tests/test_operations_intelligence.py`, `test_operations_intelligence_postgres.py`
 - `frontend/src/features/officer-portal/operations/` (city, panels, feed, replay, tests)
-- `frontend/public/city/` (29 GLB models, 1.7 MB) and `frontend/scripts/build-city-assets.mjs`, which makes them
+- `frontend/public/city/` (street objects, streets and shrine as GLB, with the map credits), made by `frontend/scripts/build-city-assets.mjs` and `build-nanded-city.mjs`
 - `frontend/src/features/browser-extension/ExtensionConnectPage.tsx`
 - `extension/api.js`, `config.js`, `session.js`, `tests/extension.test.js`
 - `docs/architecture/operations-intelligence-and-civic-twin.md`, this report, the extension report and screenshots
@@ -70,8 +70,8 @@ One city for all categories, with clustering, eight filters, city and case views
 inspectable objects, layers, fullscreen, keyboard control and a working 2D map. Records have no coordinates, so cases are
 grouped by recorded area, and the screen says positions are illustrative. Crews appear only while work is recorded as in progress.
 
-Measured with 56 cases on integrated AMD graphics: 411,000 triangles and 217 draw calls; 7 ms per frame while turning
-(28 ms at the 95th percentile); nothing drawn while still; memory unchanged after six reopenings.
+Measured with 58 cases on integrated AMD graphics: 656,000 triangles and 314 draw calls; 7 ms per frame while turning
+(21 ms at the 95th percentile); nothing drawn while still; memory unchanged after six reopenings.
 
 ## 11. Extension
 Sixteen findings fixed, seven items open: `docs/reports/browser-extension-security-qa.md`.
@@ -108,7 +108,7 @@ department's cases, another department's case returned "not found", and a citize
 existing service and was audited. Reloading rebuilt the same view.
 
 ## 16. Known limitations
-- The approved reference image was not available, so the design follows the written description.
+- The approved reference image was never available. The owner's model of the Hazur Sahib area replaced the first design.
 - Screens update by polling every 10 seconds, not by push.
 - `/officer` needs a department assignment, so a platform administrator without one cannot open the page. This is existing behaviour.
 - For platform administrators, routing, feedback and dispute history is not readable and is reported as such.
@@ -156,8 +156,24 @@ Limits:
 - The city's group view compares cases. It offers no bulk decision on purpose.
 - PDF and photo reading still needs the server.
 
+## Addition: the real Hazur Sahib area instead of the made-up city
+The owner supplied a 3D model of about 600 by 600 m around Hazur Sahib, Nanded (`hazur-sahib.3mf`). It replaces the invented city
+in 3D and 2D, in true metres.
+
+- **From the model:** the outlines and heights of 905 buildings, the streets, pavements and terrain, and the shrine with its enclosure.
+- **Added and illustrative:** all colours, windows, shop fronts, roof objects, trees, vehicles and people. The source has no photos.
+- Routes, pipes and power lines follow the real streets. That is a drawing: no utility map or navigation data exists.
+- **Grievance places are still illustrative.** Records hold an area name, not coordinates, so cases from anywhere appear inside
+  these streets. The screen says so. No case is placed inside the shrine. A filter no longer moves an area or a department.
+- Department offices and the operations office are ordinary buildings chosen as stand-ins.
+- The licence allows changes and public display when the credits are shown. They are linked in the city and kept in
+  `public/city/NANDED-CREDITS.txt` and `nanded-sources.json`. Keep both files.
+- Rebuild: from `frontend/`, `node scripts/build-nanded-city.mjs <path to the 3MF>`. The source file is not in the repository.
+- Checks: 58 tests of this page pass, no new failure in the full frontend suite (483 passed), production build passes, 0 accessibility
+  problems on 12 views, and clicks on buildings, streets and the shrine work in Chrome.
+
 ## 18. Remaining work
-1. Owner: approve the remaining incident time limits and supply the reference image.
+1. Owner: approve the remaining incident time limits.
 2. Verify with real operational data after deployment.
 3. Existing: the 47 backend and 54 frontend failures. They are the same tests with and without this work.
 4. Existing: seven WhatsApp and Twilio tables exist in the hosted database but not in the migrations, and

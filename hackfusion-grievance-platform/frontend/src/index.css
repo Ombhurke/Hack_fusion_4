@@ -197,6 +197,18 @@ body {
   overflow-x: clip;
 }
 
+/* Case pages are read for long stretches, so no text in them is smaller than 14px at the normal size. */
+.ls-readable {
+  --text-xs: 0.875rem;
+  --text-xs--line-height: 1.45;
+  --text-sm: 0.9375rem;
+}
+
+.ls-readable :is(.text-\[11px\], .text-\[10px\]) {
+  font-size: 0.875rem;
+  line-height: 1.45;
+}
+
 /* Tabular figures for tracking IDs, counts, timestamps, and metrics */
 .ls-tabular {
   font-variant-numeric: tabular-nums;

@@ -65,8 +65,8 @@ export function deriveOfficerWorkflowStage(params: {
         label: 'Failed',
         tone: 'danger',
         actor: 'Officer review needed',
-        blocker: 'Workflow step failed and halted.',
-        nextAction: 'Inspect Activity Timeline and continue manually or escalate.',
+        blocker: 'An automatic step stopped.',
+        nextAction: 'Continue by hand: decide below, or escalate. Details are in Activity Timeline.',
         source: 'v4',
       }
     }
