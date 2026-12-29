@@ -22,7 +22,6 @@ import {
 } from '../ai-case'
 import { AssignmentControlPanel } from '../assignments'
 import { fetchDepartmentStaff } from '../assignments/api'
-import { CaseApprovalsAndDelegationPanel } from '../department-ai/components/CaseApprovalsAndDelegationPanel'
 import { FieldWorkTasksPanel } from '../department-ai/components/FieldWorkTasksPanel'
 import { RelatedIncidentsReviewPanel } from '../department-ai/components/RelatedIncidentsReviewPanel'
 import { RunActivityPanel } from '../department-ai/components/RunActivityPanel'
@@ -59,6 +58,11 @@ import { B6EventFeedPanel } from './B6EventFeedPanel'
 import { adaptExecutionEventsToB6, type B6OperationalEvent } from './b6OperationalEvents'
 import { deriveOfficerWorkflowStage } from './officerWorkflowStage'
 import { OperationalPolicySummaryCard } from './OperationalPolicySummaryCard'
+import { ContractorAutomationPanel } from '../contractor-portal/ContractorAutomationPanel'
+import { OfficerReviewDecisionBar } from './OfficerReviewDecisionBar'
+import { OfficerSchedulingPanel } from './OfficerSchedulingPanel'
+import { PriorityIntelligenceCard } from './PriorityIntelligenceCard'
+import { fetchGrievanceEscalationHistory, type EscalationHistoryItem } from './group2Api'
 import { useCaseAiActivity } from './useCaseAiActivity'
 
 export interface OfficerCaseWorkspaceProps {
@@ -75,6 +79,7 @@ export interface OfficerCaseWorkspaceProps {
 }
 
 interface OfficerCaseDetailMetadata {
+  version?: number
   incident_date?: string | null
   incident_duration?: string | null
   reference_number?: string | null
@@ -90,6 +95,16 @@ interface OfficerCaseDetailMetadata {
   has_active_dispute?: boolean | null
   ai_confidence?: number | null
   ai_sentiment?: string | null
+  ai_summary?: string | null
+  related_grievances?: Array<{
+    grievance_id: string
+    tracking_ref: string
+    title: string
+    canonical_status: string
+    priority?: string | null
+    link_reason: string
+    updated_at?: string | null
+  }>
 }
 
 type WorkspaceTab =
@@ -119,12 +134,8 @@ export const OfficerCaseWorkspace: React.FC<OfficerCaseWorkspaceProps> = ({
 }) => {
   const { t, formatDateTime } = useLocale()
   const staffScope = useContext(StaffScopeContext)
-  const isSupervisor = Boolean(staffScope?.isSupervisor)
-  const v4Role: 'officer' | 'supervisor' | 'admin' = staffScope?.isAdmin
-    ? 'admin'
-    : isSupervisor
-      ? 'supervisor'
-      : 'officer'
+  const isAdmin = Boolean(staffScope?.isAdmin)
+  const v4Role: 'officer' | 'admin' = isAdmin ? 'admin' : 'officer'
 
   const hasParentAiEvents =
     aiExecutionEvents.length > 0 || (b6Events !== undefined && b6Events.length > 0)
@@ -140,6 +151,7 @@ export const OfficerCaseWorkspace: React.FC<OfficerCaseWorkspaceProps> = ({
   const [commChannel, setCommChannel] = useState<'email' | 'citizen' | 'internal'>('email')
   const [staffOptions, setStaffOptions] = useState<OfficerOption[]>([])
   const [caseDetailMeta, setCaseDetailMeta] = useState<OfficerCaseDetailMetadata | null>(null)
+  const [escalationHistory, setEscalationHistory] = useState<EscalationHistoryItem[]>([])
   const [resolutionCtx, setResolutionCtx] = useState<OfficerResolutionContextResponse | null>(null)
   const [resolutionCtxError, setResolutionCtxError] = useState<string | null>(null)
 
@@ -252,10 +264,15 @@ export const OfficerCaseWorkspace: React.FC<OfficerCaseWorkspaceProps> = ({
         if (active && detail) setCaseDetailMeta(detail)
       })
       .catch(() => undefined)
+    void fetchGrievanceEscalationHistory(item.tracking_ref)
+      .then((res) => {
+        if (active) setEscalationHistory(res.items ?? [])
+      })
+      .catch(() => undefined)
     return () => {
       active = false
     }
-  }, [item.tracking_ref])
+  }, [item.tracking_ref, v4RefreshTick])
 
   useEffect(() => {
     let active = true
@@ -713,6 +730,65 @@ export const OfficerCaseWorkspace: React.FC<OfficerCaseWorkspaceProps> = ({
               </div>
             ) : null}
 
+            <OfficerReviewDecisionBar
+              grievanceRefOrId={item.tracking_ref}
+              canonicalStatus={item.canonical_status}
+              departmentId={item.department_id}
+              caseVersion={caseDetailMeta?.version}
+              onDecisionCommitted={handleMutated}
+            />
+
+            <PriorityIntelligenceCard
+              grievanceRefOrId={item.tracking_ref}
+              caseVersion={caseDetailMeta?.version}
+              onPriorityUpdated={handleMutated}
+            />
+
+            {caseDetailMeta?.ai_summary ? (
+              <div className="rounded-lg border border-indigo-200 bg-indigo-50/60 p-3 text-xs text-indigo-950">
+                <p className="font-semibold">AI Complaint Summary</p>
+                <p className="mt-1 leading-relaxed">{caseDetailMeta.ai_summary}</p>
+              </div>
+            ) : null}
+
+            {caseDetailMeta?.related_grievances && caseDetailMeta.related_grievances.length > 0 ? (
+              <div className="rounded-lg border border-slate-200 bg-white p-3 text-xs">
+                <p className="font-semibold text-slate-900">
+                  Related Historical / Linked Grievances ({caseDetailMeta.related_grievances.length})
+                </p>
+                <ul className="mt-1.5 space-y-1">
+                  {caseDetailMeta.related_grievances.map((rel) => (
+                    <li key={rel.grievance_id} className="flex flex-wrap items-center justify-between gap-2 rounded bg-slate-50 px-2.5 py-1.5">
+                      <span>
+                        <span className="font-mono font-semibold text-[#24586D]">{rel.tracking_ref}</span>{' '}
+                        · {rel.title} ({rel.link_reason})
+                      </span>
+                      <StatusBadge label={rel.canonical_status} tone={statusTone(rel.canonical_status)} />
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            ) : null}
+
+            {escalationHistory.length > 0 ? (
+              <div className="rounded-lg border border-amber-200 bg-amber-50/60 p-3 text-xs text-amber-950">
+                <p className="font-semibold">
+                  SLA Escalation History ({escalationHistory.length})
+                </p>
+                <ul className="mt-1.5 space-y-1 text-[11px]">
+                  {escalationHistory.map((eh) => (
+                    <li key={eh.id} className="rounded bg-white/80 px-2.5 py-1.5">
+                      <span className="font-semibold">{eh.escalation_tier}</span> ({eh.trigger_kind})
+                      {eh.escalation_reason ? ` — ${eh.escalation_reason}` : ''} ·{' '}
+                      <span className="font-mono text-[10px] text-slate-500">
+                        {formatDateTime(eh.created_at)}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            ) : null}
+
             <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
               <OperationalPolicySummaryCard
                 data={{
@@ -764,24 +840,46 @@ export const OfficerCaseWorkspace: React.FC<OfficerCaseWorkspaceProps> = ({
               </div>
             </details>
 
-            {isSupervisor ? (
-              <details className="rounded-lg border border-slate-200 bg-white p-3">
-                <summary className="cursor-pointer text-xs font-medium text-slate-800">
-                  Supervisor reassignment &amp; approvals
-                </summary>
-                <div className="mt-3 grid grid-cols-1 gap-4 xl:grid-cols-2">
-                  <ReassignmentPanel
-                    grievanceRefOrId={item.tracking_ref}
-                    officerOptions={staffOptions}
-                    onReassigned={handleMutated}
-                  />
-                  <CaseApprovalsAndDelegationPanel
-                    grievanceRefOrId={item.tracking_ref}
-                    onActionExecuted={handleMutated}
-                  />
-                </div>
-              </details>
-            ) : null}
+            <details className="rounded-lg border border-slate-200 bg-white p-3">
+              <summary className="cursor-pointer text-xs font-medium text-slate-800">
+                Contractor Assignment, Multi-Channel Dispatch &amp; Evidence Verification
+              </summary>
+              <div className="mt-3">
+                <ContractorAutomationPanel
+                  departmentId={item.department_id}
+                  grievanceRefOrId={item.tracking_ref}
+                  allowCreate={true}
+                  onMutated={handleMutated}
+                />
+              </div>
+            </details>
+
+            <details className="rounded-lg border border-slate-200 bg-white p-3">
+              <summary className="cursor-pointer text-xs font-medium text-slate-800">
+                Field Visit Scheduling &amp; Contractor Status
+              </summary>
+              <div className="mt-3">
+                <OfficerSchedulingPanel
+                  departmentId={item.department_id}
+                  grievanceId={item.id}
+                  defaultTrackingRef={item.tracking_ref}
+                  onScheduleChanged={handleMutated}
+                />
+              </div>
+            </details>
+
+            <details className="rounded-lg border border-slate-200 bg-white p-3">
+              <summary className="cursor-pointer text-xs font-medium text-slate-800">
+                Reassign case to department officer
+              </summary>
+              <div className="mt-3">
+                <ReassignmentPanel
+                  grievanceRefOrId={item.tracking_ref}
+                  officerOptions={staffOptions}
+                  onReassigned={handleMutated}
+                />
+              </div>
+            </details>
           </div>
         )}
 
@@ -1062,7 +1160,7 @@ export const OfficerCaseWorkspace: React.FC<OfficerCaseWorkspaceProps> = ({
 
             <B6EventFeedPanel
               events={b6Events ?? adaptExecutionEventsToB6(effectiveAiEvents)}
-              canViewRestricted={isSupervisor}
+              canViewRestricted={isAdmin}
               isFixturePreview={b6IsFixturePreview}
             />
 

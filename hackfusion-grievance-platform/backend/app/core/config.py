@@ -182,6 +182,25 @@ class Settings(BaseSettings):
     email_delivery_mode: Literal["disabled", "sandbox", "live"] = "disabled"
     email_sandbox_allowlist: str = ""
 
+    # Group 3: Twilio WhatsApp Business API & Programmable Voice Call Fallback
+    twilio_provider_enabled: bool = False
+    twilio_sandbox_mode: bool = True
+    twilio_account_sid: str | None = None
+    twilio_auth_token: str | None = None
+    twilio_api_key_sid: str | None = None
+    twilio_api_key_secret: str | None = None
+    twilio_whatsapp_from: str | None = None
+    twilio_pilot_recipient: str | None = None
+    twilio_voice_from: str | None = None
+    twilio_voice_enabled: bool = True
+    twilio_request_timeout_seconds: float = 10.0
+    twilio_webhook_inbound_url: str | None = None
+    twilio_webhook_status_url: str | None = None
+    twilio_media_public_base_url: str | None = None
+    contractor_portal_base_url: str = "http://127.0.0.1:5173"
+    contractor_call_max_retries: int = 2
+    contractor_call_retry_cooldown_minutes: int = 30
+
     # Phase 6 Department Knowledge RAG & Related-Incident Matching
     embedding_provider: str = ""
     embedding_api_key: str | None = None

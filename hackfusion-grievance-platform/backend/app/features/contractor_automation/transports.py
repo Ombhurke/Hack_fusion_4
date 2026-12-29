@@ -1,0 +1,489 @@
+"""Real multi-channel delivery adapters (Email, Twilio WhatsApp, Twilio Voice) & EXIF GPS."""
+
+from __future__ import annotations
+
+import io
+import logging
+import re
+from dataclasses import dataclass
+from typing import Any
+
+from PIL import ExifTags, Image
+from psycopg import Connection, errors
+from twilio.base.exceptions import TwilioException, TwilioRestException
+from twilio.http.http_client import TwilioHttpClient
+from twilio.request_validator import RequestValidator
+from twilio.rest import Client
+
+from app.core.config import Settings
+from app.core.email_delivery_policy import (
+    EmailDeliveryBlockedError,
+    enforce_email_delivery_policy,
+)
+from app.features.ai_case.guardrails import redact_secrets
+from app.features.contractor_automation.schemas import (
+    ChannelReadinessItem,
+    DeliveryStatusKind,
+    MultiChannelReadinessResponse,
+)
+from app.features.notifications.service import SmtpNotificationTransport
+
+logger = logging.getLogger("loksuno.group3.transports")
+
+_E164_RE = re.compile(r"^\+[1-9]\d{7,14}$")
+
+MANDATORY_VOICE_FALLBACK_SCRIPT = (
+    "Namaste, you have been assigned a new municipal complaint by LokSuno. "
+    "Please check your registered WhatsApp or email for the work details, "
+    "location and scheduled timeline. Kindly confirm whether you can accept "
+    "and complete this assignment within the given deadline through WhatsApp or email."
+)
+
+
+@dataclass(frozen=True)
+class DeliveryOutcome:
+    """Honest, auditable result of a single delivery attempt."""
+
+    delivery_status: DeliveryStatusKind
+    provider_name: str | None = None
+    provider_message_sid: str | None = None
+    error_code: str | None = None
+    error_detail: str | None = None
+
+
+def normalize_e164_phone(
+    raw: str | None, *, default_country_code: str = "+91"
+) -> tuple[str | None, bool]:
+    if not raw:
+        return None, False
+    txt = str(raw).strip()
+    if txt.lower().startswith("whatsapp:"):
+        txt = txt[len("whatsapp:") :].strip()
+    cleaned = re.sub(r"[\s\-().]+", "", txt)
+    if not cleaned:
+        return None, False
+    if cleaned.startswith("00") and cleaned[2:].isdigit():
+        cleaned = "+" + cleaned[2:]
+    elif cleaned.startswith("+"):
+        pass
+    elif cleaned.startswith("0") and len(cleaned) == 11 and cleaned[1:].isdigit():
+        cleaned = f"{default_country_code}{cleaned[1:]}"
+    elif len(cleaned) == 10 and cleaned[0] in {"6", "7", "8", "9"} and cleaned.isdigit():
+        cleaned = f"{default_country_code}{cleaned}"
+    elif len(cleaned) == 12 and cleaned.startswith("91") and cleaned.isdigit():
+        cleaned = "+" + cleaned
+    else:
+        return cleaned[:32], False
+    return cleaned, bool(_E164_RE.match(cleaned))
+
+
+def mask_phone_for_display(raw: str | None) -> str:
+    if not raw:
+        return "***"
+    e164, _ = normalize_e164_phone(raw)
+    target = e164 or str(raw).strip()
+    if len(target) <= 6:
+        return "***"
+    return f"{target[:4]}{'*' * max(3, len(target) - 8)}{target[-4:]}"
+
+
+def mask_email_for_display(raw: str | None) -> str:
+    if not raw or "@" not in raw:
+        return "***"
+    local, domain = raw.strip().split("@", 1)
+    prefix = local[:2] if len(local) >= 2 else local[:1]
+    return f"{prefix}***@{domain}"
+
+
+def extract_gps_from_image_bytes(raw_bytes: bytes) -> tuple[float | None, float | None, str]:
+    """Extract GPS latitude/longitude from image EXIF metadata before stripping EXIF."""
+    try:
+        with Image.open(io.BytesIO(raw_bytes)) as img:
+            exif = img.getexif()
+            if not exif:
+                return None, None, "unavailable"
+            gps_ifd = exif.get_ifd(ExifTags.IFD.GPSInfo)
+            if not gps_ifd:
+                return None, None, "unavailable"
+
+            def _to_deg(val: Any) -> float | None:
+                try:
+                    d, m, s = float(val[0]), float(val[1]), float(val[2])
+                    return d + (m / 60.0) + (s / 3600.0)
+                except TypeError, ValueError, ZeroDivisionError, IndexError:
+                    return None
+
+            lat_vals = gps_ifd.get(2)
+            lat_ref = str(gps_ifd.get(1) or "N").upper()
+            lon_vals = gps_ifd.get(4)
+            lon_ref = str(gps_ifd.get(3) or "E").upper()
+            lat = _to_deg(lat_vals)
+            lon = _to_deg(lon_vals)
+            if lat is None or lon is None:
+                return None, None, "unavailable"
+            if lat_ref == "S":
+                lat = -abs(lat)
+            if lon_ref == "W":
+                lon = -abs(lon)
+            return round(lat, 6), round(lon, 6), "exif"
+    except Exception:
+        return None, None, "unavailable"
+
+
+def _build_twilio_client(settings: Settings) -> Client:
+    sid = (settings.twilio_account_sid or "").strip()
+    token = (settings.twilio_auth_token or "").strip()
+    api_sid = (settings.twilio_api_key_sid or "").strip()
+    api_secret = (settings.twilio_api_key_secret or "").strip()
+    timeout = max(2.0, min(float(settings.twilio_request_timeout_seconds), 30.0))
+    http_client = TwilioHttpClient(timeout=timeout)
+    if sid and api_sid and api_secret:
+        return Client(api_sid, api_secret, sid, http_client=http_client)
+    if sid and token:
+        return Client(sid, token, http_client=http_client)
+    raise RuntimeError("Twilio account credentials are missing.")
+
+
+def inspect_channel_readiness(
+    settings: Settings,
+    conn: Connection[Any] | None = None,
+    department_id: Any = None,
+) -> MultiChannelReadinessResponse:
+    """Inspect real non-secret runtime readiness of Email, WhatsApp, and Voice fallback."""
+    # 1. Email check: Department connected Gmail mailbox OR SMTP + enabled delivery policy
+    connected_gmail: str | None = None
+    if conn is not None and isinstance(conn, Connection) and department_id is not None:
+        try:
+            with conn.cursor() as cur:
+                cur.execute("SAVEPOINT g3_mailbox_chk")
+                cur.execute(
+                    """
+                    SELECT email_address
+                    FROM app.department_mailbox_connections
+                    WHERE department_id = %s AND status = 'connected'
+                    LIMIT 1;
+                    """,
+                    (department_id,),
+                )
+                row = cur.fetchone()
+                cur.execute("RELEASE SAVEPOINT g3_mailbox_chk")
+            if row:
+                connected_gmail = str(row[0])
+        except errors.UndefinedTable, errors.UndefinedColumn, errors.InsufficientPrivilege:
+            with conn.cursor() as cur:
+                cur.execute("ROLLBACK TO SAVEPOINT g3_mailbox_chk")
+
+    email_mode = (settings.email_delivery_mode or "disabled").strip().lower()
+    smtp_ready = bool(
+        (settings.smtp_host or "").strip()
+        and (settings.smtp_from_email or "").strip()
+        and email_mode in {"sandbox", "live"}
+    )
+    if connected_gmail:
+        email_item = ChannelReadinessItem(
+            channel="EMAIL",
+            configured=True,
+            mode="gmail_oauth",
+            sender_identity=mask_email_for_display(connected_gmail),
+            reason="Connected department Gmail mailbox available.",
+        )
+    elif smtp_ready:
+        email_item = ChannelReadinessItem(
+            channel="EMAIL",
+            configured=True,
+            mode=f"smtp_{email_mode}",
+            sender_identity=mask_email_for_display(settings.smtp_from_email),
+            reason=f"SMTP transport configured (EMAIL_DELIVERY_MODE={email_mode}).",
+        )
+    else:
+        email_item = ChannelReadinessItem(
+            channel="EMAIL",
+            configured=False,
+            mode=email_mode,
+            sender_identity=None,
+            reason=(
+                "Email delivery unconfigured: no connected department Gmail mailbox and "
+                f"SMTP_HOST/SMTP_FROM_EMAIL missing or EMAIL_DELIVERY_MODE={email_mode}."
+            ),
+        )
+
+    # 2. WhatsApp Business API (Twilio)
+    tw_enabled = bool(settings.twilio_provider_enabled)
+    tw_creds = bool(
+        (settings.twilio_account_sid or "").strip()
+        and (
+            (settings.twilio_auth_token or "").strip()
+            or (
+                (settings.twilio_api_key_sid or "").strip()
+                and (settings.twilio_api_key_secret or "").strip()
+            )
+        )
+    )
+    wa_from = (settings.twilio_whatsapp_from or "").strip()
+    if tw_enabled and tw_creds and wa_from:
+        wa_item = ChannelReadinessItem(
+            channel="WHATSAPP",
+            configured=True,
+            mode="twilio_sandbox" if settings.twilio_sandbox_mode else "twilio_live",
+            sender_identity=wa_from,
+            reason=(
+                f"Twilio WhatsApp Business API ready (sandbox={settings.twilio_sandbox_mode})."
+            ),
+        )
+    else:
+        missing = []
+        if not tw_enabled:
+            missing.append("TWILIO_PROVIDER_ENABLED=false")
+        if not tw_creds:
+            missing.append("TWILIO_ACCOUNT_SID/TWILIO_AUTH_TOKEN")
+        if not wa_from:
+            missing.append("TWILIO_WHATSAPP_FROM")
+        wa_item = ChannelReadinessItem(
+            channel="WHATSAPP",
+            configured=False,
+            mode="disabled",
+            sender_identity=None,
+            reason="WhatsApp unconfigured: " + ", ".join(missing),
+        )
+
+    # 3. Phone Call Fallback (Twilio Programmable Voice)
+    voice_from = (settings.twilio_voice_from or "").strip()
+    if tw_enabled and settings.twilio_voice_enabled and tw_creds and voice_from:
+        voice_item = ChannelReadinessItem(
+            channel="PHONE_CALL",
+            configured=True,
+            mode="twilio_voice",
+            sender_identity=mask_phone_for_display(voice_from),
+            reason="Twilio Programmable Voice caller ID ready for automated deadline fallback.",
+        )
+    else:
+        missing_v = []
+        if not tw_enabled or not settings.twilio_voice_enabled:
+            missing_v.append("provider/voice disabled")
+        if not tw_creds:
+            missing_v.append("Twilio credentials missing")
+        if not voice_from:
+            missing_v.append("TWILIO_VOICE_FROM not set")
+        voice_item = ChannelReadinessItem(
+            channel="PHONE_CALL",
+            configured=False,
+            mode="unconfigured",
+            sender_identity=None,
+            reason=(
+                "Voice call fallback unavailable ("
+                + ", ".join(missing_v)
+                + "). Will record honest PROVIDER_NOT_CONFIGURED state."
+            ),
+        )
+
+    return MultiChannelReadinessResponse(
+        email=email_item,
+        whatsapp=wa_item,
+        voice_call=voice_item,
+    )
+
+
+class MultiChannelDispatcher:
+    """Real multi-channel Email, WhatsApp Business API, and Voice dispatcher."""
+
+    def __init__(self, settings: Settings) -> None:
+        self._settings = settings
+
+    def send_email(
+        self,
+        *,
+        to_email: str,
+        subject: str,
+        body_text: str,
+        idempotency_key: str,
+    ) -> DeliveryOutcome:
+        s = self._settings
+        if not (s.smtp_host or "").strip() or not (s.smtp_from_email or "").strip():
+            return DeliveryOutcome(
+                delivery_status="PROVIDER_NOT_CONFIGURED",
+                provider_name="smtp",
+                error_code="SMTP_NOT_CONFIGURED",
+                error_detail=(
+                    "SMTP_HOST or SMTP_FROM_EMAIL is not configured and no connected "
+                    "department Gmail mailbox was provided."
+                ),
+            )
+        try:
+            routing = enforce_email_delivery_policy(s, to_email=to_email)
+        except EmailDeliveryBlockedError as exc:
+            status_kind: DeliveryStatusKind = (
+                "PROVIDER_NOT_CONFIGURED"
+                if exc.error_code == "EMAIL_DELIVERY_DISABLED"
+                else "SKIPPED_SANDBOX_POLICY"
+            )
+            return DeliveryOutcome(
+                delivery_status=status_kind,
+                provider_name="smtp",
+                error_code=exc.error_code,
+                error_detail=exc.detail,
+            )
+
+        try:
+            transport = SmtpNotificationTransport(s)
+            transport.send_email(
+                recipient_email=routing.actual_to,
+                subject=subject,
+                body_text=body_text,
+                body_html=(
+                    "<pre style='font-family:sans-serif;white-space:pre-wrap'>"
+                    f"{body_text}</pre>"
+                ),
+                idempotency_key=idempotency_key,
+            )
+            return DeliveryOutcome(
+                delivery_status="SENT",
+                provider_name="smtp",
+                provider_message_sid=idempotency_key,
+            )
+        except Exception as exc:
+            return DeliveryOutcome(
+                delivery_status="FAILED",
+                provider_name="smtp",
+                error_code="SMTP_SEND_ERROR",
+                error_detail=redact_secrets(str(exc))[:300],
+            )
+
+    def send_whatsapp(
+        self,
+        *,
+        to_phone: str | None,
+        body_text: str,
+    ) -> DeliveryOutcome:
+        s = self._settings
+        if not s.twilio_provider_enabled:
+            return DeliveryOutcome(
+                delivery_status="PROVIDER_NOT_CONFIGURED",
+                provider_name="twilio_whatsapp",
+                error_code="PROVIDER_DISABLED",
+                error_detail="TWILIO_PROVIDER_ENABLED is false.",
+            )
+        wa_from = (s.twilio_whatsapp_from or "").strip()
+        if not wa_from or not (s.twilio_account_sid or "").strip():
+            return DeliveryOutcome(
+                delivery_status="PROVIDER_NOT_CONFIGURED",
+                provider_name="twilio_whatsapp",
+                error_code="CREDENTIALS_MISSING",
+                error_detail="Twilio WhatsApp credentials or sender missing.",
+            )
+        e164, valid = normalize_e164_phone(to_phone)
+        if not e164 or not valid:
+            return DeliveryOutcome(
+                delivery_status="FAILED",
+                provider_name="twilio_whatsapp",
+                error_code="INVALID_PHONE",
+                error_detail="Recipient has no valid E.164 WhatsApp phone number.",
+            )
+        to_wa = f"whatsapp:{e164}"
+        if s.twilio_sandbox_mode:
+            pilot_raw = (s.twilio_pilot_recipient or "").strip()
+            pilot_e164, pilot_ok = normalize_e164_phone(pilot_raw)
+            if pilot_ok and e164 != pilot_e164:
+                return DeliveryOutcome(
+                    delivery_status="SKIPPED_SANDBOX_POLICY",
+                    provider_name="twilio_whatsapp",
+                    error_code="SANDBOX_RECIPIENT_MISMATCH",
+                    error_detail=(
+                        "Sandbox mode allows WhatsApp only to configured TWILIO_PILOT_RECIPIENT."
+                    ),
+                )
+
+        from_wa = wa_from if wa_from.startswith("whatsapp:") else f"whatsapp:{wa_from}"
+        kwargs: dict[str, Any] = {"from_": from_wa, "to": to_wa, "body": body_text[:1500]}
+        if (s.twilio_webhook_status_url or "").strip():
+            kwargs["status_callback"] = s.twilio_webhook_status_url.strip()
+
+        try:
+            client = _build_twilio_client(s)
+            msg = client.messages.create(**kwargs)
+            return DeliveryOutcome(
+                delivery_status="SENT",
+                provider_name="twilio_whatsapp",
+                provider_message_sid=str(getattr(msg, "sid", "") or ""),
+            )
+        except TwilioRestException as exc:
+            return DeliveryOutcome(
+                delivery_status="FAILED",
+                provider_name="twilio_whatsapp",
+                error_code=str(getattr(exc, "code", "") or "TWILIO_REST_ERROR"),
+                error_detail=redact_secrets(str(exc.msg or exc))[:300],
+            )
+        except TwilioException as exc:
+            return DeliveryOutcome(
+                delivery_status="FAILED",
+                provider_name="twilio_whatsapp",
+                error_code="TWILIO_TRANSPORT_ERROR",
+                error_detail=redact_secrets(str(exc))[:300],
+            )
+
+    def place_voice_fallback_call(self, *, to_phone: str | None) -> DeliveryOutcome:
+        s = self._settings
+        if not s.twilio_provider_enabled or not s.twilio_voice_enabled:
+            return DeliveryOutcome(
+                delivery_status="PROVIDER_NOT_CONFIGURED",
+                provider_name="twilio_voice",
+                error_code="VOICE_DISABLED",
+                error_detail="Twilio provider or voice fallback is disabled.",
+            )
+        voice_from, v_ok = normalize_e164_phone(s.twilio_voice_from)
+        if not voice_from or not v_ok:
+            return DeliveryOutcome(
+                delivery_status="PROVIDER_NOT_CONFIGURED",
+                provider_name="twilio_voice",
+                error_code="TWILIO_VOICE_FROM_MISSING",
+                error_detail=(
+                    "TWILIO_VOICE_FROM PSTN caller ID phone number is not configured; "
+                    "WhatsApp Sandbox numbers cannot originate voice calls."
+                ),
+            )
+        e164, valid = normalize_e164_phone(to_phone)
+        if not e164 or not valid:
+            return DeliveryOutcome(
+                delivery_status="FAILED",
+                provider_name="twilio_voice",
+                error_code="INVALID_PHONE",
+                error_detail="Contractor has no valid E.164 phone number for voice call.",
+            )
+
+        twiml = (
+            f'<Response><Say language="en-IN">{MANDATORY_VOICE_FALLBACK_SCRIPT}</Say></Response>'
+        )
+        try:
+            client = _build_twilio_client(s)
+            call = client.calls.create(to=e164, from_=voice_from, twiml=twiml)
+            return DeliveryOutcome(
+                delivery_status="SENT",
+                provider_name="twilio_voice",
+                provider_message_sid=str(getattr(call, "sid", "") or ""),
+            )
+        except TwilioRestException as exc:
+            return DeliveryOutcome(
+                delivery_status="FAILED",
+                provider_name="twilio_voice",
+                error_code=str(getattr(exc, "code", "") or "TWILIO_VOICE_REST_ERROR"),
+                error_detail=redact_secrets(str(exc.msg or exc))[:300],
+            )
+        except TwilioException as exc:
+            return DeliveryOutcome(
+                delivery_status="FAILED",
+                provider_name="twilio_voice",
+                error_code="TWILIO_VOICE_ERROR",
+                error_detail=redact_secrets(str(exc))[:300],
+            )
+
+
+def validate_twilio_signature(
+    settings: Settings,
+    *,
+    public_url: str,
+    form_params: dict[str, str],
+    signature: str | None,
+) -> bool:
+    token = (settings.twilio_auth_token or "").strip()
+    if not token or not signature:
+        return False
+    return bool(RequestValidator(token).validate(public_url, form_params, signature))
