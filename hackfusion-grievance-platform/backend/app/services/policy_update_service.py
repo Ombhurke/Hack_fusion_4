@@ -884,6 +884,11 @@ def apply_policy_snapshot(
             ),
         )
 
+    # Invalidate cached Sahayak catalog/policy context immediately on activation.
+    from app.features.ai_support.catalog_grounding import invalidate_catalog_cache
+
+    invalidate_catalog_cache()
+
     return {
         "version_tag": ver,
         "manifest_sha256": snapshot.report.manifest_sha256,

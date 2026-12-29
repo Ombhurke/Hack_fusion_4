@@ -30,6 +30,26 @@ class CatalogCategoryEntry:
     department_name: str
     sla_days: int
     default_priority: str
+    required_fields: tuple[str, ...] = ()
+    evidence_mode: str | None = None
+    sensitive: bool = False
+    identity_hiding: bool = False
+    auto_resolution_allowed: bool = True
+    policy_version: str = "V1"
+
+
+@dataclass(frozen=True)
+class CatalogLocalRuleEntry:
+    """Authoritative V2-V4 category+taluka local override."""
+
+    category_id: str
+    taluka_name: str
+    jurisdiction_id: str | None
+    department_code: str
+    department_name: str
+    sla_days: int
+    require_review: bool = False
+    policy_version: str = "V4"
 
 
 @dataclass(frozen=True)
@@ -48,9 +68,85 @@ class CatalogSnapshot:
 
     categories: tuple[CatalogCategoryEntry, ...] = ()
     jurisdictions: tuple[CatalogJurisdictionEntry, ...] = ()
+    local_rules: tuple[CatalogLocalRuleEntry, ...] = ()
+    policy_version: str = "V1"
 
 
 _CACHE_STRICT_PROFILE: bool | None = None
+
+
+def invalidate_catalog_cache() -> None:
+    """Immediately drop cached Sahayak catalog/policy snapshot (called on policy activation)."""
+    global _CACHE_TS, _CACHE_SNAPSHOT, _CACHE_STRICT_PROFILE
+    _CACHE_TS = 0.0
+    _CACHE_SNAPSHOT = None
+    _CACHE_STRICT_PROFILE = None
+
+
+def resolve_effective_catalog_policy(
+    snapshot: CatalogSnapshot,
+    category_id: str,
+    *,
+    taluka_name: str | None = None,
+    jurisdiction_id: str | None = None,
+) -> dict[str, Any] | None:
+    """Resolve effective category policy (department, SLA, required fields, review) for Sahayak."""
+    cid = (category_id or "").strip().upper()
+    cat = next((c for c in snapshot.categories if c.category_id.upper() == cid), None)
+    if cat is None:
+        return None
+    taluka_key = " ".join((taluka_name or "").strip().split()).lower()
+    if not taluka_key and jurisdiction_id:
+        jur = next((j for j in snapshot.jurisdictions if j.id == jurisdiction_id), None)
+        if jur is not None:
+            taluka_key = jur.name.strip().lower()
+    lr: CatalogLocalRuleEntry | None = None
+    if jurisdiction_id:
+        lr = next(
+            (r for r in snapshot.local_rules if r.category_id.upper() == cid and r.jurisdiction_id == jurisdiction_id),
+            None,
+        )
+    if lr is None and taluka_key:
+        lr = next(
+            (r for r in snapshot.local_rules if r.category_id.upper() == cid and r.taluka_name.strip().lower() == taluka_key),
+            None,
+        )
+    if lr is not None:
+        auto_ok = (
+            cat.auto_resolution_allowed
+            and not cat.sensitive
+            and not cat.identity_hiding
+            and not lr.require_review
+        )
+        return {
+            "category_id": cat.category_id,
+            "department_code": lr.department_code,
+            "department_name": lr.department_name,
+            "sla_days": lr.sla_days,
+            "required_fields": list(cat.required_fields),
+            "evidence_mode": cat.evidence_mode,
+            "sensitive": cat.sensitive,
+            "identity_hiding": cat.identity_hiding,
+            "auto_resolution_allowed": auto_ok,
+            "requires_human_review": not auto_ok,
+            "local_rule_applied": True,
+            "policy_version": lr.policy_version or snapshot.policy_version,
+        }
+    auto_ok = cat.auto_resolution_allowed and not cat.sensitive and not cat.identity_hiding
+    return {
+        "category_id": cat.category_id,
+        "department_code": cat.department_code,
+        "department_name": cat.department_name,
+        "sla_days": cat.sla_days,
+        "required_fields": list(cat.required_fields),
+        "evidence_mode": cat.evidence_mode,
+        "sensitive": cat.sensitive,
+        "identity_hiding": cat.identity_hiding,
+        "auto_resolution_allowed": auto_ok,
+        "requires_human_review": not auto_ok,
+        "local_rule_applied": False,
+        "policy_version": cat.policy_version or snapshot.policy_version,
+    }
 
 
 def load_catalog_snapshot(
@@ -58,10 +154,10 @@ def load_catalog_snapshot(
     settings: Settings | None = None,
     citizen: AuthenticatedCitizen | None = None,
 ) -> CatalogSnapshot:
-    """Load public categories, responsible departments, and jurisdictions safely.
+    """Load public categories, responsible departments, local rules, and jurisdictions safely.
 
-    Cache is keyed by `hackfusion_strict_profile` so toggling strict Nanded-16 mode
-    never returns stale unrestricted talukas.
+    Cache is keyed by `hackfusion_strict_profile` and invalidated immediately on policy
+    activation via `invalidate_catalog_cache()`. Never silently falls back to V1 on V4 failure.
     """
     global _CACHE_TS, _CACHE_SNAPSHOT, _CACHE_STRICT_PROFILE
     cfg = settings or get_settings()
@@ -95,7 +191,10 @@ def load_catalog_snapshot(
                     COALESCE(d.source_department_id, ''),
                     d.department_name,
                     cm.sla_days,
-                    cm.default_priority
+                    cm.default_priority,
+                    cm.sensitive,
+                    cm.identity_hiding,
+                    cm.auto_resolution_allowed
                 FROM app.category_master cm
                 JOIN app.departments d ON d.id = cm.responsible_department_id
                 ORDER BY cm.category_id ASC
@@ -112,6 +211,66 @@ def load_catalog_snapshot(
                 """
             ).fetchall()
 
+            policy_version = "V1"
+            req_fields_by_cat: dict[str, tuple[str, ...]] = {}
+            ev_mode_by_cat: dict[str, str | None] = {}
+            local_rules: list[CatalogLocalRuleEntry] = []
+            try:
+                conn.execute("SAVEPOINT sp_sahayak_v4")
+                snap_row = conn.execute(
+                    "SELECT version_tag FROM app.policy_snapshots WHERE is_active = true LIMIT 1"
+                ).fetchone()
+                if snap_row and snap_row[0]:
+                    policy_version = str(snap_row[0])
+                ext_rows = conn.execute(
+                    "SELECT category_id, required_fields, evidence_mode FROM app.category_master"
+                ).fetchall()
+                for er in ext_rows:
+                    req_fields_by_cat[str(er[0])] = tuple(
+                        str(x) for x in (er[1] or []) if str(x).strip()
+                    )
+                    ev_mode_by_cat[str(er[0])] = str(er[2]) if er[2] else None
+                lr_rows = conn.execute(
+                    """
+                    SELECT
+                        plr.category_id,
+                        plr.taluka_name,
+                        plr.jurisdiction_id,
+                        d.source_department_id,
+                        d.department_name,
+                        plr.sla_days,
+                        plr.require_review,
+                        plr.policy_version
+                    FROM app.policy_local_rules plr
+                    JOIN app.departments d ON d.id = plr.department_id
+                    ORDER BY plr.category_id ASC, plr.taluka_name ASC
+                    """
+                ).fetchall()
+                local_rules = [
+                    CatalogLocalRuleEntry(
+                        category_id=str(lr[0]),
+                        taluka_name=str(lr[1]),
+                        jurisdiction_id=str(lr[2]) if lr[2] else None,
+                        department_code=str(lr[3] or ""),
+                        department_name=str(lr[4]),
+                        sla_days=int(lr[5]),
+                        require_review=bool(lr[6]),
+                        policy_version=str(lr[7] or policy_version),
+                    )
+                    for lr in lr_rows
+                ]
+                conn.execute("RELEASE SAVEPOINT sp_sahayak_v4")
+            except Exception as exc:
+                try:
+                    conn.execute("ROLLBACK TO SAVEPOINT sp_sahayak_v4")
+                except Exception:
+                    pass
+                if strict_mode:
+                    raise RuntimeError(
+                        f"Active V4 policy context could not be read for Sahayak ({type(exc).__name__}); "
+                        "refusing silent V1 fallback."
+                    ) from exc
+
         filtered_jurs = [
             r
             for r in jur_rows
@@ -127,6 +286,12 @@ def load_catalog_snapshot(
                     department_name=str(r[4]),
                     sla_days=int(r[5]),
                     default_priority=str(r[6]),
+                    sensitive=bool(r[7]) if len(r) > 7 else False,
+                    identity_hiding=bool(r[8]) if len(r) > 8 else False,
+                    auto_resolution_allowed=bool(r[9]) if len(r) > 9 else True,
+                    required_fields=req_fields_by_cat.get(str(r[0]), ()),
+                    evidence_mode=ev_mode_by_cat.get(str(r[0])),
+                    policy_version=policy_version,
                 )
                 for r in cat_rows
                 if r[5] is not None and int(r[5]) > 0
@@ -140,27 +305,45 @@ def load_catalog_snapshot(
                 )
                 for r in filtered_jurs
             ),
+            local_rules=tuple(local_rules),
+            policy_version=policy_version,
         )
         _CACHE_SNAPSHOT = snap
         _CACHE_STRICT_PROFILE = strict_mode
         _CACHE_TS = now
         return snap
+    except RuntimeError:
+        raise
     except Exception:
         return CatalogSnapshot()
 
 
 def format_catalog_prompt_context(snapshot: CatalogSnapshot) -> str:
-    """Render a compact non-PII catalog index for LLM department/category/jurisdiction selection."""
+    """Render a compact non-PII catalog + active local-rule index for Sahayak."""
     if not snapshot.categories and not snapshot.jurisdictions:
         return ""
-    lines: list[str] = ["LIVE LOKSUNO MASTER CATALOG (use exact IDs/names when drafting):"]
+    lines: list[str] = [
+        f"LIVE LOKSUNO MASTER CATALOG (active policy={snapshot.policy_version}; "
+        "local taluka rules override base department/SLA):"
+    ]
     if snapshot.categories:
-        lines.append("Categories -> Responsible Department:")
+        lines.append("Categories -> Base Department:")
         for c in snapshot.categories[:80]:
             sub_part = f" / {c.subcategory}" if c.subcategory else ""
+            req_part = f", required_fields={','.join(c.required_fields)}" if c.required_fields else ""
+            ev_part = f", evidence={c.evidence_mode}" if c.evidence_mode else ""
             lines.append(
                 f"- id={c.category_id} | {c.category_name}{sub_part} -> "
-                f"{c.department_name} (SLA {c.sla_days}d, priority={c.default_priority})"
+                f"{c.department_code}:{c.department_name} (SLA {c.sla_days}d, "
+                f"priority={c.default_priority}{req_part}{ev_part})"
+            )
+    if snapshot.local_rules:
+        lines.append("LOCAL TALUKA OVERRIDES (authoritative — override base department/SLA):")
+        for lr in snapshot.local_rules[:260]:
+            rev = ", review=required" if lr.require_review else ""
+            lines.append(
+                f"- {lr.category_id} @ {lr.taluka_name} -> "
+                f"{lr.department_code}:{lr.department_name} (SLA {lr.sla_days}d{rev})"
             )
     if snapshot.jurisdictions:
         talukas = ", ".join(f"{j.name} [id={j.id}]" for j in snapshot.jurisdictions[:40])
