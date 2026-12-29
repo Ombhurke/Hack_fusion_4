@@ -1,41 +1,11 @@
 /* LokSuno Premium GovTech Landing Motion System
- * Strictly adheres to Alice Blue palette tokens and prefers-reduced-motion.
+ * Works alongside GSAP + ScrollTrigger and Three.js WebGL SmartCityScene3D.
+ * Respects Alice Blue Light Theme, Graphite Dark Theme, and prefers-reduced-motion.
  */
-
-@keyframes ls-hero-rise {
-  from {
-    opacity: 0;
-    transform: translateY(18px);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0);
-  }
-}
-
-@keyframes ls-float-soft {
-  0%,
-  100% {
-    transform: translate3d(0, 0, 0);
-  }
-  50% {
-    transform: translate3d(0, -6px, 0);
-  }
-}
-
-@keyframes ls-float-delayed {
-  0%,
-  100% {
-    transform: translate3d(0, 0, 0);
-  }
-  50% {
-    transform: translate3d(0, -8px, 0);
-  }
-}
 
 @keyframes ls-dash-flow {
   from {
-    stroke-dashoffset: 36;
+    stroke-dashoffset: 48;
   }
   to {
     stroke-dashoffset: 0;
@@ -44,117 +14,170 @@
 
 @keyframes ls-marquee-scroll {
   from {
-    transform: translateX(0);
+    transform: translate3d(0, 0, 0);
   }
   to {
-    transform: translateX(-50%);
+    transform: translate3d(-50%, 0, 0);
   }
 }
 
-.ls-hero-stagger {
-  opacity: 0;
-  animation: ls-hero-rise 0.7s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+@keyframes ls-node-ping {
+  0% {
+    transform: scale(1);
+    opacity: 0.55;
+  }
+  100% {
+    transform: scale(1.42);
+    opacity: 0;
+  }
 }
 
-.ls-hero-delay-1 {
-  animation-delay: 80ms;
+@keyframes ls-ambient-pulse {
+  0%,
+  100% {
+    opacity: 0.55;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.85;
+    transform: scale(1.04);
+  }
 }
 
-.ls-hero-delay-2 {
-  animation-delay: 160ms;
+.ls-grid-bg {
+  background-image:
+    linear-gradient(to right, rgb(29 91 121 / 0.055) 1px, transparent 1px),
+    linear-gradient(to bottom, rgb(29 91 121 / 0.055) 1px, transparent 1px);
+  background-size: 40px 40px;
 }
 
-.ls-hero-delay-3 {
-  animation-delay: 250ms;
-}
-
-.ls-hero-delay-4 {
-  animation-delay: 340ms;
-}
-
-.ls-reveal {
-  opacity: 0;
-  transform: translateY(16px);
-  transition:
-    opacity 0.65s cubic-bezier(0.16, 1, 0.3, 1),
-    transform 0.65s cubic-bezier(0.16, 1, 0.3, 1);
-}
-
-.ls-reveal[data-visible='true'] {
-  opacity: 1;
-  transform: translateY(0);
-}
-
-.ls-3d-stage {
-  perspective: 1100px;
-}
-
-.ls-3d-card {
-  transform-style: preserve-3d;
-  transition:
-    transform 0.28s cubic-bezier(0.2, 0.7, 0.3, 1),
-    box-shadow 0.28s ease,
-    border-color 0.24s ease;
-}
-
-.ls-service-card {
-  transition:
-    transform 0.22s cubic-bezier(0.2, 0.7, 0.3, 1),
-    border-color 0.22s ease,
-    box-shadow 0.22s ease,
-    background-color 0.22s ease;
-}
-
-.ls-service-card:hover {
-  transform: translateY(-4px);
-  border-color: var(--ls-brand);
-  box-shadow: 0 12px 28px -12px rgb(18 38 58 / 0.16);
-}
-
-.ls-float-1 {
-  animation: ls-float-soft 5.5s ease-in-out infinite;
-}
-
-.ls-float-2 {
-  animation: ls-float-delayed 6.5s ease-in-out 0.8s infinite;
-}
-
-.ls-float-3 {
-  animation: ls-float-soft 7s ease-in-out 1.4s infinite;
+html[data-theme='graphite'] .ls-grid-bg {
+  background-image:
+    linear-gradient(to right, rgb(138 199 215 / 0.065) 1px, transparent 1px),
+    linear-gradient(to bottom, rgb(138 199 215 / 0.065) 1px, transparent 1px);
 }
 
 .ls-dash-anim {
-  stroke-dasharray: 5 5;
-  animation: ls-dash-flow 2.4s linear infinite;
+  stroke-dasharray: 10 14;
+  animation: ls-dash-flow 2.1s linear infinite;
+}
+
+.ls-node-ping {
+  animation: ls-node-ping 1.9s cubic-bezier(0.16, 1, 0.3, 1) infinite;
+}
+
+.ls-ambient-orb {
+  animation: ls-ambient-pulse 8s ease-in-out infinite;
+}
+
+/* Continuous dual-track horizontal marquee */
+.ls-marquee-wrap {
+  mask-image: linear-gradient(to right, transparent 0%, black 7%, black 93%, transparent 100%);
+  -webkit-mask-image: linear-gradient(to right, transparent 0%, black 7%, black 93%, transparent 100%);
 }
 
 .ls-marquee-track {
   display: flex;
   width: max-content;
-  animation: ls-marquee-scroll 30s linear infinite;
+  will-change: transform;
+  animation: ls-marquee-scroll 28s linear infinite;
 }
 
 .ls-marquee-wrap:hover .ls-marquee-track {
   animation-play-state: paused;
 }
 
-.ls-grid-bg {
-  background-image:
-    linear-gradient(to right, rgb(29 91 121 / 0.05) 1px, transparent 1px),
-    linear-gradient(to bottom, rgb(29 91 121 / 0.05) 1px, transparent 1px);
-  background-size: 36px 36px;
+/* Layered 3D-inspired Civic Service Card */
+.ls-service-card-pro {
+  position: relative;
+  overflow: hidden;
+  transform-style: preserve-3d;
+  transition:
+    transform 0.32s cubic-bezier(0.16, 1, 0.3, 1),
+    border-color 0.25s ease,
+    box-shadow 0.32s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.ls-service-card-pro::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(
+    420px circle at 100% 0%,
+    rgb(29 91 121 / 0.09),
+    transparent 58%
+  );
+  opacity: 0;
+  transition: opacity 0.32s ease;
+  pointer-events: none;
+}
+
+html[data-theme='graphite'] .ls-service-card-pro::before {
+  background: radial-gradient(
+    420px circle at 100% 0%,
+    rgb(138 199 215 / 0.14),
+    transparent 58%
+  );
+}
+
+.ls-service-card-pro:hover {
+  transform: translateY(-6px);
+  border-color: var(--ls-brand);
+  box-shadow:
+    0 22px 44px -20px rgb(18 38 58 / 0.22),
+    0 0 0 1px rgb(29 91 121 / 0.18);
+}
+
+html[data-theme='graphite'] .ls-service-card-pro:hover {
+  box-shadow:
+    0 24px 48px -20px rgb(0 0 0 / 0.55),
+    0 0 0 1px rgb(138 199 215 / 0.32);
+}
+
+.ls-service-card-pro:hover::before {
+  opacity: 1;
+}
+
+.ls-service-pedestal {
+  position: relative;
+  transition:
+    transform 0.32s cubic-bezier(0.16, 1, 0.3, 1),
+    background-color 0.25s ease,
+    color 0.25s ease,
+    box-shadow 0.32s ease;
+}
+
+.ls-service-card-pro:hover .ls-service-pedestal {
+  transform: translateY(-2px) scale(1.06) rotate(-3deg);
+  box-shadow: 0 10px 22px -8px rgb(29 91 121 / 0.45);
+}
+
+.ls-word-mask {
+  display: inline-block;
+  overflow: hidden;
+  vertical-align: bottom;
+}
+
+.ls-hero-word {
+  display: inline-block;
+  will-change: transform, opacity;
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .ls-hero-stagger,
-  .ls-reveal,
-  .ls-float-1,
-  .ls-float-2,
-  .ls-float-3,
   .ls-dash-anim,
+  .ls-node-ping,
+  .ls-ambient-orb,
   .ls-marquee-track {
     animation: none !important;
+  }
+
+  .ls-service-card-pro,
+  .ls-service-pedestal {
     transition: none !important;
+    transform: none !important;
+  }
+
+  .ls-hero-word {
     opacity: 1 !important;
     transform: none !important;
   }
