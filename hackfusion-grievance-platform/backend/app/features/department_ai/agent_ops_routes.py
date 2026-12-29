@@ -21,6 +21,8 @@ from app.features.department_ai.dependencies import (
     get_department_operations_service,
     get_supervisor_coordination_service,
 )
+from app.features.department_ai.agent_registry_routes import registry_router
+from app.features.department_ai.integration_bridge import integration_router
 from app.features.department_ai.execution_explorer import (
     explorer_router,
     fetch_public_trace_share_durable,
@@ -36,6 +38,8 @@ from app.features.department_ai.work_execution_service import project_public_tra
 
 agent_ops_router = APIRouter()
 agent_ops_router.include_router(explorer_router)
+agent_ops_router.include_router(registry_router)
+agent_ops_router.include_router(integration_router)
 
 InterventionKind = Literal[
     "pending_approval",

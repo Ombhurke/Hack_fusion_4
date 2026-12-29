@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react'
+import React, { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { EmergencyCallButton } from '../components/EmergencyCallButton'
 import { LanguageSelector } from '../components/LanguageSelector'
@@ -16,8 +16,9 @@ export interface PublicLayoutProps {
 
 const PUBLIC_NAV = [
   { href: '/services', label: 'Services' },
-  { href: '/track', label: 'Track' },
-  { href: '/help', label: 'Help' },
+  { href: '/track', label: 'Track Grievance' },
+  { href: '/#how-it-works', label: 'How It Works' },
+  { href: '/help', label: 'Help & Support' },
 ]
 
 export const PublicLayout: React.FC<PublicLayoutProps> = ({
@@ -28,8 +29,16 @@ export const PublicLayout: React.FC<PublicLayoutProps> = ({
 }) => {
   const { t } = useLocale()
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false)
+  const [scrolled, setScrolled] = useState(false)
   const mobileDrawerRef = useRef<HTMLDivElement | null>(null)
   const closeButtonRef = useRef<HTMLButtonElement | null>(null)
+
+  useEffect(() => {
+    const onScroll = () => setScrolled(window.scrollY > 12)
+    onScroll()
+    window.addEventListener('scroll', onScroll, { passive: true })
+    return () => window.removeEventListener('scroll', onScroll)
+  }, [])
 
   const isAuthVariant = variant === 'auth'
 
@@ -44,7 +53,13 @@ export const PublicLayout: React.FC<PublicLayoutProps> = ({
   return (
     <div className="min-h-screen flex flex-col bg-[var(--ls-canvas)] text-[var(--ls-ink)]">
       {/* Single Horizontal Header */}
-      <header className="sticky top-0 z-30 border-b border-[var(--ls-divider)] bg-[var(--ls-surface)]">
+      <header
+        className={`sticky top-0 z-30 border-b transition-all duration-200 ${
+          scrolled
+            ? 'border-[var(--ls-divider)] bg-[var(--ls-surface)]/95 shadow-xs backdrop-blur-md'
+            : 'border-transparent bg-[var(--ls-canvas)]/90 backdrop-blur-sm'
+        }`}
+      >
         <div className="mx-auto flex min-h-16 max-w-[1440px] flex-wrap items-center justify-between gap-2 px-3 py-2 sm:px-6 lg:px-8">
           <div className="flex min-w-0 items-center gap-2.5 sm:gap-4">
             {!isAuthVariant ? (

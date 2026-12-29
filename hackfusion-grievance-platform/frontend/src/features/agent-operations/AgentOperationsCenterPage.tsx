@@ -18,6 +18,7 @@ import {
   fetchPredictiveIntelligence,
   fetchSanitizedTraces,
 } from './api'
+import { AgentRegistryPanel } from './components/AgentRegistryPanel'
 import { AgentTimelineAndReplay } from './components/AgentTimelineAndReplay'
 import { DepartmentReadinessPanel } from './components/DepartmentReadinessPanel'
 import { DistrictIntelligencePanel } from './components/DistrictIntelligencePanel'
@@ -40,6 +41,7 @@ import type {
 
 type OpsTab =
   | 'workspace'
+  | 'registry'
   | 'inbox'
   | 'memory'
   | 'analytics'
@@ -50,6 +52,7 @@ type OpsTab =
 
 const TABS: Array<{ id: OpsTab; label: string }> = [
   { id: 'workspace', label: 'Investigation Workspace' },
+  { id: 'registry', label: 'Agent Registry & Health' },
   { id: 'inbox', label: 'Intervention Inbox' },
   { id: 'memory', label: 'Memory & Feedback' },
   { id: 'analytics', label: 'Analytics' },
@@ -434,6 +437,8 @@ const AgentOperationsCenterContent: React.FC = () => {
             />
           </section>
         ) : null}
+
+        {!loading && activeTab === 'registry' ? <AgentRegistryPanel /> : null}
 
         {!loading && activeTab === 'inbox' ? (
           <section className="space-y-4">
