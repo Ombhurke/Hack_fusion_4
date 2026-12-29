@@ -492,6 +492,21 @@ def queue_meta_whatsapp(
             "META_WHATSAPP_NOT_CONFIGURED",
             "Meta WhatsApp Cloud API missing: " + ", ".join(missing),
         )
+    if resolve_server_lab_mock_mode(settings):
+        return _outcome(
+            "SKIPPED_SANDBOX_POLICY",
+            "LAB_MOCK_ONLY_BLOCKED",
+            "Strict lab mode blocks real WhatsApp dispatch regardless of send-enabled flags.",
+        )
+    from app.features.operations_intelligence.controls import is_channel_blocked
+
+    wa_blocked, wa_block_code = is_channel_blocked(settings, "WHATSAPP")
+    if wa_blocked:
+        return _outcome(
+            "FAILED",
+            wa_block_code or "CHANNEL_PAUSED",
+            "WhatsApp dispatch blocked by Manager controls (paused or unreadable).",
+        )
     e164, valid = normalize_e164_phone(to_phone)
     if not e164 or not valid:
         return _outcome(

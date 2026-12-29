@@ -312,7 +312,7 @@ class _StrictCanonicalDB:
 
         if "SELECT opt_out_status FROM app.whatsapp_service_windows" in q:
             sw = self.windows.get((str(p[0]), str(p[1])))
-            return _Res([(sw["opt_out_status"],)]) if sw else _Res([])
+            return _Res([(sw.get("opt_out_status", "active"),)]) if sw else _Res([])
 
         if "SELECT COALESCE(epoch, 1) FROM app.v4_workflow_threads" in q:
             return _Res([(self.threads.get(str(p[0]), 1),)])
@@ -651,6 +651,19 @@ class _StrictCanonicalDB:
                     a["communication_id"] = comm_id
             return _Res([])
 
+        if "FROM app.policy_snapshots" in q:
+            row = getattr(self, "active_policy_row", ("V4", "b" * 64, "HackFusion_Policy_Updates/V4", 10, 50, 0, 0, True, None))
+            return _Res([row] if row is not None else [])
+
+        if "UPDATE app.whatsapp_dispatches SET status = 'BLOCKED'" in q:
+            d = self.dispatches[str(p[1])]
+            d["status"] = "BLOCKED"
+            d["err"] = str(p[0])
+            return _Res([])
+
+        if "UPDATE app.whatsapp_budget_ledger SET status = 'released'" in q:
+            return _Res([])
+
         if "UPDATE app.whatsapp_dispatch_attempts" in q or "UPDATE app.v4_dispatch_records SET" in q or "UPDATE app.v4_workflow_threads SET checkpoint_cursor" in q:
             return _Res([])
 
@@ -697,6 +710,10 @@ def test_canonical_three_flows_and_guards(monkeypatch: Any) -> None:
         yield db
 
     monkeypatch.setattr(wa_repo, "open_backend_service_transaction", _tx)
+    monkeypatch.setattr(
+        "app.features.operations_intelligence.controls.read_active_controls_checked",
+        lambda _s: ({}, True),
+    )
     monkeypatch.setattr(wa_repo, "_is_within_24h_service_window", lambda *_a, **_kw: True)
     monkeypatch.setattr(wa_router_mod, "open_backend_service_transaction", _tx)
     monkeypatch.setattr(wa_router_mod, "open_rls_transaction", lambda _uid, settings=None: _tx(cfg))
@@ -743,6 +760,18 @@ def test_canonical_three_flows_and_guards(monkeypatch: Any) -> None:
     assert proc_ctr["woken_waits"] == 1
     assert proc_ctr["proof_verified"] is False
     assert proc_ctr["validated_media"] == 1 and len(uploaded) == 1
+
+    # Negative policy check on StrictCanonicalDB: missing active policy snapshot MUST block outbox send.
+    db.active_policy_row = None  # type: ignore[attr-defined]
+    st_blk, _ = wa_repo.enqueue_contractor_whatsapp_if_enabled_in_tx(
+        db, cfg, grievance_id=gid, tracking_ref="LS-2026-CANON1", department_id=dept_id,
+        contact_id=contact_id, work_order_task_id="wo-policy-miss", workflow_epoch=1, case_version=2,
+        summary="Blocked without active policy", proof_required_label="Inspection record",
+    )
+    assert st_blk == "reserved"
+    assert wa_repo.dispatch_queued_whatsapp_outbox(cfg, transport=transport) == 0
+    assert any(d.get("status") == "BLOCKED" and d.get("err") == "ACTIVE_POLICY_SNAPSHOT_MISSING" for d in db.dispatches.values())
+    db.active_policy_row = ("V4", "b" * 64, "HackFusion_Policy_Updates/V4", 10, 50, 0, 0, True, None)  # type: ignore[attr-defined]
     assert db.attachments[0]["status"] == "VALIDATED"
 
     # Simulated concurrent second reply (e.g. Gmail won or duplicate WA reply) cannot double-wake!
@@ -813,7 +842,9 @@ def test_canonical_three_flows_and_guards(monkeypatch: Any) -> None:
     assert mst1 == "budget_blocked"  # per-case daily cap=2 already reached (contractor + verify!)
     assert mst_dup == "duplicate"  # idempotent on same status_history_id!
     blocked_rows = [d for d in db.dispatches.values() if d["status"] == "BLOCKED"]
-    assert len(blocked_rows) == 1 and blocked_rows[0]["provider_error_code"] == "PER_CASE_DAILY_CAP_REACHED"
+    assert len(blocked_rows) == 2
+    assert any(d.get("err") == "ACTIVE_POLICY_SNAPSHOT_MISSING" for d in blocked_rows)
+    assert any(d.get("provider_error_code") == "PER_CASE_DAILY_CAP_REACHED" for d in blocked_rows)
 
     # 4. Officer case view & contact phone-change invalidation
     app.dependency_overrides[get_current_citizen] = lambda: AuthenticatedCitizen(user_id=off_id, email="off@test.local")  # type: ignore[arg-type]

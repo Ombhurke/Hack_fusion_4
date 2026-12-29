@@ -180,8 +180,12 @@ def adapt_dev_a_policy_decision(
 
 
 def resolve_server_lab_mock_mode(settings: Settings) -> bool:
-    """Single server-controlled lab-only gate shared by enqueue and outbound worker."""
-    return bool(settings.hackfusion_strict_profile and not settings.whatsapp_send_enabled)
+    """Single server-controlled strict lab-mode gate shared across all channels.
+
+    HackFusion strict lab mode ALWAYS blocks real external delivery across Email,
+    WhatsApp, and Voice, regardless of contradictory send-enabled flags.
+    """
+    return bool(settings.hackfusion_strict_profile)
 
 
 def load_active_policy_pointer_safely(

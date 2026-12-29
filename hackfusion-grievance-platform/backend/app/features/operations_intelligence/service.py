@@ -718,12 +718,13 @@ def get_overview(actor: AuthenticatedCitizen, settings: Settings) -> sc.Overview
             item.note if item else "No configuration information.",
         )
 
+    voice_rows = [*by_channel["PHONE_CALL"], *repo.load_voice_bridge_channel_rows(scope)]
     channels = [
         channel_health(
             "WhatsApp", *configured("python_meta_whatsapp"), by_channel["WHATSAPP"], now
         ),
         channel_health("Email", *configured("python_email_smtp"), by_channel["EMAIL"], now),
-        channel_health("Voice", *configured("python_twilio_voice"), by_channel["PHONE_CALL"], now),
+        channel_health("Voice", *configured("python_twilio_voice"), voice_rows, now),
         _mailbox_health(loaded.rows.get("mailboxes", []), now),
     ]
     open_orders = [w for w in s.work_orders if w["status"] in OPEN_WORK_ORDER]

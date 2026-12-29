@@ -2369,6 +2369,7 @@ def dispatch_queued_whatsapp_outbox(
     3. Phase C records `SENT` (or `BLOCKED`/`FAILED`). Even if Phase C crashes after provider
        acceptance, the row stays `SENDING`/`UNKNOWN` and can NEVER be blindly re-sent in a loop.
     """
+    from app.features.operations_intelligence.controls import is_channel_blocked
     from app.features.work_orders.policy_incident_adapter import (
         load_active_policy_pointer_safely,
         resolve_server_lab_mock_mode,
@@ -2377,6 +2378,9 @@ def dispatch_queued_whatsapp_outbox(
     if resolve_server_lab_mock_mode(settings):
         return 0
     if not (settings.whatsapp_enabled and settings.whatsapp_send_enabled):
+        return 0
+    wa_blocked, _wa_reason = is_channel_blocked(settings, "WHATSAPP")
+    if wa_blocked:
         return 0
     wa_transport = transport or build_whatsapp_transport(settings)
     cb_url = _status_callback_url(settings)

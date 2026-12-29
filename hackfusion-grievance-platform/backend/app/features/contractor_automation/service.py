@@ -2320,6 +2320,25 @@ def process_contractor_voice_fallback_job(
     if not fence.allowed:
         return {"outcome": fence.reason_code, "detail": fence.detail, "called": False, "idempotency_key": idempotency_key}
 
+    # Strict lab mode & Manager pause gate at the LAST dispatch boundary —
+    # queued voice intents defer safely without consuming a paid retry or falsely completing.
+    from app.features.operations_intelligence.controls import is_channel_blocked
+    from app.features.work_orders.policy_incident_adapter import resolve_server_lab_mock_mode
+
+    if resolve_server_lab_mock_mode(settings):
+        return {
+            "outcome": "LAB_MOCK_ONLY_BLOCKED",
+            "called": False,
+            "idempotency_key": idempotency_key,
+        }
+    voice_blocked, voice_block_reason = is_channel_blocked(settings, "VOICE")
+    if voice_blocked:
+        return {
+            "outcome": voice_block_reason or "CHANNEL_PAUSED",
+            "called": False,
+            "idempotency_key": idempotency_key,
+        }
+
     planner = planner_store
     try:
         from app.features.voice_bridge.store import _load_planner_module

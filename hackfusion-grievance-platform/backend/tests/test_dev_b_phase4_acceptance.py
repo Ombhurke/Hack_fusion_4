@@ -127,7 +127,7 @@ def test_4a_queue_meta_whatsapp_enforces_lab_mock_receipt_without_send() -> None
 
     live_send_cfg = Settings(  # type: ignore[call-arg]
         _env_file=None,
-        hackfusion_strict_profile=True,
+        hackfusion_strict_profile=False,
         whatsapp_enabled=True,
         whatsapp_send_enabled=True,
     )

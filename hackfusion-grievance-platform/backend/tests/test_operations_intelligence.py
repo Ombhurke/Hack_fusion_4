@@ -687,13 +687,15 @@ def test_concurrency_is_only_ever_lowered(monkeypatch: pytest.MonkeyPatch) -> No
     assert controls.job_concurrency(cfg, 4) == 4
 
 
-def test_unreadable_controls_change_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_unreadable_controls_fail_closed_for_dispatch(monkeypatch: pytest.MonkeyPatch) -> None:
     def down(_: Settings) -> None:
         raise OSError("database is down")
 
     monkeypatch.setattr(controls, "open_backend_service_transaction", down)
     broken = Settings(_env_file=None, database_url="postgresql://localhost/none")
-    assert controls.channel_paused(broken, "WHATSAPP") is False
+    # Fail closed on consequential channel dispatch when safety controls cannot be read.
+    assert controls.channel_paused(broken, "WHATSAPP") is True
+    assert controls.is_channel_blocked(broken, "WHATSAPP") == (True, "CONTROLS_UNAVAILABLE")
     assert controls.job_concurrency(broken, 4) == 4
 
 

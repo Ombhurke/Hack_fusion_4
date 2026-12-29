@@ -64,20 +64,47 @@ def read_active(conn: psycopg.Connection[Any], now: datetime | None = None) -> d
     return fold(repo.load_manager_events(conn, "control"), now or datetime.now(UTC))
 
 
-def active_controls(settings: Settings) -> dict[str, sc.ActiveControl]:
-    """Controls for senders and the worker. If they cannot be read, nothing is changed."""
+def read_active_controls_checked(
+    settings: Settings,
+) -> tuple[dict[str, sc.ActiveControl], bool]:
+    """Read active controls and report whether safety state was actually readable.
+
+    Returns `(controls_by_target, ok)`. When `database_url` is unset (offline pure tests),
+    returns `({}, True)`. When a configured DB cannot be read, returns `({}, False)` so
+    consequential dispatch callers MUST fail closed.
+    """
     if not settings.database_url:
-        return {}
+        return {}, True
     try:
         with open_backend_service_transaction(settings) as conn:
-            return read_active(conn)
+            return read_active(conn), True
     except Exception as exc:
-        logger.warning("Manager controls could not be read: %s", type(exc).__name__)
-        return {}
+        logger.warning("Manager controls could not be read (failing closed): %s", type(exc).__name__)
+        return {}, False
+
+
+def active_controls(settings: Settings) -> dict[str, sc.ActiveControl]:
+    """Controls for callers inspecting active pauses/limits (check `is_channel_blocked` for dispatch)."""
+    controls_map, _ok = read_active_controls_checked(settings)
+    return controls_map
+
+
+def is_channel_blocked(settings: Settings, channel: str) -> tuple[bool, str | None]:
+    """Return `(blocked, reason_code)` for a communication channel.
+
+    Fails closed (`CONTROLS_UNAVAILABLE`) if safety controls cannot be read from the DB.
+    """
+    controls_map, ok = read_active_controls_checked(settings)
+    if not ok:
+        return True, "CONTROLS_UNAVAILABLE"
+    if channel in controls_map:
+        return True, "CHANNEL_PAUSED"
+    return False, None
 
 
 def channel_paused(settings: Settings, channel: str) -> bool:
-    return channel in active_controls(settings)
+    blocked, _reason = is_channel_blocked(settings, channel)
+    return blocked
 
 
 def job_concurrency(settings: Settings, configured: int) -> int:

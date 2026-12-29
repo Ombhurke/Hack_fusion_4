@@ -420,6 +420,10 @@ def test_outbox_blocks_phone_change_outside_24h_and_marks_timeout_unknown(monkey
 
     monkeypatch.setattr(wa_repo, "open_backend_service_transaction", lambda *_a, **_kw: _DB())
     monkeypatch.setattr(wa_repo, "_is_within_24h_service_window", _fake_window)
+    monkeypatch.setattr(
+        "app.features.operations_intelligence.controls.read_active_controls_checked",
+        lambda _s: ({}, True),
+    )
 
     # First run: d_phone blocked (phone changed), d_24h & d_timeout blocked (outside 24h, NO Meta templates!).
     sent = wa_repo.dispatch_queued_whatsapp_outbox(_settings(), transport=_TimeoutTransport())  # type: ignore[arg-type]
