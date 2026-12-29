@@ -28,3 +28,23 @@ Configured under `AiSupportSettings` (`env_prefix="LOKSUNO_AI_SUPPORT_"`):
 - Per-turn bound: max `2` public provider requests (`LOKSUNO_AI_SUPPORT_PUBLIC_INFO_MAX_REQUESTS_PER_TURN`).
 - Rate limits & concurrency: semaphore cap (`4`), per-user (`6/min`), global (`40/min`), plus automatic circuit breaker (`threshold=3`, `cooldown=30s`).
 - Live Gemini web search verification requires authorized credentials in `GEMINI_API_KEY` / `LLM_API_KEY`; automated CI/QA suites exercise deterministic fakes and mock responses without unapproved external calls.
+
+## 5. Finding notices with Olostep
+Olostep feeds the existing policy monitor. There is no second monitor, review queue or version list.
+
+1. A reviewer presses **Find notices** on a registered official source.
+2. LokSuno sends Olostep fixed search words (source name, notice type, year) limited to that site. No citizen, case or typed text is sent.
+3. Each new result on the same official site is read, directly when possible and through Olostep when not.
+4. Fixed rules read the title, issuing authority, publication and effective dates, extract and document hash. Missing dates stay missing.
+5. The notice enters the normal review as new, updated or withdrawn. A person decides. A missing page never revokes a policy.
+
+| Env Var | Default | Purpose |
+| --- | --- | --- |
+| `OLOSTEP_API_KEY` | empty | Server-side key |
+| `LOKSUNO_AI_SUPPORT_POLICY_OLOSTEP_ENABLED` | `false` | Turns the search on. `POLICY_MONITORING_ENABLED` must also be on |
+| `LOKSUNO_AI_SUPPORT_POLICY_OLOSTEP_MAX_NOTICES` | `5` | New notices per search |
+| `LOKSUNO_AI_SUPPORT_POLICY_OLOSTEP_DAILY_CREDIT_LIMIT` | `100` | A search costs 15 credits, a page read 1 (documented prices, 30 Dec 2026) |
+| `LOKSUNO_AI_SUPPORT_POLICY_LAB_DATASET_AUTHORITATIVE` | `true` | While on, web notices can be reviewed or rejected but not published |
+
+Limits: reviews, published versions and the credit count are held in memory by one API process and are lost on restart. This was
+already so for the monitor. Because the worker has its own memory, searches are started by a reviewer, not on a timer.

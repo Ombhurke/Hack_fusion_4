@@ -2377,6 +2377,9 @@ def sweep_confirmation_timeouts_and_calls(
     calls_unconfigured = 0
     expired = 0
     enqueued_keys: list[str] = []
+    from app.features.operations_intelligence.controls import channel_paused
+
+    voice_paused = channel_paused(settings, "VOICE")
 
     with open_backend_service_transaction(settings) as conn:
         dept_filter = "AND a.department_id = %s" if department_id is not None else ""
@@ -2433,6 +2436,9 @@ def sweep_confirmation_timeouts_and_calls(
             )
             if prior_fallback_status == "UNKNOWN_PENDING_RECONCILE":
                 calls_unconfigured += 1
+                continue
+            if att_i < max_i and voice_paused:
+                # No call and no expiry: the contractor must not lose a call because of a pause.
                 continue
 
             if att_i < max_i and (aware_next is None or aware_next <= now):

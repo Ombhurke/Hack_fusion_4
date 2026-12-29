@@ -1,6 +1,8 @@
-// LokSuno Intelligent Opt-In Content Script
-// Features:
-// - Active-tab-only scanning (injected only when user clicks "Scan This Page")
+// LokSuno content script
+// - Injected only when the user clicks "Scan This Page", with temporary access to that tab
+// - Stored values are never written into page elements before the user accepts them, because the
+//   page can read its own elements. Hints say that a suggestion exists; the panel shows the value.
+// - Only real key presses and clicks are obeyed, not events made by the page
 // - Multi-signal label & mandatory / optional / uncertain classification
 // - Filters out search bars, nav controls, passwords, OTPs, and CAPTCHAs
 // - Independent per-field hint state machine:
@@ -25,7 +27,21 @@
   let LAST_URL = window.location.href;
 
   const SKIP_TYPES = new Set(['password', 'hidden', 'submit', 'button', 'reset', 'image', 'search']);
-  const SKIP_KEYWORDS = /\b(otp|captcha|cvv|passcode|password|atm pin|upi pin|mpin|tpin|one-time|verification code|security text)\b/i;
+  // Keep in step with _SECRET_WORDS in backend/app/features/browser_extension/service.py.
+  const SECRET_WORDS = new RegExp(
+    '\\botp|otp\\b|captcha|password|passwd|passcode|passphrase|\\bpwd\\b|\\bcvv|\\bcvc|' +
+      '\\b[mt]pin\\b|\\b(atm|upi|secret|security|login|transaction|card) ?pin\\b|' +
+      '\\bone time (code|pin)\\b|\\b(verification|authentication|auth|security|login) ?code\\b|' +
+      '\\bsecurity (question|answer|text)\\b|\\b2fa\\b'
+  );
+  const SECRET_WORDS_INDIC = ['ओटीपी', 'पासवर्ड', 'कॅप्चा', 'कैप्चा'];
+
+  /** True for passwords, one-time codes, CAPTCHAs and PINs, also inside names like loginOtp. */
+  function isSecretField(text) {
+    const words = text.replace(/([a-z0-9])([A-Z])/g, '$1 $2').replace(/[^A-Za-z0-9]+/g, ' ').toLowerCase();
+    return SECRET_WORDS.test(words) || SECRET_WORDS_INDIC.some((word) => text.includes(word));
+  }
+
   const SEARCH_KEYWORDS = /\b(search|find scheme|lookup|query)\b/i;
   const OPTIONAL_KEYWORDS = /(\(optional\)|\boptional\b|वैकल्पिक|ऐच्छिक)/i;
   const MANDATORY_TEXT_KEYWORDS = /(\(required\)|\bmandatory\b|\brequired\b|आवश्यक|अनिवार्य)/i;
@@ -223,18 +239,27 @@
     return String(el.value || '').trim().length > 0;
   }
 
+  /** Whole words only: "male" must not choose "Female". */
+  function pickOption(options, value, textsOf) {
+    const target = String(value ?? '').trim().toLowerCase();
+    if (!target) return null;
+    const group = Object.values(MULTILINGUAL_OPTION_SYNONYMS).find((words) => words.includes(target)) || [target];
+    const texts = options.map((o) => textsOf(o).map((t) => String(t || '').trim().toLowerCase()));
+    const exact = texts.findIndex((list) => list.some((t) => group.includes(t)));
+    if (exact >= 0) return options[exact];
+    const words = texts.findIndex((list) => list.some((t) => {
+      const parts = t.split(/[^\p{L}\p{M}\p{N}]+/u).join(' ');
+      return group.some((g) => g.length > 2 && ` ${parts} `.includes(` ${g} `));
+    }));
+    return words >= 0 ? options[words] : null;
+  }
+
   function setNativeValue(el, value) {
     const tag = el.tagName.toLowerCase();
     const rawType = tag === 'input' ? (el.getAttribute('type') || 'text').toLowerCase() : tag;
 
     if (tag === 'select') {
-      const target = String(value || '').trim().toLowerCase();
-      const candidates = MULTILINGUAL_OPTION_SYNONYMS[target] || [target];
-      const match = Array.from(el.options).find((o) => {
-        const ov = o.value.trim().toLowerCase();
-        const ot = o.text.trim().toLowerCase();
-        return candidates.some((c) => ov === c || ot === c || ot.includes(c));
-      });
+      const match = pickOption(Array.from(el.options), value, (o) => [o.value, o.text]);
       if (!match) return false;
       const desc = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value');
       if (desc && desc.set) desc.set.call(el, match.value);
@@ -245,8 +270,10 @@
     }
 
     if (rawType === 'checkbox' || rawType === 'radio') {
-      const val = String(value || '').trim().toLowerCase();
-      el.checked = rawType === 'radio' ? true : ['true', 'yes', '1', 'on'].includes(val);
+      const yes = ['true', 'yes', '1', 'on'].includes(String(value || '').trim().toLowerCase());
+      // One radio button stands for one answer, so choose it only when that answer matches.
+      if (rawType === 'radio' && !pickOption([el], value, () => [el.value, el.closest('label')?.innerText || findRawLabel(el)])) return false;
+      el.checked = rawType === 'radio' ? true : yes;
       el.dispatchEvent(new Event('change', { bubbles: true }));
       return true;
     }
@@ -340,7 +367,8 @@
   function acceptFieldSuggestion(fieldId) {
     const entry = FIELD_STATES.get(fieldId);
     if (!entry || !entry.el || !entry.el.isConnected) return false;
-    if (entry.state === 'unavailable' || entry.state === 'missing') return false;
+    // Sensitive and uncertain values are confirmed in the panel, never from the page.
+    if (entry.baseState !== 'pending') return false;
 
     const prevValue = entry.el.value;
     const prevChecked = entry.el.checked;
@@ -377,13 +405,12 @@
     let text = '';
 
     if (meta.state === 'pending') {
-      const preview = String(meta.value || '').slice(0, 34);
-      text = `Suggested: ${preview}${String(meta.value || '').length > 34 ? '…' : ''}`;
+      text = 'LokSuno has a suggestion';
     } else if (meta.state === 'needs_confirmation') {
       bg = '#fef2f2';
       fg = '#991b1b';
       border = '#fca5a5';
-      text = `Confirm ${meta.vault_key || 'sensitive field'} (click)`;
+      text = 'Confirm this one in the LokSuno panel';
     } else if (meta.state === 'missing') {
       bg = '#fffbeb';
       fg = '#92400e';
@@ -417,7 +444,7 @@
       'white-space:nowrap',
       'overflow:hidden',
       'text-overflow:ellipsis',
-      meta.state === 'pending' || meta.state === 'needs_confirmation' ? 'cursor:pointer' : 'pointer-events:none',
+      meta.state === 'pending' ? 'cursor:pointer' : 'pointer-events:none',
     ].join(';');
 
     const dot = document.createElement('span');
@@ -436,8 +463,9 @@
       el.appendChild(kbd);
     }
 
-    if (meta.state === 'pending' || meta.state === 'needs_confirmation') {
+    if (meta.state === 'pending') {
       el.addEventListener('mousedown', (e) => {
+        if (!e.isTrusted) return;
         e.preventDefault();
         e.stopPropagation();
         acceptFieldSuggestion(fieldId);
@@ -498,6 +526,7 @@
       const onKeyDown = (e) => {
         // Only accept via TAB when field is empty and has a non-sensitive pending suggestion
         if (
+          e.isTrusted &&
           e.key === 'Tab' &&
           !e.shiftKey &&
           !e.ctrlKey &&
@@ -550,7 +579,7 @@
       const ariaLabel = (el.getAttribute('aria-label') || '').trim();
 
       const combined = `${rawLabel} ${description} ${placeholder} ${name} ${id} ${ariaLabel}`;
-      if (SKIP_KEYWORDS.test(combined)) continue;
+      if (isSecretField(combined)) continue;
       if (isLikelySearchOrNav(el, combined)) continue;
 
       const requirement = classifyRequirement(el, rawLabel, description);
@@ -589,7 +618,6 @@
 
     return {
       page_url_host: window.location.hostname || '',
-      page_title: document.title || '',
       fields,
     };
   }
@@ -666,8 +694,8 @@
 
   window.addEventListener('pagehide', clearAllHintsAndState);
 
-  chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
-    if (!message || !message.type) return false;
+  chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+    if (sender?.id !== chrome.runtime.id || !message || !message.type) return false;
     if (message.type === 'LOKSUNO_SCAN_FORM') {
       const result = scanFormFields();
       startScanAnimation(Array.from(ELEMENT_REGISTRY.values()));

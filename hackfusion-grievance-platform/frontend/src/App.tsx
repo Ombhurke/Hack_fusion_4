@@ -29,6 +29,11 @@ const AgenticCommandCenterPage = lazy(() =>
     default: m.AgenticCommandCenterPage,
   })),
 )
+const ExtensionConnectPage = lazy(() =>
+  import('./features/browser-extension/ExtensionConnectPage').then((m) => ({
+    default: m.ExtensionConnectPage,
+  })),
+)
 const WorkOrdersManagementPage = lazy(() =>
   import('./features/work-orders/WorkOrdersManagementPage').then((m) => ({
     default: m.WorkOrdersManagementPage,
@@ -543,6 +548,9 @@ export function App() {
     }
     if (pathname.startsWith('/auth/confirm')) {
       return <EmailConfirmPage />
+    }
+    if (pathname === '/extension/connect') {
+      return <ExtensionConnectPage />
     }
     if (pathname.startsWith('/contractor')) {
       return <ContractorPortalPage />

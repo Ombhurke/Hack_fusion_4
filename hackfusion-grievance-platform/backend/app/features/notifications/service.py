@@ -170,6 +170,10 @@ class SmtpNotificationTransport:
             raise NotificationTransportError(
                 "SMTP_UNCONFIGURED: Server SMTP transport is not configured."
             )
+        from app.features.operations_intelligence.controls import channel_paused
+
+        if channel_paused(self._settings, "EMAIL"):
+            raise NotificationTransportError("CHANNEL_PAUSED: Email sending is paused.")
         from_addr = (
             (self._settings.smtp_from_email or "").strip()
             or (self._settings.smtp_username or "").strip()
@@ -325,10 +329,19 @@ def dispatch_outbox_batch(
     storage_mode = "persisted"
 
     claimed_to_send: list[tuple[Any, Any, Any, Any, Any, Any, Any, Any]] = []
+    from app.features.operations_intelligence.controls import channel_paused
+
+    # Checked before claiming, so a pause does not use up the retries of waiting messages.
+    paused = transport is None and channel_paused(settings, "EMAIL")
     with open_rls_transaction(actor_id, settings=settings) as conn:
         is_admin, active_dept_ids = require_staff_or_platform_admin(
             conn, actor_id, detail=_STAFF_OUTBOX_AUTH_DETAIL
         )
+        if paused:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Email sending is paused. Waiting messages are kept.",
+            )
         with conn.cursor() as cur:
             try:
                 cur.execute("SAVEPOINT i3_dispatch_sp;")

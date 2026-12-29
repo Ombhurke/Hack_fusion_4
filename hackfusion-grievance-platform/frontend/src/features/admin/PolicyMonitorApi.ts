@@ -12,6 +12,8 @@ export interface PolicyMonitorHealthSnapshot {
   circuit_breaker_state: string
   pending_review_count: number
   published_versions_count: number
+  olostep_enabled?: boolean
+  lab_dataset_authoritative?: boolean
 }
 
 export interface PolicySourceView {
@@ -25,6 +27,31 @@ export interface PolicySourceView {
   enabled: boolean
   health_status: 'healthy' | 'source_unreachable' | 'low_confidence_ocr' | 'unconfigured'
   last_checked_at?: string | null
+  parent_source_id?: string | null
+}
+
+export interface PolicyCandidateFactsView {
+  change_kind: 'new' | 'updated' | 'withdrawn'
+  title: string
+  issuing_authority: string
+  publication_date?: string | null
+  effective_date?: string | null
+  extract: string
+  document_hash: string
+  confidence: number
+  read_through: 'direct' | 'olostep'
+  blocking_issues: string[]
+  warnings: string[]
+}
+
+export interface PolicyDiscoveryResult {
+  found: number
+  created_review_ids: string[]
+  already_known: number
+  ignored: number
+  unreadable: number
+  credits_used_today: number
+  daily_credit_limit: number
 }
 
 export interface PolicyReviewItemView {
@@ -50,6 +77,7 @@ export interface PolicyReviewItemView {
   effective_at?: string | null
   detected_at: string
   decision_note?: string | null
+  facts?: PolicyCandidateFactsView | null
 }
 
 export interface PublishedPolicyVersionView {
@@ -114,6 +142,13 @@ export function triggerPolicyPoll(): Promise<{
   scheduled_published_count: number
 }> {
   return requestPublicInfo('/policy-monitor/poll', { method: 'POST' })
+}
+
+export function discoverPolicyNotices(sourceId: string): Promise<PolicyDiscoveryResult> {
+  return requestPublicInfo<PolicyDiscoveryResult>(
+    `/policy-monitor/sources/${encodeURIComponent(sourceId)}/discover`,
+    { method: 'POST' },
+  )
 }
 
 export function submitPolicyReviewDecision(

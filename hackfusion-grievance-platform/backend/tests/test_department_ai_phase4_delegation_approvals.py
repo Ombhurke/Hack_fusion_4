@@ -18,6 +18,7 @@ from fastapi.testclient import TestClient
 from app.core.auth import AuthenticatedCitizen, get_current_citizen
 from app.core.config import Settings
 from app.features.department_ai.action_policy_and_execution import (
+    APPROVAL_TTL_MINUTES,
     ClaimedWorkItemExecution,
     compute_action_digest,
     sanitize_action_payload,
@@ -485,7 +486,7 @@ class _StatefulPhase4Repo:
         scope_snapshot: dict[str, Any],
         rationale: str,
         execution_idempotency_key: str,
-        ttl_minutes: int = 120,
+        ttl_minutes: int = APPROVAL_TTL_MINUTES,
         is_system_worker: bool = False,
     ) -> AiActionApprovalRecord:
         with self._lock:

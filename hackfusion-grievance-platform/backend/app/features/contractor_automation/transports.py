@@ -728,7 +728,9 @@ class MultiChannelDispatcher:
             return DeliveryOutcome(
                 delivery_status="FAILED",
                 provider_name="smtp",
-                error_code="SMTP_SEND_ERROR",
+                error_code=(
+                    "CHANNEL_PAUSED" if str(exc).startswith("CHANNEL_PAUSED") else "SMTP_SEND_ERROR"
+                ),
                 error_detail=redact_secrets(str(exc))[:300],
             )
 

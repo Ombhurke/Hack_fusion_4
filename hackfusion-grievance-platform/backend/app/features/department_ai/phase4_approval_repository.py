@@ -13,6 +13,7 @@ from fastapi import HTTPException, status
 
 from app.features.ai_case.guardrails import redact_secrets
 from app.features.department_ai.action_policy_and_execution import (
+    APPROVAL_TTL_MINUTES,
     compute_action_digest,
     sanitize_action_payload,
 )
@@ -104,7 +105,7 @@ class _Phase4ApprovalRepoMixin:
         scope_snapshot: dict[str, Any],
         rationale: str,
         execution_idempotency_key: str,
-        ttl_minutes: int = 120,
+        ttl_minutes: int = APPROVAL_TTL_MINUTES,
         is_system_worker: bool = False,
     ) -> AiActionApprovalRecord:
         sanitized = sanitize_action_payload(action_payload)

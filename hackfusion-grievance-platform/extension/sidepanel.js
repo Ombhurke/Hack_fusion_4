@@ -1,4 +1,7 @@
+import { ApiError, extractDocument } from './api.js';
+import { isTextFile, readTextLocally } from './local.js';
 import { matchFieldsLocally } from './matcher.js';
+import { disconnect, getToken, requestConnection } from './session.js';
 import {
   clearVault,
   deleteVaultField,
@@ -6,8 +9,6 @@ import {
   loadVault,
   upsertVaultFields,
 } from './vault.js';
-
-const DEFAULT_API_BASE = 'http://127.0.0.1:8000';
 
 let currentTabId = null;
 let lastMatchResults = [];
@@ -72,10 +73,9 @@ function jumpButton(fieldId) {
   btn.addEventListener('click', async (e) => {
     e.stopPropagation();
     if (currentTabId == null) return;
-    await chrome.tabs.sendMessage(currentTabId, {
-      type: 'LOKSUNO_JUMP_TO_FIELD',
-      field_id: fieldId,
-    });
+    await chrome.tabs
+      .sendMessage(currentTabId, { type: 'LOKSUNO_JUMP_TO_FIELD', field_id: fieldId })
+      .catch(() => showToast('The page has changed. Scan it again.', 'error'));
   });
   return btn;
 }
@@ -219,7 +219,7 @@ async function startVoiceInput(targetInput, micBtn) {
     micBtn.classList.remove('listening');
     micBtn.dataset.wasListening = '0';
     activeRecognition = null;
-    showToast(`Could not start voice input: ${err.message}`, 'error');
+    showToast('Voice input could not start.', 'error');
   }
 }
 
@@ -261,7 +261,8 @@ function renderScanResults() {
       const cb = document.createElement('input');
       cb.type = 'checkbox';
       cb.className = 'match-checkbox';
-      cb.checked = true;
+      // A sensitive or uncertain value is never chosen in advance.
+      cb.checked = !r.needs_confirmation;
       cb.dataset.fieldId = r.field.field_id;
       cb.dataset.sensitive = r.sensitive ? '1' : '0';
       cb.dataset.value = r.value;
@@ -414,13 +415,16 @@ function renderScanResults() {
         ]);
         renderVault();
         if (currentTabId != null) {
-          const res = await chrome.tabs.sendMessage(currentTabId, {
-            type: 'LOKSUNO_FILL_FIELDS',
-            items: [{ field_id: r.field.field_id, value: val }],
-          });
-          $('btn-undo').disabled = !res?.canUndo;
+          const res = await chrome.tabs
+            .sendMessage(currentTabId, { type: 'LOKSUNO_FILL_FIELDS', items: [{ field_id: r.field.field_id, value: val }] })
+            .catch(() => null);
+          if (!res?.filledCount) {
+            showToast(`Saved "${fieldLabel}", but the page did not accept it. Fill it in yourself.`, 'error');
+            return;
+          }
+          $('btn-undo').disabled = !res.canUndo;
         }
-        showToast(`Saved "${fieldLabel}" locally & filled field.`, 'ok');
+        showToast(`Saved "${fieldLabel}" in this browser and filled the field.`, 'ok');
       });
 
       inputRow.append(input, micBtn, applyBtn);
@@ -431,47 +435,54 @@ function renderScanResults() {
   }
 }
 
+async function renderAccount() {
+  const connected = Boolean(await getToken());
+  $('account-status').textContent = connected ? 'LokSuno account connected' : 'Not connected';
+  $('btn-connect').textContent = connected ? 'Disconnect' : 'Connect account';
+  $('btn-connect').dataset.connected = connected ? '1' : '0';
+}
+
+// A text file is read in this browser unless the person chooses to send it.
+function readsHere() {
+  return isTextFile($('doc-input').files?.[0]) && !$('consent-upload').checked;
+}
+
+function updateExtractButton() {
+  const here = readsHere();
+  $('btn-extract').disabled = !$('doc-input').files?.[0] || (!here && !$('consent-upload').checked);
+  $('btn-extract').textContent = here ? 'Read in this browser' : 'Upload and extract';
+}
+
 async function handleExtract() {
   const fileInput = $('doc-input');
   const file = fileInput.files?.[0];
-  if (!file) return;
+  const here = readsHere();
+  // The consent covers one upload. It is cleared below and asked for again each time.
+  if (!file || (!here && !$('consent-upload').checked)) return;
 
   const btn = $('btn-extract');
   btn.disabled = true;
-  btn.textContent = 'Extracting (zero retention)...';
-
+  btn.textContent = 'Reading the document…';
   try {
-    const formData = new FormData();
-    formData.append('file', file);
-
-    const resp = await fetch(`${DEFAULT_API_BASE}/api/v1/extension/extract-document`, {
-      method: 'POST',
-      body: formData,
-    });
-    if (!resp.ok) {
-      const err = await resp.json().catch(() => ({}));
-      throw new Error(err.detail || `Server returned ${resp.status}`);
-    }
-    const data = await resp.json();
-    const extracted = Array.isArray(data.fields) ? data.fields : [];
-
-    if (extracted.length > 0) {
-      vaultCache = await upsertVaultFields(extracted);
+    const { fields, source, warning } = here
+      ? await readTextLocally(file)
+      : await extractDocument(file, { allowAi: $('consent-ai').checked });
+    if (fields.length > 0) {
+      vaultCache = await upsertVaultFields(fields);
       renderVault();
-      showToast(
-        `Extracted ${extracted.length} field(s) from ${data.source_document} (0 stored on server).`,
-        'ok'
-      );
+      showToast(`Saved ${fields.length} field(s) from ${source} in this browser. Check them before use.`, 'ok');
     } else {
-      showToast(data.warnings?.[0] || 'No fields detected. Try adding them manually.', 'error');
+      showToast(warning || 'No fields were found. You can add them yourself.', 'error');
     }
     fileInput.value = '';
     $('upload-label').textContent = 'Choose a document to extract';
   } catch (err) {
-    showToast(`Extraction failed: ${err.message}`, 'error');
+    showToast(err instanceof ApiError ? err.message : 'The document could not be read. Nothing was saved.', 'error');
   } finally {
-    btn.textContent = 'Extract & Save Locally';
-    btn.disabled = !fileInput.files?.[0];
+    $('consent-upload').checked = false;
+    $('consent-ai').checked = false;
+    updateExtractButton();
+    await renderAccount();
   }
 }
 
@@ -481,8 +492,13 @@ async function handleScanPage() {
     showToast('No active browser tab found.', 'error');
     return;
   }
-  if (/^(chrome|edge|about|chrome-extension):/i.test(tab.url || '')) {
-    showToast('Cannot scan internal browser pages. Open a website form first.', 'error');
+  // Chrome gives access to a tab only after a click on the toolbar icon in that tab.
+  if (!tab.url) {
+    showToast('Click the LokSuno toolbar icon on this page first, then scan.', 'error');
+    return;
+  }
+  if (!/^(https?|file):/i.test(tab.url)) {
+    showToast('This page cannot be scanned. Open a website form first.', 'error');
     return;
   }
 
@@ -507,7 +523,7 @@ async function handleScanPage() {
       return;
     }
 
-    progressText.textContent = `Matching ${fields.length} fields locally against encrypted vault…`;
+    progressText.textContent = `Matching ${fields.length} fields in this browser…`;
     const { results, summary } = matchFieldsLocally(fields, vaultCache);
     lastMatchResults = results;
     lastSummary = summary;
@@ -517,9 +533,8 @@ async function handleScanPage() {
       field_id: r.field.field_id,
       state: r.state,
       requirement: r.requirement,
-      vault_key: r.vault_key || null,
-      value: r.value || '',
-      source_document: r.source_document || '',
+      // The page side needs a value only where Tab may accept it.
+      value: r.state === 'pending' ? r.value : '',
       recommended_document: r.recommended_document || null,
     }));
     await chrome.tabs.sendMessage(currentTabId, {
@@ -533,7 +548,8 @@ async function handleScanPage() {
       'ok'
     );
   } catch (err) {
-    showToast(`Scan failed: ${err.message}`, 'error');
+    console.warn('LokSuno scan failed:', err?.name);
+    showToast('This page could not be scanned. Click the LokSuno toolbar icon on it and try again.', 'error');
   } finally {
     if (currentTabId != null) {
       setTimeout(() => {
@@ -573,7 +589,8 @@ async function handleFillApproved() {
     $('btn-undo').disabled = !res?.canUndo;
     showToast(`Filled ${res?.filledCount || 0} field(s). Review & submit manually.`, 'ok');
   } catch (err) {
-    showToast(`Fill failed: ${err.message}`, 'error');
+    console.warn('LokSuno fill failed:', err?.name);
+    showToast('The page has changed. Scan it again before you fill.', 'error');
   }
 }
 
@@ -588,8 +605,16 @@ async function init() {
   $('doc-input').addEventListener('change', (e) => {
     const file = e.target.files?.[0];
     $('upload-label').textContent = file ? file.name : 'Choose a document to extract';
-    $('btn-extract').disabled = !file;
+    updateExtractButton();
   });
+  $('consent-upload').addEventListener('change', updateExtractButton);
+  $('btn-connect').addEventListener('click', async () => {
+    if ($('btn-connect').dataset.connected === '1') await disconnect();
+    else await requestConnection();
+    await renderAccount();
+  });
+  chrome.storage.session.onChanged.addListener(() => void renderAccount());
+  await renderAccount();
 
   $('btn-extract').addEventListener('click', handleExtract);
 
@@ -597,7 +622,7 @@ async function init() {
     await clearVault();
     vaultCache = {};
     renderVault();
-    showToast('Local encrypted vault wiped completely.', 'ok');
+    showToast('All saved details were deleted from this browser.', 'ok');
   });
 
   $('btn-manual-save').addEventListener('click', async () => {
@@ -635,7 +660,7 @@ async function init() {
 
   $('btn-undo').addEventListener('click', async () => {
     if (currentTabId == null) return;
-    const res = await chrome.tabs.sendMessage(currentTabId, { type: 'LOKSUNO_UNDO_FILL' });
+    const res = await chrome.tabs.sendMessage(currentTabId, { type: 'LOKSUNO_UNDO_FILL' }).catch(() => null);
     $('btn-undo').disabled = true;
     showToast(`Reverted ${res?.reverted || 0} field(s).`, 'ok');
   });
