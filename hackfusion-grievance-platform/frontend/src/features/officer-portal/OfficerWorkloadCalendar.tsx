@@ -1,8 +1,9 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react'
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { AccessibilityProvider } from '../../accessibility/AccessibilityContext'
 import { CitizenLoginPage } from '../public/AuthPages'
 import { WorkspaceShell } from '../../components/WorkspaceShell'
 import { LocaleProvider } from '../../i18n/LocaleContext'
+import { navigateSpa } from '../ai-support/tourEngine'
 import { getOfficerNavItems } from './officerNav'
 import { OfficerContentSkeleton, OfficerShellSkeleton } from './OfficerSkeleton'
 import { useLocale } from '../../i18n/localeContextState'
@@ -76,6 +77,53 @@ function shiftAnchor(view: CalendarViewMode, anchorIso: string, delta: -1 | 1): 
   return toIsoDateUTC(d)
 }
 
+function formatCalendarPeriodLabel(
+  view: CalendarViewMode,
+  anchorIso: string,
+  range: { start_date: string; end_date: string },
+): string {
+  const anchor = new Date(`${anchorIso}T00:00:00Z`)
+  if (Number.isNaN(anchor.getTime())) return anchorIso
+  if (view === 'month') {
+    return new Intl.DateTimeFormat('en-IN', {
+      month: 'long',
+      year: 'numeric',
+      timeZone: 'UTC',
+    }).format(new Date(Date.UTC(anchor.getUTCFullYear(), anchor.getUTCMonth(), 1)))
+  }
+  if (view === 'day') {
+    return new Intl.DateTimeFormat('en-IN', {
+      weekday: 'short',
+      day: 'numeric',
+      month: 'long',
+      year: 'numeric',
+      timeZone: 'UTC',
+    }).format(anchor)
+  }
+  const start = new Date(`${range.start_date}T00:00:00Z`)
+  const end = new Date(`${range.end_date}T00:00:00Z`)
+  const fmt = new Intl.DateTimeFormat('en-IN', {
+    day: 'numeric',
+    month: 'short',
+    year: 'numeric',
+    timeZone: 'UTC',
+  })
+  return `${fmt.format(start)} – ${fmt.format(end)}`
+}
+
+function readCalendarStateFromUrl(): { view: CalendarViewMode; anchorDate: string } {
+  const fallbackDate = getTodayIso()
+  if (typeof window === 'undefined') return { view: 'month', anchorDate: fallbackDate }
+  const params = new URLSearchParams(window.location.search)
+  const rawView = params.get('calView')
+  const rawDate = params.get('calDate')
+  const view: CalendarViewMode =
+    rawView === 'week' || rawView === 'day' || rawView === 'month' ? rawView : 'month'
+  const anchorDate =
+    rawDate && /^\d{4}-\d{2}-\d{2}$/.test(rawDate) ? rawDate : fallbackDate
+  return { view, anchorDate }
+}
+
 export interface OfficerWorkloadCalendarProps {
   embedded?: boolean
 }
@@ -90,8 +138,9 @@ export const OfficerWorkloadCalendarContent: React.FC<OfficerWorkloadCalendarPro
   const [authChecking, setAuthChecking] = useState<boolean>(true)
   const [, setAuthCallbackError] = useState<AuthActionError | null>(null)
 
-  const [view, setView] = useState<CalendarViewMode>('month')
-  const [anchorDate, setAnchorDate] = useState<string>(() => getTodayIso())
+  const [view, setView] = useState<CalendarViewMode>(() => readCalendarStateFromUrl().view)
+  const [anchorDate, setAnchorDate] = useState<string>(() => readCalendarStateFromUrl().anchorDate)
+  const selectedEventSectionRef = useRef<HTMLElement | null>(null)
   const [filters, setFilters] = useState<OfficerWorkloadCalendarFilters>({
     department_id: '',
     officer_key: '',
@@ -108,6 +157,32 @@ export const OfficerWorkloadCalendarContent: React.FC<OfficerWorkloadCalendarPro
   const [loadError, setLoadError] = useState<string | null>(null)
 
   const windowRange = useMemo(() => computeWindowForView(view, anchorDate), [view, anchorDate])
+  const periodLabel = useMemo(
+    () => formatCalendarPeriodLabel(view, anchorDate, windowRange),
+    [view, anchorDate, windowRange],
+  )
+
+  const pushCalendarHistory = useCallback((nextView: CalendarViewMode, nextDate: string) => {
+    if (typeof window === 'undefined' || !window.location.pathname.startsWith('/officer')) return
+    const url = new URL(window.location.href)
+    url.searchParams.set('calView', nextView)
+    url.searchParams.set('calDate', nextDate)
+    const nextUrl = `${url.pathname}${url.search}${url.hash}`
+    if (nextUrl !== `${window.location.pathname}${window.location.search}${window.location.hash}`) {
+      window.history.pushState({}, '', nextUrl)
+    }
+  }, [])
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return
+    const onPopState = () => {
+      const next = readCalendarStateFromUrl()
+      setView(next.view)
+      setAnchorDate(next.anchorDate)
+    }
+    window.addEventListener('popstate', onPopState)
+    return () => window.removeEventListener('popstate', onPopState)
+  }, [])
 
   useEffect(() => {
     let active = true
@@ -189,9 +264,23 @@ export const OfficerWorkloadCalendarContent: React.FC<OfficerWorkloadCalendarPro
     })
   }
 
+  const updateCalendarView = (nextView: CalendarViewMode, nextDate = anchorDate) => {
+    setView(nextView)
+    setAnchorDate(nextDate)
+    pushCalendarHistory(nextView, nextDate)
+  }
+
   const handleSelectDay = (dateIso: string) => {
-    setAnchorDate(dateIso)
-    setView('day')
+    updateCalendarView('day', dateIso)
+  }
+
+  const handleSelectEvent = (event: OfficerCalendarEvent) => {
+    setSelectedEvent(event)
+    if (typeof window !== 'undefined') {
+      window.requestAnimationFrame(() => {
+        selectedEventSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' })
+      })
+    }
   }
 
   if (authChecking) {
@@ -233,41 +322,53 @@ export const OfficerWorkloadCalendarContent: React.FC<OfficerWorkloadCalendarPro
         {!accessDenied && (
           <section className="rounded-lg border border-[var(--ls-border)] bg-white p-4 shadow-xs space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-3">
-              <div className="flex items-center gap-2" role="group" aria-label={t('officerCalendar.heading')}>
-                {(['month', 'week', 'day'] as CalendarViewMode[]).map((mode) => (
-                  <button
-                    key={mode}
-                    type="button"
-                    aria-pressed={view === mode}
-                    onClick={() => setView(mode)}
-                    className={`rounded-md px-3 py-1.5 text-xs font-semibold transition-colors ${
-                      view === mode
-                        ? 'bg-[var(--ls-brand-800)] text-white'
-                        : 'border border-[var(--ls-border)] bg-white text-[var(--ls-ink)] hover:bg-[var(--ls-surface-paper)]'
-                    }`}
-                  >
-                    {t(`officerCalendar.views.${mode}`)}
-                  </button>
-                ))}
+              <div className="flex flex-wrap items-center gap-3">
+                <div className="flex items-center gap-2" role="group" aria-label={t('officerCalendar.heading')}>
+                  {(['month', 'week', 'day'] as CalendarViewMode[]).map((mode) => (
+                    <button
+                      key={mode}
+                      type="button"
+                      aria-pressed={view === mode}
+                      onClick={() => updateCalendarView(mode)}
+                      className={`rounded-md px-3 py-1.5 text-xs font-semibold transition-colors ${
+                        view === mode
+                          ? 'bg-[var(--ls-brand-800)] text-white'
+                          : 'border border-[var(--ls-border)] bg-white text-[var(--ls-ink)] hover:bg-[var(--ls-surface-paper)]'
+                      }`}
+                    >
+                      {t(`officerCalendar.views.${mode}`)}
+                    </button>
+                  ))}
+                </div>
+                <span className="text-sm font-semibold text-[var(--ls-ink)]">{periodLabel}</span>
               </div>
               <div className="flex items-center gap-2">
+                {view !== 'month' ? (
+                  <button
+                    type="button"
+                    onClick={() => updateCalendarView('month', anchorDate)}
+                    className="rounded-md border border-[var(--ls-border)] bg-white px-3 py-1.5 text-xs font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-surface-paper)]"
+                  >
+                    &larr; Month
+                  </button>
+                ) : null}
                 <button
                   type="button"
-                  onClick={() => setAnchorDate((prev) => shiftAnchor(view, prev, -1))}
+                  onClick={() => updateCalendarView(view, shiftAnchor(view, anchorDate, -1))}
                   className="rounded-md border border-[var(--ls-border)] bg-white px-3 py-1.5 text-xs font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-surface-paper)]"
                 >
                   {t('officerCalendar.prevPeriod')}
                 </button>
                 <button
                   type="button"
-                  onClick={() => setAnchorDate(getTodayIso())}
+                  onClick={() => updateCalendarView(view, getTodayIso())}
                   className="rounded-md border border-[var(--ls-border)] bg-white px-3 py-1.5 text-xs font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-surface-paper)]"
                 >
                   {t('officerCalendar.today')}
                 </button>
                 <button
                   type="button"
-                  onClick={() => setAnchorDate((prev) => shiftAnchor(view, prev, 1))}
+                  onClick={() => updateCalendarView(view, shiftAnchor(view, anchorDate, 1))}
                   className="rounded-md border border-[var(--ls-border)] bg-white px-3 py-1.5 text-xs font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-surface-paper)]"
                 >
                   {t('officerCalendar.nextPeriod')}
@@ -293,35 +394,51 @@ export const OfficerWorkloadCalendarContent: React.FC<OfficerWorkloadCalendarPro
                 dailySummaries={data.daily_summaries}
                 events={data.events}
                 onSelectDay={handleSelectDay}
-                onSelectEvent={setSelectedEvent}
+                onSelectEvent={handleSelectEvent}
               />
             ) : view === 'week' ? (
               <CalendarWeekView
                 dailySummaries={data.daily_summaries}
                 events={data.events}
                 onSelectDay={handleSelectDay}
-                onSelectEvent={setSelectedEvent}
+                onSelectEvent={handleSelectEvent}
               />
             ) : (
               <CalendarDayView
                 selectedDate={anchorDate}
                 events={data.events}
-                onSelectEvent={setSelectedEvent}
+                onSelectEvent={handleSelectEvent}
               />
             )}
             {selectedEvent ? (
-              <section className="rounded-lg border border-[var(--ls-border)] bg-white p-5 shadow-xs">
-                <div className="mb-3 flex items-center justify-between">
+              <section
+                ref={selectedEventSectionRef}
+                className="rounded-lg border border-[var(--ls-border)] bg-white p-5 shadow-xs"
+              >
+                <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
                   <h2 className="text-sm font-semibold text-[var(--ls-ink)]">
                     {t('officerCalendar.selectedEventHeading')}
                   </h2>
-                  <button
-                    type="button"
-                    onClick={() => setSelectedEvent(null)}
-                    className="rounded-md border border-[var(--ls-border)] bg-white px-2.5 py-1 text-xs font-medium text-[var(--ls-ink)]"
-                  >
-                    {t('officerQueue.closePreview')}
-                  </button>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        navigateSpa(
+                          `/officer/grievances/${encodeURIComponent(selectedEvent.tracking_ref)}`,
+                        )
+                      }
+                      className="rounded-md bg-[var(--ls-brand-800)] px-2.5 py-1 text-xs font-medium text-white hover:bg-[var(--ls-brand-700)]"
+                    >
+                      Open Case
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setSelectedEvent(null)}
+                      className="rounded-md border border-[var(--ls-border)] bg-white px-2.5 py-1 text-xs font-medium text-[var(--ls-ink)]"
+                    >
+                      {t('officerQueue.closePreview')}
+                    </button>
+                  </div>
                 </div>
                 <CalendarEventCard event={selectedEvent} />
               </section>
@@ -335,9 +452,8 @@ export const OfficerWorkloadCalendarContent: React.FC<OfficerWorkloadCalendarPro
   return (
     <WorkspaceShell
       workspaceLabel="OFFICER WORKSPACE"
-      breadcrumb="LOKSUNO / OFFICER"
       title={t('officerCalendar.navTab')}
-      subtitle={t('officerCalendar.portalSubtitle')}
+      subtitle="Plan field visits around real SLA deadlines—spot tight days before they slip."
       navItems={getOfficerNavItems('/officer/calendar', { isAdmin })}
       userLabel={authSession.email}
       onSignOut={() => void signOutAndRedirectToLogin()}
@@ -377,7 +493,7 @@ export const OfficerWorkloadCalendarContent: React.FC<OfficerWorkloadCalendarPro
                         key={mode}
                         type="button"
                         aria-pressed={view === mode}
-                        onClick={() => setView(mode)}
+                        onClick={() => updateCalendarView(mode)}
                         className={`rounded px-2.5 py-1 text-xs font-medium focus:outline-none focus:ring-2 focus:ring-slate-500 ${
                           view === mode
                             ? 'bg-white text-[var(--ls-ink)] shadow-2xs'
@@ -390,23 +506,32 @@ export const OfficerWorkloadCalendarContent: React.FC<OfficerWorkloadCalendarPro
                   </div>
 
                   <div className="inline-flex items-center gap-1">
+                    {view !== 'month' ? (
+                      <button
+                        type="button"
+                        onClick={() => updateCalendarView('month', anchorDate)}
+                        className="rounded-md border border-[var(--ls-border)] bg-white px-2.5 py-1 text-xs font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-surface-paper)] focus:outline-none focus:ring-2 focus:ring-slate-500"
+                      >
+                        &larr; Month
+                      </button>
+                    ) : null}
                     <button
                       type="button"
-                      onClick={() => setAnchorDate((prev) => shiftAnchor(view, prev, -1))}
+                      onClick={() => updateCalendarView(view, shiftAnchor(view, anchorDate, -1))}
                       className="rounded-md border border-[var(--ls-border)] bg-white px-2.5 py-1 text-xs font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-surface-paper)] focus:outline-none focus:ring-2 focus:ring-slate-500"
                     >
                       {t('officerCalendar.prevPeriod')}
                     </button>
                     <button
                       type="button"
-                      onClick={() => setAnchorDate(getTodayIso())}
+                      onClick={() => updateCalendarView(view, getTodayIso())}
                       className="rounded-md border border-[var(--ls-border)] bg-white px-2.5 py-1 text-xs font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-surface-paper)] focus:outline-none focus:ring-2 focus:ring-slate-500"
                     >
                       {t('officerCalendar.today')}
                     </button>
                     <button
                       type="button"
-                      onClick={() => setAnchorDate((prev) => shiftAnchor(view, prev, 1))}
+                      onClick={() => updateCalendarView(view, shiftAnchor(view, anchorDate, 1))}
                       className="rounded-md border border-[var(--ls-border)] bg-white px-2.5 py-1 text-xs font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-surface-paper)] focus:outline-none focus:ring-2 focus:ring-slate-500"
                     >
                       {t('officerCalendar.nextPeriod')}
@@ -420,7 +545,7 @@ export const OfficerWorkloadCalendarContent: React.FC<OfficerWorkloadCalendarPro
                 aria-live="polite"
                 className="mt-3 text-xs font-medium tabular-nums text-[var(--ls-ink)]"
               >
-                {t('officerCalendar.activeWindowLabel')}: {windowRange.start_date} –{' '}
+                {periodLabel} · {t('officerCalendar.activeWindowLabel')}: {windowRange.start_date} –{' '}
                 {windowRange.end_date} ({data?.data_availability.timezone ?? 'Asia/Kolkata'})
               </p>
 
@@ -526,39 +651,53 @@ export const OfficerWorkloadCalendarContent: React.FC<OfficerWorkloadCalendarPro
                     dailySummaries={data.daily_summaries}
                     events={data.events}
                     onSelectDay={handleSelectDay}
-                    onSelectEvent={setSelectedEvent}
+                    onSelectEvent={handleSelectEvent}
                   />
                 ) : view === 'week' ? (
                   <CalendarWeekView
                     dailySummaries={data.daily_summaries}
                     events={data.events}
                     onSelectDay={handleSelectDay}
-                    onSelectEvent={setSelectedEvent}
+                    onSelectEvent={handleSelectEvent}
                   />
                 ) : (
                   <CalendarDayView
                     selectedDate={anchorDate}
                     events={data.events}
-                    onSelectEvent={setSelectedEvent}
+                    onSelectEvent={handleSelectEvent}
                   />
                 )}
 
                 {selectedEvent ? (
                   <section
+                    ref={selectedEventSectionRef}
                     aria-label={t('officerCalendar.selectedEventHeading')}
                     className="rounded-lg border border-[var(--ls-border)] bg-white p-5 shadow-xs"
                   >
-                    <div className="mb-3 flex items-center justify-between">
+                    <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
                       <h2 className="text-sm font-semibold text-[var(--ls-ink)]">
                         {t('officerCalendar.selectedEventHeading')}
                       </h2>
-                      <button
-                        type="button"
-                        onClick={() => setSelectedEvent(null)}
-                        className="rounded-md border border-[var(--ls-border)] bg-white px-2.5 py-1 text-xs font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-surface-paper)]"
-                      >
-                        {t('officerQueue.closePreview')}
-                      </button>
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            navigateSpa(
+                              `/officer/grievances/${encodeURIComponent(selectedEvent.tracking_ref)}`,
+                            )
+                          }
+                          className="rounded-md bg-[var(--ls-brand-800)] px-2.5 py-1 text-xs font-medium text-white hover:bg-[var(--ls-brand-700)]"
+                        >
+                          Open Case
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setSelectedEvent(null)}
+                          className="rounded-md border border-[var(--ls-border)] bg-white px-2.5 py-1 text-xs font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-surface-paper)]"
+                        >
+                          {t('officerQueue.closePreview')}
+                        </button>
+                      </div>
                     </div>
                     <CalendarEventCard event={selectedEvent} />
                   </section>

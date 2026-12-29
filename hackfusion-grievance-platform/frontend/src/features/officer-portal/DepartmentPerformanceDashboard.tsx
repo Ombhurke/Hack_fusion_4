@@ -916,9 +916,8 @@ export const DepartmentPerformanceDashboardContent: React.FC = () => {
   return (
     <WorkspaceShell
       workspaceLabel="OFFICER WORKSPACE"
-      breadcrumb="LOKSUNO / OFFICER"
       title={t('officerPerformance.navTab')}
-      subtitle={t('officerPerformance.portalSubtitle')}
+      subtitle="Track resolution pace and SLA compliance across every team."
       navItems={getOfficerNavItems('/officer/analytics', { isAdmin: getCachedOfficerIsAdmin() })}
       userLabel={authSession.email}
       onSignOut={() => void signOutAndRedirectToLogin()}

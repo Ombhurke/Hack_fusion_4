@@ -312,9 +312,8 @@ export const AgenticCommandCenterContent: React.FC = () => {
   return (
     <WorkspaceShell
       workspaceLabel="AGENTIC OPERATIONS"
-      breadcrumb="LOKSUNO / OFFICER / AGENTIC MODE"
       title="Agentic Operations Command Center"
-      subtitle="Live 3D digital twin driven by real backend grievance, agent execution, approval, and work-order events. Intelligence is not Authority."
+      subtitle="Watch your live 3D civic twin—AI advises while officers hold final authority."
       navItems={getOfficerNavItems('/officer/agentic', { isAdmin })}
       userMenuItems={getOfficerUserMenuItems()}
       userLabel={authSession.email}

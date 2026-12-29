@@ -316,9 +316,8 @@ export const DepartmentScorecardsPageContent: React.FC = () => {
   return (
     <WorkspaceShell
       workspaceLabel="OFFICER WORKSPACE"
-      breadcrumb="LOKSUNO / OFFICER"
       title={t('officerScorecards.navTab')}
-      subtitle={t('officerScorecards.portalSubtitle')}
+      subtitle="Department scorecards powered strictly by verified case outcomes."
       navItems={getOfficerNavItems('/officer/analytics', { isAdmin: getCachedOfficerIsAdmin() })}
       userLabel={authSession.email}
       onSignOut={() => void signOutAndRedirectToLogin()}

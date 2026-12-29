@@ -376,9 +376,8 @@ export function OfficerAiCapabilitiesPage() {
   return (
     <WorkspaceShell
       workspaceLabel="OFFICER WORKSPACE"
-      breadcrumb="LOKSUNO / OFFICER / AI COMPANION"
       title="AI Companion"
-      subtitle="Consult your department AI assistant with grievance context, review work items, and search SOP knowledge."
+      subtitle="Ask your department AI for case context, SOP guidance, and next actions."
       navItems={getOfficerNavItems('/officer/ai', { isAdmin })}
       userLabel={userEmail}
       onSignOut={() => void signOutAndRedirectToLogin()}

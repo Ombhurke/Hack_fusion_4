@@ -288,9 +288,8 @@ export const OfficerCorrectionQueuePageContent: React.FC = () => {
   return (
     <WorkspaceShell
       workspaceLabel="OFFICER WORKSPACE"
-      breadcrumb="LOKSUNO / OFFICER"
       title={t('corrections.navTab')}
-      subtitle={t('corrections.officerSubtitle')}
+      subtitle="Verify citizen correction requests and keep grievance records accurate."
       navItems={getOfficerNavItems('/officer/escalations', { isAdmin: getCachedOfficerIsAdmin() })}
       userLabel={authSession.email}
       onSignOut={() => void signOutAndRedirectToLogin()}

@@ -549,9 +549,8 @@ export const WorkOrdersManagementContent: React.FC = () => {
   return (
     <WorkspaceShell
       workspaceLabel="OFFICER WORKSPACE"
-      breadcrumb="LOKSUNO / OFFICER / WORK ORDERS & CONTRACTORS"
       title="Work Orders & Contractor Management"
-      subtitle="Centralized contractor directory, validated 12-stage work orders, availability/workload checks, synchronized field scheduling, and database-backed contractor performance."
+      subtitle="Turn approved grievances into field work orders and keep contractors on track."
       navItems={getOfficerNavItems('/officer/work-orders', { isAdmin })}
       userMenuItems={getOfficerUserMenuItems()}
       userLabel={authSession.email}

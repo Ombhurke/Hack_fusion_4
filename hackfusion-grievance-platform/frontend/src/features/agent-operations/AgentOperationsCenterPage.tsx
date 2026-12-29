@@ -266,9 +266,8 @@ const AgentOperationsCenterContent: React.FC = () => {
   return (
     <WorkspaceShell
       workspaceLabel="Agent Operations Center"
-      breadcrumb="LokSuno / Officer / AI Operations"
       title="Agent Operations Center"
-      subtitle="Monitor live departmental AI investigations, intervention approvals, and synchronized execution replay."
+      subtitle="Review live AI runs, approve sensitive actions, and replay every step."
       navItems={getOfficerNavItems('/officer/ai/operations', { isAdmin: true })}
       showEmergencyCall={false}
     >

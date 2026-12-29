@@ -233,7 +233,9 @@ describe('OfficerWorkloadCalendar (O16)', () => {
     const { container } = render(<OfficerWorkloadCalendar />)
 
     expect(await screen.findByText('Officer Workload Calendar')).toBeTruthy()
+    expect(screen.queryByText('LOKSUNO / OFFICER')).not.toBeInTheDocument()
     expect((await screen.findAllByText('LS-CAL-001')).length).toBeGreaterThan(0)
+    expect(screen.getByRole('heading', { level: 2, name: 'November 2026' })).toBeInTheDocument()
     expect(screen.getByText('LS-CAL-002')).toBeTruthy()
 
     expect(screen.getByLabelText('Priority')).toBeInTheDocument()
