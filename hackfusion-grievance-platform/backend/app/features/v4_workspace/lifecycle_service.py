@@ -3924,6 +3924,30 @@ class PostgresV4LifecycleCoordinator:
             except Exception as exc:
                 logger.warning("WhatsApp citizen verification enqueue deferred for %s: %s", gid, exc)
 
+        # Optional Department AI Employee suggestion for citizen resolution verification voice call.
+        # Strictly disabled when VOICE_INTEGRATION_ENABLED=false; never blocks V4 or places calls.
+        if not recovered_existing and self._settings.voice_integration_enabled:
+            try:
+                from app.features.voice_bridge.service import (
+                    emit_ai_employee_voice_suggestion_safely,
+                )
+
+                emit_ai_employee_voice_suggestion_safely(
+                    self._settings,
+                    case_ref=g["tracking_ref"],
+                    objective_type="resolution_verification",
+                    reason_code="VERIFICATION_CYCLE_OPENED",
+                    reason_summary=f"Verify resolution for {g['title'][:120]} before deadline.",
+                    cycle_id=cycle_id,
+                    questions=[
+                        "Has the reported problem actually been resolved at your location?",
+                        "If not resolved or partial, what issue still remains?",
+                    ],
+                    deadline_at=citizen_due.isoformat(),
+                )
+            except Exception as exc:
+                logger.warning("Voice verification suggestion deferred for %s: %s", gid, exc)
+
         return CoordinationConsultationSummaryView(
             cycleId=cycle_id,
             status="ACTIVE",

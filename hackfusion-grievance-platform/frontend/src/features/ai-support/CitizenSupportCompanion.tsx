@@ -21,6 +21,7 @@ import {
   MAX_EVIDENCE_FILES_PER_GRIEVANCE,
   validateClientEvidenceFile,
 } from '../evidence/evidence-utils'
+import { CitizenVoiceActionCard } from '../voice/VoicePortalWidgets'
 import {
   cleanCitizenIssueStatement,
   extractAiDraftFromMessages,
@@ -359,6 +360,7 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
   const [voiceStatus, setVoiceStatus] = useState<'idle' | 'initializing' | 'listening' | 'speaking'>(
     'idle',
   )
+  const [showVoiceCallCard, setShowVoiceCallCard] = useState(false)
   const idCounterRef = useRef(0)
   const nextId = (prefix: string) => {
     idCounterRef.current += 1
@@ -3591,6 +3593,13 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
                     </button>
                     <button
                       type="button"
+                      onClick={() => setShowVoiceCallCard((prev) => !prev)}
+                      className="ml-1 text-xs font-medium text-[var(--ls-muted)] underline-offset-2 hover:text-[#24586D] hover:underline"
+                    >
+                      {showVoiceCallCard ? 'Hide voice call' : 'Voice call'}
+                    </button>
+                    <button
+                      type="button"
                       onClick={() => {
                         snapshotVoicePlaybackBeforeHide()
                         setShowHandoff(true)
@@ -3613,6 +3622,12 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
                 </div>
               </form>
             </div>
+
+            {showVoiceCallCard ? (
+              <div className="w-full">
+                <CitizenVoiceActionCard modeOverride="inbound_intake" compact />
+              </div>
+            ) : null}
 
             <div
               role="group"

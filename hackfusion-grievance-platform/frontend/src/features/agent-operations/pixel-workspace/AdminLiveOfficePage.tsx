@@ -21,6 +21,7 @@ import {
   type StationId,
 } from './liveOfficeApi'
 import { OFFICE_STATION_LAYOUT, formatRelativeAge, formatStatusTone } from './officeLayout'
+import { AdminVoiceEventsPanel } from '../../voice/VoicePortalWidgets'
 
 export interface AdminLiveOfficePageProps {
   initialDepartmentId?: string | null
@@ -1094,6 +1095,8 @@ export const AdminLiveOfficePage: React.FC<AdminLiveOfficePageProps> = ({
             }}
           />
         ) : null}
+
+        <AdminVoiceEventsPanel departmentId={selectedDepartmentId} />
       </div>
     </WorkspaceShell>
   )

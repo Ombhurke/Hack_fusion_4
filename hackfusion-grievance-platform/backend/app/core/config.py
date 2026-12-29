@@ -113,6 +113,18 @@ class Settings(BaseSettings):
     whatsapp_media_allowed_hosts: str = "api.twilio.com,media.twiliocdn.com"
     whatsapp_spend_cap_usd: float = 1.50
     whatsapp_estimated_unit_cost_usd: float = 0.0085
+
+    # Stage 7 Voice Integration (fail-closed defaults; never places live calls unless explicitly enabled)
+    voice_integration_enabled: bool = False
+    voice_live_calls_enabled: bool = False
+    voice_webhook_secret: str | None = None
+    voice_elevenlabs_api_key: str | None = None
+    voice_elevenlabs_agent_id: str | None = None
+    voice_token_ttl_seconds: int = 900
+    voice_bridge_store_backend: Literal["sqlite", "postgres"] = "sqlite"
+    voice_bridge_db_path: str = ""
+    voice_daily_call_cap: int = 3
+    voice_cooldown_seconds: int = 60
     # Staged enrollment rollout:
     # - "optional": existing & new citizens can submit once profile fields + email are complete;
     #               phone_verified stays strictly false until real OTP is completed.

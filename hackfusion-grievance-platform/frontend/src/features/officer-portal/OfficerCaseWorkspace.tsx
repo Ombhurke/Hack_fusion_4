@@ -61,6 +61,7 @@ import { adaptExecutionEventsToB6, type B6OperationalEvent } from './b6Operation
 import { deriveOfficerWorkflowStage } from './officerWorkflowStage'
 import { OperationalPolicySummaryCard } from './OperationalPolicySummaryCard'
 import { useCaseAiActivity } from './useCaseAiActivity'
+import { OfficerVoiceFollowUpPanel } from '../voice/VoicePortalWidgets'
 
 export interface OfficerCaseWorkspaceProps {
   item: OfficerQueueCaseCardItem
@@ -1086,6 +1087,11 @@ export const OfficerCaseWorkspace: React.FC<OfficerCaseWorkspaceProps> = ({
               events={b6Events ?? adaptExecutionEventsToB6(effectiveAiEvents)}
               canViewRestricted={isSupervisor}
               isFixturePreview={b6IsFixturePreview}
+            />
+
+            <OfficerVoiceFollowUpPanel
+              caseRef={item.tracking_ref}
+              departmentId={item.department_id}
             />
 
             <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 bg-slate-50 p-3">
